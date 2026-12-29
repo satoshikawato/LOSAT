@@ -7925,7 +7925,8 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
         (".1s fu qr", "1"),
         ("fs .1u qr", "1"),
         ("fu .1s qr xu yu", "0"),
-        ("fs .1u .2u qr", "2"),
+        ("fs .1u .2u qr", "!"),
+        (".2u fs .1u qr", "!"),
         ("fu .1u qr", "!"),
         ("fs .1s qr", "!"),
     ] {

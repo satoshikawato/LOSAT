@@ -1612,10 +1612,11 @@ impl FoundShown {
         first.map(|(holder, _)| holder)
     }
 
-    /// The searched query that a description line showed before for the display id `id`, where those of
-    /// `span` alone tell it, among the ends of NCBI's walk of every one that the id matches, which lie in
+    /// The one searched query of `span` that the display id `id` matches, which a description line showed
+    /// before, where it is among the ends of NCBI's walk of every one that the id matches, which lie in
     /// the order of memory addresses (`relation::weak_match_ends`): NCBI's own title moves then with its
-    /// allocator, and a run with this one is not refused for a record that the range skips.
+    /// allocator, and a run with this one is not refused for a record that the range skips. `None` where
+    /// the id matches several searched ones.
     fn searched_end<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
@@ -1625,7 +1626,7 @@ impl FoundShown {
             Option<SkippedOf<'_, 'r>>,
         ),
     ) -> Option<usize> {
-        use crate::seqid::relation::{exact_handle_key, scope_finds, weak_match_choice};
+        use crate::seqid::relation::{exact_handle_key, scope_finds, weak_match_ends};
         if !self.hidden.all_ids {
             return None;
         }
@@ -1633,6 +1634,7 @@ impl FoundShown {
         let holders = &self.span_holders(span, known, held).ok()?.holders;
         let mut handles = rustc_hash::FxHashSet::default();
         let mut found = Vec::new();
+        let mut shown = None;
         for &holder in holders {
             let query = holder_record(holder, start, held.0, held.1)?;
             for of_query in query
@@ -1640,15 +1642,15 @@ impl FoundShown {
                 .iter()
                 .filter(|held| scope_finds(held, id))
             {
+                if holder < SKIPPED_HOLDER && *shown.get_or_insert(holder) != holder {
+                    return None;
+                }
                 if exact_handle_key(of_query).is_none_or(|handle| handles.insert(handle)) {
                     found.push((of_query, holder));
                 }
             }
         }
-        let searched = found.iter().filter(|&&(_, holder)| holder < SKIPPED_HOLDER);
-        let shown = weak_match_choice(&searched.copied().collect::<Vec<_>>())?;
-        let ends = crate::seqid::relation::weak_match_ends(&found);
-        ends.contains(&Some(shown)).then_some(shown)
+        shown.filter(|_| weak_match_ends(&found).contains(&shown))
     }
 
     /// Whether one of the queries of `span` that the id `id` finds is a Bioseq apart from the first of

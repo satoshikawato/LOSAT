@@ -4,6 +4,7 @@
 // - WindowMasker counts that the OPFS store writes (infra/data/counts-store.ts): a part is hashed while the next is written;
 // - the blocks of the chosen files (infra/data/source-file.ts): a piece is hashed while the next is read and scanned. Chromium
 //   holds the thread that calls `crypto.subtle.digest` for the whole digest (about 17 ms for 8 MiB, 2026-12-29).
+import { UnavailableError } from 'losat';
 import type { PartHashing, StartHashing } from '../data/counts-store';
 import type { BlockDigests } from '../data/source-file';
 import { HASH_METHODS, type HashService } from './hash-service';
@@ -30,14 +31,20 @@ export const workerHashing: StartHashing = (state) => {
   return hashingOver(worker as unknown as RpcEndpoint, state, () => worker.terminate());
 };
 
+/** Why the reading of a chosen file fails when the hash worker's script could not be loaded or did not start: no fault of the file. */
+export const HASH_NOT_STARTED = 'LOSAT could not start the part that checks the chosen files';
+
 /**
  * The digests of blocks served behind the endpoint that `start` gives, which the first of them starts; one that could not start
- * fails the digests asked of it, and the next one starts another.
+ * fails the digests asked of it with an UnavailableError, and the next one starts another.
  */
 export function blockDigestsOver(start: () => RpcEndpoint): BlockDigests {
   let service: HashService | undefined;
   return (bytes, blockBytes) => {
-    service ??= rpcClient<HashService>(start(), HASH_METHODS, { onEnd: () => (service = undefined) });
+    service ??= rpcClient<HashService>(start(), HASH_METHODS, {
+      notStarted: () => new UnavailableError(HASH_NOT_STARTED),
+      onEnd: () => (service = undefined),
+    });
     return service.blockDigests(bytes, blockBytes);
   };
 }

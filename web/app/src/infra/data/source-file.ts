@@ -121,10 +121,10 @@ export class SourceFile {
   }
 
   /**
-   * The blocks from `first` to before `last`, read at once. All blocks are read as the file itself: a browser that reads the file as it is now gives the
-   * bytes after the size that the file had too, so a longer file is told apart by its length. Blocks that were never read keep
-   * the browser's reason (a folder, no permission), and any an InputMemoryError: the page had no memory for the bytes,
-   * which says nothing of the file.
+   * The blocks from `first` to before `last`, read at once. All blocks are read as the file itself: a browser that reads the
+   * file as it is now gives the bytes after the size that the file had too, so a longer file is told apart by its length.
+   * Blocks that were never read keep the browser's reason (a folder, no permission), and any an InputMemoryError: the page
+   * had no memory for the bytes, which says nothing of the file.
    */
   private async read(first: number, last: number): Promise<Uint8Array<ArrayBuffer>> {
     const start = first * this.blockBytes;

@@ -2,9 +2,10 @@
 // over rpc.ts, here on in-memory endpoints whose messages are cloned with their buffers moved, as a worker's are.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { isUnavailable } from 'losat/ports';
 import { Sha256 } from '../../src/domain/sha256';
 import { HASH_METHODS, hashService } from '../../src/infra/data-worker/hash-service';
-import { blockDigestsOver, hashingOver } from '../../src/infra/data-worker/hashing';
+import { blockDigestsOver, HASH_NOT_STARTED, hashingOver } from '../../src/infra/data-worker/hashing';
 import { isMemoryFailure } from '../../src/infra/memory-failure';
 import { serveRpc, type RpcEndpoint } from '../../src/infra/data-worker/rpc';
 import { endpointPair, servedBlockDigests, servedHashing } from './support/hashing';
@@ -90,7 +91,7 @@ describe('the digests of the blocks of a chosen file', () => {
     expect(isMemoryFailure(error)).toBe(true);
   });
 
-  it('fail where the worker could not start, and the next ones start another, which is kept', async () => {
+  it('fail as LOSAT\'s own part where the worker could not start, and the next ones start another, which is kept', async () => {
     let started = 0;
     const target = new EventTarget();
     const digests = blockDigestsOver(() => {
@@ -101,7 +102,9 @@ describe('the digests of the blocks of a chosen file', () => {
     });
     const failed = digests(bytesOf(10, 1), 8);
     target.dispatchEvent(new Event('error'));
-    await expect(failed).rejects.toThrow('the worker stopped');
+    const error: unknown = await failed.catch((reason: unknown) => reason);
+    expect(isUnavailable(error)).toBe(true);
+    expect((error as Error).message).toBe(HASH_NOT_STARTED);
     expect(await digests(bytesOf(10, 1), 8)).toHaveLength(2);
     expect(await digests(bytesOf(3, 1), 8)).toHaveLength(1);
     expect(started).toBe(2);

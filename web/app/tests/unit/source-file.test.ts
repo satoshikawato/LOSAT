@@ -139,6 +139,23 @@ describe('the pieces that a check reads of a chosen file', () => {
     expect(digested).toEqual([2]);
   });
 
+  it('tell of a changed file only when the reader asks, however long it uses a piece', async () => {
+    const { file, source } = reading(TEN);
+    await taken(source.blocks());
+    file.now = 'ACGAACGTAC';
+    const pieces = source.pieces([[0, 10]], 4);
+    await pieces.next();
+    await pieces.next();
+    const unhandled: unknown[] = [];
+    const heard = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', heard);
+    // The digests of the first piece fail while the second one is used.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off('unhandledRejection', heard);
+    expect(unhandled).toEqual([]);
+    await expect(pieces.next()).rejects.toBeInstanceOf(ChangedFileError);
+  });
+
   it('keep no digest that the page had no memory for: the block can be read again', async () => {
     let full = true;
     const { source } = reading(TEN, (bytes, blockBytes) => (full ? Promise.reject(new RangeError('Array buffer allocation failed')) : servedBlockDigests(bytes, blockBytes)));

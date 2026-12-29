@@ -290,7 +290,8 @@ page up. A `BlobSource` gives it the input's bytes, and the verdict has the numb
 import { BlobRanges, BlobSource, loadReactor, WorkerInputChecker } from 'losat';
 import { ENGINE_ASSETS } from 'losat/reactors';
 
-const checker = new WorkerInputChecker(async () => (await loadReactor(ENGINE_ASSETS.serial)).module);
+const loaded = loadReactor(ENGINE_ASSETS.serial);
+const checker = new WorkerInputChecker(async () => (await loaded).module);
 const file = new File(['>q1\nMKVLAAGIVGLLLA\n'], 'query.faa');
 const reader = { program: 'blastp', role: 'query', dataLoaders: false, parseDeflines: false } as const;
 const verdict = await checker.check(reader, new BlobSource(new BlobRanges([{ blob: file, start: 0, end: file.size }])));

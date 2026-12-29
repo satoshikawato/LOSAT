@@ -83,7 +83,7 @@ export class WorkerInputChecker implements SourceChecker {
   /** What the checks fail with after `end`. */
   private ended: UnavailableError | undefined;
 
-  /** `module` gives the compiled serial module, of which each worker makes its engine. */
+  /** `module` gives the compiled serial module, of which each worker makes its engine. It is asked at each start of a worker. */
   constructor(
     private readonly module: () => Promise<WebAssembly.Module>,
     private readonly createWorker: () => Worker = startWorker,

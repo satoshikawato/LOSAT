@@ -85,6 +85,12 @@ Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
   psort_z1.faa  sp|P12345.3|
   psort_z2.faa  sp|P12345.1|
   psort_qz.faa  the query of psort_qy.faa as sp|P12345.8|, which finds the second and the third
+  psort_e0.faa  psort_v0's letters as gb|JHT00001.2|
+  psort_e1.faa  psort_v1's letters with three definition lines, gb|JHU00005.1|, gb|JHT00001| and gb|JHT00001.2|:
+                asked for gb|JHT00001.2|, NCBI's scope takes the second line, which is another id, and gets no Bioseq
+  psort_qk.faa  the second query of psort_qv2.faa as k0, then the two of psort_qv2.faa
+  psort_c0.faa  psort_v0's letters as pdb|1ABC|
+  psort_c1.faa  psort_v1's letters as gb|JHU00005.1|, pdb|1ABC|AA and pdb|1ABC|: the same with ids of PDB
 Line WPUB S50:
   psort_qe.faa                residues 101-145 of Q1, then 1-60: the second's alignment comes first in the query
   psort_qm.faa                residues 35-90 of Q1, the end of the first's piece and the start of the second's
@@ -199,6 +205,15 @@ ID_LINES = {
         ("sp|P12345.8| query 0",
          XQ),
     ],
+}
+# The records of `psort_e*` and `psort_c*`: the letters of `psort_v0` and `psort_v1`.
+V0, V1 = (ID_LINES[name][0][1] for name in ("v0", "v1"))
+ID_LINES |= {
+    "e0": [("gb|JHT00001.2| title 0 line 0", V0)],
+    "e1": [("gb|JHU00005.1| title 2 line 0\x01gb|JHT00001| title 2 line 1\x01gb|JHT00001.2| title 2 line 2", V1)],
+    "qk": [("k0 query", ID_LINES["qv2"][1][1]), *ID_LINES["qv2"]],
+    "c0": [("pdb|1ABC| title 0 line 0", V0)],
+    "c1": [("gb|JHU00005.1| title 2 line 0\x01pdb|1ABC|AA t 1\x01pdb|1ABC| t 2", V1)],
 }
 
 

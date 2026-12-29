@@ -1295,6 +1295,12 @@ of `ids/make_sortjoin_fasta.py`):
 - Row `db.sortjoin.blastp.z.pf0.1` (`psort_z0 psort_z1 psort_z2`; `psort_qz.faa`; `blastp-fast`, the prefetch off): the
   lookup of `sp|P12345.3|` gives a record whose first matching line does not have that id. NCBI's handle is empty: the
   description says `Unknown`, outfmt 1 has no row of the hit, and the other hit's row stays its own.
+- Rows `db.sortjoin.blastp.e.b1.*` (`psort_e0 psort_e1`; `psort_qv2.faa`, a batch for each query) and `.c.b1.*`
+  (`psort_c0 psort_c1`, PDB ids): the first query's batch loads the record of the second database, which has the id of
+  the first's as its last line and another id that matches it before that. The second query's lookup of the id finds
+  that record, and NCBI's handle is empty as in the row above, with the default prefetch. `psort_qk.faa` puts the
+  second query in front as well: `blastp_query_blocks_fmt.rs` compares its outfmt 15 in blocks of one batch with
+  NCBI's bytes in `tests/fixtures/blastp_query_blocks/` (the search of all queries refuses it).
 - Row `db.sortjoin.psiblast.apart.it2.0` (`psort_3p`; `psort_q.faa`; two rounds): a hit that the first round did
   not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits. NCBI splits the hits into the
   two parts of the table and then joins the lines of each part by the ids, so the two are one line of the first part,

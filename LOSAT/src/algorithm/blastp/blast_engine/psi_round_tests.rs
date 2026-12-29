@@ -417,6 +417,9 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
     ];
     let subjects = ShownSubjects::Records(&records);
     let places = &Placements::default();
+    let [moved, past] =
+        [2, 7].map(|offset| Placements(vec![RecordPlacement { offset, length: 9 }]));
+    let kept = &KeptSearched::of(vec![(0, 0)]);
     let letters = |found| FoundReads::Letters(found, (places, KeptSearched::none()));
     let read = |found, s_idx| {
         keys(found)
@@ -445,13 +448,11 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
     );
     // `-subject_loc`: the Seq-align has the record's coordinates, but where the remap keeps the pair
     // at the interval's; one past the query's letters is not read.
-    for (offset, kept, seen) in [
-        (2, vec![], &b"DEFG"[..]),
-        (2, vec![(0, 0)], b"ACDEFG"),
-        (7, vec![], b""),
+    for (places, kept, seen) in [
+        (&moved, KeptSearched::none(), &b"DEFG"[..]),
+        (&moved, kept, b"ACDEFG"),
+        (&past, KeptSearched::none(), b""),
     ] {
-        let places = &Placements(vec![RecordPlacement { offset, length: 9 }]);
-        let kept = &KeptSearched::of(kept);
         let letters = FoundReads::Letters(found, (places, kept));
         assert_eq!(read(letters, 0).unwrap(), Some(ncbistdaa_letters(seen)));
         assert_eq!(read(letters, 1).unwrap(), Some(ncbistdaa_letters(b"RSTV")));
@@ -946,7 +947,6 @@ fn pssm_archive_keys(
         shown_subjects: ShownSubjects::Records(&[]),
         listed_ordinals: None,
         parsed: &[],
-        places: (&Placements::default(), KeptSearched::none()),
         made: false,
     };
     let reads = super::super::database::PssmReads::default();

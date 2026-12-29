@@ -6764,6 +6764,12 @@ impl<'a> BlastpRanges<'a> {
             split_search_spaces: None,
         }
     }
+
+    /// Where the call's subjects lie in their records, for its queries.
+    fn subject_places(&self) -> psi_round::SubjectPlaces<'a> {
+        (self.subject_placements, self.subject_kept)
+    }
+
     /// The number of the query batch of the call's first query in the run's record of NCBI's
     /// scopes (`BatchPrefetch::report_read`, `TaxdbRun::note_loaded`): `shared_batch`, else
     /// `x_ordinal_base`.

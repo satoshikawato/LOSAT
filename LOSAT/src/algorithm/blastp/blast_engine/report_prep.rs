@@ -3241,7 +3241,7 @@ fn file_read_messages(
             Some((_, Some(refusal))) => Err(refusal),
             held => prep.pssm_making.file_messages(
                 prep.args,
-                prep.database,
+                (prep.database, prep.ranges),
                 (
                     prep.pssm_reads,
                     held.as_ref().map(|(held, _)| held),
@@ -7726,7 +7726,6 @@ pub(super) fn report_values<'a>(
                 .as_ref()
                 .map(|listed| listed.ordinals.as_slice()),
             parsed,
-            places: (ranges.subject_placements, ranges.subject_kept),
             made: pssm_made,
         },
         psi_found_before,

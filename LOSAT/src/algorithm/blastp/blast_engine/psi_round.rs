@@ -5018,7 +5018,6 @@ pub(super) struct PssmMaking<'a> {
     pub(super) shown_subjects: ShownSubjects<'a>,
     pub(super) listed_ordinals: Option<&'a [u32]>,
     pub(super) parsed: &'a [Option<Arc<ParsedSubject>>],
-    pub(super) places: SubjectPlaces<'a>,
     pub(super) made: bool,
 }
 
@@ -5056,7 +5055,7 @@ impl PssmMaking<'_> {
             database,
             reads,
             None,
-            FoundReads::of(args, found, self.places),
+            FoundReads::of(args, found, ranges.subject_places()),
         );
         if let (Some(aligns), Some(request), None) = (&self.files, &args.psi_pssm, &files) {
             *files = Some(super::psiblast_pssms(
@@ -5094,7 +5093,7 @@ impl PssmMaking<'_> {
     pub(super) fn file_messages(
         &self,
         args: &ResolvedBlastpArgs,
-        database: Option<&super::database::BlastpDatabase>,
+        (database, ranges): (Option<&super::database::BlastpDatabase>, &BlastpRanges<'_>),
         (reads, held, found): (
             &super::database::PssmReads,
             Option<&super::database::PssmHeld>,
@@ -5107,7 +5106,7 @@ impl PssmMaking<'_> {
             database,
             reads,
             held,
-            FoundReads::of(args, found, self.places),
+            FoundReads::of(args, found, ranges.subject_places()),
         );
         let mut texts = texts.iter().peekable();
         let mut by_query = Vec::new();
@@ -5210,7 +5209,7 @@ impl PssmMaking<'_> {
             database,
             reads,
             Some(held),
-            FoundReads::of(args, found, self.places),
+            FoundReads::of(args, found, ranges.subject_places()),
         );
         if let Some(made) = self.next_of(args, gapped, ranges, io, keys) {
             if let Some(outcome) = io.outcome.lock().expect("the round's outcome").as_mut() {

@@ -8,6 +8,8 @@
 //! [`SubjectScope`] makes them in NCBI's order for such an object; the lookups of any other object
 //! find one Bioseq in any order ([`ids_meet`]).
 
+use std::hash::{Hash, Hasher};
+
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::tabular::{asks_no_server, FoundKey};
@@ -18,19 +20,20 @@ use crate::report::tabular::{TabularField, TabularSpec};
 use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row_scores};
 use crate::seqid::defline_set::{compare, match_keys_hashed, ordered_key, Sic};
 use crate::seqid::id_scope::Finds;
-use crate::seqid::mask_handle::UnpackedAccessions;
+use crate::seqid::mask_handle::{pdb_normalized, UnpackedAccessions};
+use crate::seqid::model::PdbSeqId;
 use crate::seqid::relation::{weak_match_holds_with, AddedHandles, NameBlockers, RecordPlaces};
 use crate::seqid::ParsedSeqId;
 
 /// Whether a Seq-id can match two of the `-subject` Bioseqs `subjects` that are not equal: ids of
-/// two of them share a key of `CSeq_id::Match` (an accession, a name, a number, a PDB chain), or
-/// one holds a name alone, which an accession matches too. Elsewhere each lookup finds the one
-/// Bioseq that it can match, whatever was found before.
+/// two of them share a key of `CSeq_id::Match` (an accession, a name, a number) or a PDB chain
+/// ([`pdb_tree_key`]), or one holds a name alone, which an accession matches too. Elsewhere each
+/// lookup finds the one Bioseq that it can match, whatever was found before.
 pub(super) fn ids_meet(subjects: &[Bioseq<'_>]) -> bool {
     if subjects.len() < 2 {
         return false;
     }
-    let mut keys: Vec<(u64, usize, &ParsedSeqId)> = Vec::with_capacity(subjects.len());
+    let mut keys: Vec<(u64, usize)> = Vec::with_capacity(subjects.len());
     for (at, bioseq) in subjects.iter().enumerate() {
         for id in bioseq.ids() {
             if id
@@ -39,46 +42,50 @@ pub(super) fn ids_meet(subjects: &[Bioseq<'_>]) -> bool {
             {
                 return true;
             }
-            match_keys_hashed::<FxHasher>(id, |key| keys.push((key, at, id)));
+            match id {
+                ParsedSeqId::Pdb(pdb) => {
+                    let mut hasher = FxHasher::default();
+                    pdb_tree_key(pdb).hash(&mut hasher);
+                    keys.push((hasher.finish(), at));
+                }
+                _ => match_keys_hashed::<FxHasher>(id, |key| keys.push((key, at))),
+            }
         }
     }
-    keys.sort_unstable_by_key(|&(key, at, _)| (key, at));
-    // The chains of a PDB molecule share its key.
-    let meet = |a: &ParsedSeqId, b: &ParsedSeqId| {
-        !matches!(a, ParsedSeqId::Pdb(_)) || compare(a, b) == Sic::Yes
-    };
-    let mut apart: Vec<(usize, &ParsedSeqId)> = Vec::new();
-    keys.chunk_by(|a, b| a.0 == b.0).any(|shared| {
-        apart.clear();
-        shared.iter().any(|&(_, at, id)| {
-            let mut known = false;
-            for &(first, _) in apart.iter().filter(|(_, held)| meet(id, held)) {
-                if subjects[first].value().value != subjects[at].value().value {
-                    return true;
-                }
-                known = true;
-            }
-            if !known {
-                apart.push((at, id));
-            }
-            false
-        })
+    keys.sort_unstable();
+    let value = |at: usize| subjects[at].value().value;
+    keys.windows(2).any(|pair| {
+        let [(first, one), (second, other)] = [pair[0], pair[1]];
+        first == second && one != other && value(one) != value(other)
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3466-3481, 3552-3572
+/// The key under which NCBI's tree of PDB ids keeps the handle of `pdb` (`x_IdToStrKey`): its
+/// molecule without case and its chain. The ids of one key match but for a release date.
+fn pdb_tree_key(pdb: &PdbSeqId) -> Vec<u8> {
+    let id = pdb_normalized(pdb).unwrap_or_else(|| pdb.clone());
+    let chain = (id.chain_id).or_else(|| id.chain.map(|chain| vec![chain as u8]));
+    [id.mol, chain.unwrap_or_default()].join(&b'_')
+}
+
 /// Whether two of the Bioseqs `bioseqs` hold one PDB chain, one of them with a release date:
 /// NCBI's match of two PDB ids leaves the date out, so its scope can give either (refused).
 pub(super) fn dates_mix<'r>(bioseqs: impl Iterator<Item = Bioseq<'r>> + Clone) -> bool {
     let chains = || {
         let ids = (bioseqs.clone().enumerate())
             .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
-        ids.filter(|(_, id)| matches!(id, ParsedSeqId::Pdb(_)))
+        ids.filter_map(|(at, id)| match id {
+            ParsedSeqId::Pdb(pdb) => Some((at, pdb)),
+            _ => None,
+        })
     };
-    let dated = |id: &ParsedSeqId| matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some());
     chains()
-        .filter(|(_, id)| dated(id))
-        .any(|(with, id)| chains().any(|(at, other)| at != with && compare(id, other) == Sic::Yes))
+        .filter(|(_, pdb)| pdb.rel.is_some())
+        .any(|(with, pdb)| {
+            let key = pdb_tree_key(pdb);
+            chains().any(|(at, other)| at != with && pdb_tree_key(other) == key)
+        })
 }
 
 /// The lookups of an object's report in NCBI's order ([`SubjectScope::replay`]).

@@ -10,7 +10,9 @@ use std::time::Instant;
 
 use super::{Answer, BioseqId, Index, Origin, Record, Records, Scopes, Throw, ThrowKind};
 use crate::seqid::defline_set::{BlastDefline, DeflineSet};
-use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
+use crate::seqid::model::{
+    Dbtag, GiimportId, IdPat, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId,
+};
 
 fn unquote(text: &str) -> Vec<u8> {
     let (mut out, mut bytes) = (Vec::new(), text.bytes());
@@ -93,11 +95,26 @@ fn id(text: &str) -> ParsedSeqId {
         "gpp" => ParsedSeqId::Gpipe(own()),
         "nat" => ParsedSeqId::NamedAnnotTrack(own()),
         "sp" | "tr" => ParsedSeqId::Swissprot(own()),
-        // Patent, gibbmt, giim: one word as the model has it.
-        other => ParsedSeqId::General(Dbtag {
-            db: format!("\u{1}{other}").into_bytes(),
-            tag: ObjectId::Str(whole()),
+        "bbm" => ParsedSeqId::Gibbmt(number(&parts[0]).unwrap()),
+        "gim" => ParsedSeqId::Giim(GiimportId {
+            id: number(&parts[0]).unwrap(),
+            db: None,
+            release: None,
         }),
+        // country|number|sequence
+        "pat" => {
+            let whole = String::from_utf8(whole()).unwrap();
+            let own: Vec<&str> = whole.split('|').collect();
+            ParsedSeqId::Patent(PatentSeqId {
+                seqid: own[2].parse().unwrap(),
+                cit: IdPat {
+                    country: own[0].into(),
+                    id: PatentNumber::Number(own[1].into()),
+                    doc_type: None,
+                },
+            })
+        }
+        other => panic!("no id type {other}"),
     }
 }
 

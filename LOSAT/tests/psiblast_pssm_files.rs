@@ -633,7 +633,7 @@ fn iterations(report: &str) -> (Vec<&str>, &str) {
     (texts.collect(), end)
 }
 
-// PD-LOSAT-NCBI-DEFECTS exception #PRNUM: the second query has 1,025 letters and the first has
+// PD-LOSAT-NCBI-DEFECTS exception #2513: the second query has 1,025 letters and the first has
 // reported it. NCBI 2.17.0 ends after its first round with `BLAST engine error: Cannot get sequence
 // data`, exit status 3; LOSAT writes both rounds, as NCBI does with the two queries in the other
 // order (row db.xmllong.ps.1025.ab.5).

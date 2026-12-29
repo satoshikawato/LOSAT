@@ -6119,13 +6119,14 @@ pub(crate) fn parsed_refusal(oid: crate::seqdb::Oid, reason: &str, program: &str
 /// (`report::db_subject::ThrowRefusal::Scopes`; nothing is asked of any other call), where a query
 /// hides a reported subject from the loads of some of them (outfmt 5's scope still finds an
 /// earlier batch's query) and another sequence may answer the others' load, or their lookup throws
-/// or gives what LOSAT refuses there (`report::db_subject::HitLoads::found_apart`). `reported`: the
-/// query and the ordinal id of each list with HSPs, `loads` the loads of those reports. A subject
-/// that no query hides is refused by the checks of the loads themselves
-/// ([`check_reported_parsed`]). The refusal is one of the shared search, after which the library
-/// gives each format its run alone (`ReportOutputs::search_formats_alone`). The one rule of BLASTN,
-/// TBLASTN and TBLASTX; BLASTX, whose walk loads the hidden subjects too, asks each of its
-/// subjects without the scope there (`blastx::database::ReportedSubjects::for_batch`).
+/// or gives what LOSAT refuses there, or gives no Bioseq (an empty handle,
+/// `report::db_subject::HitLoads::found_apart`). `reported`: the query and the ordinal id of each
+/// list with HSPs, `loads` the loads of those reports. A subject that no query hides is refused by
+/// the checks of the loads themselves ([`check_reported_parsed`]). The refusal is one of the
+/// shared search, after which the library gives each format its run alone
+/// (`ReportOutputs::search_formats_alone`). The one rule of BLASTN, TBLASTN and TBLASTX; BLASTX,
+/// whose walk loads the hidden subjects too, asks each of its subjects without the scope there
+/// (`blastx::database::ReportedSubjects::for_batch`).
 pub(crate) fn refuse_found_apart<'p>(
     db: &SeqDb,
     reported: impl IntoIterator<Item = (usize, u32)>,

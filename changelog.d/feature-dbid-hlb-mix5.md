@@ -8,7 +8,8 @@
   over two or more query batches: each format now ends as its own run does. Before, the other format
   could be written with the record of outfmt 5's scope (not in tblastn), or past the point where its
   own run stops, without a message. Where two reported sequences of the database share an id, or the
-  lookup of one fails, such a call now searches once for each format (line DBID hlb-mix5-scope).
+  lookup of one fails or finds nothing, such a call now searches once for each format
+  (line DBID hlb-mix5-scope).
 - blastn, blastx, tblastn and tblastx library and LOSAT Web calls of outfmt 0 to 4 beside another
   format, with `-db`: a description line now has the title of its own run where two reported
   sequences share an id; such a call searches once for each format. Command lines, which have one

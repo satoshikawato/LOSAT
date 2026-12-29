@@ -45,7 +45,12 @@ fn split_database(program: &str) -> &'static str {
 /// loads of that format's own run (`FormatBatches::loads_index`; it wrote them by the loads of a
 /// run without the prefetch before), and in its one search, which refuses nothing.
 fn assert_later_format_reads_its_own_loads(argv: &[&str]) {
-    for formats in [["8", "6"], ["11", "6"], ["8", "5"]] {
+    assert_later_formats_read_their_own_loads(argv, &[["8", "6"], ["11", "6"], ["8", "5"]]);
+}
+
+/// [`assert_later_format_reads_its_own_loads`] for the calls `lists`.
+fn assert_later_formats_read_their_own_loads(argv: &[&str], lists: &[[&str; 2]]) {
+    for formats in lists {
         let formats = formats.map(|outfmt| (outfmt, false));
         assert_formats_as_alone(argv, &formats);
         assert_owned_formats_as_alone(argv, &formats);
@@ -67,8 +72,10 @@ fn assert_split_later_format_reads_its_own_loads(program: &str) {
 #[test]
 fn a_blastn_format_after_one_without_reads_reads_its_own_loads() {
     assert_split_later_format_reads_its_own_loads("blastn");
-    // A weak id of one database (`PD-LOSAT-NCBI-DEFECTS #2285`, "What stays", item 5).
-    assert_later_format_reads_its_own_loads(&[
+    // A weak id of one database (`PD-LOSAT-NCBI-DEFECTS #2285`, "What stays", item 5). Outfmt 5
+    // alone refuses its two subjects, which follow each other in the hits and whose ids match (as
+    // row `db.id.blastn.joined.5.reject`).
+    let weak = [
         "losat",
         "blastn",
         "-query",
@@ -77,7 +84,8 @@ fn a_blastn_format_after_one_without_reads_reads_its_own_loads() {
         "tests/db_search/ids/nweak_v5",
         "-evalue",
         "1e-20",
-    ]);
+    ];
+    assert_later_formats_read_their_own_loads(&weak, &[["8", "6"], ["11", "6"]]);
 }
 
 #[test]

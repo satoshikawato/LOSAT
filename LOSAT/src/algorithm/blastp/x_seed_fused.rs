@@ -4139,7 +4139,7 @@ where
 
 /// The probe's form (compile-time): 1 all inline; 2 cells of eight or more out of line; 3 = 2 with
 /// 1-3 / 4-7; 4 = 2 with today's loop and last hits; 5 cells of 3-7 out of line; 6 both out of line.
-const X_FORM: u32 = 2;
+const X_FORM: u32 = 3;
 /// The most hits of a cell that go one after the other.
 const X_FORM_FEW: usize = if X_FORM == 3 { 3 } else { 2 };
 

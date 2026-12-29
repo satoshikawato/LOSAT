@@ -541,6 +541,7 @@ export LOSAT_X_TBXBOARD=1
 export LOSAT_X_TBXCTXTABLE=1
 export LOSAT_X_TBXEXTBATCH=256
 export LOSAT_X_TBXFEWGROUPS=1
+export LOSAT_X_TBXFRAMEPAR=1
 export LOSAT_X_TBXHITBF=1
 export LOSAT_X_TBXHITSTEP=1
 export LOSAT_X_TBXKMERGE=1
@@ -3293,11 +3294,13 @@ Rebuilding less:
   subject has not yet put its units on the board; a chain's thread does the same with its groups and sorts,
   with `rayon::spawn` helper jobs that take one group of any set each and are spawned one after the other
   (at most one queued per board). An
-  item makes no pool call and waits for nothing, so a thread that waits for the items others took blocks
-  outside the pool, and no subject's chain runs nested inside an item (the caller of a batch's subject
-  loop still waits for its broadcast in the pool, as before): before, the chain of a batch that was not
-  the last one (`LOSAT_X_TBXPIPE`'s pipe chains, which link without the pool) linked its groups one after
-  the other on one thread, and on AP027131+AP027132+AP027133 x AP027133+AP027078+AP027131 at 16 threads
+  item makes no pool call and waits for nothing (the windows of a subject's frames, `LOSAT_X_TBXFRAMEPAR`, which
+  go on the board too, take only the two short locks that hand them out, always in the same order), so a thread
+  that waits for the items others took blocks outside the pool, and no subject's chain runs nested inside an
+  item (the caller of a batch's subject loop still waits for its broadcast in the pool, as before):
+  before, the chain of a batch that was not the last one (`LOSAT_X_TBXPIPE`'s pipe chains, which link
+  without the pool) linked its groups one after the other on one thread, and on
+  AP027131+AP027132+AP027133 x AP027133+AP027078+AP027131 at 16 threads
   the search ended with batch 0's self pair (AP027131 x AP027131: groups of 165,637, 161,243, 131,690 and
   122,349 HSPs) linking on one thread after every unit had run. Its units run the same function on the
   same unit and are kept by unit index, groups are disjoint slices whose kernels read their group only, a
@@ -4161,6 +4164,57 @@ Rebuilding less:
   sequences, N runs) 11.59 -> 9.75 s (NCBI `-db` 10.05 s), max RSS 257 -> 107 MiB (NCBI 162 MiB); the same
   with the genome FASTA as `-subject` 12.96 -> 11.39 s, 328 -> 217 MiB; 10 transcripts x the zebrafish cDNA
   database 62.74 -> 61.62 s, 46 -> 45 MiB.
+- `LOSAT_X_TBXFRAMEPAR=1` (TBLASTX, speed; in the strict set from the pull request that added it, 2026-12-26
+  (perf/spd-wasm-w4tbx); `=0` makes the frames in the one pass before it) makes a subject's six frames in windows on
+  the threads of the run (`tblastx/translation.rs` `x_subject_frames`, `x_frames_on_pool`; the preliminary frames and
+  the letters' frames of `tblastx/subjects.rs`). Cause removed: one thread translated the whole subject before the
+  subject's units went to the pool, while the other threads waited (in the Web engine, a 493 nt cDNA against the
+  4.6 Mb MG1655 genome: 16.2 % of the run at one thread and 28.6-36.2 % at 8 threads).
+  Windows: a window holds 196,608 codon starts and reads the two letters after them; the residues of its codon starts
+  have indices of their own in each frame, so the windows run in any order on any thread and give the frames of the
+  one pass. A thread takes the next window's residues from what is left of the six frames, so the split allocates
+  nothing for a record.
+  Threads (`x_each_on_pool`): in a native search with threads the windows go to the search's board
+  (`LOSAT_X_TBXBOARD`), before any unit, because a thread of the subject loop that has no subject left takes items
+  from the board only; without a board (LOSAT Web, `LOSAT_X_TBXBOARD=0`) they are jobs of the pool; a search of one
+  thread makes them one after another, and an only window stays on its thread.
+  Codons: the two residues of a codon (forward and reverse complement) are read with one table read per letter
+  (`x_codon_words`) in place of two. On wasm32 the codons of one residue class in a window are a call of their own
+  (`x_translate_codons`), as are the loops over a record's letters and draws, so that V8's optimized code is used from
+  an early call on (the reason is at `LOSAT_X_BNPACKPAR`).
+  Ambiguous letters of a record that keeps its letters draw from one `CRandom` in letter order, as NCBI does
+  (blast_objmgr_tools.cpp:427-474). The letters that draw are counted per window on the same threads, in the one walk
+  that also tells whether the record has a letter other than A, C, G and T. The windows are taken in order, and each
+  starts with the generator's state at its first letter: the state that the window before hands on when its letters
+  are resolved, or, when it is still at work, that window's own start advanced by the number of its letters that draw
+  (`XResolvedWindows`). So a thread that makes every window takes no draw twice but those of the two letters past a
+  window's end, and no draw is stored.
+  Memory beyond the frames: one window of letters (192 KiB) per thread, allocated once and kept to the end of the
+  run (the pool's threads end with it: the command's one search, or all the searches of a library or Web call; the
+  calling thread frees its own at the end of its search), and one number per window of a record of two or more windows
+  that keeps its letters.
+  The form holds for every subject at every thread count (no rule). The windows help one long subject, several
+  subjects while a thread of the loop has no subject of its own, and LOSAT Web. They do not help at one thread, for
+  subjects of one window (up to 196,610 bases), while every thread searches a subject of its own, or where the search
+  of a long query takes most of the run.
+  `LOSAT_TIMING`'s translate phase measures the same span; with `LOSAT_X_STATS=1` a `[X_STATS] TBXFRAMEPAR
+  board_sets= pool_sets= caller_sets= one_pass_sets=` line gives the sets of frames made in windows on the board (a set
+  of one window, which stays on its thread, counts there too), in
+  windows as jobs of the pool, in windows by a search of one thread, and in the one pass.
+  Tests: the lib tests of `tblastx::translation` (`frames_on_the_pool_are_the_frames_of_the_one_pass`: lengths 0 to 10
+  and around the window borders, every IUPAC code, three genetic codes; `codon_words_give_the_residues_of_every_byte`;
+  `windows_run_on_the_pool_threads`; `windows_of_the_subjects_of_a_loop_run_on_its_threads`) and of
+  `tblastx::subjects` (`record_frames_on_the_pool_are_those_of_the_one_pass`,
+  `windows_resolve_the_same_bases_in_every_order`, `letters_are_counted_as_they_draw`, `skipped_draws_are_draws`,
+  `fills_give_the_pool_form_the_frames_of_the_one_pass`), and `LOSAT/tests/tblastx_frame_par.rs` (a frozen NCBI
+  BLAST+ report of a subject of two windows; two such subjects, with and without the board; a subject with N blocks
+  and IUPAC codes read by `-subject`, `-db`, `-lcase_masking`, `-outfmt 11` and `LOSAT_X_TBXSTORE=0`; the default and
+  `=0` at one and four threads, with the counters).
+  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation); against dev on the
+  workstation, a short query x the EDL933 genome (`-subject`, `-db`, `-lcase_masking`, `-outfmt 11`) runs 17-20 %
+  fewer instructions at one thread, 14-17 % at 4 and 13-15 % at 8, a query set x MG1655 at 4 threads 1.6 % fewer, a
+  database of short records the same, the peak RSS of all within the spread of two equal builds; the wall and peak
+  RSS at 1, 8 and 16 threads are in the pull request's tables.
 - `LOSAT_X_TBXRESOLVE=1` (TBLASTX, speed; in the strict set from the pull request that added it, 2026-10-24;
   `=0` turns it off) the preliminary frames of a `-subject` (or `run_local`) record with a letter other than A,
   C, G and T (`Subjects::x_preliminary_frames`) read the base of each letter of one
@@ -4190,7 +4244,7 @@ Rebuilding less:
   more threads a second thread packs while the reader reads, natively), the records keep their deflines and no
   letters, and the search reads the stores as it reads a database's sequences (`Subjects::Stored`): the
   preliminary frames from the packed bases (NCBI's compressed subject: an ambiguous base resolved by
-  `CRandom(length)`, the bases `x_resolved_record_frames` gives a record), the letter frames and the report rows
+  `CRandom(length)`, the bases `x_record_frames` gives a record), the letter frames and the report rows
   from the stored letters (`report::SubjectLetters::Stored`, ordinals `0..n`); the numbers of the subject set, the
   warnings of records without letters and the outfmt 0 prolog read the stores' lengths. Before, the letters of
   the whole set (one byte per base) were held for the whole run. Conditional: `run_local` (LOSAT Web, the

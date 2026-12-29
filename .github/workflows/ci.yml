@@ -24,6 +24,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The limit of pull request runs (a limit: Owner, 2026-12-27; five and this form: Owner-delegated,
+# 2026-12-28): at most five of each long job run at once for pull requests, those into main left out,
+# here and in web.yml. LOSAT and gbdraw share the account's 40 jobs. A run takes one of five slots (its run number
+# modulo 5), and each long job waits as `pending`, on no runner, for the job of the same name of the
+# runs before it in its slot (`queue: max` keeps up to 100 waiting; without it GitHub cancels all but
+# the newest). Two runs can meet in a slot while another slot is free. A push to dev or main, a run by
+# hand and a pull request into main have a slot of their own and never wait here; so has a run whose
+# slot was not set. A new job of more than about two minutes takes the same lines: test_ci_scope.py.
 jobs:
   # What a pull request needs of the jobs below, from the files it changes (LOSAT/tests/ci_scope.py):
   # a pull request of documents or of LOSAT Web alone ran every Rust test, about 90 job-minutes
@@ -38,7 +46,17 @@ jobs:
       parts: ${{ steps.scope.outputs.parts }}
       shards: ${{ steps.scope.outputs.shards }}
       workflows: ${{ steps.scope.outputs.workflows }}
+      slot: ${{ steps.slot.outputs.slot }}
     steps:
+      # The place of this run under the limit (the comment above `jobs`).
+      - id: slot
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" != main ]; then
+            slot=$(( GITHUB_RUN_NUMBER % 5 ))
+          else
+            slot="run-$GITHUB_RUN_ID"
+          fi
+          echo "slot=$slot" >> "$GITHUB_OUTPUT"
       # Depth 2: a pull request's merge commit and its parents. No file contents but the script's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +78,9 @@ jobs:
   rust-lint:
     name: rust lint
     needs: [scope]
+    concurrency:
+      group: pr-limit-ci-rust-lint-${{ needs.scope.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-latest
     # About twice the longest of 59 passing runs (21.8 min with a cold cache, 2026-11-11).
     timeout-minutes: 45
@@ -120,6 +141,31 @@ jobs:
         run: python3 LOSAT/tests/check_program_edges.py --root .
       - name: Program-edge ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
+      # The dev that GitHub merged this pull request with, for the checks below that compare with it:
+      # the first parent of the merge commit checked out. The event's base sha can be older (run
+      # 47262321417), and an older base leaves the room that fixes merged since have freed. The
+      # shallow checkout hides the parents, so they are read from the commit itself. Empty outside
+      # a pull request into dev: a promotion into main was compared when each change merged into dev.
+      - name: Base of a pull request into dev
+        id: base
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
+          if [[ ${#parents[@]} -eq 2 ]]; then
+            BASE_SHA="${parents[0]}"
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+      # No NCBI counterpart: most top-level modules of LOSAT/src/ are in one dependency cycle (SWEBOK
+      # 2026-12-22 audit), so no two of them start to name each other.
+      - name: Module-edge ratchet
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: python3 LOSAT/tests/check_module_edges.py --root . ${BASE_SHA:+--base "$BASE_SHA"}
+      - name: Module-edge ratchet tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_module_edges.py'
       # No new site that goes around a concept's one owner. NCBI environment variables, OS names as
       # text, direct output, 32-bit database lengths and fixed waits in the Web tests have no NCBI
       # counterpart. The batch driver: NCBI reads, searches and reports the query batches in one
@@ -151,23 +197,8 @@ jobs:
       # it merged into dev).
       - name: Owner-site ratchet
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
-            # Compare with the dev that GitHub merged this pull request with: the first parent of
-            # the merge commit checked out. The event's base sha can be older (run 47262321417),
-            # and an older base leaves the room that fixes merged since have freed. The shallow
-            # checkout hides the parents, so they are read from the commit itself.
-            mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
-            if [[ ${#parents[@]} -eq 2 ]]; then
-              BASE_SHA="${parents[0]}"
-            fi
-            git fetch --no-tags --depth=1 origin "$BASE_SHA"
-            python3 LOSAT/tests/check_owner_sites.py --root . --base "$BASE_SHA"
-          else
-            python3 LOSAT/tests/check_owner_sites.py --root .
-          fi
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: python3 LOSAT/tests/check_owner_sites.py --root . ${BASE_SHA:+--base "$BASE_SHA"}
       - name: Owner-site ratchet tests
         run: |
           python3 -m unittest discover -s LOSAT/tests -p 'test_check_owner_sites.py'
@@ -362,17 +393,10 @@ jobs:
       # list item or table row.
       - name: Decision fragments
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
-            # The shallow checkout hides the parents, so they are read from the commit itself.
-            mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
-            if [[ ${#parents[@]} -eq 2 ]]; then
-              BASE_SHA="${parents[0]}"
-            fi
-            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if [[ -n "$BASE_SHA" ]]; then
             # A pull request that merges main into dev brings the fragments of main's.
             git fetch --no-tags --depth=1 origin main
             python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$BASE_SHA" --pr "$PR_NUMBER" \
@@ -395,20 +419,13 @@ jobs:
       # 1,000 lines or its cap (LOSAT/tests/function_size_limit.rs). Pull requests are not tested
       # together before they merge, and three times in three days two that each kept the bounds made a
       # function one line too long on dev (2026-12-24 to 12-26). So a pull request into dev may not
-      # lengthen a function to less than 20 lines below its bound (Owner, 2026-12-26). The base is the
-      # dev that GitHub merged the pull request with, as in the owner-site ratchet. The script compiles
-      # that one test file, not the crate.
+      # lengthen a function to less than 20 lines below its bound (Owner, 2026-12-26). The base is that
+      # of step `base`. The script compiles that one test file, not the crate.
       - name: Function-size margin
         if: needs.scope.outputs.cargo == 'true' && github.event_name == 'pull_request' && github.base_ref == 'dev'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
-          if [[ ${#parents[@]} -eq 2 ]]; then
-            BASE_SHA="${parents[0]}"
-          fi
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 -I LOSAT/tests/check_function_size.py --root . --base "$BASE_SHA"
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: python3 -I LOSAT/tests/check_function_size.py --root . --base "$BASE_SHA"
       - name: Function-size margin tests
         if: needs.scope.outputs.cargo == 'true'
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_function_size.py'
@@ -484,6 +501,9 @@ jobs:
     name: cargo test (build ${{ matrix.part }})
     needs: [scope]
     if: needs.scope.outputs.parts != '[]'
+    concurrency:
+      group: pr-limit-ci-rust-tests-${{ matrix.part }}-${{ needs.scope.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-latest
     # About twice the longest build of 60 passing runs (9.4 min, 2026-11-11) with a cold cache.
     timeout-minutes: 40
@@ -547,6 +567,9 @@ jobs:
   rust-tests-run:
     name: cargo test (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.shards }})
     needs: [scope, rust-tests]
+    concurrency:
+      group: pr-limit-ci-rust-tests-run-${{ matrix.part }}-${{ matrix.shard }}-${{ needs.scope.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-latest
     # About three times the longest shard of 65 passing runs of the three-shard form (8.7 min,
     # 2026-11-12/13); a shard here runs about a quarter of those tests.
@@ -746,6 +769,11 @@ jobs:
 
   regressions:
     name: fast output regressions
+    # For the slot alone. When `scope` fails, this job is skipped and `rust` fails.
+    needs: [scope]
+    concurrency:
+      group: pr-limit-ci-regressions-${{ needs.scope.outputs.slot || github.run_id }}
+      queue: max
     runs-on: ubuntu-24.04
     # About twice the longest of 60 passing runs (34.7 min, 2026-11-27; 16.1 min on 2026-11-11).
     timeout-minutes: 70
@@ -759,8 +787,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ -n "$BASE_SHA" ]]; then
-            # The base branch that GitHub merged this pull request with, as in `Owner-site ratchet`: the
-            # event's base sha can be older, and the diff then holds what others merged since (#2227
+            # The base branch that GitHub merged this pull request with, as in job rust-lint's step
+            # `base`: the event's sha can be older, and the diff then holds what others merged since (#2227
             # changed 2 files, was seen to change 12 and ran every program for 36 minutes).
             if git rev-parse --quiet --verify 'HEAD^2' > /dev/null; then
               BASE_SHA=$(git rev-parse 'HEAD^1')

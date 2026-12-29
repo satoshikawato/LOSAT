@@ -190,7 +190,7 @@ impl<'a> BlastpDbMasking<'a> {
             } else {
                 Vec::new()
             },
-            program: args.app.name(),
+            program: args.program_name(),
             error: Mutex::new(None),
         })
     }

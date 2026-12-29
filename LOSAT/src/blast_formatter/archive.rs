@@ -21,7 +21,7 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::FxHasher;
 
 use super::archive_out;
 use super::formatter_options::FormatterOptions;
@@ -55,7 +55,7 @@ use crate::report::archive::read::{
     seq_align_id, Archive, ArchiveReader, Message, Search, Severity, Stop,
 };
 use crate::report::archive::writer::FLUSH_BYTES;
-use crate::report::db_subject::{handle_key, HandleKey, Shown};
+use crate::report::db_subject::Shown;
 use crate::report::ostream::{ObjectPieces, ReportStream, ReportWrite, Site};
 use crate::report::query_warnings::{write_posts_part, HitPosts, PartCarry};
 use crate::report::run_files::OpenFiles;
@@ -78,7 +78,8 @@ use crate::report::serial::seqalign::{
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
 use crate::seqdb::{DbList, DbUse, SeqDb, SeqDbError, SeqType, TaxidList};
-use crate::seqid::defline_set::{compare, Sic};
+use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
+use crate::seqid::relation::AddedHandles;
 use crate::seqid::ParsedSeqId;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
@@ -1805,7 +1806,10 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
                 ("seq", bioseq) if bioseq.field(member::bioseq::ID).item(0).is_none() => {
                     return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into())
                 }
-                ("seq", _) => 1,
+                ("seq", bioseq) => {
+                    add_bioseq(Bioseq::of(bioseq), "query Bioseq")?;
+                    1
+                }
                 _ => {
                     return Err(NativeError::std_exception(
                         "Cannot have multiple queries in a PSSM",
@@ -1850,7 +1854,8 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
 // NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:891-904
 /// The request's Bioseq `bioseq` added to NCBI's scope: two ids of one handle in it
 /// (`gb|AB000001.1|` and `emb|AB000001.1|`, `lcl|a` and `lcl|A`) throw, and the run ends before
-/// the object's first byte (NCBI BLAST+ 2.17.0 exit status 255, every output format).
+/// the object's first byte (NCBI BLAST+ 2.17.0 exit status 255, in every output format that adds
+/// it: an XML or JSON document adds the `-subject` Bioseqs of its first object only).
 fn add_bioseq(bioseq: Bioseq<'_>, role: &str) -> anyhow::Result<()> {
     check_bioseq_ids(bioseq, role).map_err(|error| match error {
         RenderError::Exception(exception) => NativeError::exception(&exception).into(),
@@ -1898,7 +1903,9 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// (`SetupSubjects_OMF`), which reads each subject Bioseq whole, in order
 /// (`queries::check_setup_letters`, by the program's subject molecule, `GetSubjectEncoding`;
 /// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
-/// and the title are those of the first added Bioseq that holds it ([`found_subject`]). A Bioseq
+/// and the title are those of the first added Bioseq that holds it (`AddedHandles::first_holder`;
+/// itself where no two share an id, [`ids_meet`], and for a best id without a handle here, a `giim`
+/// id, where NCBI's scope finds none and ends the run: `Cannot resolve gim|5: unknown`). A Bioseq
 /// of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no data`
 /// (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the found one's first
 /// title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or JSON document
@@ -1938,13 +1945,15 @@ fn setup_subjects(
         }
     };
     let bioseqs = subject.bioseqs();
-    let mut added = FxHashMap::default();
+    let ids_of = |at: usize| bioseqs[at].ids();
+    let added = ids_meet(&bioseqs).then(|| {
+        let ids = (0..bioseqs.len()).flat_map(|at| ids_of(at).map(move |id| (at, id)));
+        AddedHandles::new(ids, ids_of)
+    });
     for (index, &bioseq) in bioseqs.iter().enumerate() {
-        let found = if bioseqs.len() > 1 {
-            found_subject(&mut added, &bioseqs, index)
-        } else {
-            bioseq
-        };
+        let first =
+            (added.as_ref()).and_then(|added| added.first_holder(bioseq.best_id()?, ids_of));
+        let found = bioseqs[first.unwrap_or(index)];
         let end: anyhow::Error = match check_setup_letters(bioseq, found, protein) {
             // The location of the subject is `0` to `length - 1` of its declared length
             // (`s_ConvertSubjects2TSeqLocVector`): after a read, `GetLength` of one that declares
@@ -1990,31 +1999,18 @@ fn setup_subjects(
     Ok((warnings, None))
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-246
-// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1389-1431
-/// The Bioseq that NCBI's scope of the `-subject` Bioseqs `bioseqs` finds for the location of the
-/// one at `at` (the id that `FindBestChoice` with `BestRank` picks): the first added that holds
-/// the id's handle, whatever place the id has in it, itself where no earlier one does. `added`
-/// holds the first Bioseq of each handle before `at`; the ones after it are never found, as the
-/// one at `at` holds the id. An id without a handle here (a `giim` id, `handle_key`) names no
-/// Bioseq of `added`: a sequence whose best id it is, is read from itself, where NCBI's scope
-/// finds none and ends the run (`Cannot resolve gim|5: unknown`, exit status 3).
-fn found_subject<'a>(
-    added: &mut FxHashMap<HandleKey, usize>,
-    bioseqs: &[Bioseq<'a>],
-    at: usize,
-) -> Bioseq<'a> {
-    let best = bioseqs[at].best_id();
-    let mut found = at;
-    for id in bioseqs[at].ids() {
-        if let Some(handle) = handle_key(id) {
-            let first = *added.entry(handle).or_insert(at);
-            if best.is_some_and(|best| std::ptr::eq(best, id)) {
-                found = first;
-            }
-        }
+/// Whether two ids of the `-subject` Bioseqs `bioseqs` share a key of `CSeq_id::Match`, as two ids
+/// of one handle do: elsewhere each id has one holder.
+fn ids_meet(bioseqs: &[Bioseq<'_>]) -> bool {
+    if bioseqs.len() < 2 {
+        return false;
     }
-    bioseqs[found]
+    let mut keys = Vec::with_capacity(bioseqs.len());
+    for id in bioseqs.iter().flat_map(|bioseq| bioseq.ids()) {
+        match_keys_hashed::<FxHasher>(id, |key| keys.push(key));
+    }
+    keys.sort_unstable();
+    keys.windows(2).any(|two| two[0] == two[1])
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-255

@@ -2000,3 +2000,27 @@ fn a_subject_with_two_ids_of_one_handle_ends_the_run_as_it_is_added() {
     assert!(check("local str \"a\", local str \"b\"").is_ok());
     assert!(check("giim { id 5 }, giim { id 5 }").is_ok());
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:170-187
+// The query of a PSSM is added as the others are (NCBI BLAST+ 2.17.0, `psiblast -in_pssm -db`
+// archive with `lcl|q1` and `lcl|Q1`, 2026-12-29: exit status 255 at -outfmt 0, 5, 6 and 11).
+#[test]
+fn a_pssm_s_query_with_two_ids_of_one_handle_ends_the_run() {
+    let check = |ids: &str| {
+        let text = format!(
+            "PssmWithParameters ::= {{ pssm {{ isProtein TRUE, numRows 28, numColumns 1, \
+             byRow FALSE, query seq {{ id {{ {ids} }}, inst {{ repr raw, mol aa, length 1, \
+             seq-data ncbieaa \"M\" }} }} }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::PSSMWITHPARAMETERS, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        check_queries(&Queries::Pssm(value.expect("a PSSM")))
+    };
+    assert!(check("local str \"q1\", local str \"b\"").is_ok());
+    let (exit, text) = native(check("local str \"q1\", local str \"Q1\"").expect_err("NCBI ends"));
+    assert_eq!(exit, 255, "{text}");
+    assert!(
+        text.contains("duplicate Bioseq id lcl|Q1 present in"),
+        "{text}"
+    );
+}

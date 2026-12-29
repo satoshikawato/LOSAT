@@ -1530,7 +1530,7 @@ struct WeakHandle<'i> {
 impl AddedHandles {
     /// The handles of the ids `added` (each with its Bioseq, in the order the Bioseqs were added);
     /// `ids_of` gives the ids of a Bioseq.
-    fn new<'i, 'j, I>(
+    pub(crate) fn new<'i, 'j, I>(
         added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
         ids_of: impl Fn(usize) -> I,
     ) -> Self
@@ -1591,6 +1591,22 @@ impl AddedHandles {
                         .any(|held| has_handle(held, handle))
             })
             .map(|(_, item)| item)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
+    /// The first added Bioseq that holds the handle of the id `id`, `None` where none does or the
+    /// id has none here (a `giim` id, `mask_handle_key`); `ids_of` gives the ids of a Bioseq.
+    pub(crate) fn first_holder<'j, I>(
+        &self,
+        id: &ParsedSeqId,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<usize>
+    where
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
+        with_handle_key(id, |handle| {
+            self.holder(hash_handle_bytes(handle), handle, &ids_of)
+        })?
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468

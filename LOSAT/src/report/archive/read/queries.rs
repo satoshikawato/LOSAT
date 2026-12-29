@@ -28,7 +28,7 @@ use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
 use crate::seqid::label::{bioseq_fasta, fasta};
-use crate::seqid::mask_handle::{handle_fasta_is_own, mask_handle_key};
+use crate::seqid::mask_handle::{handle_fasta_is_own, handle_tree, mask_handle_key};
 use crate::seqid::model::ParsedSeqId;
 use crate::sequence::FastaLines;
 
@@ -645,8 +645,15 @@ fn check_entry_ids<'a>(
 /// request): NCBI's exception where two of its ids have one handle. A `giim` id, whose handle
 /// depends on the ids made before it, leaves it unchecked.
 pub(crate) fn check_bioseq_ids(bioseq: Bioseq<'_>, role: &str) -> Result<(), RenderError> {
-    let decided = || bioseq.ids().all(|id| mask_handle_key(id).is_ok());
-    if bioseq.ids().nth(1).is_none() || !decided() {
+    // One handle is of one tree, so ids of a tree each have a handle each.
+    let mut trees = 0u32;
+    let one_tree = bioseq.ids().any(|id| {
+        let tree = 1 << handle_tree(id);
+        let held = trees & tree != 0;
+        trees |= tree;
+        held
+    });
+    if !one_tree || !bioseq.ids().all(|id| mask_handle_key(id).is_ok()) {
         return Ok(());
     }
     check_entry_ids(std::iter::once(bioseq), role)
@@ -979,8 +986,9 @@ impl LetterSink for Lines<'_> {
 /// has 0 letters too), the exceptions of the read of the location's letters (`letters_in`: where
 /// the found one ends before them, `cannot locate segment at <its length>`; its fills, from the
 /// first letter, are the setup's: `of6_slen_short` of agent E3, 2026-11-27, `reference out of
-/// range of Seq-inst data: 1024`; a coding that does not convert, `of6_c_*`: `Incompatible sequence codings: 8 -> 4`), then for a
-/// protein the residues past NCBIstdaa's 28 codes (`invalid_residues`, `of6_s_*`).
+/// range of Seq-inst data: 1024`; a coding that does not convert, `of6_c_*`: `Incompatible
+/// sequence codings: 8 -> 4`), then for a protein the residues past NCBIstdaa's 28 codes
+/// (`invalid_residues`, `of6_s_*`).
 pub(crate) fn check_setup_letters(
     asker: Bioseq<'_>,
     found: Bioseq<'_>,

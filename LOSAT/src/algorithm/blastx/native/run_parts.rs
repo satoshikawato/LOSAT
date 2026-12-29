@@ -410,7 +410,7 @@ impl ArchiveBatch<'_> {
                         options.gapped,
                         // The archive reads no title besides the Seq-aligns' (no prefetch;
                         // RPSTBLASTN still stays `Reports`).
-                        ReportedAsks::of_archive(options),
+                        (ReportedAsks::of_archive(options), None),
                         (&mut *diagnostics, Some(handle), &mut |read, diagnostics| {
                             read.write(diagnostics, Some(handle))
                         }),

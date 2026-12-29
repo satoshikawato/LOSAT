@@ -1021,6 +1021,7 @@ fn matching_ids_are_refused_by_the_neighbours_of_each_pattern_occurrence() {
             phi
         });
         let checked = titles.check_joined_hits(
+            0,
             (&lists, phi.as_ref()),
             (
                 crate::algorithm::common::database::JoinedHits {

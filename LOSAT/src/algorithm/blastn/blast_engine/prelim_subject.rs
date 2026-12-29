@@ -56,10 +56,10 @@ use super::{
     calculate_blastn_context_statistics, database, diag_hash_insert_window,
     encode_iupac_to_blastna, merge_prelim_hit_lists, na_scan, next_subject_chunk, prelim_hsp_list,
     prelim_subject_best_hit, read_db_seq_ranges, two_stage_scan, ungapped_subject_stage, x_diag_lv,
-    x_hits_full, x_pair_seed, BlastnSubjectRef, BlastnTiming, ContextKarlin, DiagStruct,
-    GapAlignScratch, HspListSplit, PrelimHit, PrelimReap, QueryContext, QueryContextIndex,
-    SubjectChunk, SubjectChunkStatus, SubjectCtx, SubjectScratch, SubjectSplitState, UngappedHit,
-    COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
+    x_hits_full, x_pair_seed, x_qgroup_par, BlastnSubjectRef, BlastnTiming, ContextKarlin,
+    DiagStruct, GapAlignScratch, HspListSplit, PrelimHit, PrelimReap, QueryContext,
+    QueryContextIndex, SubjectChunk, SubjectChunkStatus, SubjectCtx, SubjectScratch,
+    SubjectSplitState, UngappedHit, COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::alignment::x_greedy_prelim::{hard_letters, XPrelimSubject};
@@ -139,8 +139,10 @@ pub(super) struct PrelimBatch<'a> {
     pub(super) use_dp: bool,
     pub(super) x_drop_gapped: i32,
     pub(super) min_diag_separation: i32,
-    /// The initial hits that the word finder saved in every chunk of the batch (NCBI's
-    /// `good_init_extends`; they size the next batch).
+    /// The initial hits that the word finder saved in the chunks of the batch (NCBI's
+    /// `good_init_extends`; they size the next batch): of a subject set's chunks as each is searched
+    /// (`chunk_hsp_list`), of a database's after its scan, which counts them by block
+    /// (`ScanEnd::counted`).
     pub(super) good_init_extends: &'a AtomicU64,
     /// The parallel shape: whether the pool has two threads or more, whether it searches the
     /// subjects in parallel, its threads and the pool, the query group tasks (LOSAT_X_QGROUPPAR),
@@ -499,11 +501,12 @@ impl<'a> ScanBatch<'a> {
 /// The trace id and the one-byte letters have no NCBI counterpart.
 pub(super) struct PrelimSubject<'a> {
     /// The subject: its index in the batch, its trace id (made only for the debug and trace lines),
-    /// its packed letters, its letters one per byte for the greedy aligner (`XPrelimSubject`),
-    /// whether it has lowercase masks, and the overlap of its chunks.
+    /// the block that lends it (`None` for a subject set's), its packed letters and its letters one
+    /// per byte for the greedy aligner (`XPrelimSubject`), whether it has lowercase masks, and the
+    /// overlap of its chunks.
     pub(super) s_idx: usize,
     pub(super) s_id: &'a str,
-    pub(super) s_seq_packed_full: &'a [u8],
+    pub(super) block: Option<&'a database::PrelimBlock<'a>>,
     pub(super) x_prelim_subject: &'a XPrelimSubject<'a>,
     pub(super) subject_masked: bool,
     pub(super) dbseq_chunk_overlap: usize,
@@ -577,7 +580,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     let &PrelimSubject {
         s_idx,
         s_id,
-        s_seq_packed_full,
+        x_prelim_subject,
         ..
     } = subject;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
@@ -597,7 +600,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     let subject_masked = chunk.masked;
 
     let packed_offset = chunk.offset / COMPRESSION_RATIO;
-    let s_seq_packed = &s_seq_packed_full[packed_offset..];
+    let s_seq_packed = &x_prelim_subject.packed_full()[packed_offset..];
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
     // (`scan.debug_enabled`: BLEMIR_DEBUG or LOSAT_DEBUG_BLASTN.)
@@ -935,7 +938,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         gap_scratch,
         subject_scratch,
         reuse_prelim_hits,
-        batch.good_init_extends,
+        true,
     );
     // Suppress unused variable warnings when not in debug mode
     let _ = (
@@ -962,13 +965,15 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
 }
 
 /// The HSP list of a chunk from the initial hits that its word finder saved
-/// (`subject_scratch.ungapped_hits`), counted into `good_init_extends` (they size the next
-/// batch). A chunk without an initial hit ends with an empty list, as NCBI's chunk loop goes on to
-/// the next chunk after its word finder: the saved hits counted are none, and nothing else runs
-/// for the chunk: no sort, no gapped stage and its interval tree, no HSP list, and no merge into
-/// the subject's list or best-hit filter (`collect_subject_prelim` skips both for an empty list,
-/// as NCBI's `continue` does). The empty list returned is the scratch's own buffer when the owner
-/// reuses it (`collect_subject_prelim` puts it back), as the gapped stage's empty list was.
+/// (`subject_scratch.ungapped_hits`), counted where `counted` (NCBI's `good_init_extends`, which
+/// sizes the next batch): with the block of a database's sequence, which a scan that stops before it
+/// drops (`ScanEnd`), or with the batch's for a subject set. A chunk without an initial hit ends
+/// with an empty list, as NCBI's chunk loop goes on to the next chunk after its word finder: the
+/// saved hits counted are none, and nothing else runs for the chunk: no sort, no gapped stage and
+/// its interval tree, no HSP list, and no merge into the subject's list or best-hit filter
+/// (`collect_subject_prelim` skips both for an empty list, as NCBI's `continue` does). The empty
+/// list returned is the scratch's own buffer when the owner reuses it (`collect_subject_prelim`
+/// puts it back), as the gapped stage's empty list was.
 /// LOSAT's `-verbose` line of the gapped stage (no NCBI counterpart) is still written for the
 /// chunk, with no extension. An ungapped (`-ungapped`) search makes the chunk's HSP list from its
 /// initial hits (`prelim_hsp_list::ungapped_hsp_list`); a gapped one sorts them
@@ -986,11 +991,12 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     gap_scratch: &mut GapAlignScratch,
     subject_scratch: &mut SubjectScratch,
     reuse_prelim_hits: bool,
-    good_init_extends: &AtomicU64,
+    counted: bool,
 ) -> Vec<PrelimHit> {
     let &PrelimSubject {
         s_idx,
         s_id,
+        block,
         x_prelim_subject,
         ..
     } = subject;
@@ -1019,27 +1025,44 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             Vec::new()
         };
     }
-    if UNGAPPED {
-        return prelim_hsp_list::ungapped_hsp_list(
-            ungapped_hits,
-            batch.query_contexts,
-            chunk,
-            good_init_extends,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1689
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:106-112
+    if counted {
+        let good_init_extends = block.map_or(batch.good_init_extends, |block| block.extensions);
+        good_init_extends.fetch_add(
+            ungapped_hits.len() as u64,
+            std::sync::atomic::Ordering::Relaxed,
         );
+    }
+    if UNGAPPED {
+        return prelim_hsp_list::ungapped_hsp_list(ungapped_hits, batch.query_contexts, chunk);
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1692
     // The initial hits sorted by score for the gapped loop, or grouped by query for its
-    // query group tasks (LOSAT_X_QGROUPPAR), and counted
+    // query group tasks (LOSAT_X_QGROUPPAR)
     // (`prelim_hsp_list::sort_ungapped_hits_for_gapped`).
-    let (x_census, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
-        ungapped_hits,
-        batch.query_contexts,
-        batch.x_qgroup_batch,
-        reuse_prelim_hits,
-        batch.queries,
-        good_init_extends,
-    );
+    let x_per_query = if !batch.x_qgroup_batch {
+        prelim_hsp_list::PerQuery::No
+    } else if reuse_prelim_hits && !batch.use_parallel {
+        prelim_hsp_list::PerQuery::FromStart
+    } else if x_qgroup_par::any() {
+        prelim_hsp_list::PerQuery::WhenIdle
+    } else {
+        prelim_hsp_list::PerQuery::No
+    };
+    // EXPERIMENT (LOSAT_X_BNQGANY): the chunk tasks' stages are its own.
+    if x_per_query == prelim_hsp_list::PerQuery::WhenIdle && !reuse_prelim_hits {
+        crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", true);
+    }
+    let (x_census, x_order, x_asks, total_ungapped) =
+        prelim_hsp_list::sort_ungapped_hits_for_gapped(
+            ungapped_hits,
+            batch.query_contexts,
+            x_per_query,
+            batch.x_ahead_window.filter(|_| reuse_prelim_hits),
+            batch.queries,
+        );
     // No NCBI counterpart: the clock of the gapped stage, read only by LOSAT_TIMING's
     // `gapped_ns` and the `-verbose` line (`prelim_hsp_list::gapped_hsp_list`), so it is read
     // only when one of them is on (NCBI's engine reads no clock; the scan's clock is kept the same
@@ -1073,6 +1096,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
         &prelim_hsp_list::GappedDrive {
             x_census: &x_census,
             x_order: &x_order,
+            x_asks,
             gapped_start_time,
         },
         ungapped_hits,
@@ -1080,7 +1104,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             interval_tree: &mut subject_scratch.x_tree,
             gap_scratch,
             greedy_align_scratch: &mut subject_scratch.greedy_align_scratch,
-            x_helper_scratch: Some(&mut subject_scratch.x_ahead_scratch),
+            x_may_have_helpers: true,
             prelim_hits,
         },
     )
@@ -1212,6 +1236,19 @@ pub(super) fn record_first_error(error_cell: &ErrorCell, at: ErrorAt, error: any
     let mut first = error_cell.lock().expect("the error cell is not poisoned");
     if first.as_ref().is_none_or(|(smallest, _)| at < *smallest) {
         *first = Some((at, error));
+    }
+}
+
+/// No NCBI counterpart: drops the error of the batch's error cell where its sequence is not before
+/// the ordinal id `end`, at which the database's scan stopped (`ScanEnd::stopped_at`). The cell keeps
+/// the first error by ordinal id, so none of a sequence before `end` is lost.
+pub(super) fn drop_errors_from(error_cell: &ErrorCell, end: u32) {
+    let mut first = error_cell.lock().expect("the error cell is not poisoned");
+    if first
+        .as_ref()
+        .is_some_and(|((ordinal, _), _)| *ordinal >= end)
+    {
+        *first = None;
     }
 }
 
@@ -1773,7 +1810,7 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     let prelim_subject = PrelimSubject {
         s_idx,
         s_id,
-        s_seq_packed_full,
+        block: subject.block,
         x_prelim_subject: &x_prelim_subject,
         subject_masked,
         dbseq_chunk_overlap,

@@ -39,7 +39,9 @@ use rayon::prelude::*;
 use crate::algorithm::blastn::coordination::SubjectMetadata;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnHspList, BlastnOutputFormat};
 pub(super) use crate::algorithm::common::database::PreliminaryReadError;
-use crate::algorithm::common::database::{self as shared, ParsedShown, ReportedHeader};
+use crate::algorithm::common::database::{
+    self as shared, titled_parsed, ParsedShown, ReportedHeader, ScanEnd,
+};
 use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
 use crate::blastinput::db_mask::{DbMaskOption, ResolvedMask};
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -397,7 +399,7 @@ impl BlastnDatabase {
     /// sentinel bytes (no copy). A read error is the preliminary search's.
     pub(super) fn with_blastna<T>(
         &self,
-        block: &PrelimBlock,
+        block: &PrelimBlock<'_>,
         ordinal: u32,
         hard_mask: Option<i32>,
         masks: &mut MaskBlock,
@@ -1431,13 +1433,19 @@ fn mask_hard_letters(blastna: &mut [u8], masks: &[(u32, u32)], ranges: &[(usize,
 /// A block of the preliminary stage as its sequences lend it (`BlastnSubjectRef::block`): what that
 /// stage reads of a sequence after its scan (the letters of an `-ungapped` search's re-evaluation)
 /// comes from here, without a read of the files again.
-pub(super) struct PrelimBlock {
+pub(super) struct PrelimBlock<'a> {
     /// The sequences of the block, whose masks are read once for all of them
     /// (`BlastnDatabase::stored_masks`).
     pub(super) range: BlockRange,
     /// The stored data of those sequences (held here, not behind a second reference: every sequence
     /// of every database search reads its place through it).
     sequences: SequenceBlock,
+    /// The initial hits that the word finder saved in the chunks of those sequences
+    /// (`prelim_subject::chunk_hsp_list`), which the block's scan hands over with its results
+    /// (`ScanEnd::counted`): NCBI's count holds none of a block that its scan never read.
+    /// A reference: a counter inside the block costs an ungapped search 2 to 4 instructions per
+    /// sequence.
+    pub(super) extensions: &'a std::sync::atomic::AtomicU64,
 }
 
 /// Sequence `i` of `block` as the preliminary stage reads it: its length and its stored 2-bit data,
@@ -1451,7 +1459,7 @@ pub(super) struct PrelimBlock {
 /// in the running application's name), so that this function stays as small as dev's, which its
 /// callers inline (an out-of-line call per sequence cost megablast 0.02 % of its instructions).
 fn block_subject<'a>(
-    block: &'a PrelimBlock,
+    block: &'a PrelimBlock<'a>,
     i: usize,
 ) -> std::result::Result<BlastnSubjectRef<'a>, SeqDbError> {
     let (packed, length) = block.sequences.nucleotide_packed_len(i)?;
@@ -1468,7 +1476,8 @@ fn block_subject<'a>(
 
 /// Reads the block `range` into the buffer `bytes` (`x_read_block`) and searches its sequences in
 /// order with `scratch`: the results that `search` keeps go to `found` with their ordinal ids.
-/// Whether the block stopped at a negative length is returned; the first read error ends the block.
+/// Returns whether the block stopped at a negative length and its count of initial hits; the first
+/// read error ends the block.
 /// The one loop over a block's sequences, for one thread, the rounds and the window
 /// (`x_db_stream.rs`). The compiler decides on inlining it: `#[inline(never)]` cost 7 instructions
 /// per sequence.
@@ -1479,12 +1488,17 @@ fn search_block<T, R>(
     scratch: &mut T,
     search: &impl Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
     mut found: impl FnMut(u32, R),
-) -> Result<bool> {
+) -> Result<ScanEnd> {
     let read_error = |error| search_read_error(error, database.program);
     let sequences = x_read_block(&database.db, range, bytes).map_err(read_error)?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     let stopped = sequences.stopped_at_negative();
-    let block = PrelimBlock { range, sequences };
+    let extensions = std::sync::atomic::AtomicU64::new(0);
+    let block = PrelimBlock {
+        range,
+        sequences,
+        extensions: &extensions,
+    };
     for i in 0..block.sequences.len() {
         let ordinal = block.range.first_ordinal + i as u32;
         let subject = block_subject(&block, i).map_err(read_error)?;
@@ -1496,8 +1510,14 @@ fn search_block<T, R>(
             found(ordinal, result);
         }
     }
+    let end = ScanEnd::of_block(
+        range,
+        block.sequences.len(),
+        stopped,
+        extensions.load(std::sync::atomic::Ordering::Relaxed),
+    );
     x_done_kept_block(block.sequences, bytes);
-    Ok(stopped)
+    Ok(end)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
@@ -1528,6 +1548,11 @@ fn search_block<T, R>(
 /// threads claim the blocks in ordinal order and one of them hands the results over in that
 /// order while the others search the next blocks, at most a window of blocks ahead
 /// (`x_db_stream.rs`, exactness argument in its header).
+///
+/// Returns where a negative length stopped the scan, and the initial hits of the blocks up to there
+/// (`ScanEnd`). With `parallel` the threads can have searched later blocks by then: nothing of them
+/// reaches `merge` or the count, and what `search` noted elsewhere of a sequence from that ordinal
+/// id on is the caller's to drop (`SubjectPasses::prelim_into`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
@@ -1536,7 +1561,7 @@ pub(super) fn search_blocks<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -1608,7 +1633,7 @@ fn search_rounds<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -1617,6 +1642,7 @@ where
 {
     let db = &database.db;
     let round_blocks = pool.threads().saturating_mul(blocks_per_thread).max(1);
+    let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     loop {
         let mut round: Vec<BlockRange> = Vec::with_capacity(round_blocks);
@@ -1630,15 +1656,15 @@ where
         if round.is_empty() {
             break;
         }
-        let found: Vec<Result<(Vec<(u32, R)>, bool)>> = pool.install(|| {
+        let found: Vec<Result<(Vec<(u32, R)>, ScanEnd)>> = pool.install(|| {
             round
                 .par_iter()
                 .map_init(
                     || XWorker::new(new_scratch()),
-                    |worker, &range| -> Result<(Vec<(u32, R)>, bool)> {
+                    |worker, &range| -> Result<(Vec<(u32, R)>, ScanEnd)> {
                         let XWorker { scratch, bytes } = worker;
                         let mut kept = Vec::new();
-                        let stopped = search_block(
+                        let block_end = search_block(
                             database,
                             range,
                             bytes,
@@ -1648,7 +1674,7 @@ where
                                 kept.push((ordinal, result));
                             },
                         )?;
-                        Ok((kept, stopped))
+                        Ok((kept, block_end))
                     },
                 )
                 .collect()
@@ -1656,17 +1682,17 @@ where
         // The sequences that keep nothing change no hit list, so the order of the
         // merges is the one-thread order.
         for block_results in found {
-            let (kept, stopped) = block_results?;
+            let (kept, block_end) = block_results?;
             for (ordinal, result) in kept {
                 merge(ordinal, result);
             }
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-            if stopped {
-                return Ok(());
+            if end.extend(block_end) {
+                return Ok(end);
             }
         }
     }
-    Ok(())
+    Ok(end)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
@@ -1689,7 +1715,12 @@ pub(super) fn first_read_error(database: &BlastnDatabase, end: u32) -> Option<an
         };
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = sequences.stopped_at_negative();
-        let block = PrelimBlock { range, sequences };
+        let extensions = std::sync::atomic::AtomicU64::new(0);
+        let block = PrelimBlock {
+            range,
+            sequences,
+            extensions: &extensions,
+        };
         for i in 0..block.sequences.len() {
             if let Err(first) = block_subject(&block, i) {
                 return Some(search_read_error(first, program));
@@ -1705,7 +1736,7 @@ pub(super) fn first_read_error(database: &BlastnDatabase, end: u32) -> Option<an
 
 /// `search_blocks` with blocks of at most `block_bytes` and rounds of `blocks_per_thread`
 /// blocks per thread (with LOSAT_X_BNDBSTREAM, the window of `x_db_stream.rs` instead of
-/// rounds).
+/// rounds). Returns what `search_blocks` returns.
 #[allow(clippy::too_many_arguments)]
 fn search_blocks_of<T, R, I, K, M>(
     database: &BlastnDatabase,
@@ -1716,7 +1747,7 @@ fn search_blocks_of<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -1768,9 +1799,10 @@ where
     let mut scratch = new_scratch();
     // The block buffer, kept from one block to the next (`x_read_block`).
     let mut bytes = Vec::new();
+    let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
-        let stopped = search_block(
+        let block_end = search_block(
             database,
             range,
             &mut bytes,
@@ -1778,12 +1810,12 @@ where
             search,
             &mut *merge,
         )?;
-        if stopped {
+        if end.extend(block_end) {
             break;
         }
         next_ordinal = range.end_ordinal();
     }
-    Ok(())
+    Ok(end)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203
@@ -1803,9 +1835,10 @@ where
 /// ambiguity codes, `SequenceBlock::nucleotide_blastna`, dropped after the sequence), and
 /// what `traceback` returns of each, in the order of `listed`. With `parallel` the
 /// sequences are searched in parallel, and each takes a scratch that no worker holds (or makes
-/// one when none is idle) and gives it back when its traceback ends: the stage makes about one
-/// scratch per worker (a few more when a worker waiting in a sequence's nested parallel stage
-/// traces another sequence). Before, `map_init` made one per rayon task, and rayon cuts a list
+/// one when none is idle) and gives it back when its traceback ends: the stage makes at most one
+/// scratch per worker (a worker that waits for other threads inside a sequence's traceback runs no
+/// other job of the pool, `utils/xitems.rs`, so it holds one sequence at a time). Before,
+/// `map_init` made one per rayon task, and rayon cuts a list
 /// into about twice as many tasks as threads and cuts a task again each time a thread steals
 /// from it (megablast, 100 queries against 16S rRNA `-db`, 16 threads: 22,032 scratches for
 /// 49,137 listed sequences, each with its offset pairs, about 100 KiB filled with zeros, and
@@ -2216,23 +2249,26 @@ impl BlastnDatabase {
     /// (`shared::Utf8Read::of_read`), then NCBI's posts of the titles that its Seq-aligns read
     /// (`shared::batch_title_parts`, or those before a failed read,
     /// `blastinput::app::ErrorAfterBatchReports::title_posts`); into `loads`: where its prefetch
-    /// loads the subjects (`prefetch`: `shared::TitleReads::Prefetched`), the posts of those loads,
-    /// or LOSAT's refusal of them, which follow those posts where the prefetch does not stop
-    /// (`shared::TitlePosts`). Returned: that first read of such a header, which the run alone of
-    /// every format makes before the batch's loads (`shared::Utf8Read::reach`), whether this call
-    /// posted its warning or not. The error is `read_titles`'.
+    /// loads the subjects (`title_reads`: `shared::TitleReads::Prefetched`), the posts of those
+    /// loads, or LOSAT's refusal of them, which follow those posts where the prefetch does not stop
+    /// (`shared::TitlePosts`). `batch_scope`: the batch's queries, which NCBI's scope finds before
+    /// it loads a subject with their id. Returned: that first read of such a header, which the run
+    /// alone of every format makes before the batch's loads (`shared::Utf8Read::reach`), whether this
+    /// call posted its warning or not. The error is `read_titles`'.
     pub(super) fn batch_titles(
         &self,
         fetched: Option<crate::seqdb::SeqLocation>,
         hit_lists: &mut [Option<BlastnHitList>],
         (titles, posts): (&mut DatabaseTitles, &mut crate::report::diag_log::Posts),
         loads: &mut Result<crate::report::diag_log::Posts>,
-        prefetch: bool,
+        title_reads: shared::TitleReads,
         hits_only: bool,
+        batch_scope: &shared::LoadScope<'_>,
     ) -> Result<Option<shared::Utf8Read>> {
         let aligned = drop_unaligned(self, hit_lists);
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
-        let read = read_titles(self, hit_lists, earlier, titles, hits_only);
+        let mut subjects = shared::BatchSubjects::default();
+        let read = read_titles(self, hit_lists, earlier, (titles, &mut subjects), hits_only);
         let first = shared::Utf8Read::of_read(&read, Option::as_ref);
         let warning =
             shared::Utf8Read::post_of(first, &self.db, self.taxdb.prefix("blastn").as_deref());
@@ -2271,7 +2307,15 @@ impl BlastnDatabase {
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
+            Some(shared::PrefetchLookups::now(&self.taxdb)),
+            (
+                title_reads,
+                subjects.listed(),
+                shared::ParsedOf {
+                    named: batch_scope.named,
+                    of: &|ordinal| batch_scope.load_of(titled_parsed(titles, ordinal as usize)),
+                },
+            ),
             self.program,
         )?;
         posts.append(&parts.seq_aligns);
@@ -2321,7 +2365,9 @@ pub(super) fn drop_unaligned(
 // before; a batch without hits reads no header. A title read in an earlier batch is not
 // read again: the header file stays open, and the title is the same.
 /// Reads the definition lines of the sequences that the final hit lists `hit_lists` of a
-/// query batch name, in NCBI's order, into `titles` (`common::database::read_header`). A reader
+/// query batch name, in NCBI's order, into `titles` (`common::database::read_header`), and lists
+/// the batch's `subjects` with a Seq-align, each once (`shared::BatchSubjects`, for its prefetch;
+/// a subject whose HSPs all have score 0 is read here and has none). A reader
 /// error of NCBI's own is an `ErrorAfterBatchReports` (it fails the batch); LOSAT's refusals are errors
 /// of their own. The batch's first read of a record with a UTF8String where a VisibleString is
 /// expected, its fetches' and Seq-aligns' (`earlier`) or these, is returned
@@ -2330,7 +2376,7 @@ pub(super) fn read_titles(
     database: &BlastnDatabase,
     hit_lists: &[Option<BlastnHitList>],
     earlier: shared::EarlierUtf8,
-    titles: &mut DatabaseTitles,
+    (titles, subjects): (&mut DatabaseTitles, &mut shared::BatchSubjects),
     hits_only: bool,
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
@@ -2341,7 +2387,12 @@ pub(super) fn read_titles(
         };
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
         for hsp_list in &hit_list.hsplist_array[..count] {
-            if titles.contains_key(&hsp_list.oid) {
+            let aligned = || {
+                let mut hsps = hsp_list.hsps.iter();
+                hsps.any(|hsp| crate::core::blast_hits::has_seqalign(hsp.raw_score))
+            };
+            if !subjects.unlisted_read(hsp_list.oid, aligned) || titles.contains_key(&hsp_list.oid)
+            {
                 continue;
             }
             // The search of the repeats of `-filtering_db` (`hits_only`) has no data loader: its
@@ -2412,9 +2463,15 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             && !shared::prefetch_always_off_at(prefetch, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Blastn,
-            output_formats
-                .iter()
-                .map(|format| format.report_format() as i32),
+            output_formats.iter().map(|format| {
+                (
+                    format.report_format() as i32,
+                    shared::rows_load_subject(
+                        format.tabular_spec(),
+                        crate::blastinput::app::Program::Blastn,
+                    ),
+                )
+            }),
             limit,
         ),
         scopes_apart: shared::FormatBatches::scopes_apart(
@@ -3048,14 +3105,6 @@ fn run_reads(
     shared::RunReads::new(loads, prefetch, &spans, key, ordinals.len()).reads(reports)
 }
 
-/// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
-fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubject> {
-    match titles.get(&u32::try_from(ordinal).ok()?) {
-        Some(ReportedHeader::Parsed(subject)) => Some(subject),
-        _ => None,
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1406-1414
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:80-83
 // The formatter reads a database sequence from its Bioseq: the stored 2-bit data, or with
@@ -3253,6 +3302,20 @@ pub(super) fn reported_subjects(
             .as_ref()
             .map_or(shared::RankReads::Loaded, |reads| reads[rank as usize])
     };
+    // Before the next batch's Seq-aligns, where the call's reports are one batch's (the report
+    // stream's): the loads of the last batch, which `batch_titles` took before this walk. Formats
+    // that read nothing of a subject load none that no batch's prefetch reads.
+    shared::narrow_title_loads(
+        &database.db,
+        |ordinal| titled_parsed(titles, ordinal as usize),
+        |ordinal| match (&rank_reads, ordinals.binary_search(&ordinal)) {
+            (_, Ok(_)) if !reads.shown(shown, ordinal).resolves_subject() => {
+                shared::RankReads::SeqAligns
+            }
+            (Some(reads), Ok(rank)) => reads[rank],
+            _ => shared::RankReads::Loaded,
+        },
+    );
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();

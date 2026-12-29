@@ -1444,6 +1444,39 @@ fn a_failed_header_read_marks_the_oid_list_of_the_search() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// Line LIB-SESSION: the mark of a failed header read (`Volume::header_read_failed`) and the posts
+/// of the search's reads are a held database's search state (`seqdb::held`). A later search that
+/// stands for a run of its own starts without the mark, so a failure of its set-up owes no line of
+/// the alias files' id lists, and its own failed read owes them again; a later query batch reads
+/// NCBI's one `CSeqDB`, whose list stays built. Red without the volumes' marks in
+/// `SeqDb::search_state`.
+#[test]
+fn a_held_databases_later_search_starts_without_the_failed_header_reads_before() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let mut db = crate::seqdb::SeqDb::open(
+        dir.join("dpigsl").to_str().unwrap(),
+        crate::seqdb::SeqType::Protein,
+    )
+    .unwrap();
+    let lines = db.oid_list_cerr().to_vec();
+    assert!(!lines.is_empty());
+    let state = db.search_state();
+    assert!(db.read_header(0).is_err());
+    db.begin_search(&state, true);
+    assert!(db.header_read_failed(), "a later batch");
+    assert!(db.search_built_oid_list(), "a later batch");
+    for search in ["the first search's lines", "a later search's own"] {
+        assert_eq!(db.take_failed_search_cerr(), lines, "{search}");
+        db.set_up_search_oid_list();
+        db.begin_search(&state, false);
+        assert!(!db.header_read_failed(), "{search}");
+        assert!(!db.search_built_oid_list(), "{search}");
+        assert!(db.take_failed_search_cerr().is_empty(), "{search}");
+        assert!(db.read_header(0).is_err());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
 /// A build of the OID list by a lookup of LOSAT's own (`SeqDb::build_oid_list`) is not one of
 /// NCBI's search: a search that fails after it owes no line (`SeqDb::take_failed_search_cerr`),
 /// nor does an RPS batch (`SeqDb::take_failed_header_read`); the search's first request of OIDs

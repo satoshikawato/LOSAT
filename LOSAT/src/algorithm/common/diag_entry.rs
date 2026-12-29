@@ -160,9 +160,9 @@ impl DiagCell for (i32, bool) {
 //
 // The sums and differences wrap (two's complement i32): that is what `+` and `-` do in release
 // builds (no overflow checks), and what NCBI's arithmetic on its `subject_offset` (a `Uint4`) gives.
-// LOSAT_X_BPDIAG's batches give the same outcomes per lane, and their tests compare with this
-// function on offsets whose sum passes 2^31 - 1; LOSAT_X_BPDEFER's do so below 2^30 and run only
-// there (`XDiagMode::in_range`).
+// LOSAT's batches give the same outcomes per lane: the scalar and the 128-bit ones for every sum
+// (their tests compare with this function past 2^31 - 1), the AVX2 ones below 2^30, and they run
+// only there (`XCellTest::in_range`).
 #[inline(always)]
 pub(crate) fn x_test_hit<C: DiagCell>(
     entry: &mut C,

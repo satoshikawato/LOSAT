@@ -88,6 +88,11 @@
 //!   two or more threads builds its own thread pool for the call and cannot start from inside
 //!   a Rayon worker; one of one thread can. Searches may run on several threads of a process at
 //!   once; each has its own pool and its own outputs.
+//! - A call that searches a database opens it once: the searches of its formats, a format's or an
+//!   archive's run alone and its query batches ([`run_batches`]) read that one opening, as the
+//!   command line's run reads one opening for all its query batches. A search that is refused right
+//!   after its opening, before it starts, can close the database; the call's next search then opens
+//!   it again.
 //! - The environment variables that the command line reads (`LOSAT_X_*` performance switches,
 //!   which change no output; the diagnostic variables of `docs/agents/diagnostics.md`) are read
 //!   here too. Each search call runs NCBI's application start at its beginning, as the command
@@ -197,11 +202,14 @@ pub(crate) mod alone;
 mod batches;
 mod describe;
 pub(crate) mod error;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 mod id;
 pub(crate) mod input;
 mod parts;
 // The shared local search entry of the command line and the web ABIs: each program's `run_local`
 // and the routing of its outputs. It speaks the engine's types, so it stays outside the API.
+pub(crate) mod held;
 pub(crate) mod local_blast;
 mod program;
 mod run;
@@ -223,7 +231,7 @@ pub use input::{
     QueryError, Role,
 };
 pub use program::Program;
-pub(crate) use run::{report_counts_of, search_groups};
+pub(crate) use run::{report_counts_of, search_database, search_groups};
 pub use run::{
     run, run_collect, run_collect_written, run_to_file, Failed, HspRecord, Outcome, QueryRounds,
     QueryStats, Report, Strand,

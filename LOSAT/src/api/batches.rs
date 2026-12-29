@@ -113,17 +113,15 @@ type BatchSizes = LoopBatchSizes;
 
 /// The batch sizes of `command`, as its running application reads them (`GetQueryBatchSize`,
 /// `Program::fixed_query_batch_size`), also where it runs another program's strategy; BLASTN's
-/// application's over a database reads the call's settings (`start`).
-fn batch_sizes(
-    command: &Commands,
-    inputs: Inputs<'_>,
-    start: &CallStart,
-) -> anyhow::Result<BatchSizes> {
+/// application's over a database reads the call's settings and its database (`start`,
+/// `api::held`: the opening that the first batch's search takes).
+fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<BatchSizes> {
+    let settings = start.settings();
+    let (command, databases) = start.command_and_databases();
     Ok(match command {
         Commands::Blastn(args) => match args.database_name() {
             Some(name) => {
-                let settings = start.settings();
-                QueryBatchSizes::of_database(args, &name, &settings)?
+                QueryBatchSizes::of_database(args, &name, &settings, &mut databases.blastn)?
             }
             None => QueryBatchSizes::of_subjects(args, inputs.subject)?,
         },
@@ -132,7 +130,8 @@ fn batch_sizes(
         Commands::Tblastx(args) => crate::algorithm::tblastx::blast_engine::library_batch_sizes(
             args,
             inputs.subject,
-            &start.settings(),
+            &settings,
+            &mut databases.tblastx,
         )?,
         Commands::Blastx(_) => BatchSizes::Fixed(query_batch_size(
             crate::algorithm::blastx::QUERY_BATCH_SIZE as u32,
@@ -215,6 +214,10 @@ impl FormatObserver for BatchObserver {
 
 /// The search of one query batch at a time (`run_batches`). Each `next` searches one batch; a
 /// caller that drops the iterator stops the search there.
+///
+/// Between two `next` calls the iterator keeps the database that its batches share open. It closes
+/// as soon as the last batch has been searched, a batch has failed or the run has ended, before
+/// that `next` returns, or when the iterator is dropped.
 pub struct Batches<'a> {
     search: &'a Search,
     inputs: Inputs<'a>,
@@ -280,9 +283,16 @@ pub struct Batches<'a> {
 /// ends such a run with exit status 6 after its reports. A batch in which the run ends with exit status 0 and no message (a database header
 /// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
 /// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
-/// batch, the run's own), what the command line writes to its standard error up to that end. A batch is searched by one `run_local` call, each with its own thread pool of
-/// `-num_threads` threads; of a database, each opens the database again, so what NCBI writes once
-/// per run about a taxonomy database comes with every batch that reads one.
+/// batch, the run's own), what the command line writes to its standard error up to that end. A
+/// batch is searched by one `run_local` call, each with its own thread pool of `-num_threads`
+/// threads. Of a database, the batches read the one that the call opened (`api::held`; for its
+/// first batch, or for the size of that batch where BLASTN's application reads the database for
+/// it), as the command line's batches read its run's one opening. They read one taxonomy database too: what NCBI writes once
+/// per run about its files (a wrong magic number, a count that does not fit the size) comes with
+/// the first batch that looks a taxid up. The error of its last entry (`Offset error at end of
+/// taxdb file.`), which NCBI writes where a volume of the database looks that entry up and does
+/// not hold it from a lookup before, comes with every batch that looks it up: a batch does not
+/// know the lookups of the batches before.
 ///
 /// What a batch that fails wrote before its error is [`Batches::failed_diagnostics`];
 /// [`run_batches_written`] gives what the call wrote before an error of its start.
@@ -364,11 +374,12 @@ pub fn run_batches_written<'a>(
     // 208-221 reads it for a FASTA query only).
     let sizes = match inputs.query_file {
         Some(_) => BatchSizes::Fixed(1),
-        None => match batch_sizes(command, inputs, &start) {
+        None => match batch_sizes(inputs, &mut start) {
             Ok(sizes) => sizes,
             Err(error) => return Err(failed(Error::search(&error), start_messages)),
         },
     };
+    let command = start.command_ref();
     let query_range = query_range_of(command);
     let skipped = lengths
         .iter()
@@ -563,9 +574,8 @@ impl Batches<'_> {
     /// `Batch::diagnostics` holds them for a batch that ends; empty while no step failed, and for
     /// the error after the last batch (a PSSM save's, a post's to the file of `-logfile`), which
     /// writes nothing before it. With the `diagnostics` of the batches before, it is what
-    /// [`run`](super::run()) writes to its diagnostics before the same error, but for what NCBI
-    /// writes once per run about a taxonomy database, which comes with every batch that reads one
-    /// ([`run_batches`]).
+    /// [`run`](super::run()) writes to its diagnostics before the same error, but for the error of
+    /// a taxonomy database's last entry, which can come with more batches ([`run_batches`]).
     pub fn failed_diagnostics(&self) -> &[u8] {
         &self.failed_diagnostics
     }
@@ -684,6 +694,7 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Blastp(args) => {
+                args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
@@ -780,7 +791,7 @@ impl Batches<'_> {
         let (finished, subject_rows) = match observer.parts.finish_with_rows(
             self.search.program(),
             inputs,
-            &collected,
+            collected,
             query_range,
             ordinals.as_deref(),
             self.hsps_before,
@@ -811,6 +822,13 @@ impl Batches<'_> {
             },
             false,
         ))
+    }
+
+    /// Whether the batches have read all the query records and their end: no batch follows. An end
+    /// of the records that the last batch did not meet (it reached its size) is a batch of its own,
+    /// and queries without a record are one call: NCBI's `Query is Empty!`.
+    fn read_all(&self) -> bool {
+        self.next_query >= self.lengths.len() && self.searched_one && !self.end_pending
     }
 
     /// The end of the batches of a run that ended without an error: once, LOSAT's error of a
@@ -856,10 +874,7 @@ impl Iterator for Batches<'_> {
                 subject_rows: Vec::new(),
             }));
         }
-        // Queries without a record are one call: NCBI's `Query is Empty!`. An end of the records
-        // that the last batch did not meet (it reached its size) is a batch of its own.
-        let done = self.next_query >= self.lengths.len() && self.searched_one && !self.end_pending;
-        if self.finished || done {
+        if self.finished || self.read_all() {
             // After the last batch, the run ends (`end_run`) once; a run that ends without an
             // error then ends its posts to the file of `-logfile` (`log_end`) once.
             if !std::mem::replace(&mut self.finished, true) {
@@ -884,6 +899,11 @@ impl Iterator for Batches<'_> {
         // A run that ends with an error keeps it (`RunLog::end`).
         self.log_end_due &= batch.is_ok();
         self.finished = !matches!(batch, Ok((_, false)));
+        // The caller can hold the iterator after its last batch: the database closes now. The end
+        // of the run (`end_run`, `log_end`) does not read it.
+        if self.finished || self.read_all() {
+            self.start.end_searches();
+        }
         Some(batch.map(|(batch, _)| batch))
     }
 }

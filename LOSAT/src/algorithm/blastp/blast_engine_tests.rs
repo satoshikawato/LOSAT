@@ -695,6 +695,7 @@ fn make_blastp_args() -> BlastpArgs {
         gap_trigger: None,
         sum_stats: false,
         first_query_ordinal: 0,
+        one_query_batch: false,
         batch_scope: None,
         psiblast_pssm: None,
         formatting: Default::default(),
@@ -4680,6 +4681,7 @@ fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds(
         before_prefetch: prefetch == DomainPrefetch::None,
         db_walk: None,
         prefetch,
+        db_read: None,
     };
     reports.domain_results = Some(section(DomainPrefetch::Batch(2)));
     assert_eq!(reports.batch_seq_aligns(|| 1), 2);
@@ -4720,6 +4722,7 @@ fn a_call_whose_formats_read_no_subject_resolves_them_only_where_its_own_limit_p
         before_prefetch: true,
         db_walk: None,
         prefetch: DomainPrefetch::None,
+        db_read: None,
     });
     assert!(!resolves(reports.prefetch_limit(None)));
     assert!(!resolves(reports.prefetch_limit(Some(1))));

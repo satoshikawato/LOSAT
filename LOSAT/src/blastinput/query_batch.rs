@@ -2342,7 +2342,8 @@ struct MetQueries {
 struct ListedQueries {
     listed: rustc_hash::FxHashSet<usize>,
     /// Of a read that goes over its input twice (`QueryScopes::reads_twice`): in the second, the queries
-    /// that a later batch's meet, listed with their own batch; in the first `None`, and `missed` takes them.
+    /// that a later batch's meet, listed with their own batch; in the first `None`, and `missed` takes them
+    /// (from the first one on it lists nothing, so that it goes on to the last one).
     ahead: Option<Vec<usize>>,
     missed: Vec<usize>,
 }
@@ -2379,6 +2380,13 @@ impl ListedQueries {
         self.listed.extend(met.iter().map(|&(item, _)| item));
         let (of_before, of_batch) =
             firsts.split_at(firsts.partition_point(|&first| first < before));
+        if earlier.is_none() && self.ahead.is_none() {
+            // What this read would tell is not known without them: the second one lists them all.
+            self.missed.extend_from_slice(of_before);
+            if !self.missed.is_empty() {
+                return;
+            }
+        }
         let mut told = of_before.is_empty();
         if let Some(earlier) = earlier.filter(|_| !told) {
             let mut given = 0;
@@ -2387,9 +2395,6 @@ impl ListedQueries {
                 list(believed, Meets::New.read_as(contents, true));
             });
             told = given == of_before.len();
-        } else if self.ahead.is_none() {
-            self.missed.extend_from_slice(of_before);
-            told = true;
         }
         let (mut met, mut firsts) = (met.iter().peekable(), of_batch.iter().peekable());
         for (place, (believed, _, is_searched)) in records.enumerate() {

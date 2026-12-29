@@ -13,7 +13,8 @@ use crate::blastinput::query_batch::RefusedFormats;
 use crate::report::db_subject::{is_acc_ver, text_accession};
 use crate::report::query_bioseq::{FoundWriter, FoundWriters};
 use crate::seqid::mask_handle::{
-    general_info_id, handle_fasta_is_own, info_spelling, packed_family, PackedFamily,
+    general_info_id, handle_is_own, info_doc_type, info_letters, info_spelling, packed_family,
+    InfoSpelling, PackedFamily,
 };
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::{exact_handle_key, OwnKeys};
@@ -203,7 +204,8 @@ struct Noted {
 /// name or an accession of more than 64 letters, a patent's, and a long local or general id's. Two text ids
 /// of one name and handle differ in the letter case of the name alone, so one of the two has a lower-case
 /// letter: of the queries, most of which no report names again, those alone are listed, 8 bytes each, and of
-/// the others a bit of the key. They are compared once a report writes a find ([`Self::read`]).
+/// the others a bit of the key. They are compared once a report writes a find ([`Self::read`]), by their
+/// spelling, not by a hash of it ([`NamedId`]).
 #[derive(Debug, Default)]
 struct NamedIds {
     /// In the order read: the sequences and records, the queries that [`may_be_first`], and those whose
@@ -217,6 +219,8 @@ struct NamedIds {
     kept: KeyBits,
     /// The scope's keys of the queries' ids that are not listed.
     upper: KeyBits,
+    /// The spellings that an id's bits do not hold ([`NamedId::spelling`]).
+    long: LongSpellings,
 }
 
 impl NamedIds {
@@ -235,13 +239,13 @@ impl NamedIds {
                 return;
             }
         }
-        let Some(mut named) = NamedId::of(id, key) else {
+        let Some(mut named) = NamedId::of(id, key, &mut self.long) else {
             return;
         };
         // A record in the letters of such a query, noted after the queries, shows as itself.
         named.set(NamedId::AFTER_UPPER, lower_name(id) && self.upper.has(key));
         named.set(NamedId::REPEATS, repeats);
-        if of_query || self.shown.insert(named) {
+        if of_query || named.letters() == NamedId::UNTOLD || self.shown.insert(named) {
             self.unread.push(named);
         }
     }
@@ -258,7 +262,11 @@ impl NamedIds {
                     place.insert(if upper { Self::UPPER } else { named.letters() });
                     upper
                 }
-                Entry::Occupied(first) => named.is_other(*first.get()),
+                // Two ids of one hash count as one handle: of two that spell alike either may stand for
+                // both, and two that do not, or of which one comes after a query of a bit, are refused.
+                Entry::Occupied(first) => {
+                    named.is_other(*first.get()) || named.has(NamedId::AFTER_UPPER)
+                }
             };
             if misread {
                 verdict.note_spelling(named.has(NamedId::REPEATS), named.has(NamedId::LINES));
@@ -274,31 +282,39 @@ impl NamedIds {
 
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:161-170, 193-200, 300-312
 // (`m_Variant`, the letter case, which `operator==` does not compare and `GetSeqId` gives back)
-/// An id as [`NamedIds`] lists it, in hashes: 40 bits of its handle, and 20 of what NCBI shows of it in the
-/// spelling of the first id of its handle that its scope read: the letters of a name, a patent whole (its
-/// country's letter case), and of any id the letters after its first 64 (`mask_handle::info_spelling`; of a
-/// general id those of its database, whatever its number, `mask_handle::general_info_id`). A handle keeps the
-/// type (`gb`, `emb`, `dbj`) and the release of a name, and gives back the letter case of an accession, a
-/// local or general id and a PDB id (NCBI BLAST+ 2.17.0, 2026-12-28).
+/// An id as [`NamedIds`] lists it: 40 bits of its handle's hash, and in 21 what NCBI shows of it in the
+/// spelling of the first id of its handle that its scope read, exactly ([`Self::spelling`]): the letters of a
+/// name, a patent whole, and of any id the letters after its first 64 (`mask_handle::info_letters`; of a
+/// general id those of its database, whatever its number, `mask_handle::general_info_id`). So two ids of one
+/// handle that are spelled apart never compare alike, whatever the hash: no find is written on a hash taken
+/// for equality. Two handles of one hash may be refused as one. A handle keeps the type (`gb`, `emb`, `dbj`)
+/// and the release of a name, and gives back the letter case of an accession, a local or general id and a
+/// PDB id (NCBI BLAST+ 2.17.0, 2026-12-28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct NamedId(u64);
 
 impl NamedId {
-    /// Its name has a lower-case letter.
-    const LOWER: u64 = 1;
     /// A query that is not listed has its key, or a key of its bit.
-    const AFTER_UPPER: u64 = 2;
+    const AFTER_UPPER: u64 = 1;
     /// Description lines show its letters: not those of a name beside an accession.
-    const LINES: u64 = 4;
+    const LINES: u64 = 2;
     /// It is of a query that repeats an earlier one, whose id the reports show for it.
-    const REPEATS: u64 = 8;
-    const FLAGS: u32 = 4;
+    const REPEATS: u64 = 4;
+    const FLAGS: u32 = 3;
     const HANDLE: u32 = 40;
+    /// The letters whose case the other bits hold but one, which tells the number of a spelling
+    /// ([`LongSpellings`]).
+    const LETTERS: u32 = 64 - Self::HANDLE - Self::FLAGS - 1;
+    /// The first number of the spellings that the bits do not hold.
+    const LONG: u32 = 1 << Self::LETTERS;
+    /// A spelling past the last number of those: LOSAT does not tell whether two of a handle are spelled
+    /// alike.
+    const UNTOLD: u32 = 2 * Self::LONG - 1;
 
     /// The id `id` of the scope's key `key`, which holds all of the handle of a name but its type, the name and
     /// the release; `None` where the handle gives back all of it.
-    fn of(id: &ParsedSeqId, key: u64) -> Option<Self> {
-        let (handle, letters) = match id.textseq().filter(|_| !long_accession(id)) {
+    fn of(id: &ParsedSeqId, key: u64, long: &mut LongSpellings) -> Option<Self> {
+        let handle = match id.textseq().filter(|_| !long_accession(id)) {
             Some(text) => {
                 let name = text.name.as_ref()?;
                 let mut handle = FxHasher::default();
@@ -306,22 +322,41 @@ impl NamedId {
                 for letter in name {
                     handle.write_u8(letter.to_ascii_uppercase());
                 }
-                (handle.finish(), FxBuildHasher.hash_one(name))
+                handle.finish()
             }
-            None => {
-                let info = general_info_id(id);
-                (exact_handle_key(&info)?, info_spelling(&info)?)
-            }
+            None if handle_is_own(id) => return None,
+            None => exact_handle_key(&general_info_id(id))?,
         };
         // The high bits of a product depend on every bit of the hash.
         let mix = |hash: u64| (hash ^ (hash >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let handle = mix(handle) >> (64 - Self::HANDLE) << (64 - Self::HANDLE);
-        let letters = mix(letters) >> (Self::HANDLE + Self::FLAGS) << Self::FLAGS;
+        let letters = u64::from(Self::spelling(id, long)) << Self::FLAGS;
         let mut named = Self(handle | letters);
         let lines = id.textseq().is_none_or(|text| text.accession.is_none());
         named.set(Self::LINES, lines);
-        named.set(Self::LOWER, lower_name(id));
         Some(named)
+    }
+
+    /// Which of the letters that the handle of `id` does not give back (`mask_handle::info_letters`) are in
+    /// lower case, a bit each from the first (0: none); where one past [`Self::LETTERS`] is, or beside a
+    /// patent's document type, the number of that spelling in `long`.
+    fn spelling(id: &ParsedSeqId, long: &mut LongSpellings) -> u32 {
+        let mut bits = 0;
+        let held = info_letters(id).enumerate().all(|(at, lower)| {
+            let held = at < Self::LETTERS as usize;
+            bits |= if held { u32::from(lower) << at } else { 0 };
+            held || !lower
+        });
+        if held && info_doc_type(id).is_none() {
+            return bits;
+        }
+        let next = Self::LONG + long.len() as u32;
+        let spelling = info_spelling(id).unwrap_or_default();
+        match long.get(&spelling) {
+            Some(&number) => number,
+            None if next == Self::UNTOLD => next,
+            None => *long.entry(spelling).or_insert(next),
+        }
     }
 
     fn handle(self) -> u64 {
@@ -332,11 +367,12 @@ impl NamedId {
         (self.0 << Self::HANDLE >> (Self::HANDLE + Self::FLAGS)) as u32
     }
 
-    /// Whether its letters are others than those of the first id of its handle, `first`.
+    /// Whether its letters are others than those of the first id of its handle, `first`, or LOSAT does not
+    /// tell.
     fn is_other(self, first: u32) -> bool {
         match first {
-            NamedIds::UPPER => self.has(Self::LOWER),
-            first => first != self.letters(),
+            NamedIds::UPPER => self.letters() != 0,
+            first => first != self.letters() || first == Self::UNTOLD,
         }
     }
 
@@ -348,6 +384,10 @@ impl NamedId {
         self.0 |= if set { flag } else { 0 };
     }
 }
+
+/// The number of each spelling that a [`NamedId`]'s bits do not hold, from [`NamedId::LONG`] on in the order
+/// read: names of one form share one.
+type LongSpellings = FxHashMap<InfoSpelling, u32>;
 
 /// Whether the text id `id` has a name with a lower-case letter.
 fn lower_name(id: &ParsedSeqId) -> bool {
@@ -520,7 +560,7 @@ impl Noted {
     fn note_spelling(&mut self, id: &ParsedSeqId, query: Option<Option<u64>>, repeats: bool) {
         let named = match id.textseq() {
             Some(text) => text.name.is_some() || long_accession(id),
-            None => !handle_fasta_is_own(id),
+            None => !handle_is_own(id),
         };
         if !named {
             // Of the other ids a packed accession's handle alone does not give back what it is asked by.
@@ -624,6 +664,8 @@ impl QueryNotes<'_> {
         };
         noted.count += 1;
         let best_key = OwnKeys::of(&query.best).keys().first().copied();
+        let long = &mut noted.named.long;
+        let best_named = best_key.and_then(|key| NamedId::of(&query.best, key, long));
         noted.unread.push(QueryRead {
             best: FxBuildHasher.hash_one(&query.best),
             best_handle: exact_handle_key(&query.best),
@@ -632,7 +674,7 @@ impl QueryNotes<'_> {
             ids,
             searched: read.searched,
             repeats: read.repeats,
-            best_named: best_key.and_then(|key| NamedId::of(&query.best, key)),
+            best_named,
             named_by_version: is_acc_ver(&query.best),
         });
         if noted.verdict.wrote_find() {

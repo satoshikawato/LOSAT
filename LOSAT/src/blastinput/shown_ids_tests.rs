@@ -290,6 +290,37 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     assert_eq!(note_sequence(&shown, "lcl|b", true), ALL);
 }
 
+// A find that every format but the `-subject` archive writes refuses the archive at no later batch: it
+// shows the record as itself. One that the archive writes too, before or after, does.
+#[test]
+fn a_find_that_the_archive_does_not_write_does_not_refuse_it() {
+    use RefusedFormats::{ButArchive, Every, Lines};
+    for (finds, wanted) in [
+        (&[ButArchive][..], false),
+        (&[Lines, ButArchive], false),
+        (&[Every, ButArchive], true),
+        (&[ButArchive, Every], true),
+    ] {
+        let shown = ShownIds::default();
+        for &find in finds {
+            assert!(!shown.note_find(find).refuses_some());
+        }
+        for (id, repeats) in [("gb|KCW91010.1|KCNA", false), ("gb|KCW91010.1|", true)] {
+            let read = ReadAs {
+                contents: 0,
+                searched: true,
+                met: repeats,
+                repeats,
+            };
+            note(&shown, id, read);
+        }
+        let verdict = shown.verdict();
+        assert_eq!(by_format(verdict), ALL, "{finds:?}");
+        let archive = verdict.refuses(&FoundWriter::SubjectArchive);
+        assert_eq!(archive, wanted, "{finds:?}");
+    }
+}
+
 // What one batch's scope met is kept for a find of a later batch, also of a query that met none.
 #[test]
 fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
@@ -474,5 +505,90 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
         let named = |(of, id): (char, &str)| usize::from(of == 'q' && id.contains("KCNA"));
         let named = named(first) + named(second);
         assert!(kept <= 2 - named, "{first:?} {second:?}: {kept}");
+    }
+}
+
+// Line RG-XT item qloc-ownid, review RVQR S4: two spellings of one handle are never taken for one, also where
+// another handle has its hash (made here), in any order, nor is one spelling for two: of a long name, of a
+// patent with a document type and of a tag past its first 64 letters too, whose spelling the bits number.
+#[test]
+fn two_spellings_of_a_name_are_told_whatever_the_hash() {
+    /// How an id comes: as it is, a name after a query of its bit, a patent with a document type.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Of {
+        Id,
+        AfterUpper,
+        Typed,
+    }
+    use Of::{AfterUpper, Id, Typed};
+    let named = |text: &str, of: Of, long: &mut LongSpellings| {
+        let mut id = query(text).ids.swap_remove(0);
+        if let (ParsedSeqId::Patent(patent), Typed) = (&mut id, of) {
+            patent.cit.doc_type = Some(b"A1".to_vec());
+        }
+        let mut named = NamedId::of(&id, 1, long).unwrap();
+        named.set(NamedId::AFTER_UPPER, of == AfterUpper);
+        // One hash for every handle.
+        NamedId(named.0 << NamedId::HANDLE >> NamedId::HANDLE)
+    };
+    let misread = |unread: Vec<NamedId>| {
+        let (mut ids, mut verdict) = (NamedIds::default(), ShownVerdict::default());
+        ids.unread = unread;
+        ids.read(&mut verdict);
+        verdict.misread
+    };
+    let name = "gb||abcdefghijklmnopqrstu";
+    let last = "gb||abcdefghijklmnopqrstU";
+    let tag = |end| format!("gnl|DB|{}{end}", "a".repeat(80));
+    let (tag, other_tag) = (tag("b"), tag("B"));
+    for (ids, wanted) in [
+        (&[("gb||nam5", Id), ("gb||nam5", Id)][..], false),
+        (&[("gb||nam5", Id), ("gb||naM5", Id)], true),
+        (&[("gb||nam5", Id), ("gb||NAM5", Id)], true),
+        // Another handle of the hash between them, spelled as the first, or first of all.
+        (
+            &[("gb||nam5", Id), ("gb||nax5", Id), ("gb||naM5", Id)],
+            true,
+        ),
+        (
+            &[("gb||nax5", Id), ("gb||nam5", Id), ("gb||naM5", Id)],
+            true,
+        ),
+        (&[("gb||nax5", Id), ("gb||nam5", AfterUpper)], true),
+        (&[("pat|US|5|1", Id), ("pat|us|5|1", Id)], true),
+        (&[("pat|US|5|1", Id), ("pat|US|5|1", Id)], false),
+        (&[(name, Id), (name, Id)], false),
+        (&[(name, Id), (last, Id)], true),
+        (&[("pat|US|5|1", Typed), ("pat|US|5|1", Typed)], false),
+        (&[("pat|US|5|1", Typed), ("pat|US|5|1", Id)], true),
+        (&[(&tag, Id), (&tag, Id)], false),
+        (&[(&tag, Id), (&other_tag, Id)], true),
+    ] {
+        let long = &mut LongSpellings::default();
+        let unread = ids.iter().map(|&(id, of)| named(id, of, long)).collect();
+        assert_eq!(misread(unread), wanted, "{ids:?}");
+    }
+    // Every two spellings of a name of at most 20 letters differ in the bits, and longer names of one form
+    // share a number.
+    let mut numbers = LongSpellings::default();
+    let mut of = |name: &str| named(&format!("gb||{name}"), Id, &mut numbers).letters();
+    let (upper, mixed) = ("ABCDEFGHIJ000KLMNOPQRST", "ABCDEFGHIJ000KLMNOPQRSt");
+    assert_eq!((of(upper), of(mixed)), (0, 1 << 19));
+    let (upper, mixed) = ("ABCDEFGHIJKLMNOPQRSTUV", "aBCDEFGHIJKLMNOPQRSTUV");
+    assert_eq!((of(upper), of(mixed)), (0, 1));
+    let forms = [
+        "hypothetical_locus_tag_number_1",
+        "hypothetical_locus_tag_number_2",
+        "Hypothetical_locus_tag_number_3",
+    ];
+    assert_eq!(
+        forms.map(&mut of),
+        [0, 0, 1].map(|form| NamedId::LONG + form)
+    );
+    // Past the last number an id that comes twice is not told.
+    let untold = NamedId(u64::from(NamedId::UNTOLD) << NamedId::FLAGS);
+    assert_eq!(untold.letters(), NamedId::UNTOLD);
+    for (times, wanted) in [(1, false), (2, true)] {
+        assert_eq!(misread(vec![untold; times]), wanted);
     }
 }

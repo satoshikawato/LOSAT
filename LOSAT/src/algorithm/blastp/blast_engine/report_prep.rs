@@ -7004,8 +7004,6 @@ pub(super) struct ReportValues<'a> {
     /// are made by `run_call` after PHI-BLAST's split by pattern occurrence
     /// (`FormatReads::add_run_reads`), with the run's subject indices.
     pub(super) record_reads: Option<Box<FormatReads>>,
-    /// [`found_lookups`].
-    pub(super) found_lookups: Vec<Vec<u32>>,
     pub(super) engine_counts: EngineCounts,
     pub(super) uncut: Option<UncutLists>,
 }
@@ -7140,31 +7138,6 @@ fn seq_align_subjects(hit_list: &Option<BlastpHitList>) -> Vec<usize> {
         database::ListedTitles::reported_ranks(std::slice::from_ref(hit_list)),
     );
     subjects
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
-/// By query of the call, the `-subject` records found as a query (`ResolvedBlastpArgs::subject_finds`)
-/// that the prefetch of its batch looks up in NCBI's scope: those of `hit_lists` before the formatter's cut
-/// (`BlastpApp::prunes_after_traceback`), so also those that no report of the query shows. Empty in a run
-/// without a find and in one whose lists are not cut.
-fn found_lookups(
-    args: &ResolvedBlastpArgs,
-    hit_lists: &[Option<BlastpHitList>],
-    batch_prefetch: &BatchPrefetch,
-) -> Vec<Vec<u32>> {
-    let finds = (args.subject_finds.as_deref()).filter(|_| args.app.prunes_after_traceback());
-    let Some(finds) = finds.filter(|finds| !finds.is_empty()) else {
-        return Vec::new();
-    };
-    let looked = |(query, hit_list)| {
-        let mut subjects = match batch_prefetch.loads_one_by_one(query) {
-            true => Vec::new(),
-            false => seq_align_subjects(hit_list),
-        };
-        subjects.retain(|&subject| finds.check_name(subject as u32).is_some());
-        subjects.into_iter().map(|subject| subject as u32).collect()
-    };
-    hit_lists.iter().enumerate().map(looked).collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530 (cited at
@@ -7522,6 +7495,24 @@ impl FormatReads {
         self
     }
 
+    /// The records that NCBI's scope looks up at the call's query `query` in the run of the call's
+    /// format `index`, whose reports read them as `plan`: its loads and its PSSM's reads, by their
+    /// subject indices of the call (`first_subject`: the run's of the call's first).
+    pub(super) fn lookups_of<'a>(
+        &'a self,
+        (index, plan, args): (usize, BlastpReport, &ResolvedBlastpArgs),
+        query: usize,
+        first_subject: usize,
+        call: &'a BatchPrefetch,
+    ) -> impl Iterator<Item = u32> + 'a {
+        let reads = self.format(index, call).1;
+        let reading = (index > 0).then(|| format_report_reading(plan, args));
+        let loads = reads.format_loads(query..query + 1, reading);
+        loads
+            .chain(reads.pssm_reads(query..query + 1, false))
+            .map(move |subject| (subject - first_subject) as u32)
+    }
+
     /// The batches and the reads of the call's format `index`: the call's batches `call` and the
     /// first's reads, or the other's.
     pub(super) fn format<'a>(
@@ -7798,28 +7789,31 @@ pub(super) fn report_values<'a>(
             |span: Range<usize>| fails(span),
         ),
     );
-    let found_lookups = found_lookups(args, hit_lists, &batch_prefetch);
     // The `-subject` records that NCBI's scope reads for each query, where `-parse_deflines` read
     // their ids (`prefetch_call`'s `records_parsed`; none otherwise), by the batches of each
     // format's own run (`FormatReads`): first those that a batch's prefetch loads, before the
     // formatter's cut (`RecordReads`). The reads of a batch that reads one by one follow after
     // PHI-BLAST's split (`FormatReads::add_run_reads`, from the readings that `report_values`
     // keeps), a pairwise report's by `pairwise_read_order`. None where the run's reads cannot be
-    // refused (`BlastpReports::records_reads`).
+    // refused (`BlastpReports::records_reads`) and no record is found as a query, whose lookups
+    // before the formatter's cut and by the PSSM the check of the finds reads
+    // (`blast_engine::check_subject_finds`).
+    let checks_finds = args.app.prunes_after_traceback()
+        && (args.subject_finds.as_deref()).is_some_and(|finds| !finds.is_empty());
     let mut record_reads = (args.parse_deflines
         && listed_titles.is_none()
-        && setup.reports.records_reads())
-    .then(|| {
-        Box::new(FormatReads::of(
-            hit_lists,
-            &batch_prefetch,
-            requested_formats
-                .iter()
-                .map(|outfmt| outfmt.prefetch_format(archive_after_prefetch)),
-            prefetch_limit,
-            batches_of,
-        ))
-    });
+        && (setup.reports.records_reads() || checks_finds))
+        .then(|| {
+            Box::new(FormatReads::of(
+                hit_lists,
+                &batch_prefetch,
+                requested_formats
+                    .iter()
+                    .map(|outfmt| outfmt.prefetch_format(archive_after_prefetch)),
+                prefetch_limit,
+                batches_of,
+            ))
+        });
     // The batches of a database call's later formats that prefetch by the other answer.
     let other_batches = (database.is_some() && requested_formats.len() > 1)
         .then(|| {
@@ -8065,7 +8059,6 @@ pub(super) fn report_values<'a>(
         psi_found_before,
         psiblast_hits_found,
         record_reads,
-        found_lookups,
         engine_counts,
         uncut,
     })

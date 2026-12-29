@@ -13659,22 +13659,22 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone.
 /// `described` gives the subjects whose description lines each pairwise format of the call writes
 /// for a query (`report_prep::described_subjects`), asked only for a query that reports one of the
-/// finds: `None` where that is not known before the reports. `looked_up`, by query: the finds that
-/// a batch's prefetch looks up, also those that its reports leave out past `-max_target_seqs`
-/// (`report_prep::found_lookups`): NCBI's scope keeps those lookups too, so a later
-/// batch's query with the id of such a record is refused as of a reported one
-/// (`query_bioseq::check_looked_up`).
+/// finds: `None` where that is not known before the reports. `record_reads` (psiblast's and
+/// deltablast's, `ReportValues::record_reads`): the records that each format's own run looks up,
+/// also those that its reports leave out past `-max_target_seqs` and those that the PSSM alone
+/// reads. NCBI's scope keeps those lookups too, so a later batch's query with the id of such a
+/// record is refused as of a reported one (`query_bioseq::check_looked_up`).
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn check_subject_finds(
     finds: &crate::blastinput::query_batch::SubjectFinds,
     records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (hit_lists, looked_up, query_batches): (
-        &[Option<BlastpHitList>],
-        &[Vec<u32>],
-        &[seq_range::RangedBatch],
-    ),
+    (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
+    record_reads: Option<(
+        &report_prep::FormatReads,
+        &crate::algorithm::common::database::BatchPrefetch,
+    )>,
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
     requested_formats: &[BlastpReport],
@@ -13720,9 +13720,13 @@ fn check_subject_finds(
     }
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`), which
     // share the notes `seen`.
-    let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
-                _: crate::report::query_bioseq::FormatWalk|
+    let read_plans = BlastpReport::read_plans(requested_formats, args);
+    let first_subject = (reports.delta_result).map_or(0, |result| result.first_subject);
+    let walk = |walked: &crate::report::query_bioseq::FoundWriters<'_>,
+                _: crate::report::query_bioseq::FormatWalk,
+                walks: &dyn Fn(usize) -> bool|
      -> Result<()> {
+        let (all_writers, writers) = (&writers.writers, walked);
         if !finds.asked_by(writers) {
             return Ok(());
         }
@@ -13752,23 +13756,30 @@ fn check_subject_finds(
                 let count =
                     hit_list.map_or(0, |list| list.hsplist_count.min(list.hsplist_array.len()));
                 let reported = hit_list.map_or(&[][..], |list| &list.hsplist_array[..count]);
-                for &index in looked_up.get(query).into_iter().flatten() {
-                    let subject = records_parsed
-                        .get(index as usize)
-                        .and_then(Option::as_deref);
-                    let found = finds.check_name(index).zip(subject);
-                    let Some(found) =
-                        found.filter(|_| reported.iter().all(|list| list.oid != index))
-                    else {
+                for (format, writer) in all_writers.iter().enumerate() {
+                    let Some((reads, prefetch)) = record_reads.filter(|_| walks(format)) else {
                         continue;
                     };
-                    crate::report::query_bioseq::check_looked_up(
-                        &mut seen,
-                        found,
-                        (scopes.run(), scopes.first() + query),
-                        &run,
-                        args.program_name(),
-                    )?;
+                    let plan = (format, read_plans[format], args);
+                    for index in reads.lookups_of(plan, query, first_subject, prefetch) {
+                        let subject = records_parsed.get(index as usize);
+                        let found =
+                            (finds.check_name(index)).zip(subject.and_then(Option::as_deref));
+                        // The check of the reported pairs below takes the others.
+                        let unchecked = |_: &_| {
+                            !writer.looks_seq_align_id_up()
+                                || reported.iter().all(|list| list.oid != index)
+                        };
+                        if let Some(found) = found.filter(unchecked) {
+                            crate::report::query_bioseq::check_looked_up(
+                                &mut seen,
+                                found,
+                                (scopes.run(), scopes.first() + query),
+                                (writer, &run),
+                                args.program_name(),
+                            )?;
+                        }
+                    }
                 }
                 let mut lines = None;
                 for hsp_list in reported {
@@ -13836,7 +13847,7 @@ fn check_subject_finds(
     // did: before the call's prefetch and reports, and without the search strategy requests that
     // a call that ends well releases (`CallRequests::release`; line RG item X7-2h PR 1, audit of
     // the `-subject` finds checks).
-    let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    let judged = crate::report::query_bioseq::per_format_of(&writers, &mut *refusals, walk);
     if let Some(run) = first_reports {
         *run.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = seen.take_first_reports();
@@ -15704,7 +15715,6 @@ fn prefetch_call<'a>(
         psi_found_before,
         psiblast_hits_found,
         mut record_reads,
-        found_lookups,
         mut engine_counts,
         mut uncut,
     } = report_prep::report_values(
@@ -15875,7 +15885,10 @@ fn prefetch_call<'a>(
         Some(finds) => check_subject_finds(
             finds,
             &records_parsed,
-            (&hit_lists, &found_lookups, &query_batches),
+            (&hit_lists, &query_batches),
+            record_reads
+                .as_deref()
+                .map(|reads| (reads, &batch_prefetch)),
             query_records,
             &args,
             &requested_formats,
@@ -16251,7 +16264,8 @@ fn prefetch_call<'a>(
         // refusals of the records alone (and whose deltablast batch makes no ids of the run's
         // records, `DeltaResult::run_believed`).
         let own_believed: Vec<_>;
-        let reads_by = match (record_reads.as_deref(), reports.delta_result) {
+        let refusable = record_reads.as_deref().filter(|_| reports.records_reads());
+        let reads_by = match (refusable, reports.delta_result) {
             (None, _) => None,
             (Some(reads), Some(result)) => Some((reads, result.run_believed, result.first_subject)),
             (Some(reads), None) => {

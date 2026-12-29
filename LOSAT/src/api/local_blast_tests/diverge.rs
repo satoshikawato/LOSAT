@@ -2023,3 +2023,74 @@ fn an_archive_refused_for_a_spelling_leaves_the_tables_as_alone() {
         }
     }
 }
+
+// Line RG-XT item qloc-ownid, review RVQR S1: psiblast's prefetch looks a `-subject` record up that
+// `-max_target_seqs` leaves out of every report, where the format prefetches: of a call's formats each is
+// refused at the later query with that id where its own command line is, whatever the first one prefetches;
+// and so where a PSSM reads the record.
+#[test]
+fn a_record_that_no_report_shows_refuses_the_formats_that_look_it_up_alone() {
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/qlo/qpp_looked.faa",
+        "-subject",
+        "tests/db_search/qlo/sp_looked.fa",
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+        "-max_target_seqs",
+        "1",
+    ];
+    let table = "6 qseqid sseqid";
+    let refused = |argv: &[&str], outfmt| alone(argv, &[outfmt])[0].0.is_err();
+    assert!(refused(&argv, table) && !refused(&argv, "8"));
+    for formats in [["8", table], [table, "8"], ["12", "0"]] {
+        assert_owned_as_alone(&argv, &formats);
+    }
+    let rounds = [&argv[..], &["-num_iterations", "2"]].concat();
+    assert!(refused(&rounds, "8"));
+    assert_owned_as_alone(&rounds, &["8", "12"]);
+}
+
+// Line RG-XT item qloc-ownid, review RVQR S6: the `-subject` archive shows a record that a later batch's
+// query finds as itself, so two queries that LOSAT shows as one in a batch after that refuse the call's
+// other formats alone (`query_batch::RefusedFormats::ButArchive`).
+#[test]
+fn a_find_that_the_archive_shows_as_itself_leaves_it_to_a_later_batch() {
+    use super::support::{fixture_letters, TempFasta};
+    let test = "a_find_that_the_archive_shows_as_itself_leaves_it_to_a_later_batch";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let subject = "tests/db_search/qlo/sn_sevd.fa";
+    let letters = fixture_letters(subject);
+    let (own, half) = (&letters[..300], &letters[..200]);
+    let query = TempFasta::new(
+        "pair_after_find.fna",
+        &[
+            ("lcl|r", own),
+            ("gb|AAQ00004.1|", own),
+            ("gb|KCW91010.1|KCNA", own),
+            ("gb|KCW91010.1|", half),
+        ],
+    );
+    let path = query.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        &path,
+        "-subject",
+        subject,
+        "-parse_deflines",
+        "-evalue",
+        "1e-5",
+    ];
+    let refused = |outfmt| alone(&argv, &[outfmt])[0].0.is_err();
+    assert!(refused("6") && !refused("11"));
+    for formats in [["11", "6"], ["6", "11"]] {
+        assert_owned_as_alone(&argv, &formats);
+    }
+}

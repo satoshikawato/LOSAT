@@ -548,34 +548,64 @@ pub(crate) fn general_info_id(id: &ParsedSeqId) -> ParsedSeqId {
 }
 
 /// What the info of `id`'s handle keeps of the Seq-id `id` that made it and the handle does not give
-/// back for another one ([`handle_seq_id`]), as its hash: two Seq-ids of one handle, whichever made
-/// its info, show alike exactly where theirs are equal. `None` where the handle gives back all
-/// ([`handle_fasta_is_own`]). Not for a GenBank, EMBL or DDBJ accession that packs, whose info keeps
+/// back for another one ([`handle_seq_id`]): two Seq-ids of one handle, whichever made its info, show
+/// alike exactly where theirs are equal. `None` where the handle gives back all
+/// ([`handle_is_own`]). Not for a GenBank, EMBL or DDBJ accession that packs, whose info keeps
 /// the alternative for other accessions too ([`packed_genbank_family`]).
-pub(crate) fn info_spelling(id: &ParsedSeqId) -> Option<u64> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    if handle_fasta_is_own(id) {
-        return None;
+pub(crate) fn info_spelling(id: &ParsedSeqId) -> Option<InfoSpelling> {
+    (!handle_is_own(id)).then(|| (info_letters(id).collect(), info_doc_type(id).cloned()))
+}
+
+/// Whether the handle of `id` gives back `id` whatever Seq-id made its info ([`info_spelling`]): its FASTA
+/// text ([`handle_fasta_is_own`]), and no document type.
+pub(crate) fn handle_is_own(id: &ParsedSeqId) -> bool {
+    handle_fasta_is_own(id) && info_doc_type(id).is_none()
+}
+
+/// Which of its letters ([`info_letters`]) are in lower case, and a patent's document type.
+pub(crate) type InfoSpelling = (Vec<bool>, Option<Vec<u8>>);
+
+/// The document type of a patent id, which its handle does not hold.
+pub(crate) fn info_doc_type(id: &ParsedSeqId) -> Option<&Vec<u8>> {
+    match id {
+        ParsedSeqId::Patent(patent) => patent.cit.doc_type.as_ref(),
+        _ => None,
     }
-    // The letters that a handle gives back, of an id without case.
-    let mut own = id.clone();
-    match &mut own {
-        ParsedSeqId::Local(ObjectId::Str(text)) => text.make_ascii_lowercase(),
-        ParsedSeqId::General(dbtag) => {
-            dbtag.db.make_ascii_lowercase();
-            if let ObjectId::Str(text) = &mut dbtag.tag {
-                text.make_ascii_lowercase();
-            }
+}
+
+/// Of the letters of `id` that its handle does not give back in their case ([`info_spelling`]), whether
+/// each is in lower case: a name's, a patent's country's and number's, and those after the first 64 of a
+/// local string id, a general id's database and string tag, or an accession.
+pub(crate) fn info_letters(id: &ParsedSeqId) -> impl Iterator<Item = bool> + '_ {
+    let ([variant, more], shown): ([&[u8]; 2], [&[u8]; 2]) = match id {
+        ParsedSeqId::Local(ObjectId::Str(text)) => ([text, &[]], [&[], &[]]),
+        ParsedSeqId::General(dbtag) => match &dbtag.tag {
+            ObjectId::Str(tag) => ([&dbtag.db, tag], [&[], &[]]),
+            ObjectId::Id(_) => ([&dbtag.db, &[]], [&[], &[]]),
+        },
+        ParsedSeqId::Patent(patent) => {
+            let (PatentNumber::Number(number) | PatentNumber::AppNumber(number)) = &patent.cit.id;
+            ([&[], &[]], [&patent.cit.country, number])
         }
-        other => {
-            if let Some(accession) = other.textseq_mut().and_then(|text| text.accession.as_mut()) {
-                accession.make_ascii_lowercase();
-            }
+        _ => {
+            let text = id.textseq();
+            let accession = text.and_then(|text| text.accession.as_deref());
+            let name = text.and_then(|text| text.name.as_deref());
+            let accession = accession.unwrap_or_default();
+            ([accession, &[]], [name.unwrap_or_default(), &[]])
         }
+    };
+    fn letters(text: &[u8]) -> impl Iterator<Item = &u8> {
+        text.iter().filter(|letter| letter.is_ascii_alphabetic())
     }
-    let mut hasher = DefaultHasher::new();
-    handle_seq_id(id, &own).hash(&mut hasher);
-    Some(hasher.finish())
+    // Fewer bytes hold no letter past the variant's.
+    let past = match variant.len() + more.len() > VARIANT_LETTERS {
+        true => [variant, more],
+        false => [&[][..]; 2],
+    };
+    (past.into_iter().flat_map(letters).skip(VARIANT_LETTERS))
+        .chain(shown.into_iter().flat_map(letters))
+        .map(u8::is_ascii_lowercase)
 }
 
 /// Whether `AsString()` of `id`'s handle writes `id`'s FASTA text whatever Seq-id of the handle

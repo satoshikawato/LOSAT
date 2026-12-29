@@ -770,6 +770,8 @@ fn an_infos_spelling_tells_which_ids_its_handle_gives_back() {
         pat(1, "us", number("RE33188"), None),
         pat(1, "US", number("re33188"), None),
         pat(1, "12", number("123"), None),
+        pat(1, "US", number("RE33188"), Some("A1")),
+        pat(1, "12", number("123"), Some("A1")),
         pdb("1ABC", Some(65), None, None),
         pdb("1abc", Some(65), None, None),
     ];

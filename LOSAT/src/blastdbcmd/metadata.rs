@@ -8,7 +8,6 @@ use crate::ncbi_app::files::OutputDevice;
 use crate::report::ostream::StreamEnd;
 use crate::seqdb::date::iso8601_date_time;
 use crate::seqdb::{SearchPath, SeqDb, SeqType};
-use crate::wording::quoted_ncbi_message;
 use crate::writedb::cout::cout;
 use crate::writedb::metadata::{
     db_files_metadata, ended_file, metadata_user_path, write_metadata, DbMetadata,
@@ -24,11 +23,12 @@ use super::{database_error, date_refusal, Diag};
 // line BDC). A date `CTime` does not read ends NCBI with an exception that names its source files (exit status 255, probes J189,
 // J190 of line BDC), which LOSAT refuses. The JSON ends with the line feed of `NcbiEndl`
 // (`writedb::metadata::write_metadata`, probes T13, T14, S39, J180-J199).
-/// `-metadata` of the database `name` opened as `db`, its files named after
+/// `-metadata` of the database `name` opened as `db`, whose date is `date`, its files named after
 /// `-metadata_output_prefix`, to `out` (`-out`'s device, nothing written to it yet); the exit
 /// status.
 pub(super) fn metadata(
     db: &SeqDb,
+    date: &[u8],
     name: &[u8],
     args: &Args,
     path: &SearchPath,
@@ -47,11 +47,7 @@ pub(super) fn metadata(
             },
         )
         .collect();
-    let last_updated = match db
-        .date()
-        .map_err(|exception| quoted_ncbi_message(exception.get_msg()))
-        .and_then(iso8601_date_time)
-    {
+    let last_updated = match iso8601_date_time(date) {
         Ok(text) => text,
         Err(reason) => return diag.refuse(&date_refusal(name, &reason)),
     };

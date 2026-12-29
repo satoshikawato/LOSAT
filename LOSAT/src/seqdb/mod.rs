@@ -2471,7 +2471,7 @@ impl SeqDb {
         // The volumes that the LMDB files list are kept only where the reports open names of
         // the list alone (`read_name_records`); a database of one name reads its files as NCBI.
         let mut lmdb = (!trees.is_empty()).then(filter::LmdbLists::default);
-        let mut db = Self::open_resolved(tree, name, seqtype, path, uses, &[], lmdb.as_mut())?;
+        let mut db = Self::open_resolved(tree, seqtype, path, uses, &[], lmdb.as_mut())?;
         if let Some(lmdb) = lmdb {
             db.opened_names = std::sync::Mutex::new(Some(Box::new(OpenedNames {
                 trees,
@@ -2485,7 +2485,6 @@ impl SeqDb {
     /// Opens the database that `path` resolved to `tree` (`open_tree`).
     fn open_resolved(
         mut tree: alias::AliasTree,
-        name: &[u8],
         seqtype: SeqType,
         path: &SearchPath,
         uses: Option<index::HeaderField>,
@@ -2493,7 +2492,7 @@ impl SeqDb {
         lmdb: Option<&mut filter::LmdbLists>,
     ) -> Result<Self, SeqDbError> {
         let gi_masks = tree.gi_masks.take();
-        let mut db = Self::open_tree(tree, name, seqtype, uses, open, lmdb)?;
+        let mut db = Self::open_tree(tree, seqtype, uses, open, lmdb)?;
         db.search_path = Some(path.clone());
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:81-91
         // (`m_UseGiMask` from the alias file's mask list): a database whose alias file names GI
@@ -2602,7 +2601,6 @@ impl SeqDb {
                     };
                     let mut alone = Self::open_resolved(
                         tree,
-                        one,
                         self.seqtype,
                         &path,
                         OPEN_USES,
@@ -3287,7 +3285,7 @@ impl SeqDb {
             alias::LocalCopy::CurrentDir,
             &SearchPath::current_dir,
         )?;
-        Self::open_tree(tree, name.as_bytes(), seqtype, OPEN_USES, &[], None)
+        Self::open_tree(tree, seqtype, OPEN_USES, &[], None)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1612-1616
@@ -3437,13 +3435,12 @@ impl SeqDb {
     // over the volumes when no alias file has the keys NSEQ and LENGTH, or
     // when their values equal the sums below their nodes (`alias::check_sums`,
     // which rejects every other value).
-    /// Opens the volumes of a resolved database (`name` is for messages), whose readers use the
+    /// Opens the volumes of a resolved database, whose readers use the
     /// fields `uses` of the volumes' index headers ([`SeqDb::open_in_using`]). The index file of a
     /// volume of `open` (the volumes of an open database, in its order) is not read again, nor,
     /// with `lmdb`, an LMDB file whose volumes it holds; the LMDB files read here are added to it.
     fn open_tree(
         tree: alias::AliasTree,
-        name: &[u8],
         seqtype: SeqType,
         uses: Option<index::HeaderField>,
         open: &[Volume],

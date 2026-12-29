@@ -517,7 +517,7 @@ fn long_titled_database() -> PairwiseDatabase {
             b" at its end",
         ]
         .concat(),
-        date: "Oct 13, 2026  1:18 PM".to_string(),
+        date: b"Oct 13, 2026  1:18 PM".to_vec(),
         num_sequences: 17,
         total_letters: 2287,
         filt_algorithm_name: String::new(),
@@ -546,7 +546,7 @@ fn database_header_is_the_stored_title_wrapped_and_the_real_counts() {
         &mut written,
         &PairwiseDatabase::new(vec![DatabaseInfo {
             definition: b"Swiss-Prot".to_vec(),
-            date: "Oct 12, 2026  1:01 AM".to_string(),
+            date: b"Oct 12, 2026  1:01 AM".to_vec(),
             num_sequences: 575_748,
             total_letters: 209_017_843,
             filt_algorithm_name: String::new(),
@@ -567,7 +567,7 @@ fn database_header_is_the_stored_title_wrapped_and_the_real_counts() {
 fn masked_databases_show_their_algorithms() {
     let database = |definition: &[u8], name: &str, options: &str| DatabaseInfo {
         definition: definition.to_vec(),
-        date: "Nov 14, 2026  4:29 AM".to_string(),
+        date: b"Nov 14, 2026  4:29 AM".to_vec(),
         num_sequences: 5,
         total_letters: 7360,
         filt_algorithm_name: name.to_string(),
@@ -617,6 +617,19 @@ fn database_footer_has_the_posted_date() {
              Number of letters in database: 2,287\n  \
              Number of sequences in database:  17\n\n\n\n"
     );
+}
+
+// NCBI BLAST+ 2.17.0 `blastp` on a database whose date was patched (line SW15, item db-date-bytes):
+// the bytes of the index file, though they are not UTF-8.
+#[test]
+fn the_posted_date_is_the_bytes_of_the_index_file() {
+    let mut database = long_titled_database();
+    let date = b"\xff\xc3c 29, 2019  4:51 P\xe9".as_slice();
+    database.databases[0].date = date.to_vec();
+    let mut written = Vec::new();
+    write_final_database_block(&mut written, &database).unwrap();
+    let line = [b"    Posted date:  ", date, b"\n"].concat();
+    assert!(written.windows(line.len()).any(|bytes| bytes == line));
 }
 
 fn heading_of(title: &[u8]) -> String {

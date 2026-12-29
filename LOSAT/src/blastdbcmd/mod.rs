@@ -192,11 +192,10 @@ fn run_body(
             Ok(name) => name,
             Err(error) => return arg_error(diag, error),
         };
-        let (db, _) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
+        let Opened { db, date, .. } = match open(&name, dbtype, &path, diag, &|_| Ok(())) {
             Ok(opened) => opened,
-            Err(error) => return database_error(diag, error),
+            Err(status) => return status,
         };
-        write_alias_cerr(&db, diag);
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1739-1745
         // The metadata of a version 5 database read its OID list (`GetDBMetaData`'s
@@ -209,7 +208,7 @@ fn run_body(
             }
             write_alias_cerr(&db, diag);
         }
-        return metadata::metadata(&db, &name, args, &path, diag, device);
+        return metadata::metadata(&db, &date, &name, args, &path, diag, device);
     }
     let mut out_file = match args.output_file("out", out) {
         Ok(out) => out,
@@ -270,11 +269,10 @@ fn run_body(
             }
             Ok(())
         };
-        let (db, _) = match open_database(&name, dbtype, &path, &restrict) {
-            Ok(opened) => opened,
-            Err(error) => return database_error(diag, error),
+        let db = match open(&name, dbtype, &path, diag, &restrict) {
+            Ok(opened) => opened.db,
+            Err(status) => return status,
         };
-        write_alias_cerr(&db, diag);
         let dbtype_protein = dbtype == "prot";
         return retrieve::process(&db, args, diag, stdin, out, Some(&tax_ids), dbtype_protein);
     }
@@ -282,11 +280,10 @@ fn run_body(
         Ok(name) => name,
         Err(status) => return status,
     };
-    let (db, volumes) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
+    let Opened { db, volumes, date } = match open(&name, dbtype, &path, diag, &|_| Ok(())) {
         Ok(opened) => opened,
-        Err(error) => return database_error(diag, error),
+        Err(status) => return status,
     };
-    write_alias_cerr(&db, diag);
     if !args.given("info") {
         if args.given("tax_info") {
             return taxonomy::tax_info(&db, args, diag, out);
@@ -294,16 +291,6 @@ fn run_body(
         let protein = db.seqtype() == SeqType::Protein;
         return retrieve::process(&db, args, diag, stdin, out, None, protein);
     }
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:545-553
-    // NCBI's `GetDate` throws amid the first lines where the volumes' dates differ and one does
-    // not read (probes N525-N548 of line BDC).
-    let date = match db.date() {
-        Ok(date) => date,
-        Err(exception) => {
-            let reason = crate::wording::quoted_ncbi_message(exception.get_msg());
-            return diag.refuse(&date_refusal(&name, &reason));
-        }
-    };
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-558
     // The longest length is printed after the title, but NCBI's open read it
     // (seqdbfile.cpp:206): one past the mapping of an index file is refused before the
@@ -319,7 +306,7 @@ fn run_body(
         Err(error) => return database_error(diag, error),
     };
     let mut text = CutBuffer::default();
-    write_info_head(&mut text, &db, date, totals);
+    write_info_head(&mut text, &db, &date, totals);
     let masks = db
         .mask_algorithms()
         .and_then(|algorithms| algorithms.descriptions());
@@ -364,6 +351,40 @@ fn output_refusal(reason: &str) -> String {
     crate::seqmasks_io::run::unsupported(reason, PROGRAM)
 }
 
+/// The database of a run, as [`open`] opens it.
+struct Opened {
+    db: SeqDb,
+    /// The list of its volumes for `-info`.
+    volumes: Vec<Vec<u8>>,
+    /// Its date (`SeqDb::date`).
+    date: Vec<u8>,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1289
+/// Opens the database `name` ([`open_database`]) and writes the lines of its opening
+/// ([`write_alias_cerr`]); the exit status where the run ends there.
+///
+/// NCBI asks the date of the database after every request (`x_AddCmdOptions`), so where its
+/// volumes' dates differ and one does not read, each run ends with the exception, after what it
+/// wrote. LOSAT refuses such a database here, before any output, for every option (probes
+/// N525-N548 of line BDC).
+fn open(
+    name: &[u8],
+    dbtype: &str,
+    path: &SearchPath,
+    diag: &mut Diag,
+    prepare: &dyn Fn(&mut SeqDb) -> Result<(), SeqDbError>,
+) -> Result<Opened, i32> {
+    let (db, volumes) =
+        open_database(name, dbtype, path, prepare).map_err(|error| database_error(diag, error))?;
+    write_alias_cerr(&db, diag);
+    let date = db.date().map(<[u8]>::to_vec).map_err(|exception| {
+        let reason = crate::wording::quoted_ncbi_message(exception.get_msg());
+        diag.refuse(&date_refusal(name, &reason))
+    })?;
+    Ok(Opened { db, volumes, date })
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:110-153
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:524-531
 /// Opens the database `name` (the `-db` value as given, one name or several: blastdbcmd does not
@@ -400,7 +421,7 @@ fn open_database(
 // `-entry X` writes the line before `Entry not found`).
 /// Writes the lines that NCBI's build of `db`'s OID list has inserted into `cerr` by now and that
 /// were not written yet (`SeqDb::take_cerr`: a token of an alias file's `SEQIDLIST` that is not a
-/// Seq-id): the opening (`run`) and the retrieval (`retrieve::process`) write them.
+/// Seq-id): the opening (`open`) and the retrieval (`retrieve::process`) write them.
 pub(super) fn write_alias_cerr(db: &SeqDb, diag: &mut Diag) {
     for line in db.take_cerr() {
         diag.cerr(&line);

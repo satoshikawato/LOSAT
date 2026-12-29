@@ -95,8 +95,11 @@ test('small inputs are answered while a large one is checked, by one worker that
   await open(page, site.origin);
   // With it the engine refuses two subjects of one Seq-id.
   await openParameters(page);
-  await page.getByTestId('param-extra').fill('-parse_deflines');
-  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  // The answer to the words before stays until the check of the new ones starts: from a refusal on, "ok" is that of the option.
+  for (const [words, state] of [['-parse_deflinesx', 'invalid'], ['-parse_deflines', 'ok']] as const) {
+    await page.getByTestId('param-extra').fill(words);
+    await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', state);
+  }
   const holding = await openHeld(page, large, held);
   await paste(page, 'query', SMALL);
   await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');

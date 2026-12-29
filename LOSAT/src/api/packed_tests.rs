@@ -8,6 +8,7 @@ use crate::api::{
     Failed, FastaRecord, HspRecord, Inputs, Outcome, PackedRecords, Program, QueryEnd, Role,
     Search,
 };
+use crate::blastinput::app::read_query_split_variable;
 use crate::lib_child_support;
 use crate::utils::test_dir::TempDir;
 
@@ -1095,8 +1096,10 @@ fn split_queries_give_the_results_of_the_records() {
     ] {
         cells.cell(format!("{}, its chunks", call.what), || {
             let letters = held.query.iter().map(|record| record.seq().len()).sum();
-            let (chunks, size) =
-                calculate_num_chunks(SplitSizes::new(true, Some(1200), None), letters);
+            // The size that the search reads.
+            let size = read_query_split_variable("CHUNK_SIZE").unwrap();
+            assert_eq!(size, Some(1200));
+            let (chunks, size) = calculate_num_chunks(SplitSizes::new(true, size, None), letters);
             assert!(chunks > 1, "{letters} letters");
             let batches = batches(call.batches(&[], "4"));
             assert_eq!(batches.len(), 1);
@@ -1132,8 +1135,8 @@ fn split_queries_give_the_results_of_the_records() {
     cells.end();
 }
 
-// `FastaRecord::new` keeps a `-`, which the FASTA reader leaves out: a letter of the subject that
-// looks like a gap in its row.
+// `FastaRecord::new` keeps a `-`, which the FASTA reader leaves out: a letter of the record that
+// looks like a gap in its row, as a subject and as a query.
 #[test]
 fn masks_after_a_gap_character_lie_on_the_letters_of_the_record() {
     let letters = letters(7, 1600);
@@ -1144,7 +1147,7 @@ fn masks_after_a_gap_character_lie_on_the_letters_of_the_record() {
     let query = own("a query", "q", &letters);
     let other_strand = own("its other strand", "q", &reverse_complement(&letters));
     let subject = own("a subject with a gap character", "s", &gapped);
-    // The row of the long HSP shows the subject's letters in their case, the masked ones after the
+    // The row of the long HSP shows the record's letters in their case, the masked ones after the
     // gap character.
     let check_row = |row: &str| {
         let masked = row.find(|letter: char| letter.is_ascii_lowercase());
@@ -1156,37 +1159,36 @@ fn masks_after_a_gap_character_lie_on_the_letters_of_the_record() {
     };
     let masking = ["-task", "blastn", "-lcase_masking"];
     let call = query.against(&subject);
+    let turned = subject.against(&query);
     let mut cells = Cells::default();
-    for threads in ["1", "4"] {
-        cells.cell(format!("{threads} threads, the pairwise report"), || {
-            let report = call.same(&masking, threads, &["0"]).report();
-            // The first alignment, the best one.
-            let alignment = report.split(" Score = ").nth(1).unwrap_or_default();
-            let rows = alignment.lines().filter(|line| line.starts_with("Sbjct "));
-            let row: String = rows
-                .filter_map(|row| row.split_whitespace().nth(2))
-                .collect();
-            check_row(&row);
-        });
-        for format in ["0", "6"] {
-            cells.cell(
-                format!("{threads} threads, HSP records of outfmt {format}"),
-                || {
+    for (call, line) in [(&call, "Sbjct "), (&turned, "Query ")] {
+        for threads in ["1", "4"] {
+            let what = format!("{}, {threads} threads", call.what);
+            cells.cell(format!("{what}, the pairwise report"), || {
+                let report = call.same(&masking, threads, &["0"]).report();
+                // The first alignment, the best one.
+                let alignment = report.split(" Score = ").nth(1).unwrap_or_default();
+                let rows = alignment.lines().filter(|row| row.starts_with(line));
+                let row: String = rows
+                    .filter_map(|row| row.split_whitespace().nth(2))
+                    .collect();
+                check_row(&row);
+            });
+            for format in ["0", "6"] {
+                cells.cell(format!("{what}, HSP records of outfmt {format}"), || {
                     let outcome = call.collected(&masking, threads, &[format]).unwrap();
-                    let rows = outcome.hsps.iter();
-                    let rows = rows.filter_map(|hsp| hsp.subject_aligned.as_deref());
+                    let rows = outcome.hsps.iter().filter_map(|hsp| match line {
+                        "Sbjct " => hsp.subject_aligned.as_deref(),
+                        _ => hsp.query_aligned.as_deref(),
+                    });
                     check_row(rows.max_by_key(|row| row.len()).unwrap_or_default());
-                },
-            );
+                });
+            }
         }
     }
     // The other strand, a range that starts before the gap character, and the other reports.
     let range = [&masking[..], &["-subject_loc", "201-1400"]].concat();
-    for call in [
-        &call,
-        &other_strand.against(&subject),
-        &subject.against(&query),
-    ] {
+    for call in [&call, &other_strand.against(&subject), &turned] {
         for argv in [&masking[..], &range] {
             for format in KINDS
                 .into_iter()

@@ -21,11 +21,12 @@ use crate::blastinput::packed_records::PackedRecordSet;
 /// and can serve searches on several threads at the same time.
 ///
 /// The letters of a query batch are unpacked for the batch's search; those of the subjects are
-/// unpacked where the search and the reports read them. Some searches hold letters until they end,
-/// beside the packed ones: those of the queries [`run_collect`](super::run_collect), and a call
-/// with several formats of which one shows query letters; those of an input `-query_loc` or
-/// `-subject_loc`; those of the subjects outfmt 11; those of pushed queries outfmt 5 against a
-/// database.
+/// unpacked where the search and the reports read them. Some searches unpack more and hold it
+/// until they end:
+/// - all queries: [`run_collect`](super::run_collect), a call with several formats of which one
+///   shows query letters, `-query_loc`, and `-outfmt 5` against a database when the set holds
+///   records added with [`push`](Self::push);
+/// - all subjects: `-subject_loc` and `-outfmt 11`.
 ///
 /// [`Inputs::packed`]: super::Inputs::packed
 /// [`Inputs::packed_database`]: super::Inputs::packed_database

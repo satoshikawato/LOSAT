@@ -6491,8 +6491,9 @@ pub(crate) const DOMAIN_DATABASE_SEQUENCE: &str = "domain database (-rpsdb) sequ
 /// The query records of the batches before, which NCBI's scope keeps in outfmt 5 (the formatter
 /// empties it after each batch, outfmt 5 excepted), that a run whose loop drops each batch's
 /// records keeps for a later batch's reports (line RG item X7-2c, decision XT-X7-2c-3): BLASTN's
-/// outfmt 5 against a database with streamed queries or a library caller's packed ones. A later batch's report of a database sequence that the
-/// scope finds as such a query shows that query's Bioseq (its id, title, length and letters,
+/// outfmt 5 against a database with streamed queries or a library caller's packed ones. A later
+/// batch's report of a database sequence that the scope finds as such a query shows that query's
+/// Bioseq (its id, title, length and letters,
 /// `query_batch::GeneratedQueries::found_record`), whether the loop keeps the scope of the
 /// batches read (`run.rs`'s `xml_scope`, where the database's prefetch can stop) or not (the
 /// scope of a batch is then these records' and the batch's, [`EarlierQueries::scope_with`]): one

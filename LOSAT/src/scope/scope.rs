@@ -2,9 +2,11 @@
 //! a run, one value that can be copied to play a later report ahead.
 
 use std::hash::Hash;
+use std::ops::Range;
 
 use rustc_hash::FxHashMap;
 
+use super::held::{Held, Place};
 use super::ids::Handle;
 use super::loader::{BioseqId, Process};
 use super::source::Source;
@@ -31,10 +33,44 @@ struct Entry {
     stamp: u32,
 }
 
+/// Neighbours in the order of the sources, of one priority: what they hold is asked in one step.
+#[derive(Clone, Debug)]
+struct Stretch {
+    first: Place,
+    /// Never empty; only the last may have a loader.
+    sources: Vec<Source>,
+}
+
+impl Stretch {
+    fn end(&self) -> Place {
+        (self.first.0, self.first.1 + self.sources.len() as u32)
+    }
+
+    fn at(&self, place: Place) -> usize {
+        (place.1 - self.first.1) as usize
+    }
+
+    fn last(&mut self) -> &mut Source {
+        self.sources.last_mut().expect("a stretch has a source")
+    }
+
+    /// The number of its loader.
+    fn loader(&self) -> Option<u8> {
+        self.sources.last()?.loader
+    }
+
+    /// The sources that have no loader.
+    fn entries(&self) -> Range<Place> {
+        let end = self.end();
+        self.first..(end.0, end.1 - u32::from(self.loader().is_some()))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct Scope {
     /// By priority, then in the order added (c++/include/objmgr/impl/priority.hpp:67).
-    sources: Vec<(i32, Source)>,
+    stretches: Vec<Stretch>,
+    held: Held,
     queries_open: bool,
     map: FxHashMap<Handle, Entry>,
     stamp: u32,
@@ -101,8 +137,9 @@ impl Scope {
         let Origin::Loader(loader) = process.bioseq(bioseq).origin else {
             return None;
         };
-        let mut sources = self.sources.iter_mut().map(|(_, source)| source);
-        sources.find(|source| source.loader == Some(loader))
+        let mut loaders = self.stretches.iter_mut();
+        let own = loaders.find(|stretch| stretch.loader() == Some(loader))?;
+        Some(own.last())
     }
 
     /// A handle of an answer of the map is taken: a dropped blob is loaded again (rule 3.9).
@@ -125,12 +162,35 @@ impl Scope {
         handle: Handle,
         id: &ParsedSeqId,
     ) -> Result<Option<BioseqId>, Stop> {
-        for group in self.sources.chunk_by_mut(|a, b| a.0 == b.0) {
+        let Scope {
+            stretches, held, ..
+        } = self;
+        let mut matching = None;
+        for group in stretches.chunk_by_mut(|a, b| a.first.0 == b.first.0) {
             let mut found = Vec::new();
-            for (_, source) in group {
-                if let Some(bioseq) = source.resolve(process, db, handle, id)? {
-                    found.push((bioseq, source.editable));
+            for stretch in group {
+                let all = stretch.first..stretch.end();
+                let mut picks = held.picks(process, &all, handle, &mut matching);
+                let loaders = stretch.entries().end;
+                let own = picks.pop_if(|(place, _)| *place == loaders);
+                for (place, pick) in picks {
+                    let bioseq = pick.map_err(Stop::Undetermined)?;
+                    found.push((bioseq, stretch.sources[stretch.at(place)].editable));
                 }
+                if stretch.loader().is_none() {
+                    continue;
+                }
+                matching = None;
+                let source = stretch.last();
+                let got = match own {
+                    Some((_, pick)) => {
+                        let bioseq = pick.map_err(Stop::Undetermined)?;
+                        source.used(process, db, bioseq)?;
+                        Some(bioseq)
+                    }
+                    None => source.load(process, held, db, handle, id)?,
+                };
+                found.extend(got.map(|bioseq| (bioseq, source.editable)));
             }
             match found[..] {
                 [] => {}
@@ -143,6 +203,26 @@ impl Scope {
             }
         }
         Ok(None)
+    }
+
+    /// Adds a source behind those of its priority, and gives the place of its stretch.
+    fn add_source(&mut self, priority: i32, mut source: Source) -> usize {
+        let at = self
+            .stretches
+            .partition_point(|stretch| stretch.first.0 <= priority);
+        let before = self.stretches[..at].last_mut();
+        let before = before.filter(|stretch| stretch.first.0 == priority);
+        source.place = before.as_ref().map_or((priority, 0), |own| own.end());
+        if let Some(open) = before.filter(|stretch| stretch.loader().is_none()) {
+            open.sources.push(source);
+            return at - 1;
+        }
+        let stretch = Stretch {
+            first: source.place,
+            sources: vec![source],
+        };
+        self.stretches.insert(at, stretch);
+        at
     }
 }
 
@@ -157,16 +237,9 @@ impl Scopes {
         self.scopes.push(Scope::default());
         let scope = self.scopes.len() - 1;
         for &(priority, loader) in loaders {
-            self.add_source(scope, priority, Source::of_loader(loader));
+            self.scopes[scope].add_source(priority, Source::of_loader(loader));
         }
         scope
-    }
-
-    fn add_source(&mut self, scope: ScopeId, priority: i32, source: Source) -> usize {
-        let sources = &mut self.scopes[scope].sources;
-        let at = sources.partition_point(|&(other, _)| other <= priority);
-        sources.insert(at, (priority, source));
-        at
     }
 
     /// The `-subject` records as one source (c++/include/algo/blast/blastinput/blast_args.hpp:951-958).
@@ -176,12 +249,13 @@ impl Scopes {
         priority: i32,
         records: impl IntoIterator<Item = Record>,
     ) -> Vec<BioseqId> {
-        let at = self.add_source(scope, priority, Source::default());
-        let source = &mut self.scopes[scope].sources[at].1;
-        let process = &mut self.process;
+        let (own, process) = (&mut self.scopes[scope], &mut self.process);
+        let at = own.add_source(priority, Source::default());
+        let source = own.stretches[at].last();
+        let held = &mut own.held;
         let added = records.into_iter().zip(0..).map(|(record, number)| {
             let bioseq = process.add_bioseq(Origin::Subject, number, record, 0);
-            source.take(process, bioseq);
+            source.take(process, held, bioseq);
             process.release(bioseq);
             bioseq
         });
@@ -191,18 +265,19 @@ impl Scopes {
     /// A query joins the scope. The first makes the queries' source, which re-opens every
     /// unresolved id; a later one re-opens its own ids (OM/scope_impl.cpp:984-1057, 1115-1126).
     pub(crate) fn add_query(&mut self, scope: ScopeId, number: u32, record: Record) -> BioseqId {
-        if !self.scopes[scope].queries_open {
-            self.add_source(scope, QUERIES, Source::of_queries());
-            self.scopes[scope].queries_open = true;
-            self.scopes[scope].stamp += 1;
-        }
         let (own, process) = (&mut self.scopes[scope], &mut self.process);
+        if !own.queries_open {
+            own.add_source(QUERIES, Source::of_queries());
+            own.queries_open = true;
+            own.stamp += 1;
+        }
         let bioseq = process.add_bioseq(Origin::Query, number, record, 0);
         let last = own
-            .sources
-            .partition_point(|&(priority, _)| priority <= QUERIES)
+            .stretches
+            .partition_point(|stretch| stretch.first.0 <= QUERIES)
             - 1;
-        own.sources[last].1.take(process, bioseq);
+        let source = own.stretches[last].last();
+        source.take(process, &mut own.held, bioseq);
         process.release(bioseq);
         for at in 0..process.bioseq(bioseq).handles.len() {
             let handle = process.bioseq(bioseq).handles[at];
@@ -314,19 +389,28 @@ impl Scopes {
                 got = Err(throw.into());
             }
         }
-        let mut loaded = None;
-        for (_, source) in &own.sources {
+        let (mut loaded, mut matching) = (None, None);
+        for stretch in &own.stretches {
             if !matches!(got, Ok(None)) {
                 break;
             }
-            got = match source.loader {
-                None => source.pick(process, handle).map_err(Stop::Undetermined),
-                Some(loader) if !length => {
+            let entries = stretch.entries();
+            let picks = own.held.picks(process, &entries, handle, &mut matching);
+            if let Some(&(_, pick)) = picks.first() {
+                got = pick.map(Some).map_err(Stop::Undetermined);
+                break;
+            }
+            let Some(loader) = stretch.loader() else {
+                continue;
+            };
+            matching = None;
+            got = match length {
+                false => {
                     let got = process.load(db, loader, handle, id);
                     loaded = got.as_ref().ok().copied().flatten();
                     got
                 }
-                Some(loader) => match db.oid(loader, &process.ids.written(id)) {
+                true => match db.oid(loader, &process.ids.written(id)) {
                     Ok(None) => Ok(None),
                     Err(throw) => Err(throw.into()),
                     Ok(Some(oid)) => {
@@ -449,14 +533,27 @@ impl Scopes {
             }
         }
         let mut left = asked.clone();
-        for (_, source) in &mut own.sources {
+        for stretch in &mut own.stretches {
             if left.is_empty() || thrown.is_some() {
                 break;
             }
-            match source.bulk(process, db, &mut left) {
+            let entries = stretch.entries();
+            left.retain(|&(handle, _)| {
+                let picks = own.held.picks(process, &entries, handle, &mut None);
+                let Some(&(_, pick)) = picks.first() else {
+                    return true;
+                };
+                answers.insert(handle, pick.map(Some));
+                false
+            });
+            let Some(loader) = stretch.loader().filter(|_| !left.is_empty()) else {
+                continue;
+            };
+            let source = stretch.last();
+            match source.bulk(process, &mut own.held, db, loader, &mut left) {
                 Ok(got) => {
                     for (&(handle, _), got) in left.iter().zip(got) {
-                        if let (Ok(Some(bioseq)), Some(_)) = (got, source.loader) {
+                        if let Ok(Some(bioseq)) = got {
                             locked.insert(handle, bioseq);
                         }
                         answers.insert(handle, got);
@@ -511,9 +608,9 @@ impl Scopes {
             .keys()
             .for_each(|&handle| process.ids.release(handle));
         empty(&mut own.map);
-        for (_, source) in &mut own.sources {
-            source.clear(process);
-        }
+        own.held.clear();
+        let sources = own.stretches.iter_mut().flat_map(|own| &mut own.sources);
+        sources.for_each(|source| source.clear(process));
     }
 
     pub(crate) fn record(&self, bioseq: BioseqId) -> &Record {
@@ -549,10 +646,12 @@ impl Scopes {
     pub(super) fn bytes(&self) -> (usize, usize) {
         let scopes = self.scopes.iter().map(|own| {
             own.map.capacity() * 21
+                + own.held.bytes()
                 + own
-                    .sources
+                    .stretches
                     .iter()
-                    .map(|(_, source)| source.bytes())
+                    .flat_map(|stretch| &stretch.sources)
+                    .map(Source::bytes)
                     .sum::<usize>()
         });
         (

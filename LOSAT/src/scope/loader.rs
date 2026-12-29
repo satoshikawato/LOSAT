@@ -1,11 +1,12 @@
 //! The BLAST database data loader: the OIDs that it remembers (`m_Ids`) and its loaded blobs.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::ids::{Handle, Handles};
-use super::{Database, Origin, Reason, Record, Stop, Throw, ThrowKind};
+use super::{Database, Index, Origin, Reason, Record, Records, Stop, Throw, ThrowKind};
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::matches;
 
@@ -141,6 +142,49 @@ struct Loader {
     releases: u64,
     /// The keys of blobs that such an order may have kept.
     maybe_loaded: FxHashSet<(u32, Handle)>,
+}
+
+/// The database for a group of loads whose order may decide: it is asked before the loads and by
+/// them, each id and record once.
+struct Once<'a> {
+    db: &'a dyn Database,
+    oids: RefCell<FxHashMap<ParsedSeqId, Result<Option<u32>, Throw>>>,
+    records: RefCell<FxHashMap<u32, Result<Record, Throw>>>,
+}
+
+impl<'a> Once<'a> {
+    fn new(db: &'a dyn Database) -> Self {
+        Self {
+            db,
+            oids: RefCell::default(),
+            records: RefCell::default(),
+        }
+    }
+}
+
+impl Index for Once<'_> {
+    fn oid(&self, loader: u8, id: &ParsedSeqId) -> Result<Option<u32>, Throw> {
+        if let Some(known) = self.oids.borrow().get(id) {
+            return known.clone();
+        }
+        let oid = self.db.oid(loader, id);
+        self.oids.borrow_mut().insert(id.clone(), oid.clone());
+        oid
+    }
+}
+
+impl Records for Once<'_> {
+    fn length(&self, loader: u8, oid: u32) -> u32 {
+        self.db.length(loader, oid)
+    }
+    fn record(&self, loader: u8, oid: u32) -> Result<Record, Throw> {
+        let mut records = self.records.borrow_mut();
+        let read = || self.db.record(loader, oid);
+        records.entry(oid).or_insert_with(read).clone()
+    }
+    fn letters(&self, loader: u8, oid: u32) -> Result<(), Throw> {
+        self.db.letters(loader, oid)
+    }
 }
 
 /// What outlives a scope: the handles, the Bioseqs and the loaders.
@@ -348,21 +392,21 @@ impl Process {
     }
 
     /// `x_GetOid` (BDB/bdbloader.cpp:379-424): a remembered OID is not checked, a found one is by
-    /// the header, a failure is not remembered.
+    /// the header, a failure is not remembered. With the record where it was read.
     fn oid(
         &mut self,
         db: &dyn Database,
         loader: u8,
         id: &ParsedSeqId,
         asked: Handle,
-    ) -> Result<Option<u32>, Stop> {
+    ) -> Result<Option<(u32, Option<Record>)>, Stop> {
         let remembered = &mut self.loaders[loader as usize].remembered;
         match remembered.get(asked) {
             Some((UNSURE, _)) => return Err(Stop::Undetermined(Reason::LoadOrder)),
             Some((oid, true)) if db.oid(loader, id)? != Some(oid) => {
                 return Err(Stop::Undetermined(Reason::LoadOrder))
             }
-            Some((oid, _)) => return Ok(Some(oid)),
+            Some((oid, _)) => return Ok(Some((oid, None))),
             None => {}
         }
         // From 127 on a chain number without a chain-id finds no record (rule 2.19: NCBI's runs).
@@ -384,7 +428,7 @@ impl Process {
             return Ok(None);
         }
         remembered.put(asked, oid, false, &mut self.ids);
-        Ok(Some(oid))
+        Ok(Some((oid, Some(record))))
     }
 
     /// `GetRecords` (BDB/bdbloader.cpp:230-290, 441-462): the blob of `asked`, with a lock for the
@@ -398,14 +442,14 @@ impl Process {
     ) -> Result<Option<BioseqId>, Stop> {
         // The loader gets the handle's id (SEQ/seq_id_tree.cpp:3293-3310).
         let id = &self.ids.written(id);
-        let Some(oid) = self.oid(db, loader, id, asked)? else {
+        let Some((oid, record)) = self.oid(db, loader, id, asked)? else {
             return Ok(None);
         };
         if let Some(&blob) = self.loaders[loader as usize].blobs.get(&(oid, asked)) {
             self.lock(db, blob)?;
             return Ok(Some(blob));
         }
-        let record = db.record(loader, oid)?;
+        let record = record.map_or_else(|| db.record(loader, oid), Ok)?;
         // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1332-1357
         let Some(line) = record.lines.bioseq_defline(id) else {
             let text = "Error: oid headers do not contain target gi/seq_id.".into();
@@ -443,6 +487,8 @@ impl Process {
                 rest.partition_point(|&(handle, _)| self.ids.rank(handle).order <= order),
             );
             rest = after;
+            let once = Once::new(db);
+            let db: &dyn Database = if tied.len() < 2 { db } else { &once };
             let unsure = self.order_decides(db, loader, tied);
             for &(handle, id) in tied {
                 let got = match self.load(db, loader, handle, id) {

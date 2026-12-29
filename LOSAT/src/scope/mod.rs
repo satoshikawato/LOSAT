@@ -4,8 +4,13 @@
 //! Source paths: OM = c++/src/objmgr, BDB = c++/src/objtools/data_loaders/blastdb,
 //! SEQ = c++/src/objects/seq; revision 598d8ae6.
 
+mod held;
 mod ids;
 mod loader;
+#[cfg(test)]
+mod lock_tests;
+#[cfg(test)]
+mod micro_tests;
 #[cfg(test)]
 mod replay_tests;
 #[allow(clippy::module_inception)]

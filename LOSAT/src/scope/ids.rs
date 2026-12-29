@@ -188,10 +188,21 @@ impl Handles {
                 .filter_map(|other| self.find(other))
                 .collect();
         };
+        let others = || {
+            let held = class_keys(text).flat_map(|key| self.under(key));
+            held.filter(|&held| held != asked)
+        };
         // A tree with an unpacked accession of the prefix skips the name of a `pir` or `prf`
-        // accession (SEQ/seq_id_tree.cpp:1438-1460).
+        // accession (SEQ/seq_id_tree.cpp:1438-1460): all handles are asked for one only where an id
+        // of a name alone is held.
+        let name_alone = |held: Handle| {
+            self.id(held)
+                .textseq()
+                .is_some_and(|own| own.accession.is_none())
+        };
         let by_name = matches!(**id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
-            && textseq_pack_prefix(text).is_some();
+            && textseq_pack_prefix(text).is_some()
+            && others().any(name_alone);
         let unpacked = by_name.then(|| {
             UnpackedAccessions::of(
                 self.entries
@@ -203,9 +214,8 @@ impl Handles {
         let blockers = unpacked.as_ref().map_or(NameBlockers::Unknown, |held| {
             NameBlockers::Known(held, held.now())
         });
-        let mut found: Vec<Handle> = class_keys(text)
-            .flat_map(|key| self.under(key))
-            .filter(|&held| held != asked && weak_match_holds_with(id, self.id(held), blockers))
+        let mut found: Vec<Handle> = others()
+            .filter(|&held| weak_match_holds_with(id, self.id(held), blockers))
             .collect();
         found.sort_unstable();
         found.dedup();

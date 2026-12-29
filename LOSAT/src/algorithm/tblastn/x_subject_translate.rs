@@ -36,7 +36,7 @@ use crate::algorithm::common::translated_chunks::{
 };
 use crate::algorithm::common::x_db_stream::x_frames_pooled;
 use crate::algorithm::tblastx::constants::SENTINEL_BYTE;
-use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::algorithm::tblastx::translation::OwnedFrame;
 use crate::core::blast_encoding::iupacna_to_ncbi4na;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
@@ -253,7 +253,7 @@ fn x_codon_index(codon: &[u8]) -> usize {
 // `-(i + 1)` those of the reverse complement of `seq` from index `i`, which are the plus-strand triplets of
 // `seq[..len - i]` counted from its end.
 /// The frames `generate_frames` gives, made from ncbi2na values and the codon tables.
-fn x_generate_frames(ncbi2na: &[u8], tables: &XCodonTables) -> Vec<QueryFrame> {
+fn x_generate_frames(ncbi2na: &[u8], tables: &XCodonTables) -> Vec<OwnedFrame> {
     let seq_len = ncbi2na.len();
     let mut frames = Vec::with_capacity(6);
     // Forward (Frames 1,2,3)
@@ -293,12 +293,12 @@ fn x_frame(
     seq_len: usize,
     aa_len: usize,
     residues: impl Iterator<Item = u8>,
-) -> QueryFrame {
+) -> OwnedFrame {
     let mut aa_seq = Vec::with_capacity(aa_len + 2);
     aa_seq.push(SENTINEL_BYTE);
     aa_seq.extend(residues);
     aa_seq.push(SENTINEL_BYTE);
-    QueryFrame {
+    OwnedFrame {
         frame,
         aa_seq,
         aa_seq_nomask: None,
@@ -361,7 +361,7 @@ pub(super) fn x_plan_fields_difference(
         ));
     }
     for (ours, theirs) in frames.iter().zip(reference_frames) {
-        let QueryFrame {
+        let OwnedFrame {
             frame,
             aa_seq,
             aa_seq_nomask,
@@ -369,7 +369,7 @@ pub(super) fn x_plan_fields_difference(
             orig_len,
             seg_masks,
         } = ours;
-        let QueryFrame {
+        let OwnedFrame {
             frame: reference_frame,
             aa_seq: reference_aa_seq,
             aa_seq_nomask: reference_aa_seq_nomask,
@@ -542,7 +542,7 @@ pub(super) fn x_reuse_frame(mut frame: Vec<u8>) {
 // puts there.
 /// EXPERIMENT (LOSAT_X_TBNSTORE): `x_generate_frames` of a packed subject's codes, from its packed
 /// bytes (`PackedNucleotide::packed`) and its length `seq_len`.
-fn x_packed_frames(packed: &[u8], seq_len: usize, tables: &XCodonTables) -> Vec<QueryFrame> {
+fn x_packed_frames(packed: &[u8], seq_len: usize, tables: &XCodonTables) -> Vec<OwnedFrame> {
     x_packed_frames_with(packed, seq_len, tables, x_xlate_simd())
 }
 
@@ -553,7 +553,7 @@ fn x_packed_frames_with(
     seq_len: usize,
     tables: &XCodonTables,
     simd: bool,
-) -> Vec<QueryFrame> {
+) -> Vec<OwnedFrame> {
     let frame_count = (0..3).filter(|&i| i + 3 <= seq_len).count();
     // x_phase_residues writes every residue (positions 1 to aa_len) of the frames.
     let empty_frame = |i: usize| x_frame_buffer((seq_len - i) / 3 + 2);
@@ -573,7 +573,7 @@ fn x_packed_frames_with(
         PACKED_CODONS[0].fetch_add(vector as u64, Ordering::Relaxed);
         PACKED_CODONS[1].fetch_add((all - vector) as u64, Ordering::Relaxed);
     }
-    let frame = |frame: i8, aa_seq: Vec<u8>| QueryFrame {
+    let frame = |frame: i8, aa_seq: Vec<u8>| OwnedFrame {
         frame,
         aa_len: aa_seq.len() - 2,
         aa_seq,
@@ -1003,7 +1003,7 @@ pub(super) fn x_packed_lean_plan(
     for sign in [1i8, -1] {
         for i in 0..3usize {
             if i + 3 <= seq_len {
-                frames.push(QueryFrame {
+                frames.push(OwnedFrame {
                     frame: sign * (i as i8 + 1),
                     aa_seq: Vec::new(),
                     aa_seq_nomask: None,
@@ -1074,7 +1074,7 @@ pub(super) fn x_count_unit_buffers(made: u64, freed: u64) {
 pub(super) fn x_unit_residues(
     store: &crate::sequence::packed_subject::PackedNucleotide,
     db_gencode: u8,
-    frame: &QueryFrame,
+    frame: &OwnedFrame,
     chunk: TranslatedChunk,
     buffer: &mut Vec<u8>,
 ) -> Result<std::ops::Range<usize>> {

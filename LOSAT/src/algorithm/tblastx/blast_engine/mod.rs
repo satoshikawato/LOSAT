@@ -93,7 +93,7 @@ pub(crate) use super::sum_stats_linking::{
 pub(crate) use super::tracing::{
     trace_final_hit_if_match, trace_hsp_target, trace_match_target, trace_ungapped_hit_if_match,
 };
-pub(crate) use super::translation::{generate_frames, QueryFrame};
+pub(crate) use super::translation::{generate_frames, OwnedFrame, QueryFrame};
 pub(crate) use crate::stats::karlin::bit_score as calc_bit_score;
 
 // Import OffsetPair from scan submodule
@@ -255,8 +255,8 @@ pub(crate) fn reevaluate_ungapped_hsp_list<S: TbxScore>(
     sc: S,
     ungapped_hits: Vec<UngappedHit>,
     contexts: &[QueryContext],
-    s_frames_scoring: &[QueryFrame],
-    s_frames_report: &[QueryFrame],
+    s_frames_scoring: &[OwnedFrame],
+    s_frames_report: &[OwnedFrame],
     cutoff_scores: &[i32],
     timing_enabled: bool,
     reeval_ns: &AtomicU64,
@@ -284,7 +284,7 @@ pub(crate) fn reevaluate_ungapped_hsp_list<S: TbxScore>(
         // Start of this context's residues in the query buffer (`query_blk->sequence` offset by `query_info->contexts[context].query_offset`).
         // query->sequence points past the leading NULLB sentinel.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:311-315, c++/src/algo/blast/core/blast_util.c:112-116.
-        let query_full = &ctx.aa_seq;
+        let query_full = ctx.aa_seq.as_slice();
         let query = &query_full[1..query_full.len() - 1];
         let subject_full = &s_frame_scoring.aa_seq;
         let subject = &subject_full[1..subject_full.len() - 1];
@@ -334,7 +334,7 @@ pub(crate) fn reevaluate_ungapped_hsp_list<S: TbxScore>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2720
         // NCBI uses sequence_nomask that is also offset past the leading NULLB.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1381-1382, c++/src/algo/blast/core/blast_util.c:112-116.
-        let query_nomask_full = ctx.aa_seq_nomask.as_ref().unwrap_or(&ctx.aa_seq);
+        let query_nomask_full = ctx.aa_seq_nomask.as_deref().unwrap_or(&ctx.aa_seq);
         let query_nomask = &query_nomask_full[1..query_nomask_full.len() - 1];
         // NCBI uses the HSP's scoring subject for reevaluation above, then
         // recomputes identities from the reporting sequence buffers.

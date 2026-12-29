@@ -124,7 +124,7 @@ fn many_subjects() -> Case {
     let b = fixture_sequence("LC741431.fasta");
     let far = diverged(&a[..40_000]);
     let subjects: Vec<&[u8]> = (0..12)
-        .map(|at| part(if at % 3 == 0 { &b } else { &far }, at * 3_000, 5_000))
+        .map(|at| part([&b, &far, &a][at % 3], at * 3_000, 5_000))
         .collect();
     case(&[part(&a, 0, 9_000), part(&a, 15_000, 9_000)], &subjects)
 }

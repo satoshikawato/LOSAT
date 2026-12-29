@@ -12,14 +12,14 @@ fn without_a_signal_every_unit_works() {
 
 #[test]
 fn a_set_signal_empties_the_later_units_and_stays_set() {
-    let signal = Some(StopSignal::at_look(3));
-    let stop = Stop::of(&signal);
+    let signal = StopSignal::at_look(3);
+    let held = Some(signal.clone());
+    let stop = Stop::of(&held);
     assert_eq!(stop.unit(|| 0, || 1), 1);
     assert!(stop.check().is_ok());
     assert_eq!(stop.unit(|| 0, || 1), 0);
     assert_eq!(stop.unit(|| 0, || 1), 0);
     assert!(stop.check().unwrap_err().is::<Stopped>());
-    let signal = signal.unwrap();
     assert!(signal.is_stopped() && signal.clone().is_stopped());
     assert_eq!(signal.looks(), 5);
     assert!(!StopSignal::new().is_stopped());

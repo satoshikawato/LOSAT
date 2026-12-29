@@ -904,9 +904,13 @@ fn a_stopped_group_keeps_its_hsps() {
     use crate::utils::stop::{Stop, StopSignal};
     let (params, contexts, log_k) = fast_test_contexts();
     let cutoffs = fast_test_cutoffs();
-    // 600 HSPs too far apart to link: a round each.
+    // 600 HSPs of which none can follow another (the subject goes back as the query goes on): a
+    // round each.
     let spec: Vec<_> = (0..600)
-        .map(|i| (i * 150, i * 150 + 30, i * 150, i * 150 + 30, 60))
+        .map(|i| {
+            let back = 599 - i;
+            (i * 150, i * 150 + 30, back * 150, back * 150 + 30, 60)
+        })
         .collect();
     let mut hits = fast_test_hits(&spec);
     sort_hsps_by_ncbi_link_order(&mut hits, rev_compare_hsps_tbx);

@@ -116,7 +116,7 @@ impl<'a> XWrittenAgain<'a> {
 
 impl Write for XWrittenAgain<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if !self.leaving.holds() {
+        if !self.leaving.drops_next() {
             return self.inner.write(buf);
         }
         let out = buf.len() - self.leaving.take(buf)?.len();
@@ -127,7 +127,7 @@ impl Write for XWrittenAgain<'_> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if self.leaving.holds() {
+        if self.leaving.drops_next() {
             return Ok(());
         }
         self.inner.flush()

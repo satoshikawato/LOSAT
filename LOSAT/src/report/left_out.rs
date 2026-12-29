@@ -117,7 +117,7 @@ impl LeavingOut {
 
     /// Whether the output's next bytes go nowhere: some are to be left out, or those left out
     /// differ.
-    pub(crate) fn holds(&self) -> bool {
+    pub(crate) fn drops_next(&self) -> bool {
         self.left() > 0 || self.differs()
     }
 

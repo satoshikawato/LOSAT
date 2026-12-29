@@ -780,7 +780,7 @@ impl Core {
             return self.insert(buf);
         };
         let rest = leaving.take(buf)?;
-        if !leaving.holds() {
+        if !leaving.drops_next() {
             self.end_leaving_out();
         }
         match rest {

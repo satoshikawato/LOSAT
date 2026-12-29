@@ -44,7 +44,7 @@ fn the_bytes_held_before_are_not_of_the_output() {
     assert_eq!(written.len(), 6);
     let mut leaving = LeavingOut::new(written);
     assert_eq!(leaving.take(b"gque").unwrap(), b"");
-    assert!(leaving.holds());
+    assert!(leaving.drops_next());
     assert_eq!(leaving.take(b"ry 2").unwrap(), b" 2");
-    assert!(!leaving.holds());
+    assert!(!leaving.drops_next());
 }

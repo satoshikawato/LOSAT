@@ -1986,3 +1986,40 @@ fn a_find_of_a_later_batch_that_one_format_refuses_leaves_the_others_as_alone() 
         }
     }
 }
+
+// Line RG-XT item X7-2g-R3: beside a query that repeats an earlier one in another spelling, which outfmt 8,
+// 9, 11 and 12 alone name otherwise than NCBI (`shown_ids::NamesIn`), the archive refuses a record that two
+// queries find, though no report shows it; the tables of the call go on (`query_batch::RefusedFormats::Shown`).
+#[test]
+fn an_archive_refused_for_a_spelling_leaves_the_tables_as_alone() {
+    use super::support::{fixture_letters, TempFasta};
+    let other = fixture_letters("tests/db_search/qlo/qpp_ownlater_pair.faa");
+    let query = TempFasta::new(
+        "two_versions_spelled.faa",
+        &[
+            ("lcl|other", &other[..100]),
+            ("gb|KCW91004.1|", &other[100..170]),
+            ("gb|KCW91004.2|", &other[170..240]),
+            ("emb|KCW91004.1|", &other[100..170]),
+        ],
+    );
+    let query = query.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastp",
+        "-query",
+        &query,
+        "-subject",
+        "tests/db_search/qlo/sp_sevd_one.fa",
+        "-parse_deflines",
+        "-evalue",
+        "1e-10",
+    ];
+    assert!(alone(&argv, &["11"])[0].0.is_err());
+    for outfmt in ["7", "6 qseqid sseqid slen"] {
+        assert!(alone(&argv, &[outfmt])[0].0.is_ok(), "{outfmt}");
+        for formats in [[outfmt, "11"], ["11", outfmt]] {
+            assert_owned_as_alone(&argv, &formats);
+        }
+    }
+}

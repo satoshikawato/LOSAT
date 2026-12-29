@@ -1548,6 +1548,10 @@ impl Resolved {
     }
 }
 
+/// What a load that the module `scope` answers gave a hit, or what it threw
+/// ([`HitLoads::of_played`]).
+pub(crate) type PlayedLoad = Result<HitLoad, crate::ncbi_exception::NcbiException>;
+
 /// How a load came to another sequence than the subject ([`ShownInstead`]): the words of LOSAT's refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ShownBy {
@@ -5994,6 +5998,33 @@ impl ParsedSubject {
                             | FoundInstead::ThrowsOnId(_)
                     )
                 ))
+    }
+
+    /// Whether the database's index gives the subject itself for its Seq-align id, and its load
+    /// does not throw (prototype of line RG-ID).
+    pub(crate) fn index_gives_itself(&self) -> bool {
+        self.resolution.gives.is_none()
+            && self.resolution.found.is_none()
+            && !self.bioseq_load_throws()
+    }
+
+    /// What a load that gives the sequence `number` by its line `line` (prototype of line RG-ID).
+    pub(crate) fn load_of(&self, sequence: DbSequence, line: u32) -> HitLoad {
+        let folded = self.resolution.found.is_none() && self.resolution.gives == Some(sequence);
+        if folded {
+            HitLoad::Loaded
+        } else if self.sequence != Some(sequence) {
+            HitLoad::Shown(ShownInstead::new(Some(sequence), ShownBy::Holder, line))
+        } else if self.lookup_gives_other_own() {
+            HitLoad::Placed
+        } else {
+            HitLoad::Loaded
+        }
+    }
+
+    /// Whether the index finds nothing for the subject's Seq-align id (prototype of line RG-ID).
+    pub(crate) fn index_gives_nothing(&self) -> bool {
+        matches!(self.resolution.found, Some(FoundInstead::Nothing))
     }
 
     /// Whether the lookup gives none of this subject's own record for some sequence that is
@@ -14570,6 +14601,95 @@ impl HitLoads {
     /// answer, as [`HitLoads::thrown`].
     pub fn stops_report(&self, key: usize) -> bool {
         !self.shown.contains_key(&key) && self.stops_report.contains(&key)
+    }
+
+    /// Prototype of line RG-ID: the loads of a call's reports as the module `scope` answers them.
+    /// Of each report, how it reads its subjects, whether it is the first of a new scope, and its
+    /// hits in order: the key and what the load gave (`Err`: it threw). A batch that prefetched
+    /// loaded every hit before its reports; the others load them as `after_in` does.
+    pub(crate) fn of_played<'p>(
+        run: FormatThrow,
+        found: &std::collections::HashSet<(usize, usize)>,
+        reports: Vec<(ReportRead, bool, Vec<(usize, PlayedLoad)>)>,
+        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+    ) -> Self {
+        let reads: Vec<_> = reports
+            .iter()
+            .map(|(read, ..)| (*read, ReportKeys::Entries(Vec::new())))
+            .collect();
+        let run = match run {
+            FormatThrow::Writes(run) => Some(run),
+            _ => None,
+        };
+        let mut loads = HitLoads {
+            found: FoundSubjects::new(found.iter().copied()),
+            reads: ReportReads::of(&reads),
+            writes_shown: run.is_some(),
+            ..HitLoads::default()
+        };
+        loads.scoped.end = reads.len() as u32;
+        let mut loaded = rustc_hash::FxHashSet::default();
+        let mut passed = rustc_hash::FxHashSet::default();
+        let mut found_keys = rustc_hash::FxHashSet::default();
+        for (report, (read, enters, hits)) in reports.into_iter().enumerate() {
+            if enters && report > 0 {
+                loads.next_scope(report);
+            }
+            let mut stopped = loads.reached.is_some();
+            for (row, (key, load)) in hits.into_iter().enumerate() {
+                let Some(subject) = parsed(key) else {
+                    continue;
+                };
+                if stopped {
+                    passed.insert(key);
+                    continue;
+                }
+                if loads.found(report, key) {
+                    found_keys.insert(key);
+                    continue;
+                }
+                match load {
+                    Ok(load) => {
+                        if !read.one_by_one {
+                            loads.note_prefetched(read.batch, key, load);
+                        }
+                        if let HitLoad::Shown(shown) = load {
+                            loads.show(key, shown);
+                            loads.note_shown(key, shown, &loaded);
+                        } else {
+                            loads.note_own(key, load, subject);
+                        }
+                        loaded.insert(key);
+                    }
+                    Err(exception) => {
+                        loads.throws.insert(key, exception);
+                        let Some(run) = run else {
+                            continue;
+                        };
+                        let after = run.end(subject.throw_keeps_length()).0;
+                        let ends_run =
+                            after == AfterThrow::EndsRun || (run.first_row_ends && row == 0);
+                        stopped = ends_run || after.ends_report();
+                        if stopped {
+                            loads.stops_report.insert(key);
+                        }
+                        if ends_run {
+                            loads.reached = Some(report + 1);
+                        }
+                    }
+                }
+            }
+        }
+        let read = |key: &usize| loaded.contains(key) || loads.throws.contains_key(key);
+        loads.unread = passed
+            .into_iter()
+            .filter(|key| !read(key) && !found_keys.contains(key))
+            .collect();
+        loads.found_only = found_keys.iter().copied().filter(|key| !read(key)).collect();
+        // The second scope's first own load of a subject shown before is not told from the first
+        // scope's (`CallScopes::unsure`); the scopes' own answers are played one by one here.
+        loads.scoped.unsure = Default::default();
+        loads
     }
 
     /// The loads of a run in which the load of subject `key` throws `exception`.

@@ -116,6 +116,8 @@ pub(crate) struct BlastpDatabase {
     /// rpsblast: what the RPS searches of this database keep from search to search (its
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
+    /// Prototype of line RG-ID: the run's scope (`proto_scope`).
+    pub(super) proto_scope: std::sync::Mutex<Option<crate::scope::tables::Run>>,
 }
 
 impl SearchDatabase for BlastpDatabase {
@@ -148,8 +150,10 @@ impl SearchDatabase for BlastpDatabase {
             program: _,
             rps_units: _,
             rps_state,
+            proto_scope,
         } = self;
         *rps_state = Default::default();
+        *proto_scope = Default::default();
     }
 }
 
@@ -667,6 +671,7 @@ impl BlastpDatabase {
             formatter_reads: shared::FormatterReads::of(settings),
             rps_units: None,
             rps_state: Default::default(),
+            proto_scope: Default::default(),
         })
     }
 

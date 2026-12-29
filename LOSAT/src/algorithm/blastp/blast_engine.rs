@@ -148,6 +148,9 @@ mod split_steps;
 // The warning lines of a call's queries, the checks and the prefetch of its reported subjects and
 // its refusals before any format is written (`run_call`).
 mod report_prep;
+
+// Prototype of line RG-ID (`LOSAT_PROTO_SCOPE`).
+mod proto_scope;
 // The reports of a call's final hits, one function per arm of the loop over the formats
 // (`run_call`).
 mod report_write;

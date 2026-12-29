@@ -3989,6 +3989,13 @@ fn answer_hit_loads(
             _ => Default::default(),
         },
         Some(titles) => {
+            if let Some(loads) = super::proto_scope::hit_loads(
+                (prep, titles, &prep.read_outfmts()),
+                (reported_lists, batch_prefetch),
+                (after_throw, call_reads),
+            ) {
+                return (loads, None);
+            }
             titles.hit_loads(
                 // The batches numbered from the call's first input record (psiblast's rounds of a
                 // query, one batch, share it).

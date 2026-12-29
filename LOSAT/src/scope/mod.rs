@@ -11,6 +11,7 @@ mod replay_tests;
 #[allow(clippy::module_inception)]
 mod scope;
 mod source;
+pub(crate) mod tables;
 
 use std::sync::Arc;
 

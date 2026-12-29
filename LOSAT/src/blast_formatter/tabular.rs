@@ -1199,6 +1199,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// The object's `-subject` Bioseqs after NCBI's lookups, where their order decides which one a
     /// Seq-id names ([`Self::follow_order`]).
     subject_scope: Option<SubjectScope>,
+    /// The subject ids that the prefetch reads (`prefetch_reads`), where [`Self::follow_order`]'s
+    /// plan read them.
+    prefetched: RefCell<Option<Vec<&'r ParsedSeqId>>>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
     /// (`relation::NameBlockers`): kept only where a data source here holds a name alone, the
@@ -1459,6 +1462,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             added_handles: OnceCell::new(),
             places: None,
             subject_scope: None,
+            prefetched: RefCell::default(),
             handles: handles.map(RefCell::new),
             bioseqs_found: Vec::new(),
             deflines_held: RefCell::default(),
@@ -1637,12 +1641,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// ([`Self::record_places`]).
     fn follow_order(
         &mut self,
-        plan: Option<&LookupPlan<'_, '_>>,
+        plan: Option<&LookupPlan<'_, 'r>>,
         located: Option<SubjectScope>,
         first: bool,
     ) {
         self.places = first.then(OnceCell::new);
         self.subject_scope = located;
+        self.prefetched = RefCell::new(plan.and_then(|plan| plan.prefetched.clone()));
         let (Some(plan), None) = (plan, &self.subject_scope) else {
             return;
         };
@@ -1905,7 +1910,7 @@ enum LoadedFrom {
 /// Writes the [`FoundKey`] bytes of `id` into `out` (`0` + `handle_superset_key` for a local id,
 /// `1` + `mask_handle_key_into` for another id); returns `false` when `id` has no reusable handle
 /// key (a Textseq-id with neither accession nor name, or a `giim` id).
-fn write_found_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
+pub(super) fn write_found_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
     match id {
         ParsedSeqId::Local(_) => {
             out.push(0);
@@ -7946,7 +7951,11 @@ pub(super) fn prefetch_object<'db, 'r>(
     made: Option<&mut MadeMaps>,
 ) -> Result<PrefetchRun> {
     let formats = inputs.formats();
-    let Some(mut ids) = prefetch_reads(sets, alignments, formats)? else {
+    let read = match scope.prefetched.take() {
+        Some(ids) => Some(ids),
+        None => prefetch_reads(sets, alignments, formats)?,
+    };
+    let Some(mut ids) = read else {
         return Ok(PrefetchRun::THREW);
     };
     if inputs.database.is_some() {

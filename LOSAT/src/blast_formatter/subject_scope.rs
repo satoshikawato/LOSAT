@@ -8,11 +8,11 @@
 //! [`SubjectScope`] makes them in NCBI's order for such an object; the lookups of any other object
 //! find one Bioseq in any order ([`ids_meet`]).
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
-use super::tabular::{asks_no_server, take_asked_ids, FoundKey};
+use super::tabular::{asks_no_server, take_asked_ids, write_found_key, FoundKey};
 use crate::report::archive::read::request::Bioseq;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{iter_set, ReadAlign};
@@ -219,7 +219,7 @@ impl RowLookups<'_> {
         // Only `nident` alone asks the count of identities. (A throw at the scores ends the object
         // where the row is made.)
         let counts = || row_scores(align, spec).is_ok_and(|row| row.identities() > 0);
-        if !spec.opens_counts(&0) && !(spec.opens_counts(&1) && counts()) {
+        if !(spec.opens_counts(&0) || spec.opens_counts(&1) && counts()) {
             return true;
         }
         let letters = reads_letters(spec, self.blastn);
@@ -269,7 +269,19 @@ pub(super) struct Request<'h, 'r> {
     pub(super) others_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> Option<Finds>,
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2117-2157, 2195-2229, 2935-2969
+/// The two ids of bound handles that lookups asked last, with what they are bound to: the rows of a
+/// query and a hit ask the same two.
+#[derive(Default)]
+struct Recent {
+    held: [Option<(ParsedSeqId, Option<Finds>)>; 2],
+    /// The one asked last.
+    last: usize,
+    /// The key of the id asked.
+    key: Vec<u8>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2117-2157, 2195-2229
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1471
 /// The `-subject` Bioseqs of an archive object as NCBI's scope holds them while it makes the
@@ -292,10 +304,8 @@ pub(super) struct SubjectScope {
     /// What each handle is bound to: the `-subject` Bioseq found first for it, or several
     /// (`Finds::Several`: NCBI's pick follows memory addresses), or `None`, a query Bioseq.
     bound: FxHashMap<FoundKey, Option<Finds>>,
-    /// The two ids of bound handles that lookups asked last, with what they are bound to, as the
-    /// rows of a query and a hit ask the same two; `last`: the one asked last.
-    recent: [Option<(ParsedSeqId, Option<Finds>)>; 2],
-    last: usize,
+    /// The bound handles asked last ([`Self::bound_to`]).
+    recent: RefCell<Recent>,
     /// The unpacked accessions of the handles made so far, where a Bioseq holds a name alone.
     unpacked: Option<UnpackedAccessions>,
     /// Of each row read, in order: the `-subject` Bioseqs whose lengths `qlen` and `slen` read by
@@ -344,12 +354,30 @@ impl SubjectScope {
             found: vec![false; subjects.len()],
             may_be_found: Vec::new(),
             bound: FxHashMap::default(),
-            recent: [None, None],
-            last: 0,
+            recent: RefCell::default(),
             unpacked,
             lengths: Vec::new(),
             pick_shows: true,
         }
+    }
+
+    /// What the handle of `id` is bound to (`None`: not bound).
+    fn bound_to(&self, id: &ParsedSeqId) -> Option<Option<Finds>> {
+        let recent = &mut *self.recent.borrow_mut();
+        let asked =
+            |held: &Option<(ParsedSeqId, _)>| held.as_ref().is_some_and(|(held, _)| held == id);
+        if let Some(at) = recent.held.iter().position(asked) {
+            recent.last = at;
+            return recent.held[at].as_ref().map(|&(_, bound)| bound);
+        }
+        recent.key.clear();
+        if !write_found_key(id, &mut recent.key) {
+            return None;
+        }
+        let bound = *self.bound.get(recent.key.as_slice())?;
+        recent.last = 1 - recent.last;
+        recent.held[recent.last] = Some((id.clone(), bound));
+        Some(bound)
     }
 
     fn blockers(&self) -> NameBlockers<'_> {
@@ -439,8 +467,8 @@ impl SubjectScope {
     /// `None` also where the Bioseq is none of the scope's (`Request::others_answer`). Of several,
     /// the first that `id` matches where the report does not show which.
     pub(super) fn finds(&self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> Option<Finds> {
-        let found = match FoundKey::of(id).and_then(|key| self.bound.get(&key)) {
-            Some(bound) => *bound,
+        let found = match self.bound_to(id) {
+            Some(bound) => bound,
             None => self.finds_unbound(subjects, id),
         }?;
         if self.pick_shows || matches!(found, Finds::One(_)) {
@@ -463,16 +491,7 @@ impl SubjectScope {
         id: &ParsedSeqId,
         read: Read,
     ) -> Option<Option<Finds>> {
-        for (at, held) in self.recent.iter().enumerate() {
-            if let Some((_, bound)) = held.as_ref().filter(|(held, _)| held == id) {
-                self.last = at;
-                return Some(*bound);
-            }
-        }
-        let key = FoundKey::of(id);
-        if let Some(&bound) = key.as_ref().and_then(|key| self.bound.get(key)) {
-            self.last = 1 - self.last;
-            self.recent[self.last] = Some((id.clone(), bound));
+        if let Some(bound) = self.bound_to(id) {
             return Some(bound);
         }
         // A length's handle is gone after its read, as the scope keeps none of it.
@@ -502,7 +521,7 @@ impl SubjectScope {
                 }
                 None => {}
             }
-            if let Some(key) = key {
+            if let Some(key) = FoundKey::of(id) {
                 self.bound.insert(key, found);
             }
         }

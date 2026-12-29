@@ -72,8 +72,8 @@ struct BlockCut {
     /// The bytes of a block at most (`SeqDb::next_block`).
     bytes: u64,
     /// The ordinal id at which NCBI's search ends with an exception
-    /// (`mb_index_seeds::IndexSeeds::end`): no sequence from there on is read, so none of their read
-    /// errors is the search's. `u32::MAX` without one.
+    /// (`mb_index_seeds::IndexSeeds::end`): it searches no sequence from there on, so none is read
+    /// here and none of their read errors is the search's. `u32::MAX` without one.
     end: u32,
 }
 

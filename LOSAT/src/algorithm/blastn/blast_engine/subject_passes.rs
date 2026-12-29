@@ -627,8 +627,8 @@ impl SubjectPasses<'_> {
                     excluded: database::fetch_excluded(database),
                     error: std::sync::Mutex::new(None),
                 });
-                // NCBI's search ends where the MegaBLAST database index throws, and reads no sequence
-                // from there on (`IndexSeeds::failure`).
+                // NCBI's search ends where the MegaBLAST database index throws, and searches no
+                // sequence from there on (`IndexSeeds::failure`).
                 let end = self
                     .prelim_batch
                     .mb_index

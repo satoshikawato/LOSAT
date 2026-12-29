@@ -35,7 +35,10 @@
 //! volume with no searched sequence is not read. A later search of an old-style index of fewer
 //! sequences than the database ends in the same way (`null_results`). NCBI's result at one thread
 //! is LOSAT's at any `-num_threads`, but where a negative length stops the scan of several threads
-//! before that sequence: nothing throws then, as in NCBI ([`IndexSeeds::stopped_at`]).
+//! before that sequence: nothing throws then, as in NCBI ([`IndexSeeds::stopped_at`]). Where the
+//! negative length is that sequence's own (or an excluded one's right before it), several threads of
+//! NCBI's write their rows without the error; LOSAT ends with it, as no block from there on is
+//! listed (`database::BlockCut`).
 
 use std::sync::{Mutex, OnceLock};
 

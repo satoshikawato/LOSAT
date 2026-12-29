@@ -1719,14 +1719,18 @@ fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
     };
     for &threads in threads {
         for end in [0, 1, 8] {
-            let before = (Ok(()), (0..end).collect::<Vec<_>>());
+            let before = (Ok(ScanEnd::default()), (0..end).collect::<Vec<_>>());
             assert_eq!(search(&database, threads, end), before, "{threads} {end}");
             assert_eq!(search(&whole, threads, end), before, "{threads} {end}");
         }
         let first = search(&database, threads, u32::MAX).0;
         assert!(first.is_err(), "{threads}");
         assert_eq!(search(&database, threads, 9).0, first, "{threads}");
-        assert_eq!(search(&whole, threads, u32::MAX).0, Ok(()), "{threads}");
+        assert_eq!(
+            search(&whole, threads, u32::MAX).0,
+            Ok(ScanEnd::default()),
+            "{threads}"
+        );
     }
 }
 

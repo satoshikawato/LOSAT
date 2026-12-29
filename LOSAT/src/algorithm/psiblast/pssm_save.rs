@@ -159,6 +159,10 @@ pub(crate) struct AsciiFile {
     stdio: NcbiStdio,
     held: Vec<u8>,
     failed: bool,
+    /// The process that opened the file (`utils::process_id`). One forked from it has a copy of
+    /// `held`, which only the first writes (`write_held`): a library call of query batches keeps
+    /// the file between two batches (`api::run_batches`).
+    process: u32,
 }
 
 impl AsciiFile {
@@ -176,6 +180,7 @@ impl AsciiFile {
             file,
             stdio,
             held: Vec::new(),
+            process: crate::utils::process_id::process_id(),
         }
     }
 
@@ -203,10 +208,12 @@ impl AsciiFile {
         }
     }
 
-    /// Writes what the buffer holds (the stream's deletion).
+    /// Writes what the buffer holds (the stream's deletion). A copy in a forked process writes
+    /// nothing (`process`).
     fn write_held(&mut self) {
         use std::io::Write;
-        if let Some(file) = self.file.as_mut() {
+        let own = self.process == crate::utils::process_id::process_id();
+        if let Some(file) = self.file.as_mut().filter(|_| own) {
             if !self.held.is_empty() && file.write_all(&self.held).is_err() {
                 self.file = None;
                 self.failed = true;

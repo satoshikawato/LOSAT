@@ -52,37 +52,6 @@
                   "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
                 }
               ]
-            },
-            {
-              "num": 2,
-              "description": [
-                {
-                  "id": "gi|6|gb|KCW55555|",
-                  "accession": "KCW55555",
-                  "title": "ppn alone 4"
-                }
-              ],
-              "len": 130,
-              "hsps": [
-                {
-                  "num": 1,
-                  "bit_score": 74.9863,
-                  "score": 40,
-                  "evalue": 2.862e-18,
-                  "identity": 40,
-                  "query_from": 91,
-                  "query_to": 130,
-                  "query_strand": "Plus",
-                  "hit_from": 91,
-                  "hit_to": 130,
-                  "hit_strand": "Plus",
-                  "align_len": 40,
-                  "gaps": 0,
-                  "qseq": "GGCAGTCGAACCACTTAAGCCTTACTCGCGTGGTCCAAAG",
-                  "hseq": "GGCAGTCGAACCACTTAAGCCTTACTCGCGTGGTCCAAAG",
-                  "midline": "||||||||||||||||||||||||||||||||||||||||"
-                }
-              ]
             }
           ],
           "stat": {
@@ -131,9 +100,9 @@
               "num": 1,
               "description": [
                 {
-                  "id": "gb|KCW91004.1|",
+                  "id": "gb|KCW91004.2|",
                   "accession": "KCW91004",
-                  "title": "ppn alone 2"
+                  "title": "ppn alone 3"
                 }
               ],
               "len": 138,
@@ -143,7 +112,7 @@
                   "bit_score": 169.165,
                   "score": 91,
                   "evalue": 9.6092e-47,
-                  "identity": 91,
+                  "identity": 24,
                   "query_from": 1,
                   "query_to": 91,
                   "query_strand": "Plus",
@@ -153,8 +122,8 @@
                   "align_len": 91,
                   "gaps": 0,
                   "qseq": "TGACCTCACCCCATTTGAGCAGCGAATGAATTTATGGGAGACGTCCCGGCAACCGTCGCAGTTACAAGTAGCGGAATTTGATGACGTTTGa",
-                  "hseq": "TGACCTCACCCCATTTGAGCAGCGAATGAATTTATGGGAGACGTCCCGGCAACCGTCGCAGTTACAAGTAGCGGAATTTGATGACGTTTGA",
-                  "midline": "|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  "hseq": "AAGATCCTACCGATCGACGTGGATACAGTTCCCGATGTTGGATCATTACGAGGTCGTTCCCTGCTGCCGCAAGGAACGGTAGGATCAGTGA",
+                  "midline": "      |  || ||    |  |  |  |        |  |          |       |  |          ||||    | ||    |||"
                 }
               ]
             }
@@ -205,9 +174,9 @@
               "num": 1,
               "description": [
                 {
-                  "id": "gb|KCW91004.1|",
+                  "id": "gb|KCW91004.2|",
                   "accession": "KCW91004",
-                  "title": "ppn alone 2"
+                  "title": "ppn alone 3"
                 }
               ],
               "len": 138,

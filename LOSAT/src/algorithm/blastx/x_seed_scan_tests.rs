@@ -631,12 +631,15 @@ fn the_byte_scan_takes_sparse_tables_where_asked_and_only_standard_ones() {
             let inside = index < table.backbone.len();
             assert_eq!(byte as u32, bit * inside as u32, "index {index}");
         }
-        assert_eq!(
-            lookup.x_scan_presence(XScanByte::Sparse).is_some(),
-            sparse,
-            "{} letters",
-            letters.len()
-        );
+        // The sparse rule, on a table of its own (a table keeps its first answer): no bytes are
+        // built for a table it refuses.
+        let asked = blastx_lookup(letters, &[]);
+        let Lookup::Standard(_, kept) = &asked else {
+            unreachable!()
+        };
+        let taken = asked.x_scan_presence(XScanByte::Sparse).is_some();
+        assert_eq!(taken, sparse, "{} letters", letters.len());
+        assert_eq!(kept.presence.get().map(Option::is_some), Some(sparse));
     }
     let compressed = blastx_lookup(&short, &["-word_size", "5"]);
     assert!(matches!(compressed, Lookup::Compressed(_)));

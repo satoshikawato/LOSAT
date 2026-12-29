@@ -81,8 +81,8 @@
 //! two sums of four bytes. The count takes POPCNT, which every CPU with AVX2 has: the AVX2 forms
 //! run where the CPU has both (`avx2_detected`). The candidates and their order are those of `list`
 //! (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
-//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (WebAssembly, other
-//! x86-64 CPUs) keep `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too. Before the
+//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (every other CPU) keep
+//! `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too. Before the
 //! mask form (2026-11-23 to 2026-12) the switch wrote a step's words one store and one pointer add
 //! each (`list_steps`); one protein x the human genome (`-db`, one core, ws A/B against dev
 //! a46dc6c07b) takes cycles x0.979 (instructions x0.951) of that form by masks.
@@ -112,7 +112,7 @@
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit`,
 //! `list_forms_equal_the_presence_bytes_at_every_density`, which run both list entries in one
-//! build). The plain loops (WebAssembly, x86-64 CPUs without AVX2 or POPCNT) keep the positions and
+//! build). The plain loops (every CPU without AVX2 or POPCNT) keep the positions and
 //! the copy before. `LOSAT_X_COPYHOLD=0` takes the copy before with the AVX2 forms too. The list
 //! entry is chosen where a held block is made (`x_list_offsets`): once per unit in the tblastn
 //! unit path (`search_seed.rs` `x_scan_unit_of`), once per call of `x_scan_one_range_byte`. The
@@ -122,7 +122,8 @@
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
-//! first thread that asks for a table builds it once and every thread reads it (`presence_bytes`).
+//! first thread that asks for a table decides whether the scan takes it, builds it once if so, and
+//! every thread reads it (`presence_bytes`).
 //!
 //! Probe and source of the form: line F s3 P3 V2 (candidates) and s5 P3b arm 7 (copy),
 //! `exp/f2-tbn-scan` ff918e61: HsG_p1 x hsap_dna `-db` n1 whole-run cycles x0.703 of dev, with
@@ -428,8 +429,9 @@ pub(crate) fn x_scan_byte() -> XScanByte {
 
 // No NCBI counterpart: reads a switch and detects AVX2 and POPCNT; it does not change any value
 // NCBI computes.
-/// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE): the scan that the strict-set switch `name`
-/// (one of these two) asks for on this CPU, read now (the callers keep it): `x_scan_byte`'s values.
+/// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE, LOSAT_X_TBXSCANBYTE): the scan that the
+/// strict-set switch `name` (one of these three) asks for on this CPU, read now (the callers keep
+/// it): `x_scan_byte`'s values.
 pub(crate) fn x_mode(name: &str) -> XScanByte {
     let value = crate::utils::xswitch::value(name, 1..=3, 1);
     let avx2 = !matches!(value, Some(2 | 3)) && avx2_detected();
@@ -508,9 +510,14 @@ fn build_presence(lookup: &BlastAaLookupTable) -> XPresence {
     }
 }
 
-/// A table, its presence bytes and whether it is sparse. The `Weak` keeps the table's allocation,
-/// so no other table can have its address while the entry is kept.
-type PresenceEntry = (std::sync::Weak<BlastAaLookupTable>, XPresence, bool);
+/// A table, the mode that asked, and the table's presence bytes, `None` for a table that the mode
+/// leaves to the scan before (`x_table_takes`; no bytes are built for it). The `Weak` keeps the
+/// table's allocation, so no other table can have its address while the entry is kept.
+type PresenceEntry = (
+    std::sync::Weak<BlastAaLookupTable>,
+    XScanByte,
+    Option<XPresence>,
+);
 
 /// The entry `presence_bytes` gave last on this thread (its bytes are those of `SHARED`).
 type KeptPresence = Option<PresenceEntry>;
@@ -529,56 +536,51 @@ static SHARED: std::sync::Mutex<Vec<PresenceEntry>> = std::sync::Mutex::new(Vec:
 
 // No NCBI counterpart: the presence vector in another layout, made once per table; it does not
 // change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence bytes of `lookup` (see `build_presence`) and
-/// whether it is sparse, built by the first thread that asks for this table and read by every
-/// thread after it (`SHARED`); a thread asks again only when it saw another table last. The table
-/// must `fit`.
-pub(super) fn presence_bytes(lookup: &Arc<BlastAaLookupTable>) -> (XPresence, bool) {
+/// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence bytes of `lookup` (see `build_presence`) if
+/// `mode` scans it on them (`x_table_takes`), decided and built by the first thread that asks for
+/// this table and read by every thread after it (`SHARED`); a thread asks again only when it saw
+/// another table last.
+pub(super) fn presence_bytes(
+    mode: XScanByte,
+    lookup: &Arc<BlastAaLookupTable>,
+) -> Option<XPresence> {
     PRESENCE.with(|kept| {
         let mut kept = kept.borrow_mut();
-        if let Some((table, bytes, sparse)) = &*kept {
-            if table.as_ptr() == Arc::as_ptr(lookup) {
-                return (bytes.clone(), *sparse);
+        if let Some((table, asked, bytes)) = &*kept {
+            if table.as_ptr() == Arc::as_ptr(lookup) && *asked == mode {
+                return bytes.clone();
             }
         }
-        let (bytes, sparse) = shared_presence(lookup);
-        *kept = Some((Arc::downgrade(lookup), bytes.clone(), sparse));
-        (bytes, sparse)
+        let bytes = shared_presence(mode, lookup);
+        *kept = Some((Arc::downgrade(lookup), mode, bytes.clone()));
+        bytes
     })
 }
 
 // No NCBI counterpart: finds or makes the entry of `SHARED`; it does not change any value NCBI
 // computes.
-/// The `SHARED` entry of `lookup`, made now if there is none; the entries of tables that are gone
-/// go first.
-fn shared_presence(lookup: &Arc<BlastAaLookupTable>) -> (XPresence, bool) {
+/// The `SHARED` entry of `lookup` for `mode`, made now if there is none; the entries of tables that
+/// are gone go first.
+fn shared_presence(mode: XScanByte, lookup: &Arc<BlastAaLookupTable>) -> Option<XPresence> {
     let mut shared = SHARED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     shared.retain(|(table, _, _)| table.strong_count() > 0);
-    if let Some((_, bytes, sparse)) = shared
+    if let Some((_, _, bytes)) = shared
         .iter()
-        .find(|(table, _, _)| table.as_ptr() == Arc::as_ptr(lookup))
+        .find(|(table, asked, _)| table.as_ptr() == Arc::as_ptr(lookup) && *asked == mode)
     {
-        return (bytes.clone(), *sparse);
+        return bytes.clone();
     }
-    let bytes = build_presence(lookup);
-    let sparse = sparse(&bytes, lookup);
-    shared.push((Arc::downgrade(lookup), bytes.clone(), sparse));
-    (bytes, sparse)
+    let bytes = x_table_presence(mode, lookup);
+    shared.push((Arc::downgrade(lookup), mode, bytes.clone()));
+    bytes
 }
 
 // No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
 /// Whether at most `X_SPARSE_TENTHS` tenths of the backbone cells of `lookup` have hits.
-fn sparse(presence: &[u8; X_MASK + 1], lookup: &BlastAaLookupTable) -> bool {
-    let ones = presence.iter().filter(|&&b| b == 1).count();
-    sparse_ones(ones, lookup)
-}
-
-// No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
-/// `sparse` for a table whose presence bytes hold `ones` ones.
-fn sparse_ones(ones: usize, lookup: &BlastAaLookupTable) -> bool {
-    ones * 10 <= lookup.backbone.len() * X_SPARSE_TENTHS
+fn sparse(lookup: &BlastAaLookupTable) -> bool {
+    presence_ones(lookup) * 10 <= lookup.backbone.len() * X_SPARSE_TENTHS
 }
 
 // No NCBI counterpart: counts the presence bits of `lookup`; it does not change any value NCBI
@@ -605,14 +607,12 @@ fn presence_ones(lookup: &BlastAaLookupTable) -> usize {
 }
 
 // No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): whether `mode` scans `lookup` on presence bytes (it is on, the
-/// table `fits`, and it is sparse if `mode` asks), decided from `pv` without the bytes: the
-/// same answer as `x_kept_presence(mode, &x_table_presence(lookup)).is_some()`, for a caller that
-/// builds the bytes when a scan first needs them (`x_build_presence`; tblastx's unit-group tables).
+/// Whether `mode` scans `lookup` on presence bytes (it is on, the table `fits`, and it is sparse if
+/// `mode` asks), decided from `pv`, so that no bytes are built for a table that keeps the scan
+/// before. tblastx's unit-group tables (LOSAT_X_TBXSCANBYTE) ask here and build the bytes when a
+/// scan first needs them (`x_build_presence`).
 pub(crate) fn x_table_takes(mode: XScanByte, lookup: &BlastAaLookupTable) -> bool {
-    mode.on()
-        && fits(lookup)
-        && (mode != XScanByte::Sparse || sparse_ones(presence_ones(lookup), lookup))
+    mode.on() && fits(lookup) && (mode != XScanByte::Sparse || sparse(lookup))
 }
 
 // No NCBI counterpart: the presence vector in another layout; it does not change any value NCBI
@@ -632,35 +632,16 @@ pub(crate) fn x_presence(mode: XScanByte, lookup: &Arc<BlastAaLookupTable>) -> O
     if !mode.on() || !fits(lookup) {
         return None;
     }
-    let (bytes, sparse) = presence_bytes(lookup);
-    (mode != XScanByte::Sparse || sparse).then_some(bytes)
+    presence_bytes(mode, lookup)
 }
 
 // No NCBI counterpart: the presence vector in another layout, made once per table; it does not
 // change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BXSCANBYTE): the presence bytes of `lookup` (see `build_presence`) and
-/// whether it is sparse, for a caller that keeps them with the table (blastx's `Lookup`); `None`
-/// for a table that does not `fit`.
-pub(crate) fn x_table_presence(lookup: &BlastAaLookupTable) -> Option<(XPresence, bool)> {
-    fits(lookup).then(|| {
-        let bytes = build_presence(lookup);
-        let sparse = sparse(&bytes, lookup);
-        (bytes, sparse)
-    })
-}
-
-// No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BXSCANBYTE): the bytes of `kept` (from `x_table_presence`) when `mode`
-/// scans that table on presence bytes (it is on, and the table is sparse if `mode` asks), else
-/// `None` (the scan before).
-pub(crate) fn x_kept_presence(
-    mode: XScanByte,
-    kept: &Option<(XPresence, bool)>,
-) -> Option<&XPresence> {
-    match kept {
-        Some((bytes, sparse)) if mode.on() && (mode != XScanByte::Sparse || *sparse) => Some(bytes),
-        _ => None,
-    }
+/// EXPERIMENT (LOSAT_X_BXSCANBYTE): the presence bytes of `lookup` (see `build_presence`) if `mode`
+/// scans it on them (`x_table_takes`), else `None` (the scan before; no bytes are built), for a
+/// caller that keeps them with the table (blastx's `Lookup`).
+pub(crate) fn x_table_presence(mode: XScanByte, lookup: &BlastAaLookupTable) -> Option<XPresence> {
+    x_table_takes(mode, lookup).then(|| build_presence(lookup))
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.

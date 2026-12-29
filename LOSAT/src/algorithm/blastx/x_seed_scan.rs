@@ -98,8 +98,7 @@ use crate::algorithm::blastp::extension::BlastpTwoHitUngappedResult;
 use crate::algorithm::blastp::x_seed_fused::XHitBf;
 use crate::algorithm::tblastx::x_aascan_bf::{x_scan_one_range_bf, X_SCAN_BF_SLACK};
 use crate::algorithm::tblastx::x_scan_byte::{
-    x_kept_presence, x_mode, x_scan_one_range_byte, x_table_presence, XPresence, XScanByte,
-    X_SCAN_BYTE_SLACK,
+    x_mode, x_scan_one_range_byte, x_table_presence, XPresence, XScanByte, X_SCAN_BYTE_SLACK,
 };
 use std::cell::RefCell;
 use std::sync::OnceLock;
@@ -126,16 +125,17 @@ pub(crate) fn x_bxscan_byte() -> XScanByte {
 
 // No NCBI counterpart: the presence vector in another layout, kept with the table; it does not
 // change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BXSCANBYTE): a standard table's presence bytes and whether the table is
-/// sparse (`tblastx/x_scan_byte.rs` `x_table_presence`), built the first time the direct loop scans
-/// with the table on presence bytes; `None` inside for a table they do not fit. It also carries the
+/// EXPERIMENT (LOSAT_X_BXSCANBYTE): a standard table's presence bytes (`tblastx/x_scan_byte.rs`
+/// `x_table_presence`), built the first time the direct loop asks for them; `None` inside for a
+/// table that the switch leaves to the scan before (its mode is one for the process, so the first
+/// answer holds). It also carries the
 /// table's build number (`build`), which names the table for the choice of the loop
 /// (LOSAT_X_BXDIAGMIN, `x_seed_diag.rs`): a table built from pooled vectors
 /// can sit at the address of the one dropped before it, with the same backbone vector; and whether
 /// the table was built pooled (`pooled`), so that its vectors go back to the pool when it is
 /// dropped (LOSAT_X_BXPOOLN1 builds a one-thread search's tables without the pool).
 pub struct XKeptPresence {
-    presence: OnceLock<Option<(XPresence, bool)>>,
+    presence: OnceLock<Option<XPresence>>,
     /// EXPERIMENT (LOSAT_X_BXCTXONCE): the context table of the query batch the table was built
     /// from (`x_seed_diag.rs` `x_with_context_table`), made by the first thread that needs it.
     pub(super) contexts: OnceLock<crate::algorithm::blastp::x_seed_fused::XContextTable>,
@@ -179,9 +179,10 @@ impl Lookup {
     /// asks), built on the first call that needs them; else `None` (the scan before).
     fn x_scan_presence(&self, mode: XScanByte) -> Option<&XPresence> {
         match self {
-            Self::Standard(table, kept) if mode.on() => {
-                x_kept_presence(mode, kept.presence.get_or_init(|| x_table_presence(table)))
-            }
+            Self::Standard(table, kept) if mode.on() => kept
+                .presence
+                .get_or_init(|| x_table_presence(mode, table))
+                .as_ref(),
             _ => None,
         }
     }

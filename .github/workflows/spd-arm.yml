@@ -1,0 +1,110 @@
+name: SPD-ARM bench
+on:
+  push:
+    branches: ['bench/spd-arm-*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [dev, head]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: The pull request's sources
+        if: matrix.arm != 'dev'
+        run: |
+          cp bench/arm/prfm.py "$RUNNER_TEMP/"
+          git fetch -q --depth=1 origin 9f774d347f31fab0717b9bb6f9bfb42c1d7ec4e0 && git checkout -q FETCH_HEAD
+          [ ${{ matrix.arm }} = head ] || python3 "$RUNNER_TEMP/prfm.py" LOSAT/src/algorithm/blastn/x_mb_fill.rs
+          git log -1 --format=%H; git diff --stat
+      - run: cd LOSAT && cargo build --release --locked --bin losat
+      - run: |
+          mkdir out && cp LOSAT/target/release/losat out/losat-${{ matrix.arm }}
+          sha256sum out/*; lscpu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bin-${{ matrix.arm }}
+          path: out/
+          retention-days: 14
+  data:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/tests/fasta
+            bench/arm
+      - run: |
+          set -euo pipefail
+          mkdir dl && cd dl
+          n=ncbi-blast-2.17.0+-aarch64-linux.tar.gz
+          get() { curl -fsSL --retry 4 --retry-all-errors -o "$1" "$2"; }
+          get $n "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast%2B/2.17.0/ncbi-blast-2.17.0%2B-aarch64-linux.tar.gz" &
+          p1=$!
+          get dm6.fa.gz https://hgdownload.soe.ucsc.edu/goldenPath/dm6/bigZips/dm6.fa.gz &
+          p2=$!
+          get md5sum.txt https://hgdownload.soe.ucsc.edu/goldenPath/dm6/bigZips/md5sum.txt
+          wait $p1; wait $p2
+          echo "5f9d49b999346e0ddb6637b71af4b22a  $n" | md5sum -c -
+          grep -E ' \*?(\./)?dm6\.fa\.gz$' md5sum.txt | md5sum -c -
+          tar xzf $n && gunzip dm6.fa.gz
+          python3 ../bench/arm/proteomes.py --out prot --download
+          mkdir -p ../work/ncbi
+          for p in makeblastdb blastp blastx blastn tblastn tblastx; do cp ncbi-blast-2.17.0+/bin/$p ../work/ncbi/; done
+          export PATH="$PWD/../work/ncbi:$PATH" BLAST_USAGE_REPORT=false
+          python3 ../bench/arm/bench.py prep ../work ../LOSAT/tests/fasta prot --dm6 dm6.fa
+          rm ../work/fly.fna ../work/all.faa ../work/EDL933.fna
+          cd ../work && ls -la && sha256sum *.fna *.faa *.fasta
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: work
+          path: work/
+          compression-level: 1
+          retention-days: 14
+  run:
+    needs: [build, data]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ab tbn-few, ab tbn-mid, ab bx, ab mb-mega, ab mb-blastn, ab other, cmp tblastx]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: bench/arm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: art
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq "linux-tools-$(uname -r)"
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x art/bin-*/losat-* art/work/ncbi/*
+          mkdir res; lscpu | tee res/cpu.txt; sha256sum art/bin-*/* | tee res/bin.txt
+          set -- ${{ matrix.part }}
+          if [ "$1" = ab ]; then
+            python3 -u bench/arm/bench.py ab art/work res "$2" 9 art/bin-dev/losat-dev art/bin-head/losat-head | tee res/log.txt
+          elif [ "$1" = cmp ]; then
+            python3 -u bench/arm/bench.py cmp art/work res art/bin-dev/losat-dev "$PWD/art/work/ncbi" | tee res/log.txt
+          else
+            python3 -u bench/arm/bench.py prof art/work res "$2" art/bin-dev/losat-dev "$PWD/art/work/ncbi" | tee res/log.txt
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: res-${{ strategy.job-index }}
+          path: res/
+          retention-days: 30

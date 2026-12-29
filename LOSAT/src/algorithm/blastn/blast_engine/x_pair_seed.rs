@@ -123,6 +123,8 @@ pub(super) struct Inputs<'a> {
     pub(super) small_na_word: bool,
     pub(super) diagnostics: bool,
     pub(super) one_subject_owner: bool,
+    /// `ScanBatch::ranges_can_step_back` (LOSAT_X_DCLATEST's maps need ranges that ascend).
+    pub(super) ranges_can_step_back: bool,
     pub(super) timing: Option<&'a BlastnTiming>,
 }
 
@@ -966,7 +968,6 @@ fn seed_of_pair<O: SeedOut>(
     let two_stage = x.two_stage;
     let lut_word_length = two_stage.lut_word_length();
     let word_length = two_stage.word_length();
-    let s_len = x.s_len;
     let search_seq_packed = x.search_seq_packed;
     let encoded_query_concat_blastna_with_sentinels = x.encoded_query_concat_blastna_with_sentinels;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
@@ -975,7 +976,7 @@ fn seed_of_pair<O: SeedOut>(
     let q_context_start = ctx.query_offset as usize;
     let q_context_end = q_context_start + ctx.len;
 
-    if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_len {
+    if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_range {
         return;
     }
 
@@ -1017,7 +1018,7 @@ fn seed_of_pair<O: SeedOut>(
             }
             let mut s_idx = s_off / COMPRESSION_RATIO;
             while ext_right < (ext_to - ext_left) {
-                // SAFETY: s_idx tracks s_off / COMPRESSION_RATIO within bounds by s_len check above.
+                // SAFETY: s_idx tracks s_off / COMPRESSION_RATIO within bounds by the s_range check above.
                 let s_byte = unsafe { *search_seq_packed.get_unchecked(s_idx) };
                 let s_base = (s_byte << (2 * (s_off % COMPRESSION_RATIO))) >> 6;
                 // SAFETY: q_right is bounded by the outer-sentinel query buffer.
@@ -1171,7 +1172,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -1868,6 +1869,7 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         window: h.window,
         max_level: h.max_level.clone(),
         x_last: h.x_last.clone(),
+        x_memo_left: h.x_memo_left,
         #[cfg(debug_assertions)]
         x_last_fresh: h.x_last_fresh,
     }

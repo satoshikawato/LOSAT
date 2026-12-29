@@ -847,23 +847,25 @@ fn seed_stage_part_equals_the_reference_fold() {
                         60 + rng.below(600) as usize
                     };
                     let ops = random_ops(&mut rng, n, &mut s, diagonals);
-                    // as the search: a strips stage makes the memo (LOSAT_X_DIAGLV2) again at
-                    // its start (`seed_stage`) and keeps it; the reference fold (stage 3)
-                    // neither reads nor keeps it
+                    // as the search: the strips stages keep the memo (LOSAT_X_DIAGLV2) from stage
+                    // to stage; the reference fold (stage 3) neither reads nor keeps it, and
+                    // the stage after it makes it again (`seed_stage`)
                     let expected = if stage == 3 {
+                        reference_hash.x_memo_left = true;
                         reference::<false>(&mut reference_hash, &ops, first, window)
                     } else {
                         if !reference_hash.x_last.is_empty() {
-                            reference_hash.x_lv2_reset();
+                            reference_hash.x_lv2_begin();
                         }
                         reference::<true>(&mut reference_hash, &ops, first, window)
                     };
                     if stage == 3 {
                         // a chunk folded by the reference (the partition tables do not see it)
                         let _ = reference::<false>(&mut hash, &ops, first, window);
+                        hash.x_memo_left = true;
                     } else {
                         if !hash.x_last.is_empty() {
-                            hash.x_lv2_reset();
+                            hash.x_lv2_begin();
                         }
                         let stage_parts = if stage == 6 { parts + 1 } else { parts };
                         let cuts = if n == 0 {

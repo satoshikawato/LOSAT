@@ -271,8 +271,12 @@ pub(super) fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     assert_eq!(word, x.two_stage.word_length(), "a discontiguous word");
     let s_range = job.s_range as u32;
     let cut = Cut::new(&from);
-    // (the subject's half of the bounds test: a word past it has no seed)
-    let end = (job.end as i64).min(x.s_len as i64 - word as i64) as i32;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733,1647-1674
+    // (the subject's half of `seed_of_pair`'s bounds test, against the end of the scan range, which
+    // can lie past the subject's letters with `-db_soft_mask`: `plan_strips` ends a range's words a
+    // template before it, and the word is no longer than the template, so it holds for every word)
+    let end = job.end as i32;
+    debug_assert!(job.start > job.end || job.end + word <= job.s_range);
     let mut heads = [(0u32, 0u32, C::Head::default()); MASK + 1];
     words_in_blocks(x, disc, pv, [from.s as i32, end], &mut |words| {
         block::<C, O, PIECE>(x, cells, words, &mut heads, s_range, &cut, out)

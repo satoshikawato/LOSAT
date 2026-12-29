@@ -127,11 +127,10 @@ pub struct Requested {
 
 /// The outputs of a run: the output of the argv's `-outfmt` (`parse_run`) if it has one, then
 /// the program's formats; the argv's format among them is `Output::requested`. The first format
-/// of a search writes the warnings that the formats share (the formatting handler's, the
-/// queries'), and the output of the `-outfmt` adds those of its fields' writer (NCBI's taxdb
-/// warning): the argv's format comes first in its search (`search_groups`), so that stream 3
-/// starts with the CLI's standard error for the argv (BLASTX writes the warnings of its first
-/// format only).
+/// of a search writes the warnings that the formats share (the formatting handler's, the queries'),
+/// and the output of the `-outfmt` adds those of its fields' writer (NCBI's taxdb warning): the
+/// argv's format comes first in its search (`search_groups`), so that stream 3 starts with the
+/// CLI's standard error for the argv.
 ///
 /// A value left to the formatting handler (`Requested::number` none) is the run's one output,
 /// numbered 0 (the CLI's default; its search stops at the formatting handler at the latest, before
@@ -749,8 +748,11 @@ struct SearchRunFiles {
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
 ///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
 ///   databases that the import's arguments name) and the taxonomy files that the search looks
-///   for (line WQA D35: for a search of a database, or one whose report looks every taxid up),
-///   kept apart from `registered` so a missing file does not make its parent folders present;
+///   for (line WQA D35: for a search that loads the subjects of a database, or one whose report
+///   looks every taxid up, by the argv's `-outfmt`, as the shown command; the run's own 0, 6 and 7
+///   look for them also at 8, 9, 11 and 12, and never find the log, which is no file of the run's
+///   directory but a stream), kept apart from `registered` so a missing file does not make its
+///   parent folders present;
 /// - `database_files`: the lookup files of `read` (those of the databases and the taxonomy files).
 ///
 /// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the
@@ -1550,6 +1552,9 @@ struct RecordedPart {
     /// True database OIDs indexed by each hit's compact `s_idx` in `-db` searches
     /// (`FormatObserver::database_subjects`), `None` for `-subject` searches.
     database_oids: Option<Vec<u32>>,
+    /// Whether the command line's list restricted the database of a `-db` search
+    /// (`FormatObserver::database_subjects`' `listed`), with `database_oids`.
+    database_listed: bool,
     /// The subjects of the hit list that the engine found as queries, whose ids its outputs show
     /// for them (`FormatObserver::found_subjects`; decision D-53-1).
     found: Vec<losat::web_adapter::FoundSubject>,
@@ -1575,6 +1580,7 @@ impl RecordedPart {
             query,
             round,
             database_oids: None,
+            database_listed: false,
             found: Vec::new(),
             subject_scores: Vec::new(),
             occurrences: None,
@@ -1724,8 +1730,14 @@ impl FormatObserver for RangeRecorder {
         self.subject = None;
     }
 
-    fn database_subjects(&mut self, subjects: Vec<losat::web_adapter::ReportedSubject>) {
-        self.current_mut().database_oids = Some(subjects.into_iter().map(|s| s.oid).collect());
+    fn database_subjects(
+        &mut self,
+        subjects: Vec<losat::web_adapter::ReportedSubject>,
+        listed: bool,
+    ) {
+        let part = self.current_mut();
+        part.database_oids = Some(subjects.into_iter().map(|s| s.oid).collect());
+        part.database_listed = listed;
     }
 
     fn found_subjects(&mut self, subjects: Vec<losat::web_adapter::FoundSubject>) {
@@ -1798,10 +1810,15 @@ impl FormatObserver for RangeRecorder {
         }
     }
 
-    fn subject_end(&mut self, format: usize, _first_hsp: HspIndex) {
+    // An HSP `first_hsp` written already: its heading stands above the next HSPs too.
+    fn subject_end(&mut self, format: usize, first_hsp: HspIndex) {
         if self.streams[format] == 0 {
             if let Some(start) = self.subject_start.take() {
-                self.subject = Some((start, self.position(format)));
+                let written = self.parts[self.current].out0_subject.get(first_hsp);
+                self.subject = match written {
+                    Some(Some(heading)) => Some(*heading),
+                    _ => Some((start, self.position(format))),
+                };
             }
         }
     }
@@ -2968,6 +2985,7 @@ fn run_started(
         mut writers,
         records,
         found,
+        database,
     } = match searched {
         Ok(done) => done,
         Err(message) => {
@@ -2985,9 +3003,13 @@ fn run_started(
         emit_hit_records(&hits, &recorder, ordinals.as_deref());
         emit_subject_scores(&recorder, ordinals.as_deref());
     }
-    // Last, the subjects that the run found as queries (*found*, §9; decision D-53-1).
+    // Last, the subjects that the run found as queries (*found*, §9; decision D-53-1), or, for a
+    // run of `-db`, whether its list restricted the database (*database*, §9).
     if let Some(found) = found {
         emit(STREAM_RESPONSE, found.as_bytes());
+    }
+    if let Some(database) = database {
+        emit(STREAM_RESPONSE, database.as_bytes());
     }
     Ok(())
 }
@@ -3007,6 +3029,8 @@ struct Done {
     records: Option<HitRecords>,
     /// The *found* response (`found_response`), or `None` where the run found no subject as a query.
     found: Option<String>,
+    /// The *database* response (`database_response`), or `None` for a run without a database.
+    database: Option<String>,
 }
 
 /// The searches of a run of the parsed argv `parsed` (`run`), whose file of
@@ -3252,6 +3276,12 @@ fn search_all(
             .filter_map(|pos| completed[pos].as_ref())
             .map(|searched| &searched.recorder),
     );
+    let database = database_response(
+        completed
+            .iter()
+            .flatten()
+            .map(|searched| &searched.recorder),
+    );
     let mut writers = Vec::new();
     let mut records = None;
     if let Some(mut tabular) = tabular_group.and_then(|pos| completed[pos].take()) {
@@ -3280,6 +3310,7 @@ fn search_all(
         writers,
         records,
         found,
+        database,
     })
 }
 
@@ -3316,6 +3347,21 @@ fn found_response<'r>(recorders: impl Iterator<Item = &'r RangeRecorder>) -> Opt
     }
     response.push_str("]}");
     Some(response)
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:943-962
+/// The *database* response of a run (docs/web/abi_v2.md §9): whether the command line's list
+/// restricted the database of its `-db` search (`FormatObserver::database_subjects`' `listed`:
+/// the engine's `DbFilterArgs::resolve` gave a list, which the search applied), which decides the
+/// definition line whose title the database shows for a sequence. Every search of a run reads
+/// one database with one list, so the first that reported its sequences tells. `None` where no
+/// search reported a database's sequences (a run of `-subject`).
+fn database_response<'r>(recorders: impl Iterator<Item = &'r RangeRecorder>) -> Option<String> {
+    let listed = recorders
+        .flat_map(|recorder| &recorder.parts)
+        .find(|part| part.database_oids.is_some())?
+        .database_listed;
+    Some(format!("{{\"list_applied\":{listed}}}"))
 }
 
 /// The outputs of a run that fails (line WQA's sweep, D15, 2026-11-20; docs/web/abi_v2.md §5): the
@@ -4233,6 +4279,51 @@ pub(crate) mod tests {
                 &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
                     .unwrap_or_default(),
             );
+            // The run's other formats (outfmt 0, 6 and 7 and the archive, `outputs`) add to stream
+            // 3 the lines of their formatting handler that it does not hold yet (`search_all`,
+            // `Diagnostics::warnings`): the CLI's `-num_descriptions`, `-line_length` and
+            // `-sorthits` lines of a format above 4, its `Examining 5 or more matches` line of a
+            // format whose hit list size is below 5 and its `-sorthsps` line of a format other
+            // than 0 (`handler_warnings`, blast_args.cpp:2947-2989), which the argv's own standard
+            // error holds only where its format warns of them too, as
+            // `a_completed_run_gives_the_argv_s_standard_error_first` pins it. Here those of the
+            // formats above 4 come first (the archive last of them), then the archive's posts,
+            // then those of format 0. `search_all` adds them search by search, the argv's own
+            // first (`once(own).chain(others)`), each search's formats above 4 before format 0
+            // (`search_groups`): the same order, except that format 0's lines come before those of
+            // a later search where format 0 shares a search with the argv's format or with a
+            // format above 4 (`hit_list_size`); there format 0's one line, the few-matches line, is
+            // held already, as the format before it in that search has the same hit list size.
+            let (program, command, requested) = parse_run(&words).unwrap();
+            let others: Vec<Output> = outputs(program, &requested)
+                .into_iter()
+                .filter(|output| !output.requested)
+                .collect();
+            // A line of `text` goes to stream 3 where `text` holds it more times than stream 3 does.
+            fn add_unheld(stderr: &mut Vec<u8>, text: &[u8]) {
+                let mut copies: std::collections::HashMap<&[u8], usize> =
+                    std::collections::HashMap::new();
+                for line in text.split_inclusive(|byte| *byte == b'\n') {
+                    let copy = copies.entry(line).or_default();
+                    *copy += 1;
+                    let held = stderr
+                        .split_inclusive(|byte| *byte == b'\n')
+                        .filter(|held| *held == line)
+                        .count();
+                    if *copy > held {
+                        stderr.extend_from_slice(line);
+                    }
+                }
+            }
+            let handler_lines = |stderr: &mut Vec<u8>, above_4: bool| {
+                for output in others
+                    .iter()
+                    .filter(|output| (output.number > 4) == above_4)
+                {
+                    add_unheld(stderr, &handler_warnings(program, &command, output.number));
+                }
+            };
+            handler_lines(&mut stderr, true);
             // The run's archive (stream 13, line WUX's WUX-3 W1) is the argv's own `-outfmt 11`:
             // where that ends with an error, the archive alone is discarded and stream 3 adds its
             // error after the CLI's standard error of the argv, as it adds that of 6 and 7 (WUX-3
@@ -4277,7 +4368,8 @@ pub(crate) mod tests {
             );
             // A title with a byte that is not ASCII: NCBI's archive writes it and posts its
             // `Bad char`, which the archive adds to stream 3 (line WUX D-42-2): the standard error
-            // of the CLI's `-outfmt 11` of the argv, whose 0, 6 and 7 add nothing here (no frozen
+            // of the CLI's `-outfmt 11` of the argv, its formatting handler's lines (held already,
+            // above) and then the posts, whose lines stream 3 does not hold yet it adds (no frozen
             // NCBI `-outfmt 11` of these inputs; the bytes that are not UTF-8 compared as bytes).
             let undecodable = [&query, &subject].iter().any(|bytes| {
                 bytes
@@ -4287,13 +4379,16 @@ pub(crate) mod tests {
             if undecodable {
                 let own_11 = own_11.unwrap_or_else(|error| panic!("{id}: -outfmt 11: {error}"));
                 let post = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
+                let handler = handler_warnings(program, &command, ARCHIVE);
                 assert!(
-                    post.starts_with(b"Error: (803.7) ["),
+                    post.strip_prefix(handler.as_slice())
+                        .is_some_and(|posts| posts.starts_with(b"Error: (803.7) [")),
                     "{id}: {}",
                     text(&post)
                 );
-                stderr.extend_from_slice(&post);
+                add_unheld(&mut stderr, &post);
             }
+            handler_lines(&mut stderr, false);
             let diagnostics = streams
                 .get(&STREAM_DIAGNOSTICS)
                 .cloned()
@@ -5057,6 +5152,183 @@ pub(crate) mod tests {
             "blastp", "-query", "q", "-subject", "s", "-dbsize", "1000000",
         ])
         .unwrap();
+    }
+
+    // The *database* response (docs/web/abi_v2.md §9; version 22, line WPUB-SEQDL item SEQDL-DB,
+    // 2026-12-23, from line WPUB item S14): a run of
+    // `-db` ends with whether its list restricted the database, as the search that applied the
+    // list knows it (`SeqDb::is_restricted`), from each program's producer of
+    // `FormatObserver::database_subjects`. A list that gives no id restricts nothing, as NCBI then
+    // searches the whole database: a list file of comments only (row db.sl.bp.comment.6), and
+    // `-taxids` without `-no_taxid_expansion` where no taxonomy4blast.sqlite3 is found (row
+    // db.tf.bp.nosql.6); a list that keeps no sequence was still applied (row db.ec.bp.sl.6). An
+    // empty list file is NCBI's error (row db.sl.bp.empty.6): the run ends before its reports,
+    // without the response. A run of `-subject` sends no such response.
+    #[test]
+    fn a_database_run_says_whether_its_list_restricted_the_database() {
+        let tfp = "tests/db_search/taxfilter/tfp";
+        let tfn = "tests/db_search/taxfilter/tfn";
+        let protein = "tests/db_search/taxfilter/q.faa";
+        let nucleotide = "tests/db_search/taxfilter/q.fna";
+        let sl_tfp = "tests/db_search/seqidlist/sl_tfp.txt";
+        let sl_tfn = "tests/db_search/seqidlist/sl_tfn.txt";
+        for (label, words, query, applied) in [
+            (
+                "blastp without a list",
+                &["blastp", "-db", tfp, "-query", "q"][..],
+                protein,
+                false,
+            ),
+            (
+                "blastp -seqidlist",
+                &["blastp", "-db", tfp, "-query", "q", "-seqidlist", sl_tfp],
+                protein,
+                true,
+            ),
+            (
+                "blastp -seqidlist of a binary list",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-seqidlist",
+                    "tests/db_search/seqidlist/sl_tfp.bsl",
+                ],
+                protein,
+                true,
+            ),
+            (
+                "blastp -negative_seqidlist",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-negative_seqidlist",
+                    "tests/db_search/seqidlist/sl_tfp_neg.txt",
+                ],
+                protein,
+                true,
+            ),
+            (
+                "blastp -seqidlist of a file of comments only",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-seqidlist",
+                    "tests/db_search/seqidlist/sl_comment.txt",
+                ],
+                protein,
+                false,
+            ),
+            (
+                "blastp -seqidlist that keeps no sequence",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-seqidlist",
+                    "tests/db_search/seqidlist/sl_none.txt",
+                ],
+                protein,
+                true,
+            ),
+            (
+                "blastp -taxids without the taxonomy file",
+                &["blastp", "-db", tfp, "-query", "q", "-taxids", "40674"],
+                protein,
+                false,
+            ),
+            (
+                "blastp -negative_taxids -no_taxid_expansion",
+                &[
+                    "blastp",
+                    "-db",
+                    tfp,
+                    "-query",
+                    "q",
+                    "-negative_taxids",
+                    "9606",
+                    "-no_taxid_expansion",
+                ],
+                protein,
+                true,
+            ),
+            (
+                "blastn without a list",
+                &["blastn", "-db", tfn, "-query", "q"],
+                nucleotide,
+                false,
+            ),
+            (
+                "blastn -seqidlist",
+                &["blastn", "-db", tfn, "-query", "q", "-seqidlist", sl_tfn],
+                nucleotide,
+                true,
+            ),
+            (
+                "tblastx -seqidlist",
+                &["tblastx", "-db", tfn, "-query", "q", "-seqidlist", sl_tfn],
+                nucleotide,
+                true,
+            ),
+            (
+                "blastx -seqidlist",
+                &["blastx", "-db", tfp, "-query", "q", "-seqidlist", sl_tfp],
+                nucleotide,
+                true,
+            ),
+            (
+                "tblastn -seqidlist",
+                &["tblastn", "-db", tfn, "-query", "q", "-seqidlist", sl_tfn],
+                protein,
+                true,
+            ),
+        ] {
+            let streams = database_streams(words, query).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let response = streams
+                .get(&STREAM_RESPONSE)
+                .unwrap_or_else(|| panic!("{label}: no database response"));
+            assert_eq!(
+                text(response),
+                format!("{{\"list_applied\":{applied}}}"),
+                "{label}"
+            );
+        }
+        // An empty list file: NCBI's error, so the run sends no response.
+        let empty = database_streams(
+            &[
+                "blastp",
+                "-db",
+                tfp,
+                "-query",
+                "q",
+                "-seqidlist",
+                "tests/db_search/seqidlist/sl_empty.txt",
+            ],
+            protein,
+        )
+        .unwrap_err();
+        assert!(empty.contains("Failed to map seqidlist file"), "{empty}");
+        // A run of -subject: no database, no such response.
+        // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1).
+        let protein = fasta(b">q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n");
+        let streams = streams(
+            &["blastp", "-query", "q", "-subject", "s"],
+            &protein,
+            &protein,
+        )
+        .unwrap();
+        assert!(!streams[&6].is_empty(), "the -subject run found hits");
+        assert!(!streams.contains_key(&STREAM_RESPONSE), "{streams:?}");
     }
 
     // The HSP records give the registered index of a query where `-query_loc` skips
@@ -7644,6 +7916,37 @@ pub(crate) mod tests {
                 valid.parts[0].out0_subject.len()
             ),
             (1, 1, 1)
+        );
+    }
+
+    // A heading marked again with an HSP written already (`FormatObserver::subject_begin`) is that
+    // HSP's: the rows after a subject that cannot be shown stand under the heading above it, not
+    // under the empty one of that subject (L4 of review R-2271g, line WQA).
+    #[test]
+    fn a_heading_marked_again_is_the_range_of_the_hsp_it_names() {
+        let mut recorder = recorder();
+        let at = recorder.positions[0].clone();
+        let mut mark = |first_hsp: usize, heading: u64, hsp: usize| {
+            recorder.subject_begin(0, first_hsp);
+            at.fetch_add(heading, Ordering::SeqCst);
+            recorder.subject_end(0, first_hsp);
+            recorder.hsp_begin(0, hsp);
+            at.fetch_add(100, Ordering::SeqCst);
+            recorder.hsp_end(0, hsp);
+        };
+        mark(0, 20, 0);
+        mark(1, 0, 1);
+        mark(0, 0, 2);
+        mark(3, 30, 3);
+        assert!(recorder.fault.is_none());
+        assert_eq!(
+            recorder.parts[0].out0_subject,
+            [
+                Some((0, 20)),
+                Some((120, 120)),
+                Some((0, 20)),
+                Some((320, 350))
+            ]
         );
     }
 

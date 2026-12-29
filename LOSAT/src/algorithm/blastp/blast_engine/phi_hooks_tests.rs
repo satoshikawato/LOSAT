@@ -955,6 +955,105 @@ fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
     assert_eq!(load_by(None, SubjectFetch::WithIdentities), load(None));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3600-3632
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+// Line WQA item D63-sh1: PHI-BLAST's reports take one result per pattern occurrence, so two
+// sequences with matching Seq-align ids that are no copies are refused where they follow each
+// other in one occurrence's result, whatever the query's combined hit list has between them, and
+// not where only the combined list puts them together.
+#[test]
+fn matching_ids_are_refused_by_the_neighbours_of_each_pattern_occurrence() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let db = super::super::database::BlastpDatabase::open(
+        path.join("pfound_v5")
+            .to_str()
+            .expect("fixture path is UTF-8"),
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        "PSIBLAST",
+    )
+    .unwrap();
+    let parsed = |oid: u32| {
+        crate::report::db_subject::ParsedSubject::new(db.seqdb().defline_set(oid).unwrap()).unwrap()
+    };
+    let pair: Vec<u32> = (0..db.seqdb().num_seqs())
+        .filter(|&oid| parsed(oid).alignment_fasta().starts_with(b"gb|DDD00004"))
+        .collect();
+    assert_eq!(pair.len(), 2);
+    let other = (0..db.seqdb().num_seqs())
+        .find(|&oid| {
+            pair.iter().all(|&of_pair| {
+                !crate::report::db_subject::joined_in_reports(
+                    parsed(oid).alignment_id(),
+                    parsed(of_pair).alignment_id(),
+                )
+            })
+        })
+        .unwrap();
+    let list = |oids: &[u32]| {
+        let mut list = BlastpHitList::new(10);
+        for (at, &oid) in oids.iter().enumerate() {
+            list.update(subject_list(oid, 1e-10 * 10f64.powi(at as i32), None));
+        }
+        Some(list)
+    };
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
+    );
+    // Whether the reports of the combined list `combined` are refused; `occurrences`: the
+    // results of PHI-BLAST's call.
+    let refused = |combined: &[u32], occurrences: Option<[&[u32]; 2]>| {
+        // One read, so that every list names its subjects by the same ranks.
+        let mut lists = vec![list(combined)];
+        lists.extend(occurrences.iter().flatten().map(|oids| list(oids)));
+        let listed =
+            super::super::database::ListedSubjects::read(&db, &mut lists, &mut []).unwrap();
+        let titles = listed.read_titles(&db, &lists, &[0]).unwrap();
+        let results = lists.split_off(1);
+        let phi = occurrences.map(|_| {
+            let batches = vec![PhiBatch {
+                queries: 0..1,
+                searched: 0,
+            }];
+            let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
+            assert_eq!(phi.occurrences(0), 2);
+            phi.occurrence_lists = vec![results];
+            phi
+        });
+        let checked = titles.check_joined_hits(
+            (&lists, phi.as_ref()),
+            (
+                crate::algorithm::common::database::JoinedHits {
+                    by_previous: true,
+                    by_first: false,
+                },
+                None,
+            ),
+            |_, _, _| unreachable!("no report sorts the hits"),
+            (&Default::default(), &Default::default()),
+        );
+        match checked {
+            Ok(_) => false,
+            Err(error) => {
+                let error = error.to_string();
+                assert!(
+                    error.contains("follow each other in the hits of query 1"),
+                    "{error}"
+                );
+                true
+            }
+        }
+    };
+    let (a, b, c) = (pair[0], pair[1], other);
+    assert!(refused(&[a, b, c], None));
+    assert!(!refused(&[a, c, b], None));
+    // Neighbours in the first occurrence's result alone, then in the second's.
+    assert!(refused(&[a, c, b], Some([&[a, b], &[c]])));
+    assert!(refused(&[a, c, b], Some([&[c], &[a, b, c]])));
+    // Neighbours in the combined list alone.
+    assert!(!refused(&[a, b, c], Some([&[a, c], &[b]])));
+}
+
 /// A list of one HSP of subject `oid` (also its rank) with E-value `e_value` and 10 identities, of
 /// the pattern occurrence `occurrence` (0-based) where one is given
 /// (`BlastpHsp::with_phi_occurrence`).
@@ -1146,4 +1245,195 @@ fn a_phi_pssm_loads_the_first_occurrences_reads_in_their_order() {
     // Another call's PSSM (a later round's) reads its hit list's included subjects in their order,
     // also those beyond the formatter's cut.
     assert_eq!(loads(None), Ok(vec![0, 1]));
+}
+
+/// A hit list of one query of the subjects `lists` (subject index, E-value), one HSP each, as the
+/// search lists them (by E-value).
+fn subject_hit_list(lists: &[(u32, f64)]) -> Option<BlastpHitList> {
+    let hsp_list = |oid: u32, e_value: f64| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: vec![BlastpHsp {
+            identity: 100.0,
+            length: 10,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: 10,
+            s_start: 1,
+            s_end: 10,
+            gapped_q_start: 0,
+            gapped_s_start: 0,
+            e_value,
+            bit_score: 30.0,
+            num_ident: 10,
+            query_context: 0,
+            query_frame: 0,
+            subject_frame: 0,
+            query_length: 20,
+            q_idx: 0,
+            s_idx: oid,
+            raw_score: 60,
+            gap_info: None,
+            num_positives: 10,
+            comp_adjustment_method: 0,
+            seqalign_ends_from_ops: false,
+            engine_uncounted: false,
+            num: 1,
+        }],
+        best_evalue: e_value,
+    };
+    let mut list = BlastpHitList::new(10);
+    for &(oid, e_value) in lists {
+        list.update(hsp_list(oid, e_value));
+    }
+    Some(list)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+// Line DBID-HLB item hlb-b3, review rv2c3 B3: the reads of the `-subject` records by the reports
+// of a PHI-BLAST batch that reads one by one follow its lookups by pattern occurrence
+// (`PhiCall::lookup_results`), not the query's merged hit list. Subject 1 (E 1e-80, first in the
+// merged list, found by occurrence 2) is read after subject 0 (found by occurrence 1), so the
+// in-order rule of `db_subject::refuse_weak_reads` lets its read find subject 0's record (probe
+// rv2c3 s7_xy_6: `pir|ABCD|` after `pir||ABCD`); in the merged order it was read first, found
+// nothing and wrote its own record. A row of `nident` alone reads none of PHI-BLAST's HSPs: its
+// engine counts no identities (`EngineCounts::of_call`), whatever the HSPs' shown counts.
+#[test]
+fn a_phi_reports_record_reads_follow_the_pattern_occurrences() {
+    use super::super::report_prep::{RecordReads, ReportReading};
+    use crate::algorithm::blastp::seqalign::EngineCounts;
+    use crate::report::tabular::SubjectFetch;
+    let hit_lists = vec![subject_hit_list(&[(1, 1e-80), (0, 1e-41)])];
+    assert_eq!(
+        hit_lists[0]
+            .as_ref()
+            .unwrap()
+            .hsplist_array
+            .iter()
+            .map(|list| list.oid)
+            .collect::<Vec<_>>(),
+        [1, 0],
+        "the merged list holds occurrence 2's subject first"
+    );
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
+    );
+    let batches = vec![PhiBatch {
+        queries: 0..1,
+        searched: 0,
+    }];
+    let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
+    assert_eq!(phi.occurrences(0), 2);
+    phi.occurrence_lists = vec![vec![
+        subject_hit_list(&[(0, 1e-41)]),
+        subject_hit_list(&[(1, 1e-80)]),
+    ]];
+    // The query's batch reads one by one (PRE_FETCH_SEQS_LIMIT=0 or 1).
+    let reads = |phi: Option<&PhiCall>, rows: SubjectFetch| {
+        let mut reads = RecordReads::prefetched(&hit_lists, |_| true);
+        let engine_counts = EngineCounts::of_call(phi.is_some());
+        reads.add_report_reads(
+            (&hit_lists, phi, &engine_counts),
+            (&[], None),
+            |_| true,
+            [ReportReading::Rows(rows)],
+        );
+        reads.format_loads(0..1, None).collect::<Vec<_>>()
+    };
+    assert_eq!(reads(Some(&phi), SubjectFetch::Every), [0, 1]);
+    assert_eq!(reads(Some(&phi), SubjectFetch::Never), Vec::<usize>::new());
+    assert_eq!(
+        reads(Some(&phi), SubjectFetch::WithIdentities),
+        Vec::<usize>::new()
+    );
+    // Another call's report is its merged list, read by its HSPs' identities.
+    assert_eq!(reads(None, SubjectFetch::Every), [1, 0]);
+    assert_eq!(reads(None, SubjectFetch::WithIdentities), [1, 0]);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2110-2116
+// Line DBID-HLB item hlb-b3, review rvb3 B1 and S1: a PHI-BLAST pairwise report (and its archive,
+// read as outfmt 0) looks up the description lines of every pattern occurrence's result, then the
+// alignments of each (`report_prep::pairwise_read_order`, the database's order), and nothing where
+// occurrence 1 has no hits. Probe rvb3 nd_xy_0_d1a3 (`-num_descriptions 1 -num_alignments 3`):
+// subjects 0 (a) and 1 (b) are occurrence 1's, 2 (c) occurrence 2's; the report reads a, c, then
+// b, whose lookup finds c's record (NCBI shows c's record in b's place), where the walk of the
+// occurrence lists read b before c. A table of the same call reads by its rows in the walk's
+// order: a library call writing both keeps a list for each (`ReportReading`).
+#[test]
+fn a_phi_pairwise_reports_read_every_occurrences_lines_before_the_alignments() {
+    use super::super::report_prep::{RecordReads, ReportReading};
+    use crate::algorithm::blastp::seqalign::EngineCounts;
+    use crate::report::tabular::SubjectFetch;
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
+    );
+    let phi_of = |occurrence_lists: Vec<Option<BlastpHitList>>| {
+        let batches = vec![PhiBatch {
+            queries: 0..1,
+            searched: 0,
+        }];
+        let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
+        assert_eq!(phi.occurrences(0), 2);
+        phi.occurrence_lists = vec![occurrence_lists];
+        phi
+    };
+    let pairwise = |descriptions, alignments| {
+        ReportReading::Pairwise(crate::report::pairwise::PairwiseView::Pairwise.reading(
+            Default::default(),
+            crate::report::db_subject::Shown {
+                descriptions,
+                alignments,
+            },
+        ))
+    };
+    // The query's batch reads one by one (`PRE_FETCH_SEQS_LIMIT` 1): the readings of the call's
+    // formats, then the loads of each (the first format's first).
+    let reads = |hit_lists: &[Option<BlastpHitList>], phi: &PhiCall, readings: &[ReportReading]| {
+        let mut reads = RecordReads::prefetched(hit_lists, |_| true);
+        reads.add_report_reads(
+            (hit_lists, Some(phi), &EngineCounts::of_call(true)),
+            (&[], None),
+            |_| true,
+            readings.iter().copied(),
+        );
+        readings
+            .iter()
+            .map(|&reading| reads.format_loads(0..1, Some(reading)).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    };
+    let hit_lists = vec![subject_hit_list(&[(2, 1e-79), (0, 2e-41), (1, 1e-21)])];
+    let phi = phi_of(vec![
+        subject_hit_list(&[(0, 2e-41), (1, 1e-21)]),
+        subject_hit_list(&[(2, 1e-79)]),
+    ]);
+    let every = ReportReading::Rows(SubjectFetch::Every);
+    assert_eq!(
+        reads(&hit_lists, &phi, &[pairwise(1, 3), every]),
+        [vec![0, 2, 1], vec![0, 1, 2]]
+    );
+    // outfmt 6 first: the same two lists.
+    assert_eq!(
+        reads(&hit_lists, &phi, &[every, pairwise(1, 3)]),
+        [vec![0, 1, 2], vec![0, 2, 1]]
+    );
+    // Every description line (NCBI's counts, or the archive's): occurrence 1's, then 2's.
+    assert_eq!(
+        reads(&hit_lists, &phi, &[pairwise(500, 250)]),
+        [vec![0, 1, 2]]
+    );
+    // Occurrence 1 without hits: "No hits found", no lookup (probe rvb3 ne_xy_0); a table
+    // still reads occurrence 2's subjects.
+    let hit_lists = vec![subject_hit_list(&[(0, 1e-79), (1, 1e-30)])];
+    let phi = phi_of(vec![
+        subject_hit_list(&[]),
+        subject_hit_list(&[(0, 1e-79), (1, 1e-30)]),
+    ]);
+    assert_eq!(
+        reads(&hit_lists, &phi, &[pairwise(500, 250), every]),
+        [vec![], vec![0, 1]]
+    );
 }

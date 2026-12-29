@@ -485,6 +485,9 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                 *dbg_total_s_positions += words_without_hits;
             }
         }
+        // LOSAT_X_DIAGLV2 (no NCBI counterpart): this chunk's inserts do not keep the memo, so the
+        // next strips stage with this table makes it again (`x_diag_lv::x_lv2_begin`).
+        pair_state.diag_hash.x_memo_left = true;
     } else if let Some(csr) = two_stage.x_mb_csr() {
         // EXPERIMENT (LOSAT_X_BNCSR): a contiguous table laid out as CSR has no
         // chains; its words with hits (the presence test of `for_each_hit` first)
@@ -876,19 +879,25 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
         }
         // (the range's end is the same for all of its words)
         let s_range = last as usize + lut_word_length;
-        debug_assert!(s_range <= s_len);
+        // (a stored mask's range may end past the sequence, inside its last packed byte)
+        debug_assert!(
+            s_range <= s_len || subject_masked && s_range <= packed.len() * COMPRESSION_RATIO
+        );
         let mut words = ((last - first) as u32 / scan_step as u32) as usize + 1;
         *total += words;
         let mut pos = first as usize;
-        let reads = XTileReads::new(pos, scan_step, lut_word_length);
-        while words > 0 {
-            let n = words.min(X_TILE);
-            let mask = reads.bits(head.x_bits(), packed, pos, n);
+        if words >= X_TILE {
+            let tiles = words / X_TILE;
+            hits.full_tiles(head.x_bits(), pos, tiles, s_range);
+            pos += tiles * X_TILE * scan_step;
+            words %= X_TILE;
+        }
+        if words > 0 {
+            let reads = XTileReads::new(pos, scan_step, lut_word_length);
+            let mask = reads.bits(head.x_bits(), packed, pos, words);
             if mask != 0 {
                 hits.hand_on(mask, pos, s_range);
             }
-            pos += n * scan_step;
-            words -= n;
         }
     }
     x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
@@ -1015,6 +1024,22 @@ struct XTileHits<'a, 'h, E: FnMut((usize, usize, u64), usize)> {
 }
 
 impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
+    /// The words of the `tiles` full tiles from `pos`, in a range whose words end at `s_range`.
+    /// Out of line, once per range: inlined in `prelim_chunk_hits`, the loop shared its registers
+    /// with that function's values. It makes its own `XTileReads`: one passed in lies in memory,
+    /// and the loop then reads `byte[0]`, which is always 0.
+    #[inline(never)]
+    fn full_tiles(&mut self, bits: &[u64], mut pos: usize, tiles: usize, s_range: usize) {
+        let reads = XTileReads::new(pos, self.scan_step, self.lut_word_length);
+        for _ in 0..tiles {
+            let mask = reads.bits(bits, self.packed, pos, X_TILE);
+            if mask != 0 {
+                self.hand_on(mask, pos, s_range);
+            }
+            pos += X_TILE * self.scan_step;
+        }
+    }
+
     /// The words of the tile from `first` whose bits are set in `mask` (the first word's highest)
     /// to the ring, in the scan's order. Out of line: once per tile.
     #[inline(never)]

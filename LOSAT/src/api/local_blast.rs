@@ -566,8 +566,12 @@ impl Write for PostsFirst<'_> {
     }
 }
 
-/// The report of the `-outfmt` value `outfmt` (`None` for a value that NCBI's reading refuses).
-fn report_format_of(outfmt: impl AsRef<[u8]>) -> Option<crate::blastinput::app::ReportFormat> {
+/// The report of the `-outfmt` value `outfmt` (`None` for a value that NCBI's reading refuses):
+/// `FormatOutput::report_format`'s, and blastp's of a format as its writer reads the subjects
+/// (`BlastpReport::read_outfmt`).
+pub(crate) fn report_format_of(
+    outfmt: impl AsRef<[u8]>,
+) -> Option<crate::blastinput::app::ReportFormat> {
     use crate::blastinput::app::{parse_formatting_string, ReportFormat};
     parse_formatting_string(outfmt)
         .ok()
@@ -1108,6 +1112,11 @@ pub(crate) struct LaterReceivers<'s> {
     /// else its reports write goes here and not to the diagnostics (`ReportStderr::Apart`), with
     /// the queries' result warnings where it writes them (`query_warnings`), as a later format's.
     pub(crate) later_search_first: Option<&'s mut Vec<u8>>,
+    /// The caller has no receivers, and another format writes the search's posts: what the
+    /// format's reports write goes nowhere (`ReportStderr::Dropped`), as the diagnostics are the
+    /// first format's (`docs/decisions/OWNER_DECISIONS.d/2285.md`, the row of
+    /// `ReportOutputs::call_posts`).
+    pub(crate) dropped: bool,
 }
 
 impl<'s> LaterReceivers<'s> {
@@ -1132,13 +1141,17 @@ impl<'s> LaterReceivers<'s> {
     /// its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the call's first
     /// format's (`common::database::FormatBatches::by_other`), whose reads' texts a later format's
     /// own lines write (`LaterLines::Own`); `None` where they prefetch as the first's.
+    ///
+    /// The last value gives the diagnostics back where the format's standard error goes nowhere
+    /// (`dropped`): the posts of a `-html` report go there at every format of a call
+    /// (`QueryWarnings::with_html_posts`), where the caller does not take them apart.
     pub(crate) fn stderr<'d>(
         self,
         diagnostics: &'d mut dyn Write,
         (archive, by_other): (bool, Option<usize>),
         shared_posts: &'d std::cell::Cell<bool>,
         handle: Option<&'d crate::report::archive::ArchiveHandle>,
-    ) -> (ReportStderr<'d>, LaterLines)
+    ) -> (ReportStderr<'d>, LaterLines, Option<&'d mut dyn Write>)
     where
         's: 'd,
     {
@@ -1153,6 +1166,7 @@ impl<'s> LaterReceivers<'s> {
                     shared_posts: Some(shared_posts),
                 },
                 LaterLines::None,
+                None,
             ),
             LaterReceivers {
                 own: Some(receiver),
@@ -1166,6 +1180,7 @@ impl<'s> LaterReceivers<'s> {
                     reads: !archive,
                     by_other,
                 },
+                None,
             ),
             LaterReceivers {
                 later_search_first: Some(receiver),
@@ -1182,8 +1197,16 @@ impl<'s> LaterReceivers<'s> {
                     true => LaterLines::Results,
                     false => LaterLines::None,
                 },
+                None,
             ),
-            _ => (ReportStderr::Diagnostics(diagnostics), LaterLines::None),
+            LaterReceivers { dropped: true, .. } => {
+                (ReportStderr::Dropped, LaterLines::None, Some(diagnostics))
+            }
+            _ => (
+                ReportStderr::Diagnostics(diagnostics),
+                LaterLines::None,
+                None,
+            ),
         }
     }
 }
@@ -1212,8 +1235,11 @@ pub(crate) enum LaterLines {
 
 /// Where a format's reports write their standard error (`LaterReceivers::stderr`).
 pub(crate) enum ReportStderr<'s> {
-    /// The diagnostics (no receiver: the command line, a caller without receivers).
+    /// The diagnostics (no receiver: the command line, the first format of a caller without
+    /// receivers).
     Diagnostics(&'s mut dyn Write),
+    /// Nowhere: a later format of a caller without receivers (`LaterReceivers::dropped`).
+    Dropped,
     /// The diagnostics, each byte written there also copied to the format's receiver, which notes
     /// it as a copy (`LaterPosts::copy`), except
     /// while `shared_posts` is on (the search's posts that the run of every format writes,
@@ -1241,6 +1267,7 @@ impl Write for ReportStderr<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             ReportStderr::Diagnostics(diagnostics) => diagnostics.write(buf),
+            ReportStderr::Dropped => Ok(buf.len()),
             ReportStderr::Copied {
                 diagnostics,
                 receiver,
@@ -1276,7 +1303,7 @@ impl Write for ReportStderr<'_> {
             ReportStderr::Diagnostics(diagnostics)
             | ReportStderr::Copied { diagnostics, .. }
             | ReportStderr::Apart { diagnostics, .. } => diagnostics.flush(),
-            ReportStderr::Own(_) => Ok(()),
+            ReportStderr::Own(_) | ReportStderr::Dropped => Ok(()),
         }
     }
 }
@@ -1299,6 +1326,7 @@ impl Write for ReportStderr<'_> {
 ///   line WUX, 2026-12-15, Owner-delegated: the queries' result warnings and the BLAST archive's
 ///   posts; the texts of its reads and its writer's lines went to the diagnostics, where the
 ///   caller counted them as every format's: line WQA's walk F2, L3, 2026-12-26).
+/// - `dropped`: without receivers, any format but `first`: its reports' standard error goes nowhere.
 ///
 /// One meaning for every program and format, the first one included (line WQA's walk F2, plan C',
 /// coordinator decision of 2026-12-24, Owner-delegated): before, a later format's receiver held the
@@ -1314,7 +1342,10 @@ pub(crate) fn later_receivers<'s>(
 ) -> LaterReceivers<'s> {
     use crate::blastinput::app::ReportFormat;
     let Some(place) = later.as_deref_mut().and_then(|later| later.get_mut(index)) else {
-        return LaterReceivers::default();
+        return LaterReceivers {
+            dropped: !first,
+            ..LaterReceivers::default()
+        };
     };
     match (first, later_search) {
         (true, false) => LaterReceivers {
@@ -1331,6 +1362,38 @@ pub(crate) fn later_receivers<'s>(
             own: Some(&mut place.own),
             ..LaterReceivers::default()
         },
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+/// Where a part of the format at `index` that is no query's report (its prolog, its epilog,
+/// BLASTX's posts of a batch's reads) writes its standard error, such as the warning of the
+/// formatter that it makes (`x_CheckTaxDB`): as its reports, to the caller's receiver of the format
+/// (`later_receivers`), and for the call's `first` written format, not in a later search of the
+/// call, to the diagnostics too. Without receivers the first format's go to the diagnostics and a
+/// later one's nowhere.
+pub(crate) fn run_part_stderr<'s>(
+    (later, index, later_search): (&'s mut Option<&mut [LaterPosts]>, usize, bool),
+    first: bool,
+    diagnostics: &'s mut dyn Write,
+) -> ReportStderr<'s> {
+    // `None`: only the queries' warnings, which no such part writes, ask for the format.
+    let copies = first && !later_search;
+    match later_receivers(|| None, later, index, later_search, copies) {
+        LaterReceivers {
+            copy: Some(receiver),
+            ..
+        } => ReportStderr::Copied {
+            diagnostics,
+            receiver,
+            shared_posts: None,
+        },
+        LaterReceivers {
+            own: Some(receiver),
+            ..
+        } => ReportStderr::Own(receiver),
+        _ if first => ReportStderr::Diagnostics(diagnostics),
+        _ => ReportStderr::Dropped,
     }
 }
 
@@ -1376,15 +1439,20 @@ pub struct ReportedSubject {
     pub length: usize,
 }
 
-/// A subject of a search's final hit list that NCBI's scope finds as a query, whose rows the
-/// reports read from that query's Bioseq (`FormatObserver::found_subjects`).
+/// A pair of a search's final hit list whose subject the reports of its query write with
+/// another sequence's record (`FormatObserver::found_subjects`): a query that NCBI's scope finds
+/// for the subject, whose rows the reports read from that query's Bioseq, or (tblastn with query
+/// batches) the database sequence whose record the scope of that query's batch alone holds for
+/// the subject's Seq-align id (its holder in that batch only, which is the subject itself where
+/// the reports of the other batches write no record of it; a holder of every batch is the
+/// subject's `ReportedSubject` already).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundSubject {
     /// The pair's `Hit::q_idx` and `Hit::s_idx` in the hit list.
     pub pair: (u32, u32),
-    /// The found query's `saccver`, as the tables write it for the subject.
+    /// The `saccver` of the sequence whose record that is, as the tables write it for the subject.
     pub id: crate::api::Id,
-    /// The found query's letters, the tables' `slen`.
+    /// That sequence's letters, the tables' `slen`.
     pub length: usize,
 }
 
@@ -1471,11 +1539,16 @@ pub trait FormatObserver {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3613-3632
     /// The outfmt 0 formatter for `ReportOutputs::formats[format]` starts the heading of
-    /// a subject (its defline and length line), which precedes the first HSP of that
-    /// subject, `first_hsp`, and the HSPs of the copies of one database record that follow it
-    /// and that the heading also covers (`report::db_subject::joins_as_copy`). Every byte
-    /// written for that format before this call has reached its sink. Formatters without
-    /// subject headings never call it.
+    /// a subject (its defline and length line), which precedes the HSP `first_hsp` of that
+    /// subject and stands above the HSPs after it whose Seq-ids match that of the HSP shown before
+    /// them, those of another subject too (the copies of one database record,
+    /// `report::db_subject::joins_as_copy`): so a hit can have no heading of its own, or a second
+    /// one at an HSP inside it. The heading of an HSP that cannot be shown is empty, and stands
+    /// above the HSPs after it that cannot be shown either: before an HSP that stands under an
+    /// earlier heading, this and `subject_end` come again with an HSP `first_hsp` that is written
+    /// already (its `hsp_end` came) and no byte between them, and the HSPs after them stand under
+    /// the heading of that one. Every byte written for that format before this call has reached its
+    /// sink. Formatters without subject headings never call it.
     fn subject_begin(&mut self, _format: usize, _first_hsp: HspIndex) {}
     /// The formatter finished the heading that `subject_begin` announced. Every byte of
     /// it has reached the sink.
@@ -1509,17 +1582,27 @@ pub trait FormatObserver {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // NCBI's reports read a subject's ids and length by the Seq-align's id; a database search's
     // hit list names its sequences by rank, and this event tells what the ranks are.
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:943-962
+    // A database opened with a list keeps, of an included OID, the definition lines that pass the
+    // list (`seqdb::filter::DeflineRule`; a line without a Seq-id is erased under any list), and
+    // the reports show the first kept line's title; one opened without a list keeps them all.
     /// The sequences that `Hit::s_idx` of a database search's final hit list (`ReportOutputs::hits`)
-    /// names, by that index. The call comes once, with `ReportOutputs::hits` only (the program
-    /// does not make these values otherwise).
-    fn database_subjects(&mut self, _subjects: Vec<ReportedSubject>) {}
+    /// names, by that index, and whether the command line's list restricted the database
+    /// (`listed`: `DbFilterArgs::resolve` gave a list, which the search applied,
+    /// `SeqDb::is_restricted`; `false` without a list option and for a list that resolved to none,
+    /// as a list file of comments only or `-taxids` without the taxonomy file, where NCBI searches
+    /// the whole database). The call comes once, with `ReportOutputs::hits` only (the program does
+    /// not make these values otherwise).
+    fn database_subjects(&mut self, _subjects: Vec<ReportedSubject>, _listed: bool) {}
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // NCBI's tables read a subject's id and length from the Bioseq that the scope finds for the
     // Seq-align's id, a query's where the scope holds one of that id.
-    /// The subjects of the final hit list (`ReportOutputs::hits`) that the scope finds as queries,
-    /// whose ids and lengths the tables write for them. The call comes once, with
-    /// `ReportOutputs::hits` only, and only from a search with such subjects.
+    /// The pairs of the final hit list (`ReportOutputs::hits`) whose subjects the reports write
+    /// with another sequence's record (`FoundSubject`): a query that the scope finds for the
+    /// subject, or (tblastn with query batches) a holder of the query's batch alone (which can be
+    /// the subject itself, `FoundSubject`), whose ids and lengths the tables write for them. The
+    /// call comes once, with `ReportOutputs::hits` only, and only from a search with such pairs.
     fn found_subjects(&mut self, _subjects: Vec<FoundSubject>) {}
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
@@ -1795,6 +1878,16 @@ impl<'a> ReportOutputs<'a> {
     /// Whether a format of the outputs is the BLAST archive (outfmt 11).
     pub(crate) fn writes_archive(&self) -> bool {
         self.formats.iter().any(FormatOutput::is_archive)
+    }
+
+    /// Whether an error of a report of the BLAST XML family ends this run of blastp or psiblast. In
+    /// a call's shared search (`FormatRefusal::Diverges`) it ends the format, and the search goes on
+    /// for the others.
+    pub(crate) fn ends_at_xml_failure(&self) -> bool {
+        self.formats.iter().any(|format| {
+            format.refusal.fails_call()
+                && crate::report::blast_xml::matrix::is_structured_xml(format.outfmt)
+        })
     }
 
     /// `FormatsAllFailed` where every format of the outputs has failed alone

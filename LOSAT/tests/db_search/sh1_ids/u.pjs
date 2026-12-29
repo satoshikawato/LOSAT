@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "u",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "u",
+  "number-of-letters": 250,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-28T08:41:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49860,
+  "bytes-to-cache": 358,
+  "files": [
+    "u.pdb",
+    "u.phr",
+    "u.pin",
+    "u.pog",
+    "u.pos",
+    "u.pot",
+    "u.psq",
+    "u.ptf",
+    "u.pto"
+  ]
+}

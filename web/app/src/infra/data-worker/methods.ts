@@ -4,7 +4,7 @@
 // (web/packages/losat/src/infra/reactor/control.ts), and the name of the lock by which the page learns that it ended.
 // The compile-time checks below keep the lists complete.
 import type { EngineControl, ToolControl } from 'losat';
-import type { RunOutputMessage, WholeFileInflater } from 'losat/ports';
+import type { EngineDownloadProgress, RunOutputMessage, WholeFileInflater } from 'losat/ports';
 import type { CountsStore } from '../../ports/counts';
 import type { DataGateway, DatasetStore } from '../../ports/data';
 import type { ExampleStore } from '../../ports/example';
@@ -19,6 +19,10 @@ export const DATASET_STORE_METHODS = [
   'reviseDataset',
   'buildRunInput',
   'checkInput',
+  'indexInput',
+  'openResidues',
+  'nextResidues',
+  'closeResidues',
   'previewSource',
   'previewFile',
   'dropSource',
@@ -38,6 +42,7 @@ export const DATA_GATEWAY_METHODS = [
   'getOutputFile',
   'readOutputRange',
   'readHits',
+  'readHspRecords',
   'readHitTable',
   'readSubjectScores',
   'readSubjectTable',
@@ -131,6 +136,10 @@ export const DATA_WORKER_NEEDS = {
   reviseDataset: 'lock',
   buildRunInput: 'lock',
   checkInput: 'lock',
+  indexInput: 'lock',
+  openResidues: 'lock',
+  nextResidues: 'lock',
+  closeResidues: 'lock',
   previewSource: 'lock',
   previewFile: 'lock',
   dropSource: 'lock',
@@ -142,6 +151,7 @@ export const DATA_WORKER_NEEDS = {
   getOutputFile: 'session',
   readOutputRange: 'session',
   readHits: 'session',
+  readHspRecords: 'session',
   readHitTable: 'session',
   readSubjectScores: 'session',
   readSubjectTable: 'session',
@@ -186,4 +196,17 @@ export interface RunOutputPost {
 export function isRunOutputPost(data: unknown): data is RunOutputPost {
   const post = data as Partial<RunOutputPost> | null;
   return post?.type === 'run-output' && typeof post.runId === 'string';
+}
+
+/**
+ * A message of the Data worker to the page beside its answers (gateway.ts): how much came of the engine file that it
+ * downloads for the calls that need the engine (`LoadOptions.onProgress`), and no `progress` once the load has ended.
+ */
+export interface EngineDownloadPost {
+  readonly type: 'engine-download';
+  readonly progress: EngineDownloadProgress | undefined;
+}
+
+export function isEngineDownloadPost(data: unknown): data is EngineDownloadPost {
+  return (data as Partial<EngineDownloadPost> | null)?.type === 'engine-download';
 }

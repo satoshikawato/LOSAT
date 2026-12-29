@@ -30,7 +30,7 @@
 //! This module is a child of `run` for the items it keeps private.
 
 use super::pair_extend::{word_extend_pair, LutHit, PairExtendInputs, WordExtend};
-use super::prelim_subject::{chunk_hsp_list, PrelimSubject, ScanBatch};
+use super::prelim_subject::{chunk_hsp_list, scans_past, PrelimSubject, ScanBatch};
 use super::two_stage_scan::{scan_two_stage_lookup, TwoStageScanInputs, TwoStageScanState};
 use super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
@@ -371,12 +371,14 @@ pub(super) fn extend_offset_pairs(
         let q_off0 = pair.q_off;
         let kmer_start = pair.s_off;
         let s_range = pair.s_range;
+        // (as `extend_pairs_in`: the scan stops at the range's last word)
+        debug_assert!(kmer_start + lut_word_length <= s_range);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
         let context_idx = scan.query_context_index.context_for_offset(q_off0);
         let ctx = &scan.query_contexts[context_idx];
         let q_context_start = ctx.query_offset as usize;
         let q_context_end = q_context_start + ctx.len;
-        if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_len {
+        if q_off0 + lut_word_length > q_context_end {
             continue;
         }
         let Some((q_ext_start, s_ext_start, _, _)) = word_extend_pair(
@@ -400,7 +402,7 @@ pub(super) fn extend_offset_pairs(
             continue;
         };
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -571,7 +573,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
     };
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
-    if s_len < batch.effective_word_size {
+    if s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len) {
         table.exit(s_len);
         return Vec::new();
     }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
+use crate::blastinput::db_mask::MaskKind;
 #[cfg(unix)]
 use crate::cli::NativeError;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -228,24 +229,25 @@ fn a_masked_search_reads_each_sequence_s_masks() {
     let mut masks = MaskBlock::default();
     let mut ranges = Vec::new();
     database
-        .seq_ranges_into(block, 4, 11, 1200, &mut masks, &mut ranges)
+        .seq_ranges_into(block, 4, 11, MaskKind::Soft, 1200, &mut masks, &mut ranges)
         .unwrap();
     assert_eq!(ranges, [(0, 600), (700, 100), (200, 1200)]);
     // Sequence 0 has no masks of algorithm 11.
     database
-        .seq_ranges_into(block, 0, 11, 3000, &mut masks, &mut ranges)
+        .seq_ranges_into(block, 0, 11, MaskKind::Soft, 3000, &mut masks, &mut ranges)
         .unwrap();
     assert_eq!(ranges, [(0, 3000)]);
     // Another algorithm reads the block again.
     database
-        .seq_ranges_into(block, 4, 15, 1200, &mut masks, &mut ranges)
+        .seq_ranges_into(block, 4, 15, MaskKind::Soft, 1200, &mut masks, &mut ranges)
         .unwrap();
     assert_eq!(ranges, [(0, 301), (302, 500), (503, 703), (706, 1200)]);
     // A block of one sequence gives its masks alike.
     let one = database.db.x_block_range(4, 5).unwrap();
     database
-        .seq_ranges_into(one, 4, 11, 1200, &mut masks, &mut ranges)
+        .seq_ranges_into(one, 4, 11, MaskKind::Hard, 1200, &mut masks, &mut ranges)
         .unwrap();
+    // The hard ranges are the complement as it is (only soft ranges are clamped).
     assert_eq!(ranges, [(0, 600), (700, 100), (200, 1200)]);
     let shown = database.display_masks(4, 12, &mut masks).unwrap();
     assert_eq!(shown, [(100, 300), (200, 400)]);
@@ -433,7 +435,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     pairwise_read_order(&hit_lists, |_| 0, false, reading, |_| None),
                     crate::report::x_pairwise_par::writer_reads(
                         &rows,
-                        |_, _| false,
+                        (|_, _| false, |_, _| false),
                         reading,
                         false,
                         None
@@ -447,8 +449,8 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item s7sort, review 2 note a: BLASTN's model joins two `-subject` records whose
-// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
-// (`joins_in_hit`), not only copies of one record: two hits otherwise.
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
+// the writer do: the ids alone decide (`db_subject::read_joins`), whether copies or not.
 #[test]
 fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     let parsed = crate::report::db_subject::records_joined_in_hit();
@@ -624,7 +626,7 @@ fn ungapped_query_loc_read_order_matches_writer_for_lifted_and_class_n_hsps() {
                     ),
                     crate::report::x_pairwise_par::writer_reads(
                         &writer_rows,
-                        |_, _| false,
+                        (|_, _| false, |_, _| false),
                         reading,
                         false,
                         None,
@@ -1660,6 +1662,36 @@ fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
         }
     }
     assert!(compared >= 20, "{compared} forms opened");
+}
+
+/// `first_read_error` gives the read error of a sequence before `end` alone, though one block
+/// holds the whole database: here sequence 8 ends past the sequence file.
+#[test]
+fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
+    let dir = temp_dir("first-read-error");
+    for extension in ["nhr", "nin", "nsq"] {
+        let name = format!("nucl_v4.{extension}");
+        std::fs::copy(fixture(&name), dir.join(&name)).unwrap();
+    }
+    let index = dir.join("nucl_v4.nin");
+    let mut bytes = std::fs::read(&index).unwrap();
+    // The 13 offsets of the ambiguity data end the index file.
+    let at = bytes.len() - 13 * 4 + 8 * 4;
+    bytes[at..at + 4].copy_from_slice(&0x00ff_ffffu32.to_be_bytes());
+    std::fs::write(&index, bytes).unwrap();
+    let database = BlastnDatabase::open(
+        dir.join("nucl_v4").to_str().unwrap(),
+        &ApplicationSettings::default(),
+    )
+    .unwrap();
+    let error = |end: u32| first_read_error(&database, end).map(|error| format!("{error:#}"));
+    assert_eq!(error(0), None);
+    assert_eq!(error(8), None);
+    let first = error(u32::MAX);
+    assert!(first.is_some());
+    assert_eq!(error(9), first);
+    let whole = open("nucl_v4");
+    assert!(first_read_error(&whole, u32::MAX).is_none());
 }
 
 // Line RG-XT item X7-2h-U12 (U10G's KNOWN 1 in BLASTN, row `db.runend.bn.src.0`): what NCBI's run

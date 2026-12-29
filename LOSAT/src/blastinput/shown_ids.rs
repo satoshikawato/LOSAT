@@ -42,7 +42,8 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///
 /// Each format of a library call is refused as its command line alone: the finds that the
 /// description lines alone write ([`FindOf::Lines`]) refuse no other format
-/// (`report::query_bioseq::refuse_shown_batch`).
+/// (`report::query_bioseq::refuse_shown_batch`), nor their own beside an id that their reports do not
+/// show another way: `emb|X.1|` that NCBI holds as `gb`.
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
 /// `query_batch::QueryScopes::with_subject_ids`); the library's calls of one run share theirs
@@ -72,8 +73,10 @@ struct Noted {
     /// Whether a report wrote a find, and whether the description lines alone wrote one.
     found: bool,
     found_lines: bool,
-    /// Whether an id shows another way in NCBI's reports.
+    /// Whether an id shows another way in NCBI's reports, and whether in those with description lines:
+    /// not a type, nor a name beside an accession, which they do not write.
     misread: bool,
+    misread_lines: bool,
     /// Whether the `-subject` records are noted.
     records: bool,
     /// Whether a query of the scope has an id of an earlier one.
@@ -110,6 +113,7 @@ impl Noted {
     /// that is written another way, or is one of a repeat that the earlier query does not have.
     fn read_ids(&mut self) {
         use std::collections::hash_map::Entry;
+        let mut any = false;
         for id in self.unread.drain(..) {
             let misread = match self.queries.entry(id.key) {
                 Entry::Vacant(place) => {
@@ -118,8 +122,16 @@ impl Noted {
                 }
                 Entry::Occupied(first) => *first.get() != id.written,
             };
-            self.misread |= id.searched && misread;
+            any |= id.searched && misread;
         }
+        self.note_misread(any, true);
+    }
+
+    /// Notes, where `misread`, an id that shows another way, with `lines` in the reports with
+    /// description lines too.
+    fn note_misread(&mut self, misread: bool, lines: bool) {
+        self.misread |= misread;
+        self.misread_lines |= misread && lines;
     }
 
     /// Notes the id `id` as NCBI read it.
@@ -143,18 +155,22 @@ impl Noted {
             Entry::Vacant(place) => {
                 place.insert(id.clone());
             }
-            Entry::Occupied(first) => self.misread |= !handle_gives_back(id, first.get()),
+            Entry::Occupied(first) => {
+                let misread = !handle_gives_back(id, first.get());
+                let lines = id.textseq().is_none_or(|text| text.accession.is_none());
+                self.note_misread(misread, lines);
+            }
         }
     }
 
     /// Notes the type `read` of an accession of the family `family`.
     fn note_type(&mut self, family: PackedFamily, read: u8) {
         match self.last {
-            Some((last, first)) if last == family => self.misread |= read != first,
+            Some((last, first)) if last == family => self.note_misread(read != first, false),
             last => {
                 self.types.extend(last);
                 let first = *self.types.get(&family).unwrap_or(&read);
-                self.misread |= read != first;
+                self.note_misread(read != first, false);
                 self.last = Some((family, first));
             }
         }
@@ -163,7 +179,7 @@ impl Noted {
     /// Whether a run whose reports are of the formats that `lines` tells (whether one of them writes
     /// description lines) is refused.
     fn refused(&self, lines: bool) -> bool {
-        self.misread && (self.found || lines && self.found_lines)
+        self.misread && self.found || lines && self.misread_lines && self.found_lines
     }
 }
 
@@ -262,7 +278,7 @@ impl ShownIds {
         takes_query: bool,
     ) -> bool {
         let mut noted = self.noted();
-        noted.misread |= takes_query;
+        noted.note_misread(takes_query, true);
         ids.for_each(|id| noted.note_spelling(id));
         noted.refused(true)
     }
@@ -284,9 +300,9 @@ impl ShownIds {
         noted.types.contains_key(family) || noted.last.is_some_and(|(last, _)| last == *family)
     }
 
-    /// Notes that an id shows another way in a report.
+    /// Notes that an id shows another way in a report without description lines.
     pub(crate) fn note_otherwise(&self) {
-        self.noted().misread = true;
+        self.noted().note_misread(true, false);
     }
 
     /// Whether the reports are refused at a batch whose queries are noted: `lines`, whether one of

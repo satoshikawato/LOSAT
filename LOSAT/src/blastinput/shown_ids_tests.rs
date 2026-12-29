@@ -126,7 +126,8 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
     }
 }
 
-// A find of the description lines alone refuses no other format at a later batch.
+// A find of the description lines alone refuses no other format at a later batch, and theirs only beside an
+// id that they show: not beside a type, nor the letters of a name, of an id with an accession.
 #[test]
 fn a_find_of_the_description_lines_refuses_their_formats_alone() {
     let read = ReadAs {
@@ -134,12 +135,25 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
         met: false,
         repeats: false,
     };
+    let repeat = ReadAs {
+        met: true,
+        repeats: true,
+        ..read
+    };
     for (of, other) in [(FindOf::Lines, false), (FindOf::Reports, true)] {
-        let shown = ShownIds::default();
-        assert!(!shown.refuses_find(of));
-        note(&shown, "gb|KCW91010.1|", read);
-        note(&shown, "emb|KCW91011.1|", read);
-        assert!(shown.refuses_batch(true));
-        assert_eq!(shown.refuses_batch(false), other, "{of:?}");
+        for (first, second, second_read, lines) in [
+            ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|", repeat, true),
+            ("pat|US|5|1", "pat|us|5|1", read, true),
+            ("gb||KCNA", "gb||kcna", read, true),
+            ("gb|KCW91010.1|", "emb|KCW91011.1|", read, other),
+            ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|kcna", read, other),
+        ] {
+            let shown = ShownIds::default();
+            assert!(!shown.refuses_find(of));
+            note(&shown, first, read);
+            note(&shown, second, second_read);
+            assert_eq!(shown.refuses_batch(true), lines, "{of:?} {second}");
+            assert_eq!(shown.refuses_batch(false), other, "{of:?} {second}");
+        }
     }
 }

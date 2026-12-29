@@ -2986,14 +2986,15 @@ impl<'a> SeqAligned<'a> {
     }
 
     /// Reads the headers of the subjects of `lists` (the items the batch's `retain`s will be
-    /// given; `ordinal` names an item's subject as there) in the order of the database's files
-    /// and keeps their answers for `retain` (`LineCheck::read_in_file_order`): an error is not
-    /// kept, so `retain` reads that header again at its place in NCBI's order, and what it keeps
-    /// and notes (`first_utf8`, the stop after a failed read) is the same as without these reads.
+    /// given; `ordinal` names an item's subject as there, or nothing for one named before) in the
+    /// order of the database's files and keeps their answers for `retain`
+    /// (`LineCheck::read_in_file_order`): an error is not kept, so `retain` reads that header
+    /// again at its place in NCBI's order, and what it keeps and notes (`first_utf8`, the stop
+    /// after a failed read) is the same as without these reads.
     pub(crate) fn read_in_file_order<'t, T: 't>(
         &self,
         lists: impl IntoIterator<Item = &'t [T]>,
-        ordinal: impl Fn(&T) -> Option<u32>,
+        ordinal: impl FnMut(&T) -> Option<u32>,
     ) {
         self.check
             .read_in_file_order(lists.into_iter().flatten().filter_map(ordinal));

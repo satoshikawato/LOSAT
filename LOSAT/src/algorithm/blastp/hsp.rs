@@ -712,23 +712,25 @@ pub(crate) fn hit_list_to_seqalign_order(
     mut left: impl FnMut(usize, u32),
 ) {
     let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-    let mut kept: Vec<_> = hit_list
-        .hsplist_array
-        .drain(..count)
-        .enumerate()
-        .filter_map(|(place, mut hsp_list)| {
-            sort_hsplist_by_evalue(&mut hsp_list);
-            hsp_list.hsps.retain(|hsp| has_seqalign(hsp.raw_score));
-            if hsp_list.hsps.is_empty() {
+    let mut any_left = false;
+    for hsp_list in &mut hit_list.hsplist_array[..count] {
+        sort_hsplist_by_evalue(hsp_list);
+        hsp_list.hsps.retain(|hsp| has_seqalign(hsp.raw_score));
+        any_left |= hsp_list.hsps.is_empty();
+    }
+    hit_list.hsplist_count = count;
+    if any_left {
+        let mut place = 0;
+        hit_list.hsplist_array.retain(|hsp_list| {
+            let leaves = place < count && hsp_list.hsps.is_empty();
+            if leaves {
                 left(place, hsp_list.oid);
-                return None;
+                hit_list.hsplist_count -= 1;
             }
-            Some(hsp_list)
-        })
-        .collect();
-    hit_list.hsplist_count = kept.len();
-    kept.append(&mut hit_list.hsplist_array);
-    hit_list.hsplist_array = kept;
+            place += 1;
+            !leaves
+        });
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197

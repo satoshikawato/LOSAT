@@ -2220,13 +2220,19 @@ impl ListedSubjects {
         for hit_list in hit_lists.iter_mut().flatten() {
             hit_list.hsplist_array.truncate(hit_list.hsplist_count);
         }
+        // Each subject once, at its first hit.
+        let mut named = vec![false; self.ordinals.len()];
         aligned.read_in_file_order(
             hit_lists
                 .iter()
                 .flatten()
                 .map(|hit_list| hit_list.hsplist_array.as_slice()),
-            ordinal,
+            |list: &BlastpHspList| {
+                let first = !std::mem::replace(&mut named[list.oid as usize], true);
+                first.then(|| self.ordinals[list.oid as usize])
+            },
         );
+        drop(named);
         let mut first = None;
         for (query, hit_list) in hit_lists.iter_mut().enumerate() {
             let Some(hit_list) = hit_list else {

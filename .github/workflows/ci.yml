@@ -645,8 +645,8 @@ jobs:
   # No NCBI counterpart. `losat::api` and the Cargo features against the crate published on crates.io
   # (cargo-semver-checks; same nightly as `public-api`, rustdoc JSON format 57): what the tool knows as
   # a break waits for the next 0.x version (docs/losat_library_surface_plan.md §14.1). It does not see a
-  # changed type of a field or a parameter, nor changed generics or lifetimes: those are changed lines
-  # of LOSAT/tests/public_api.txt, for the review. `rust` requires this job.
+  # changed type (of a field, a parameter or a return value), nor every change of generics or lifetimes:
+  # those are changed lines of LOSAT/tests/public_api.txt, for the review. `rust` requires this job.
   semver-checks:
     name: semver checks
     needs: [scope]
@@ -655,7 +655,8 @@ jobs:
     timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: nightly-2026-05-24
-      # The tool resolves the dependencies without a lock file: no version that this nightly cannot build.
+      # The tool resolves the dependencies without a lock file: prefer versions whose rust-version this
+      # nightly meets.
       CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

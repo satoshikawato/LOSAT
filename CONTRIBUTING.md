@@ -129,9 +129,10 @@ python3 LOSAT/tests/check_public_api.py update
 
 The CI job `semver checks` (cargo-semver-checks) compares `losat::api` and the Cargo features with the
 crate published on crates.io and fails on a break: keep the published item beside the new one. A break
-needs the next 0.x version, which the maintainer decides. The tool does not see a changed type of a field
-or a parameter, nor changed generics or lifetimes: a line of the listing that changes or goes, and that
-the published version has, is such a break unless you show that callers still compile.
+needs the next 0.x version, which the maintainer decides. The tool does not see a changed type (of a
+field, a parameter or a return value), nor every change of generics or lifetimes: a line of the listing
+that changes or goes, and that the published version has, is a break unless you show that callers still
+compile.
 
 ---
 

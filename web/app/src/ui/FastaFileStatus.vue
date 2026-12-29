@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// A FASTA file of the Descriptions or of the Alignments (fasta-files.ts): while one is written, what it does, how far it
+// A FASTA file of the Descriptions, of the Alignments or of the Candidates tab (fasta-files.ts): while one is written, what it does, how far it
 // is, and its Cancel, in every place (each table of a PHI-BLAST round has one), as the next file waits for it; then its result where it was asked: its name, size
-// and count, and the HSPs that it does not have and why.
+// and count, the HSPs that it does not have and why, and the sequences that a record's end cut.
 import { computed, ref } from 'vue';
 import type { NotWritten } from '../application/sequence-files';
+import type { Interval } from '../domain/coordinates';
 import { savedText, type FastaFiles } from './fasta-files';
 import { formatCount, formatCounted } from './format';
 import LosatLoader from './LosatLoader.vue';
@@ -18,17 +19,21 @@ const LISTED = 20;
 
 const phase = props.files.phase;
 const far = computed(() => {
-  const { progress } = props.files.state.value;
-  return progress === undefined ? undefined : `${formatCount(progress.read)} of ${formatCounted(progress.records, 'record')}`;
+  const { busy, progress } = props.files.state.value;
+  if (progress === undefined) return undefined;
+  return `${formatCount(progress.read)} of ${formatCounted(progress.records, busy === 'sequences' ? 'record' : 'HSP')}`;
 });
 const result = computed(() => (props.files.asked.value?.place === props.place ? props.files.asked.value.result : undefined));
 const summary = computed(() => (result.value?.ok ? result.value.summary : undefined));
+const clipped = computed(() => (summary.value?.output === 'sequences' ? summary.value.clipped : []));
+const notes = computed(() => (summary.value?.output === 'sequences' ? summary.value.notes : []));
 const problem = computed(() => (result.value === undefined ? undefined : props.files.problem(result.value)));
 
 const hspsText = (hsps: readonly string[]) =>
   `${hsps.length === 1 ? 'HSP' : 'HSPs'} ${hsps.slice(0, LISTED).join(', ')}${hsps.length > LISTED ? ` and ${formatCount(hsps.length - LISTED)} more` : ''}`;
 const placeOf = ({ runNumber, round, hsps }: Pick<NotWritten, 'runNumber' | 'round' | 'hsps'>) =>
   `Run ${runNumber}, ${round === 0 ? '' : `round ${round}, `}${hspsText(hsps)}`;
+const range = ({ from, to }: Interval) => `${from} to ${to}`;
 
 useKeepFocus(root, () => emit('focus-lost'));
 </script>
@@ -52,6 +57,20 @@ useKeepFocus(root, () => emit('focus-lost'));
           <li v-if="summary.notWritten.length > LISTED" class="muted">and {{ formatCount(summary.notWritten.length - LISTED) }} more</li>
         </ul>
       </template>
+      <template v-if="clipped.length > 0">
+        <p>Shorter than asked, as the sequence ends there:</p>
+        <ul>
+          <li v-for="(clip, i) in clipped.slice(0, LISTED)" :key="i" data-testid="fasta-clipped">
+            {{ clip.name }} ({{ placeOf(clip) }}): {{ range(clip.actual) }} of {{ formatCount(clip.recordLength) }}&nbsp;{{ clip.unit }}, asked
+            {{ range(clip.requested) }}
+          </li>
+          <li v-if="clipped.length > LISTED" class="muted">and {{ formatCount(clipped.length - LISTED) }} more</li>
+        </ul>
+      </template>
+      <ul v-if="notes.length > 0">
+        <li v-for="(note, i) in notes.slice(0, LISTED)" :key="i" data-testid="fasta-note">{{ note }}</li>
+        <li v-if="notes.length > LISTED" class="muted">and {{ formatCount(notes.length - LISTED) }} more</li>
+      </ul>
     </div>
   </div>
 </template>

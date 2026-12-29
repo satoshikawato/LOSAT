@@ -1480,11 +1480,16 @@ pub trait FormatObserver {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3613-3632
     /// The outfmt 0 formatter for `ReportOutputs::formats[format]` starts the heading of
-    /// a subject (its defline and length line), which precedes the first HSP of that
-    /// subject, `first_hsp`, and the HSPs of the copies of one database record that follow it
-    /// and that the heading also covers (`report::db_subject::joins_as_copy`). Every byte
-    /// written for that format before this call has reached its sink. Formatters without
-    /// subject headings never call it.
+    /// a subject (its defline and length line), which precedes the HSP `first_hsp` of that
+    /// subject and stands above the HSPs after it whose Seq-ids match that of the HSP shown before
+    /// them, those of another subject too (the copies of one database record,
+    /// `report::db_subject::joins_as_copy`): so a hit can have no heading of its own, or a second
+    /// one at an HSP inside it. The heading of an HSP that cannot be shown is empty, and stands
+    /// above the HSPs after it that cannot be shown either: before an HSP that stands under an
+    /// earlier heading, this and `subject_end` come again with an HSP `first_hsp` that is written
+    /// already (its `hsp_end` came) and no byte between them, and the HSPs after them stand under
+    /// the heading of that one. Every byte written for that format before this call has reached its
+    /// sink. Formatters without subject headings never call it.
     fn subject_begin(&mut self, _format: usize, _first_hsp: HspIndex) {}
     /// The formatter finished the heading that `subject_begin` announced. Every byte of
     /// it has reached the sink.
@@ -1814,6 +1819,16 @@ impl<'a> ReportOutputs<'a> {
     /// Whether a format of the outputs is the BLAST archive (outfmt 11).
     pub(crate) fn writes_archive(&self) -> bool {
         self.formats.iter().any(FormatOutput::is_archive)
+    }
+
+    /// Whether an error of a report of the BLAST XML family ends this run of blastp or psiblast. In
+    /// a call's shared search (`FormatRefusal::Diverges`) it ends the format, and the search goes on
+    /// for the others.
+    pub(crate) fn ends_at_xml_failure(&self) -> bool {
+        self.formats.iter().any(|format| {
+            format.refusal.fails_call()
+                && crate::report::blast_xml::matrix::is_structured_xml(format.outfmt)
+        })
     }
 
     /// `FormatsAllFailed` where every format of the outputs has failed alone

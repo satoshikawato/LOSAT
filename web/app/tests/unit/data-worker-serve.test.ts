@@ -446,6 +446,7 @@ describe('the Data worker while the storage opens', () => {
       getOutputFile: ['run-0', 13, 'run.asn', 'application/octet-stream'],
       readOutputRange: ['run-0', 6, 0, 1],
       readHits: ['run-0'],
+      readHspRecords: ['run-0', []],
       readHitTable: ['run-0'],
       readSubjectScores: ['run-0'],
       readSubjectTable: ['run-0'],
@@ -491,7 +492,7 @@ describe('the Data worker while the storage opens', () => {
     // The need of every method, written out from what it touches (data-service.ts: the calls that use `this.storage`; the
     // saved Example sets and counts; the rest keep nothing in the storage), not read from the table under test.
     const usesStorage = new Set<string>([
-      'openRun', 'commitRun', 'discardRun', 'keepFailedRun', 'readOutput', 'getOutputFile', 'readOutputRange', 'readHits', 'readHitTable',
+      'openRun', 'commitRun', 'discardRun', 'keepFailedRun', 'readOutput', 'getOutputFile', 'readOutputRange', 'readHits', 'readHspRecords', 'readHitTable',
       'readSubjectScores', 'readSubjectTable', 'readDiagnostics', 'deleteRun', 'storageInfo', 'checkStoredResults', 'openToolRun', 'toolOutput',
       'readToolOutputRange', 'getToolOutputFile', 'inflateToSessionFile', 'dropSessionFile',
     ]);

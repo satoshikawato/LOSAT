@@ -141,6 +141,12 @@ fn files_of(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Waits until the file system's clock gives another time (Windows moves it every 16 ms): what is
+/// written then differs from a file of the same size by its times.
+fn next_tick() {
+    std::thread::sleep(std::time::Duration::from_millis(40));
+}
+
 /// Moves the files of `from` to the directory `to`.
 fn move_files(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -233,6 +239,7 @@ fn an_edited_alias_file_and_an_added_volume_are_seen() {
     std::fs::write(&alias, "TITLE one\nDBLIST db.00\n").unwrap();
     let mut session = Compared::open(Program::Blastp, &[], text(&dir.join("db")));
     assert_eq!(session.call(false).unwrap(), ["s0"]);
+    next_tick();
     std::fs::write(&alias, "TITLE two\nDBLIST db.00\n").unwrap();
     assert_eq!(session.call(true).unwrap(), ["s0"]);
     build(&dir.join("db.01"), &fasta(&[2], "second", false), false);
@@ -304,13 +311,13 @@ fn a_call_checks_its_log_file_against_the_files_of_the_session() {
     let [first, second] = ["first", "second"].map(|name| dir.join(name));
     std::fs::create_dir(&second).unwrap();
     build(&first.join("db"), &fasta(&[0], "first", false), false);
+    build(&second.join("other"), &fasta(&[1], "second", false), false);
     std::env::set_var("BLASTDB", &first);
     let log = second.join("db.pal");
     let argv = ["-logfile", text(&log)];
     let mut session = Compared::open(Program::Blastp, &argv, "db");
     assert_eq!(session.call(false).unwrap(), ["s0"]);
-    let alias = format!("TITLE t\nDBLIST {}\n", text(&first.join("db")));
-    std::fs::write(&log, alias).unwrap();
+    std::fs::write(&log, "TITLE t\nDBLIST other\n").unwrap();
     std::env::set_var("BLASTDB", &second);
     let before = SEARCH_OPENINGS.load(Relaxed);
     let query = session.query.clone();
@@ -403,6 +410,7 @@ fn a_taxonomy_database_that_appears_or_changes_is_read_again() {
     let mut names = std::fs::read(dir.join("taxdb.btd")).unwrap();
     let at = names.windows(4).position(|four| four == b"Homo").unwrap();
     names[at..at + 4].copy_from_slice(b"Pan ");
+    next_tick();
     let changed = dir.join("changed");
     std::fs::write(&changed, &names).unwrap();
     std::fs::rename(&changed, dir.join("taxdb.btd")).unwrap();
@@ -428,6 +436,7 @@ fn a_file_that_a_call_reads_first_is_recorded_by_that_call() {
                 bytes[at..at + from.len()].copy_from_slice(to);
             }
         }
+        next_tick();
         std::fs::write(dir.join("new"), &bytes).unwrap();
         std::fs::rename(dir.join("new"), &headers).unwrap();
     };

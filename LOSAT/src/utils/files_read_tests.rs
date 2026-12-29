@@ -34,7 +34,8 @@ fn a_file_changed_gone_or_new_is_a_change() {
     assert!(files.changed(), "the file is longer");
     std::fs::write(&there, b"four").unwrap();
     let files = look();
-    // A file of the same size and modification time in its place, as an archive unpacks it.
+    // A file of the same size and modification time in its place, as an archive unpacks it. NTFS
+    // may give it the creation time of the one that it replaces, or not: nothing to assert there.
     let time = std::fs::metadata(&there).unwrap().modified().unwrap();
     let other = dir.join("other");
     std::fs::write(&other, b"FOUR").unwrap();
@@ -42,7 +43,9 @@ fn a_file_changed_gone_or_new_is_a_change() {
     handle.set_modified(time).unwrap();
     drop(handle);
     std::fs::rename(&other, &there).unwrap();
-    assert_eq!(files.changed(), cfg!(unix), "another file by its number");
+    if !cfg!(windows) {
+        assert_eq!(files.changed(), cfg!(unix), "another file by its number");
+    }
     std::fs::remove_file(&there).unwrap();
     assert!(files.changed(), "the file is gone");
 }

@@ -1722,8 +1722,8 @@ describe('DataService checkInput: the run input in pieces read from its sources'
       const checked = data.checkInput(NUCLEOTIDE, [revisionId]);
       if (error === unheld) await expect(checked).rejects.toMatchObject({ name: 'InputMemoryError', cause: unheld });
       else await expect(checked).rejects.toMatchObject({ name: 'ChangedFileError', cause: error });
-      // The first piece, and the read that failed: no more.
-      expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 4], [4, 8]]);
+      // The first piece, the read that failed, and the one that tells whether the browser still reads that block: no more.
+      expect(reads.map(([, start, end]) => [start, end])).toEqual(error === unheld ? [[0, 4], [4, 8]] : [[0, 4], [4, 8], [4, 8]]);
     }
   });
 
@@ -1749,7 +1749,8 @@ describe('DataService checkInput: the run input in pieces read from its sources'
         source.fail(3, gone);
         reads.length = 0;
         await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject({ name: 'ChangedFileError', cause: gone });
-        expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 4], [4, 8], [8, 12]]);
+        // The block whose read failed is read once more, to tell whether the browser still reads it.
+        expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 4], [4, 8], [8, 12], [8, 12]]);
         // Every read passes: the check's own failure.
         source.fail(Infinity, gone);
         reads.length = 0;

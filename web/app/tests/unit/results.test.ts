@@ -909,9 +909,20 @@ describe('a run with a search strategy file', () => {
     expect(await limitsOf('-max_hsps', '1', '-sorthits', '1')).toEqual({});
     expect(await limitsOf('-num_alignments', '3')).toMatchObject({ maxTargetSeqs: 3, subjectFlag: '-num_alignments', outfmt0: { alignments: 3 } });
     // The FASTA files and the frames of an HSP are of the program that searched too.
-    const { results } = setup({ argv, snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } });
+    const specs = SPECS.map((spec) => ({ ...spec, frames: [1, 2] as const }));
+    const { results } = setup({ argv, specs, snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } });
     await results.open('r1');
     expect(results.hitSources(results.hspIdsOfSubjects([1]))[0]!.run.program).toBe('tblastx');
+    // A TBLASTX hit has a frame on both sides; one of the command's program, BLASTX, on the query's only.
+    expect(results.state.get().hsps[0]).toMatchObject({ queryFrame: 1, subjectFrame: 2 });
+    const own = setup({ argv, specs, snapshot: { program: 'blastx' } }).results;
+    await own.open('r1');
+    expect(own.state.get().hsps[0]).toHaveProperty('queryFrame');
+    expect(own.state.get().hsps[0]).not.toHaveProperty('subjectFrame');
+    // BLASTN, the command's program here, has no frames.
+    const inBlastn = setup({ specs, snapshot: { strategy }, record: { program: 'tblastx' } }).results;
+    await inBlastn.open('r1');
+    expect(inBlastn.state.get().hsps[0]).toMatchObject({ queryFrame: 1, subjectFrame: 2 });
     // The report named no program: the command's stands.
     expect((await loaded({ argv, snapshot: { program: 'blastx', strategy } })).kinds).toEqual({ query: 'nucleotide', subject: 'protein' });
   });

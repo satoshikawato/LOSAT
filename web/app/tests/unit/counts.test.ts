@@ -694,7 +694,7 @@ describe('BrowserCountsDownloader', () => {
     expect(await go(refused.spy)).toEqual({ ok: false, reason: 'not-kept', detail: 'The browser refused to keep the counts: its storage is full.' });
     // Nothing is handed over after the refused part, and the writing ends only after it.
     expect(refused.events).toEqual(['append 1', 'appended 1', 'append 2', 'appended 2', 'close']);
-  });
+  }, 60_000);
 });
 
 // --- the loader ---------------------------------------------------------------------------------

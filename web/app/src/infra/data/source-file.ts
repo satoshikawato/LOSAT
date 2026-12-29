@@ -60,8 +60,8 @@ export class SourceFile {
   /**
    * The bytes of `ranges`, in order, in pieces that are each read when they are asked for: whole blocks, as many as `pieceBytes`
    * holds (one at least) and no more than the range needs. Ranges in the file's order that lie in the blocks read last are given
-   * from them. The digests are made while the reader uses a piece: where the bytes are not those of the first reading, the
-   * piece after it, or the end, is the ChangedFileError.
+   * from them. The digests are made while the reader uses a piece and the next one is read: where the bytes are not those of the
+   * first reading, the piece after it, or the end, is the ChangedFileError.
    */
   async *pieces(ranges: ReadonlyArray<readonly [number, number]>, pieceBytes: number): AsyncGenerator<Uint8Array> {
     const { blockBytes } = this;
@@ -74,11 +74,15 @@ export class SourceFile {
       for (const [start, end] of ranges) {
         for (let from = start; from < end; ) {
           if (held === undefined || from < heldFrom || from >= heldTo) {
-            await held?.same;
+            const same = held?.same;
             const first = Math.floor(from / blockBytes);
             const last = Math.min(first + most, Math.ceil(end / blockBytes));
             held = undefined;
-            held = await this.read(first, last);
+            const next = this.read(first, last);
+            next.catch(() => undefined);
+            // Its error comes before that of `next`.
+            await same;
+            held = await next;
             heldFrom = first * blockBytes;
             heldTo = heldFrom + held.bytes.length;
           }

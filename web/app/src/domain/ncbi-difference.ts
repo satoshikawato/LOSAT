@@ -86,7 +86,8 @@ function roleWord(argv: readonly string[], role: 'query' | 'subject'): string {
  * searched with a non-default subject genetic code (TBLASTN `PD-TLOSAN-LOCAL-GENCODE-32`, TBLASTX), and a genetic code that
  * BLAST+ refuses (`refusedByNcbi`), with a search strategy file too: it refuses the words before it reads the file. Undefined
  * for every other search, a search of a database (`-db`) included, and one with a search strategy file, whose genetic code
- * the argv does not say (its `-db_gencode` is not used). The other approved differences that a search can meet (docs/manual/src/differences.md) are not said here.
+ * the argv does not say (its `-db_gencode` is not used). The other approved differences that a search can meet
+ * (docs/manual/src/differences.md) are not said here.
  */
 export function approvedDifference(program: ProgramId, argv: readonly string[]): string | undefined {
   if (program !== 'tblastn' && program !== 'tblastx') return undefined;

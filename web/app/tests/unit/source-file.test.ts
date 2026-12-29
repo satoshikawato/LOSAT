@@ -103,6 +103,30 @@ describe('the pieces that a check reads of a chosen file', () => {
     await expect(last.return(undefined)).rejects.toBeInstanceOf(ChangedFileError);
   });
 
+  it('are read while the digests of the piece before are made, and are given once they are', async () => {
+    const waiting: Array<() => void> = [];
+    let hold = false;
+    const { file, reads, source } = reading(TEN, async (bytes) => {
+      if (hold) await new Promise<void>((resolve) => waiting.push(resolve));
+      return sha256Hex(bytes);
+    });
+    await taken(source.blocks());
+    reads.length = 0;
+    hold = true;
+    file.now = 'ACGAACGTAC';
+    const pieces = source.pieces([[0, 10]], 4);
+    await pieces.next();
+    let given = false;
+    const second = pieces.next().finally(() => (given = true));
+    second.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(reads).toEqual([[0, 4], [4, 8]]);
+    expect(given).toBe(false);
+    hold = false;
+    for (const go of waiting) go();
+    await expect(second).rejects.toBeInstanceOf(ChangedFileError);
+  });
+
   it('keep no digest that the page had no memory for: the block can be read again', async () => {
     let full = true;
     const { source } = reading(TEN, (bytes) => (full ? Promise.reject(new RangeError('Array buffer allocation failed')) : sha256Hex(bytes)));

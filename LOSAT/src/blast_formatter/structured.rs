@@ -1337,7 +1337,7 @@ impl Document {
                 // Asked for its query data source alone: no database load.
                 let mut scope = ScopeBioseqs::new(&rest, &subject_bioseqs, inputs.loaders, false);
                 if titles.is_some() {
-                    scope.set_own_bioseqs(Vec::new(), titles.clone());
+                    scope.set_alone(&QueriesAlone::default(), titles.clone());
                 }
                 scope
             });
@@ -1461,7 +1461,8 @@ impl Document {
         };
         scope.own_queries = own_queries;
         if may_bind {
-            scope.set_own_bioseqs(own_bioseqs.places(&queries), titles.clone());
+            let obj1 = (self.obj1_queries.as_ref()).map(|obj1| (obj1, &obj1_bioseqs[..]));
+            scope.set_alone(&own_bioseqs.alone(request_queries, obj1), titles.clone());
         }
         // XML2/JSON: the single lookups of the query data sources' Seq-ids that this object's
         // reports make, in NCBI's order after the prefetch ([`ObjectLookups`]: the held report's
@@ -1523,9 +1524,8 @@ impl Document {
             let (held_ids, _) = held_lookups(if flushed { &self.held_iters } else { &[] });
             let kept = Some(&self.bindings.answers).filter(|kept| kept.by_source);
             let (subject_ids, query_ids) = row_ids_of((sets, alignments), read);
-            let obj1 = (self.obj1_queries.as_ref()).map(|obj1| (obj1, &obj1_bioseqs[..]));
-            let alone = own_bioseqs.alone(request_queries, obj1);
-            scope.note_answered((&subject_ids, &query_ids), &held_ids, kept, &alone);
+            let locations: Vec<_> = request_queries.seq_locs().filter_map(seq_loc_id).collect();
+            scope.note_answered((&subject_ids, &query_ids), (&locations, &held_ids), kept);
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:481-487
         // XML2/JSON: the bindings of the earlier objects' lookups stay in the one scope.
@@ -1633,7 +1633,9 @@ impl Document {
         } else {
             sets.len()
         };
-        let made_here = self.bindings.answers.by_source || scope.titles_bind_by(written_here);
+        // Asked where a report is held alone: the question makes the rows' lookups.
+        let made_here = written_here < sets.len()
+            && (self.bindings.answers.by_source || scope.titles_bind_by(written_here));
         for (q, set) in sets.iter().enumerate() {
             if inputs.seq_loc_list {
                 let shown = shown_by_result[q];
@@ -3265,15 +3267,6 @@ impl<'a> OwnQueries<'a> {
             obj1_locations: obj1.map_or_else(Vec::new, |(queries, _)| locations(queries)),
             obj1_bioseqs: obj1.map_or(&[], |(_, bioseqs)| bioseqs),
         }
-    }
-
-    /// Those of the queries `queries` of the object's scope that are these Bioseqs.
-    fn places(&self, queries: &[QueryEntry<'_>]) -> Vec<usize> {
-        let own = |query: &QueryEntry<'_>| {
-            let bioseq = query.bioseq().filter(|_| query.location().is_none());
-            bioseq.is_some_and(|bioseq| self.at(bioseq).is_some())
-        };
-        (0..queries.len()).filter(|&at| own(&queries[at])).collect()
     }
 
     /// The Bioseq at the position `at` of the [`EarlierStore`], if one of these.
@@ -5443,7 +5436,7 @@ fn made_at_error<'q>(
     );
     if kept.answers.by_source {
         let titles = TitleBinds::new(&subject_bioseqs, None);
-        scope.set_own_bioseqs(Vec::new(), Some(Rc::new(titles)));
+        scope.set_alone(&QueriesAlone::default(), Some(Rc::new(titles)));
     }
     let mut aligns = object_aligns((&[], &[]), &sets, head.hitlist);
     aligns.numbered = Some(NumberedRows {

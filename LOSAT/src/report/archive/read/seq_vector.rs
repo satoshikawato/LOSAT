@@ -57,6 +57,11 @@ impl<'a> SeqMap<'a> {
         self.protein
     }
 
+    /// The map's segments, in order.
+    pub(super) fn pieces(&self) -> &[Piece<'a>] {
+        &self.pieces
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
     /// Whether every read of a letter of the Bioseq throws: it has letters, the map's positions
     /// resolve, and each of its segments with letters is a Seq-data of a coding that the vector

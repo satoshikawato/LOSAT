@@ -2225,7 +2225,8 @@ most 9 in BLOSUM62).
   rps-other-matrix-databases, frozen 2026-12-26). `rps_b45_19_1.aux` is `rps_b45.aux` with the gap costs 19/1, whose
   gapped Lambda moves at the scale 100 (rows `*.mat.b45_19_1.*`, frozen 2026-12-30); LOSAT refuses `rps_ident.aux`, the
   matrix `IDENTITY`, and `rps_b45_late.aux`, `rps_b45.aux` after 5,000 empty lines (rows `db.rps.rej.mat.*`,
-  `db.rpstbn.rej.mat.*`). `empty.aux` is an empty
+  `db.rpstbn.rej.mat.*`). `rps_mini_cols.wcounts.gz` is `rps_mini.freq` with each column of zeros but the last of a
+  profile, which deltablast refuses, filled with the next column that has counts (rows `db.dl.mat.*.sh.*`). `empty.aux` is an empty
   file (0 bytes), put in place of `rps_mini.aux` for NCBI's engine error of a `.aux` without a matrix name (row
   `db.rpstbn.emptyaux.6`). `rps_mini_lenpre.aux` is `rps_mini.aux` with its first length `190.5` and
   `rps_mini_ktail.aux` with its last K `4.163980e-02x` (rows `db.rps.auxpre.len.6`, `db.rps.auxpre.ktail.6`: NCBI's

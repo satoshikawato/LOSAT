@@ -1180,7 +1180,7 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// Where the records of the query Bioseqs' text ids lie in memory ([`RecordPlaces`]), made by
     /// the first lookup that asks (`record_places`); `None` but in a report that follows NCBI's
     /// order of lookups ([`Self::follow_order`]) of the run's first object.
-    places: OnceCell<Option<RecordPlaces>>,
+    places: Option<OnceCell<RecordPlaces>>,
     /// The object's `-subject` Bioseqs after NCBI's lookups, where their order decides which one a
     /// Seq-id names ([`Self::follow_order`]).
     subject_scope: Option<SubjectScope>,
@@ -1442,7 +1442,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             subjects,
             subject_ids,
             added_handles: OnceCell::new(),
-            places: OnceCell::from(None),
+            places: None,
             subject_scope: None,
             handles: handles.map(RefCell::new),
             bioseqs_found: Vec::new(),
@@ -1602,7 +1602,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// matches alike (line RG-F3 item WKF-L3); `None` where LOSAT does not know it, whose lookup then
     /// finds several.
     fn record_places(&self) -> Option<&RecordPlaces> {
-        (self.places.get_or_init(|| Some(self.request_places()))).as_ref()
+        (self.places.as_ref()).map(|places| places.get_or_init(|| self.request_places()))
     }
 
     /// The places of the records of the request's query and `-subject` Bioseqs. A query location's
@@ -1626,9 +1626,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         located: Option<SubjectScope>,
         first: bool,
     ) {
-        if first {
-            self.places = OnceCell::new();
-        }
+        self.places = first.then(OnceCell::new);
         self.subject_scope = located;
         let (Some(plan), None) = (plan, &self.subject_scope) else {
             return;
@@ -1645,7 +1643,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         };
         self.subject_scope = scope.replay(&request, plan).map(|_| scope);
         if self.subject_scope.is_none() {
-            self.places = OnceCell::from(None);
+            self.places = None;
         }
     }
 
@@ -4062,13 +4060,7 @@ impl<'db> Subjects<'db> {
             }
             None => match inputs.database {
                 None => {
-                    let unheld = || {
-                        refused_in(
-                            inputs.formats(),
-                            "a subject id that names no -subject Bioseq of the request, or \
-                             several",
-                        )
-                    };
+                    let unheld = || refused_in(inputs.formats(), UNHELD);
                     match scope
                         .subjects_holding(&own, id)
                         .map_err(|what| refused_in(inputs.formats(), &what))?
@@ -5877,6 +5869,9 @@ pub(super) fn print_object(
         lookups: QueryLookups::new(),
         fetches: [false, true].map(|std_seg| spec.subject_fetch_rows(row_program, std_seg)),
         loads: RefCell::default(),
+        lengths: (scope.subject_scope.as_ref())
+            .map_or(&[][..], SubjectScope::lengths)
+            .iter(),
     };
     let mut plans: Vec<QueryPlan<'_>> = Vec::with_capacity(sets.len());
     let mut stop: Option<NcbiStop> = None;
@@ -6375,6 +6370,9 @@ pub(super) fn print_object(
     Ok(())
 }
 
+/// The refusal of a subject id without a database that finds no one Bioseq.
+const UNHELD: &str = "a subject id that names no -subject Bioseq of the request, or several";
+
 /// The refusal of queries given as locations that NCBI BLAST+ asks its servers for.
 const LOCATED_ELSEWHERE: &str =
     "queries given as locations that neither the database nor the subjects hold, whose \
@@ -6451,16 +6449,7 @@ fn lookup_plan<'p, 'a>(
     prefetches: bool,
     (rows, headers): (RowLookups<'p>, bool),
 ) -> Result<Option<LookupPlan<'p, 'a>>> {
-    let asked = || {
-        let aligns = (sets.iter()).flat_map(|set| iter_set(&alignments[set.clone()], false));
-        aligns.flat_map(|align| {
-            [0, 1]
-                .map(|row| align.seq_id(row).ok())
-                .into_iter()
-                .flatten()
-        })
-    };
-    if inputs.database.is_some() || !ids_meet(subjects, asked()) {
+    if inputs.database.is_some() || !ids_meet(subjects) {
         return Ok(None);
     }
     let queries = request.queries.bioseqs();
@@ -7053,6 +7042,9 @@ struct PrePass<'p, 'b, 'r> {
     fetches: [SubjectFetch; 2],
     /// The loads of the rows read, filled where an id's lookup throws (`registered_before`).
     loads: RefCell<RowLoads>,
+    /// The `-subject` Bioseq whose length `slen` reads by the Seq-id, of each row from the next one
+    /// (`SubjectScope::lengths`; none where the object's lookups find one Bioseq in any order).
+    lengths: std::slice::Iter<'p, Option<Finds>>,
 }
 
 /// The ids that the loads of a table's blocks and rows registered in the loader's map of ids:
@@ -7297,6 +7289,7 @@ impl<'p> PrePass<'p, '_, '_> {
         before: (&[QueryPlan<'a>], &QueryPlan<'a>),
         subjects: &mut Subjects<'p>,
     ) -> Result<PlannedRow, RowEnd> {
+        let length_of = self.lengths.next().copied().flatten();
         let scores = row_scores(align, self.spec).map_err(end_of)?;
         let query_id = align
             .seq_id(0)
@@ -7410,6 +7403,23 @@ impl<'p> PrePass<'p, '_, '_> {
             {
                 row.subject_length = read_length(key)?;
             }
+        }
+        // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+        // `slen` alone does not bind the id, whose Bioseq the letters may find among those found
+        // before.
+        match length_of {
+            Some(Finds::One(at)) => {
+                let key = BioseqKey::Subject(at);
+                let place = |key: BioseqKey| key.bioseq(scope).place();
+                if subject_key.map(place) != Some(place(key)) {
+                    let declared = || key.bioseq(scope).length().map(|length| length as u32);
+                    row.subject_length = read_length(key)?.or_else(declared);
+                }
+            }
+            Some(Finds::Several) => {
+                return Err(RowEnd::Refusal(refused_in(self.inputs.formats(), UNHELD)))
+            }
+            None => {}
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
         // `slen` of a row without the subject block (a row with it has left above):

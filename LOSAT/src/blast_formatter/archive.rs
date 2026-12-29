@@ -21,13 +21,12 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use rustc_hash::FxHasher;
-
 use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, formats_of, FormatsName, Refusal};
 use super::search_program::{blast_type, program_type, ProgramType};
+use super::subject_scope::ids_meet;
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
     database_error, database_error_of, list_warning_line, open_search_database, pairwise_database,
@@ -78,7 +77,7 @@ use crate::report::serial::seqalign::{
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
 use crate::seqdb::{DbList, DbUse, SeqDb, SeqDbError, SeqType, TaxidList};
-use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
+use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::relation::AddedHandles;
 use crate::seqid::ParsedSeqId;
 
@@ -1904,9 +1903,9 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// (`queries::check_setup_letters`, by the program's subject molecule, `GetSubjectEncoding`;
 /// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
 /// and the title are those of the first added Bioseq that holds it (`AddedHandles::first_holder`;
-/// itself where no two share an id, [`ids_meet`], and for a best id without a handle here, a `giim`
-/// id, where NCBI's scope finds none and ends the run: `Cannot resolve gim|5: unknown`). A Bioseq
-/// of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no data`
+/// itself where no two unequal ones share an id, [`ids_meet`], and for a best id without a handle
+/// here, a `giim` id, where NCBI's scope finds none and ends the run: `Cannot resolve gim|5:
+/// unknown`). A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no data`
 /// (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the found one's first
 /// title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or JSON document
 /// has the one formatter of its first object, and sets up no subject of the objects after it.
@@ -1997,20 +1996,6 @@ fn setup_subjects(
         return Ok((warnings, Some(end)));
     }
     Ok((warnings, None))
-}
-
-/// Whether two ids of the `-subject` Bioseqs `bioseqs` share a key of `CSeq_id::Match`, as two ids
-/// of one handle do: elsewhere each id has one holder.
-fn ids_meet(bioseqs: &[Bioseq<'_>]) -> bool {
-    if bioseqs.len() < 2 {
-        return false;
-    }
-    let mut keys = Vec::with_capacity(bioseqs.len());
-    for id in bioseqs.iter().flat_map(|bioseq| bioseq.ids()) {
-        match_keys_hashed::<FxHasher>(id, |key| keys.push(key));
-    }
-    keys.sort_unstable();
-    keys.windows(2).any(|two| two[0] == two[1])
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-255

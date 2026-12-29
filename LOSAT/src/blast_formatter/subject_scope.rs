@@ -22,43 +22,48 @@ use crate::seqid::mask_handle::UnpackedAccessions;
 use crate::seqid::relation::{weak_match_holds_with, AddedHandles, NameBlockers, RecordPlaces};
 use crate::seqid::ParsedSeqId;
 
-/// Whether a Seq-id can match two of the `-subject` Bioseqs `subjects` that are not equal: two of
-/// them share a key of `CSeq_id::Match` (an accession, a name, a number), one holds a name
-/// alone, which an accession matches too, or one of the ids `asked` that the object looks up has an
-/// accession and a name, each of which can match another Bioseq. Elsewhere each lookup finds the one
+/// Whether a Seq-id can match two of the `-subject` Bioseqs `subjects` that are not equal: ids of
+/// two of them share a key of `CSeq_id::Match` (an accession, a name, a number, a PDB chain), or
+/// one holds a name alone, which an accession matches too. Elsewhere each lookup finds the one
 /// Bioseq that it can match, whatever was found before.
-pub(super) fn ids_meet<'i>(
-    subjects: &[Bioseq<'_>],
-    mut asked: impl Iterator<Item = &'i ParsedSeqId>,
-) -> bool {
+pub(super) fn ids_meet(subjects: &[Bioseq<'_>]) -> bool {
     if subjects.len() < 2 {
         return false;
     }
-    let mut named = false;
-    let mut held: FxHashMap<u64, usize> = FxHashMap::default();
+    let mut keys: Vec<(u64, usize, &ParsedSeqId)> = Vec::with_capacity(subjects.len());
     for (at, bioseq) in subjects.iter().enumerate() {
         for id in bioseq.ids() {
-            if let Some(text) = id.textseq().filter(|text| text.name.is_some()) {
-                named = true;
-                if text.accession.is_none() {
-                    return true;
-                }
-            }
-            let mut meets = false;
-            match_keys_hashed::<FxHasher>(id, |key| {
-                let first = *held.entry(key).or_insert(at);
-                meets |= subjects[first].value().value != bioseq.value().value;
-            });
-            if meets {
+            if id
+                .textseq()
+                .is_some_and(|text| text.name.is_some() && text.accession.is_none())
+            {
                 return true;
             }
+            match_keys_hashed::<FxHasher>(id, |key| keys.push((key, at, id)));
         }
     }
-    named
-        && asked.any(|id| {
-            id.textseq()
-                .is_some_and(|text| text.accession.is_some() && text.name.is_some())
+    keys.sort_unstable_by_key(|&(key, at, _)| (key, at));
+    // The chains of a PDB molecule share its key.
+    let meet = |a: &ParsedSeqId, b: &ParsedSeqId| {
+        !matches!(a, ParsedSeqId::Pdb(_)) || compare(a, b) == Sic::Yes
+    };
+    let mut apart: Vec<(usize, &ParsedSeqId)> = Vec::new();
+    keys.chunk_by(|a, b| a.0 == b.0).any(|shared| {
+        apart.clear();
+        shared.iter().any(|&(_, at, id)| {
+            let mut known = false;
+            for &(first, _) in apart.iter().filter(|(_, held)| meet(id, held)) {
+                if subjects[first].value().value != subjects[at].value().value {
+                    return true;
+                }
+                known = true;
+            }
+            if !known {
+                apart.push((at, id));
+            }
+            false
         })
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
@@ -95,8 +100,10 @@ pub(super) struct LookupPlan<'p, 'a> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-130
-/// The Seq-ids that each tabular row looks up in NCBI's scope, in `CBlastTabularInfo::SetFields`'
-/// order ([`Self::walk`]).
+/// The reads of each tabular row by a Seq-id in NCBI's scope, in `CBlastTabularInfo::SetFields`'
+/// order ([`Self::walk`]). `qlen` is not among them: the query block or the result set's location
+/// has bound the id that it reads, and the taxonomy, title and coverage fields read the Bioseqs of
+/// the two blocks.
 #[derive(Clone, Copy)]
 pub(super) struct RowLookups<'s> {
     pub(super) spec: &'s TabularSpec,
@@ -108,12 +115,12 @@ pub(super) struct RowLookups<'s> {
 }
 
 impl RowLookups<'_> {
-    /// The lookups of the row of `align`, each made by `look` of its Seq-id, which returns whether
+    /// The reads of the row of `align`, each made by `look` of its Seq-id, which returns whether
     /// it found a Bioseq: the query block's, the subject block's (a block whose lookup finds no
-    /// Bioseq, or whose query coverage throws, ends the row after both), the letters' of both rows
-    /// (`CAlnVec`), then the frames' of a Std-seg. `false` where a read of the row throws, at which
-    /// the object ends.
-    fn walk(self, align: &ReadAlign<'_>, mut look: impl FnMut(&ParsedSeqId) -> bool) -> bool {
+    /// Bioseq, or whose query coverage throws, ends the row after both), the length of `slen`
+    /// without the subject block, the letters' of both rows (`CAlnVec`), then the frames' of a
+    /// Std-seg. `false` where a read of the row throws, at which the object ends.
+    fn walk(self, align: &ReadAlign<'_>, mut look: impl FnMut(&ParsedSeqId, Read) -> bool) -> bool {
         let spec = self.spec;
         let Ok(scores) = row_scores(align, spec) else {
             return false;
@@ -124,10 +131,19 @@ impl RowLookups<'_> {
                 let Ok(id) = align.seq_id(row) else {
                     return false;
                 };
-                found &= look(id) && (row == 1 || !query_coverage_catches(align));
+                found &= look(id, Read::Handle) && (row == 1 || !query_coverage_catches(align));
             }
         }
-        if !found || !spec.opens_counts(&scores.identities()) {
+        if !found {
+            return true;
+        }
+        if spec.light_length() {
+            let Ok(id) = align.seq_id(1) else {
+                return false;
+            };
+            look(id, Read::Length);
+        }
+        if !spec.opens_counts(&scores.identities()) {
             return true;
         }
         let letters = reads_letters(spec, self.blastn);
@@ -145,13 +161,24 @@ impl RowLookups<'_> {
                     return false;
                 };
                 // `CAlnVec::GetBioseqHandle` throws where it finds no Bioseq.
-                if !look(id) && at < 2 {
+                if !look(id, Read::Handle) && at < 2 {
                     return false;
                 }
             }
         }
         true
     }
+}
+
+/// How NCBI asks its scope for a Seq-id that the scope has not resolved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// The prefetch (`GetBioseqHandles`): among all Bioseqs.
+    Prefetch,
+    /// `GetBioseqHandle`: among the Bioseqs found before, then among all.
+    Handle,
+    /// `GetSequenceLength`: among all Bioseqs, and the scope does not keep what it finds.
+    Length,
 }
 
 /// What a lookup of [`SubjectScope`] reads besides its state.
@@ -162,7 +189,7 @@ pub(super) struct Request<'h, 'r> {
     pub(super) queries_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> bool,
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2117-2157, 2195-2229
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2117-2157, 2195-2229, 2935-2969
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1471
 /// The `-subject` Bioseqs of an archive object as NCBI's scope holds them while it makes the
@@ -182,6 +209,12 @@ pub(super) struct SubjectScope {
     bound: FxHashMap<FoundKey, Option<Finds>>,
     /// The unpacked accessions of the handles made so far, where a Bioseq holds a name alone.
     unpacked: Option<UnpackedAccessions>,
+    /// Of each row read, in order: the `-subject` Bioseq whose length `slen` reads by the Seq-id
+    /// (`Read::Length`), `None` where it does not or a query Bioseq answers.
+    lengths: Vec<Option<Finds>>,
+    /// Whether the report may show which of several Bioseqs a lookup found: no row and no header
+    /// reads one after a [`Self::replay`] that clears it.
+    pick_shows: bool,
 }
 
 impl SubjectScope {
@@ -193,21 +226,26 @@ impl SubjectScope {
         places: Option<RecordPlaces>,
         unpacked: Option<UnpackedAccessions>,
     ) -> Self {
+        // The Bioseqs of each handle; one equal to an earlier one is that one, as in `scope_index`.
         let mut tied: FxHashMap<FoundKey, Vec<usize>> = FxHashMap::default();
-        if places.is_none() {
-            for (at, bioseq) in subjects.iter().enumerate() {
-                for key in bioseq.ids().filter_map(FoundKey::of) {
-                    let holders = tied.entry(key).or_default();
-                    let value = |at: usize| subjects[at].value().value;
-                    if holders.iter().all(|&held| value(held) != value(at)) {
-                        holders.push(at);
-                    }
+        let value = |at: usize| subjects[at].value().value;
+        let mut added = Vec::with_capacity(subjects.len());
+        for (at, bioseq) in subjects.iter().enumerate() {
+            let keys: Vec<FoundKey> = bioseq.ids().filter_map(FoundKey::of).collect();
+            let mut earlier = keys.iter().filter_map(|key| tied.get(key)).flatten();
+            if earlier.any(|&held| value(held) == value(at)) {
+                continue;
+            }
+            added.push(at);
+            for key in keys {
+                let holders = tied.entry(key).or_default();
+                if holders.last() != Some(&at) {
+                    holders.push(at);
                 }
             }
-            tied.retain(|_, holders| holders.len() > 1);
         }
-        let ids = (subjects.iter().enumerate())
-            .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
+        tied.retain(|_, holders| places.is_none() && holders.len() > 1);
+        let ids = (added.into_iter()).flat_map(|at| subjects[at].ids().map(move |id| (at, id)));
         SubjectScope {
             handles: AddedHandles::of_every_holder(ids),
             places,
@@ -215,6 +253,8 @@ impl SubjectScope {
             found: vec![false; subjects.len()],
             bound: FxHashMap::default(),
             unpacked,
+            lengths: Vec::new(),
+            pick_shows: true,
         }
     }
 
@@ -244,36 +284,55 @@ impl SubjectScope {
         if self.tied.is_empty() {
             return false;
         }
-        let key = FoundKey::of(id);
-        let matches = |held: &ParsedSeqId, held_key: &FoundKey| {
-            key.as_ref() == Some(held_key)
-                || compare(id, held) == Sic::Yes
-                || weak_match_holds_with(id, held, self.blockers())
-        };
         bioseq.ids().any(|held| {
-            FoundKey::of(held).is_some_and(|held_key| {
-                let holders = self.tied.get(&held_key).into_iter().flatten();
+            FoundKey::of(held).is_some_and(|key| {
+                let holders = self.tied.get(&key).into_iter().flatten();
                 holders.filter(|&&at| !before || self.found[at]).count() > 1
-                    && matches(held, &held_key)
+                    && self.matches(id, held)
             })
         })
     }
 
-    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` now, which no query Bioseq
-    /// answers: what its handle is bound to, else among the Bioseqs found before, else among all.
-    pub(super) fn finds(&self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> Option<Finds> {
-        if let Some(bound) = FoundKey::of(id).and_then(|key| self.bound.get(&key)) {
-            return *bound;
-        }
-        (self.finds_in(subjects, id, true)).or_else(|| self.finds_in(subjects, id, false))
+    /// Whether `id` finds a Bioseq by its id `held`.
+    fn matches(&self, id: &ParsedSeqId, held: &ParsedSeqId) -> bool {
+        FoundKey::of(id).is_some_and(|key| FoundKey::of(held) == Some(key))
+            || compare(id, held) == Sic::Yes
+            || weak_match_holds_with(id, held, self.blockers())
     }
 
-    /// Makes the lookup of `id`, whose handle it binds; whether a Bioseq was found. `bulk`: the
-    /// prefetch's (`GetBioseqHandles`), which asks the data source alone.
-    fn look(&mut self, request: &Request<'_, '_>, id: &ParsedSeqId, bulk: bool) -> bool {
+    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` now, which no query Bioseq
+    /// answers: what its handle is bound to, else among the Bioseqs found before, else among all.
+    /// Of several, the first that `id` matches where the report does not show which.
+    pub(super) fn finds(&self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> Option<Finds> {
+        let found = match FoundKey::of(id).and_then(|key| self.bound.get(&key)) {
+            Some(bound) => *bound,
+            None => {
+                (self.finds_in(subjects, id, true)).or_else(|| self.finds_in(subjects, id, false))
+            }
+        }?;
+        if self.pick_shows || matches!(found, Finds::One(_)) {
+            return Some(found);
+        }
+        let holds = |bioseq: &Bioseq<'_>| bioseq.ids().any(|held| self.matches(id, held));
+        Some(subjects.iter().position(holds).map_or(found, Finds::One))
+    }
+
+    /// The Bioseq whose length each row reads ([`Self::lengths`]).
+    pub(super) fn lengths(&self) -> &[Option<Finds>] {
+        &self.lengths
+    }
+
+    /// Makes the lookup of `id` for `read`, which binds its handle but for a length. What it
+    /// found (`None`: a query Bioseq); `None` where it found no Bioseq.
+    fn look(
+        &mut self,
+        request: &Request<'_, '_>,
+        id: &ParsedSeqId,
+        read: Read,
+    ) -> Option<Option<Finds>> {
         let key = FoundKey::of(id);
-        if key.as_ref().is_some_and(|key| self.bound.contains_key(key)) {
-            return true;
+        if let Some(bound) = key.as_ref().and_then(|key| self.bound.get(key)) {
+            return Some(*bound);
         }
         if let Some(unpacked) = &mut self.unpacked {
             unpacked.add_ids([id]);
@@ -281,20 +340,19 @@ impl SubjectScope {
         let found = if (request.queries_answer)(id, self.blockers()) {
             None
         } else {
-            let subjects = request.subjects;
-            let before = (!bulk).then(|| self.finds_in(subjects, id, true)).flatten();
-            let Some(found) = before.or_else(|| self.finds_in(subjects, id, false)) else {
-                return false;
-            };
-            if let Finds::One(at) = found {
+            let among = |before| self.finds_in(request.subjects, id, before);
+            let before = (read == Read::Handle).then(|| among(true)).flatten();
+            Some(before.or_else(|| among(false))?)
+        };
+        if read != Read::Length {
+            if let Some(Finds::One(at)) = found {
                 self.found[at] = true;
             }
-            Some(found)
-        };
-        if let Some(key) = key {
-            self.bound.insert(key, found);
+            if let Some(key) = key {
+                self.bound.insert(key, found);
+            }
         }
-        true
+        Some(found)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698, 714-788
@@ -317,31 +375,45 @@ impl SubjectScope {
                 unpacked.add_ids(firsts.iter().copied());
             }
             for id in firsts {
-                if !self.look(request, id, true) && !asks_no_server(id) {
+                if self.look(request, id, Read::Prefetch).is_none() && !asks_no_server(id) {
                     return None;
                 }
             }
         }
         let mut located = Vec::with_capacity(plan.locations.len());
         let mut ended = false;
+        let several = |found| found == Some(Some(Finds::Several));
+        let mut pick_shows = false;
         for at in 0..plan.locations.len().max(plan.sets.len()) {
             if let Some(id) = plan.locations.get(at) {
-                self.look(request, id, false);
-                located.push(self.finds(request.subjects, id));
+                located.push(self.look(request, id, Read::Handle).flatten());
             }
             if let Some(id) = plan.headers.get(at) {
-                self.look(request, id, false);
+                pick_shows |= several(self.look(request, id, Read::Handle));
             }
             let Some(set) = plan.sets.get(at).filter(|_| !ended) else {
                 continue;
             };
             let set = &plan.alignments[set.clone()];
-            ended =
-                super::archive::prune_seqalign_len(set, plan.cut, |_, _| {}).map_or(true, |kept| {
-                    !iter_set(&set[..kept], plan.rows.ungapped)
-                        .all(|align| (plan.rows).walk(&align, |id| self.look(request, id, false)))
+            let mut row = |align: ReadAlign<'_>| {
+                let mut length = None;
+                let reads_on = plan.rows.walk(&align, |id, read| {
+                    let found = self.look(request, id, read);
+                    match read {
+                        Read::Length => length = found.flatten(),
+                        _ => pick_shows |= several(found),
+                    }
+                    found.is_some()
+                });
+                self.lengths.push(length);
+                reads_on
+            };
+            ended = super::archive::prune_seqalign_len(set, plan.cut, |_, _| {})
+                .map_or(true, |kept| {
+                    !iter_set(&set[..kept], plan.rows.ungapped).all(&mut row)
                 });
         }
+        self.pick_shows = pick_shows;
         Some(located)
     }
 }

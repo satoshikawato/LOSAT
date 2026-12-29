@@ -38,31 +38,33 @@ const GB_1: &str = "genbank { accession \"AB000001\", version 1 }";
 const GB_2: &str = "genbank { accession \"AB000001\", version 2 }";
 const NAMED: &str = "genbank { name \"NAMEX\", accession \"AB000001\", version 1 }";
 const NAME: &str = "genbank { name \"NAMEX\" }";
+const CHAIN_A: &str = "pdb { mol \"1ABC\", chain 65 }";
+const CHAIN_B: &str = "pdb { mol \"1ABC\", chain 66 }";
 const REF: &str = "other { accession \"XP_000002\", version 1 }";
 
 // Line RG-F3 item WKF-L3: the order of the lookups is asked for only where one id can match two
 // Bioseqs that are not equal.
 #[test]
 fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
-    let meet = |ids: &[&str], asked: &[ParsedSeqId]| {
+    let meet = |ids: &[&str]| {
         let set = bioseq_set(ids);
-        ids_meet(&bioseqs(&set), asked.iter())
+        ids_meet(&bioseqs(&set))
     };
-    assert!(!meet(&[GB_1, REF], &[]));
-    assert!(!meet(&[GB_1], &[]));
-    assert!(meet(&[GB_1, REF, GB_1], &[]));
+    assert!(!meet(&[GB_1, REF]));
+    assert!(!meet(&[GB_1]));
+    assert!(meet(&[GB_1, REF, GB_1]));
     // Two versions of one accession, an accession with a name and without, a name alone.
-    assert!(meet(&[GB_1, GB_2], &[]));
-    assert!(meet(&[GB_1, NAMED], &[]));
-    assert!(meet(&[NAME, REF], &[]));
-    // An id with an accession and a name can match a Bioseq by each.
-    let named = [id("gb|XY000009.1|NAMEX")];
-    assert!(meet(&[NAMED, REF], &named));
-    assert!(!meet(&[GB_1, REF], &named));
+    assert!(meet(&[GB_1, GB_2]));
+    assert!(meet(&[GB_1, NAMED]));
+    assert!(meet(&[NAME, REF]));
+    assert!(!meet(&[NAMED, REF]));
+    // The chains of one PDB molecule are apart.
+    assert!(!meet(&[CHAIN_A, CHAIN_B, REF]));
+    assert!(meet(&[CHAIN_A, CHAIN_B, CHAIN_B]));
     // Equal Bioseqs are one.
     let set = bioseq_set(&[GB_1, REF]);
     let one = bioseqs(&set)[0];
-    assert!(!ids_meet(&[one, one], std::iter::empty()));
+    assert!(!ids_meet(&[one, one]));
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
@@ -71,9 +73,9 @@ fn a_date_matters_where_another_bioseq_holds_the_chain() {
     let dated = "pdb { mol \"1ABC\", chain 65, rel str \"y\" }";
     let mix = |ids: &[&str]| dates_mix(bioseqs(&bioseq_set(ids)).into_iter());
     assert!(!mix(&[dated, REF]));
-    assert!(!mix(&["pdb { mol \"1ABC\", chain 65 }", REF]));
-    assert!(mix(&[dated, "pdb { mol \"1ABC\", chain 65 }"]));
-    assert!(!mix(&[dated, "pdb { mol \"1ABC\", chain 66 }"]));
+    assert!(!mix(&[CHAIN_A, REF]));
+    assert!(mix(&[dated, CHAIN_A]));
+    assert!(!mix(&[dated, CHAIN_B]));
 }
 
 // Line RG-F3 item WKF-L3 (rows `scope_*`): a handle keeps what it found; a new one asks the
@@ -96,11 +98,11 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     // The first added that holds the id.
     let mut scope = SubjectScope::new(&subjects, Some(first()), None);
     assert_eq!(scope.finds(&subjects, &gb), Some(Finds::One(0)));
-    assert!(scope.look(&request, &xp, false));
+    assert!(scope.look(&request, &xp, Read::Handle).is_some());
     assert_eq!(scope.finds(&subjects, &xp), Some(Finds::One(1)));
     // Bioseq 1 was found: it answers `gb|AB000001.1|` by its other id, but not in the prefetch.
     assert_eq!(scope.finds(&subjects, &gb), Some(Finds::One(1)));
-    assert!(scope.look(&request, &gb, true));
+    assert!(scope.look(&request, &gb, Read::Prefetch).is_some());
     assert_eq!(scope.finds(&subjects, &gb), Some(Finds::One(0)));
     assert_eq!(scope.finds(&subjects, &named), Some(Finds::One(1)));
     assert_eq!(scope.finds(&subjects, &id("gb|AB000009.1|")), None);
@@ -108,6 +110,6 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     // them alone was found.
     let mut later = SubjectScope::new(&subjects, None, None);
     assert_eq!(later.finds(&subjects, &xp), Some(Finds::Several));
-    assert!(later.look(&request, &named, false));
+    assert!(later.look(&request, &named, Read::Handle).is_some());
     assert_eq!(later.finds(&subjects, &xp), Some(Finds::One(1)));
 }

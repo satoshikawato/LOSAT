@@ -16,7 +16,8 @@ struct Hit {
 }
 
 /// NCBI's one-hit decision (`s_BlastnDiagHashExtendInitialHit`, na_ungapped.c:832-944, window 0,
-/// word 28) on `h`: `true` when the hit is not rejected.
+/// word 28) on `h`: `true` when the hit is neither rejected nor masked. (Whether a masked hit is
+/// rejected changes nothing, and may differ: module doc, item 5.)
 fn one_hit(h: &mut DiagHashTable, hit: Hit) -> bool {
     let w = diag_hash_insert_window(0, 0, 28);
     assert_eq!(w, -27);
@@ -32,7 +33,7 @@ fn one_hit(h: &mut DiagHashTable, hit: Hit) -> bool {
         }
         h.insert_plain(hit.diag, hit.end + h.offset, 0, true, s_off_pos, w);
     }
-    true
+    !hit.masked
 }
 
 fn hit(diag: i32, s_off: i32, end: i32) -> Hit {

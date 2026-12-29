@@ -917,7 +917,7 @@ struct DiagHashTable {
     // bound of the levels of the bucket's other cells. Empty unless the switch and
     // LOSAT_X_DIAGLV are on and the table takes two hits. No NCBI counterpart. It is the memo of
     // the cells only from a dc-megablast strips stage's `x_lv2_reset` to the end of that stage
-    // (and on a new or cleared table): the inserts of the reference fold (`insert_plain`) do not
+    // (and on a new or cleared table): the inserts of the reference fold (`insert_of`) do not
     // keep it, so only that stage's folds may read it (`retrieve_below::<true>`) or keep it
     // (`insert_memo`, `insert_inl` with `MEMO`).
     x_last: Vec<x_diag_lv::LvLast>,
@@ -987,17 +987,13 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        self.insert_inl::<true, false>(diag, level, hit_len, hit_saved, s_off, window_size)
+        self.insert_inl::<true, true>(diag, level, hit_len, hit_saved, s_off, window_size)
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
-    /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch): the reference
-    /// folds (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup`
-    /// for the other tables), which never read the memo (it lives in the strips stages of
-    /// dc-megablast only, rebuilt at each stage's start: `x_diag_lv.rs`), the one-hit strips folds
-    /// (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips fold of
-    /// dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
+    /// `insert_history` on any table: a seed loop calls it on one searched without the one-thread
+    /// history (`diag_spec.rs`).
     #[inline(never)]
     pub(super) fn insert_plain(
         &mut self,
@@ -1011,7 +1007,13 @@ impl DiagHashTable {
         self.insert_inl::<false, false>(diag, level, hit_len, hit_saved, s_off, window_size)
     }
 
-    /// `insert_plain` on a table that has the one-thread history (`is_spec` is false).
+    /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch), on a table
+    /// that has the one-thread history (`is_spec` is false): the reference folds
+    /// (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup` for the
+    /// other tables; `insert_of`), which never read the memo (it lives in the strips stages of
+    /// dc-megablast only, rebuilt at each stage's start: `x_diag_lv.rs`), the one-hit strips folds
+    /// (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips fold of
+    /// dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
     #[inline(never)]
     fn insert_history(
         &mut self,

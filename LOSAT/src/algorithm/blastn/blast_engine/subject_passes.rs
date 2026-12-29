@@ -124,8 +124,8 @@ impl OrdinalOwner {
     }
 
     /// The hand-over of sequence `ordinal`, whose search handed over `chunks`: `None` when what it
-    /// found stands (`HandOver::Later`, `OrdinalCheck::accepts`, or the second scan of `OrdinalCheck::search_again`);
-    /// else what `search` gives on the one-thread table at the sequence's start. `search` gets the
+    /// found stands (`HandOver::Later`, `OrdinalCheck::accepts`, or the second scan of
+    /// `OrdinalCheck::search_again`); else what `search` gives on the one-thread table at the sequence's start. `search` gets the
     /// owner's scratch and block buffer; its error is returned.
     fn search_again<R>(
         &mut self,
@@ -847,7 +847,8 @@ impl SubjectPasses<'_> {
                 // its ordinal, its sequence and the worker's scratch), written into the blocks'
                 // callback, so that the callback captures what the kernel reads and no closure
                 // of it (one load less per subject).
-                // The hand-over searches a sequence again with the same kernel (`OrdinalOwner::hand_over`).
+                // The hand-over searches a sequence again with the same kernel
+                // (`OrdinalOwner::hand_over`).
                 macro_rules! database_prelim_blocks {
                     (|$ordinal:ident, $subject:ident, $state:ident| $search:expr) => {
                         database::search_blocks(

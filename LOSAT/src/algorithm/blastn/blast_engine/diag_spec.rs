@@ -29,8 +29,9 @@
 //!    decisions in a chunk depend only on that bucket's chain at the chunk's start and on the
 //!    chunk's hits of that bucket.
 //! 2. The cells left by earlier chunks are dead: a level written in an earlier chunk is at most
-//!    that chunk's offset plus its length, and the offset has moved on by that length and the
-//!    window since, so every hit of this chunk has `s_off_pos` at least that level. Such a cell
+//!    that chunk's offset plus its length (a one-hit search refuses a soft range that ends past the
+//!    sequence, `core/subject_split.rs` `ScanData`), and the offset has moved on by that length and
+//!    the window since, so every hit of this chunk has `s_off_pos` at least that level. Such a cell
 //!    rejects no hit (as no cell: `last_hit` 0 rejects none either), and every insert of the chunk
 //!    finds it stale (`s_off - level >= 0 > 1 - word_length`; run.rs `insert_inl`,
 //!    na_ungapped.c:418-420). So at a chunk's start only the number of cells of each bucket's chain
@@ -138,9 +139,9 @@
 //! The memory it takes, beside the chains (`ChunkWords`): 4 bytes for a chunk (a hard range is a
 //! chunk); when it made two cells or more in some buckets, 4 bytes more and 4 for each of them (12
 //! for one with thousands of cells or a scan that stepped back); nothing per hit. A record is one
-//! heap block with 36 bytes more (`Packed`). A sequence's entry in the block's list of results is 56 bytes (32
-//! without the hand-over). The blocks of a database count all of it within their bound
-//! (`x_waiting_bytes`).
+//! heap block with 36 bytes more (`Packed`). A sequence's entry in the block's list of results is
+//! 56 bytes (32 without the hand-over). The blocks of a database count all of it within their
+//! bound (`x_waiting_bytes`).
 //!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
 //! quarter of the largest 4-byte integer at a chunk's end the table is emptied
@@ -159,11 +160,10 @@
 //! workers search (`subject_passes.rs`, `OrdinalOwner`), and the chunk batches of a long subject
 //! (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
 //! batches' chunks over with its own (`append_spec_chunks`) when it did not take the history over
-//! (`take_over`). A second scan and a search again run
-//! on the thread that hands over, chunk after chunk. The strips folds that share a chunk's
-//! pairs by bucket (`x_pair_seed_part.rs`) never see a table without the history: they run only for
-//! a subject's owner outside the pool's tasks (`one_subject_owner`), whose table has it. A window
-//! below 0 has its own table (`neg_window.rs`) and is always searched on one thread (`run.rs`
+//! (`take_over`). A second scan and a search again run on the thread that hands over, chunk after
+//! chunk. The one-hit strips folds (`x_pair_seed.rs`, `x_pair_seed_na.rs`, `x_pair_seed_part.rs`)
+//! never see a table without the history: they run only for a subject's owner outside the pool's
+//! tasks (`one_subject_owner`), whose table has it. A window below 0 has its own table (`neg_window.rs`) and is always searched on one thread (`run.rs`
 //! `search`), so that table has the one-thread history.
 //!
 //! Two-hit tables (a window above 0: dc-megablast, and any contiguous word with `-window_size`)
@@ -189,7 +189,10 @@
 //!   is extended to the same segment, below the cutoff again: one more extension, no hit.
 //!
 //! A cell of an earlier chunk that is not stale at the chunk's start decides as no cell too: its
-//! level is at most the offset less the window.
+//! level is at most the offset less the window, plus the letters that a soft range ends past its
+//! sequence, which are fewer than a word and at most the window (`core/subject_split.rs`
+//! `ScanData`). So it rejects no word, every later word is out of its window, and it is too old
+//! for a neighbouring diagonal.
 //!
 //! The exception is a database whose soft masks (`-db_soft_mask`) are stored out of order: a
 //! chunk's scan ranges are the complement of its masks in their stored order and can step back
@@ -1017,8 +1020,9 @@ impl HandedOver {
 
     /// Sequence `ordinal` has been handed over, and with it every sequence before it: the hand-overs
     /// come in ordinal order, and a sequence that hands nothing over leaves the one-thread table as it
-    /// is (one without letters, or left out by the database index) or comes with a later record of its
-    /// block (`Searched::start`), at the latest under the block's last ordinal. Not called for
+    /// is (one without letters or left out by the database index, or one shorter than a word that is
+    /// not searched) or comes with a later record of its block (`Searched::start`), at the latest
+    /// under the block's last ordinal. Not called for
     /// `HandOver::Later`, for a sequence that could not be read again, nor for any after it.
     pub(super) fn done(&self, ordinal: usize) {
         self.next.store(ordinal + 1, Ordering::Release);

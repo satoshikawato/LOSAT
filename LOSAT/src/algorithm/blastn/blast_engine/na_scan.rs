@@ -397,8 +397,8 @@ fn scan_na_lookup_of<const HISTORY: bool>(x: &NaScanInputs<'_>, state: &mut NaSc
                     }
                     .unwrap_or((0, 0, false));
                     // No NCBI counterpart: on a table searched without the one-thread history the
-                    // hit is noted for the check in ordinal order (`diag_spec.rs`; one test when
-                    // off).
+                    // hit is noted for the check in ordinal order (`diag_spec.rs`; no test with
+                    // `HISTORY`).
                     let level = diag_hash.decided::<HISTORY>(
                         verify,
                         diag as i32,

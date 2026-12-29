@@ -25,7 +25,8 @@ export async function readWhole(ranges: BlobRanges): Promise<Uint8Array> {
   for (let at = 0; at < ranges.size; ) {
     const { blob, start, end, take } = ranges.readAt(at, ranges.size - at);
     const piece = take(await readRange(blob, start, end));
-    if (piece.buffer.byteLength === ranges.size) return piece;
+    // A read over left-out bytes is a part of a longer buffer, which may be as long as the input.
+    if (piece.length === ranges.size && piece.buffer.byteLength === ranges.size) return piece;
     whole ??= new Uint8Array(ranges.size);
     whole.set(piece, at);
     at += piece.length;

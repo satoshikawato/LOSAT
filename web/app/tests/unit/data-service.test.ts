@@ -270,6 +270,18 @@ describe('DataService sources and record tables', () => {
     expect(decoder.decode((await data.buildRunInput([first.revisionId, none.revisionId])).bytes)).toBe('>x\nAC');
   });
 
+  it('joins every record left in where the read of the first source goes over as many bytes as the next one gives', async () => {
+    const { data } = service();
+    const record = (id: string) => `>${id}\n${'ACGT'.repeat(75)}\n`;
+    const index = async (text: string) => data.indexSource((await data.addSource(new File([text], 'x.fa'))).sourceId, NUCLEOTIDE);
+    const three = await index(['read1', 'read2', 'read3'].map(record).join(''));
+    const selected = await data.reviseDataset(three.revisionId, [1]);
+    const input = await data.buildRunInput([selected.revisionId, (await index(record('read4'))).revisionId]);
+    expect(decoder.decode(input.bytes)).toBe(['read1', 'read3', 'read4'].map(record).join(''));
+    expect(input.records.count).toBe(3);
+    expect(input.recordEnds.at(-1)).toBe(input.bytes.length);
+  });
+
   // Line WQA's D17: mixed line endings in combined and selected inputs keep CR mode for pure-CR
   // joins, mark assembled inputs so the engine's register can report its own reading without a
   // second scan in buildRunInput, and leave single unmodified sources unflagged.

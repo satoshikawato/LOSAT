@@ -996,14 +996,14 @@ mod par {
     /// the window before it; a redo at the replay's (`sw_c0_replay`), with the heaps as the replay
     /// left them and `before` 0.
     #[allow(clippy::too_many_arguments)]
-    fn run_match<'a>(
-        inputs: &SwC0WorkerInputs<'a>,
+    fn run_match(
+        inputs: &SwC0WorkerInputs<'_>,
         unadjusted: &AdjustedProteinMatrix,
         lists: &[Option<BlastpHitList>],
         heaps: &[BlastCompoHeap],
         entry: SwC0Entry,
         before: usize,
-        workspaces: &[OnceLock<BlastpKappaQueryWorkspace<'a>>],
+        workspaces: &[OnceLock<BlastpKappaQueryWorkspace>],
         scratch: &mut SwC0Scratch,
     ) -> SwC0Computed {
         let SwC0Kind::Kept { position } = entry.kind else {

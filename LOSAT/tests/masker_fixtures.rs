@@ -3417,6 +3417,24 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a PDB chain that several sequences of the request hold, one with a release date",
     },
+    // Line RG-F3, part of #2021: the title that NCBI makes for a -subject Bioseq without one binds
+    // an id of a query to that Bioseq.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_meet_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a Seq-id that the title of a sequence of the request without a title binds to it",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_hidden_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a Seq-id that the title of a sequence of the request without a title binds to it",
+    },
     // Line RG-F3, part of #2021: gb|AB000001.1| and emb|AB000001.1| in one -subject Bioseq.
     RefusedRow {
         program: "blast_formatter",

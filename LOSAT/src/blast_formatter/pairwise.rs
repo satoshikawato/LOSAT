@@ -1643,6 +1643,33 @@ fn post_prefetch(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181, 617-656
+/// The view of the object's report, what decides its lookups, and whether its scoring is blastn's
+/// by a matrix alone (`m_DisableKAStats`): no description table, RMBlast's report.
+fn report_reads(
+    inputs: &ObjectInputs<'_>,
+    pairwise: &PairwiseInputs<'_>,
+) -> (PairwiseView, PairwiseRows, bool) {
+    let (program, values) = (inputs.options.program, inputs.formatter);
+    let formatting = pairwise.formatting;
+    let view = ReportFormat::from_number(inputs.choice.number)
+        .and_then(PairwiseView::of)
+        .unwrap_or_default();
+    let nucleotide = super::search_program::program_type(program).blastn;
+    let matrix_only = nucleotide && values.reward == 0 && values.penalty == 0;
+    let report = PairwiseRows {
+        order: ReportOrder {
+            ungapped: !values.gapped,
+            sort: view.report_sort(formatting.formatting.report_sort()),
+            tblastx: Translated::of(program) == Some(Translated::Tblastx),
+        },
+        descriptions: formatting.counts.num_descriptions * usize::from(!matrix_only),
+        alignments: formatting.counts.num_alignments,
+        headings: matches!(view, PairwiseView::Pairwise),
+    };
+    (view, report, matrix_only)
+}
+
 /// The object's report (`PrintFormattedOutput` of format 0 after the results are read): the
 /// prolog, the prefetch, each query's report, the epilog. Every refusal comes before the object's
 /// first byte.
@@ -1670,7 +1697,6 @@ pub(super) fn print_object(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:186
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:186-199
     let matrix = formatter_matrix(inputs.matrix_name).unwrap_or(ScoringMatrix::Blosum62);
-    let ungapped = !values.gapped;
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:430, 455
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-734
@@ -1682,31 +1708,13 @@ pub(super) fn print_object(
         return Err(Refusal::Prefetch(inputs.choice.number).into());
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
-    let view = ReportFormat::from_number(inputs.choice.number)
-        .and_then(PairwiseView::of)
-        .unwrap_or_default();
-    let sort = view.report_sort(formatting.formatting.report_sort());
-    let tblastx = translated == Some(Translated::Tblastx);
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181
-    // blastn's matrix-only scoring (`m_DisableKAStats`): no description table, RMBlast's report.
-    let matrix_only = nucleotide && values.reward == 0 && values.penalty == 0;
-
+    let (view, report, matrix_only) = report_reads(inputs, pairwise);
+    let order = report.order;
+    let (ungapped, sort, tblastx) = (order.ungapped, order.sort, order.tblastx);
     let subject_bioseqs = request.subject.bioseqs();
     let prefetches = prefetch_limit
         .as_ref()
         .is_ok_and(|limit| prefetches(*limit, sets));
-    let rows = ScopeRows::Pairwise(PairwiseRows {
-        order: ReportOrder {
-            ungapped,
-            sort,
-            tblastx,
-        },
-        descriptions: formatting.counts.num_descriptions * usize::from(!matrix_only),
-        alignments: formatting.counts.num_alignments,
-        headings: matches!(view, PairwiseView::Pairwise),
-    });
     let plan = |index: &crate::seqid::relation::ScopeIndex| {
         lookup_plan(
             inputs,
@@ -1714,7 +1722,7 @@ pub(super) fn print_object(
             (&subject_bioseqs, index),
             (sets, alignments),
             prefetches,
-            (rows, false),
+            (ScopeRows::Pairwise(report), false),
         )
     };
     let (queries, subject_scope) = replayed_queries(
@@ -1729,12 +1737,7 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     let plan = plan(&scope.subject_ids)?;
-    scope.follow_order(plan.as_ref(), subject_scope, inputs.loaders.first_object());
-    if scope.hides_a_find() {
-        return Err(refused(
-            "a Seq-id that the title of a sequence of the request without a title binds to it",
-        ));
-    }
+    scope.follow_order(plan.as_ref(), subject_scope, inputs)?;
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 
@@ -2133,8 +2136,7 @@ pub(super) fn print_object(
         let hits = runs.len();
         let (held_in_hits, refusal) =
             hits_of_one_subject((&runs, &joined), &subjects.sources, view, || {
-                let followed = prefetched || scope.follows_order();
-                let shown = (followed, formatting.counts.num_alignments);
+                let shown = (prefetched, formatting.counts.num_alignments);
                 displayed_hits((&runs, &subjects.sources), sort_inputs, shown)
             });
         let table_hits = num_descriptions * usize::from(sorted_table || table_steps);
@@ -4246,18 +4248,17 @@ fn hits_of_one_subject(
 /// Whether each of a query's `runs` hits is among those that its alignments show: the first
 /// `num_alignments` (`PruneSeqalign`, before `CDisplaySeqalign`), under a sort in its order
 /// (`sorted_order`: a run in a hit that it shows). Every hit where the report ends at the sort,
-/// or for `-subject` Bioseqs (`sources`) where neither the prefetch found them nor LOSAT follows
-/// the order of NCBI's lookups (`followed`, `ScopeBioseqs::follows_order`): NCBI's scope gives an
-/// id the loaded Bioseq whose id it matches before its own (in/s7own.asn: `gb||LOCUSZ` finds
-/// `emb||LOCUSZ`), so the refusal stays as wide as it was.
+/// or for `-subject` Bioseqs (`sources`) without the prefetch (`prefetched`), where NCBI's scope
+/// gives an id the loaded Bioseq whose id it matches before its own, which LOSAT does not follow
+/// (in/s7own.asn: `gb||LOCUSZ` finds `emb||LOCUSZ`), so the refusal stays as wide as it was.
 fn displayed_hits(
     (runs, sources): (&[u32], &[SubjectSource]),
     inputs: SortInputs<'_, '_>,
-    (followed, num_alignments): (bool, usize),
+    (prefetched, num_alignments): (bool, usize),
 ) -> Vec<bool> {
     let of_subject_set =
         |&source: &u32| matches!(sources.get(source as usize), Some(SubjectSource::Bioseq(_)));
-    let all = !followed && runs.iter().any(of_subject_set);
+    let all = !prefetched && runs.iter().any(of_subject_set);
     let runs = runs.len();
     if all {
         return vec![true; runs];

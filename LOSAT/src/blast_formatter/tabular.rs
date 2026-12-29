@@ -1645,10 +1645,28 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// Makes the lookups of `plan`, where their order decides which `-subject` Bioseq a Seq-id
     /// names, whose answers the lookups of the `-subject` Bioseqs then read, or takes the scope
-    /// `located` after them where the queries are locations ([`replayed_queries`]). In the run's
-    /// `first` object the query Bioseq that an id of several matching ones finds is known too
-    /// ([`Self::record_places`]).
+    /// `located` after them where the queries are locations ([`replayed_queries`]). Refused where
+    /// the report looks up a Seq-id that a title bound to a Bioseq which LOSAT does not follow
+    /// ([`SubjectScope::hides_a_find`]).
     pub(super) fn follow_order(
+        &mut self,
+        plan: Option<&LookupPlan<'_, 'r>>,
+        located: Option<SubjectScope>,
+        inputs: &ObjectInputs<'_>,
+    ) -> Result<()> {
+        self.replay_order(plan, located, inputs.loaders.first_object());
+        match &self.subject_scope {
+            Some(scope) if scope.hides_a_find() => Err(refused_in(
+                inputs.formats(),
+                "a Seq-id that the title of a sequence of the request without a title binds to it",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The lookups of [`Self::follow_order`]. In the run's `first` object the query Bioseq that an
+    /// id of several matching ones finds is known too ([`Self::record_places`]).
+    fn replay_order(
         &mut self,
         plan: Option<&LookupPlan<'_, 'r>>,
         located: Option<SubjectScope>,
@@ -1890,17 +1908,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.with_blockers(|blockers| {
             subject_finds(&self.subject_ids, self.subjects, own, id, blockers)
         })
-    }
-
-    /// Whether the report looks up a Seq-id that a title bound to a Bioseq which LOSAT does not
-    /// follow ([`SubjectScope::hides_a_find`]).
-    pub(super) fn hides_a_find(&self) -> bool {
-        (self.subject_scope.as_ref()).is_some_and(SubjectScope::hides_a_find)
-    }
-
-    /// Whether the object's `-subject` Bioseqs are found in the order of NCBI's lookups.
-    pub(super) fn follows_order(&self) -> bool {
-        self.subject_scope.is_some()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
@@ -2301,7 +2308,7 @@ impl LoaderRun {
 
     /// Whether the object begun last is the run's first, whose query Bioseqs' records lie in
     /// memory in the order NCBI's process made them (`relation::RecordPlaces`).
-    pub(super) fn first_object(&self) -> bool {
+    fn first_object(&self) -> bool {
         self.objects.get() <= 1
     }
 
@@ -5922,7 +5929,7 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     let plan = plan(&scope.subject_ids)?;
-    scope.follow_order(plan.as_ref(), subject_scope, inputs.loaders.first_object());
+    scope.follow_order(plan.as_ref(), subject_scope, inputs)?;
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786

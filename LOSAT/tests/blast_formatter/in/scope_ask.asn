@@ -1,0 +1,248 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        whole genbank {
+          accession "NZ_AB000001"
+        },
+        whole genbank {
+          name "LOCN",
+          accession "NZ_AB000001"
+        },
+        int {
+          from 0,
+          to 99,
+          strand plus,
+          id genbank {
+            name "LOCN2",
+            accession "NZ_AB000001",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "LOCN2",
+              accession "NZ_AB000001",
+              version 1
+            }
+          },
+          descr {
+            title "subject 1"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 150,
+            seq-data iupacna "GCTAAAGACAATTACATAACATACACGTCAGCACGAAACTTGTTGGCC
+CAGTGTGAATCGCTTAAGGGTTAAGTAAGTGTGATGCATACGCCTTTACTTGCTGTGTCCACCCCATCGGACTGGCAT
+TTTTATTACACTCAGAAACAGAAC"
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "NZ_AB000001"
+            }
+          },
+          descr {
+            title "subject 2"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 150,
+            seq-data iupacna "GCTAAAGACAATTACATAACATACACGTCAGCACGAAACTTGTTGGCC
+CAGTGTGAATCGCTTAAGGGTTAAGTAAGTGTGATGCATACGCCTTTACTTGCTGTGTCCACCCCATCGGACTGGCAT
+TTTTATTACACTCAGAAACAGAAC"
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "NZ_AB000001"
+            },
+            general {
+              db "x",
+              tag str "7"
+            },
+            local str "b",
+            gibbsq 12
+          },
+          descr {
+            title "subject 3"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 150,
+            seq-data iupacna "GCTAAAGACAATTACATAACATACACGTCAGCACGAAACTTGTTGGCC
+CAGTGTGAATCGCTTAAGGGTTAAGTAAGTGTGATGCATACGCCTTTACTTGCTGTGTCCACCCCATCGGACTGGCAT
+TTTTATTACACTCAGAAACAGAAC"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 43401
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 117
+          },
+          {
+            id str "blast_score",
+            value int 117
+          },
+          {
+            id str "e_value",
+            value real { 182102520953404, 10, -75 }
+          },
+          {
+            id str "bit_score",
+            value real { 217178303557249, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 119
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "NZ_AB000001"
+            },
+            genbank {
+              accession "NZ_AB000001"
+            }
+          },
+          starts {
+            10,
+            7
+          },
+          lens {
+            90
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 60
+          },
+          {
+            id str "blast_score",
+            value int 60
+          },
+          {
+            id str "e_value",
+            value real { 182102520953404, 10, -75 }
+          },
+          {
+            id str "bit_score",
+            value real { 217178303557249, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 119
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              name "LOCN",
+              accession "NZ_AB000001"
+            },
+            genbank {
+              name "LOCN2",
+              accession "NZ_AB000001",
+              version 1
+            }
+          },
+          starts {
+            10,
+            0
+          },
+          lens {
+            60
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 43401",
+      "Effective search space used: 43401",
+      "Length adjustment: 9"
+    }
+  }
+}

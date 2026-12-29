@@ -2943,6 +2943,22 @@ fn a_block_starts_from_the_loads_that_the_block_before_made() {
     assert_sortjoin_rows_in_blocks(&LOADS_BEFORE_ROWS);
 }
 
+/// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which the lookup of a subject's id
+/// gives another record of the databases: one that has a line of the id is shown by its first line
+/// that matches it (`v`, `y`), one that has none gives an empty handle, whose hit has no row in the
+/// query-anchored formats (`z`).
+const OTHER_RECORD_ROWS: [&str; 3] = [
+    "db.sortjoin.blastp.v.b1.6",
+    "db.sortjoin.blastp.y.b300.6",
+    "db.sortjoin.blastp.z.pf0.1",
+];
+
+// The rows of `OTHER_RECORD_ROWS` as those of `HANDED_OVER_ROWS`.
+#[test]
+fn a_hit_whose_id_finds_another_record_has_its_line_or_no_row() {
+    assert_sortjoin_rows_in_blocks(&OTHER_RECORD_ROWS);
+}
+
 /// Each of the rows `row_ids` of `blastp.sortjoin.tsv` writes NCBI's frozen stdout and stderr and
 /// exits with its status in the search of all queries, in blocks of one batch and in the default
 /// blocks, at one and four threads.

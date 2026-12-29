@@ -1288,6 +1288,12 @@ of `ids/make_sortjoin_fasta.py`):
   the third's. NCBI's loads of one batch change what the lookup of that id gives in the next, so the four copies of the
   query do not get the same table. Rows `db.sortjoin.blastp.w.gap.b1.*` (`psort_qx.faa`): the second query finds nothing.
   LOSAT refuses outfmt 0 here with and without blocks: NCBI shows two records in one hit that are not copies.
+- Row `db.sortjoin.blastp.v.b1.6` (`psort_v0 psort_v1`; `psort_qv2.faa`, two queries, a batch for each) and
+  `.y.b300.6` (`psort_y0 psort_y1`; `psort_qy.faa`; the same, `PRE_FETCH_SEQS_LIMIT=2`): a load by `gb|JHT00001|` gives a
+  record of the definition lines `gb|JHT00001.1|` and `gb|JHT00001|`. NCBI shows it by the first line that matches the id.
+- Row `db.sortjoin.blastp.z.pf0.1` (`psort_z0 psort_z1 psort_z2`; `psort_qz.faa`; `blastp-fast`, the prefetch off): the
+  lookup of `sp|P12345.3|` gives a record whose first matching line does not have that id. NCBI's handle is empty: the
+  description says `Unknown`, outfmt 1 has no row of the hit, and the other hit's row stays its own.
 - Row `db.sortjoin.psiblast.apart.it2.0` (`psort_3p`; `psort_q.faa`; two rounds): a hit that the first round did
   not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits. NCBI splits the hits into the
   two parts of the table and then joins the lines of each part by the ids, so the two are one line of the first part,

@@ -33,6 +33,7 @@ import {
   RunCancelledError,
   runFilesOf,
   runOutputFailedOf,
+  type EngineDownloadProgress,
   type EngineGateway,
   type EngineInput,
   type EnginePhase,
@@ -119,7 +120,7 @@ import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
 
 /** Files made for a blastdbcmd (`databaseFiles`, `volumeStartFiles`), as files of its directory. */
-const madeFiles = (made: readonly MadeFile[]): DirectoryFile[] => made.map(({ name, bytes }) => ({ name, file: new Blob([bytes]), bytes }));
+const madeFiles = (made: readonly MadeFile[]): DirectoryFile[] => made.map(({ name, bytes }) => ({ name, file: new Blob([bytes]) }));
 
 /**
  * One input of a search: dataset revisions of the data layer (the search form's sources,
@@ -205,6 +206,8 @@ export interface SearchRunView {
   readonly snapshot: RunSnapshot;
   readonly status: RunStatus;
   readonly record: RunRecord;
+  /** How much came of the engine's files that the run waits for; none once it has them. */
+  readonly engineDownload?: EngineDownloadProgress | undefined;
   readonly result?: ResultSetRef;
 }
 
@@ -214,6 +217,8 @@ export interface ToolRunView {
   readonly record: ToolRunRecord;
   /** The share of the bytes of its input that the run has read, in whole percent; none for a run that has no true one (`toolInputNames`). */
   readonly inputRead?: number;
+  /** As a search's (`SearchRunView.engineDownload`). */
+  readonly engineDownload?: EngineDownloadProgress | undefined;
   readonly result?: undefined;
 }
 
@@ -1625,6 +1630,7 @@ export class Coordinator {
         },
         output,
         (phase) => this.onPhase(runId, phase),
+        (progress) => this.update(runId, { engineDownload: progress }),
       ).catch((error: unknown) => {
         runFiles = runFilesOf(error);
         outputFailed = runOutputFailedOf(error);
@@ -1636,8 +1642,9 @@ export class Coordinator {
       this.update(runId, { status: 'finalizing' });
       const commit = this.deps.data.commitRun(runId);
       const result = await Promise.race([commit, stopped]).catch((error: unknown) => {
-        // Results that the commit makes after the run ended are deleted.
-        void commit.then(() => this.deps.data.deleteRun(runId)).catch(() => undefined);
+        // Results that the commit makes after the run ended are deleted, also where its answer was lost on the way.
+        const drop = () => this.deps.data.deleteRun(runId);
+        void commit.then(drop, drop).catch(() => undefined);
         throw error;
       });
       this.update(runId, {
@@ -1674,7 +1681,8 @@ export class Coordinator {
       if (staged && outputFailed && !cancelled && stop === undefined) {
         const keeping = this.deps.data.keepFailedRun(runId);
         kept = await Promise.race([keeping, stopped]).catch(() => {
-          void keeping.then((late) => (late === undefined ? undefined : this.deps.data.deleteRun(runId))).catch(() => undefined);
+          const drop = () => this.deps.data.deleteRun(runId);
+          void keeping.then((late) => (late === undefined ? undefined : drop()), drop).catch(() => undefined);
           return undefined;
         });
       } else if (staged) void this.deps.data.discardRun(runId).catch(() => undefined);
@@ -1735,6 +1743,7 @@ export class Coordinator {
       };
       const { status, summary } = await this.runStagedTool(runId, runId, snapshot.argv, directory, undefined, onPhase, {
         input,
+        onDownload: (progress) => this.updateTool(runId, { engineDownload: progress }),
         ...(snapshot.blastdb === undefined ? {} : { blastdb: snapshot.blastdb }),
       });
       const stdout: ToolOutputEntry = Object.freeze({
@@ -2061,7 +2070,7 @@ export class Coordinator {
     directory: readonly DirectoryFile[],
     madeFrom: string | undefined,
     phase: (phase: 'running' | 'finalizing') => void,
-    options: Pick<ToolRunOptions, 'blastdb' | 'input'> = {},
+    options: Pick<ToolRunOptions, 'blastdb' | 'input' | 'onDownload'> = {},
   ): Promise<{ readonly status: number; readonly summary: ToolOutputsSummary }> {
     let stop: Error | undefined;
     const stopped = new Promise<never>((_, reject) => {
@@ -2101,13 +2110,14 @@ export class Coordinator {
       const commit = sink.commit();
       const summary = await Promise.race([commit, stopped]).catch((error: unknown) => {
         // Outputs sealed after the run ended are deleted (same order as search's commitRun).
-        void commit.then(() => this.deps.data.deleteRun(id)).catch(() => undefined);
+        const drop = () => this.deps.data.deleteRun(id);
+        void commit.then(drop, drop).catch(() => undefined);
         throw error;
       });
       return { status: result.status, summary };
     } catch (error) {
       if (!committing) sink?.fail(error);
-      // When committing is in progress, leave the port open so commit settles and its .then(deleteRun) removes the run.
+      // When committing is in progress, leave the port open so commit settles and its `drop` removes the run.
       if (staged && !committing) void this.deps.data.deleteRun(id).catch(() => undefined);
       throw error;
     } finally {
@@ -2315,12 +2325,12 @@ function engineInput(input: InputSnapshot): EngineInput {
  * The sink of a run's staged outputs (`openRun`, `openToolRun`), unless the run is stopped first (`stopped`: a Cancel, the
  * end of the Data worker). A stop ends the wait at once: the Data worker may answer seconds later, behind the index scan
  * of an input, or never, and the run stayed "Preparing" until then with a Cancel that did nothing (line WQA's D30,
- * 2026-11-27). A run staged after the stop is dropped (`drop`), which the Data worker can do only once it has staged it; a
- * refusal that comes after it is ignored.
+ * 2026-11-27). A run staged after the stop is dropped (`drop`), which the Data worker can do only once it has staged it; so
+ * is one whose answer was lost on the way. A refusal that comes after the stop is ignored: there is then nothing to drop.
  */
 function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => Promise<void>): Promise<T> {
   return Promise.race([open, stopped]).catch((error: unknown) => {
-    void open.then(drop).catch(() => undefined);
+    void open.then(drop, drop).catch(() => undefined);
     throw error;
   });
 }

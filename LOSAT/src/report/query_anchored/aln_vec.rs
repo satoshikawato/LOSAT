@@ -1546,7 +1546,7 @@ impl std::error::Error for TranslateNaToAa {}
 /// Decodes the two rows of `aln` in order as outfmt 0's `CAlnVec::GetWholeAlnSeqString` over
 /// `letters` (a translated row in the genetic codes that `letters` gives), each with the columns
 /// of its segments that the gap character fills past the letters that its Bioseq holds
-/// (`AlnMap::whole_aln_row`): `None` where a row of width 3 throws `TranslateNAToAA` (a slice
+/// (`AlnMap::whole_aln_row`): the row (`Err`) of width 3 that throws `TranslateNAToAA` (a slice
 /// clipped at the end of its Bioseq that is not whole codons, as a protein Bioseq that NCBI's
 /// scope finds for a nucleotide row gives), whose HSP outfmt 0 skips
 /// (`report::pairwise::PairwiseEdge::NullbSkipTranslate`); another error is a row whose letters
@@ -1555,16 +1555,16 @@ impl std::error::Error for TranslateNaToAa {}
 pub(crate) fn read_aln_rows(
     aln: &AlnMap<'_>,
     letters: &dyn Sequences,
-) -> io::Result<Option<AlnRows>> {
+) -> io::Result<Result<AlnRows, usize>> {
     let mut rows = AlnRows::default();
     for (row, (out, fills)) in rows.letters.iter_mut().zip(&mut rows.fills).enumerate() {
         match aln.whole_aln_row(row, letters, out, fills) {
             Ok(()) => {}
-            Err(error) if TranslateNaToAa::is(&error) => return Ok(None),
+            Err(error) if TranslateNaToAa::is(&error) => return Ok(Err(row)),
             Err(error) => return Err(error),
         }
     }
-    Ok(Some(rows))
+    Ok(Ok(rows))
 }
 
 /// The two rows of an HSP's map (`read_aln_rows`): each row's letters and the columns of its

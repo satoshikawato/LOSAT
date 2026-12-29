@@ -161,9 +161,7 @@ export interface HspRecord {
  * The values of one subject of a query in NCBI's description table (Max Score, Total Score, Query Cover, E value,
  * Per. Ident; docs/web/abi_v2.md §8, stream 15, since version 21): one for each query, subject and round of the HSP
  * records (and pattern occurrence of psiblast's PHI-BLAST round), in the order of their first records. The numbers are for sorting; `text` holds what NCBI writes. All of them are
- * null for a subject for which NCBI's table has no row. One case is not NCBI's (§8): with `-sorthits` 1 to 4, copies of one
- * record (`-db` with the record in two databases) that only the sort brings next to each other keep a row each, where NCBI
- * joins them into one row.
+ * null for a subject for which NCBI's table has no row.
  */
 export interface SubjectScores {
   /** The numbers of the HSP records of the subject (`HspRecord`). */
@@ -197,6 +195,15 @@ export interface SubjectScoresText {
   readonly query_cover: string;
   readonly e_value: string;
   readonly percent_identity: string;
+}
+
+/** How much came of the engine files that a run waits for, in the bytes of the download (they come compressed). */
+export interface EngineDownloadProgress {
+  readonly bytes: number;
+  /** All the bytes of the files; none where the server does not say it, or has not answered yet. */
+  readonly total?: number;
+  /** The download stopped, was asked again, and has brought nothing since. */
+  readonly askedAgain?: true;
 }
 
 export type EnginePhase = 'preparing' | 'running' | 'finalizing';
@@ -428,8 +435,15 @@ export interface EngineGateway {
    * after it began to write sends `fail` in place of `end` before it rejects, and its rejection says
    * so (`runOutputFailedOf`): the data layer reads the warnings that it wrote before its error from
    * what arrived, then discards it.
+   * `onDownload` is told how much came of the engine files while the run waits for their download, and `undefined` once it
+   * has them; it is told nothing of files that the browser holds.
    */
-  run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo>;
+  run(
+    request: EngineRunRequest,
+    output: RunOutputSink,
+    onPhase: (phase: EnginePhase) => void,
+    onDownload?: (progress: EngineDownloadProgress | undefined) => void,
+  ): Promise<RuntimeInfo>;
   /** Stops the run as soon as possible. Unknown or finished runs are ignored. */
   cancel(runId: string): void;
   /**
@@ -597,6 +611,8 @@ export interface ToolRunOptions {
   readonly sinks?: ToolSinks;
   /** Tells how much of the run's input the tool has read. */
   readonly input?: ToolInputShare;
+  /** Told of the download of the engine files that the run waits for, as the `onDownload` of `EngineGateway.run`. */
+  readonly onDownload?: (progress: EngineDownloadProgress | undefined) => void;
   /** Told once the engine is loaded and starts the tool; never for a run whose engine could not be loaded. */
   readonly onStart?: () => void;
   /** Aborting it cancels the run: the promise rejects with a RunCancelledError. */

@@ -1,8 +1,9 @@
 //! No NCBI counterpart: a set of independent items that its owner runs with the idle threads of the
 //! pool, where the owner never runs a pool job while it waits.
 //!
-//! The items are independent pieces of one NCBI loop (the groups of a TBLASTX linking call,
-//! `tblastx/x_work_board.rs`; the contexts of a BLASTX query batch that SEG filters
+//! The items are independent pieces of one NCBI loop (the groups of a TBLASTX linking call and the
+//! windows of a subject's six frames, `tblastx/x_work_board.rs` and `tblastx/translation.rs`; the
+//! contexts of a BLASTX query batch that SEG filters
 //! and whose statistical blocks are computed, and the chunks of a split query that are set up,
 //! `blastx/query_setup.rs`, `blastx/parameters.rs`, `blastx/split.rs`), whose results do not depend
 //! on the thread that runs them or on when it runs them. This file only chooses which thread runs
@@ -21,15 +22,16 @@
 //!
 //! # How (no thread waits in the pool)
 //!
-//! An owner (a chain's thread with its groups, a batch's thread with its contexts) puts an item set
-//! on the board and takes its set's items only, until none is left to take, then blocks until the
-//! items others took have run. A helper of the board (a thread of the batch's subject loop without
-//! a subject) takes items until there is nothing left it may take, and a `rayon::spawn` job of the
-//! board takes one group; a helper job of an `x_each` set queues the set's next helper job and
-//! takes one item. Items are pure work: they make no pool call and wait for nothing, so an item
-//! that was taken always ends, and a blocked owner always wakes. Taking an item never runs a pool
-//! job, so no long task runs nested inside an owner's wait (the problem of
-//! `tblastx/x_batch_pipe.rs` item 6).
+//! An owner (a chain's thread with its groups, a subject's thread with its frames' windows, a
+//! batch's thread with its contexts) puts an item set on the board and takes its set's items only,
+//! until none is left to take, then blocks until the items others took have run. A helper of the
+//! board (a thread of the batch's subject loop without a subject) takes items until there is nothing
+//! left it may take, and a `rayon::spawn` job of the board takes one group; a helper job of an
+//! `x_each` set queues the set's next helper job and takes one item. Items are pure work: they make
+//! no pool call and wait for no other item (a window of a subject's frames takes the two short locks
+//! that hand out the windows, always in the same order), so an item that was taken always ends, and a
+//! blocked owner always wakes. Taking an item never runs a pool job, so no long task runs nested
+//! inside an owner's wait (the problem of `tblastx/x_batch_pipe.rs` item 6).
 //!
 //! Lifetimes: an item set's closure borrows its owner's frame; the set holds it as a raw pointer
 //! that is read only for an index below the set's length, after a successful take, and the owner

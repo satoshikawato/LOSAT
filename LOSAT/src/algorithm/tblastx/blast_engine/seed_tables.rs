@@ -180,7 +180,8 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
         crate::algorithm::tblastx::x_scan_bf::x_reach_scan_bf(x_scan_bf);
     }
     // EXPERIMENT (LOSAT_X_TBXBOARD): every batch of a search with a board (2+ threads) uses it: its
-    // units (the unit path), link groups, frame merges and chain sorts go on the search's board
+    // units (the unit path), link groups, frame merges, chain sorts and the windows of the
+    // subjects' frames (LOSAT_X_TBXFRAMEPAR) go on the search's board
     // (tblastx/x_work_board.rs). Several subjects run in TBXNEXT's loop (the other subject loop
     // waits in the pool); one subject runs on this thread and its units bring their own helpers.
     let x_board_batch = x_board

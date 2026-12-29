@@ -46,7 +46,8 @@ pub(super) struct SubjectFrames {
 }
 
 /// The preliminary frames of subject `s_idx` (`Subjects::x_preliminary_frames`, the genetic code
-/// `db_code`); `None` for a subject shorter than `wordsize * 3 + 2` bases, which is not searched.
+/// `db_code`, made on the threads of the search pool `pool`); `None` for a subject shorter than
+/// `wordsize * 3 + 2` bases, which is not searched.
 /// A read of a `-db` subject that fails is the error.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
@@ -58,6 +59,7 @@ pub(super) fn subject_frames(
     s_idx: usize,
     db_code: &GeneticCode,
     wordsize: i32,
+    pool: &SearchPool<'_>,
 ) -> Result<Option<SubjectFrames>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1296-1308 (translate all frames for subject sequences)
     // Only the frames the preliminary stage translates are made here, in windows
@@ -78,11 +80,15 @@ pub(super) fn subject_frames(
     // frames' one look-up (it holds no length per sequence).
     let s_len;
     let (s_frames, s_frames_preliminary_owned) = {
-        let (length, frames, of_letters, kept) =
-            match subjects.x_preliminary_frames(s_idx, db_code, (wordsize * 3 + 2) as usize)? {
-                Some(made) => made,
-                None => return Ok(None),
-            };
+        let (length, frames, of_letters, kept) = match subjects.x_preliminary_frames(
+            s_idx,
+            db_code,
+            (wordsize * 3 + 2) as usize,
+            pool,
+        )? {
+            Some(made) => made,
+            None => return Ok(None),
+        };
         s_len = length;
         x_kept = kept;
         if of_letters {

@@ -142,7 +142,7 @@ impl Fixture {
 
     /// The files that the chunks of an input give, by number.
     fn chunks<'d>(&self, mut data: &'d [u8]) -> BTreeMap<usize, Cow<'d, [u8]>> {
-        let mut chunks = BTreeMap::new();
+        let mut chunks: BTreeMap<usize, Cow<'d, [u8]>> = BTreeMap::new();
         if self.form == Form::Places {
             while let Some((&[file, a, b, c, d, length], rest)) = data.split_first_chunk() {
                 let number = usize::from(file) % self.files.len();
@@ -480,7 +480,7 @@ fn rps_fixtures(work: &Path) -> Vec<Fixture> {
 }
 
 /// The databases of `seqdb_gi_mask`: a nucleotide database of one volume, one of three volumes, a
-/// protein one of five, and masks of 1,100 GIs in four data volumes.
+/// protein one of five, one of four with two masks, and a mask of many data volumes.
 fn gi_mask_fixtures(work: &Path) -> Vec<Fixture> {
     use SeqType::{Nucleotide, Protein};
     let masks = |name, root: &str, stems: &[&'static str], mask, seqtype| {
@@ -495,12 +495,13 @@ fn gi_mask_fixtures(work: &Path) -> Vec<Fixture> {
         masks("g01", READ, &["g01/db", "g01/ad"], "ad", Nucleotide),
         masks("m09", READ, &["m09/db", "m09/pm1"], "pm1", Protein),
         masks(
-            "bigmax4",
+            "m01",
             READ,
-            &["bigmax4/db", "bigmax4/big"],
-            "big",
+            &["m01/db", "m01/m1", "m01/m2"],
+            "m2",
             Nucleotide,
         ),
+        masks("d20", READ, &["d20/db", "d20/m"], "m", Nucleotide),
     ]
 }
 

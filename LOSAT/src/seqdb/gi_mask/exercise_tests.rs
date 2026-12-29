@@ -22,7 +22,7 @@ pub(crate) fn read_gi_masks(name: &Path, seqtype: SeqType, mask: &str, trace: &m
         return;
     };
     for name in [mask, "none"] {
-        let id = algorithms.algorithm_id(name.as_bytes());
+        let id = algorithms.id_of(name.as_bytes());
         trace.note(&id.map_err(|text| String::from_utf8_lossy(&text).into_owned()));
     }
     if let Some(descriptions) = trace.open(algorithms.descriptions()) {

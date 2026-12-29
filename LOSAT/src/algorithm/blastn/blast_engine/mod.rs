@@ -23,7 +23,7 @@ pub use run::run_local;
 pub(crate) use run::QueryBatchSizes;
 pub(crate) use run::{run_local_database, HeldBlastn};
 // The MegaBLAST index files that the search's loader reads (`report::log_inputs`, line WQA D26).
-#[cfg(any(test, losat_fuzz))]
+#[cfg(losat_fuzz)]
 pub(crate) use run::load_index;
 pub(crate) use run::{index_volume_names, old_style_names, volume_super_header};
 // LOSAT_X_BNLUTDROP (graduated), EXPERIMENT (LOSAT_X_QGROUPPAR, LOSAT_X_BNQPACK, LOSAT_X_QPREPPAR,

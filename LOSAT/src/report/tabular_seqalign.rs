@@ -1002,10 +1002,8 @@ pub(crate) fn subject_scores(
             None => Ok(None),
         }
     };
-    let mut compute = [
-        spec_text.windows(5).any(|w| w == b"qcovs"),
-        spec_text.windows(6).any(|w| w == b"qcovus") && blastn,
-    ];
+    let scores = crate::report::tabular::InsertedScores::of_text(spec_text);
+    let mut compute = [scores.qcovs, scores.qcovus && blastn];
     // `InsertSubjectScores` reads both scores of the first Seq-align once it runs.
     if let (true, Some(first)) = (compute.iter().any(|&kind| kind), aligns.first()) {
         let held = [named(first, 0)?.is_some(), named(first, 1)?.is_some()];

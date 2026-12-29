@@ -7,6 +7,8 @@
 
 mod archive;
 mod archive_out;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 mod formatter_options;
 mod formatting;
 mod loader_bioseq;

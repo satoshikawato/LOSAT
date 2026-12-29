@@ -340,6 +340,10 @@ struct BlastpSubjectScratch {
     // (`db_masked.rs`), made at a worker's first masked sequence; a search without them keeps
     // `None` (one word in the scratch).
     db_mask: Option<Box<db_masked::BlastpMaskScratch>>,
+    // What the search counted of the sequences since the count was last taken (PHI-BLAST's pattern
+    // hits, `phi_hooks::phi_prelim`): a database's drivers take it after each block
+    // (`ScanEnd::counted`).
+    counted: u64,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1681
@@ -547,6 +551,7 @@ impl BlastpSubjectScratch {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3830-3831
             preliminary_interval_tree: BlastIntervalTree::new(0, query_span, 0, 1),
             db_mask: None,
+            counted: 0,
         }
     }
 

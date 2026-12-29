@@ -9367,7 +9367,7 @@ struct BlastnSubjectRef<'a> {
     /// its sequences (`database::BlastnDatabase::seq_ranges_into`) and whose data an `-ungapped`
     /// search re-evaluates the sequence's HSPs on (`database::BlastnDatabase::with_blastna`).
     /// `None` otherwise.
-    block: Option<&'a database::PrelimBlock>,
+    block: Option<&'a database::PrelimBlock<'a>>,
 }
 
 impl<'a> BlastnSubjectRef<'a> {
@@ -9762,7 +9762,14 @@ fn add_batch_to_scopes<'a>(
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
-    let added = scopes.add_batch(batch.input(), skipped, searched.start);
+    // The streamed queries of the batches before are gone.
+    let (records, of_batch) = match queries {
+        x_query_stream::Queries::Records { input: records, .. } => {
+            ((records, &query_input.skipped[..]), (input.clone(), true))
+        }
+        _ => ((batch.input(), skipped), (0..skipped.len(), false)),
+    };
+    let added = scopes.add_batch_of(records, of_batch, searched.start);
     let (added, shown) = ShownRefusal::split(added);
     *shown_refusal = shown;
     if let Err(refusal) = added {
@@ -13560,7 +13567,7 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
 fn read_db_seq_ranges(
     database: &database::BlastnDatabase,
     mask: &crate::blastinput::db_mask::ResolvedMask,
-    block: Option<&database::PrelimBlock>,
+    block: Option<&database::PrelimBlock<'_>>,
     s_idx: usize,
     s_len_full: usize,
     subject_scratch: &mut SubjectScratch,

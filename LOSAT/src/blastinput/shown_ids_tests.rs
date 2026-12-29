@@ -31,7 +31,10 @@ fn keys_of(query: &BelievedIds) -> Vec<u64> {
 /// Notes the query of the ids `ids`, with the scope's keys of its ids.
 fn note(shown: &ShownIds, ids: &str, read: ReadAs) {
     let query = query(ids);
-    shown.of_queries().note(&query, read, &keys_of(&query));
+    let keys = keys_of(&query);
+    let mut notes = shown.of_queries();
+    notes.note_spellings(&query, read.repeats, &keys);
+    notes.note(&query, read, &keys);
 }
 
 /// Notes the queries `queries` (ids, in the order read; after a `-` skipped by the range) of one
@@ -40,45 +43,50 @@ fn note_all(shown: &ShownIds, queries: &str) {
     note_each(shown, queries, false);
 }
 
-/// [`note_all`]; with `told`, the notes are told which queries share no id with another one.
-fn note_each(shown: &ShownIds, queries: &str, told: bool) {
+/// [`note_all`]; with `late`, the queries are listed once all are read, where one has an id of an earlier
+/// one, as `query_batch::QueryScopes::add_records` lists them.
+fn note_each(shown: &ShownIds, queries: &str, late: bool) {
     let mut held = std::collections::HashSet::new();
-    let each = queries.split_whitespace();
-    let each: Vec<_> = each
-        .map(|text| keys_of(&query(text.trim_start_matches('-'))))
-        .collect();
-    let holders = |key: &u64| each.iter().filter(|keys| keys.contains(key)).count();
+    let mut read = Vec::new();
     for text in queries.split_whitespace() {
-        let id = text.trim_start_matches('-');
-        let keys = keys_of(&query(id));
+        let query = query(text.trim_start_matches('-'));
+        let keys = keys_of(&query);
         let known = keys.iter().filter(|key| held.contains(*key)).count();
-        let read = ReadAs {
+        let read_as = ReadAs {
             contents: 0,
             searched: !text.starts_with('-'),
             met: known > 0,
             repeats: known == keys.len(),
-            alone: told && keys.iter().all(|key| holders(key) == 1),
         };
-        note(shown, id, read);
-        held.extend(keys);
+        let mut notes = shown.of_queries();
+        notes.note_spellings(&query, read_as.repeats, &keys);
+        if !late {
+            notes.note(&query, read_as, &keys);
+        }
+        held.extend(keys.iter().copied());
+        read.push((query, read_as, keys));
+    }
+    let any_met = read.iter().any(|(_, read_as, _)| read_as.met);
+    for (query, read_as, keys) in read.iter().filter(|_| late && any_met) {
+        shown.of_queries().note(query, *read_as, keys);
     }
 }
 
 /// Whether a run with a find is refused beside the queries `queries` ([`note_all`]) and, before them,
 /// the sequences or records `sequences`: in a table, in a Seq-annot and in SAM.
 fn refused(sequences: &str, queries: &str) -> [bool; 3] {
-    let refused = [false, true].map(|told| refused_where(sequences, queries, told));
+    let refused = [false, true].map(|late| refused_where(sequences, queries, late));
     assert_eq!(refused[0], refused[1], "{sequences}; {queries}");
     refused[0]
 }
 
 /// [`refused`] by the notes of [`note_each`].
-fn refused_where(sequences: &str, queries: &str, told: bool) -> [bool; 3] {
+fn refused_where(sequences: &str, queries: &str, late: bool) -> [bool; 3] {
     let shown = ShownIds::default();
     for sequence in sequences.split_whitespace() {
         shown.note_record(&query(sequence).ids);
     }
-    note_each(&shown, queries, told);
+    note_each(&shown, queries, late);
     // Without a find no batch is refused.
     assert!(!shown.verdict().refuses(true, NamesIn::ALL));
     let refused =
@@ -225,7 +233,6 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
         searched: true,
         met: false,
         repeats: false,
-        alone: false,
     };
     let shown = ShownIds::default();
     note(&shown, "gb|KCW91010.1|KCNA", read);
@@ -330,12 +337,63 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
                     searched,
                     met: repeats,
                     repeats,
-                    alone: false,
                 };
                 note(&shown, id, read);
             }
             let refused = refuses(&shown, true);
             assert_eq!(refused, lines, "{of:?} {skipped} {second}");
         }
+    }
+}
+
+// Of the queries' names those with a lower-case letter alone are kept, and of the others a bit of the key:
+// the letter case of a name is told whichever id comes first, of queries and of sequences.
+#[test]
+fn a_name_in_two_letter_cases_is_told_in_either_order() {
+    let (upper, lower) = ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|kcna");
+    let read = ReadAs {
+        contents: 0,
+        searched: true,
+        met: false,
+        repeats: false,
+    };
+    // `q`: a query of a scope of its own, `s`: a sequence.
+    for (first, second, wanted) in [
+        (('q', upper), ('q', lower), true),
+        (('q', lower), ('q', upper), true),
+        (('q', upper), ('s', lower), true),
+        (('q', lower), ('s', upper), true),
+        (('s', upper), ('q', lower), true),
+        (('s', lower), ('q', upper), true),
+        (('s', upper), ('s', lower), true),
+        (('q', upper), ('s', upper), false),
+        (('q', lower), ('s', lower), false),
+        (('s', upper), ('q', upper), false),
+        (('q', upper), ('q', upper), false),
+        // Another handle: no name, another version.
+        (('q', "gb|KCW91010.1|"), ('s', lower), false),
+        (('q', "gb|KCW91010.2|KCNA"), ('s', lower), false),
+        (('q', "pat|US|5|1"), ('s', "pat|us|5|1"), true),
+        (('q', "pat|US|5|1"), ('s', "pat|US|5|1"), false),
+    ] {
+        let shown = ShownIds::default();
+        for (of, id) in [first, second] {
+            if of == 'q' {
+                note(&shown, id, read);
+                shown.end_scope();
+            } else {
+                shown.refuses_sequence(query(id).ids.iter(), false, NamesIn::default());
+            }
+        }
+        assert_eq!(
+            shown.refuses_find(FindOf::Reports, NamesIn::default()),
+            wanted,
+            "{first:?} {second:?}"
+        );
+        let kept = shown.noted().named.first.len();
+        let both = [first, second];
+        let of_queries = both.iter().filter(|(of, _)| *of == 'q');
+        let named = of_queries.filter(|(_, id)| id.contains("KCNA")).count();
+        assert!(kept <= 2 - named, "{first:?} {second:?}: {kept}");
     }
 }

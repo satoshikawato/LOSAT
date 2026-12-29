@@ -4907,8 +4907,8 @@ fn unreadable_batch_error(
 /// (`ShownRefusal`).
 fn add_batch_to_scopes(
     query_scopes: &std::cell::RefCell<Option<QueryScopes>>,
-    records: &[FastaRecord],
-    skipped: &[bool],
+    (input, skipped): (&[FastaRecord], &[bool]),
+    batch: std::ops::Range<usize>,
     start: usize,
     export: bool,
 ) -> (Option<anyhow::Error>, bool, Option<ShownRefusal>) {
@@ -4916,7 +4916,8 @@ fn add_batch_to_scopes(
     let Some(scopes) = scopes.as_mut() else {
         return (None, false, None);
     };
-    let (added, shown) = ShownRefusal::split(scopes.add_batch(records, skipped, start));
+    let (added, shown) =
+        ShownRefusal::split(scopes.add_batch_of((input, skipped), (batch, true), start));
     let refusal = added.err();
     let viewed = export
         && refusal
@@ -5534,8 +5535,8 @@ fn run_batch_loop(
         // batch's request.)
         let (mut scope_refusal, viewed, shown_refusal) = add_batch_to_scopes(
             query_scopes,
-            &query_runs.input_records[input_start..input_end],
-            &input.skipped[input_start..input_end],
+            (query_runs.input_records, &input.skipped),
+            input_start..input_end,
             start,
             args.strategy.is_some(),
         );
@@ -7960,7 +7961,7 @@ fn search_query_batch<S: TbxScore>(
         good_init_extends: extensions.load(AtomicOrdering::Relaxed),
         fetched_utf8: fetch_excluded
             .as_ref()
-            .and_then(crate::algorithm::common::database::FetchExcluded::take_utf8),
+            .and_then(|excluded| excluded.take_utf8(None)),
     })
 }
 

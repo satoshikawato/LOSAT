@@ -4808,7 +4808,9 @@ reported sequence found as a query by its own or weak id shows that query's whol
   (random letters), then the record of `sn_sevd.fa` itself, in query batches of one: `tblastx` reads the last before the
   search, but the read of its batch comes after the find of the first, which stops the run beside the second (row `db.qlo.tx.sub.names.itself.f6.reject`). `qpn_threereps.fna`: `rep` (bases that translate to residues 1-80 of `sp_sevd.fa`), then
   one record `gb|KCW91004.1| again` three times, two in the second query batch and one in the third: one sequence to NCBI
-  (rows `db.qlo.bx.sub.threereps.{f5,f6}`).
+  (rows `db.qlo.bx.sub.threereps.{f5,f6}`). `qpn_emptyrep.fna`: the 16 bases of `tests/fasta/outfmt0/x2g_s1u_q.fna` as
+  `gi|5|gb|KCW91004.1| a` and again as `gb|KCW91004.1| b`, whose row of an HSP of length 0 names the second by its own
+  id (row `db.qlo.bx.sub.emptyrep.f6`).
 - `sn_sevd.{nhr,nin,nnd,nni,nog,nsd,nsi,nsq}`: the database of `sn_sevd.fa` (rows `db.qlo.bn.sam.*`), made with NCBI BLAST+
   2.17.0:
 

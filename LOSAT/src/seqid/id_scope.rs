@@ -10,6 +10,7 @@
 //! is one record: NCBI stops with an exception when it reports such a hit (`eBadAlignment`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::hash_map::Entry;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU64;
 use std::sync::Mutex;
@@ -199,8 +200,6 @@ struct RoleIds {
     weak: FxHashSet<u64>,
     /// The queries' `kind_keys` that ids of two `scope_keys` have (`IdScope::finds_weakly`).
     weak_of_several: FxHashSet<u64>,
-    /// The queries' `scope_keys` that several records have (`IdScope::ids_of_several_queries`).
-    own_of_several: FxHashSet<u64>,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -220,6 +219,8 @@ struct Records {
     /// Whether a subject record was added with several ids (`IdScope::subjects_have_display_ids`).
     /// Sticky.
     several_ids: bool,
+    /// Whether a query was added with a key of one before (`IdScope::queries_share_a_key`). Sticky.
+    queries_repeat: bool,
 }
 
 impl IdScope {
@@ -241,16 +242,17 @@ impl IdScope {
         !self.lock().roles[1].own.is_empty()
     }
 
+    /// Whether two ids of the queries added to this scope have one own key (`scope_keys`): where not, no
+    /// query's scope holds an id of an earlier query of the run.
+    pub(crate) fn queries_share_a_key(&self) -> bool {
+        self.lock().queries_repeat
+    }
+
     /// Whether a subject record added to this scope has several ids: only such a record has a
     /// display id that is not its Seq-align id (`db_subject::ParsedSubject::display_other_id`), by
     /// which the description lines find a query.
     pub(crate) fn subjects_have_display_ids(&self) -> bool {
         self.lock().several_ids
-    }
-
-    /// The keys (`scope_keys`) of the ids that several of the queries added have.
-    pub(crate) fn ids_of_several_queries(&self) -> std::sync::Arc<FxHashSet<u64>> {
-        std::sync::Arc::new(self.lock().roles[0].own_of_several.clone())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Records> {
@@ -307,6 +309,7 @@ impl IdScope {
             roles: [queries, subjects],
             differs,
             several_ids,
+            queries_repeat,
         } = &mut *records;
         *several_ids |= !query && ids.len() > 1;
         let (own, other) = if query {
@@ -324,14 +327,12 @@ impl IdScope {
             }
             let mut new = false;
             for &key in &keys {
-                let mut first = false;
-                own.own.entry(key).or_insert_with(|| {
-                    first = true;
-                    mark
-                });
-                new |= first;
-                if query && !first {
-                    own.own_of_several.insert(key);
+                match own.own.entry(key) {
+                    Entry::Vacant(place) => {
+                        new = true;
+                        place.insert(mark);
+                    }
+                    Entry::Occupied(_) => *queries_repeat |= query,
                 }
             }
             for &key in &weak {

@@ -9054,11 +9054,12 @@ fn sam_references_are_the_queries_that_dust_bound_the_ids_to() {
 /// resolution. A query `=` and the first record's ids is that record itself; the scope of ids holds every
 /// query from the first batch on, as the read before the search leaves it.
 fn finds_by_batch(run: (&str, &str), writer: FoundWriter<'static>, ahead: bool) -> String {
-    finds_of_writers(run, vec![writer], ahead)
+    finds_of_writers("BLASTN", run, vec![writer], ahead)
 }
 
-/// [`finds_by_batch`] of a call that writes the reports `writers`.
+/// [`finds_by_batch`] of a call of `program` that writes the reports `writers`.
 fn finds_of_writers(
+    program: &'static str,
     (subjects, batches): (&str, &str),
     writers: Vec<FoundWriter<'static>>,
     ahead: bool,
@@ -9088,10 +9089,6 @@ fn finds_of_writers(
         };
         scope.add_record(&query.believed().unwrap().ids, mark(letters), "query");
     }
-    let program = match ids.iter().any(|id| id.starts_with('=')) {
-        true => "TBLASTX",
-        false => "BLASTN",
-    };
     let scopes = QueryScopes::new(QueryScopeSpan::Run, program);
     let mut scopes = scopes.with_subject_ids(Some(&scope));
     let writers = FoundWriters {
@@ -9104,7 +9101,9 @@ fn finds_of_writers(
         let added = scopes.add_batch(records, &vec![false; records.len()], start);
         match ShownRefusal::split(added) {
             (Ok(()), None) => {}
-            (Ok(()), Some(refusal)) if !refusal.is_of(false, NamesIn::default()) => {
+            // Of none of these reports, or of their description lines alone.
+            (Ok(()), Some(refusal)) if !refusal.is_of(true, writers.names()) => {}
+            (Ok(()), Some(refusal)) if !refusal.is_of(false, writers.names()) => {
                 return shown + "l"
             }
             _ => return shown + "!",
@@ -9621,8 +9620,8 @@ fn a_find_of_a_later_batch_is_refused_beside_a_repeat_kept_apart() {
             "==!",
         ),
         (own, "lcl|r | gb|KCW91004.1| | emb|KCW91010.1|", "=f!"),
-        // So a repeat of the find in another type; in the first batch no such run was refused.
-        (own, "lcl|r | gb|KCW91004.1| | emb|KCW91004.1|", "=f!"),
+        // A repeat of the find in another type shows as the find but in the formats of `NamesIn`.
+        (own, "lcl|r | gb|KCW91004.1| | emb|KCW91004.1|", "=ff"),
         (own, "gb|KCW91004.1| | emb|KCW91004.1|", "ff"),
         // Another record is found as the one query of a later batch, before or after the pair.
         (
@@ -9664,10 +9663,12 @@ fn a_find_of_a_later_batch_is_refused_beside_a_repeat_kept_apart() {
 // Line RG-XT item qloc-ownid, review RVQP P1, P6: what #2498 refused in every run (`refused_with_2498`)
 // stays refused beside two queries that LOSAT shows as one, each format as its command line alone: beside a
 // record that a query repeats too, by either id, and of several later queries of the id itself. Without such
-// a pair, and where #2498 wrote the find, it is written.
+// a pair, and where #2498 wrote the find, it is written. Of TBLASTX: BLASTN refuses two queries of one
+// accession with and without a version by itself (`believed::duplicate_id`).
 #[test]
 fn what_was_refused_in_every_run_stays_so_beside_a_pair() {
     let (own, one) = ("gi|91011|gb|KCW91004|", "gb|KCW91004|");
+    let mut wrong = Vec::new();
     for (subject, batches, in_table, in_lines, in_both) in [
         // The repeat of the record follows a query that the id matches weakly: by the Seq-align id,
         (one, "lcl|r | gb|KCW91004.1| | =gb|KCW91004|", "!", "!", "!"),
@@ -9717,21 +9718,25 @@ fn what_was_refused_in_every_run_stays_so_beside_a_pair() {
         for (writers, wanted) in calls {
             let shown = |pair: &str| {
                 let batches = format!("{batches} | {pair}");
-                finds_of_writers((subject, &batches), writers.clone(), false)
+                finds_of_writers("TBLASTX", (subject, &batches), writers.clone(), false)
             };
-            let context = format!("{subject} {batches} {writers:?}");
+            let mut ends = |pair: &str, wanted: &str| {
+                let shown = shown(pair);
+                if !shown.ends_with(wanted) {
+                    let run = format!("{subject} {batches} | {pair} {writers:?}");
+                    wrong.push(format!("{run}: {shown}, not {wanted}"));
+                }
+            };
             // A pair kept apart, or two of one series of accessions in other types, which no line shows.
-            let alone = shown("lcl|p lcl|q");
-            assert!(alone.ends_with('f'), "{context}: {alone}");
-            let apart = shown("gb|KCW91010.1|KCNA gb|KCW91010.1|");
-            assert_eq!(&apart[apart.len() - 1..], wanted, "{context}");
-            let types = shown("gb|KCW91010.1| emb|KCW91011.1|");
-            let wanted = if wanted == "l" { "f" } else { wanted };
+            ends("lcl|p lcl|q", "f");
+            ends("gb|KCW91010.1|KCNA gb|KCW91010.1|", wanted);
             if writers.len() == 1 {
-                assert_eq!(&types[types.len() - 1..], wanted, "{context}");
+                let wanted = if wanted == "l" { "f" } else { wanted };
+                ends("gb|KCW91010.1| emb|KCW91011.1|", wanted);
             }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 // Line RG-XT item qloc-ownid, reviews RVQLK Q4 and RVQLQ R3: NCBI warns in the archive of a second

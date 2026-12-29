@@ -1,0 +1,421 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 149,
+          strand unknown,
+          id genbank {
+            accession "KCW99999",
+            version 1
+          }
+        },
+        int {
+          from 0,
+          to 89,
+          strand unknown,
+          id genbank {
+            accession "KCW99999"
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              accession "KCW99999"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW99999| ppn listagain 2"
+                }
+              }
+            },
+            title "ppn listagain 2"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 90,
+            seq-data ncbieaa "SCDYTMGYFKVQADFQHNSANRDKTLFYIKNQLSNVYLFMNEEWNYQL
+RYTPPRWQNAIAMITEVRWELLKSHFGLRQCCRGIANRAWWM"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 10549
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 492
+          },
+          {
+            id str "blast_score",
+            value int 492
+          },
+          {
+            id str "e_value",
+            value real { 119360018724403, 10, -84 }
+          },
+          {
+            id str "bit_score",
+            value real { 194126423631382, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 605, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "KCW99999",
+              version 1
+            },
+            genbank {
+              accession "KCW99999"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 489
+          },
+          {
+            id str "blast_score",
+            value int 489
+          },
+          {
+            id str "e_value",
+            value real { 281897594239674, 10, -85 }
+          },
+          {
+            id str "bit_score",
+            value real { 19297082490363, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "KCW99999"
+            },
+            genbank {
+              accession "KCW99999"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 325820368354847, 10, -15 },
+        k { 134873683727476, 10, -15 },
+        h { 474516177177237, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 10549",
+      "Effective search space used: 10549",
+      "Length adjustment: 13"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 89,
+          strand unknown,
+          id genbank {
+            accession "KCW99999"
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              accession "KCW99999"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW99999| ppn listagain 2"
+                }
+              }
+            },
+            title "ppn listagain 2"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 90,
+            seq-data ncbieaa "SCDYTMGYFKVQADFQHNSANRDKTLFYIKNQLSNVYLFMNEEWNYQL
+RYTPPRWQNAIAMITEVRWELLKSHFGLRQCCRGIANRAWWM"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 6561
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 489
+          },
+          {
+            id str "blast_score",
+            value int 489
+          },
+          {
+            id str "e_value",
+            value real { 281897594239674, 10, -85 }
+          },
+          {
+            id str "bit_score",
+            value real { 19297082490363, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "KCW99999"
+            },
+            genbank {
+              accession "KCW99999"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 326344712718701, 10, -15 },
+        k { 13520520671123, 10, -14 },
+        h { 473231874519518, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 6561",
+      "Effective search space used: 6561",
+      "Length adjustment: 9"
+    }
+  }
+}

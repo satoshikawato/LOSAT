@@ -1877,8 +1877,8 @@ fn a_later_search_has_the_warnings_of_its_pssms_reads_once() {
 }
 
 // Line RG-XT item qloc-ownid, review RVQLY Y3: BLASTN's description line of a `-subject` record whose
-// display id several queries match (the second batch) refuses a run that a later batch gives two types
-// of one accession family. That refusal is the one of outfmt 0's command line alone: SAM, whose
+// display id several queries match (the second batch) refuses a run that a later batch gives two queries of
+// one accession and version, which LOSAT shows as one. That refusal is the one of outfmt 0's command line alone: SAM, whose
 // document the call writes at its end, and the table are not ended by it (the refusal ended the call's
 // shared search, whose SAM document then lacked the `@SQ` lines of the batches after it).
 #[test]
@@ -1901,14 +1901,14 @@ fn a_later_batch_that_refuses_the_description_lines_leaves_the_other_formats_as_
     };
     let (first, fifth, sixth) = (other(), other(), other());
     let query = TempFasta::new(
-        "late_types.fna",
+        "late_pair.fna",
         &[
             ("lcl|r", &first),
             ("gb|AAQ00004.1|", own),
             ("gb|AAQ00004.2|", own),
             ("lcl|o", own),
-            ("gb|KCW91010.1|", &fifth),
-            ("emb|KCW91011.1|", &sixth),
+            ("gb|KCW91010.1|KCNA", &fifth),
+            ("gb|KCW91010.1|", &sixth),
         ],
     );
     let path = query.0.display().to_string();

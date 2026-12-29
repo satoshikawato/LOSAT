@@ -20,7 +20,7 @@ use crate::cli::NativeError;
 use crate::ncbi_str::{string_to_int, ALLOW_LEADING_SPACES, ALLOW_TRAILING_SPACES};
 use crate::seqdb::file::DbFile;
 use crate::seqdb::lmdb_read::ReadError;
-use crate::seqdb::tax_sqlite::{QueryReadFailure, TaxonomySqlite};
+use crate::seqdb::tax_sqlite::{QueryReadFailure, TaxonomySqlite, VIEW_REFUSAL};
 use crate::seqdb::{id_list, seqidlist, DbList, GiList, PigList, SearchPath, SeqidList, TaxidList};
 use crate::utils::os_bytes::os_str_bytes;
 
@@ -281,6 +281,19 @@ impl DbFilterArgs {
         params
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2285
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2493-2504
+    /// Whether the list that the run reads is a taxid list while a given argument excludes
+    /// `-no_taxid_expansion` (`blastn -window_masker_taxid`): NCBI reads the flag
+    /// (`args[kArgNoTaxIdExpansion].AsBoolean()`) for the call that reads the list, so its
+    /// argument error ([`DbFilterArgs::resolve`]) comes before any error of the list and before
+    /// the run reads the list, its database or its query (the `-logfile` check's
+    /// `report::log_inputs::options_stop`).
+    pub(crate) fn excluded_flag_read(&self) -> bool {
+        self.no_taxid_expansion_excluded
+            && matches!(self.selected(), Some(SelectedList::Taxid { .. }))
+    }
+
     /// The list of the command line, read (and a taxid list expanded) as NCBI reads it, with
     /// the warnings NCBI writes while reading written to `warnings` as the application `program`
     /// (its diagnostic prefix) writes them: the posts of a missing taxonomy file and of the
@@ -297,11 +310,7 @@ impl DbFilterArgs {
         let Some(selected) = self.selected() else {
             return Ok(None);
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2285
-        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2493-2504
-        // NCBI reads the flag (`args[kArgNoTaxIdExpansion].AsBoolean()`) for the call that reads
-        // the list, so its exception comes before any error of the list.
-        if self.no_taxid_expansion_excluded && matches!(selected, SelectedList::Taxid { .. }) {
+        if self.excluded_flag_read() {
             return Err(crate::cli::command_line_argument_error(
                 crate::ncbi_app::args::excluded_value("no_taxid_expansion").message(),
             ));
@@ -384,13 +393,26 @@ impl DbFilterArgs {
                 tax_ids.insert(taxid);
                 match taxonomy.descendants(taxid) {
                     Ok(descendants) => tax_ids.extend(descendants),
+                    // A view `TaxidInfo`, which NCBI reads and LOSAT does not
+                    // (`PD-LOSAT-NCBI-DEFECTS #2346`), refused in the words of `blastdbcmd`.
+                    Err(ReadError::Format(reason)) if reason == VIEW_REFUSAL => {
+                        return Err(crate::algorithm::common::database::refusal(
+                            &format!(
+                                "{TAXONOMY_FILE}: the descendants of taxid {taxid} are not \
+                                 readable ({reason})"
+                            ),
+                            &program.to_ascii_uppercase(),
+                        ));
+                    }
                     // An error of SQLite's step (a read that fails, a damaged file): the
-                    // statement's destructor posts it before the per-id `catch`
-                    // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3; line RL4
-                    // probe idxtext).
+                    // statement's destructor posts it before the per-id `catch`; a failed
+                    // prepare (no table `TaxidInfo`) posts nothing (`tax_sqlite::QueryReadFailure`;
+                    // review 1 of line WQA D18b, L3; line RL4 probes idxtext and tine1_idxempty).
                     Err(error) => {
-                        if let Some(failure) = QueryReadFailure::of(&error) {
-                            warnings.post(ERROR, &failure.finalize_post(program))?;
+                        if let Some(post) =
+                            QueryReadFailure::of(&error).and_then(|f| f.finalize_post(program))
+                        {
+                            warnings.post(ERROR, &post)?;
                         }
                         return Err(invalid());
                     }

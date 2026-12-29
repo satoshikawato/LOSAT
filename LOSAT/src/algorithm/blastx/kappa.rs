@@ -44,7 +44,7 @@ pub fn query_infos(
             let query = &batch.sequence_start[1 + c.offset..1 + c.offset + c.length];
             BlastCompoQueryInfo {
                 origin: c.offset as i32,
-                seq: BlastCompoSequenceData::in_shared_block(batch.context_block(c)),
+                seq: BlastCompoQuerySequence::in_shared_block(batch.context_block(c)),
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
                 composition: BlastAminoAcidComposition::empty(),
                 eff_search_space: p.search_space as f64,
@@ -189,7 +189,7 @@ struct RedoContext<'a> {
 fn get_range<'a>(
     matching: &BlastCompoMatchingSequence<'a>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoSequenceData,
+    orig_query: &BlastCompoQuerySequence<'_>,
     query_range: &BlastCompoSequenceRange,
     words: Option<&[u64]>,
     align: &BlastCompoAlignment,
@@ -226,7 +226,7 @@ fn get_range<'a>(
         });
         biased = !intervals.is_empty();
         for interval in intervals {
-            for residue in &mut subject.buffer.to_mut()[1 + interval.start..1 + interval.end] {
+            for residue in &mut subject.buffer[1 + interval.start..1 + interval.end] {
                 *residue = 21;
             }
         }

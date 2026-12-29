@@ -773,7 +773,7 @@ fn the_comparisons_see_one_slot_one_bit_and_one_letter() {
     );
     let mut other = frame.clone();
     assert!(x_frames_difference(&[vec![frame.clone()]], &[vec![other.clone()]]).is_none());
-    other.aa_seq[3] ^= 1;
+    other.aa_seq.make_mut()[3] ^= 1;
     assert!(x_frames_difference(&[vec![frame.clone()]], &[vec![other]]).is_some());
     assert!(x_frames_difference(&[vec![frame]], &[]).is_some());
 }

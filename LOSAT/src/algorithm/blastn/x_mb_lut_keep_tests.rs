@@ -39,7 +39,8 @@ fn assert_same(
 
 // A keep takes back the longest table with the start that builds wrote, gives it out to
 // builds of no more cells with their cells set to 0 (the written elements past them stay and
-// stay counted), and frees it for a longer build.
+// stay counted), and frees it for a longer build, which takes a fresh zeroed table (the keep's
+// growth: nothing is copied), with room for a CSR's `offsets`.
 #[test]
 fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     let keep = Keep::default();
@@ -75,6 +76,7 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     let (table, from_keep, _) = keep.take(16, false);
     assert!(!from_keep, "a longer build allocates");
     assert_eq!(table, vec![0; 16]);
+    assert!(table.capacity() >= 18, "room for a CSR's offsets");
     assert_eq!(kept(&keep), None, "the shorter kept table is freed first");
     keep.give_back(vec![9; 1 << 20], 1 << 20);
     #[cfg(all(
@@ -118,6 +120,48 @@ fn a_release_frees_the_kept_table() {
         "a fresh table after a release"
     );
     assert_eq!(table, vec![0; 8]);
+}
+
+// A CSR build takes the kept table as its `offsets` when it has room for the build's elements,
+// with its length and the elements earlier builds wrote; one with less room is freed first and
+// the build gets an empty vector for its own allocation (the keep's growth: nothing is copied),
+// with length 0, so the `offsets` it gives back keeps the length the build gave it. A build that
+// writes fewer elements than the kept table's length gives it back at that length, the elements
+// past its own the kept ones: `x_offsets_buffer` asks for no more room than `take_buffer` was
+// asked for, so the buffer keeps its allocation (`give_back_buffer`'s `set_len`).
+#[test]
+fn a_csr_build_takes_the_kept_table_where_it_has_room() {
+    let keep = Keep::default();
+    assert_eq!(keep.take_buffer(4).1, 0, "nothing kept");
+    let table = vec![3u32, 3, 3, 3, 3, 0, 0, 0];
+    let ptr = table.as_ptr();
+    keep.give_back(table, 5);
+    let (table, length, dirty) = keep.take_buffer(8);
+    assert_eq!(
+        (table.as_ptr(), length, dirty),
+        (ptr, 8, 5),
+        "room for the build: the kept table"
+    );
+    let mut offsets = super::super::x_dc_csr::x_offsets_buffer(table, 4);
+    assert_eq!(offsets.as_ptr(), ptr, "the kept allocation");
+    offsets.extend([1, 2, 0, 4]);
+    keep.give_back_buffer(offsets, length, dirty);
+    assert_eq!(kept(&keep), Some((8, 5)), "given back at its length");
+    let (table, length, dirty) = keep.take_buffer(8);
+    assert_eq!(
+        table,
+        [1, 2, 0, 4, 3, 0, 0, 0],
+        "the build's elements, then the kept ones"
+    );
+    keep.give_back_buffer(table, length, dirty);
+    assert_eq!(kept(&keep), Some((8, 8)), "given back");
+    let (table, length, dirty) = keep.take_buffer(9);
+    assert_eq!(
+        (table.capacity(), length, dirty),
+        (0, 0, 0),
+        "less room: an empty vector"
+    );
+    assert_eq!(kept(&keep), None, "the kept table is freed first");
 }
 
 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the keep holds the given-back `qs` with the most room (one with
@@ -253,6 +297,7 @@ fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
             1_000_000,
             false,
             keep,
+            keep.is_some(),
             letters,
         )
     };
@@ -278,9 +323,9 @@ fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
 // Random queries (ambiguity codes, masks, both cell orders) of tables of 4^4 to 4^12 cells in
 // a row through one keep, one after another and on pools of 2 and 5 threads (the pool fill
-// with the `resident` flag; these queries are too short for the prefault round, which the
-// whole-search tests cover): every build equals the same build on a fresh table, every build
-// of no more cells than the kept table takes it (filled by earlier builds), and the elements
+// with `Kept::Resident` or, on a fresh table, `Kept::Later`; the prefault round has its own
+// tests, `x_mb_lookup_once_tests.rs`): every build equals the same build on a fresh table, every
+// build of no more cells than the kept table takes it (filled by earlier builds), and the elements
 // past the start that builds wrote stay 0. With LOSAT_X_MB24 the newest-first tables of 4^12
 // cells take the words of their 3-byte heads, fewer than 4^12. With LOSAT_X_BNCSRPACK a
 // newest-first table of 4^8 to 4^11 cells is CSR at any size, so those tables are built in
@@ -319,6 +364,7 @@ fn builds_on_a_kept_table_are_the_fresh_builds() {
                     1_000_000,
                     ascending,
                     None,
+                    false,
                     None,
                 );
                 let next_pos_len = queries
@@ -355,6 +401,7 @@ fn builds_on_a_kept_table_are_the_fresh_builds() {
                     1_000_000,
                     ascending,
                     Some(&keep),
+                    true,
                     None,
                 );
                 let dirty = match before {

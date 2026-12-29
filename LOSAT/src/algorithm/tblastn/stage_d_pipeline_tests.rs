@@ -3802,6 +3802,6 @@ fn redo_query_infos_borrow_the_working_frames_letters() {
     for (info, frame) in infos.iter().zip(&frames) {
         let letters = &frame[0].aa_seq[1..1 + frame[0].aa_len];
         assert_eq!(info.seq.data().as_ptr(), letters.as_ptr());
-        assert_eq!(info.seq, BlastCompoSequenceData::from_ncbistdaa(letters));
+        assert_eq!(info.seq, BlastCompoQuerySequence::from_ncbistdaa(letters));
     }
 }

@@ -46,18 +46,30 @@ fn pair(record: &str) -> (usize, u32, u32) {
     )
 }
 
-/// Stream 15 of a run has one object for each pair of its HSP records, in the order of the pairs'
-/// first records. The tests of the adapter's runs ask this of every run.
+/// The table of a record of stream 1 or 15: its pair (`pair`) and its PHI-BLAST pattern occurrence
+/// (0 without one).
+fn table_of(record: &str) -> ((usize, u32, u32), u32) {
+    let occurrence = if record.contains("\"occurrence\":") {
+        field(record, "occurrence").parse().unwrap()
+    } else {
+        0
+    };
+    (pair(record), occurrence)
+}
+
+/// Stream 15 of a run has one object for each pair of its HSP records, and in PHI-BLAST's round for
+/// each pair and pattern occurrence, with the occurrence of the records, in the order of the first
+/// records. The tests of the adapter's runs ask this of every run.
 pub(super) fn assert_the_scores_follow_the_records(streams: &BTreeMap<u32, Vec<u8>>) {
     let mut seen = std::collections::HashSet::new();
     let pairs: Vec<_> = lines(streams, STREAM_HITS)
         .iter()
-        .map(|record| pair(record))
-        .filter(|pair| seen.insert(*pair))
+        .map(|record| table_of(record))
+        .filter(|table| seen.insert(*table))
         .collect();
     let scored: Vec<_> = lines(streams, STREAM_SUBJECT_SCORES)
         .iter()
-        .map(|object| pair(object))
+        .map(|object| table_of(object))
         .collect();
     assert_eq!(scored, pairs, "the pairs of stream 15");
 }
@@ -156,7 +168,8 @@ fn own_table(words: &[&str], run: impl Fn(&[&str]) -> BTreeMap<u32, Vec<u8>>) ->
 /// The values of every subject are those of NCBI BLAST+ 2.17.0's `-sorthits` table of the same
 /// argv: the frozen outputs of the five programs (LOSAT/tests/outfmt0_manifest.tsv, the rows
 /// `t1.*` of outfmt 0 with `-sorthits` 0 to 4 and `-sorthsps`), whose subjects have several HSPs,
-/// both strands and exact copies. BLAST+ writes the identity as a whole number.
+/// both strands and exact copies, and `d63.bp.join.adjn.s3`, whose two subjects of one name
+/// `-sorthits 3` puts next to each other: one row. BLAST+ writes the identity as a whole number.
 #[test]
 fn the_values_are_those_of_ncbis_table() {
     // `psiblast` takes -sorthits and writes its table without the columns.
@@ -171,18 +184,27 @@ fn the_values_are_those_of_ncbis_table() {
     assert_eq!(programs.len(), 5, "{programs:?}");
     let mut compared = 0;
     for (id, argv) in &rows {
-        // The rows' -num_alignments leaves their table as it is, and gives formats 6 and 7, whose
+        // A row's -num_alignments leaves its table as it is, and gives formats 6 and 7, whose
         // hit list the values follow, a shorter one than outfmt 0's.
         let mut words: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let alignments = words.iter().position(|w| *w == "-num_alignments").unwrap();
-        words.drain(alignments..alignments + 2);
+        if let Some(alignments) = words.iter().position(|w| *w == "-num_alignments") {
+            words.drain(alignments..alignments + 2);
+        }
         let at = |flag: &str| words[words.iter().position(|w| *w == flag).unwrap() + 1];
         let subject = read(at("-subject"));
+        // With -parse_deflines the table names a subject by the last part of its Seq-id
+        // (`emb||LOCUSY` as LOCUSY), and two subjects whose ids NCBI takes for one share a row,
+        // whose values stream 15 gives for each of them.
+        let parsed = words.contains(&"-parse_deflines");
         let titles: Vec<String> = String::from_utf8(subject.clone())
             .unwrap()
             .lines()
             .filter_map(|line| line.strip_prefix('>'))
-            .map(|title| title.split_whitespace().next().unwrap().to_string())
+            .map(|title| title.split_whitespace().next().unwrap())
+            .map(|id| match id.rsplit_once('|') {
+                Some((_, name)) if parsed => name.to_string(),
+                _ => id.to_string(),
+            })
             .collect();
         let streams = registered_streams(&words, &read(at("-query")), &subject);
         let report = String::from_utf8(read(&format!("tests/fixtures/outfmt0/{id}.out"))).unwrap();
@@ -211,6 +233,9 @@ fn the_values_are_those_of_ncbis_table() {
             .collect();
         ncbi.sort();
         ours.sort();
+        if parsed {
+            ours.dedup();
+        }
         assert_eq!(ours, ncbi, "{id}");
         compared += ours.len();
     }
@@ -368,6 +393,56 @@ fn the_copies_of_a_record_have_the_values_of_their_row() {
     }
 }
 
+/// Copies of one database record that only `-sorthits` puts next to each other have one row in
+/// the table, of the HSPs of both: each copy has that row's values. The rows are those of NCBI
+/// BLAST+ 2.17.0 (`db.sortjoin.*.sh2.0` of LOSAT/tests/db_search_manifest, `-sorthits 2`), in the
+/// five programs. Stream 15 is in the order of the search, the table in that of the sort, so the
+/// two are compared by the subjects' names.
+#[test]
+fn the_copies_that_the_sort_puts_together_have_the_values_of_their_row() {
+    for (program, db, query) in [
+        ("blastn", "nsort_ab", "nsort_q.fna"),
+        ("blastp", "psort_ab", "psort_q.faa"),
+        ("blastx", "psort_ab", "nsort_q.fna"),
+        ("tblastn", "nsort_ab", "psort_q.faa"),
+        ("tblastx", "nsort_ab", "nsort_q.fna"),
+    ] {
+        let db = format!("tests/db_search/ids/{db}");
+        let query = format!("tests/db_search/ids/{query}");
+        let words = [program, "-query", &query, "-db", &db, "-sorthits", "2"];
+        let (result, streams) = database_run(&words, &query);
+        result.unwrap();
+        // Format 6 has a line for each HSP record, with the subject's name.
+        let (named, records) = (lines(&streams, 6), lines(&streams, STREAM_HITS));
+        assert_eq!(named.len(), records.len(), "{program}");
+        let names: BTreeMap<u32, String> = records
+            .iter()
+            .zip(&named)
+            .map(|(record, line)| (pair(record).1, line.split('\t').nth(1).unwrap().to_string()))
+            .collect();
+        let report = format!("tests/fixtures/db_search/db.sortjoin.{program}.sh2.0.out");
+        let ncbi: BTreeMap<String, Vec<String>> =
+            table_rows(&String::from_utf8(read(&report)).unwrap())
+                .concat()
+                .into_iter()
+                .map(|[name, values @ ..]| (name, values.to_vec()))
+                .collect();
+        let mut copies = BTreeMap::new();
+        for (_, s_idx, values) in value_rows(&streams) {
+            let name = &names[&s_idx];
+            assert_eq!(Some(&values.to_vec()), ncbi.get(name), "{program} {name}");
+            *copies.entry(name.clone()).or_insert(0) += 1;
+        }
+        // The databases hold JHS00001 twice, apart in the search, next to each other in the
+        // sort (tests/db_search/README.md, `db.sortjoin.*`).
+        assert_eq!(
+            copies.keys().collect::<Vec<_>>(),
+            ncbi.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(copies["JHS00001.1"], 2, "{program}");
+    }
+}
+
 /// BLASTX searches a database for one batch of queries (10,002 letters) after the other: the
 /// subjects of a later batch's values are counted as those of its HSP records
 /// (`assert_the_scores_follow_the_records`), also where they are not the first batch's.
@@ -427,6 +502,58 @@ fn a_subject_whose_row_is_refused_has_nulls() {
     );
 }
 
+/// Database sequences whose Seq-align ids NCBI BLAST+ takes for one sequence but that are not
+/// copies of one record (gb|AF000040.1| and gb|AF000040| of njoined) are one row of NCBI's table:
+/// each has that row's values, those of NCBI BLAST+ 2.17.0 (`joined.blastn` of
+/// LOSAT/tests/fixtures/db_search/joined_rows.ncbi.txt), also where format 0 has a search of its
+/// own: `-num_descriptions` and `-num_alignments` give it a hit list size other than the tabular
+/// formats' (`search_groups`). The run writes its tabular streams. A run whose own format is 0
+/// writes the names and the letters of the two and is refused, as outfmt 5 is (manifest row
+/// db.id.blastn.joined.5.reject's `expect:`).
+#[test]
+fn database_sequences_joined_but_not_copies_have_the_values_of_their_row() {
+    let query = "tests/seqid/fasta/qnucl.fa";
+    let words = |outfmt| {
+        let db = "tests/db_search/ids/njoined";
+        ["blastn", "-query", query, "-db", db, "-outfmt", outfmt]
+    };
+    let frozen = read("tests/fixtures/db_search/joined_rows.ncbi.txt");
+    let frozen = std::str::from_utf8(&frozen).unwrap();
+    let (_, section) = frozen.split_once("[joined.blastn]\n").unwrap();
+    let (section, _) = section.split_once("\n[").unwrap();
+    let ncbi = table_rows(section).concat();
+    let [[_, cells @ ..]] = &ncbi[..] else {
+        panic!("{ncbi:?}");
+    };
+    let sizes = ["-num_descriptions", "10", "-num_alignments", "10"];
+    for sizes in [&[][..], &sizes] {
+        let (result, streams) = database_run(&[&words("6")[..], sizes].concat(), query);
+        result.unwrap();
+        assert_eq!(
+            value_rows(&streams),
+            [(0, 1, cells.clone()), (0, 0, cells.clone())],
+            "{sizes:?}"
+        );
+        let records = lines(&streams, STREAM_HITS).len();
+        assert!(records > 0, "{sizes:?}");
+        for tabular in [6, 7] {
+            let hits = lines(&streams, tabular)
+                .iter()
+                .filter(|line| !line.starts_with('#'))
+                .count();
+            assert_eq!(hits, records, "{sizes:?}: stream {tabular}");
+        }
+        assert!(!streams[&STREAM_ARCHIVE].is_empty(), "{sizes:?}");
+        let error = database_run(&[&words("0")[..], sizes].concat(), query)
+            .0
+            .unwrap_err();
+        assert!(
+            error.contains("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
+            "{error}"
+        );
+    }
+}
+
 /// Each round of `psiblast` has the values of its own hit list, with the round: the highest and
 /// the total bit score of the round's HSP records of the subject.
 #[test]
@@ -468,7 +595,8 @@ fn psiblast_gives_the_values_of_each_round() {
 }
 
 /// A subject for which NCBI's table has no row (its reads throw) has its pair with every value
-/// null, and a number that is not finite is null as in the HSP records, with NCBI's text.
+/// null, and a number that is not finite is null as in the HSP records, with NCBI's text; a cover
+/// of a query without letters is null, with the text `N/A`.
 #[test]
 fn a_subject_without_a_row_has_nulls() {
     use losat::web_adapter::{SubjectScores, TableRow};
@@ -478,18 +606,28 @@ fn a_subject_without_a_row_has_nulls() {
         SubjectScores {
             q_idx: 1,
             s_idx: 4,
+            occurrence: None,
             row: None,
         },
         SubjectScores {
             q_idx: 1,
             s_idx: 2,
-            row: Some(TableRow {
-                max_score: f64::INFINITY,
-                total_score: 1234.5,
-                query_cover: 7,
-                e_value: 1e-200,
-                percent_identity: 99.895,
-            }),
+            occurrence: None,
+            row: Some(TableRow::from_parts(
+                f64::INFINITY,
+                1234.5,
+                Some(7),
+                1e-200,
+                99.895,
+            )),
+        },
+        // A PHI-BLAST table under a query without letters (decision D-78-Q2): no cover, whose
+        // text is NCBI's tabular `qcovs` there.
+        SubjectScores {
+            q_idx: 1,
+            s_idx: 5,
+            occurrence: Some(1),
+            row: Some(TableRow::from_parts(60.5, 110.5, None, 1e-7, 99.0)),
         },
     ]);
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
@@ -508,6 +646,10 @@ fn a_subject_without_a_row_has_nulls() {
             "\"percent_identity\":99.895,\"query_cover\":7,\"text\":{\"max_score\":\"  inf\",",
             "\"total_score\":\"1234\",\"query_cover\":\"7%\",\"e_value\":\"0.0\",",
             "\"percent_identity\":\"99.89%\"}}\n",
+            "{\"q_idx\":2,\"s_idx\":5,\"occurrence\":1,\"max_score\":60.5,\"total_score\":110.5,",
+            "\"e_value\":1e-7,\"percent_identity\":99.0,\"query_cover\":null,\"text\":{",
+            "\"max_score\":\"60.5\",\"total_score\":\"110\",\"query_cover\":\"N/A\",",
+            "\"e_value\":\"1e-07\",\"percent_identity\":\"99.00%\"}}\n",
         )
     );
     // The search that writes outfmt 0 alone has no HSP records, and asks for no values.

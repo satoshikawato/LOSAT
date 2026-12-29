@@ -6,6 +6,9 @@ import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   OUTPUT_FORMATS,
+  recordIds,
+  recordKeyList,
+  recordKeys,
   type DirectoryFile,
   type MessagePlace,
   type OutputFormat,
@@ -37,6 +40,7 @@ import {
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
 import {
   Coordinator,
+  type CoordinatorDeps,
   formatCommand,
   madeAlignments,
   madeFormat,
@@ -48,7 +52,7 @@ import {
   type ToolRequest,
 } from '../../src/application/coordinator';
 import { formatChoices } from '../../src/application/format-choices';
-import { isToolRun } from '../../src/application/run-kept';
+import { archiveOf, isToolRun } from '../../src/application/run-kept';
 import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/counts';
 import { archiveFileName, archiveMediaType, archiveOutput, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
@@ -56,8 +60,8 @@ import { OpfsCountsStore } from '../../src/infra/data/counts-store';
 import type { RunStatus, ToolRunSnapshot } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeEngine, FAKE_MARKER } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeEngine, FAKE_MARKER, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
@@ -93,11 +97,12 @@ function setup(
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });
   const saved: Array<{ fileName: string; text: string; type: string }> = [];
-  const downloader: Downloader = {
+  const downloader: CoordinatorDeps['downloader'] = {
     save: (fileName, bytes, type) => saved.push({ fileName, text: new TextDecoder().decode(bytes), type }),
   };
   let id = 0;
@@ -406,7 +411,7 @@ describe('Coordinator', () => {
     expect(snapshot.query.name).toBe('losat-run1-blastn-19700101T000001Z.query.fa');
     expect(snapshot.argv.slice(1, 5)).toEqual(['-query', snapshot.query.name, '-subject', snapshot.subject.name]);
     expect(snapshot.subject.sha256).toBe(createHash('sha256').update('>s\nACGT\n').digest('hex'));
-    expect(snapshot.subject.records).toEqual([{ id: 's', length: 4 }]);
+    expect(recordKeyList(snapshot.subject.records)).toEqual([{ id: 's', length: 4 }]);
     expect(snapshot.subject.revisionIds).toHaveLength(1);
   });
 
@@ -433,7 +438,7 @@ describe('Coordinator', () => {
     expect(snapshot.argv).toEqual(['blastn', '-query', snapshot.query.name, '-subject', 'genome.fa']);
     expect(snapshot.query.name).toMatch(/^losat-run1-blastn-\d{8}T\d{6}Z\.query\.fa$/);
     expect(snapshot.subject.name).toBe('genome.fa');
-    expect(snapshot.subject.records).toEqual([
+    expect(recordKeyList(snapshot.subject.records)).toEqual([
       { id: 'chr1', length: 8 },
       { id: 'chr2', length: 2 },
     ]);
@@ -533,6 +538,32 @@ describe('Coordinator', () => {
       expect(engine.started).toEqual([next]);
     });
   }
+
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the Data worker did what it was asked and its answer was lost (rpc.ts): the failed
+  // run's outputs stayed stored until the tab closed.
+  it.each(['openRun', 'commitRun'] as const)('keeps nothing stored of a search whose %s was answered but the answer lost', async (method) => {
+    const engine = new ManualEngine();
+    let openRun!: DataGateway['openRun'];
+    const { coordinator, store } = setup(engine, (inner) => {
+      openRun = inner.openRun.bind(inner);
+      const call = (inner[method] as (...args: unknown[]) => Promise<unknown>).bind(inner);
+      (inner as unknown as Record<string, unknown>)[method] = async (...args: unknown[]) => {
+        await call(...args);
+        throw new Error('the answer was lost');
+      };
+      return inner;
+    });
+    const runId = (await coordinator.enqueue(request)).runId!;
+    if (method === 'commitRun') {
+      await waitFor(coordinator, runId, 'running');
+      engine.finish(runId);
+    }
+    await waitFor(coordinator, runId, 'failed');
+    await tick();
+    expect(store.usage()).toBe(0);
+    // Its id is free again: neither a staged nor a committed run holds it.
+    await expect(openRun(runId, [6])).resolves.toBeDefined();
+  });
 
   it('cancels a tool run at once while its outputs are being staged; the outputs staged later are deleted, and the next run starts', async () => {
     let release!: () => void;
@@ -650,7 +681,7 @@ describe('Coordinator', () => {
       const gateway = Object.create(data) as DataGateway;
       gateway.buildRunInput = async (ids) => {
         const input = await data.buildRunInput(ids);
-        return { ...input, records: input.records.map((r) => ({ ...r, id: `${r.id}-stale` })) };
+        return { ...input, records: recordKeys(recordKeyList(input.records).map((r) => ({ ...r, id: `${r.id}-stale` }))) };
       };
       return gateway;
     });
@@ -695,7 +726,7 @@ describe('Coordinator', () => {
     const snapshot = viewOf(coordinator, runId)!.snapshot;
     expect(snapshot.argv).toEqual(['blastx', '-query', snapshot.query.name, '-subject', snapshot.subject.name]);
     expect(snapshot.subject.name).toMatch(/^losat-run1-blastx-blastx-\d{8}T\d{6}Z\.subject\.fa$/);
-    expect(snapshot.subject.records).toEqual([{ id: 's', length: 4 }]);
+    expect(recordKeyList(snapshot.subject.records)).toEqual([{ id: 's', length: 4 }]);
   });
 
   it('does not queue a request that the engine rejects', async () => {
@@ -860,12 +891,12 @@ describe('Coordinator', () => {
     engine.finish(plain);
     await waitFor(coordinator, plain, 'completed');
     expect('shownIds' in viewOf(coordinator, plain)!.record).toBe(false);
-    engine.shownIds = { query: ['AB000001.1'], subject: ['NP_000006.1'] };
+    engine.shownIds = { query: recordIds(['AB000001.1']), subject: recordIds(['NP_000006.1']) };
     const parsed = (await coordinator.enqueue(request)).runId!;
     await waitFor(coordinator, parsed, 'running');
     engine.finish(parsed);
     await waitFor(coordinator, parsed, 'completed');
-    expect(viewOf(coordinator, parsed)!.record.shownIds).toEqual({ query: ['AB000001.1'], subject: ['NP_000006.1'] });
+    expect(viewOf(coordinator, parsed)!.record.shownIds).toEqual({ query: recordIds(['AB000001.1']), subject: recordIds(['NP_000006.1']) });
   });
 
   // line WQA's sweep, D7, 2026-11-20: where the run's messages went is the engine's word, kept with the completed run.
@@ -892,8 +923,8 @@ describe('Coordinator', () => {
     const runId = (await coordinator.enqueue({ ...request, query: { text: '' }, subject: { text: '' }, extra: ['-version'] })).runId!;
     const snapshot = viewOf(coordinator, runId)!.snapshot;
     expect(snapshot.prints).toBe('version');
-    expect(snapshot.query).toMatchObject({ bytes: new Uint8Array(0), records: [], revisionIds: [] });
-    expect(snapshot.subject).toMatchObject({ bytes: new Uint8Array(0), records: [], revisionIds: [] });
+    expect(snapshot.query).toMatchObject({ bytes: new Uint8Array(0), records: recordKeys([]), revisionIds: [] });
+    expect(snapshot.subject).toMatchObject({ bytes: new Uint8Array(0), records: recordKeys([]), revisionIds: [] });
     await waitFor(coordinator, runId, 'running');
     engine.finish(runId);
     await waitFor(coordinator, runId, 'completed');
@@ -1418,7 +1449,7 @@ describe('Coordinator', () => {
     expect(a!.subject.revisionIds).toEqual([subject]);
     expect(a!.subject.bytes).toBe(b!.subject.bytes);
     expect(new TextDecoder().decode(c!.subject.bytes)).toBe('>s2\nGGCC\n');
-    expect(c!.subject.records).toEqual([{ id: 's2', length: 4 }]);
+    expect(recordKeyList(c!.subject.records)).toEqual([{ id: 's2', length: 4 }]);
   });
 
   it("indexes text and file inputs with the validation's parseDeflines setting", async () => {
@@ -1475,7 +1506,7 @@ describe('Coordinator', () => {
     engine.run = async (req, output, onPhase) => {
       sawAssembled = req.query?.assembled;
       const info = await realRun(req, output, onPhase);
-      return { ...info, readRecords: { query: [{ id: 'q1', length: 120 }] } };
+      return { ...info, readRecords: { query: recordKeys([{ id: 'q1', length: 120 }]) } };
     };
     const { coordinator, data } = setup(engine);
     const q1 = await addIndexed(data, 'q1.fa', '>q1\nACGTACGT\n');
@@ -1498,11 +1529,11 @@ describe('Coordinator', () => {
     await waitFor(coordinator, queued.runId!, 'completed');
     expect(sawAssembled).toBe(true);
     const view = viewOf(coordinator, queued.runId!)!;
-    expect(view.snapshot.query.records).toEqual([
+    expect(recordKeyList(view.snapshot.query.records)).toEqual([
       { id: 'q1', length: 8 },
       { id: 'q2', length: 8 },
     ]);
-    expect(view.record.readRecords).toEqual({ query: [{ id: 'q1', length: 120 }] });
+    expect(recordKeyList(view.record.readRecords!.query!)).toEqual([{ id: 'q1', length: 120 }]);
   });
 });
 
@@ -1823,7 +1854,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     // The browser's downloader saves a Blob as it is, with its type (infra/browser/platform.ts).
     const saved: Array<{ fileName: string; text: string; type: string }> = [];
     const blobs: Promise<void>[] = [];
-    (coordinator as unknown as { deps: { downloader: Downloader } }).deps.downloader.saveBlob = (fileName, blob) => {
+    (coordinator as unknown as { deps: { downloader: Pick<Downloader, 'save' | 'saveBlob'> } }).deps.downloader.saveBlob = (fileName, blob) => {
       blobs.push(blob.text().then((text) => void saved.push({ fileName, text, type: blob.type })));
     };
     const runId = (await coordinator.enqueue(request)).runId!;
@@ -2213,6 +2244,75 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     });
   });
 
+  // Line WPUB-SEQDL, item SEQDL-DB (step DB5, 2026-12-23): the Download of a -db search's subjects (`lettersTurn`) reads its
+  // database with what blast_formatter reads it with (`archiveReads`, the one source of both): the files given to the search,
+  // its registry file under its -conffile name, named by -conffile as the search named it, and its BLASTDB. A registry's
+  // `[BLAST] BLASTDB` can name the folder of a volume that the database's alias file lists: NCBI BLAST+ 2.17.0's blastdbcmd
+  // refuses that database without the registry ("Could not find volume or alias file (vol) referenced in alias file").
+  it("gives the Download's blastdbcmd of a -db search the files, the -conffile registry and the BLASTDB that blast_formatter has", async () => {
+    const engine = new FormatArchiveEngine();
+    engine.startResult = startOf({ conffile: 'settings.ini' });
+    const { coordinator } = setup(engine);
+    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 2, totalBytes: 6, taxdb: false, sqlite: false, blastdbEnv: 'mydb' } as const;
+    const files = [
+      { name: 'mydb/db.pin', file: new Blob(['pin']) },
+      { name: 'mydb/db.psq', file: new Blob(['psq']) },
+    ];
+    const conffile = new File(['[BLAST]\nBLASTDB=mydb/vols\n'], 'my settings.ini');
+    const search = await completedSearch(engine, coordinator, {
+      program: 'blastp', query: { text: '>q\nMKV\n' }, database, files, parameters: [], requestedThreads: 'auto', extra: ['-conffile', 'settings.ini'], conffile,
+    });
+    const length = fakeDatabaseLetters(0, true).length;
+    /** The Download's letters of the first sequence of the database of `runId`, and the blastdbcmds that read them. */
+    const download = async (runId: string) => {
+      const before = engine.toolRuns.length;
+      const turn = await coordinator.lettersTurn(runId);
+      const letters: string[] = [];
+      try {
+        const runs = [{ sequences: [{ oid: 0, length, id: fakeDatabaseTitle(0).split(' ')[0]! }], wanted: [{ oid: 0, interval: { from: 1, to: length } }] }];
+        for await (const read of turn.read(runId, runs)) letters.push(new TextDecoder().decode(read.letters));
+      } finally {
+        turn.end();
+      }
+      expect(letters.join('')).toBe(fakeDatabaseLetters(0, true));
+      return { blastdbcmds: engine.toolRuns.slice(before).filter(({ argv }) => argv[0] === 'blastdbcmd'), files: engine.toolFiles.slice(before) };
+    };
+    const { blastdbcmds, files: given } = await download(search);
+    const reads = coordinator.archiveReadsOf(search)!;
+    expect(reads.files.map(({ name }) => name)).toEqual(['mydb/db.pin', 'mydb/db.psq', 'settings.ini']);
+    // The volumes of the database (-info), then its letters and titles by an alias file of the sequence (`databaseFiles`).
+    expect(blastdbcmds.map(({ argv }) => argv.includes('-info'))).toEqual([true, false]);
+    for (const { argv, directory, blastdb } of blastdbcmds) {
+      expect(argv.slice(-2)).toEqual(['-conffile', 'settings.ini']);
+      expect(directory.slice(0, reads.files.length)).toEqual(reads.files.map(({ name }) => name));
+      expect(blastdb).toBe(reads.blastdb);
+    }
+    // The registry's bytes are the file chosen for -conffile.
+    expect(await given.at(-1)!.find(({ name }) => name === 'settings.ini')!.file.text()).toBe(await conffile.text());
+
+    // A completed search of a database without an archive keeps its registry file with its database's files for the Download.
+    engine.archive = '';
+    const bare = await completedSearch(engine, coordinator, {
+      program: 'blastp', query: { text: '>q\nMKV\n' }, database, files, parameters: [], requestedThreads: 'auto', extra: ['-conffile', 'settings.ini'], conffile,
+    });
+    expect(archiveOf(viewOf(coordinator, bare)!)).toBeUndefined();
+    for (const { argv, directory } of (await download(bare)).blastdbcmds) {
+      expect(argv.slice(-2)).toEqual(['-conffile', 'settings.ini']);
+      expect(directory.slice(0, 3)).toEqual(['mydb/db.pin', 'mydb/db.psq', 'settings.ini']);
+    }
+
+    // So does a PHI-BLAST search of a database, whose archive blast_formatter cannot read (`archiveOf`); one of FASTA subjects lets both go.
+    engine.archive = 'Blast4-archive ::= { }';
+    const phi = { program: 'psiblast' as const, query: { text: '>q\nMKV\n' }, parameters: [], requestedThreads: 'auto' as const, extra: ['-phi_pattern', 'p.pat', '-conffile', 'settings.ini'], conffile };
+    const pattern = { name: 'p.pat', file: new Blob(['PA  M-K\n']) };
+    const ofDatabase = await completedSearch(engine, coordinator, { ...phi, database, files: [...files, pattern] });
+    expect(archiveOf(viewOf(coordinator, ofDatabase)!)).toHaveProperty('unreadable');
+    for (const { directory } of (await download(ofDatabase)).blastdbcmds) expect(directory.slice(0, 4)).toEqual(['mydb/db.pin', 'mydb/db.psq', 'p.pat', 'settings.ini']);
+    const ofFasta = await completedSearch(engine, coordinator, { ...phi, subject: { text: '>s\nMKV\n' }, files: [pattern] });
+    expect(archiveOf(viewOf(coordinator, ofFasta)!)).toHaveProperty('unreadable');
+    expect(coordinator.archiveReadsOf(ofFasta)!.files).toEqual([]);
+  });
+
   // PR-2 review round 1, A-L5: blast_formatter reads the archive from the store's file, not from a copy on the page.
   it("reads the archive as the store's file, not as a copy of its bytes", async () => {
     const engine = new ToolEngine();
@@ -2542,6 +2642,28 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     await expect(cancelled).rejects.toBeInstanceOf(RunCancelledError);
     expect(coordinator.formatted(runId, '7 qseqid')).toBeUndefined();
     expect(engine.toolRuns).toHaveLength(3);
+  });
+
+  // blast_formatter refuses a PHI-BLAST search's -outfmt 11 (`archiveOf`): no tool is asked, and the file itself is served.
+  it("refuses a value made from a PHI-BLAST run's archive, offers it nowhere, and saves its -outfmt 11 as written", async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data, saved } = setup(engine);
+    const why = "blast_formatter cannot read a PHI-BLAST search's -outfmt 11";
+    const runId = await completedSearch(engine, coordinator, { ...request, program: 'psiblast', extra: ['-phi_pattern', 'p.pat'] });
+    for (const refused of [coordinator.format(runId, '5'), coordinator.exportFormat(runId, '5'), coordinator.alignments(runId, 3), coordinator.getArchiveFile(runId, 'a.asn')]) {
+      const error: unknown = await refused.then(() => undefined, (reason: unknown) => reason);
+      expect(error).toBeInstanceOf(NotMadeError);
+      expect((error as Error).message).toContain(why);
+    }
+    expect(coordinator.formatted(runId, '5')?.kind).toBe('refused');
+    expect(sessionArchiveOf(viewOf(coordinator, runId)!)).toBeUndefined();
+    expect(coordinator.sessionArchives()).toEqual([]);
+    expect(coordinator.formatted(runId, '11')).toEqual({ kind: 'stored', output: ARCHIVE_STREAM });
+    await coordinator.exportFormat(runId, '11');
+    expect(saved.map((file) => [file.fileName, file.text])).toEqual([
+      [archiveFileName(viewOf(coordinator, runId)!.snapshot), new TextDecoder().decode(await data.readOutput(runId, ARCHIVE_STREAM))],
+    ]);
+    expect(engine.toolRuns).toHaveLength(0);
   });
 
   it('formatted: a value of a lost archive is refused at once, its stored outputs served, and no tool runs', async () => {

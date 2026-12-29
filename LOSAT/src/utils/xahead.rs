@@ -66,7 +66,7 @@ struct Cell<R> {
 // No NCBI counterpart: cache-line padding against false sharing; it does not change any
 // value NCBI computes.
 #[repr(align(128))]
-struct Padded<T>(T);
+pub(crate) struct Padded<T>(pub(crate) T);
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046
 // One slot per upcoming index of this loop (and of the loop of `Blast_TracebackFromHSPList`).

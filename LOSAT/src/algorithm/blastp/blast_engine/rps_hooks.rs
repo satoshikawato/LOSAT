@@ -27,6 +27,7 @@ use crate::algorithm::tblastx::lookup::{
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryScopesFrom;
+use crate::stats::setup::ContextEffLengths;
 use crate::stats::KarlinParams;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
@@ -140,30 +141,21 @@ pub(super) fn note_handle_sets(
     )
 }
 
-/// `database` with the search units of rpsblast's search of it and their statistics
-/// (`rps_search::volumes::RpsUnits`, one owner with rpstblastn's, built once per run here, where
-/// the database opens: `open_search_database`), with the run's `-searchsp` and `-dbsize`. Their
-/// refusals come where NCBI meets them: the setup's counts in `run_call` where a query of the run
-/// is valid (`call_setup::setup_fails`), the concatenated lengths at each unit's search
-/// (`rps_search`, `RpsUnit::check_engine_length`).
+/// `database` as the database of rpsblast's search, with the run's `-searchsp` and `-dbsize`,
+/// where the database opens (`open_search_database`): its search units and their statistics
+/// (`rps_search::volumes::RpsUnits`, one owner with rpstblastn's) are built once per run where the
+/// search reads the database at its formatter, from the statistics read there
+/// (`BlastpDatabase::read_at_formatter`; line WQA-LOG item D35-RPSOID0). Their refusals come
+/// where NCBI meets them: the setup's counts in `run_call` where a query of the run is valid
+/// (`call_setup::setup_fails`), the concatenated lengths at each unit's search (`rps_search`,
+/// `RpsUnit::check_engine_length`).
 #[cold]
 #[inline(never)]
 pub(super) fn with_units(
     args: &ResolvedBlastpArgs,
     database: database::BlastpDatabase,
-) -> Result<database::BlastpDatabase> {
-    let program = args
-        .rps_search
-        .as_deref()
-        .map_or("RPSBLAST", RpsSearch::program);
-    let units = RpsUnits::of(
-        database.seqdb(),
-        database.statistics_at_open()?,
-        args.searchsp.unwrap_or(0),
-        args.dbsize,
-        program,
-    )?;
-    Ok(database.with_rps_units(units))
+) -> database::BlastpDatabase {
+    database.with_rps_search(args.searchsp.unwrap_or(0), args.dbsize)
 }
 
 /// The queries' contexts (their letters and `kbp_std`, the composition with BLOSUM62, and
@@ -266,6 +258,9 @@ pub(super) fn volume_count(database: &database::BlastpDatabase) -> usize {
 pub(super) struct RpsSearched {
     /// The gapped K of each query's outfmt 0 footer.
     pub(super) gapped_k: Vec<f64>,
+    /// The queries whose reports print the effective lengths that the first unit's traceback set-up
+    /// computed at the moved Lambda, with those (`RpsVolumeResults::moved_lengths`).
+    pub(super) moved_lengths: Vec<(usize, ContextEffLengths)>,
     /// The number of volumes searched.
     pub(super) volumes: usize,
     /// The HSPs of each query's profiles that the alias files' OID range leaves out past the
@@ -307,13 +302,15 @@ fn rps_volume_error(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-526
-/// The RPS set-up of the domain search of deltablast's query batch whose PSSM engine fails
-/// (`DeltaRun::stop_set_up`; `records`, `scopes`, `start` as `rps_volume_error`'s), before that
-/// search runs (`DeltaRun::cdd_domains`). NCBI's domain search opens the first volume alone
-/// (`CBlastRPSInfo` of the database's first volume path, the search's first volume:
-/// `RpsVolumeSet::first`), whose error is the batch's (`rps_volume_error`, with the reader's
-/// messages of the run's scopes; a batch the scopes refuse keeps that refusal before any set-up
-/// error, `QueryBatches::next_batch`). LOSAT's refusals here are those of what the set-up reads
+/// The RPS set-up of the domain search of deltablast's query batch whose search does not set it
+/// up (`DeltaRun::batch_set_up`: a batch whose PSSM engine fails, a domain database of several
+/// volumes; `records`, `scopes`, `start` as `rps_volume_error`'s), before that search runs or is
+/// refused (`DeltaRun::cdd_domains`). NCBI's domain search opens the first volume alone
+/// (`CBlastRPSInfo` of the `-rpsdb` name's first volume path, the search's first volume:
+/// `RpsVolumeSet::first`; the `.freq` error names the `-rpsdb` value, `with_database`), whose
+/// error is the batch's (`rps_volume_error`, with the reader's messages of the run's scopes; a
+/// batch the scopes refuse keeps that refusal before any set-up error,
+/// `QueryBatches::next_batch`). LOSAT's refusals here are those of what the set-up reads
 /// (`RpsVolumeSetup::set_up`); those of the search come with it (`cdd_domains`).
 pub(super) fn rps_set_up(
     args: &ResolvedBlastpArgs,
@@ -326,8 +323,11 @@ pub(super) fn rps_set_up(
         return Ok(());
     };
     let volumes = RpsVolumeSet::with_order(database.seqdb(), units.order().to_vec());
-    let setup =
-        RpsVolumeSetup::new(rps.program()).with_database(database.name(), volumes.volumes.len());
+    let setup = RpsVolumeSetup::new(rps.program()).with_database(
+        database.name(),
+        volumes.volumes.len(),
+        rps.domain_search,
+    );
     match setup.set_up(volumes.first(), cbs_mode(args) > 0, rps.domain_search)? {
         Ok(()) => Ok(()),
         Err(error) => {
@@ -431,13 +431,18 @@ pub(super) fn rps_search(
         }
     }
     let mut gapped_k = Vec::new();
+    let mut moved_lengths = Vec::new();
     // The volumes' set-up kept from search to search of the database (`RpsRunState`); worker
     // scratches (`RpsWorkers`) live only for this search and are dropped before prefetch/reports
     // or DELTABLAST's main `-db` rounds.
     let mut state = database.rps_state();
     let state = &mut *state;
     let setup = state.setup.get_or_insert_with(|| {
-        RpsVolumeSetup::new(program).with_database(database.name(), db_volumes.len())
+        RpsVolumeSetup::new(program).with_database(
+            database.name(),
+            db_volumes.len(),
+            rps.domain_search,
+        )
     });
     let workers = RpsWorkers::new(pool.threads());
     // The first failing batch (its number and error) of the volumes searched so far: the run
@@ -587,6 +592,7 @@ pub(super) fn rps_search(
             gapped: *run.gapped_params,
             gumbel: gumbel.as_ref(),
             batches: &spans,
+            eff_lengths: lengths,
             // The hit cutoff's subject length (`RpsUnit::setup_subject_length`): the unit's
             // shortest length with the Gumbel block (where the cutoff reads it), else its total
             // over its count, which only the cutoff with sum statistics reads. `None` (NCBI's
@@ -608,9 +614,6 @@ pub(super) fn rps_search(
             x_drop_gapped_bits: x_drops.gapped,
             x_drop_final_bits: x_drops.final_,
             gap_trigger_bits: x_drops.gap_trigger,
-            // Each valid query that NCBI's engine would cut into chunks is refused in its own
-            // search (`RpsRun::chunks_queries`).
-            chunks_queries: true,
             options: rps,
             program,
         };
@@ -627,6 +630,10 @@ pub(super) fn rps_search(
                 &workers,
             ),
         };
+        if position == 0 {
+            let moved = results.moved_lengths();
+            moved_lengths.extend(moved.iter().map(|moved| (moved.query, moved.lengths)));
+        }
         // The live batches' results in NCBI's order (`RpsVolumeResults::batches`): each batch's
         // traced lists, up to the first batch that fails.
         let mut traced = Vec::new();
@@ -660,10 +667,9 @@ pub(super) fn rps_search(
         for traced in traced {
             let mut list = traced.hit_list;
             if let Some(list) = list.as_mut() {
+                // (Each list holds exactly its `hsplist_count` lists already: the volume's search
+                // cut it to its count, `RpsTraceScratch::keep_exact`.)
                 shift_ordinal_ids(list, start);
-                // (The 100-slot reservation of NCBI's pointer array is 4 KB of `BlastpHspList`s.)
-                list.hsplist_array.truncate(list.hsplist_count);
-                list.hsplist_array.shrink_to_fit();
             }
             lists.push(list);
             k_marks.push(traced.k_mark);
@@ -740,6 +746,7 @@ pub(super) fn rps_search(
     }
     Ok(RpsSearched {
         gapped_k,
+        moved_lengths,
         volumes: order.len(),
         unlisted,
     })

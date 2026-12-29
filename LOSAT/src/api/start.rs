@@ -235,6 +235,21 @@ impl CallStart {
         crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone()))
     }
 
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6395-6398
+    // NCBI keeps one diagnostic stream per thread; what LOSAT's workers post is its main thread's.
+    /// `with_run_pool` for the searches of the call that `entered` runs (`CallStart::enter`): the
+    /// pool's workers post to the stream of the thread that builds it (`with_search_pool`), so the
+    /// call is entered before its pool is built.
+    pub(super) fn with_pool<R>(
+        entered: crate::ncbi_exception::MainDiagGuard,
+        threads: usize,
+        program: &str,
+        work: impl FnOnce() -> R,
+    ) -> R {
+        let _run = entered;
+        crate::utils::threading::with_run_pool(threads, program, work)
+    }
+
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at
     // `cli::main_entry`: the BLAST programs keep the default `DryRun`, which returns 0 after the
     // arguments have passed their definitions)
@@ -243,10 +258,13 @@ impl CallStart {
     /// with the kind of the call's subject (`Search::command`: `-subject_loc` with a database fails
     /// here, dry run or not; it reads no record); then the settings that LOSAT refuses
     /// (`ApplicationStart::settings`), the call's error, as the command line refuses them after its
-    /// parse (`start.settings()?`).
+    /// parse (`start.settings()?`). `formats` are the `-outfmt` values of the call's reports, by
+    /// which the refusal of a `-logfile` that names a file the run reads knows whether the search
+    /// looks its subjects' names up (`Supplied::formats`; none for a call that writes no report).
     pub(super) fn new(
         search: &Search,
         inputs: Inputs<'_>,
+        formats: &[&str],
         diagnostics: &mut dyn Write,
     ) -> Result<CallStart, Error> {
         // The call is a run of its own: NCBI's application of it starts with a diagnostic stream
@@ -258,7 +276,11 @@ impl CallStart {
         // the inputs' words), so that the reader takes the reading of the start's `-logfile` check
         // (`Started::reading`) and the call reads its arguments once, as the command line does.
         let words = search.words(&inputs);
-        let started = begin(program, &words, inputs.supplied(), diagnostics)?;
+        let supplied = Supplied {
+            formats,
+            ..inputs.supplied()
+        };
+        let started = begin(program, &words, supplied, diagnostics)?;
         let command = search.command(inputs, words, &started.target, started.reading)?;
         let settings = started
             .settings

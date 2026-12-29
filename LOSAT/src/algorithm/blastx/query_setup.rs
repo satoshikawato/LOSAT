@@ -255,7 +255,7 @@ pub(crate) fn unknown_matrix_message(records: &[FastaRecord]) -> String {
                 QueryRead::Translated,
                 record.repeat_query(),
                 true,
-                false,
+                None,
                 false,
             )
         },

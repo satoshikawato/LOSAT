@@ -431,9 +431,9 @@ impl Drop for StageWindow<'_> {
 
 // No NCBI counterpart: counters of the summary line (`x_bn_read_print_summary`, LOSAT_X_STATS):
 // the reads of deferred sequences' bytes (`StageWindow::x_read`, LOSAT_X_BNREAD), and the windows
-// with a buffer at once (a worker stolen into another job while its own chunk is searched has two)
-// with their high, counted only where LOSAT_X_STATS is set (`xstats::on`); they change no value NCBI
-// computes.
+// with a buffer at once (at most one a worker: a chunk's search runs no other chunk's job while it
+// waits) with their high, counted only where LOSAT_X_STATS is set (`xstats::on`); they change no
+// value NCBI computes.
 static X_CHUNK_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static X_CHUNK_BUFS_LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static X_CHUNK_BUFS_HIGH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

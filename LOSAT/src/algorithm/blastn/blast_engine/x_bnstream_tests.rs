@@ -1135,7 +1135,9 @@ fn units_a_look_ahead_helper_claims_the_item_when_the_window_moves() {
 // the sleeping threads once for a run of results, where the run ends or half the window is open,
 // and in a window with a bound again when a hand-over lowers the bytes that filled it meanwhile.
 // Catches a wake per item (the wakes of 28,000 short subjects were a cost of their own) and a run
-// whose end wakes nobody.
+// whose end wakes nobody. With no thread waiting it wakes nobody (the write of every wake took
+// the line from all threads, 336,000 short subjects), unless the window's source came on, for which
+// a thread that is not counted may sleep: then once.
 #[test]
 fn a_run_of_results_wakes_the_sleepers_once() {
     let store = |shared: &Window<'_, usize>, items: std::ops::Range<usize>| {
@@ -1149,8 +1151,25 @@ fn a_run_of_results_wakes_the_sleepers_once() {
         shared.hand_over_ready(0, &std::sync::Mutex::new(each));
         shared.wakes.0.load(Ordering::SeqCst) - before
     };
-    // 8 of 20 items claimed, a window of 8: full.
+    // 8 of 20 items claimed, a window of 8: full, no thread waiting.
+    let units = super::super::x_bnunits::XUnits::new(1);
+    for (source, wakes) in [(false, 0), (true, 1)] {
+        let mut shared = Window::new(20, 8, false, None);
+        shared.next.0.store(8, Ordering::SeqCst);
+        if source {
+            shared.source = Some(units.pass_source());
+            shared.note_source();
+            assert!(!units.to_claim(), "full");
+        }
+        store(&shared, 0..3);
+        assert_eq!(hand(&shared, &mut |_, _| {}), wakes, "source {source}");
+        store(&shared, 3..5);
+        assert_eq!(hand(&shared, &mut |_, _| {}), 0, "source {source}, on");
+    }
+
+    // The same window with a thread that waits.
     let shared = Window::new(20, 8, false, None);
+    let _waiting = Waiting::new(&shared.waiting.0);
     shared.next.0.store(8, Ordering::SeqCst);
     let mut handed = Vec::new();
     store(&shared, 0..3);
@@ -1168,6 +1187,7 @@ fn a_run_of_results_wakes_the_sleepers_once() {
         max_bytes: 10,
     };
     let shared = Window::new(20, 8, false, Some(bound));
+    let _waiting = Waiting::new(&shared.waiting.0);
     shared.next.0.store(4, Ordering::SeqCst);
     store(&shared, 0..2);
     let wakes = hand(&shared, &mut |i, _| {

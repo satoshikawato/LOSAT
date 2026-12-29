@@ -31,7 +31,7 @@
 //! loop of the helpers (`Window::participant`): a thread with no item to claim runs a pending job
 //! of the pool whatever `assist` says, else sleeps until the window moves (`Window::sleep`: the
 //! thread that hands items over wakes it, once for a run of results that are there,
-//! `Window::wake_for_items`, and the sleep ends after 20 us, doubling up to 1 ms, without a wakeup;
+//! `Window::wake_for_items`, and not at all while no thread waits, and the sleep ends after 20 us, doubling up to 1 ms, without a wakeup;
 //! the same wait in native builds and in the threaded Wasm module, `nap`), and a thread that finds
 //! no item left leaves the pass (a free worker of the pool). The items, the window, the order of
 //! the hand-over and the values handed over are those of the owner's loop; only the thread that
@@ -77,7 +77,7 @@ pub(super) struct WaitingBound<'a> {
 /// No NCBI counterpart (scheduling only): items `0..n`, the next one to claim, the count the
 /// pass has handed over, and a ring of `window` slots for the results waiting to be handed over
 /// (item `i` in slot `i % window`). `next` and `handed` are written for every item (and, with
-/// LOSAT_X_BNHANDANY, `handing`, `wakes` and `sleepers`), and every thread reads `n`, `window` and
+/// LOSAT_X_BNHANDANY, `handing`; `wakes`, `waiting` and `sleepers` while a thread waits), and every thread reads `n`, `window` and
 /// the addresses of the slots for every item: the counters have cache lines of their own, so that a
 /// write does not take those fields from the threads' caches, wherever the window lies on the
 /// stack.
@@ -99,6 +99,11 @@ struct Window<'a, R> {
     /// LOSAT_X_BNHANDANY: advances whenever a sleeping thread may find something new (an item to
     /// claim or none left, `wake_for_items`, or a failed search).
     wakes: Padded<AtomicUsize>,
+    /// LOSAT_X_BNHANDANY: the threads of the pass between a look that found no item to claim, or a
+    /// pending job they ran in place of an item, and their next item (`participant`): while there
+    /// is none, handing results over writes and reads no line that every claim uses
+    /// (`wake_for_items`).
+    waiting: Padded<AtomicUsize>,
     /// LOSAT_X_BNHANDANY: the threads in `sleep`, and their count.
     sleepers: Padded<AtomicUsize>,
     parked: Mutex<Vec<std::thread::Thread>>,
@@ -165,6 +170,22 @@ impl<R> Drop for Closing<'_, '_, R> {
     }
 }
 
+// No NCBI counterpart (LOSAT_X_BNHANDANY): a thread counted in `Window::waiting`, until it drops.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl<'a> Waiting<'a> {
+    fn new(waiting: &'a AtomicUsize) -> Self {
+        waiting.fetch_add(1, Ordering::SeqCst);
+        Waiting(waiting)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl<'a, R> Window<'a, R> {
     fn new(n: usize, window: usize, assist: bool, bound: Option<WaitingBound<'a>>) -> Self {
         let window = window.clamp(1, n.max(1));
@@ -181,6 +202,7 @@ impl<'a, R> Window<'a, R> {
             handing: Padded(AtomicBool::new(false)),
             holder: Padded(AtomicUsize::new(NO_HOLDER)),
             wakes: Padded(AtomicUsize::new(0)),
+            waiting: Padded(AtomicUsize::new(0)),
             sleepers: Padded(AtomicUsize::new(0)),
             parked: Mutex::new(Vec::new()),
             units: None,
@@ -222,11 +244,15 @@ impl<'a, R> Window<'a, R> {
     /// item now. One that is on stays on without a look at `next`, which every claim writes. This
     /// leaves no source off: a thread that turns it off looks again after that (`note_source`), and
     /// where this read still found it on, the move came before that second look in the single order
-    /// of the sequentially consistent operations (`handed`, the bytes, `on`).
-    fn note_moved(&self) {
-        if self.source.as_ref().is_some_and(|source| !source.is_on()) {
-            self.note_source();
-        }
+    /// of the sequentially consistent operations (`handed`, the bytes, `on`). Whether the source was
+    /// off and is on now.
+    fn note_moved(&self) -> bool {
+        self.source.as_ref().is_some_and(|source| {
+            !source.is_on() && {
+                self.note_source();
+                source.is_on()
+            }
+        })
     }
 
     /// A claim found no item, or took the last one: the source goes off, unless the window moved
@@ -293,7 +319,17 @@ impl<'a, R> Window<'a, R> {
     /// Only the holder's steps give a sleeper an item (`handed` moves, `hand_over` lowers the
     /// waiting bytes; `next` only grows, a search only adds waiting bytes), and a run's last step
     /// always looks, so a sleeper that is not woken had nothing to claim.
-    fn wake_for_items(&self, woken: &mut Option<usize>) {
+    ///
+    /// With no thread `waiting` it leaves at once: a thread counts itself there before it looks for
+    /// an item once more and sleeps, and the step (sequentially consistent, as are the count and
+    /// the look) came before this read of the count, so a thread this read misses finds the item
+    /// itself. `opened`: the window's source came on in this run (`note_moved`), which a thread
+    /// that is not `waiting` may sleep for (one that offers itself to a chunk,
+    /// `x_bnunits::XChunkClaims::join`); it stays until a wake.
+    fn wake_for_items(&self, woken: &mut Option<usize>, opened: &mut bool) {
+        if !*opened && self.waiting.0.load(Ordering::SeqCst) == 0 {
+            return;
+        }
         let next = self.next.0.load(Ordering::SeqCst);
         // Only the holder moves `handed`.
         let handed = self.handed.0.load(Ordering::SeqCst);
@@ -307,6 +343,7 @@ impl<'a, R> Window<'a, R> {
             return;
         }
         *woken = Some(next);
+        *opened = false;
         self.wake();
     }
 
@@ -373,6 +410,7 @@ impl<'a, R> Window<'a, R> {
             {
                 let mut hand_over = hand_over.lock().unwrap_or_else(|e| e.into_inner());
                 let mut woken = None;
+                let mut opened = false;
                 loop {
                     // Only the holder moves `handed`.
                     let handed = self.handed.0.load(Ordering::SeqCst);
@@ -390,14 +428,14 @@ impl<'a, R> Window<'a, R> {
                         .expect("search_in_order: a ready slot holds its result");
                     self.ready[slot].store(false, Ordering::SeqCst);
                     self.handed.0.store(handed + 1, Ordering::SeqCst);
-                    self.note_moved();
-                    self.wake_for_items(&mut woken);
+                    opened |= self.note_moved();
+                    self.wake_for_items(&mut woken, &mut opened);
                     (*hand_over)(handed, result);
                     handed_any = true;
                     if self.bound.is_some() {
                         // the hand-over may have lowered the waiting bytes
-                        self.note_moved();
-                        self.wake_for_items(&mut woken);
+                        opened |= self.note_moved();
+                        self.wake_for_items(&mut woken, &mut opened);
                     }
                 }
             }
@@ -473,6 +511,7 @@ impl<'a, R> Window<'a, R> {
         let mut idle = 0u32;
         let mut micros = 20u64;
         let mut busy = None;
+        let mut waiting = None;
         loop {
             if self.failed.load(Ordering::SeqCst) {
                 return;
@@ -491,6 +530,7 @@ impl<'a, R> Window<'a, R> {
             if self.units.is_some_and(|units| units.claims_open()) {
                 // (the job counts its thread itself)
                 busy = None;
+                waiting.get_or_insert_with(|| Waiting::new(&self.waiting.0));
                 if run_pending_job() {
                     idle = 0;
                     micros = 20;
@@ -501,6 +541,7 @@ impl<'a, R> Window<'a, R> {
                 Claim::Item(i) => {
                     idle = 0;
                     micros = 20;
+                    waiting = None;
                     if busy.is_none() {
                         busy = self.busy();
                     }
@@ -521,6 +562,11 @@ impl<'a, R> Window<'a, R> {
                         continue;
                     }
                     busy = None;
+                    // counted first, then `wakes` and the window are read again (`wake_for_items`)
+                    if waiting.is_none() {
+                        waiting = Some(Waiting::new(&self.waiting.0));
+                        continue;
+                    }
                     if run_pending_job() {
                         idle = 0;
                         micros = 20;

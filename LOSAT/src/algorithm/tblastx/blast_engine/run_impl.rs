@@ -5674,6 +5674,7 @@ fn run_batch_loop(
             // The refusals made now (`-parse_deflines` ids, `qseq` past the found query) come
             // after the reports of the batches before (`refused!`, D-SO-5); a generated id's is
             // held until after the batch's prefetch (`found_refusal`, below).
+            let loads_format = super::super::database::loads_format(&outputs.formats);
             let found_refusal = refused!(check_found_queries(
                 database,
                 &mut outputs.formats,
@@ -5700,7 +5701,7 @@ fn run_batch_loop(
                     input_start..input_end,
                 ),
                 ordered,
-                super::super::database::loads_format(&outputs.formats),
+                loads_format,
             ));
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report

@@ -3308,6 +3308,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
         prefetched: true,
         titles: TitleReads::Reports,
         holder_tables: HolderTables::default(),
+        scopes_apart: false,
     };
     assert!(Never.shown(shown).is_none());
     let seq_aligns = SeqAligns.shown(shown).unwrap();

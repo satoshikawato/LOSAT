@@ -84,6 +84,30 @@ fn a_thread_records_only_while_it_runs_the_call() {
     assert_eq!(files.names()[1], [name]);
 }
 
+// A worker of a search's pool may be the first that reads a file (a volume's headers, say).
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn the_workers_of_a_search_s_pool_record_for_its_run() {
+    let dir = TempDir::unique("files-read-pool");
+    let name = |worker: usize| dir.join(worker.to_string());
+    let look = || {
+        crate::utils::threading::with_search_pool(3, "test", |search| {
+            search.install(|| {
+                rayon::broadcast(|worker| {
+                    let _ = regular_file_len(&name(worker.index()));
+                })
+            });
+            Ok(())
+        })
+        .unwrap();
+    };
+    let files = recorded(look);
+    look();
+    let [_, mut missing, _] = files.names();
+    missing.sort();
+    assert_eq!(missing, [name(0), name(1), name(2)]);
+}
+
 #[test]
 fn the_search_path_is_that_of_the_first_look_up() {
     let read = |dir: &str| (PathBuf::from(dir), Some(OsString::from(dir)));

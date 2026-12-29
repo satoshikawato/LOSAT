@@ -8,7 +8,9 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use super::*;
 use crate::algorithm::common::database::SEARCH_OPENINGS;
-use crate::api::{read_fasta, run_collect_written, run_makeblastdb, validate, Program, Role};
+use crate::api::{
+    read_fasta, run_batches_written, run_collect_written, run_makeblastdb, validate, Program, Role,
+};
 use crate::lib_child_support::in_child;
 use crate::utils::test_dir::TempDir;
 
@@ -289,6 +291,39 @@ fn a_database_that_appears_earlier_on_the_search_path_is_taken() {
     assert_eq!(here(&mut session), 2);
 }
 
+// Each call checks the file of `-logfile` against the files that it reads: those that the session's
+// search path finds, not those of the `BLASTDB` that the process has now, whose alias file of the
+// same name is here the log.
+#[test]
+fn a_call_checks_its_log_file_against_the_files_of_the_session() {
+    let test = "a_call_checks_its_log_file_against_the_files_of_the_session";
+    if !in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let dir = TempDir::unique("session-log");
+    let [first, second] = ["first", "second"].map(|name| dir.join(name));
+    std::fs::create_dir(&second).unwrap();
+    build(&first.join("db"), &fasta(&[0], "first", false), false);
+    std::env::set_var("BLASTDB", &first);
+    let log = second.join("db.pal");
+    let argv = ["-logfile", text(&log)];
+    let mut session = Compared::open(Program::Blastp, &argv, "db");
+    assert_eq!(session.call(false).unwrap(), ["s0"]);
+    let alias = format!("TITLE t\nDBLIST {}\n", text(&first.join("db")));
+    std::fs::write(&log, alias).unwrap();
+    std::env::set_var("BLASTDB", &second);
+    let before = SEARCH_OPENINGS.load(Relaxed);
+    let query = session.query.clone();
+    let call = session.session.run_collect(Queries::new(&query), &["6"]);
+    assert_eq!(call.unwrap().hsps.len(), 1);
+    assert_eq!(SEARCH_OPENINGS.load(Relaxed), before);
+    let alone = run_collect_written(&session.search, Inputs::database(&query, "db"), &["6"]);
+    assert!(
+        alone.is_err(),
+        "`-logfile` names a file that `run` reads now"
+    );
+}
+
 // A directory of `BLASTDB` that is a symbolic link, which a new release of the database moves:
 // NCBI's search path holds the link's target, so no name of a file holds the link.
 #[cfg(unix)]
@@ -459,6 +494,42 @@ fn a_file_that_can_no_longer_be_read_is_the_call_s_error() {
     assert_eq!(session.call(true).unwrap(), ["s0"]);
 }
 
+// `Session::batches` opens a changed database to read the size of its first batch (BLASTN's
+// mixer): the files of that opening are recorded as a search's are.
+#[test]
+fn the_files_that_a_batches_call_opens_are_recorded() {
+    let test = "the_files_that_a_batches_call_opens_are_recorded";
+    if !in_child(module_path!(), test, &[]) {
+        return;
+    }
+    for (program, extension) in [(Program::Blastn, "nal"), (Program::Blastp, "pal")] {
+        let nucleotide = program == Program::Blastn;
+        let dir = TempDir::unique("session-batches");
+        for (volume, record) in [("db.00", 0), ("db.01", 2)] {
+            let records = fasta(&[record], "volume", nucleotide);
+            build(&dir.join(volume), &records, nucleotide);
+        }
+        let alias = |volumes: &str| {
+            let text = format!("TITLE t\nDBLIST {volumes}\n");
+            std::fs::write(dir.join("db").with_extension(extension), text).unwrap();
+        };
+        alias("db.00");
+        let mut session = Compared::open(program, &[], text(&dir.join("db")));
+        assert_eq!(session.call(false).unwrap(), ["s0"]);
+        alias("db.00 db.01");
+        let queries = Queries::new(&session.query);
+        let batches: Vec<_> = session.session.batches(queries).unwrap().collect();
+        let inputs = Inputs::database(&session.query, &session.database);
+        let alone: Vec<_> = run_batches_written(&session.search, inputs)
+            .unwrap()
+            .collect();
+        assert_eq!(batches, alone);
+        assert_eq!(session.call(false).unwrap(), ["s0", "s2"]);
+        alias("db.01");
+        assert_eq!(session.call(true).unwrap(), ["s2"]);
+    }
+}
+
 #[test]
 fn a_call_that_fails_leaves_the_database_open() {
     let test = "a_call_that_fails_leaves_the_database_open";
@@ -492,7 +563,28 @@ fn a_call_that_fails_leaves_the_database_open() {
     let alone = run_collect_written(&session.search, inputs, &["6"]);
     assert_eq!(refused.unwrap_err(), alone.unwrap_err().error);
     assert!(unwritten.is_err());
+    // The search itself fails: its report's writer does.
+    let mut report = Fails;
+    let unwritten = session.session.run(
+        Queries::new(&query),
+        &mut [("6", &mut report)],
+        &mut Vec::<u8>::new(),
+    );
+    assert!(unwritten.is_err());
     assert_eq!(session.call(false).unwrap(), hits);
+}
+
+/// A report writer that fails.
+struct Fails;
+
+impl Write for Fails {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(io::Error::other("the report's writer"))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A report writer that panics.

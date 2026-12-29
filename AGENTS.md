@@ -526,7 +526,7 @@ bash tests/compare_long_sequences_debug.sh
 ```
 LOSAT/                     # Rust crate root: library `LOSAT`, command `losat`
 ├── Cargo.toml             # Test targets are listed by hand (`autotests = false`)
-├── build.rs               # Writes NCBI's argument tables (build/ncbi_args.rs); wasm32 without `no-web-abi-v1`: sets `losat_web_abi_v1`; WASI targets: links the reactor start file, sets `losat_wasi_threads`
+├── build.rs               # Writes NCBI's argument tables (build/ncbi_args.rs); wasm32 without `no-web-abi-v1`: sets `losat_web_abi_v1`; `wasm32-wasip1-threads`: sets `losat_wasi_threads` (the scripts that build the reactors link the start file)
 ├── src/
 │   ├── lib.rs             # Module list; `api` is the public surface, the others are `pub(crate)` but the hidden `web_adapter` and `main_entry`
 │   ├── main.rs            # The binary `losat`: calls `main_entry` (cli/main_entry.rs) and nothing else

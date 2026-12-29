@@ -858,3 +858,50 @@ fn a_sentinel_anywhere_stops_the_walks_as_the_reference_does() {
         }
     }
 }
+
+/// Every word of `W` letters whose pairs score -4, -1, 0, 1 or 5 (BLOSUM62), after flanks that go
+/// on up, down or level, at the start of the sequences and inside them, with X-drops at and around
+/// the falls inside a word: the left walk taken up before the word (or, where it may stop inside
+/// it, from its best down) gives the reference's result, ties for the best position included.
+fn every_small_word_equals_the_reference<const W: usize>() -> u64 {
+    let sc = MatrixScore::with_word(ScoringMatrix::Blosum62, W);
+    let t = matrix_walk_table(ScoringMatrix::Blosum62, |a, b| sc.score(a, b)).expect("it fits");
+    let pairs: Vec<(u8, u8)> = [-4, -1, 0, 1, 5]
+        .into_iter()
+        .map(|v| {
+            (1..24u8)
+                .flat_map(|q| (1..24u8).map(move |s| (q, s)))
+                .find(|&(q, s)| sc.score(q, s) == v)
+                .expect("a pair with the score")
+        })
+        .collect();
+    let mut compared = 0;
+    for word in 0..pairs.len().pow(W as u32) {
+        // the flanks before the word: none, or three pairs of one score
+        for flank in 0..=pairs.len() {
+            let before = if flank < pairs.len() { 3 } else { 0 };
+            let (q, s): (Vec<u8>, Vec<u8>) = std::iter::repeat_n(flank % pairs.len(), before)
+                .chain((0..W).map(|i| word / pairs.len().pow(i as u32) % pairs.len()))
+                .chain([4])
+                .map(|i| pairs[i])
+                .unzip();
+            for d in [1, 4, 5, 8, 16] {
+                check_walks::<W, _>(sc, t, &q, &s, 0, before, before, d);
+                if W == WORD {
+                    check_sent(&q, &s, 0, before, before, d);
+                }
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
+
+// No NCBI counterpart (two LOSAT paths): `x_key_walk::word_and_left_walk` as TBLASTX calls it.
+#[test]
+fn the_left_walk_taken_up_before_the_word_equals_the_reference() {
+    let compared = every_small_word_equals_the_reference::<2>()
+        + every_small_word_equals_the_reference::<3>()
+        + every_small_word_equals_the_reference::<4>();
+    assert_eq!(compared, (25 + 125 + 625) * 6 * 5);
+}

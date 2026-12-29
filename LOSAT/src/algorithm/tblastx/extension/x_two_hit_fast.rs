@@ -120,7 +120,8 @@
 //!   `sent_contexts` and `sent_frame`, once for each batch and each frame's chunk), so every step
 //!   reads a key of the table. A walk takes
 //!   fewer than `MAX_SENT_LEN` steps, inside the keys' step part (`2^32 - 1`), and the scores stay
-//!   as in the item above.
+//!   as in the item above. The left walk is taken up one letter before the word with the word loop's
+//!   sums (`x_key_walk::word_and_left_walk`): only a word whose scores fall by the X-drop is read again.
 //! * Other matrices and word lengths (`TbxScore::sent_two_hit`, `two_hit_sent_in::<W>`): the same
 //!   walks on the keys of the matrix's byte table after the word loop over `W` letters, for a table
 //!   whose cells of code 0 all hold -128 (`MatrixWalkTable::x_sentinels_stop`); the arguments above
@@ -132,7 +133,9 @@
 use super::get_score;
 #[cfg(test)]
 use super::two_hit::extend_hit_two_hit_reference;
-use crate::algorithm::common::x_key_walk::{best_of, walk, KeyTable, KEY_TABLE_LEN};
+use crate::algorithm::common::x_key_walk::{
+    best_of, walk, word_and_left_walk, KeyTable, KEY_TABLE_LEN,
+};
 use crate::config::ScoringMatrix;
 use crate::utils::matrix::BLAST_SCORE_MIN;
 use std::cell::UnsafeCell;
@@ -971,9 +974,10 @@ pub(crate) unsafe fn two_hit_sent_in<const W: usize>(
 
 /// `two_hit_sent` on the keys that `keys` gives (read after the calls the path does not cover
 /// have returned; `KeyTable`, read at `q << 5 | s`), with words of `W` letters (`WORD` for
-/// BLOSUM62's keys) and the key walks (`x_key_walk::walk`).
+/// BLOSUM62's keys) and the key walks (`x_key_walk::walk`, `word_and_left_walk`).
 ///
-/// SAFETY: those of `two_hit_sent` and `x_key_walk::walk` (module comment, LOSAT_X_TBXUNGAPSENT).
+/// SAFETY: those of `two_hit_sent`, `x_key_walk::walk` and `x_key_walk::word_and_left_walk` (module
+/// comment, LOSAT_X_TBXUNGAPSENT; the word loop's argument is the bound on a code 0 in a word).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit` (two_hit.rs follows it; `W` is
 // its `word_size`).
 #[inline(always)]
@@ -1049,29 +1053,20 @@ pub(crate) unsafe fn two_hit_sent_walks<const W: usize>(
     let qb = q_full.as_ptr().add(1);
     let sb = s_full.as_ptr().wrapping_add(1).wrapping_sub(s_base);
 
-    // The best end of the word at R (two_hit.rs, the `k_size` loop; inside both sequences).
-    let qw = qb.add(q_right_off);
-    let sw = sb.wrapping_add(s_right_off);
-    let mut key = 0i64;
-    let mut seed = 0i64;
-    for i in 0..W {
-        key += *tab.add((*qw.add(i) as usize) << 5 | *sw.add(i) as usize);
-        if key > seed {
-            seed = key;
-        }
-    }
+    // The best end of the word at R (two_hit.rs, the `k_size` loop; inside both sequences), and
+    // left: from (q_r - 1, s_r - 1) down to the first sentinel (index -1 of the shorter side),
+    // taken up before the word.
+    let (seed, left) = word_and_left_walk::<u8>(
+        tab,
+        qb.add(q_right_off),
+        sb.wrapping_add(s_right_off),
+        W,
+        x_drop,
+    );
     let right_d = best_of(seed).1 as usize;
     let q_r = q_right_off + right_d;
     let s_r = s_right_off + right_d;
-
-    // left: from (q_r - 1, s_r - 1) down to the first sentinel (index -1 of the shorter side)
-    let (left_score, left_disp, _) = walk::<false, u8>(
-        tab,
-        qb.add(q_r).sub(1),
-        sb.wrapping_add(s_r).sub(1),
-        x_drop,
-        0,
-    );
+    let (left_score, left_disp) = best_of(left);
     let left_disp = left_disp as usize;
 
     let reached_first_hit = left_disp >= s_r.saturating_sub(s_left_off);

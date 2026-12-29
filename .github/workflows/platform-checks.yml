@@ -188,12 +188,6 @@ jobs:
     # the cases 9. A slow runner takes longer (python-wheels.yml, job `wheel`, has the times).
     timeout-minutes: 150
     steps:
-      # Fixtures are compared byte for byte; keep Git for Windows from turning them into CRLF.
-      - name: Check out without line-ending conversion
-        if: runner.os == 'Windows'
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -281,11 +275,6 @@ jobs:
       CARGO_PROFILE_TEST_OPT_LEVEL: '3'
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
-      - name: Check out without line-ending conversion
-        if: runner.os == 'Windows'
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:

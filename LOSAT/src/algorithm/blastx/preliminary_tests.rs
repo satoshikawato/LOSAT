@@ -148,7 +148,7 @@ fn a_kept_scratch_gives_what_a_new_one_gives() {
         // Random residues with mutated pieces of the query's frames in them, one initial HSP or
         // more on each piece.
         let length = [60, 9_000, 200, 2_500, 45][below(5)] + below(40);
-        let mut residue = |below: &mut dyn FnMut(usize) -> usize| 3 + below(18) as u8;
+        let residue = |below: &mut dyn FnMut(usize) -> usize| 3 + below(18) as u8;
         let mut subject: Vec<u8> = (0..length).map(|_| residue(&mut below)).collect();
         let mut initial = Vec::new();
         for _ in 0..1 + below(12) {

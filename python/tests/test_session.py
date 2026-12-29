@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from conftest import FASTA, fasta
 from pylosat import (
+    Alignment,
     Batch,
     Batches,
     Database,
@@ -165,6 +166,25 @@ def test_a_pssm_query_and_a_pattern():
         assert expected.hsps[0].occurrence is not None
         # The pattern was that call's.
         assert session.run(query) == psiblast.run(query, proteins)
+
+
+def test_an_alignment_query():
+    # psiblast's `-in_msa`: a session whose options only an alignment takes, and one that searches
+    # records too.
+    database = Database(engine_file("db_search/paja"))
+    alignment = Alignment.from_file(engine_file("fixtures/msa/ps6_b_db_0.aln"))
+    query = Sequences.from_fasta(engine_file("fasta/psiblast/tk.faa"))
+    master = Search("psiblast", msa_master_idx=2)
+    with master.open_session(database) as session:
+        for outfmt in ("6", "0"):
+            expected = master.run(alignment, database, outfmt=outfmt)
+            assert session.run(alignment, outfmt=outfmt) == expected
+            assert len(expected.hsps) > 0
+        assert list(session.batches(alignment)) == list(master.batches(alignment, database))
+    plain = Search("psiblast")
+    with plain.open_session(database) as session:
+        for asked in (query, alignment, query):
+            assert session.run(asked, outfmt="6") == plain.run(asked, database, outfmt="6")
 
 
 def failure(call: Callable[..., object], *inputs: object, **asked: object) -> tuple[object, ...]:

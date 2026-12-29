@@ -12,7 +12,7 @@ use crate::api::{
     read_fasta, run_batches_written, run_collect_written, run_makeblastdb, validate, Program, Role,
 };
 use crate::lib_child_support::in_child;
-use crate::utils::test_dir::TempDir;
+use crate::utils::test_dir::{ncbi_dir, TempDir};
 
 /// Three proteins that find nothing but themselves in one another.
 const PROTEINS: [&str; 3] = [
@@ -425,7 +425,9 @@ fn a_file_that_a_call_reads_first_is_recorded_by_that_call() {
     if !in_child(module_path!(), test, &[]) {
         return;
     }
-    let dir = TempDir::unique("session-lazy");
+    let temp = TempDir::unique("session-lazy");
+    // The record has the names as the reader makes them, their links followed.
+    let dir = ncbi_dir(&temp);
     let database = dir.join("db");
     build(&database, &fasta(&[0, 1, 2], "title A", false), false);
     let headers = dir.join("db.phr");
@@ -460,15 +462,13 @@ fn a_file_that_a_call_reads_first_is_recorded_by_that_call() {
     #[cfg(target_os = "linux")]
     {
         let [recorded, ..] = session.names();
-        let folder = dir.canonicalize().unwrap();
         let open: Vec<PathBuf> = std::fs::read_dir("/proc/self/fd")
             .unwrap()
             .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
-            .filter(|file| file.starts_with(&folder))
+            .filter(|file| file.starts_with(&dir))
             .collect();
         assert!(open.len() >= 3, "{open:?}");
-        for file in open {
-            let name = dir.join(file.file_name().unwrap());
+        for name in open {
             assert!(recorded.contains(&name), "{name:?} is not in {recorded:?}");
         }
     }
@@ -648,7 +648,9 @@ fn a_call_asks_once_for_each_file_and_place() {
     if !in_child(module_path!(), test, &[("BLASTDB", "")]) {
         return;
     }
-    let dir = TempDir::unique("session-count");
+    let temp = TempDir::unique("session-count");
+    // Without a symbolic link on the way, which the record would hold.
+    let dir = ncbi_dir(&temp);
     let volumes = 12;
     let volume_names: Vec<_> = (0..volumes).map(|at| format!("db.{at:02}")).collect();
     for (at, name) in volume_names.iter().enumerate() {
@@ -672,7 +674,7 @@ fn a_call_asks_once_for_each_file_and_place() {
                 _ => name,
             };
             let there = if files.contains(file) { "" } else { "no " };
-            let folder = if file.starts_with(&*dir) { "" } else { "cwd/" };
+            let folder = if file.starts_with(&dir) { "" } else { "cwd/" };
             *counts.entry(format!("{there}{folder}{kind}")).or_insert(0) += 1;
         }
         counts

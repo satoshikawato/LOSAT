@@ -487,9 +487,9 @@ fn taxonomy() -> PathBuf {
 
 // Each call of a session of `program` gives what its one-shot entry gives, for: hits; the same
 // query twice; another query; one without a hit; several HSPs of a query and a subject; four
-// queries of one call; two subjects of equal score at the cut of the hit list (a `-db` of two names,
-// a database and a copy of it, which hold each hit twice); the lists of `-seqidlist` (whose warnings come with
-// every call) and `-taxids`; and records of a reading that ended at an error.
+// queries of one call; two subjects of equal score at the cut of the hit list (a `-db` of two
+// names, a database and a copy of it, which hold each hit twice); the lists of `-seqidlist` (whose
+// warnings come with every call) and `-taxids`; and records of a reading that ended at an error.
 fn every_call_as_alone(program: Program, test: &str) {
     let taxonomy = taxonomy();
     if !in_child(module_path!(), test, &[("BLASTDB", text(&taxonomy))]) {
@@ -818,9 +818,7 @@ fn a_damaged_taxonomy_database_is_reported_by_every_call() {
 /// gives for `-outfmt 0`: its error, its diagnostics and the file of `-logfile`.
 fn assert_opening_fails_as_alone(search: &Search, database: &str, ask: Ask<'_>) {
     let mut diagnostics = Vec::<u8>::new();
-    let error = open_session(search, database, &mut diagnostics)
-        .err()
-        .expect("the opening fails");
+    let error = open_session(search, database, &mut diagnostics).expect_err("the opening fails");
     let files = made_files();
     let alone = run_collect_written(search, ask.inputs(database), &["0"]).unwrap_err();
     assert_eq!(error, alone.error, "{search:?}");
@@ -982,9 +980,8 @@ fn an_opening_fails_as_run_and_only_where_every_format_does() {
     ] {
         let search = validate(Program::Blastp, argv).unwrap();
         let mut diagnostics = Vec::<u8>::new();
-        let error = open_session(&search, text(database), &mut diagnostics)
-            .err()
-            .expect("the opening fails");
+        let error =
+            open_session(&search, text(database), &mut diagnostics).expect_err("the opening fails");
         let inputs = Inputs::database(&query, text(database));
         let alone = run_collect_written(&search, inputs, &["0"]).unwrap_err();
         assert_eq!(error, alone.error, "{argv:?}");
@@ -1031,3 +1028,8 @@ fn each_call_reads_the_query_batch_size() {
         assert_eq!(batches, alone);
     }
 }
+
+/// Options and inputs whose session differs from the plain one in the opening or in what a call
+/// opens, and sessions on other threads.
+#[path = "session_case_tests.rs"]
+mod cases;

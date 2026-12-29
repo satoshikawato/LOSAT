@@ -633,6 +633,8 @@ pub fn losat::api::Session::run(&mut self, losat::api::Queries<'_>, &mut [(&str,
 pub fn losat::api::Session::run_collect(&mut self, losat::api::Queries<'_>, &[&str]) -> core::result::Result<losat::api::Outcome, losat::api::Error>
 pub fn losat::api::Session::run_collect_written(&mut self, losat::api::Queries<'_>, &[&str]) -> core::result::Result<losat::api::Outcome, losat::api::Failed>
 pub fn losat::api::Session::run_to_file(&mut self, losat::api::Queries<'_>, &str, &std::path::Path, &mut (dyn std::io::Write + core::marker::Send)) -> core::result::Result<(), losat::api::Error>
+impl core::fmt::Debug for losat::api::Session
+pub fn losat::api::Session::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl !core::marker::Freeze for losat::api::Session
 impl core::marker::Send for losat::api::Session
 impl core::marker::Sync for losat::api::Session

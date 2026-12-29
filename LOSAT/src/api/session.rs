@@ -240,10 +240,11 @@ const _: fn() = || {
 /// The opening runs what comes before the first query of a search: the application start, the checks
 /// of the options and the opening of the database. An error there is this function's, with the
 /// message that [`run()`](super::run()) gives; an option that only some queries or formats refuse
-/// (psiblast's `-word_size 5`, which a PHI-BLAST pattern allows) fails in the calls that refuse it. `diagnostics` receives the messages of the start about
-/// the configuration files, and with an error what `run` writes before it; the messages of the
-/// options and of the database come with each call, as `run` writes them. With `-dryrun` no
-/// database is opened, and each call is a dry run.
+/// (psiblast's `-word_size 5`, which a PHI-BLAST pattern allows) fails in the calls that refuse it.
+/// `diagnostics` receives the messages of the start about the configuration files, and with an
+/// error what `run` writes before it; the messages of the options and of the database come with
+/// each call, as `run` writes them. With `-dryrun` no database is opened, and each call is a dry
+/// run.
 pub fn open_session(
     search: &Search,
     database: &str,

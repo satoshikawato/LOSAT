@@ -16,7 +16,7 @@ use crate::report::db_subject::{
 };
 use crate::scope::tables::{Batch, HitIn, QueryIn, Run};
 use crate::scope::{Answer, Index, Origin, Record, Records, Throw, ThrowKind};
-use crate::seqdb::SeqidLookup;
+use crate::seqdb::lookup::SeqidLookup;
 use crate::seqid::defline_set::{BlastDefline, DeflineSet};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 
@@ -94,7 +94,10 @@ impl Records for Db<'_> {
 fn query(prep: &ReportPrep<'_, '_>, at: usize) -> QueryIn {
     let record = &prep.ranges.input_records[at];
     let number = prep.ranges.x_ordinal_base + at;
-    let believed = record.source.as_ref().and_then(|source| source.believed.as_deref());
+    let believed = record
+        .source
+        .as_ref()
+        .and_then(|source| source.believed.as_deref());
     let (ids, id) = match believed {
         Some(believed) => (believed.ids.clone(), believed.best.clone()),
         None => {
@@ -136,11 +139,12 @@ fn load(database: &BlastpDatabase, subject: &ParsedSubject, answer: Answer) -> P
     }
 }
 
-/// The loads of the call's reports by the module; `None`: dev's way.
+/// The loads of the call's reports by the module; `None`: dev's way, or a call without listed
+/// subjects (`titles`), whose queries join the kept scope of outfmt 5.
 pub(super) fn hit_loads(
     (prep, titles, outfmts): (
         &ReportPrep<'_, '_>,
-        &ListedTitles<'_>,
+        Option<&ListedTitles<'_>>,
         &[std::borrow::Cow<'_, [u8]>],
     ),
     (hit_lists, prefetch): (&[Option<BlastpHitList>], &shared::BatchPrefetch),
@@ -164,8 +168,8 @@ pub(super) fn hit_loads(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let state = state.get_or_insert_with(|| Run::new(xml));
-    let ordinals = titles.ordinals();
-    let subject = |rank: usize| titles.parsed.get(rank)?.as_ref();
+    let ordinals = titles.map(ListedTitles::ordinals).unwrap_or_default();
+    let subject = |rank: usize| titles?.parsed.get(rank)?.as_ref();
     let mut db = Db {
         database,
         listed: Default::default(),
@@ -237,7 +241,8 @@ pub(super) fn hit_loads(
             state.skipped, state.played
         );
     }
+    titles?;
     Some(HitLoads::of_played(run, &call.found, reports, |rank| {
-        titles.parsed.get(rank)?.as_deref()
+        subject(rank).map(|subject| &**subject)
     }))
 }

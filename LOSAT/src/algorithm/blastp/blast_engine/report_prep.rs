@@ -3973,6 +3973,13 @@ fn answer_hit_loads(
     } = *prep;
     let after_throw = of_formats.throw;
     let batch_prefetch = prep.answer_batches(of_formats.by_other).batches;
+    if let Some(loads) = super::proto_scope::hit_loads(
+        (prep, listed_titles.as_ref(), &prep.read_outfmts()),
+        (reported_lists, batch_prefetch),
+        (after_throw, call_reads),
+    ) {
+        return (loads, None);
+    }
     match listed_titles.as_ref() {
         // A call without listed subjects still takes its batch's one prefetch and makes the held
         // report that the calls before handed on, at its first arrival.
@@ -3988,35 +3995,26 @@ fn answer_hit_loads(
             }
             _ => Default::default(),
         },
-        Some(titles) => {
-            if let Some(loads) = super::proto_scope::hit_loads(
-                (prep, titles, &prep.read_outfmts()),
-                (reported_lists, batch_prefetch),
-                (after_throw, call_reads),
-            ) {
-                return (loads, None);
-            }
-            titles.hit_loads(
-                // The batches numbered from the call's first input record (psiblast's rounds of a
-                // query, one batch, share it).
-                (database, ranges.batch_base(), answer),
-                (reported_lists, phi, engine_counts),
-                batch_prefetch,
-                (after_throw, call_reads),
-                |query| {
-                    pairwise_reading.map_or_else(Default::default, |reading| {
-                        pairwise_read_order(
-                            &titles.parsed,
-                            super::phi_hooks::PhiCall::lookup_results(phi, reported_lists, query),
-                            query,
-                            engine_counts,
-                            reading,
-                            found_before,
-                        )
-                    })
-                },
-            )
-        }
+        Some(titles) => titles.hit_loads(
+            // The batches numbered from the call's first input record (psiblast's rounds of a
+            // query, one batch, share it).
+            (database, ranges.batch_base(), answer),
+            (reported_lists, phi, engine_counts),
+            batch_prefetch,
+            (after_throw, call_reads),
+            |query| {
+                pairwise_reading.map_or_else(Default::default, |reading| {
+                    pairwise_read_order(
+                        &titles.parsed,
+                        super::phi_hooks::PhiCall::lookup_results(phi, reported_lists, query),
+                        query,
+                        engine_counts,
+                        reading,
+                        found_before,
+                    )
+                })
+            },
+        ),
     }
 }
 

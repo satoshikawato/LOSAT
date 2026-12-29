@@ -14685,7 +14685,11 @@ impl HitLoads {
             .into_iter()
             .filter(|key| !read(key) && !found_keys.contains(key))
             .collect();
-        loads.found_only = found_keys.iter().copied().filter(|key| !read(key)).collect();
+        loads.found_only = found_keys
+            .iter()
+            .copied()
+            .filter(|key| !read(key))
+            .collect();
         // The second scope's first own load of a subject shown before is not told from the first
         // scope's (`CallScopes::unsure`); the scopes' own answers are played one by one here.
         loads.scoped.unsure = Default::default();

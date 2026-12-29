@@ -13,10 +13,11 @@ use crate::seqid::mask_handle::with_handle_key;
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::{class_keys, hash_handle_bytes};
 
-/// The priority of the BLAST database data loader (`CBlastDatabaseArgs`,
-/// c++/include/algo/blast/blastinput/blast_scope_src.hpp:151-157).
+/// The priority of the BLAST database data loader (`kSubjectsDataLoaderPriority`,
+/// c++/include/algo/blast/blastinput/blast_args.hpp:886; blast_args.cpp:1735-1745).
 const LOADER: i32 = 10;
-/// The ids that the loader remembers (BDB/bdbloader.cpp, `m_Ids`, a limited map of 1,000).
+/// The ids that the loader remembers, those used last (`m_Ids`, BDB/bdbloader.cpp:186;
+/// c++/include/util/limited_size_map.hpp:200-275).
 const REMEMBERED: usize = 1000;
 
 /// A query of a batch: its number in the run, the id of its Seq-aligns and its record.
@@ -49,7 +50,17 @@ enum Owner {
 struct Seen {
     batch: Batch,
     played: bool,
-    keys: Vec<u64>,
+    /// The ids of its hits that no later batch's hits have.
+    ids: usize,
+}
+
+/// A key that the batches of the window have.
+struct Key {
+    /// `None`: two sequences have it.
+    owner: Option<Owner>,
+    /// The last batch with it, and the last whose prefetch makes the loader remember it.
+    last: usize,
+    remembered: Option<usize>,
 }
 
 /// The state of a run: NCBI's one scope with its loader, and the batches that the loader may still
@@ -59,19 +70,15 @@ pub(crate) struct Run {
     scopes: Scopes,
     scope: Option<ScopeId>,
     /// Outfmt 5 keeps the scope for the run, a table resets it after each batch
-    /// (c++/src/algo/blast/format/blast_format.cpp, `ResetScopeHistory`).
+    /// (`ResetScopeHistory`, c++/src/algo/blast/format/blast_format.cpp:2310;
+    /// c++/src/app/blast/blastp_app.cpp:257).
     keeps: bool,
     seen: VecDeque<Seen>,
-    ids: usize,
-    owners: FxHashMap<u64, (Owner, u32)>,
+    /// The number of the first batch of `seen`.
+    first: usize,
+    keys: FxHashMap<u64, Key>,
     pub(crate) skipped: usize,
     pub(crate) played: usize,
-}
-
-/// The keys under which `id` can meet another id: its handle's, and its accession's and name's.
-fn keys_of(id: &ParsedSeqId, keys: &mut Vec<u64>) {
-    keys.extend(with_handle_key(id, hash_handle_bytes));
-    keys.extend(id.textseq().into_iter().flat_map(class_keys));
 }
 
 impl Run {
@@ -82,55 +89,83 @@ impl Run {
         }
     }
 
-    /// Notes the ids of `batch`; whether one of them meets another sequence's, or the index gives
-    /// a hit anything but itself.
-    fn meets(&mut self, batch: &Batch) -> (bool, Vec<u64>) {
-        let mut meets = false;
-        let mut all = Vec::new();
-        let queries = batch.queries.iter().map(|query| {
-            let lines = query.record.lines.deflines.as_slice();
-            (Owner::Query(query.number), lines)
-        });
-        let hits = batch.hits.iter().map(|hit| {
-            meets |= !hit.subject.index_gives_itself();
-            (Owner::Oid(hit.oid), hit.subject.deflines())
-        });
-        let mut keys = Vec::new();
-        for (owner, lines) in queries.chain(hits).collect::<Vec<_>>() {
-            keys.clear();
-            lines
-                .iter()
-                .flat_map(|line| &line.ids)
-                .for_each(|id| keys_of(id, &mut keys));
-            for &key in &keys {
-                let entry = self.owners.entry(key).or_insert((owner, 0));
-                meets |= entry.0 != owner;
-                entry.1 += 1;
+    /// Takes `batch` into the window; whether one of its ids meets another sequence's, or the index
+    /// gives a hit anything but itself.
+    fn meets(&mut self, batch: Batch) -> bool {
+        let number = self.first + self.seen.len();
+        let (mut meets, mut ids) = (false, 0);
+        let mut note = |key: u64, owner: Owner, remembered: bool| {
+            let entry = self.keys.entry(key).or_insert(Key {
+                owner: Some(owner),
+                last: number,
+                remembered: None,
+            });
+            if entry.owner != Some(owner) {
+                entry.owner = None;
+                meets = true;
             }
-            all.append(&mut keys);
-        }
-        (meets, all)
-    }
-
-    /// The batches that the loader has forgotten leave the window.
-    fn forget(&mut self) {
-        while !self.keeps {
-            let Some(first) = self.seen.front() else {
-                return;
-            };
-            if self.ids - first.keys.len() < REMEMBERED {
-                return;
-            }
-            self.ids -= first.keys.len();
-            for key in self.seen.pop_front().into_iter().flat_map(|seen| seen.keys) {
-                if let std::collections::hash_map::Entry::Occupied(mut entry) = self.owners.entry(key)
-                {
-                    entry.get_mut().1 -= 1;
-                    if entry.get().1 == 0 {
-                        entry.remove();
+            entry.last = number;
+            if remembered && entry.remembered != Some(number) {
+                ids += 1;
+                // A batch that left the window counts no more.
+                if let Some(before) = entry.remembered.replace(number) {
+                    if let Some(at) = before.checked_sub(self.first) {
+                        self.seen[at].ids -= 1;
                     }
                 }
             }
+        };
+        let queries = batch.queries.iter().map(|query| {
+            let lines = query.record.lines.deflines.as_slice();
+            (Owner::Query(query.number), lines, false)
+        });
+        // A load remembers every id of the record (BDB/cached_sequence.cpp:98-110).
+        let hits = batch.hits.iter().map(|hit| {
+            let lines = hit.subject.deflines();
+            (Owner::Oid(hit.oid), lines, batch.prefetches)
+        });
+        let mut unkeyed = false;
+        for (owner, lines, remembered) in queries.chain(hits) {
+            for id in lines.iter().flat_map(|line| &line.ids) {
+                match with_handle_key(id, hash_handle_bytes) {
+                    Some(key) => note(key, owner, remembered),
+                    // Its handle depends on the ids before it (seq_id_tree.cpp:2926-2941).
+                    None => unkeyed = true,
+                }
+                for key in id.textseq().into_iter().flat_map(class_keys) {
+                    note(key, owner, false);
+                }
+            }
+        }
+        meets |= unkeyed
+            || batch
+                .hits
+                .iter()
+                .any(|hit| !hit.subject.index_gives_itself());
+        self.seen.push_back(Seen {
+            batch,
+            played: false,
+            ids,
+        });
+        meets
+    }
+
+    /// The batches that the loader has forgotten leave the window: the hits after them have as
+    /// many ids as it remembers.
+    fn forget(&mut self) {
+        let mut later: usize = self.seen.iter().map(|seen| seen.ids).sum();
+        let first = self.first;
+        while let Some(seen) = self.seen.front().filter(|_| !self.keeps) {
+            later -= seen.ids;
+            if later < REMEMBERED {
+                break;
+            }
+            self.seen.pop_front();
+            self.first += 1;
+        }
+        if self.first > first {
+            let first = self.first;
+            self.keys.retain(|_, key| key.last >= first);
         }
     }
 
@@ -142,13 +177,7 @@ impl Run {
         batch: Batch,
         gate: bool,
     ) -> Option<Vec<Answer>> {
-        let (meets, keys) = self.meets(&batch);
-        self.ids += keys.len();
-        self.seen.push_back(Seen {
-            batch,
-            played: false,
-            keys,
-        });
+        let meets = self.meets(batch);
         let answers = if meets || !gate {
             self.played += 1;
             let mut seen = std::mem::take(&mut self.seen);
@@ -182,7 +211,11 @@ impl Run {
         for query in &batch.queries {
             scopes.resolve(db, scope, &query.id);
         }
-        let ids: Vec<_> = batch.hits.iter().map(|hit| hit.subject.alignment_id()).collect();
+        let ids: Vec<_> = batch
+            .hits
+            .iter()
+            .map(|hit| hit.subject.alignment_id())
+            .collect();
         if batch.prefetches {
             // A throw leaves the rows to look their ids up one by one.
             let _ = scopes.prefetch(db, scope, &ids);

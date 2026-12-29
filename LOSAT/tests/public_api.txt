@@ -388,6 +388,8 @@ pub fn losat::api::Inputs<'a>::msa(&'a std::path::Path, &'a [losat::api::FastaRe
 pub fn losat::api::Inputs<'a>::msa_database(&'a std::path::Path, &'a str) -> Self
 pub fn losat::api::Inputs<'a>::named(self, &'a str, &'a str) -> Self
 pub fn losat::api::Inputs<'a>::new(&'a [losat::api::FastaRecord], &'a [losat::api::FastaRecord]) -> Self
+pub fn losat::api::Inputs<'a>::packed(&'a losat::api::PackedRecords, &'a losat::api::PackedRecords) -> Self
+pub fn losat::api::Inputs<'a>::packed_database(&'a losat::api::PackedRecords, &'a str) -> Self
 pub fn losat::api::Inputs<'a>::phi_pattern(self, &'a [u8]) -> Self
 pub fn losat::api::Inputs<'a>::pssm(&'a std::path::Path, &'a [losat::api::FastaRecord]) -> Self
 pub fn losat::api::Inputs<'a>::pssm_database(&'a std::path::Path, &'a str) -> Self
@@ -430,6 +432,26 @@ impl core::marker::Unpin for losat::api::Outcome
 impl core::marker::UnsafeUnpin for losat::api::Outcome
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Outcome
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Outcome
+pub struct losat::api::PackedRecords
+impl losat::api::PackedRecords
+pub fn losat::api::PackedRecords::is_empty(&self) -> bool
+pub fn losat::api::PackedRecords::len(&self) -> usize
+pub fn losat::api::PackedRecords::new() -> Self
+pub fn losat::api::PackedRecords::push(&mut self, losat::api::FastaRecord) -> core::result::Result<(), losat::api::Error>
+pub fn losat::api::PackedRecords::read(losat::api::Program, &[u8]) -> core::result::Result<Self, losat::api::Error>
+impl core::clone::Clone for losat::api::PackedRecords
+pub fn losat::api::PackedRecords::clone(&self) -> losat::api::PackedRecords
+impl core::default::Default for losat::api::PackedRecords
+pub fn losat::api::PackedRecords::default() -> losat::api::PackedRecords
+impl core::fmt::Debug for losat::api::PackedRecords
+pub fn losat::api::PackedRecords::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for losat::api::PackedRecords
+impl core::marker::Send for losat::api::PackedRecords
+impl core::marker::Sync for losat::api::PackedRecords
+impl core::marker::Unpin for losat::api::PackedRecords
+impl core::marker::UnsafeUnpin for losat::api::PackedRecords
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::PackedRecords
+impl core::panic::unwind_safe::UnwindSafe for losat::api::PackedRecords
 #[non_exhaustive] pub struct losat::api::Parameter
 pub losat::api::Parameter::choices: alloc::vec::Vec<alloc::string::String>
 pub losat::api::Parameter::default: core::option::Option<alloc::string::String>

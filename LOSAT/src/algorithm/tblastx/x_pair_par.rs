@@ -3543,8 +3543,9 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
 
         // The previous hit's subject offset (`last_hit` without the window: both with the bias).
         let last_hit = diag_entry.last_hit() - window;
-        // The cell's value without a right extension, and past the context check below: written
-        // before the extension, which reads no cell, so that the value is not kept across it.
+        // The cell's value without a right extension, and where the context check below stops the
+        // hit: written before the extension, which reads no cell, so that the value is not kept
+        // across it.
         diag_entry.set_last_hit(subject_plus_offset as i32);
         // Look up the query context containing `query_offset` (as `BSearchContextInfo`).
         let ctx_idx = h.context_of(query_offset);
@@ -3611,7 +3612,8 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
                 // SAFETY: `SENT` runs on the units `x_unit_sent` accepts (`scan_unit_cells`): the
                 // batch's contexts passed `x_tbx_sent_contexts` (XPairPar::sent), and `h.subject_sent`
                 // is the buffer of a frame `x_tbx_sent_subject` accepted; `SENT` is the search's
-                // word length (the dispatch `scan_unit_or_bf` chooses and checks it).
+                // word length (the dispatch `scan_unit_or_bf` chooses and checks it). The scan adds
+                // the bias to every offset it writes, so `s_scanned` is not below it.
                 unsafe {
                     h.sc.sent_two_hit_of::<SENT>(
                         query_full,

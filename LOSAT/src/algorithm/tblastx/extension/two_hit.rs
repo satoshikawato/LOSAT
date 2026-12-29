@@ -565,13 +565,15 @@ pub(crate) fn extend_hit_two_hit_with<S: TbxScore>(
 }
 
 /// EXPERIMENT (LOSAT_X_TBXUNGAPSENT): `extend_hit_two_hit_fitting(&q_full[1..q_full.len() - 1],
-/// &s_full[1..s_full.len() - 1], s_left_off, s_right_off, q_right_off, x_drop, false)` with the
-/// walks that the sentinels of the two buffers stop (x_two_hit_fast.rs).
+/// &s[1..s.len() - 1], s_left_off, s_right_off, q_right_off, x_drop, false)`, `s` the buffer of
+/// `s_full` and the subject offsets with its base (`XSentFrame`), with the walks that the sentinels
+/// of the two buffers stop (x_two_hit_fast.rs).
 ///
 /// SAFETY: `q_full` is the buffer of a context of a batch `x_two_hit_fast::sent_contexts`
-/// accepted, and `s_full` the buffer of a subject frame `x_two_hit_fast::sent_subject` accepted.
-/// The word at `q_right_off` and `s_right_off` lies in the letters (the buffers without their
-/// sentinels), as for `extend_hit_two_hit_fitting`.
+/// accepted, and `s_full` has the buffer of a subject frame `x_two_hit_fast::sent_subject` accepted
+/// and a base that `s_right_off` is not below. The word at `q_right_off` and `s_right_off` less the
+/// base lies in the letters (the buffers without their sentinels), as for
+/// `extend_hit_two_hit_fitting`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
 #[inline(always)]
 pub(crate) unsafe fn extend_hit_two_hit_sent(

@@ -58,12 +58,14 @@ pub(crate) trait TbxScore: Copy + Send + Sync {
         false
     }
 
-    /// `extend_hit_two_hit_with(self, &q_full[1..q_full.len() - 1], qb, &s_full[1..s_full.len() -
-    /// 1], .., false)` with the walks the sentinels stop.
+    /// `extend_hit_two_hit_with(self, &q_full[1..q_full.len() - 1], qb, &s[1..s.len() - 1], ..,
+    /// false)`, `s` the buffer of `s_full` and the subject offsets with its base (`XSentFrame`), with
+    /// the walks the sentinels stop.
     ///
     /// SAFETY: `self.x_sent_walks()`, `q_full` is a context buffer `sent_contexts` accepted and
-    /// `s_full` a frame buffer `sent_subject` accepted; the word at `q_right_off` and
-    /// `s_right_off` lies in the letters (`extend_hit_two_hit_fitting`).
+    /// `s_full` has a frame buffer `sent_subject` accepted and a base that `s_right_off` is not
+    /// below; the word at `q_right_off` and `s_right_off` less the base lies in the letters
+    /// (`extend_hit_two_hit_fitting`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
     #[inline(always)]
     unsafe fn sent_two_hit(

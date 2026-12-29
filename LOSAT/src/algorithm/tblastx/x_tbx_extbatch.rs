@@ -156,8 +156,8 @@ impl XPendBatch {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:575-605 (module doc)
-// The extension of one candidate and the cell write of `x_hit` (the statements after its call of
-// `extend_hit_two_hit_fitting`), the flag written with the value, since the cell holds the pending mark.
+// The extension of one candidate and the cell writes of `x_hit` (without a right extension, there
+// before the extension, and with one, after it), the flag written with the value, since the cell holds the pending mark.
 /// Runs the extension of `c` and writes its cell as `x_hit` does (`SENT`: LOSAT_X_TBXUNGAPSENT, as
 /// in `x_hit`).
 ///
@@ -335,10 +335,10 @@ pub(super) unsafe fn flush<S: XInitSink, M: TbxScore, const SENT: usize>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-606 (at `x_hit`)
-// The per-hit body of `x_hit`, statement for statement, with two changes (module doc): a hit on a
-// pending cell resolves that candidate first, and a hit that passes the two-hit test is recorded
-// in the batch, its first query and subject lines prefetched and its cell marked, instead of
-// extended at once.
+// The per-hit body of `x_hit`, statement for statement, with three changes (module doc): a hit on a
+// pending cell resolves that candidate first; a hit that passes the two-hit test is recorded in the
+// batch, its first query and subject lines prefetched and its cell marked, instead of extended at
+// once; and its subject offsets are recorded without the unit's bias.
 /// The two-hit test of one hit on its cell, recording the extension it starts. `s_scanned` is the
 /// hit's subject offset plus the unit's bias, as in `x_hit`.
 ///

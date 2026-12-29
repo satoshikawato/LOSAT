@@ -849,9 +849,9 @@ fn letters(buf: &[u8]) -> bool {
 
 /// A subject frame's buffer for the sentinel walks and the number that the call's subject offsets
 /// carry: `s_left_off` and `s_right_off` are the letters' offsets plus `base`, and so are the
-/// subject offsets of the result. TBLASTX's unit path passes its hits as the scan wrote them
-/// (x_pair_par.rs `XHitCtx::bias`), so the walks take no value more than with `base` 0, which every
-/// other caller passes (`From`).
+/// subject offsets of the result. The per-hit body of TBLASTX's unit path (x_pair_par.rs `x_hit`)
+/// passes its hits as the scan wrote them (`XHitCtx::bias`), so no value without the bias is kept
+/// beside them; every other caller passes `base` 0 (`From`).
 // No NCBI counterpart: NCBI adds `diag->offset` in the cell test instead (aa_ungapped.c:518-552).
 #[derive(Clone, Copy)]
 pub(crate) struct XSentFrame<'a> {
@@ -897,9 +897,9 @@ pub(crate) fn x_two_hit_from(base: usize, r: TwoHit) -> TwoHit {
     )
 }
 
-/// LOSAT_X_TBXUNGAPSENT: `two_hit(&q_full[1..q_full.len() - 1], &s_full[1..s_full.len() - 1],
-/// s_left_off, s_right_off, q_right_off, x_drop)` with walks that the sentinels stop instead of a
-/// bound, inlined with the word loop into the callers' extension code. `None` where `two_hit`
+/// LOSAT_X_TBXUNGAPSENT: `two_hit(&q_full[1..q_full.len() - 1], &s[1..s.len() - 1], s_left_off,
+/// s_right_off, q_right_off, x_drop)`, `s` the buffer of `s_full` and the subject offsets with its
+/// base ([`XSentFrame`]), with walks that the sentinels stop instead of a bound, inlined with the word loop into the callers' extension code. `None` where `two_hit`
 /// returns `None`.
 ///
 /// Inlined, the walks reload the table pointer and the X-drop from the stack (one or two loads
@@ -908,7 +908,7 @@ pub(crate) fn x_two_hit_from(base: usize, r: TwoHit) -> TwoHit {
 /// fewer instructions (workstation, 8 alternating rounds).
 ///
 /// SAFETY: `q_full` is `[0, residues.., 0]` (a context of a batch [`sent_contexts`] accepted) and
-/// `s_full` the buffer of a subject frame [`sent_subject`] accepted (`[0, residues.., 0]`, at most
+/// `s_full` has the buffer of a subject frame [`sent_subject`] accepted (`[0, residues.., 0]`, at most
 /// `MAX_SENT_LEN` bytes); `s_right_off` is at least its `base` ([`XSentFrame`]).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit` (two_hit.rs follows it).
 #[inline(always)]
@@ -936,8 +936,8 @@ pub(super) unsafe fn two_hit_sent(
 }
 
 /// LOSAT_X_TBXUNGAPSENT: `two_hit_in_word::<W>(t, &q_full[1..q_full.len() - 1],
-/// &s_full[1..s_full.len() - 1], s_left_off, s_right_off, q_right_off, x_drop)` with the walks of
-/// `two_hit_sent`.
+/// &s[1..s.len() - 1], s_left_off, s_right_off, q_right_off, x_drop)` with the walks, and the
+/// subject's buffer `s` and offsets, of `two_hit_sent`.
 ///
 /// SAFETY: those of `two_hit_sent`, and `t.x_sentinels_stop()`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit` (two_hit.rs follows it; `W` is

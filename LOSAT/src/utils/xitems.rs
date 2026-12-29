@@ -3,11 +3,10 @@
 //!
 //! The items are independent pieces of one NCBI loop (the groups of a TBLASTX linking call and the
 //! windows of a subject's six frames, `tblastx/x_work_board.rs` and `tblastx/translation.rs`; the
-//! contexts of a BLASTX query batch that SEG filters
-//! and whose statistical blocks are computed, and the chunks of a split query that are set up,
-//! `blastx/query_setup.rs`, `blastx/parameters.rs`, `blastx/split.rs`), whose results do not depend
-//! on the thread that runs them or on when it runs them. This file only chooses which thread runs
-//! which item, and when.
+//! contexts of a BLASTX query batch that SEG filters and whose statistical blocks are computed, and
+//! the chunks of a split query that are set up, `blastx/query_setup.rs`, `blastx/parameters.rs`,
+//! `blastx/split.rs`), whose results do not depend on the thread that runs them or on when it runs
+//! them. This file only chooses which thread runs which item, and when.
 //!
 //! # Why
 //!
@@ -45,8 +44,8 @@ use std::sync::{Arc, Condvar, Mutex};
 
 /// What a taker lends the items it runs: the unit path keeps its scratch here, made by the first
 /// unit the taker runs. A helper's goes when it stops; a subject loop's worker keeps its own
-/// for its next subject, but not while it waits or after a subject with init HSPs
-/// (`tblastx/x_pair_par.rs` `XScratch`).
+/// for its next subject, but not while it waits for units that others took or after a subject with
+/// init HSPs (`tblastx/x_pair_par.rs` `XScratch`).
 #[derive(Default)]
 pub(crate) struct XTaker {
     pub(crate) scratch: Option<Box<dyn Any>>,
@@ -54,8 +53,8 @@ pub(crate) struct XTaker {
 
 pub(crate) type Run<'a> = dyn Fn(usize, &mut XTaker) + Sync + 'a;
 
-/// A set of independent items: a linking call's groups, a batch's contexts. (A TBLASTX subject's
-/// units go on their thread's seat, `tblastx/x_work_board.rs` `XSeat`.)
+/// A set of independent items: a linking call's groups, the windows of a subject's frames, a batch's
+/// contexts. (A TBLASTX subject's units go on their thread's seat, `tblastx/x_work_board.rs` `XSeat`.)
 pub(crate) struct XSet {
     run: *const Run<'static>,
     n: usize,

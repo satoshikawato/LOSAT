@@ -17,7 +17,7 @@
 //! threads can have searched sequences after it by then: the second test damages those, and
 //! nothing of them (an error of the re-evaluation or of a mask's read, a warning) may reach the run,
 //! with and without `-ungapped`; the third test sees that their initial hits do not size the next
-//! query batch.
+//! query batch, and the fourth that a MegaBLAST index that fails after it does not end the search.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

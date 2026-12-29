@@ -1923,8 +1923,8 @@ fn taken_row(row: Option<String>) -> Option<String> {
 }
 
 /// The HSP records of the final hit list of a search of `inputs`, which take the hits' aligned
-/// rows: at two rows of the alignment's length per HSP they are most of a list's memory, and a
-/// copy would hold them twice at the end of the call. `qlen` is the record's length
+/// rows: a copy would hold the two rows of each HSP twice, for long alignments most of the list's
+/// memory. `qlen` is the record's length
 /// or the length of the `-query_loc` interval as given; `slen` is the record's, or the database
 /// sequence's (`database_subjects`, which the hit list's subject numbers index), or, where the
 /// reports write the subject with another sequence's record (`found_subjects`: a query that the
@@ -2040,8 +2040,8 @@ pub(super) fn records(
             }
         })
         .collect();
-    // Collected in the hit list's own buffer, whose items are larger and which its growth left
-    // with room: a caller that keeps the records would hold that room too.
+    // Collected in the hit list's own buffer, whose items are larger: a caller that keeps the
+    // records would hold that room too.
     records.shrink_to_fit();
     records
 }
@@ -2274,7 +2274,11 @@ fn collect(
             let posted = later_html_posts(&mut log, &mut *diagnostics, &later_posts);
             // What the search wrote stays in `searched`, also where it failed
             // (`run_collect_written`).
-            let (collected, result) = collected?;
+            let (mut collected, result) = collected?;
+            // The records are the first search's: nothing reads a later one's hit lists.
+            if ordinal > 0 {
+                collected.hits = Vec::new();
+            }
             searched.push(collected);
             let collected = searched.last_mut().expect("the search was pushed");
             SpanCalls::after_step(calls.as_ref(), 2 * ordinal, &mut held, result)

@@ -1412,7 +1412,7 @@ fn the_records_take_the_rows_of_the_hit_lists() {
         .unwrap();
         for list in &mut searched.hits {
             let list = Arc::get_mut(list).expect("the search has dropped its hit list");
-            // With room, as the growth of a longer list leaves it: the records keep none of it.
+            // With room, of which the records keep none.
             list.reserve(16);
             for hit in list.iter_mut() {
                 // Without spare room, which the records give back (`taken_row`).

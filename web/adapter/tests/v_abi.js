@@ -300,9 +300,10 @@ class Reactor {
     this.exports = exports;
     this.memory = memory;
     // The inputs of the call that runs, by number, and the number of its reads that are answered
-    // before one fails (every read, unless a check sets it).
+    // before one fails (every read, unless a check sets it), and of the bytes that its reads gave.
     this.inputs = new Map();
     this.reads = 0;
+    this.given = 0;
     this.answers = Infinity;
     this.streams = new Map();
     this.chunks = new Map();
@@ -326,6 +327,7 @@ class Reactor {
     assert.ok(bytes !== undefined && len > 0 && offset + len <= bytes.length, `input_read(${input}, ${offset}, ${len}) is in no input`);
     if (this.reads++ >= this.answers) return 1;
     new Uint8Array(this.memory().buffer, ptr, len).set(bytes.subarray(offset, offset + len));
+    this.given += len;
     return 0;
   }
 
@@ -343,20 +345,21 @@ class Reactor {
   }
 
   // Calls an export; Buffer and string arguments become (ptr, len) pairs, and an input that stays
-  // with the host its length (HOST_INPUTS).
+  // with the host its length (HOST_INPUTS): a Buffer, or what has its `length` and `subarray`.
   call(name, ...args) {
     const e = this.exports, allocations = [], flat = [];
     this.inputs.clear();
     this.reads = 0;
+    this.given = 0;
     for (const [position, arg] of args.entries()) {
       if (typeof arg === "number") { flat.push(arg); continue; }
-      const bytes = Buffer.isBuffer(arg) ? arg : Buffer.from(arg);
       const input = HOST_INPUTS[name]?.get(position);
       if (input !== undefined) {
-        this.inputs.set(input, bytes);
-        flat.push(bytes.length);
+        this.inputs.set(input, arg);
+        flat.push(arg.length);
         continue;
       }
+      const bytes = Buffer.isBuffer(arg) ? arg : Buffer.from(arg);
       const ptr = e.losat_web2_alloc(bytes.length) >>> 0;
       new Uint8Array(this.memory().buffer, ptr, bytes.length).set(bytes);
       allocations.push([ptr, bytes.length]);
@@ -1062,7 +1065,7 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
   return records.length;
 }
 
-// A read that the host fails (abi_v2.md §3, §4), in each pass over an input of several windows: the call fails
+// An input of several windows is read once. A read that the host fails (abi_v2.md §3, §4), at any window: the call fails
 // with the engine's words, whatever it read before, emits nothing, takes no handle, and the next call works.
 function checkHostReadFailure(reactor) {
   const contig = `${"ACGTTGCA".repeat(10)}\n`.repeat(40000);
@@ -1073,10 +1076,10 @@ function checkHostReadFailure(reactor) {
     ["losat_web2_register", ["blastn", 1, 1, 0, subject], (call) => call.status > 0],
     ["losat_web2_register_inputs", [argv, query, subject], (call) => call.status === 0],
   ]) {
-    const whole = reactor.call(name, ...args), reads = reactor.reads;
+    const whole = reactor.call(name, ...args), { reads, given } = reactor;
     assert.ok(statusOf(whole), whole.error);
-    // Two passes at least, each of several windows.
-    assert.ok(reads >= 8, `${name}: ${reads} reads`);
+    assert.ok(reads >= 4, `${name}: ${reads} reads`);
+    assert.equal(given, args.reduce((sum, arg) => sum + (Buffer.isBuffer(arg) ? arg.length : 0), 0), `${name}: every byte once`);
     const handles = () => whole.streams.get(2).toString().match(/"handle":\d+/g).map((handle) => Number(handle.slice(9)));
     for (const handle of handles()) assert.equal(reactor.call("losat_web2_release", handle).status, 0);
     const next = Math.max(...handles()) + 1;
@@ -1094,6 +1097,26 @@ function checkHostReadFailure(reactor) {
     assert.deepEqual(again.frames, whole.frames, `${name} after a failure`);
     for (const handle of taken) assert.equal(reactor.call("losat_web2_release", handle).status, 0);
   }
+}
+
+// A record longer than LOSAT reads is refused before the reader takes memory for its letters, which the
+// module could not get. The host makes the input's bytes as they are asked for.
+function checkLongRecord(reactor) {
+  const line = 1 << 20, letters = 2 ** 31;
+  const input = {
+    length: line + letters + Math.ceil(letters / (line - 1)),
+    subarray(from, to) {
+      const bytes = Buffer.alloc(to - from, "A");
+      if (from === 0) bytes.write(">");
+      for (let end = Math.ceil((from + 1) / line) * line - 1; end < to; end += line) bytes[end - from] = 10;
+      return bytes;
+    },
+  };
+  const before = reactor.memory().buffer.byteLength;
+  const refused = reactor.call("losat_web2_register", "blastn", 1, 1, 0, input);
+  assert.deepEqual([refused.status, refused.error], [-1, "a subject record longer than 2147483647 letters is not supported by LOSAT's BLASTN"]);
+  const grown = reactor.memory().buffer.byteLength - before;
+  assert.ok(grown < 64 * 2 ** 20, `the refusal took ${grown} bytes`);
 }
 
 // describe, validate, register and scan: the responses and errors the application sees.
@@ -1356,6 +1379,7 @@ function checkSurface(reactor, native) {
   assert.deepEqual(recordAnswer(data, "register", "a first line read as data").records.map((r) => [r.id, r.length]), [["", 13]]);
   assert.equal(reactor.call("losat_web2_release", data.status).status, 0);
   checkHostReadFailure(reactor);
+  checkLongRecord(reactor);
   // scan_begin and register with parse_deflines=1 read other-molecule Seq-id records with NCBI's alphabet and
   // encoding, matching register_inputs (line RG-XT item X7-5, ABI version 15).
   for (const [program, file, plainLens, pdLens] of [

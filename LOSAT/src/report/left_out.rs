@@ -277,11 +277,12 @@ impl Write for Journaling<'_> {
             result => result,
         };
         let written = journal.note(false, written)?;
-        if !journal.again {
+        if !journal.again && written > 0 {
+            let hash = &mut journal.open_part().before;
             let mut left = written;
             for buf in bufs {
                 let of_buf = left.min(buf.len());
-                journal.open_part().before.add(&buf[..of_buf]);
+                hash.add(&buf[..of_buf]);
                 left -= of_buf;
             }
         }

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use anyhow::Result;
+use rustc_hash::FxHashMap;
 
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
@@ -159,8 +160,14 @@ pub(super) fn record_order<'a>(
 /// Whether the scope `scope` of the object names the records of the result set `all`, whose first
 /// Seq-align is the object's `first` ([`ScopeBioseqs::sam_names`]), and whether each Seq-id surely
 /// is its own name, which needs none of the scope's lookups ([`ScopeBioseqs::sam_named_alike`]).
-fn set_names(scope: &ScopeBioseqs<'_, '_>, all: &[ReadAlign<'_>], first: usize) -> (bool, bool) {
-    let own_names = scope.sam_named_alike(all);
+/// `subjects` keeps its answers between the sets of the object.
+fn set_names<'a>(
+    scope: &ScopeBioseqs<'_, '_>,
+    all: &[ReadAlign<'a>],
+    first: usize,
+    subjects: &mut FxHashMap<&'a ParsedSeqId, bool>,
+) -> (bool, bool) {
+    let own_names = scope.sam_named_alike(all, subjects);
     let named = own_names || scope.sam_names(first).is_some();
     if named {
         // NCBI's formatter makes the handles of the Seq-aligns' own ids too.
@@ -268,6 +275,7 @@ pub(super) fn print_object(
         ..inputs.scope()
     };
     let mut lookups = QueryLookups::new();
+    let mut subject_names = FxHashMap::default();
     for (q, set) in sets.iter().enumerate() {
         let first = set.start;
         let set = &alignments[set.clone()];
@@ -288,7 +296,7 @@ pub(super) fn print_object(
         // `CBlast_SAM_Formatter::Print` converts every Seq-align where the first one is a
         // Dense-diag Seq-align.
         let dendiag = all[0].variant() == "dendiag";
-        let (scope_names, own_names) = set_names(&scope, &all, first);
+        let (scope_names, own_names) = set_names(&scope, &all, first, &mut subject_names);
         let mut query_id: Option<(&ParsedSeqId, usize)> = None;
         for (at, align) in all.iter().enumerate() {
             match align.variant() {

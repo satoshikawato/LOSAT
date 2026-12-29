@@ -394,7 +394,7 @@ fn weak_keys_in(id: &ParsedSeqId, blockers: NameBlockers<'_>, trees: u32, keys: 
         return;
     };
     if text.version.is_none() {
-        keys.extend(version_keys(id).map(|(_, versioned)| versioned));
+        keys.extend(version_key(id, false));
     }
     name_find_keys(id, keys);
     if let Some((accession, prefix)) = only_name_lookup(id) {
@@ -450,14 +450,14 @@ pub(crate) fn index_keys(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
 /// that the other finds share one.
 pub(crate) fn met_keys(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     index_keys(id, &mut emit);
-    if let Some((_, other)) = version_keys(id) {
+    if let Some(other) = version_key(id, false) {
         emit(other);
     }
 }
 
 /// Calls `emit` with each key of `id` that `weak_keys` gives for the ids that find it.
 fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    if let Some((own, _)) = version_keys(id) {
+    if let Some(own) = version_key(id, true) {
         emit(own);
     }
     for_each_name_held_key(id, emit);
@@ -643,7 +643,7 @@ fn weak_match_walk<T>(held: &[(&ParsedSeqId, T)], ranks: &HandleRanks) -> Vec<Op
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
 pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
-    keys.extend(version_keys(id).map(|(own, _)| own));
+    keys.extend(version_key(id, true));
     name_held_keys(id, keys);
 }
 
@@ -651,23 +651,28 @@ pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
 /// without one) and the key of the other kind. NCBI's BLASTN writes `CScope::GetSynonyms: ... is
 /// resolved to another Bioseq` for the pair (probe `db.pd.blastn.ver`, 2026-10-31).
 pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
-    let text = id.textseq()?;
-    let mut buf = [0; KEY_PART];
-    let accession = part_hasher(
-        VERSION_KIND,
-        &upper_part(text.accession.as_ref()?, &mut buf),
-    );
-    let versioned = text.version.is_some();
+    let (accession, versioned) = version_hasher(id)?;
     Some((
         part_key(&accession, versioned),
         part_key(&accession, !versioned),
     ))
 }
 
+/// The hasher of the accession of `version_keys` and whether the Seq-id has a version.
+fn version_hasher(id: &ParsedSeqId) -> Option<(DefaultHasher, bool)> {
+    let text = id.textseq()?;
+    let mut buf = [0; KEY_PART];
+    let accession = upper_part(text.accession.as_ref()?, &mut buf);
+    Some((
+        part_hasher(VERSION_KIND, &accession),
+        text.version.is_some(),
+    ))
+}
+
 /// One key of `version_keys` of a text Seq-id with an accession: of its own kind of version
 /// (`own`), or of the other kind.
 pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
-    version_keys(id).map(|(own_kind, other_kind)| if own { own_kind } else { other_kind })
+    version_hasher(id).map(|(accession, versioned)| part_key(&accession, versioned == own))
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156

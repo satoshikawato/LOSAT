@@ -3430,7 +3430,7 @@ fn a_stopped_batch_adds_its_repeats_and_leaves_the_held_notes() {
         [repeat_of(1, Some(3), 0, 3)]
     );
     let held_before = format!("{:?}", stopped.held);
-    stopped.add_stopped_batch(&third, &[false], 2);
+    stopped.add_stopped_batch((&third, &[false]), (0..1, false), 2);
     assert_eq!(format!("{:?}", stopped.held), held_before);
     // The same batch added as a searched one changes the notes: the test is not vacuous.
     let mut added = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
@@ -3452,7 +3452,7 @@ fn a_stopped_batch_adds_its_repeats_and_leaves_the_held_notes() {
         .add_batch(&parsed_records(b">q1\nMK\n"), &[false], 0)
         .unwrap();
     let held_before = format!("{:?}", scopes.held);
-    scopes.add_stopped_batch(&parsed_records(b">q1\nMKV\n"), &[false], 1);
+    scopes.add_stopped_batch((&parsed_records(b">q1\nMKV\n"), &[false]), (0..1, false), 1);
     assert_eq!(
         QueryScopes::repeats_in(Some(&scopes), 0..9),
         [repeat_of(1, Some(2), 0, 2)]

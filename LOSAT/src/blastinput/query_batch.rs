@@ -3451,7 +3451,7 @@ impl QueryScopes {
         Some(searched)
     }
 
-    /// The batch of the input records `batch` of `input` (`add_batch_of`), whose first searched
+    /// The batch `batch` of the input records `records` (`add_batch_of`), whose first searched
     /// query is `first_searched`, that NCBI's check of a batch stops after its reader has added the
     /// batch's records to the scope and its request is made (`read_batches`' `batch_error`, whose
     /// request the program writes: `QueryBatches::stop_batch`): its repeats join the scopes', so
@@ -3464,15 +3464,12 @@ impl QueryScopes {
     /// batches before.
     fn add_stopped_batch(
         &mut self,
-        input: &[FastaRecord],
-        skipped: &[bool],
-        batch: std::ops::Range<usize>,
+        records: (&[FastaRecord], &[bool]),
+        batch: (std::ops::Range<usize>, bool),
         first_searched: usize,
     ) {
         let held = std::mem::take(&mut self.held);
-        let refusal = self
-            .add_batch_of((input, skipped), (batch, true), first_searched)
-            .err();
+        let refusal = self.add_batch_of(records, batch, first_searched).err();
         self.held = held;
         if let Some(repeats) = refusal
             .as_ref()
@@ -3590,10 +3587,8 @@ impl QueryScopes {
         believed.then(|| Self::new(QueryScopeSpan::of(subject, xml), program))
     }
 
-    /// Adds the batch of the input records `records`, whose first searched query is
-    /// `first_searched` (a new scope, or with `Run` the one scope), or LOSAT's refusal of a
-    /// record with the id of another of the scope (`ScopeRefusal`). The batch is NCBI's
-    /// (`BatchCount`); `skipped`: by record, whether a `-query_loc` range skips it.
+    /// `add_batch_of` of the batch `records`, whose caller holds no record of the batches before.
+    #[cfg(test)]
     pub(crate) fn add_batch(
         &mut self,
         records: &[FastaRecord],
@@ -3607,8 +3602,11 @@ impl QueryScopes {
         )
     }
 
-    /// `add_batch` of the records `batch` of the input records `input` (`skipped`: of each of them);
-    /// `whole`: the records before `batch` are those that the batches before added.
+    /// Adds the batch of the records `batch` of the input records `input`, whose first searched query is
+    /// `first_searched` (a new scope, or with `Run` the one scope), or LOSAT's refusal of a
+    /// record with the id of another of the scope (`ScopeRefusal`). The batch is NCBI's
+    /// (`BatchCount`); `skipped`: by record of `input`, whether a `-query_loc` range skips it; `whole`:
+    /// the records before `batch` are those that the batches before added.
     pub(crate) fn add_batch_of(
         &mut self,
         (input, skipped): (&[FastaRecord], &[bool]),
@@ -5402,8 +5400,8 @@ fn read_batches(
             if stop_error.is_some() {
                 stop_batch = Some(start..end);
                 if let Some(scopes) = query_scopes.as_mut() {
-                    let batch = input_start..input_end;
-                    scopes.add_stopped_batch(&input_records, &input.skipped, batch, start);
+                    let records = (&input_records[..], &input.skipped[..]);
+                    scopes.add_stopped_batch(records, (input_start..input_end, true), start);
                 }
             }
         }

@@ -10,7 +10,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::seqid::mask_handle::{packed_family, PackedFamily};
-use crate::seqid::model::{ParsedSeqId, TextseqId};
+use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::{exact_handle_key, OwnKeys};
 
 /// The ids of a run that LOSAT shows another way than NCBI, with a find or without:
@@ -192,10 +192,9 @@ impl KeyBits {
 /// Whether the id `id` is kept of a query too ([`NamedIds`]): a name with a lower-case letter, and every
 /// patent, whose handle does not tell its document type either.
 fn may_be_first(id: &ParsedSeqId) -> bool {
-    let name = |text: &TextseqId| text.name.as_deref();
-    let lower = |name: &[u8]| name.iter().any(u8::is_ascii_lowercase);
+    let lower = |name: &Vec<u8>| name.iter().any(u8::is_ascii_lowercase);
     id.textseq()
-        .is_none_or(|text| name(text).is_some_and(lower))
+        .is_none_or(|text| text.name.as_ref().is_some_and(lower))
 }
 
 /// An id of a query that the scope holds.

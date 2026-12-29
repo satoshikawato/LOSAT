@@ -786,7 +786,7 @@ impl QueryScope {
 /// (`add_generated_ids`, the reader's `Query_N` of the whole input, which the records hold)
 /// where the first record has no believed ids, else the ids of the records. One owner of such an
 /// index of query records: the scope at a batch's prefetch (`common::database::PrefetchQueries`;
-/// under `-parse_deflines` blastx and rpstblastn ask the run's scopes instead,
+/// under `-parse_deflines` the title loads and the translated queries ask the run's scopes instead,
 /// `QueryScopes::at_prefetch`) and the generated ids of a batch's check (`GeneratedQueries`).
 pub(crate) fn index_of_shown<'r>(
     records: impl IntoIterator<Item = (&'r str, Option<&'r BelievedIds>)>,
@@ -830,6 +830,155 @@ pub(crate) fn index_of_shown_records(
             .iter()
             .map(|record| (record.local_id.as_str(), record.believed())),
     )
+}
+
+/// The queries that NCBI's scope holds for the batch of the input records `batch` of `records`:
+/// with those before it where the formatter keeps the scope (`xml`: outfmt 5). They are the records
+/// that NCBI's reader added, those that `-query_loc` drops included, numbered in the run
+/// (`FastaRecord::local_id`).
+pub(crate) fn scope_of_input(
+    xml: bool,
+    records: &[FastaRecord],
+    batch: std::ops::Range<usize>,
+) -> crate::seqid::relation::QueryIndex {
+    let first = if xml { 0 } else { batch.start };
+    index_of_shown_records(&records[first..batch.end])
+}
+
+/// The queries of a scope as the loads of a batch ask them (`common::database::LoadScope`): the
+/// batch's own, and in outfmt 5, whose scope the formatter keeps, those of the batches before,
+/// which the run holds in one index. The two are asked one after the other, not joined: a copy
+/// of the run's index for each batch would cost its batches times its queries.
+#[derive(Default)]
+pub(crate) struct ScopeQueries<'a> {
+    batch: crate::seqid::relation::QueryIndex,
+    kept: Option<Box<dyn std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a>>,
+    /// Where the reports show the queries' ids ([`believed_queries`]) all of them, which the run's
+    /// scopes hold already ([`QueryScopes::at_prefetch`]).
+    finds: Option<crate::seqid::relation::FindsAtPrefetch<'a>>,
+}
+
+impl<'a> ScopeQueries<'a> {
+    /// The queries `batch` of a scope that keeps none before.
+    pub(crate) fn of_batch(batch: crate::seqid::relation::QueryIndex) -> Self {
+        Self {
+            batch,
+            ..Self::default()
+        }
+    }
+
+    /// The queries that the run's scopes `run`, which it has where the reports show the queries'
+    /// ids ([`believed_queries`]), hold at the prefetch of the batch of the searched query `query`
+    /// ([`QueryScopes::at_prefetch`]); where they hold none of its ids, those of `other`.
+    pub(crate) fn of_scopes(
+        run: Option<&'a QueryScopes>,
+        query: usize,
+        other: impl FnOnce() -> Self,
+    ) -> Self {
+        match run.and_then(|scopes| scopes.at_prefetch(query)) {
+            Some(finds) => Self::of_finds(finds),
+            None => other(),
+        }
+    }
+
+    /// The queries `finds` that the run's scopes hold at the batch's prefetch.
+    pub(crate) fn of_finds(finds: crate::seqid::relation::FindsAtPrefetch<'a>) -> Self {
+        Self {
+            finds: Some(finds),
+            ..Self::default()
+        }
+    }
+
+    /// The queries `kept` that the run's scope holds, the batch's among them.
+    pub(crate) fn of_run(
+        kept: impl std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a,
+    ) -> Self {
+        Self::default().and(Some(kept))
+    }
+
+    /// These queries and those of the batches before, `kept`.
+    pub(crate) fn and(
+        self,
+        kept: Option<impl std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a>,
+    ) -> Self {
+        Self {
+            kept: kept.map(|kept| Box::new(kept) as _),
+            ..self
+        }
+    }
+
+    fn any(&self, finds: impl Fn(&crate::seqid::relation::QueryIndex) -> bool) -> bool {
+        finds(&self.batch) || self.kept.as_ref().is_some_and(|kept| finds(kept))
+    }
+
+    /// Whether the scope surely finds a query (`QueryIndex::surely_finds`) by the Seq-align id of a
+    /// reported sequence with the keys `keys` and by its display id, where it has one: each by a
+    /// query of either part (an own key's find is sure whatever the other part finds).
+    pub(crate) fn surely_find_each(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
+        let shown = self.finds;
+        (self.any(|queries| queries.surely_finds(keys))
+            || shown.is_some_and(|finds| finds.surely_finds(keys)))
+            && (keys.display.is_empty()
+                || self.any(|queries| queries.surely_finds_display(keys))
+                || shown.is_some_and(|finds| finds.surely_finds_display(keys)))
+    }
+
+    /// Whether the scope finds a query, surely or not (`QueryIndex::may_find`).
+    pub(crate) fn may_find(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
+        self.any(|queries| queries.may_find(keys))
+            || self.finds.is_some_and(|finds| finds.finds(keys))
+    }
+}
+
+/// The scope of the records that a run has read, in one index that takes the records of each batch
+/// once (outfmt 5; [`ScopeQueries`]).
+#[derive(Default)]
+pub(crate) struct GrownScope {
+    /// The index and the number of records that it holds.
+    held: std::cell::RefCell<(crate::seqid::relation::QueryIndex, usize)>,
+}
+
+impl GrownScope {
+    /// The scope of the records `records`: those of the last call and the ones read since (made
+    /// again where they are fewer).
+    pub(crate) fn of(
+        &self,
+        records: &[FastaRecord],
+    ) -> std::cell::Ref<'_, crate::seqid::relation::QueryIndex> {
+        {
+            let mut held = self.held.borrow_mut();
+            if records.len() < held.1 {
+                *held = Default::default();
+            }
+            let (index, len) = &mut *held;
+            if *len < records.len() {
+                let more = records[*len..].iter();
+                add_shown(
+                    index,
+                    *len,
+                    more.map(|record| (record.local_id.as_str(), record.believed())),
+                );
+                index.settle();
+                *len = records.len();
+            }
+        }
+        std::cell::Ref::map(self.held.borrow(), |held| &held.0)
+    }
+
+    /// The queries of the batch of the input records `batch` of `records`: with those before it
+    /// where the scope keeps them (`xml`: outfmt 5).
+    pub(crate) fn of_batch(
+        &self,
+        xml: bool,
+        records: &[FastaRecord],
+        batch: std::ops::Range<usize>,
+    ) -> ScopeQueries<'_> {
+        if xml {
+            ScopeQueries::of_run(self.of(&records[..batch.end]))
+        } else {
+            ScopeQueries::of_batch(index_of_shown_records(&records[batch]))
+        }
+    }
 }
 
 /// `index_of_shown_records` of runs of records `numbered` (the first record's number, the

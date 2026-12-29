@@ -7288,7 +7288,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
 /// the version of the display id's accession, `.` the id itself, `g` it after a gi, by which NCBI
 /// looks the query up, `t` the record's two ids, a
 /// repeat of the record, `q` another id, `x` and `y` two that NCBI tells apart and LOSAT does not,
-/// after a `*` where DUST masks the query (`ahead` false
+/// `k` the id with a name, which has its key and not its handle, after a `*` where DUST masks the query (`ahead` false
 /// alone); after `own: `, of the record `gb|KCW91004|`, whose display id is its Seq-align id);
 /// then `s` a record
 /// that the `-query_loc` range skips, `r` a searched one that reports the record, `u` one that does
@@ -7331,9 +7331,10 @@ fn described_over_batches(
                 "t" => record_id.to_string(),
                 "x" => "gb|KCW91010.1|KCNA".to_string(),
                 "y" => "gb|KCW91010.1|".to_string(),
+                "k" => "gb|KCW91004|NAME".to_string(),
                 version => format!("gb|KCW91004{version}|"),
             };
-            format!(">{id} q\n{}\n", "M".repeat(n + 1))
+            format!(">{id} q{n}\n{}\n", "M".repeat(n + 1))
         })
         .collect();
     let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
@@ -7522,6 +7523,10 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
         (".1u .2r", "1"),
         (".1r .s", "1"),
         (".3s .3u qr", "0"),
+        // The key of the id alone, not the id (review RVQM V1): the version beside it.
+        ("ks .1u qr", "1"),
+        (".1u ks qr", "0"),
+        ("ks qr", "0"),
         // G1: the skipped record of the first batch, not the searched one of a later batch.
         (".1s qr | .2r", "00"),
         // G2: the searched record of the first batch, not a skipped one of a later batch.
@@ -7602,6 +7607,11 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
         (".2r .1u xu yu", "!"),
         // A skipped one that a searched one repeats, whose title LOSAT shows for both.
         (".s .u qr xu yu", "0"),
+        // The first lookup took the searched one, before a better one that the range skips was read
+        // (review RVQM V2 c); it took none, and the scope finds several of a later batch (V5).
+        (".1u qr | .2s qr xu yu", "00"),
+        ("qr xu yu | .1s .2s qr", "=!"),
+        ("qr xu yu | .1u .2u qr", "=!"),
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
     }

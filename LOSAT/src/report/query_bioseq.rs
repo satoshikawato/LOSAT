@@ -1965,32 +1965,48 @@ impl FoundShown {
         }))
     }
 
-    /// Whether the display id of the keys `keys` finds one searched query of those that NCBI has read at
-    /// the report of the searched query `query`, whatever records that the range skips it finds beside
-    /// it: LOSAT wrote the title of that one before, and refused every other find, in every run. `found`:
-    /// what the scope of `scopes` finds, of every query that the caller has read.
-    fn finds_one_searched(
+    /// Whether LOSAT wrote the title of the query `taken` for the display id `display` in the report of the
+    /// searched query `query` before too: that of the one searched query that the id finds of those read by
+    /// then, whatever records that the range skips it finds beside it. It refused every other find, in every
+    /// run. `found`: what the scope of `scopes` finds, of every query that the caller has read.
+    fn wrote_title_before(
         &mut self,
-        (keys, found): (
+        (display, keys, found): (
+            &crate::seqid::model::ParsedSeqId,
             &crate::seqid::relation::ReportedKeys,
             crate::seqid::relation::Found,
         ),
+        taken: usize,
         (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
         run: &SeenRun<'_, '_>,
     ) -> bool {
         use crate::seqid::relation::Found;
-        let read = scopes.read_records_of(query);
-        if !scopes.skips_records() && matches!(found, Found::Query { item, .. } if item < read) {
+        if scopes.numbers_queries() && matches!(found, Found::Query { item, .. } if item == taken) {
             return true;
         }
         let span = scopes.read_span_of(query);
+        let start = span.start;
         self.read_on(&span);
         let held = (&run.record, run.skipped);
         let Ok(holders) = self.span_holders(span, run.known.clone(), held) else {
             return false;
         };
         let searched = holders.searched(held.0).display_found(keys);
-        matches!(searched, Some(Found::Query { .. }))
+        let Some(Found::Query { item, .. }) = searched else {
+            return false;
+        };
+        let before = holders.holder(item);
+        let record = |holder| holder_record(holder, start, held.0, held.1);
+        let (Some(before), Some(shown)) = (record(before), record(taken)) else {
+            return false;
+        };
+        // A query that repeats a skipped record has its title, whose handle that `display` finds it has.
+        let mut found = shown.bioseq_ids().iter();
+        let repeats = |id: &_| {
+            crate::seqid::relation::scope_finds(id, display)
+                && has_handle_of(before.bioseq_ids(), id)
+        };
+        before.title == shown.title || found.any(repeats)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
@@ -2008,7 +2024,7 @@ impl FoundShown {
     /// looked the id up first ([`Described::Maybe`]), only what the first that may have and the first that surely
     /// did find alike. `Err` where LOSAT does not write the find ([`NotNoted`]), and where that
     /// first lookup took another Bioseq for the id of a searched query of a later batch
-    /// ([`check_replaced_queries`]), or a find that LOSAT refused before ([`Self::finds_one_searched`])
+    /// ([`check_replaced_queries`]), or a find that LOSAT refused before ([`Self::wrote_title_before`])
     /// in a run whose reports show an id another way than NCBI's (`QueryScopes::refuses_shown_line`). Where a query repeats the record (`twin`, [`Named::Twin`]) and
     /// no lookup took another one (`QueryScopes::taken_at`), nothing is noted: the repeat's
     /// contents are the record's. Nothing where no report looked the id up
@@ -2025,47 +2041,46 @@ impl FoundShown {
         run: &SeenRun<'_, '_>,
         (lookup, twin, to): (DisplayLookup, bool, NoteTo),
     ) -> Result<(), NotNoted> {
-        use crate::seqid::relation::Found;
-        // Before, LOSAT refused what is not a find of one searched query, in every run, also where no line
-        // writes it (`-num_descriptions 0`).
-        if !twin
-            && lookup == DisplayLookup::Lines
-            && !self.finds_one_searched((keys, found), (scopes, query), run)
-            && scopes.refuses_shown_line()
-        {
-            return Err(NotNoted::NoHolder);
-        }
+        let line = !twin && lookup == DisplayLookup::Lines;
         let first = self.first_reports.described(keys, query, lookup);
-        if first.possible > query {
+        let written = first.possible <= query;
+        if !written && !line {
             return Ok(());
         }
-        // The two reports, one report where the caller knows the first.
-        let lookups = [first.possible, first.sure.min(query)];
+        // The two reports, one report where the caller knows the first; where no line looks the id up,
+        // this one, for the refusal alone.
+        let lookups = match written {
+            true => [first.possible, first.sure.min(query)],
+            false => [query; 2],
+        };
         let lookups = &lookups[..1 + usize::from(lookups[0] != lookups[1])];
-        let mut picks = [None; 2];
-        // The query of another Bioseq that DUST bound the id to at each of the two.
-        let mut bound = [None; 2];
-        let dusted = self.dusted.of(scopes.read_span_of(query).start).is_some();
-        if dusted {
-            for (at, &of) in lookups.iter().enumerate() {
-                let pick = self.read_pick((display, keys, found), of, (scopes, query), run)?;
-                picks[at] = pick;
-                if !pick.is_some_and(|pick| pick.alone) {
-                    let span = scopes.read_span_of(of);
-                    bound[at] = self.dust_takes_other(display, pick, span, run)?;
+        let looked = self.looked_up(
+            (display, keys, found),
+            lookups,
+            (scopes, query),
+            (run, twin),
+        );
+        if line {
+            // What LOSAT refused before in every run stays so in a run whose ids NCBI shows otherwise.
+            let shown = match &looked {
+                Ok(Some((picks, bound))) => {
+                    (bound[0]).or_else(|| picks[0].and_then(|pick| pick.holder.ok()))
                 }
+                _ => None,
+            };
+            let before = shown.is_some_and(|shown| {
+                self.wrote_title_before((display, keys, found), shown, (scopes, query), run)
+            });
+            if !before && scopes.refuses_shown_line() {
+                return Err(NotNoted::NoHolder);
             }
         }
-        let took_other =
-            |&of: &usize| scopes.taken_at(of, &keys.display, &keys.display_weak) == Some(true);
-        if twin && bound == [None; 2] && !lookups.iter().any(took_other) {
+        if !written {
             return Ok(());
         }
-        if !dusted {
-            for (at, &of) in lookups.iter().enumerate() {
-                picks[at] = self.read_pick((display, keys, found), of, (scopes, query), run)?;
-            }
-        }
+        let Some((picks, bound)) = looked? else {
+            return Ok(());
+        };
         let taken = |at: usize| {
             let (weak, holder) = picks[at].map(ReadPick::taken)?;
             Some((bound[at].map_or(holder, Ok), weak))
@@ -2098,6 +2113,48 @@ impl FoundShown {
             run.protein,
             (lookup, to),
         )
+    }
+
+    /// What the lookups of the display id `display` at the reports of the one or two queries `lookups` take
+    /// ([`Self::read_pick`]), and the query of another Bioseq that DUST bound the id to before each
+    /// ([`Self::dust_takes_other`]); `None` where a query repeats the record (`twin`) and no lookup took
+    /// another one.
+    #[allow(clippy::type_complexity)]
+    fn looked_up(
+        &mut self,
+        (display, keys, found): (
+            &crate::seqid::model::ParsedSeqId,
+            &crate::seqid::relation::ReportedKeys,
+            crate::seqid::relation::Found,
+        ),
+        lookups: &[usize],
+        (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
+        (run, twin): (&SeenRun<'_, '_>, bool),
+    ) -> Result<Option<([Option<ReadPick>; 2], [Option<usize>; 2])>, NotNoted> {
+        let mut picks = [None; 2];
+        let mut bound = [None; 2];
+        let dusted = self.dusted.of(scopes.read_span_of(query).start).is_some();
+        if dusted {
+            for (at, &of) in lookups.iter().enumerate() {
+                let pick = self.read_pick((display, keys, found), of, (scopes, query), run)?;
+                picks[at] = pick;
+                if !pick.is_some_and(|pick| pick.alone) {
+                    let span = scopes.read_span_of(of);
+                    bound[at] = self.dust_takes_other(display, pick, span, run)?;
+                }
+            }
+        }
+        let took_other =
+            |&of: &usize| scopes.taken_at(of, &keys.display, &keys.display_weak) == Some(true);
+        if twin && bound == [None; 2] && !lookups.iter().any(took_other) {
+            return Ok(None);
+        }
+        if !dusted {
+            for (at, &of) in lookups.iter().enumerate() {
+                picks[at] = self.read_pick((display, keys, found), of, (scopes, query), run)?;
+            }
+        }
+        Ok(Some((picks, bound)))
     }
 
     /// Notes, before the checks of the batch of BLASTN's from the searched query `first`, which of its
@@ -6049,9 +6106,9 @@ fn check_twin(
     let keys = subject.reported_keys();
     let first = seen.first_report(keys, query);
     let takes_other = |writer: &FoundWriter<'_>| {
-        writer.first_own_lookup(first).is_some_and(|first| {
-            scopes.taken_at(first, &keys.own, &keys.weak) == Some(true)
-        })
+        writer
+            .first_own_lookup(first)
+            .is_some_and(|first| scopes.taken_at(first, &keys.own, &keys.weak) == Some(true))
     };
     if (run.writers).is_some_and(|writers| writers.writers.iter().any(takes_other)) {
         return Err(named.generated_refusal(subject, program, ""));

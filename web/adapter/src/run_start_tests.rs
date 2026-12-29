@@ -5,7 +5,7 @@
 
 use super::psiblast_xml2_tests::{database_run, losat_dir, read};
 use super::*;
-use crate::emit::{PLACE_NOWHERE, STREAM_ARCHIVE, STREAM_MESSAGES};
+use crate::emit::{PLACE_NOWHERE, STREAM_ARCHIVE, STREAM_DISCARD, STREAM_MESSAGES};
 use std::collections::BTreeMap;
 
 /// The inputs of each program (`LOSAT/tests/fasta/outfmt11`, as the command line's tests).

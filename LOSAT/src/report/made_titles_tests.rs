@@ -4,6 +4,14 @@
 use super::*;
 use crate::report::archive::bioseq::SeqLocStrand;
 
+/// [`MadeTitles::of_run`] of the `-subject` records `subjects` alone, without a query.
+fn of_subjects<'r>(
+    subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
+    protein: bool,
+) -> Option<MadeTitles> {
+    MadeTitles::of_run(subjects, (std::iter::empty(), false), protein)
+}
+
 impl MadeTitles {
     /// The refusal of the first find of `MadeTitles::batch_finds`.
     fn refuse_batch<'r>(
@@ -57,7 +65,7 @@ fn scope(records: &[(ParsedSeqId, bool)]) -> Option<MadeTitles> {
     let titled = records
         .iter()
         .map(|(ids, titled)| (Some(ids), title(*titled)));
-    MadeTitles::of(titled, true)
+    of_subjects(titled, true)
 }
 
 const X: &str = "AAA00001";
@@ -233,7 +241,7 @@ fn each_format_titles_its_records() {
     let reads = |_| {
         Ok(PairwiseReads {
             hits: vec![vec![4], vec![5, 6], vec![7]],
-            described: vec![1],
+            described: vec![(1, 0)],
             aligned: 2,
         })
     };
@@ -306,14 +314,14 @@ fn a_line_looks_its_title_up_by_the_id_it_shows() {
             (Some(&with_gi), first_title),
             (Some(&untitled), title(false)),
         ];
-        let mut run = MadeTitles::of(records.into_iter(), true).unwrap();
+        let mut run = of_subjects(records.into_iter(), true).unwrap();
         run.refuse_batch(by, [], [1], hits(&[1]), true, "BLASTP")?;
         run.refuse_batch(by, [], [0], vec![vec![first]], true, "BLASTP")
     };
     run(TitledBy::Hits, Titled::Hit(0), b"t").unwrap();
     assert!(run(TitledBy::Lines, Titled::Line(0), b"t").is_err());
     let records = [(Some(&with_gi), &b"t"[..]), (Some(&untitled), b"")];
-    let mut scope = MadeTitles::of(records.into_iter(), true).unwrap();
+    let mut scope = of_subjects(records.into_iter(), true).unwrap();
     // The third query's line, once for it: the record keeps its place in the report.
     let titled = vec![vec![], hits(&[1]).remove(0), vec![Titled::Line(0)]];
     let find = |at| RecordFind {
@@ -376,7 +384,7 @@ fn call_warnings(outfmt: &str, calls: &[&[(&str, bool, &[usize])]]) -> Vec<Vec<T
         (ids(gb(X, Some(1))), title(false)),
     ];
     let subjects = records.iter().map(|(ids, title)| (Some(ids), *title));
-    let start = MadeTitles::of(subjects, true);
+    let start = of_subjects(subjects, true);
     let mut run = RunTitles::default();
     let mut warnings: Vec<_> = calls
         .iter()
@@ -394,7 +402,7 @@ fn call_warnings(outfmt: &str, calls: &[&[(&str, bool, &[usize])]]) -> Vec<Vec<T
                 |query| {
                     Ok(PairwiseReads {
                         hits: hits(query).into_iter().map(|hit| vec![hit]).collect(),
-                        described: (0..hits(query).len()).collect(),
+                        described: (0..hits(query).len()).map(|hit| (hit, 0)).collect(),
                         aligned: hits(query).len(),
                     })
                 },
@@ -477,7 +485,7 @@ fn a_records_title_warns_of_a_query() {
     let (x, x1) = (ids(gb(X, None)), ids(gb(X, Some(1))));
     let subjects = [(Some(&x1), title(false))];
     let queries = [(Some(&x), title(true))];
-    assert!(MadeTitles::of(subjects.into_iter(), true).is_none());
+    assert!(of_subjects(subjects.into_iter(), true).is_none());
     let run = MadeTitles::of_run(subjects.into_iter(), (queries.into_iter(), false), true);
     let mut run = run.unwrap();
     run.batch_finds(

@@ -566,7 +566,7 @@ impl TitledBy {
                 let reads = read(query)?;
                 let lines = reads.described.iter();
                 let mut titled: Vec<Titled> = lines
-                    .filter_map(|&hit| reads.hits[hit].first().copied().map(Titled::Line))
+                    .filter_map(|&(hit, nth)| reads.hits[hit].get(nth).copied().map(Titled::Line))
                     .collect();
                 if self == TitledBy::LinesAndAlignments {
                     let aligned = reads.hits.iter().take(reads.aligned).flatten();
@@ -580,17 +580,9 @@ impl TitledBy {
 
 impl MadeTitles {
     /// The scope of a run of the `-subject` records `subjects` (`protein`: their molecule), each with
-    /// its ids and its title; `None` where no title made of one looks up another handle than its own, so
-    /// that nothing is kept for the run.
-    pub fn of<'r>(
-        subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,
-        protein: bool,
-    ) -> Option<Self> {
-        MadeTitles::of_run(subjects, (std::iter::empty(), false), protein)
-    }
-
-    /// [`MadeTitles::of`] a run that reads the queries `queries`, whose handles a title made of a
-    /// record looks up too; `query_titles`: a format of the run makes the queries' own titles
+    /// its ids and its title, that reads the queries `queries`, whose handles a title made of a record
+    /// looks up too; `None` where no title made of one looks up another handle than its own, so that
+    /// nothing is kept for the run. `query_titles`: a format of the run makes the queries' own titles
     /// ([`TitledBy::titles_queries`]).
     pub fn of_run<'r>(
         subjects: impl Iterator<Item = (Option<&'r BelievedIds>, &'r [u8])> + Clone,

@@ -5479,6 +5479,23 @@ fn answers_at_open(
     ))
 }
 
+/// Whether a run of the arguments `args` that writes the reports of `outputs` looks the names of
+/// its subjects' taxids up (`TaxNameReads::of_formats`): asked for the database of `-db`
+/// (`open_search_database`) and for deltablast's domain database (`DeltaRun::set_settings`).
+fn looks_tax_names_up(
+    args: &BlastpArgs,
+    resolved: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+) -> bool {
+    args.psiblast_pssm
+        .as_ref()
+        .map_or(
+            crate::algorithm::common::database::TaxNameReads::NONE,
+            |pssm| pssm.tax_name_reads(resolved.archive_after_prefetch()),
+        )
+        .of_formats(outputs.formats.iter().map(|format| format.outfmt))
+}
+
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
 /// search without `-db`), and what the requested reports ask of it. The open's lines that NCBI
@@ -5526,6 +5543,7 @@ fn open_search_database(
                     diagnostics_archive,
                 ),
             )?
+            .reading_tax_names(looks_tax_names_up(args, resolved, outputs))
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
@@ -5712,7 +5730,10 @@ fn search_cli(
     let mut resolved = args.check_options(outputs.diagnostics)?;
     // deltablast opens its domain database where its first domain search needs it.
     if let Some(delta) = resolved.delta.as_deref() {
-        delta.set_settings(settings.clone());
+        delta.set_settings(
+            settings.clone(),
+            looks_tax_names_up(&args, &resolved, outputs),
+        );
     }
     // rpsblast: NCBI's check of the database's frequency ratios comes between the options and
     // the database (`rps_hooks::check_freq_ratio_file`).
@@ -8047,7 +8068,8 @@ fn write_prolog(
     // taxonomy database that it cannot find (`tabular::write_tabular_prolog_warning`); its line
     // of the field names comes with outfmt 0 to 4's prolog (`write_pairwise_prologs`), after
     // LOSAT's refusals of the set-up below and before those of a query batch or its report.
-    for format in outputs.formats.iter() {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    for (index, format) in outputs.formats.iter().enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -8058,12 +8080,15 @@ fn write_prolog(
                 Some(database) => database.taxdb_found(),
                 None => args.subject_taxdb_found,
             };
-            super::tabular::write_tabular_prolog_warning(
-                spec,
-                taxdb_found,
-                args.app.ncbi_name(),
+            let mut stderr = crate::api::local_blast::run_part_stderr(
+                (&mut outputs.later_warnings, index, later_search),
+                Some(index) == first,
                 &mut *outputs.diagnostics,
-            )?;
+            );
+            let name = args.app.ncbi_name();
+            crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+                super::tabular::write_tabular_prolog_warning(spec, taxdb_found, name, &mut stderr)
+            })?;
         }
     }
     // LOSAT's refusals of the masked search (`ResolvedMask::check_losat_limits`) come where NCBI
@@ -8101,7 +8126,9 @@ fn write_prolog(
     }
     // The outfmt 0 to 4 prolog and outfmt 20's line of the field names, before the first batch is
     // read and its request written (`write_pairwise_prologs`), as in every program.
-    write_pairwise_prologs(args, subject_source, subject_label, outputs, true)
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_pairwise_prologs(args, subject_source, subject_label, outputs, true)
+    })
 }
 
 /// The search after its prologs (`write_prolog`), of the queries `query_records` (read after them
@@ -8504,8 +8531,10 @@ fn search_after_formatter(
     // another Seq-id (`QueryScopes::xml_failing_query` of the batches' scopes); the
     // search strategy's file then holds the requests up to that
     // batch's (probe 7 of RG-F1, probe K4f of line RG), whichever call writes them. A held report
-    // that fails at the run's end, or a run that stops before, writes every request it makes.
-    if let Some(strategy) = args.strategy.as_ref() {
+    // that fails at the run's end, or a run that stops before, writes every request it makes, as a
+    // call's shared search, which goes on for its other formats (`ends_at_xml_failure`).
+    let strategy = args.strategy.as_ref();
+    if let Some(strategy) = strategy.filter(|_| outputs.ends_at_xml_failure()) {
         if let Some(end) = blastp_xml_matrix_failure(&args, outputs, database.is_some())
             .and_then(|failure| batches.xml_matrix_request_end(failure))
         {
@@ -16010,7 +16039,7 @@ fn report_call(
     // The search strategy's requests of the call's batches (`-export_search_strategy`): NCBI has
     // written every one of them before it formats them, so they are written here (`CallRequests`;
     // a matrix name that the XML formats do not know stops them after the batch whose formatting
-    // fails, `search_after_formatter`), or up to the batch whose search throws
+    // fails where that ends the run, `search_after_formatter`), or up to the batch whose search throws
     // `subject_start_exception`.
     if let Some(call) = reports.call_requests {
         call.end_at(subject_start_batch.map_or(query_records.len(), |batch| batch.searched.end))?;
@@ -16298,9 +16327,9 @@ fn report_call(
         let side_sink = format.sink.side_files().cloned();
         // The taxonomy database's messages of XML2 and JSON, and of the organism report's
         // lookups, go to the format's standard error at every format (`stderr`: the diagnostics,
-        // or a later format's receiver where the caller gives one), and the archive saves the
-        // warnings of its batches' queries; so do the Seq-annots' posts of the bytes that NCBI's
-        // stream replaces (`seqalign::write_query_to`). What each format's reports write to
+        // or a later format's receiver, or nowhere where the caller gives none), and the archive
+        // saves the warnings of its batches' queries; so do the Seq-annots' posts of the bytes that
+        // NCBI's stream replaces (`seqalign::write_query_to`). What each format's reports write to
         // standard error also goes to the caller's receiver of the format
         // (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
         // The first format's writer also writes the texts of the subjects that the reports
@@ -16320,7 +16349,7 @@ fn report_call(
         // writes its throw answer's reads' texts (`ReportedPrefetch::other_posts`), not the
         // first's.
         let by_other = by_other_of(format_index);
-        let (mut stderr, later_lines) = receivers.stderr(
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
             (outfmt == BlastpReport::Archive, by_other),
             &shared_posts,
@@ -16351,7 +16380,8 @@ fn report_call(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(&prefetched.title_decodes));
             let of = (first_lines.is_some(), by_other);
@@ -16377,6 +16407,10 @@ fn report_call(
         if let Err(error) = format.refusal.check(format_result) {
             output_result = Err(error);
             break;
+        }
+        // The archive after a first format that stopped alone has the posts of every query.
+        if let (true, Some(warnings)) = (format.refusal.refused(), warnings.as_mut()) {
+            warnings.hold_unreached()?;
         }
         // The archive that failed alone ended its own run here (`ArchiveHandle::end_run`).
         if let (BlastpReport::Archive, true, Some(handle)) =

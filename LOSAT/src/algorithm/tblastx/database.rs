@@ -83,6 +83,12 @@ impl TblastxDatabase {
         self
     }
 
+    /// Whether the search looks its subjects' names up (`SeqDb::set_reads_tax_names`).
+    pub(crate) fn reading_tax_names(mut self, reads_tax_names: bool) -> Self {
+        self.db.set_reads_tax_names(reads_tax_names);
+        self
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     /// Sets whether the search's scan of the database stops at the first sequence of negative
     /// length (NCBI's multithreaded DB-split scan, `SeqDb::set_mt_stop_at_negative`).

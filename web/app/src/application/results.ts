@@ -38,6 +38,7 @@ import { subjectValues, type SubjectTable, type SubjectValues } from '../domain/
 import { toolTakesValue } from '../domain/tools';
 import type { RunStore, ToolRunStore } from '../ports/data';
 import { NotMadeError, type AnyRunView, type AppState, type MadeOutput, type RunView, type ToolRunView } from './coordinator';
+import type { CandidateSource } from './candidates';
 import { archiveOf, failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
 import type { HitRecord, HitRun, HitSource } from './sequence-files';
 import { Store } from './store';
@@ -601,6 +602,20 @@ export class ResultsBrowser {
       this.rows.set(row, fields);
     }
     return fields;
+  }
+
+  /** `hitSources` of HSPs taken as candidates, with what the list and the alignments need besides: the run's title, their index and outfmt 6 rows. */
+  candidateSources(ids: readonly HspId[]): readonly CandidateSource[] {
+    const sources = this.hitSources(ids);
+    const loaded = this.state.get().loaded!;
+    const { title } = loaded.run.snapshot;
+    const run = sources.length === 0 ? undefined : { ...sources[0]!.run, ...(title === undefined ? {} : { title }) };
+    return sources.map((source) => {
+      const { qIdx, round, rank } = source.id;
+      const at = this.rowOf(loaded, qIdx, round, rank)!;
+      const row = this.row(at, loaded);
+      return { ...source, run: run!, index: loaded.index.table.index[at]!, alignmentLength: Number(row.length), row };
+    });
   }
 
   /**

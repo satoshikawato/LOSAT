@@ -497,7 +497,8 @@ web-wait	web/app/tests/e2e/announce.spec.ts	waitForTimeout	1	1
 web-wait	web/app/tests/e2e/dotplot-touch.spec.ts	waitForTimeout	5	5	
 web-wait	web/app/tests/e2e/results.spec.ts	waitForTimeout	3	3	
 web-wait	web/app/tests/e2e/screens.spec.ts	waitForTimeout	2	2	
-web-wait	web/app/tests/e2e/search.spec.ts	waitForTimeout	2	2	
+web-wait	web/app/tests/e2e/search.spec.ts	waitForTimeout	1	1	
+web-wait	web/app/tests/e2e/support/stored-results.ts	waitForTimeout	1	1	
 web-wait	web/app/tests/e2e/unavailable.spec.ts	waitForTimeout	4	4	
 web-wait	web/app/tests/e2e/walk/steps.ts	settle-helper	1	1	
 web-wait	web/app/tests/e2e/walk/steps.ts	waitForTimeout	1	0	wqa/walk-nightly (the full walk's steps): the time a step keeps the tab hidden is the step's draw (hide; the page reports runs only after 1 s hidden, web/app/src/application/attention.ts minHiddenMs), not a state to wait for (no NCBI counterpart: LOSAT Web's own form)

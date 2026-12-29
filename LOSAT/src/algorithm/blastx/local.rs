@@ -21,7 +21,9 @@ use super::{
     subjects::Subjects,
 };
 use crate::algorithm::common::database::library_subject;
-use crate::api::local_blast::{FormatProbe, FoundSubject, ReportOutputs, ReportedSubject};
+use crate::api::local_blast::{
+    run_part_stderr, FormatProbe, FoundSubject, ReportOutputs, ReportedSubject,
+};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
 use crate::blastinput::fasta_reader;
@@ -862,6 +864,10 @@ fn write_run(
             .with_batch_keys(batch_keys)
         })
     }));
+    // The first format that the search writes, as in its batches and epilogs.
+    let first = crate::api::local_blast::FormatRefusal::first_written(
+        refusals.iter().map(|refusal| &**refusal),
+    );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
     for (index, (writer, options)) in writers.iter_mut().zip(resolved).enumerate() {
         // A format that failed alone before (the `-db` list's sums, a `-subject` record's ids) has
@@ -869,27 +875,25 @@ fn write_run(
         if refusals[index].refused() {
             continue;
         }
-        let mut quiet = io::sink();
         let caller_posts = html_posts
             .as_deref_mut()
             .map(|posts| posts as &mut dyn Write);
         // A later format's `-html` prolog posts its references' reads as a run of it alone, also
         // without a receiver (`report::write_prolog`'s `html_posts`; line RG T4a2 fix round 2,
         // review c C3).
-        let (mut warnings, posts) = if index == 0 || later.is_some() {
+        let (mut warnings, posts) = if Some(index) == first || later.is_some() {
             let place = (&mut *later, index, later_search);
-            let warnings = run_part_stderr(place, index == 0, &mut **diagnostics, &mut quiet);
+            let warnings = run_part_stderr(place, Some(index) == first, &mut **diagnostics);
             (warnings, caller_posts)
         } else {
             let posts =
                 crate::report::query_warnings::html_posts_sink(caller_posts, &mut **diagnostics);
-            (
-                crate::api::local_blast::ReportStderr::Diagnostics(&mut quiet),
-                Some(posts),
-            )
+            (crate::api::local_blast::ReportStderr::Dropped, Some(posts))
         };
-        report::write_prolog(writer, &mut warnings, posts, options, subjects, &shown)
-            .map_err(report_error)?;
+        crate::report::query_warnings::unsaved(archive, || {
+            report::write_prolog(writer, &mut warnings, posts, options, subjects, &shown)
+        })
+        .map_err(report_error)?;
         if let Some(document) = &mut documents[index] {
             let mut start = Vec::new();
             document.document_mut().start(&mut start);
@@ -1191,14 +1195,9 @@ fn write_run(
                 handle.set_format(index, options.outfmt == 11);
             }
             // The warnings of the batch's queries are written once, with the first format that
-            // is written; NCBI's posts of the bytes that a Seq-annot's stream replaces (outfmt 8,
-            // 9; the only text that their writer writes to it, `seqalign::write_blastx_seqalign`)
-            // at every format, as the other programs write them.
+            // is written.
             let mut quiet = io::sink();
             let report_format = app::ReportFormat::from_number(i32::from(options.outfmt));
-            let seq_annot = report_format
-                .and_then(crate::report::serial::SerialFormat::of)
-                .is_some();
             let warns = !warned;
             let shown = shown.with_titles(warns.then_some(&made_titles));
             // Each format's standard error of the batch's reports also goes to the caller's
@@ -1230,10 +1229,8 @@ fn write_run(
                 .as_deref_mut()
                 .map(|posts| posts as &mut dyn Write);
             let mut copied;
-            // The BLAST archive's posts go with the format's standard error where it has a
-            // receiver, else to the diagnostics (the archive after the first format of a call
-            // without receivers too).
-            let received = receivers.copy.is_some() || receivers.own.is_some();
+            // Without receivers a later format's standard error goes nowhere
+            // (`LaterReceivers::dropped`).
             let (warnings, report_posts): (&mut dyn Write, Option<&mut dyn Write>) = match receivers
             {
                 crate::api::local_blast::LaterReceivers {
@@ -1253,7 +1250,7 @@ fn write_run(
                     own: Some(receiver),
                     ..
                 } => (receiver, caller_posts.take()),
-                _ if warns || seq_annot => (&mut shared, caller_posts.take()),
+                _ if warns => (&mut shared, caller_posts.take()),
                 _ => (&mut quiet, Some(caller_posts.take().unwrap_or(&mut shared))),
             };
             // The values of a custom tabular field list are each format's (`reported_batch`
@@ -1303,10 +1300,7 @@ fn write_run(
                         names,
                     },
                     writer,
-                    match received {
-                        true => warnings,
-                        false => &mut shared,
-                    },
+                    warnings,
                 )
                 .map_err(archive_error)
                 .and_then(|()| writer.flush().map_err(Into::into));
@@ -1494,10 +1488,8 @@ fn write_run(
         if let Some(handle) = archive {
             handle.set_muted(options.outfmt != 11);
         }
-        let mut quiet = io::sink();
         let place = (&mut *later, index, later_search);
-        let mut warnings =
-            run_part_stderr(place, Some(index) == first, &mut **diagnostics, &mut quiet);
+        let mut warnings = run_part_stderr(place, Some(index) == first, &mut **diagnostics);
         if let ShownSubjects::Fasta { parsed, .. } = &shown {
             parsed.arrive_at_epilog(index, options.app.name(), documents[index].as_mut());
         }
@@ -1578,8 +1570,7 @@ fn write_read_post(
     for (place, &(index, by_other)) in formats.iter().enumerate() {
         if by_other.is_some() && written.is_ok() {
             let of = (&mut *later, index, later_search);
-            let mut quiet = io::sink();
-            let mut stderr = run_part_stderr(of, place == 0, &mut *diagnostics, &mut quiet);
+            let mut stderr = run_part_stderr(of, place == 0, &mut *diagnostics);
             written = post.write_own(None, false, by_other, &mut stderr);
         }
     }
@@ -1609,47 +1600,10 @@ fn write_prefetch_posts(
     for (place, &(index, by_other)) in formats.iter().enumerate() {
         if by_other.is_none() {
             let of = (&mut *later, index, later_search);
-            run_part_stderr(of, place == 0, &mut *diagnostics, &mut io::sink()).write_all(posts)?;
+            run_part_stderr(of, place == 0, &mut *diagnostics).write_all(posts)?;
         }
     }
     Ok(())
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
-/// Where the prolog and the epilog of the format at `index` write their standard error (the
-/// warnings of the formatters that they make, `x_CheckTaxDB`): as its batches' reports, to the
-/// caller's receiver of the format (`local_blast::later_receivers`), and for the call's `first`
-/// written format, not in a later search of the call, to the diagnostics too. Without receivers
-/// the first format's go to the diagnostics and a later one's nowhere (`quiet`).
-fn run_part_stderr<'s>(
-    (later, index, later_search): (
-        &'s mut Option<&mut [crate::api::local_blast::LaterPosts]>,
-        usize,
-        bool,
-    ),
-    first: bool,
-    diagnostics: &'s mut dyn Write,
-    quiet: &'s mut io::Sink,
-) -> crate::api::local_blast::ReportStderr<'s> {
-    use crate::api::local_blast::{later_receivers, LaterReceivers, ReportStderr};
-    // `None`: only the queries' warnings, which neither part writes, ask for the format.
-    let copies = first && !later_search;
-    match later_receivers(|| None, later, index, later_search, copies) {
-        LaterReceivers {
-            copy: Some(receiver),
-            ..
-        } => ReportStderr::Copied {
-            diagnostics,
-            receiver,
-            shared_posts: None,
-        },
-        LaterReceivers {
-            own: Some(receiver),
-            ..
-        } => ReportStderr::Own(receiver),
-        _ if first => ReportStderr::Diagnostics(diagnostics),
-        _ => ReportStderr::Diagnostics(quiet),
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
@@ -1793,6 +1747,10 @@ fn search_database(
         &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
         args.program(),
     )?
+    .reading_tax_names(
+        crate::algorithm::common::database::TaxNameReads::NONE
+            .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+    )
     .showing_gis(args.show_gis)
     .after_calls(args.first_query_ordinal > 0)
     .keeping_scope(

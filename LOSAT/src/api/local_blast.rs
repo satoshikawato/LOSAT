@@ -1111,6 +1111,11 @@ pub(crate) struct LaterReceivers<'s> {
     /// else its reports write goes here and not to the diagnostics (`ReportStderr::Apart`), with
     /// the queries' result warnings where it writes them (`query_warnings`), as a later format's.
     pub(crate) later_search_first: Option<&'s mut Vec<u8>>,
+    /// The caller has no receivers, and another format writes the search's posts: what the
+    /// format's reports write goes nowhere (`ReportStderr::Dropped`), as the diagnostics are the
+    /// first format's (`docs/decisions/OWNER_DECISIONS.d/2285.md`, the row of
+    /// `ReportOutputs::call_posts`).
+    pub(crate) dropped: bool,
 }
 
 impl<'s> LaterReceivers<'s> {
@@ -1135,13 +1140,17 @@ impl<'s> LaterReceivers<'s> {
     /// its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the call's first
     /// format's (`common::database::FormatBatches::by_other`), whose reads' texts a later format's
     /// own lines write (`LaterLines::Own`); `None` where they prefetch as the first's.
+    ///
+    /// The last value gives the diagnostics back where the format's standard error goes nowhere
+    /// (`dropped`): the posts of a `-html` report go there at every format of a call
+    /// (`QueryWarnings::with_html_posts`), where the caller does not take them apart.
     pub(crate) fn stderr<'d>(
         self,
         diagnostics: &'d mut dyn Write,
         (archive, by_other): (bool, Option<usize>),
         shared_posts: &'d std::cell::Cell<bool>,
         handle: Option<&'d crate::report::archive::ArchiveHandle>,
-    ) -> (ReportStderr<'d>, LaterLines)
+    ) -> (ReportStderr<'d>, LaterLines, Option<&'d mut dyn Write>)
     where
         's: 'd,
     {
@@ -1156,6 +1165,7 @@ impl<'s> LaterReceivers<'s> {
                     shared_posts: Some(shared_posts),
                 },
                 LaterLines::None,
+                None,
             ),
             LaterReceivers {
                 own: Some(receiver),
@@ -1169,6 +1179,7 @@ impl<'s> LaterReceivers<'s> {
                     reads: !archive,
                     by_other,
                 },
+                None,
             ),
             LaterReceivers {
                 later_search_first: Some(receiver),
@@ -1185,8 +1196,16 @@ impl<'s> LaterReceivers<'s> {
                     true => LaterLines::Results,
                     false => LaterLines::None,
                 },
+                None,
             ),
-            _ => (ReportStderr::Diagnostics(diagnostics), LaterLines::None),
+            LaterReceivers { dropped: true, .. } => {
+                (ReportStderr::Dropped, LaterLines::None, Some(diagnostics))
+            }
+            _ => (
+                ReportStderr::Diagnostics(diagnostics),
+                LaterLines::None,
+                None,
+            ),
         }
     }
 }
@@ -1215,8 +1234,11 @@ pub(crate) enum LaterLines {
 
 /// Where a format's reports write their standard error (`LaterReceivers::stderr`).
 pub(crate) enum ReportStderr<'s> {
-    /// The diagnostics (no receiver: the command line, a caller without receivers).
+    /// The diagnostics (no receiver: the command line, the first format of a caller without
+    /// receivers).
     Diagnostics(&'s mut dyn Write),
+    /// Nowhere: a later format of a caller without receivers (`LaterReceivers::dropped`).
+    Dropped,
     /// The diagnostics, each byte written there also copied to the format's receiver, which notes
     /// it as a copy (`LaterPosts::copy`), except
     /// while `shared_posts` is on (the search's posts that the run of every format writes,
@@ -1244,6 +1266,7 @@ impl Write for ReportStderr<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             ReportStderr::Diagnostics(diagnostics) => diagnostics.write(buf),
+            ReportStderr::Dropped => Ok(buf.len()),
             ReportStderr::Copied {
                 diagnostics,
                 receiver,
@@ -1279,7 +1302,7 @@ impl Write for ReportStderr<'_> {
             ReportStderr::Diagnostics(diagnostics)
             | ReportStderr::Copied { diagnostics, .. }
             | ReportStderr::Apart { diagnostics, .. } => diagnostics.flush(),
-            ReportStderr::Own(_) => Ok(()),
+            ReportStderr::Own(_) | ReportStderr::Dropped => Ok(()),
         }
     }
 }
@@ -1302,6 +1325,7 @@ impl Write for ReportStderr<'_> {
 ///   line WUX, 2026-12-15, Owner-delegated: the queries' result warnings and the BLAST archive's
 ///   posts; the texts of its reads and its writer's lines went to the diagnostics, where the
 ///   caller counted them as every format's: line WQA's walk F2, L3, 2026-12-26).
+/// - `dropped`: without receivers, any format but `first`: its reports' standard error goes nowhere.
 ///
 /// One meaning for every program and format, the first one included (line WQA's walk F2, plan C',
 /// coordinator decision of 2026-12-24, Owner-delegated): before, a later format's receiver held the
@@ -1317,7 +1341,10 @@ pub(crate) fn later_receivers<'s>(
 ) -> LaterReceivers<'s> {
     use crate::blastinput::app::ReportFormat;
     let Some(place) = later.as_deref_mut().and_then(|later| later.get_mut(index)) else {
-        return LaterReceivers::default();
+        return LaterReceivers {
+            dropped: !first,
+            ..LaterReceivers::default()
+        };
     };
     match (first, later_search) {
         (true, false) => LaterReceivers {
@@ -1334,6 +1361,38 @@ pub(crate) fn later_receivers<'s>(
             own: Some(&mut place.own),
             ..LaterReceivers::default()
         },
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+/// Where a part of the format at `index` that is no query's report (its prolog, its epilog,
+/// BLASTX's posts of a batch's reads) writes its standard error, such as the warning of the
+/// formatter that it makes (`x_CheckTaxDB`): as its reports, to the caller's receiver of the format
+/// (`later_receivers`), and for the call's `first` written format, not in a later search of the
+/// call, to the diagnostics too. Without receivers the first format's go to the diagnostics and a
+/// later one's nowhere.
+pub(crate) fn run_part_stderr<'s>(
+    (later, index, later_search): (&'s mut Option<&mut [LaterPosts]>, usize, bool),
+    first: bool,
+    diagnostics: &'s mut dyn Write,
+) -> ReportStderr<'s> {
+    // `None`: only the queries' warnings, which no such part writes, ask for the format.
+    let copies = first && !later_search;
+    match later_receivers(|| None, later, index, later_search, copies) {
+        LaterReceivers {
+            copy: Some(receiver),
+            ..
+        } => ReportStderr::Copied {
+            diagnostics,
+            receiver,
+            shared_posts: None,
+        },
+        LaterReceivers {
+            own: Some(receiver),
+            ..
+        } => ReportStderr::Own(receiver),
+        _ if first => ReportStderr::Diagnostics(diagnostics),
+        _ => ReportStderr::Dropped,
     }
 }
 
@@ -1818,6 +1877,16 @@ impl<'a> ReportOutputs<'a> {
     /// Whether a format of the outputs is the BLAST archive (outfmt 11).
     pub(crate) fn writes_archive(&self) -> bool {
         self.formats.iter().any(FormatOutput::is_archive)
+    }
+
+    /// Whether an error of a report of the BLAST XML family ends this run of blastp or psiblast. In
+    /// a call's shared search (`FormatRefusal::Diverges`) it ends the format, and the search goes on
+    /// for the others.
+    pub(crate) fn ends_at_xml_failure(&self) -> bool {
+        self.formats.iter().any(|format| {
+            format.refusal.fails_call()
+                && crate::report::blast_xml::matrix::is_structured_xml(format.outfmt)
+        })
     }
 
     /// `FormatsAllFailed` where every format of the outputs has failed alone

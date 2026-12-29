@@ -2310,6 +2310,7 @@ fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
                 descriptions: 500,
                 alignments: 500,
             },
+            joining_sorts: [None; 2],
         };
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),

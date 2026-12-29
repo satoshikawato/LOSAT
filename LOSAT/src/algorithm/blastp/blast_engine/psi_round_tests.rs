@@ -768,7 +768,7 @@ fn the_first_lines_format_after_one_of_a_line_apart_notes_what_the_diagnostics_h
         let later_search = outputs.later_search();
         assert!(!later_search);
         let shared_posts = std::cell::Cell::new(true);
-        let (mut stderr, _) = outputs.formats[2]
+        let (mut stderr, ..) = outputs.formats[2]
             .later_receivers(&mut outputs.later_warnings, 2, later_search, true)
             .stderr(
                 &mut *outputs.diagnostics,
@@ -827,7 +827,7 @@ fn a_line_aparts_lines_are_no_copies_of_the_diagnostics() {
         let lead = outputs.lead().expect("a written format");
         let later_search = outputs.later_search();
         let shared_posts = std::cell::Cell::new(false);
-        let (mut stderr, _) = outputs.formats[lead]
+        let (mut stderr, ..) = outputs.formats[lead]
             .later_receivers(&mut outputs.later_warnings, lead, later_search, true)
             .stderr(
                 &mut *outputs.diagnostics,

@@ -269,6 +269,22 @@ impl PsiblastPssmOptions {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-321 (cited at
+    // `TaxNameReads::of_format`)
+    /// What decides whether the run looks its subjects' names up (`archive_after_prefetch`:
+    /// `ResolvedBlastpArgs::archive_after_prefetch`).
+    pub(crate) fn tax_name_reads(
+        &self,
+        archive_after_prefetch: bool,
+    ) -> crate::algorithm::common::database::TaxNameReads {
+        crate::algorithm::common::database::TaxNameReads {
+            archive_after_prefetch,
+            one_round: self.rounds.is_none_or(|rounds| rounds == 1),
+            save_last: self.save_pssm_after_last_round,
+            phi: self.phi_pattern.is_some() || self.phi_pattern_bytes.is_some(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
     // `in_pssm_files`: the loop writes the PSSM of each round at its start, the input PSSM of
     // `-in_pssm` in round 1)

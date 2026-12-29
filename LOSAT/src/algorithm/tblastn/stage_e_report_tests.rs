@@ -209,7 +209,7 @@ fn initial_tabular_oracle_bytes() {
             Some((12, 2.2, 2.5)),
             false,
             &[],
-            (&[], &[]),
+            (&[], &Default::default()),
             &ReportRanges {
                 queries: &Default::default(),
                 subjects: &Default::default(),

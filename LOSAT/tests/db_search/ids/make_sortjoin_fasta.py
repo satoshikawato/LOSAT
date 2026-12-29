@@ -74,6 +74,17 @@ Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
   psort_w2.faa  gb|JHT00001|; the three share 62 residues and more, and a load of each gives gb|JHT00001| to itself
   psort_qw.faa  one query four times, which finds the three
   psort_qx.faa  the same query, one that finds nothing, and the first twice more
+  psort_v0.faa  gb|JHT00001|
+  psort_v1.faa  one record of two definition lines, gb|JHT00001.1| and gb|JHT00001|: NCBI shows it, asked for
+                gb|JHT00001|, by its first line
+  psort_qv2.faa two queries: the first finds psort_v1's record, the second psort_v0's
+  psort_y0.faa  gb|JHT00001.3|, and a record of the definition lines gb|JHT00001.1| and gb|JHT00001|
+  psort_y1.faa  gb|JHT00001|
+  psort_qy.faa  one query twice, the second as gb|JHV00001.1|
+  psort_z0.faa  one record of three definition lines, sp|P12345.1|, sp|P12345| and sp|P12345.3|
+  psort_z1.faa  sp|P12345.3|
+  psort_z2.faa  sp|P12345.1|
+  psort_qz.faa  the query of psort_qy.faa as sp|P12345.8|, which finds the second and the third
 Line WPUB S50:
   psort_qe.faa                residues 101-145 of Q1, then 1-60: the second's alignment comes first in the query
   psort_qm.faa                residues 35-90 of Q1, the end of the first's piece and the start of the second's
@@ -126,6 +137,69 @@ W_NONE = ("HQNCWAVCAKNADRSEMILGKQVHGEIWVFDFEDVVKYDCRDIGAWFTHNDWIAFAFSAWTSACVRQEC
       "WEWHSDAVRARLTCGVLTCEVKPHNDTYGP")
 WQ = ("IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTI"
       "CLADEYVCHQLYKFCMMNFPPRTPYVEYTKQILQKTLVMAQWMAPYWFCM")
+
+# The query of `psort_qy.faa` and `psort_qz.faa`, and the files of `psort_v*`, `psort_y*` and `psort_z*` with their records,
+# reduced from random inputs.
+XQ = ("MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIH"
+      "PMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFT"
+      "SPRSMWDKMLFLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHHIVVNWLTISDLIDYMWGVMQYEVNIWWVMDKSVGKYRCES"
+      "GEMNDNFKITCEPKAKDGVH")
+ID_LINES = {
+    "v0": [
+        ("gb|JHT00001| title 0 line 0",
+         ("GCWQASYRVWMIYCGDKLCMHWIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIH"
+          "PMDIMKSRNIKTYKDQRMQIGCVWFYPTIDWCLKVGFCNVYQIQATIIYWNCFTQ")),
+    ],
+    "v1": [
+        ("gb|JHT00001.1| t 1\x01gb|JHT00001| t 2",
+         "IAWPCNLYVPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSEVRGARKHWPDPGSDVPVMLHEGEVLDSYW"),
+    ],
+    "qv2": [
+        ("psq4 q\x01other line 1",
+         ("IRRNWKMVCRYVPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSEVRGARKHWPDPGSDVPVMLHEGEVWCASWKKAGESPESPQPRMWVNVYTCYCNLW"
+          "TQFLSPAKSNTSGFMDLKLQGVWRWGDRDM")),
+        ("gb|JHT00001.9| query 3",
+         ("GMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKT"
+          "YKDQRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSF")),
+    ],
+    "y0": [
+        ("gb|JHT00001.3| title 0 line 0",
+         ("YNRYDMCSENNPREDMWKYELKCLGCPWSGPWGGVKVDGEAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAM"
+          "FKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRICEQFIIMMGICDAYWSEHINFNMVDCFWA")),
+        ("gb|JHT00001.1| title 1 line 0\x01gb|JHT00001| title 1 line 1",
+         ("IYVPRAIRDCEFRTVPTQPFLKKEINSRFIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQR"
+          "MQP")),
+    ],
+    "y1": [
+        ("gb|JHT00001| title 0 line 0",
+         ("SYPLPSHANTGAEVYFGNMEIHDHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDD"
+          "MDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSQDWNACKQRNPL")),
+    ],
+    "qy": [
+        ("psq4  0",
+         XQ),
+        ("gb|JHV00001.1| query 2",
+         XQ),
+    ],
+    "z0": [
+        ("sp|P12345.1| title 0 line 0\x01sp|P12345| title 0 line 1\x01sp|P12345.3| title 0 line 2",
+         ("PQHCYYLFDKIMLAGMKVERQLDGKMQVIDCRYVPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSEVRGARKHWPDPGSDVPVMLHEGEVWCASWKKAG"
+          "ESPESPQPRMWVNVYTCYCNLWTQFLSPAKSNTSGFMDLKLQGVWRWGDRDMDIRTLSN")),
+    ],
+    "z1": [
+        ("sp|P12345.3| title 0 line 0",
+         "GQWAKVEGDNKNETEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARHWLHTKERHEDIMTVPRP"),
+    ],
+    "z2": [
+        ("sp|P12345.1| title 0 line 0",
+         ("KWSHEKDMRMVFFMEFHHACEGTNKHSQQQWWNSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYRED"
+          "CTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMQCSWKGFNFCRNFTDMVMCWQSPKKITVYPIFEDTITPT")),
+    ],
+    "qz": [
+        ("sp|P12345.8| query 0",
+         XQ),
+    ],
+}
 
 
 def wrap(seq: str) -> str:
@@ -251,6 +325,8 @@ def main() -> int:
     for name, records_of in (("qw", (WQ, WQ, WQ, WQ)), ("qx", (WQ, W_NONE, WQ, WQ))):
         (out / f"psort_{name}.faa").write_text("".join(
             f">k{number} query\n{wrap(record)}" for number, record in enumerate(records_of)))
+    for name, named in ID_LINES.items():
+        (out / f"psort_{name}.faa").write_text("".join(f">{title}\n{wrap(record)}" for title, record in named))
     (out / "psort_q1.faa").write_text(f">gb|JHT00001.1| whole query\n{wrap(q1)}")
     return 0
 

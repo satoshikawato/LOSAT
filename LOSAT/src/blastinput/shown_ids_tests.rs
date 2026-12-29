@@ -72,6 +72,10 @@ fn a_find_is_refused_beside_ids_that_ncbi_shows_otherwise() {
         ("gb|KCW91010.1|", "gb|kcw91010.1|", false),
         ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|kcna", true),
         ("gb|KCW91010.1|KCNA", "emb|KCW91010.1|", false),
+        ("gb|KCW91010.1|KCNA", "emb|KCW91010.1|kcna", false),
+        ("gb|KCW91010.1|KCNA", "gb|KCW91011.1|kcna", false),
+        ("gb||KCNA", "emb||kcna", false),
+        ("gb||KCNA gb||KCNB gb||KCNA", "gb||kcnb", true),
         ("pat|US|5|1", "pat|us|5|1", true),
         ("lcl|a", "lcl|A", false),
         // An id that the earlier query does not have.

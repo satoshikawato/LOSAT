@@ -1565,21 +1565,46 @@ impl AddedHandles {
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
         let mut handles = Self::default();
+        handles.extend(added, ids_of);
+        handles
+    }
+
+    /// Adds the handles of the ids `added` of Bioseqs added after the ones here, as
+    /// [`AddedHandles::new`].
+    pub(crate) fn extend<'i, 'j, I>(
+        &mut self,
+        added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        ids_of: impl Fn(usize) -> I,
+    ) where
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
         for (item, id) in added {
             with_handle_key(id, |handle| {
-                handles.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
+                self.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
             });
             let Some(text) = id.textseq() else {
                 continue;
             };
             for key in class_keys(text) {
-                let items = handles.classes.entry(key).or_default();
+                let items = self.classes.entry(key).or_default();
                 if items.last() != Some(&item) {
                     items.push(item);
                 }
             }
         }
-        handles
+    }
+
+    /// [`AddedHandles::finds`] of a lookup that does not know the unpacked accessions of the run's
+    /// handles (`NameBlockers::Unknown`): `Several` where they decide.
+    pub(crate) fn finds_now<'i, I>(
+        &self,
+        id: &ParsedSeqId,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<Finds>
+    where
+        I: IntoIterator<Item = &'i ParsedSeqId>,
+    {
+        self.finds(id, NameBlockers::Unknown, ids_of)
     }
 
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its

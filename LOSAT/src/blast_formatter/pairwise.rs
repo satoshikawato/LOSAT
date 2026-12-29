@@ -2296,8 +2296,13 @@ pub(super) fn print_object(
         let (held_in_hits, refusal) =
             hits_of_one_subject((&runs, &joined), &subjects.sources, view, || {
                 // Where LOSAT does not follow the order of NCBI's lookups without the prefetch,
-                // which Bioseq a later id finds depends on every hit.
-                if !prefetched && scope.answered_by_ids() {
+                // which Bioseq a later id finds depends on every hit, unless each hit's is a query
+                // location's, which that lookup bound.
+                let other = |&at: &u32| match &subjects.sources[at as usize] {
+                    SubjectSource::Bioseq(at) => !scope.is_located(*at),
+                    _ => false,
+                };
+                if !prefetched && scope.answered_by_ids() && runs.iter().any(other) {
                     return vec![true; runs.len()];
                 }
                 displayed_hits(runs.len(), sort_inputs, formatting.counts.num_alignments)

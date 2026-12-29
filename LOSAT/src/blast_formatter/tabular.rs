@@ -3182,6 +3182,12 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         now.why.filter(|_| now.alike)
     }
 
+    /// Whether a query location of the object names the `-subject` Bioseq at `at` by its id alone.
+    pub(super) fn is_located(&self, at: usize) -> bool {
+        let mut locations = self.queries.iter().filter_map(|q| q.location.as_ref());
+        locations.any(|id| self.subjects_alike(id) == Some(Finds::One(at)))
+    }
+
     /// Whether the object's lookups after the prefetch are answered by the ids alone, without the
     /// order in which NCBI makes them ([`SubjectScope::answer_by_ids`]).
     pub(super) fn answered_by_ids(&self) -> bool {
@@ -5842,6 +5848,33 @@ impl<'db> Subjects<'db> {
     fn found_spelling(&mut self, id: &ParsedSeqId, handle: Option<&ScopeHandle>) -> Option<usize> {
         let (_, index) = self.keys[*self.local_at.get(handle?)?];
         Some(self.found(id, index))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:410-417
+    /// Whether the scope keeps for the local id `id` that no Bioseq holds it, which the lookup of a
+    /// query location of another spelling found (`index`), while the database holds this one: the
+    /// XML2 and JSON reports take the hit's length from the database.
+    pub(super) fn length_by_spelling(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+        index: usize,
+    ) -> Result<bool> {
+        let (SubjectSource::NoBioseq(_), Some(_), Some((name, db))) = (
+            &self.sources[index],
+            scope.located_spelling(id),
+            inputs.database,
+        ) else {
+            return Ok(false);
+        };
+        let (lookup, headers, _) = self.readers(db)?;
+        let read = (inputs.loaders, Some(scope));
+        let found = (inputs.loaders).unregistered(|| {
+            database_sequence((name, db), lookup, headers, id, read, inputs.formats())
+        });
+        Ok(matches!(found, Ok((SubjectSource::Database { .. }, _))))
     }
 
     /// Keeps the subject index `index` that the Seq-align subject id `id` found, which it returns.

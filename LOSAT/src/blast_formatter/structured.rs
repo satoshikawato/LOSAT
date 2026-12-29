@@ -3426,6 +3426,7 @@ fn group_set<'a, 'r, 'db>(
     let unheld = |id: &ParsedSeqId, number: Option<u32>| -> Result<bool> {
         Ok(inputs.database.is_none() && scope.holds_none(id, number, formats)?)
     };
+    let is_xml2 = query_scope.is_some();
     let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
         matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
     };
@@ -3445,7 +3446,14 @@ fn group_set<'a, 'r, 'db>(
         let source = if conflict.is_some() || query_conflict.is_some() || unheld(sid, number)? {
             None
         } else {
-            Some(subjects.index_of(inputs, scope, sid)?)
+            let at = subjects.index_of(inputs, scope, sid)?;
+            if is_xml2 && subjects.length_by_spelling(inputs, scope, sid, at)? {
+                return Err(refused(
+                    "a hit on a local Seq-id that a query location names in another letter case, \
+                     where NCBI BLAST+ shows no sequence but the length that the database gives",
+                ));
+            }
+            Some(at)
         };
         Ok(SubjectFound {
             source,
@@ -3453,7 +3461,6 @@ fn group_set<'a, 'r, 'db>(
             query_conflict,
         })
     };
-    let is_xml2 = query_scope.is_some();
     let query_scope = query_scope.filter(|scope| scope.asks());
     let all = read_set(set, ungapped);
     debug_assert!(

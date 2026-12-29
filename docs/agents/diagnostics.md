@@ -2093,6 +2093,11 @@ Rebuilding less:
   rule a megablast search of a database of 5 to 10 Mb genomes at 16 threads was 3 to 4 % slower than without the switch.
   The traceback pass over a subject set visits only the subjects with a kept HSP (`prelim_hits_by_subject`), as the
   database path does.
+  While the block of a `-db` pass that a thread claimed has sequences after the one it searches
+  (`utils::threading::XItemsLeft`, set by `search_block`), a chunk that no claimant took takes no idle thread at its
+  start, and at a split only once its scan has a segment (16,384 grid points) behind it (`XHelpers::waits`): a stage has
+  a fixed cost that a sequence of a few kb does not pay for. The block's last sequence, a `-subject` search and a
+  claimed chunk do not wait.
   Stage D1: with the switch on a pool, a subject whose chunks go to the pool in a batch of more than one job hands
   them, from that batch to its last chunk, to an ordered claim (`x_bnunits::x_claim_chunks`): the subject's thread and
   claimant jobs of the pool claim the jobs in chunk order, and the thread that stores the list the merge waits for
@@ -2127,10 +2132,9 @@ Rebuilding less:
   without the pieces' seeds, the merged list of initial hits is a mapped buffer (`LOSAT_X_BNMAPPED`), and the gapped
   loop over a chunk's whole list (not the per-query lists of `LOSAT_X_QGROUPPAR`) gives the pages of its initial hits
   back as it has read them where they are more than 65,536, so a chunk that waits for its merge holds its hit list alone.
-  With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback= live_max=
+  With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= live_max=
   ahead_scratch_max= joined= offers=` gives those chunks on a pool (the switch's side), how many of their stages ran
-  from the start, from a later point or not at all, the disc stages from a later point that took the chains instead of
-  `LOSAT_X_DCLATEST`'s maps, the most chunk hit lists alive at once (from a chunk's claim to its list's merge) across
+  from the start, from a later point or not at all, the most chunk hit lists alive at once (from a chunk's claim to its list's merge) across
   one query batch's subjects, the largest over the run, the most look-ahead scratches one query batch's board
   made, the largest over the run (at most the threads), the late participants over the run (`joined=`: the helpers,
   claimants or idle threads, that a stage took after its start, `XHelpers::late`) and the claimants' offers that a
@@ -5339,8 +5343,7 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_DCLATEST=1` (BLASTN `-task dc-megablast`, and megablast given template options, wherever
   `LOSAT_X_PAIRPARDISC`'s stage of the diagonal hash runs: a query block over 8000 letters, any chunk whose
   search finds idle threads (`LOSAT_X_BNUNITS`; with `=0` a subject searched by its owner), masked or not, two threads or more or one with `LOSAT_X_BNDCONE`, with or without
-  `LOSAT_X_PAIRPARFOLD`'s partitions, except a chunk whose scan ranges step back or a stage from a later grid point
-  of its chunk (`LOSAT_X_BNUNITS`); in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
+  `LOSAT_X_PAIRPARFOLD`'s partitions, except a chunk whose scan ranges step back; in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
   it off) folds the stage's seeds into a map of each diagonal's latest insert (`blast_engine/x_dc_latest.rs`,
   argument in its header) instead of NCBI's diagonal hash (512 buckets of chains whose stale cells later
   inserts of the bucket take over). A seed reads its own diagonal only (`scan_range` is 0 in the scope),
@@ -5359,7 +5362,10 @@ Scheduling (each value computed by one thread with the original function; order 
   The maps live in the subject scratch from chunk to chunk: NCBI moves the hash offset past every level of
   a chunk after it, so every entry is dead at the next chunk, and a map whose largest level is not below
   the next stage's first bound (only after the offset's clear at `INT4_MAX / 4`, where NCBI empties its
-  table) is emptied. The chunk's diagonal hash is neither read nor changed by the stage, so
+  table) is emptied. The stage does not change the chunk's diagonal hash, and only a stage from a
+  later grid point of its chunk (`LOSAT_X_BNUNITS`'s split) reads it: after `begin` its map takes over each diagonal's
+  latest insert that is live at that point (`take_over_live`, argument (viii) in the header), since the reference
+  scan folded the chunk's seeds before the point on the chains. So
   `LOSAT_X_DIAGLV2`'s memo is not made there (its strips path runs only with `LOSAT_X_DCLATEST=0`); the
   reference fold outside the stage keeps the chains. LOSAT's chains take their window once per chunk
   without NCBI's step to 0 (`diag_hash_insert_window`: 2w - wl + 1 below the word length wl), so with
@@ -5373,9 +5379,9 @@ Scheduling (each value computed by one thread with the original function; order 
   their take-overs, so such a chunk goes to the chains (`x_pair_seed_disc.rs` `latest_ranges_ascend`, one pass
   over the chunk's ranges at the decision point; `LOSAT_X_REACH` records the reference side), on every path
   that folds on the maps (the owner's map, the partitions', one thread or many). `[TIMING] x_dc_latest:
-  stages= back= grows= buckets= reg_calls=` counts the stages folded on the maps, the chunks sent to the chains
-  because their ranges step back, the maps' growths, their largest size and the calls of the fold with the map
-  in registers (`LOSAT_X_DCFOLDREG`, above). The unit tests of `x_dc_latest.rs`
+  stages= back= grows= buckets= reg_calls= taken=` counts the stages folded on the maps, the chunks sent to the chains
+  because their ranges step back, the maps' growths, their largest size, the calls of the fold with the map
+  in registers (`LOSAT_X_DCFOLDREG`, above) and the inserts taken over from the chains by stages from a later point. The unit tests of `x_dc_latest.rs`
   check the map against a model of the latest inserts over stages, clears, crowded buckets and growths,
   and against the chains with NCBI's window (every window) and LOSAT's (outside the band);
   `the_fold_on_the_map_makes_the_decisions_of_the_chains` compares the folds' decisions and inserts seed

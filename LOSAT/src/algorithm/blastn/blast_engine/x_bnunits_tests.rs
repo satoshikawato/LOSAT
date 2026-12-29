@@ -842,6 +842,80 @@ fn a_dc_megablast_array_split_at_any_check_gives_the_reference() {
     );
 }
 
+// A real search of several subjects on 4 threads counts its threads (each subject's search, the
+// chunk tasks, the helper jobs) and ends its batch with none counted and no token out (the
+// count's drop records an unbalanced end; a debug build also asserts it).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_multi_thread_subject_search_ends_with_no_thread_counted() {
+    use std::sync::atomic::Ordering;
+    fn letters(length: usize, seed: u64) -> String {
+        let mut state = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (0..length)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                b"ACGT"[(state >> 33) as usize % 4] as char
+            })
+            .collect()
+    }
+    let query = letters(600, 1);
+    let mut subjects = String::new();
+    for index in 0..6u64 {
+        let (head, tail) = (letters(3000, 10 + index), letters(2000, 20 + index));
+        subjects.push_str(&format!(">s{index}\n{head}{query}{tail}\n"));
+    }
+    let dir = crate::utils::test_dir::temp_dir();
+    let stem = format!("losat_xidle_{}", crate::utils::test_dir::process_id());
+    let (query_path, subject_path, out) = (
+        dir.join(format!("{stem}_q.fa")),
+        dir.join(format!("{stem}_s.fa")),
+        dir.join(format!("{stem}_out")),
+    );
+    std::fs::write(&query_path, format!(">q\n{query}\n")).unwrap();
+    std::fs::write(&subject_path, subjects).unwrap();
+    let entered = crate::utils::threading::X_IDLE_ENTERED.load(Ordering::SeqCst);
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        query_path.to_str().unwrap(),
+        "-subject",
+        subject_path.to_str().unwrap(),
+        "-num_threads",
+        "4",
+        "-outfmt",
+        "6",
+        "-out",
+        out.to_str().unwrap(),
+    ];
+    let args = crate::cli::try_parse_from(argv).unwrap().blastn();
+    let result = crate::algorithm::blastn::run(
+        args,
+        crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+    );
+    let report = std::fs::read_to_string(&out).unwrap_or_default();
+    for path in [query_path, subject_path, out] {
+        let _ = std::fs::remove_file(path);
+    }
+    result.unwrap();
+    assert!(
+        report
+            .lines()
+            .filter(|line| line.starts_with("q\t"))
+            .count()
+            >= 6
+    );
+    assert!(crate::utils::threading::X_IDLE_ENTERED.load(Ordering::SeqCst) > entered);
+    assert_eq!(
+        crate::utils::threading::X_IDLE_UNBALANCED.load(Ordering::SeqCst),
+        0
+    );
+}
+
 /// With the switch on, a `-subject` search of one subject of one chunk on a pool of 4 threads
 /// (nothing else of the batch counted busy or holding a token) gives the chunk's stage its helpers
 /// at the chunk's start, for each stage (PAIRPAR, PAIRPARNA, PAIRPARDISC, PAIRPARDISCARR), 20

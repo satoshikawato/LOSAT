@@ -164,8 +164,7 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 }
 
 /// The `[X_STATS] BNUNITS` line (printed by `main` at exit) with LOSAT_X_STATS, when a chunk was
-/// counted, a disc stage took the chains, a subject's chunks were claimed in order or a look-ahead
-/// board made a scratch: the chunks
+/// counted, a subject's chunks were claimed in order or a look-ahead board made a scratch: the chunks
 /// in the scope of a strips or partitioned stage on a pool (`count_chunk`), those whose stage ran
 /// from their start (`at_start`), from a later point (`splits`) or not at all (`none`),
 /// the most chunk hit lists alive at once across one query batch's
@@ -361,7 +360,8 @@ pub(super) const SPLIT_SEG: usize = 1 << 14;
 /// helpers for one more (`XHelpers::split`: a claimant of the chunk's subject or an idle thread),
 /// unless one strip is left, which has nothing to share; with one, the scan stops there and the
 /// stage takes the rest of the chunk from that point (`Inputs::from`, `NaInputs::from`) with it
-/// and any other there then. From the last segment on the chunk's offers are closed. The tests
+/// and any other there then. A chunk whose thread has more sequences of its block to search takes
+/// idle threads only once a segment is behind it (`XHelpers::waits`). From the last segment on the chunk's offers are closed. The tests
 /// choose the segment and the stop (`TestSplit`).
 pub(super) struct Split<'h, 'a> {
     helpers: &'h crate::utils::threading::XHelpers<'a>,

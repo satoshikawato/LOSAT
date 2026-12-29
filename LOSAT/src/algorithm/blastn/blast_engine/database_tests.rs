@@ -1769,3 +1769,39 @@ fn the_run_reads_take_the_batches_numbered_from_the_calls_first_query() {
     assert_eq!(reads(&[]), Some(vec![Loaded, Loaded, SeqAligns]));
     assert_eq!(reads(&[10..12, 12..14]), Some(vec![Loaded, Loaded, Never]));
 }
+
+// EXPERIMENT (LOSAT_X_BNUNITS): the block loop says of each sequence whether the block has more after
+// it, so that a chunk of any but the last takes no idle thread at its start, and says nothing once
+// the block is done.
+#[test]
+fn a_block_says_which_sequence_is_its_last() {
+    use crate::utils::threading::{XHelpers, XIdle};
+    let database = open("nucl_mv");
+    let idle = XIdle::new(2);
+    let _busy = idle.busy();
+    let helped = || XHelpers::new(&idle).top_up(1) == 1;
+    let (mut next, mut waited) = (0u32, 0usize);
+    while let Some(range) = database.db.next_block(next, u64::MAX) {
+        next = range.end_ordinal();
+        let mut seen = Vec::new();
+        let search = |_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| Some((ordinal, helped()));
+        search_block(
+            &database,
+            range,
+            &mut Vec::new(),
+            &mut (),
+            &search,
+            |_, one| {
+                seen.push(one);
+            },
+        )
+        .unwrap();
+        assert!(!seen.is_empty());
+        for (ordinal, helped) in seen {
+            assert_eq!(helped, ordinal + 1 == next, "sequence {ordinal}");
+            waited += usize::from(!helped);
+        }
+        assert!(helped(), "after the block");
+    }
+    assert!(waited > 0);
+}

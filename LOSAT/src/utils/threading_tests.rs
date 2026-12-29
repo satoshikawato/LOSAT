@@ -348,77 +348,6 @@ fn idle_counts_return_after_a_panic() {
     assert_eq!(idle.idle(), 1);
 }
 
-// A real search of several subjects on 4 threads counts its threads (each subject's search, the
-// chunk tasks, the helper jobs) and ends its batch with none counted and no token out (the
-// count's drop records an unbalanced end; a debug build also asserts it).
-#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-#[test]
-fn a_multi_thread_subject_search_ends_with_no_thread_counted() {
-    use std::sync::atomic::Ordering;
-    fn letters(length: usize, seed: u64) -> String {
-        let mut state = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (0..length)
-            .map(|_| {
-                state = state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                b"ACGT"[(state >> 33) as usize % 4] as char
-            })
-            .collect()
-    }
-    let query = letters(600, 1);
-    let mut subjects = String::new();
-    for index in 0..6u64 {
-        let (head, tail) = (letters(3000, 10 + index), letters(2000, 20 + index));
-        subjects.push_str(&format!(">s{index}\n{head}{query}{tail}\n"));
-    }
-    let dir = crate::utils::test_dir::temp_dir();
-    let stem = format!("losat_xidle_{}", crate::utils::test_dir::process_id());
-    let (query_path, subject_path, out) = (
-        dir.join(format!("{stem}_q.fa")),
-        dir.join(format!("{stem}_s.fa")),
-        dir.join(format!("{stem}_out")),
-    );
-    std::fs::write(&query_path, format!(">q\n{query}\n")).unwrap();
-    std::fs::write(&subject_path, subjects).unwrap();
-    let entered = X_IDLE_ENTERED.load(Ordering::SeqCst);
-    let argv = [
-        "losat",
-        "blastn",
-        "-query",
-        query_path.to_str().unwrap(),
-        "-subject",
-        subject_path.to_str().unwrap(),
-        "-num_threads",
-        "4",
-        "-outfmt",
-        "6",
-        "-out",
-        out.to_str().unwrap(),
-    ];
-    let args = crate::cli::try_parse_from(argv).unwrap().blastn();
-    let result = crate::algorithm::blastn::run(
-        args,
-        crate::blastinput::ncbi_environment::ApplicationSettings::default(),
-    );
-    let report = std::fs::read_to_string(&out).unwrap_or_default();
-    for path in [query_path, subject_path, out] {
-        let _ = std::fs::remove_file(path);
-    }
-    result.unwrap();
-    assert!(
-        report
-            .lines()
-            .filter(|line| line.starts_with("q\t"))
-            .count()
-            >= 6
-    );
-    assert!(X_IDLE_ENTERED.load(Ordering::SeqCst) > entered);
-    assert_eq!(X_IDLE_UNBALANCED.load(Ordering::SeqCst), 0);
-}
-
 // A stage's top-up takes tokens only of idle threads, never more than it needs, and is `wanted`
 // only when it found none; a second stage on the same count gets what the first left.
 #[test]
@@ -739,6 +668,14 @@ fn a_chunk_waits_while_its_thread_has_more_sequences() {
         left.set(false);
         assert_eq!(XHelpers::new(&idle).top_up(2), 2, "the last sequence");
         left.set(true);
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        {
+            let _claim = XOffersHeld::hold(XOffers::new());
+            assert_eq!(XHelpers::new(&idle).top_up(2), 2, "a claimed chunk");
+        }
     }
     assert_eq!(XHelpers::new(&idle).top_up(2), 2, "after the block");
 }

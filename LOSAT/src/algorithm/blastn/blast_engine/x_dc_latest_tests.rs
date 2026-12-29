@@ -428,7 +428,7 @@ fn a_map_takes_over_the_live_inserts_of_the_chains() {
         );
     }
     assert!(
-        live > 100 && dead > 100,
+        live > 100 && dead > 100 && older > 0,
         "{live} live, {dead} dead, {older} older live cells passed over"
     );
 }

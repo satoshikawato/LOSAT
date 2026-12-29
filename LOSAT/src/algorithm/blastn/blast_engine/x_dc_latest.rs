@@ -107,7 +107,8 @@
 //! - (viii) A stage from a later point of its chunk (LOSAT_X_BNUNITS, `Inputs::from`): the
 //!   reference fold searched the chunk's seeds before the point on the chains, and the maps take
 //!   over what it left (`take_over_live`, after `begin`), with S0 the S of the point and `bound0`
-//!   its bound. The ranges ascend ((vi), asked of the whole chunk), so every seed of the stage has
+//!   its bound. The point is a grid point of its range (`ScanPoint`: the walk stops before a segment
+//!   that starts at or before the range's end), so S0 is the S of the stage's first word. The ranges ascend ((vi), asked of the whole chunk), so every seed of the stage has
 //!   S >= S0, and a cell dead at S0 is dead for the whole stage (ii): only the live cells matter.
 //!   The cells of a diagonal d lie in its bucket's chain in the order of their inserts, the latest
 //!   first: an insert of d writes the first cell of the chain that is d's or stale, so none of d's

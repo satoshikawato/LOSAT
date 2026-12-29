@@ -580,7 +580,7 @@ impl Drop for StageScratch<'_> {
 }
 
 /// How a strips stage folds when the switch is on: the scratch and the partition count; with
-/// `latest` (EXPERIMENT LOSAT_X_DCLATEST, the level bound of the stage's first position) the
+/// `latest` (EXPERIMENT LOSAT_X_DCLATEST, how the stage's maps start: `latest::Start`) the
 /// partitions fold into their maps of the latest inserts instead of copies of the table.
 pub(super) struct FoldPart<'a> {
     pub(super) scratch: &'a mut PartScratch,

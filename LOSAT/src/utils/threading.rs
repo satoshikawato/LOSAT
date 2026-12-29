@@ -1377,8 +1377,8 @@ pub(crate) struct XHelpers<'a> {
     /// The chunk's thread has more sequences of its block after this one (`XItemsLeft`), and no
     /// claimant took the chunk: it takes no idle thread before its scan has a segment behind it
     /// (`wait_over`, `x_bnunits::Split`). A stage has a fixed cost (the partitions' tables, the
-    /// merge, the threads it wakes) that a sequence of 1 to 2 kb does not pay for; the last sequence
-    /// of the block, or the only one, does not wait.
+    /// merge, the threads it wakes) that a sequence shorter than a segment (16,384 grid points) does
+    /// not pay for; the last sequence of the block, or the only one, does not wait.
     waits: std::sync::atomic::AtomicBool,
     /// the offers of this chunk's claim (`None`: a chunk that no claimant took)
     offers: Option<std::sync::Arc<XOffers>>,

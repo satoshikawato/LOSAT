@@ -5900,6 +5900,12 @@ Scheduling (each value computed by one thread with the original function; order 
   max RSS (-8.4 %): the order had the heaviest sequences, each decoded whole when its ranges met a fence, traced at
   the same time. `LOSAT_X_BNQGANY=0` took 32.46 s and 2,337 MiB there: the per-query stages of that form cost that
   search 421 MiB and saved it no time.
+  Evidence for the form that asks for an idle thread (#2510; ws, node 1, 16 physical cores on a timed booking,
+  2026-12-29; dev 2b66b62f07 against 4079bb033c, rounds with the arm order rotated, medians of wall and max RSS, the
+  same output in every arm): rmblastn of 8,000 queries against 50,000 sequences 4.771 -> 3.400 s and 34.8 -> 32.1 MiB
+  at 8 threads, 2.539 -> 1.868 s and 46.6 -> 39.2 MiB at 16 (`=0`: 3.363 and 1.858 s); megablast of 1e6 reads against
+  16S 292.6 -> 259.2 MiB with the wall unchanged; SIS_full at 4 and 16 threads and PYA_14100v2696 at 16 within the
+  spread of two copies of dev, where `=0` takes 11 %, 27 % and 16 % more time.
 - `LOSAT_X_DIAGLV=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`)
   blastn, every task, `-subject` and `-db`, with the diagonal hash (query block over 8000 letters): the
   table keeps per bucket an upper bound of the levels of its cells (the largest level an insert wrote since

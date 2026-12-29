@@ -146,9 +146,9 @@
 //! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the AVX2 forms of both stages on x86-64 with AVX2 and
 //! POPCNT and the plain loops for sparse tables on every other CPU (on aarch64, Neoverse-N2, one
 //! protein x the fly genome `-db` took x0.84 of the cycles). `LOSAT_X_TBNSCANBYTE=2` takes the plain
-//! loops on any CPU for every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape,
-//! and without AVX2 or POPCNT a table that is not sparse, is scanned as before (the branch-free
-//! scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
+//! loops on any CPU for every table, `=3` the plain loops for sparse tables on any CPU. A table of
+//! another shape, and without AVX2 or POPCNT a table that is not sparse, is scanned as before (the
+//! branch-free scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
 //! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` (the units scanned this way,
 //! their scan calls, whether the AVX2 forms ran, and the calls that wrote chains as runs,
 //! LOSAT_X_CHAINRUN, listed by masks, LOSAT_X_LISTSTEP, and listed subject offsets and copied on
@@ -419,8 +419,8 @@ impl XScanByte {
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan of the unit path. LOSAT_X_TBNSCANBYTE is a switch of
 /// the strict set, on unless it is `0`. On, it takes the AVX2 forms where the CPU has AVX2 and
 /// POPCNT, and elsewhere the plain loops for sparse tables only (the plain loops lose where most
-/// words are candidates, see the module text); `2` takes the plain loops on any
-/// CPU and table, `3` the plain loops for sparse tables on any CPU.
+/// words are candidates, see the module text); `2` takes the plain loops on any CPU and table, `3`
+/// the plain loops for sparse tables on any CPU.
 pub(crate) fn x_scan_byte() -> XScanByte {
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| x_mode("LOSAT_X_TBNSCANBYTE"))

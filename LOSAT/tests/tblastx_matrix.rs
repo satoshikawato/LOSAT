@@ -393,10 +393,10 @@ fn units_reached(dir: &Path) -> u64 {
 
 /// Series SCT, SC7b: another matrix's search takes the unit path (PAIRLUT's group tables with its
 /// neighbour words, PAIRPAR's units, the table walks of TBXUNGAP with its byte table) and prints
-/// what the reference frame loop prints. A query of 3 kb (6,000 letters, above the one-thread gate
-/// of 5,000) against 20 kb of the related genome: at one thread with the units (`LOSAT_X_REACH`
-/// records LOSAT_X_PAIRPAR's own side) and without them (`LOSAT_X_PAIRPARN1=0`, the reference
-/// frame loop), and at four threads (the units of the one subject).
+/// what the reference frame loop prints. A query of 3 kb (6,000 letters) against 20 kb of the
+/// related genome: at one thread with the units (`LOSAT_X_REACH` records LOSAT_X_PAIRPAR's own
+/// side) and without them (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1`, the reference frame loop), and at
+/// four threads (the units of the one subject).
 #[test]
 fn another_matrix_takes_the_unit_path_with_the_reference_output() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -418,7 +418,7 @@ fn another_matrix_takes_the_unit_path_with_the_reference_output() {
     )
     .expect("subject");
     let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
-    let off = Path::new("0");
+    let on = Path::new("1");
     for matrix in [
         "BLOSUM45", "BLOSUM50", "BLOSUM80", "BLOSUM90", "PAM30", "PAM70", "PAM250", "IDENTITY",
     ] {
@@ -435,7 +435,10 @@ fn another_matrix_takes_the_unit_path_with_the_reference_output() {
             &args,
             "1",
             b"",
-            &[("LOSAT_X_PAIRPARN1", off), ("LOSAT_X_REACH", &reach_off)],
+            &[
+                ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", on),
+                ("LOSAT_X_REACH", &reach_off),
+            ],
         );
         assert_eq!(units_reached(&reach_off), 0, "{matrix}: the units ran");
         let four = run(&args, "4");

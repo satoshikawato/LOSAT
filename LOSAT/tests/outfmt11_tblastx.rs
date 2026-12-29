@@ -381,7 +381,7 @@ fn cases() -> Vec<Case> {
 /// The runs of the strict-set test: (case, switch). `=0` is the reference side of each switch,
 /// so a pair is listed only when the default run takes the new side (4 threads, `LOSAT_X_REACH`
 /// on `batches_sub`) or the switch acts on every run (class `always`); the `=0` run then takes a
-/// path other than the default one. The seed stage's switches (`PAIRPARGATE`, `SEEDCOMPACT`,
+/// path other than the default one. The seed stage's switches (`SEEDCOMPACT`,
 /// `TBXHITBF`, `TBXKMERGE`, `TBXSCANBF`), the pool's (`TBXNEXT`, `TBXQFRAMES`, `TBXRPTPAR`,
 /// `TBXPIPE`: the next batch starts while the batch before links) change what the search does,
 /// not what the archive reads: the first query's block, search space and masks and the final hits.
@@ -395,7 +395,6 @@ fn cases() -> Vec<Case> {
 /// `ERFABSORB`, `SUMPMEMO`, `TBXFRAMES` and `TBXUNGAP` since graduated, against 26 archive
 /// cases, `S/of8/logs/RESULTS_impl_b3.md`) covers every switch.
 const STRICT_SET_RUNS: &[(&str, &str)] = &[
-    ("batches_sub", "LOSAT_X_PAIRPARGATE"),
     ("batches_sub", "LOSAT_X_SEEDCOMPACT"),
     ("batches_sub", "LOSAT_X_TBXHITBF"),
     ("batches_sub", "LOSAT_X_TBXKMERGE"),

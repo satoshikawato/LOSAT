@@ -29,12 +29,9 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// The route to the reference frame loop: the cost rule of `LOSAT_X_PAIRPARGATE`, which the helper
-/// switches off first. For the fixture query (696 bases: about 1,400 letters, a diagonal table below
-/// 2^18 cells and a batch under the 5,000 letters of `LOSAT_X_PAIRPARN1`) it sends a batch to the
-/// frame loop at one thread and, at four, a batch whose largest subject is
-/// at most 1.5 threads' share of the bases (`2 * longest * threads <= 3 * total`).
-const FRAME_LOOP: (&str, &str) = ("LOSAT_X_PAIRPARGATE", "1");
+/// The route to the reference frame loop: the diagnostic chunk scan, a gate of the unit path
+/// (`decide` in `src/algorithm/tblastx/x_pair_par.rs`) at every thread count.
+const FRAME_LOOP: (&str, &str) = ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const THREADS: [u32; 4] = [1, 4, 8, 16];
 
@@ -42,9 +39,7 @@ const THREADS: [u32; 4] = [1, 4, 8, 16];
 /// with the given variables as its only `LOSAT_*` variables that choose a code path.
 /// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
 /// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more
-/// than one thread, and it selects nothing. `LOSAT_X_PAIRPARGATE=0` comes first (a test's own
-/// variables may set it again): the fixture query is short, so the gate, in the strict set,
-/// would send its batch to the reference frame loop, and these tests are about the unit path.
+/// than one thread, and it selects nothing.
 /// Returns the report and the standard error.
 fn tblastx(subject: &Path, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
@@ -53,7 +48,6 @@ fn tblastx(subject: &Path, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>,
             command.env_remove(name);
         }
     }
-    command.env("LOSAT_X_PAIRPARGATE", "0");
     let output = command
         .arg("tblastx")
         .arg("-query")
@@ -73,13 +67,13 @@ fn tblastx(subject: &Path, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>,
     (output.stdout, stderr)
 }
 
-/// The counters `units` and `fallback_cost` of the `[X_STATS] PAIRPAR` line.
+/// The counters `units` and `fallback_gate` of the `[X_STATS] PAIRPAR` line.
 fn pair_par(stderr: &str) -> [u64; 2] {
     let line = stderr
         .lines()
         .find(|line| line.starts_with("[X_STATS] PAIRPAR "))
         .unwrap_or_else(|| panic!("no [X_STATS] PAIRPAR line:\n{stderr}"));
-    ["units", "fallback_cost"].map(|name| {
+    ["units", "fallback_gate"].map(|name| {
         let key = format!("{name}=");
         line.split_whitespace()
             .find_map(|field| field.strip_prefix(key.as_str()))
@@ -153,7 +147,7 @@ impl Drop for TempFasta {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1604-1605
-// The search of the fixture pair with `LOSAT_X_PAIRPARGATE=0` (the helper's default) runs on the
+// The search of the fixture pair runs on the
 // unit path: one batch, its unit path released when the units of the only subject have run, its
 // lookup table (a stub) by the only seed stage, and no worker ever holds a diagonal table. The
 // report is NCBI's.
@@ -173,10 +167,10 @@ fn the_unit_path_releases_the_tables_and_holds_no_worker_table() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:110-113
-// The cost rule (`FRAME_LOOP`, at one thread) leaves the search to the reference frame loop, which
+// The gate (`FRAME_LOOP`, at one thread) leaves the search to the reference frame loop, which
 // needs the worker's diagonal table (NCBI's `ewp`): the worker has it and drops it when the
 // batch's lookup table is released. There is no unit path to release (`units=0`). The report is
-// NCBI's. At four threads the fixture subject holds all the bases, so the units run there.
+// NCBI's.
 #[test]
 fn the_frame_loop_releases_the_tables_and_its_worker_table() {
     let expected = ncbi_report();
@@ -194,9 +188,7 @@ fn the_frame_loop_releases_the_tables_and_its_worker_table() {
 // The lookup table and the unit path are each released once per search, by the stage of the
 // last record that ends, and every report equals the report of the same layout on the frame
 // loop at one thread (see the file header for why this comparison is against LOSAT). The frame-loop
-// runs take no unit (`units=0`) at either thread count: the total is 2,470 bases and the longest
-// subject 882, so the cost rule holds up to four threads (2 * 882 * 4 = 7,056 <= 3 * 2,470 =
-// 7,410).
+// runs take no unit (`units=0`) at either thread count.
 #[test]
 fn several_subjects_with_a_short_one_give_one_report_on_every_path() {
     let first = fasta_sequence(&fixture("short_hsp.subject.fna"));
@@ -232,7 +224,6 @@ fn several_subjects_with_a_short_one_give_one_report_on_every_path() {
         assert!(!expected.is_empty(), "{stem}: no hits");
         for path in [&[][..], &[FRAME_LOOP][..]] {
             let frame_loop = !path.is_empty();
-            // One and four threads only: above four the cost rule gives the frame-loop runs units.
             for threads in [1, 4] {
                 let what = format!("{stem} {path:?} threads {threads}");
                 let switches = [&[STATS][..], path].concat();

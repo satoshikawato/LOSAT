@@ -149,8 +149,8 @@ pub(crate) fn pv_set(pv: &mut [u32], index: usize) {
 pub struct QueryContext {
     pub q_idx: u32,
     pub frame: i8,
-    pub aa_seq: Vec<u8>,
-    pub aa_seq_nomask: Option<Vec<u8>>,
+    pub aa_seq: crate::sequence::shared_letters::SharedLetters,
+    pub aa_seq_nomask: Option<crate::sequence::shared_letters::SharedLetters>,
     pub aa_len: usize,
     pub orig_len: usize,
     pub frame_base: i32,

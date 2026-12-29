@@ -1027,6 +1027,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
                 table: Some(&table),
                 numbered: numbered.then_some(NumberedRows {
                     held: &held_rows,
+                    located: &[],
                     own: &own,
                 }),
                 ..aligns

@@ -1262,6 +1262,7 @@ impl Document {
             aligns.held = &held_sets;
             aligns.numbered = numbered.then_some(NumberedRows {
                 held: &held_rows,
+                located: &held_values.located,
                 own: &rows,
             });
             let mut rest = held_values.entries(
@@ -1318,6 +1319,7 @@ impl Document {
             aligns.held = &held_sets;
             aligns.numbered = numbered.then_some(NumberedRows {
                 held: &held_rows,
+                located: &held_values.located,
                 own: &rows,
             });
             let mut rest = held_values.entries(
@@ -3688,10 +3690,12 @@ fn conflict_len(
 }
 
 /// The values of the reports held past their objects (`held`, [`HeldSet::Kept`]), expanded for
-/// the object that flushes them: each kept result set's Seq-aligns (`sets`).
+/// the object that flushes them: each kept result set's Seq-aligns (`sets`) and the `-subject`
+/// Bioseq that its query location takes (`located`, [`HeldQuery::Subject`]).
 #[derive(Default)]
 struct HeldValues {
     sets: Vec<Vec<(u16, Value)>>,
+    located: Vec<Option<usize>>,
 }
 
 impl HeldValues {
@@ -3699,9 +3703,13 @@ impl HeldValues {
     fn of(held: &[HeldReport<'_>]) -> Self {
         let mut values = HeldValues::default();
         for report in held {
-            if let HeldSet::Kept { aligns, .. } = &report.set {
+            if let HeldSet::Kept { aligns, query, .. } = &report.set {
                 let set = (0..aligns.len()).filter_map(|at| aligns.get(at));
                 values.sets.push(set.collect());
+                values.located.push(match query {
+                    HeldQuery::Subject { taken, .. } => Some(*taken),
+                    HeldQuery::Earlier(_) | HeldQuery::None => None,
+                });
             }
         }
         values
@@ -5193,6 +5201,7 @@ fn made_at_error<'q>(
     let mut aligns = object_aligns((&[], &[]), &sets, head.hitlist);
     aligns.numbered = Some(NumberedRows {
         held: &held_rows,
+        located: &values.located,
         own: &own_rows,
     });
     let query_scope = QueryScope::new(sources, scope_ids, &kept.answers, kept.readded);

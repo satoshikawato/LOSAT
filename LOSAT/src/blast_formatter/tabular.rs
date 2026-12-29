@@ -10901,7 +10901,16 @@ impl SubjectScope {
                 break;
             }
             let read = match plan.numbered {
-                Some(numbered) => self.numbered_rows(held, numbered.held, at),
+                Some(numbered) => {
+                    // The flush makes the title of the report's query location too.
+                    let located = numbered.located.get(at).copied().flatten();
+                    if let Some((at, &bioseq)) =
+                        located.and_then(|s| Some((s, held.subjects.get(s)?)))
+                    {
+                        self.made_title(held, (bioseq, &SubjectSource::Bioseq(at)), true);
+                    }
+                    self.numbered_rows(held, numbered.held, at)
+                }
                 None => self.rows_of(held, set, plan.rows, plan.cut),
             };
             stopped = !read;

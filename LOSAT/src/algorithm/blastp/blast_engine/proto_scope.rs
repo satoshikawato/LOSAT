@@ -11,8 +11,10 @@ use super::report_prep::ReportPrep;
 use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::blastp::blast_engine::BlastpHitList;
 use crate::algorithm::common::database as shared;
+use crate::report::blast_xml::hit_ranges;
 use crate::report::db_subject::{
-    CallReads, FormatThrow, HitLoad, HitLoads, ParsedSubject, PlayedLoad, ShownBy, ShownInstead,
+    joins_as_copy, AfterThrow, CallReads, FormatThrow, HitLoad, HitLoads, ParsedSubject,
+    PlayedLoad, ShownBy, ShownInstead,
 };
 use crate::scope::tables::{Batch, HitIn, QueryIn, Run};
 use crate::scope::{Answer, Index, Origin, Record, Records, Throw, ThrowKind};
@@ -139,6 +141,65 @@ fn load(database: &BlastpDatabase, subject: &ParsedSubject, answer: Answer) -> P
     }
 }
 
+/// A hit of a report: its place in the list, its subject (`None` without parsed Seq-ids, whose
+/// `gnl|BL_ORD_ID` id meets no other), and whether a report that loads one by one loads it here.
+struct Entry<'a> {
+    place: usize,
+    rank: usize,
+    subject: Option<&'a Arc<ParsedSubject>>,
+    loads: bool,
+}
+
+/// The hits of the report `list` in its order. `identities` gives the identities that the table
+/// prints of the HSP (entry, index, the engine's).
+fn entries<'a>(
+    run: FormatThrow,
+    list: Option<&BlastpHitList>,
+    subject: impl Fn(usize) -> Option<&'a Arc<ParsedSubject>>,
+    identities: impl Fn(usize, usize, usize) -> usize,
+) -> Vec<Entry<'a>> {
+    let lists = list.map_or(&[][..], |list| {
+        &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())]
+    });
+    let rank = |place: usize| Some(lists[place].hsps.first()?.s_idx as usize);
+    // A table looks each row's id up, the others once a `Hit` of neighbours that are copies.
+    let row_by_row = matches!(run, FormatThrow::Writes(run) if run.after == AfterThrow::WritesRow);
+    let places: Vec<usize> = (0..lists.len()).collect();
+    let hits = hit_ranges(
+        &places,
+        |&place| rank(place),
+        |earlier, later| match (subject(earlier), subject(later)) {
+            (Some(earlier), Some(later)) => !row_by_row && joins_as_copy(earlier, later),
+            _ => false,
+        },
+    );
+    let mut found = Vec::with_capacity(lists.len());
+    for hit in hits {
+        let rows = hit.clone().flat_map(|place| {
+            let own = lists[place].hsps.iter().enumerate();
+            own.map(move |(index, hsp)| (place, index, hsp.num_ident))
+        });
+        let mut loads = rank(hit.start).and_then(&subject).is_some_and(|first| {
+            run.loads_rows(
+                first,
+                rows.map(|(place, index, own)| identities(place, index, own)),
+            )
+        });
+        for place in hit {
+            let Some(rank) = rank(place) else {
+                continue;
+            };
+            found.push(Entry {
+                place,
+                rank,
+                subject: subject(rank),
+                loads: std::mem::take(&mut loads),
+            });
+        }
+    }
+    found
+}
+
 /// The loads of the call's reports by the module; `None`: dev's way, or a call without listed
 /// subjects (`titles`), whose queries join the kept scope of outfmt 5.
 pub(super) fn hit_loads(
@@ -177,38 +238,6 @@ pub(super) fn hit_loads(
     };
     let mut reports = Vec::with_capacity(hit_lists.len());
     for batch in prep.query_batches {
-        // The hits of each report in the order of its list, those without parsed ids left out:
-        // their `gnl|BL_ORD_ID` ids meet no other.
-        let keys: Vec<Vec<usize>> = batch
-            .searched
-            .clone()
-            .map(|query| {
-                let list = hit_lists.get(query).and_then(Option::as_ref);
-                let lists = list.map_or(&[][..], |list| {
-                    &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())]
-                });
-                lists
-                    .iter()
-                    .filter_map(|list| Some(list.hsps.first()?.s_idx as usize))
-                    .filter(|&rank| subject(rank).is_some())
-                    .collect()
-            })
-            .collect();
-        let hits: Vec<HitIn> = keys
-            .iter()
-            .flatten()
-            .filter_map(|&rank| {
-                Some(HitIn {
-                    oid: ordinals[rank],
-                    subject: subject(rank)?.clone(),
-                })
-            })
-            .collect();
-        db.listed.extend(
-            keys.iter()
-                .flatten()
-                .filter_map(|&rank| Some((ordinals[rank], &**subject(rank)?))),
-        );
         let base = prep.ranges.batch_base();
         let reads = batch
             .searched
@@ -217,20 +246,54 @@ pub(super) fn hit_loads(
         let one_by_one = reads
             .clone()
             .any(|read| read.one_by_one && !read.prefetch_fails);
+        let entries: Vec<Vec<Entry<'_>>> = batch
+            .searched
+            .clone()
+            .map(|query| {
+                let list = hit_lists.get(query).and_then(Option::as_ref);
+                entries(run, list, subject, |entry, index, own| {
+                    let at = (query as u32, entry as u32, index as u32);
+                    prep.engine_counts.num_ident(at, own)
+                })
+            })
+            .collect();
+        let asked = |entry: &Entry<'_>| !one_by_one || entry.loads;
+        let hits: Vec<HitIn> = entries
+            .iter()
+            .flatten()
+            .filter(|entry| asked(entry))
+            .filter_map(|entry| {
+                Some(HitIn {
+                    oid: ordinals[entry.rank],
+                    subject: entry.subject?.clone(),
+                })
+            })
+            .collect();
+        db.listed.extend(
+            entries
+                .iter()
+                .flatten()
+                .filter_map(|entry| Some((ordinals[entry.rank], &**entry.subject?))),
+        );
         let played = Batch {
             queries: batch.input.clone().map(|at| query(prep, at)).collect(),
             hits,
             prefetches: !one_by_one,
         };
         let mut answers = state.batch(&db, played, gate).map(Vec::into_iter);
-        for (at, (read, keys)) in reads.zip(keys).enumerate() {
-            let loads = keys.into_iter().map(|rank| {
-                let subject = subject(rank).expect("kept above");
-                let load = match answers.as_mut().and_then(Iterator::next) {
-                    Some(answer) => load(database, subject, answer),
-                    None => Ok(HitLoad::Loaded),
-                };
-                (rank, load)
+        for (at, (read, entries)) in reads.zip(entries).enumerate() {
+            let loads = entries.into_iter().map(|entry| {
+                let answer = entry
+                    .subject
+                    .filter(|_| asked(&entry))
+                    .map(|subject| (subject, answers.as_mut().and_then(Iterator::next)));
+                let load = answer
+                    .filter(|_| !read.one_by_one || entry.loads)
+                    .map(|(subject, answer)| match answer {
+                        Some(answer) => load(database, subject, answer),
+                        None => Ok(HitLoad::Loaded),
+                    });
+                (entry.place, entry.rank, load)
             });
             reports.push((read, at == 0 && !xml, loads.collect()));
         }

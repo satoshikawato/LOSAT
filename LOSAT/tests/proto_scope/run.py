@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """run.py LOSAT_DIR BIN IDS OUT [--print]: the rows IDS of the db_search manifest (and of the
 unmerged ones in tests/proto_scope/extra), dev's way (arm dev), the scope with the gate (gate) and
-without it (all), against NCBI's frozen stdout and exit status. OUT.d keeps the outputs of the rows
-that differ from NCBI's or from dev's. --print: the commands only."""
-import glob, os, shlex, subprocess, sys
+without it (all), against NCBI's frozen stdout (put into LOSAT's words, tests/losat_wording.py) and
+exit status: `=`, `refused` (exit status 1 or 2 where NCBI has another), `rcN` (the output alone is
+equal) or `DIFF`. OUT.d keeps the outputs of the rows that differ from NCBI's or from dev's.
+--print: the commands only."""
+import collections, glob, os, shlex, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 show = "--print" in sys.argv
 root, binary, ids, out = [os.path.abspath(a) for a in sys.argv[1:5]]
 os.chdir(root)
+sys.path.insert(0, os.path.join(root, "tests"))
+import losat_wording
 order = open(ids).read().split()
 first = [f"db.pd.blastp.{x}" for x in ("5", "6", "7", "col")] + [f"db.hr2.bp.zpA.{x}" for x in ("5", "7", "10", "6x")]
 first += ["db.hr1.bp.nf.zq7.V.5", "db.hr1.bp.nf.zq7.V.6t", "db.hlb.bp.o2.b1q21.6", "db.hlb.bp.o2.b1q21.7"]
@@ -50,7 +54,13 @@ def one(name):
             res.append((r.returncode, r.stdout, r.stderr))
         except subprocess.TimeoutExpired:
             res.append((None, b"", b"timeout"))
-    cells = ["=" if ref is not None and o == ref and str(rc) == f[7] else f"x{rc}" for rc, o, _ in res]
+    words = None if ref is None else (ref, losat_wording.losat_output_bytes(ref))
+    def cell(rc, o):
+        same = words is not None and o in words
+        if same and str(rc) == f[7]:
+            return "="
+        return "refused" if rc in (1, 2) and str(rc) != f[7] else f"rc{rc}" if same else "DIFF"
+    cells = [cell(rc, o) for rc, o, _ in res]
     count = " ".join([l for l in res[1][2].decode("utf-8", "replace").splitlines() if l.startswith("PROTO_SCOPE")][-1:])
     err = "".join("=" if clean(r[2]) == clean(res[0][2]) else "x" for r in res[1:])
     same = "".join("=" if r[:2] == res[0][:2] else "x" for r in res[1:])
@@ -73,3 +83,10 @@ with ThreadPoolExecutor(8) as pool:
 head = "id\tfmt\trc\tdev\tgate\tall\tsame_as_dev\terr_as_dev\tcount\tlast_err"
 open(out, "w").write("\n".join([head, *lines, *(f"{i}\tNO COMMAND" for i in missing)]) + "\n")
 print(len(lines), "rows of", len(order))
+table = collections.Counter(tuple(line.split("\t")[3:6]) for line in lines)
+for cells, number in table.most_common():
+    print(number, *cells)
+for line in lines:
+    c = line.split("\t")
+    if c[3:6] != ["="] * 3:
+        print(*c[:6], c[8].replace("skipped", "s").replace("played", "p"), c[9][:110])

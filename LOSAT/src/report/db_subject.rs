@@ -6013,7 +6013,7 @@ impl ParsedSubject {
         let folded = self.resolution.found.is_none() && self.resolution.gives == Some(sequence);
         if folded {
             HitLoad::Loaded
-        } else if self.sequence != Some(sequence) {
+        } else if self.sequence != Some(sequence) || self.empty_handle() {
             HitLoad::Shown(ShownInstead::new(Some(sequence), ShownBy::Holder, line))
         } else if self.lookup_gives_other_own() {
             HitLoad::Placed
@@ -6022,9 +6022,10 @@ impl ParsedSubject {
         }
     }
 
-    /// Whether the index finds nothing for the subject's Seq-align id (prototype of line RG-ID).
+    /// Whether the index alone gives no Bioseq for the subject's Seq-align id: it finds nothing, or
+    /// a sequence whose Bioseq the scope does not get for the id (prototype of line RG-ID).
     pub(crate) fn index_gives_nothing(&self) -> bool {
-        matches!(self.resolution.found, Some(FoundInstead::Nothing))
+        matches!(self.resolution.found, Some(FoundInstead::Nothing)) || self.empty_handle()
     }
 
     /// Whether the lookup gives none of this subject's own record for some sequence that is
@@ -10587,6 +10588,20 @@ pub enum FormatThrow {
 }
 
 impl FormatThrow {
+    /// Whether a report that loads its subjects one by one loads `subject` for rows of the
+    /// identities `rows` (prototype of line RG-ID; [`HitLoads::after_in`]'s rule).
+    pub(crate) fn loads_rows(
+        self,
+        subject: &ParsedSubject,
+        mut rows: impl Iterator<Item = usize>,
+    ) -> bool {
+        let FormatThrow::Writes(run) = self else {
+            return false;
+        };
+        let fetch = run.end(subject.throw_keeps_length()).1;
+        fetch == super::tabular::SubjectFetch::Every || rows.any(|row| fetch.reads(row))
+    }
+
     /// What the format `format` does, with its field list `spec` (`None` for a format without
     /// one, and for the default outfmt 6 and 7, whose `saccver` is a field of the subject block),
     /// in `program`'s reports, with `-html` where `html` (the pairwise reports',
@@ -14605,12 +14620,13 @@ impl HitLoads {
 
     /// Prototype of line RG-ID: the loads of a call's reports as the module `scope` answers them.
     /// Of each report, how it reads its subjects, whether it is the first of a new scope, and its
-    /// hits in order: the key and what the load gave (`Err`: it threw). A batch that prefetched
-    /// loaded every hit before its reports; the others load them as `after_in` does.
+    /// entries in order: the entry's place, the key and what the load gave (`Err`: it threw;
+    /// `None`: no row loads it, or a row of its `Hit` before did). A batch that prefetched loaded
+    /// every hit before its reports; the others load them as `after_in` does.
     pub(crate) fn of_played<'p>(
         run: FormatThrow,
         found: &std::collections::HashSet<(usize, usize)>,
-        reports: Vec<(ReportRead, bool, Vec<(usize, PlayedLoad)>)>,
+        reports: Vec<(ReportRead, bool, Vec<(usize, usize, Option<PlayedLoad>)>)>,
         parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
     ) -> Self {
         let reads: Vec<_> = reports
@@ -14631,23 +14647,32 @@ impl HitLoads {
         let mut loaded = rustc_hash::FxHashSet::default();
         let mut passed = rustc_hash::FxHashSet::default();
         let mut found_keys = rustc_hash::FxHashSet::default();
+        let mut counted = rustc_hash::FxHashSet::default();
         for (report, (read, enters, hits)) in reports.into_iter().enumerate() {
             if enters && report > 0 {
                 loads.next_scope(report);
             }
             let mut stopped = loads.reached.is_some();
-            for (row, (key, load)) in hits.into_iter().enumerate() {
-                let Some(subject) = parsed(key) else {
-                    continue;
-                };
+            for (row, key, load) in hits {
                 if stopped {
                     passed.insert(key);
                     continue;
                 }
+                let Some(subject) = parsed(key) else {
+                    loaded.insert(key);
+                    continue;
+                };
                 if loads.found(report, key) {
                     found_keys.insert(key);
                     continue;
                 }
+                let Some(load) = load else {
+                    match run.is_some() && subject.lookup_throws().is_some() {
+                        true => passed.insert(key),
+                        false => counted.insert(key),
+                    };
+                    continue;
+                };
                 match load {
                     Ok(load) => {
                         if !read.one_by_one {
@@ -14680,7 +14705,9 @@ impl HitLoads {
                 }
             }
         }
-        let read = |key: &usize| loaded.contains(key) || loads.throws.contains_key(key);
+        let read = |key: &usize| {
+            loaded.contains(key) || counted.contains(key) || loads.throws.contains_key(key)
+        };
         loads.unread = passed
             .into_iter()
             .filter(|key| !read(key) && !found_keys.contains(key))

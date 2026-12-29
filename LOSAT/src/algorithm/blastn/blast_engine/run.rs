@@ -9927,7 +9927,7 @@ fn note_sam_names(
     ),
 ) {
     use crate::algorithm::common::database::ReportedHeader;
-    use crate::report::record::SeqId;
+    use crate::report::seqid::SeqId;
     let mut references = output_formats.iter().filter_map(|format| match format {
         BlastnOutputFormat::Sam(spec) => Some(spec.subject_as_reference),
         _ => None,

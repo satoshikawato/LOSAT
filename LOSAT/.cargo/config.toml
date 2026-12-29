@@ -3,16 +3,14 @@
 target-dir = "target"
 
 [alias]
-# NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:173-180
-build-web = "build --release --lib --target wasm32-wasip1-threads --features wasm-threads --target-dir target/threaded-reactor"
-build-web-serial = "build --release --lib --target wasm32-wasip1 --no-default-features --target-dir target/serial-reactor"
-build-web-unknown = "build --release --lib --target wasm32-unknown-unknown --no-default-features"
+# The ABI v1 reactors have no alias: they link the toolchain's reactor start-up object, whose path
+# tests/build_wasi_artifacts.py asks rustc for (`--kind serial-reactor`, `--kind threaded-reactor`).
+build-web-unknown = "rustc --release --lib --crate-type rlib,cdylib --target wasm32-unknown-unknown --no-default-features"
 # NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
 # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
 # Command and reactor link different CRT entry points and use separate outputs; a command leaves
 # LOSAT Web's ABI v1 out (feature `no-web-abi-v1`), a reactor keeps it.
 build-web-threaded = "build --release --bin losat --target wasm32-wasip1-threads --features wasm-threads,no-web-abi-v1 --target-dir target/threaded-command"
-build-web-threaded-reactor = "build --release --lib --target wasm32-wasip1-threads --features wasm-threads --target-dir target/threaded-reactor"
 # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:173-180
 build-wasi-command = "build --release --bin losat --target wasm32-wasip1-threads --features wasm-threads,no-web-abi-v1 --target-dir target/threaded-command"
 build-wasi-command-serial = "build --release --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1 --target-dir target/serial-command"

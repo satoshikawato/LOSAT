@@ -952,6 +952,10 @@ fn open_search_database(
                     args.archive.as_ref(),
                 ),
             )?
+            .reading_tax_names(
+                crate::algorithm::common::database::TaxNameReads::NONE
+                    .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
@@ -1739,7 +1743,8 @@ pub(super) fn write_first_batch_prologs(
         Some(_) => 0,
         None => subject_letters.lengths().map(|length| length as i64).sum(),
     };
-    for format in outputs.formats.iter_mut() {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    for (index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -1779,7 +1784,11 @@ pub(super) fn write_first_batch_prologs(
                     &spec,
                     taxdb_found,
                     &mut format.sink,
-                    &mut *outputs.diagnostics,
+                    &mut crate::api::local_blast::run_part_stderr(
+                        (&mut outputs.later_warnings, index, later_search),
+                        Some(index) == first,
+                        &mut *outputs.diagnostics,
+                    ),
                 )?;
             }
         } else if let Some(kind) = super::stage_e_report::xml2_kind(format.outfmt) {
@@ -2228,8 +2237,10 @@ impl FoundCheck<'_> {
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: database.taxdb_found(),
-                // Its walk loads a found sequence, of which NCBI loads nothing: LOSAT's refusal
-                // stays where that load writes a text (`check`, line RG item X7-3).
+                // The texts of a found sequence's load are made as another's
+                // (`TblastnDatabase::subject_read_texts`, the batch's prefetch), though NCBI loads
+                // nothing of it: LOSAT's refusal stays where that load writes a text (`check`, line
+                // RG item X7-3).
                 loads_found: true,
                 load_texts: database.loads_write_texts(),
                 // A protein query is never compared with the nucleotide sequence.
@@ -2817,17 +2828,19 @@ fn search(
     };
     // The outfmt 0 to 4 prolog and outfmt 20's line of the field names, before the first batch is
     // read and its request written (`write_first_batch_prologs`), as in every program.
-    write_first_batch_prologs(
-        outputs,
-        subject_path.map(|path| path.as_path()),
-        subjects.len(),
-        subject_letters,
-        pairwise_database.as_ref(),
-        args.tabular_taxdb.unwrap_or(false),
-        program,
-        resolved.html.as_deref(),
-        true,
-    )?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_first_batch_prologs(
+            outputs,
+            subject_path.map(|path| path.as_path()),
+            subjects.len(),
+            subject_letters,
+            pairwise_database.as_ref(),
+            args.tabular_taxdb.unwrap_or(false),
+            program,
+            resolved.html.as_deref(),
+            true,
+        )
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:270-278
     // The command line's queries are read here, after the prologs: a run that ends at the prologs
     // reads none of them, as NCBI's (`QueryInputs::read`).
@@ -3439,13 +3452,15 @@ fn search(
             .map(|batch| batch.searched)
             .filter(|searched| !searched.is_empty() && searched.end <= results.len())
             .collect();
-        let mut prefetch_stop = if let Some(database) = database.filter(|_| first_prefetches) {
+        let stopping = prefetch.stopping();
+        let asks_stop = first_number.is_some() && stopping.prefetches_subjects();
+        let mut prefetch_stop = if let Some(database) = database.filter(|_| asks_stop) {
             super::database::prefetch_stop(
                 &database.db,
                 &titles,
                 &results,
                 &spans,
-                (prefetch, resolved.gapped, pssm.is_some()),
+                (stopping, resolved.gapped, pssm.is_some()),
                 &batch_scope,
             )
             .filter(|(span, _)| {
@@ -3456,6 +3471,7 @@ fn search(
         } else {
             None
         };
+        prefetch.refuse_later_stop(database, prefetch_stop.as_ref())?;
         if let Some((span, _)) = &prefetch_stop {
             failed = Some((
                 span.clone(),
@@ -3727,7 +3743,8 @@ fn search(
                         // or fails at a subject whose lookup throws on the id (the one answer,
                         // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts
                         // (below), then the texts of the reads of the loads that it did not make
-                        // (review 1 of line DBID pf7, H1).
+                        // (line DBID pf7, H1). The first format prefetches
+                        // (`first_prefetches`), as all that read do: the walk's batches are its own.
                         let one_by_one = reported.prefetch.loads_one_by_one(span.start) && reports;
                         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                         // A batch without Seq-aligns prefetches no sequence.

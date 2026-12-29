@@ -305,7 +305,7 @@ pub fn run_batches_written<'a>(
         reports: Vec::new(),
         diagnostics: start_messages,
     };
-    let mut start = match CallStart::new(search, inputs, &mut start_messages) {
+    let mut start = match CallStart::new(search, inputs, &[], &mut start_messages) {
         Ok(start) => start,
         Err(error) => return Err(failed(error, start_messages)),
     };
@@ -780,7 +780,7 @@ impl Batches<'_> {
         let (finished, subject_rows) = match observer.parts.finish_with_rows(
             self.search.program(),
             inputs,
-            &collected,
+            collected,
             query_range,
             ordinals.as_deref(),
             self.hsps_before,

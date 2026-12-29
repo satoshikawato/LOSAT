@@ -6308,8 +6308,8 @@ fn post_process_hits_and_write(
             .as_deref_mut()
             .map(|observer| FormatProbe::new(observer, format_index));
         // The taxonomy database's messages of XML2 and JSON go to the format's standard error
-        // (`stderr`: the diagnostics, or a later format's receiver where the caller gives one) at
-        // every format.
+        // (`stderr`: the diagnostics, or a later format's receiver, or nowhere where the caller
+        // gives none) at every format.
         // So do those of the formatters of a tabular field list that shows a taxonomy name
         // (`x_CheckTaxDB`, `algorithm::blastn::tabular`), and the Seq-annots' posts of the bytes
         // that NCBI's stream replaces (`seqalign::write_query_to`).
@@ -6324,7 +6324,7 @@ fn post_process_hits_and_write(
         // its receiver's copy leaves out (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
-        let (mut stderr, later_lines) = receivers.stderr(
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
             (
                 output_format == BlastnOutputFormat::Archive,
@@ -6365,7 +6365,8 @@ fn post_process_hits_and_write(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(&title_decodes));
             let of = (first.is_some(), by_other[format_index]);
@@ -6611,6 +6612,10 @@ fn post_process_hits_and_write(
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
         format.refusal.check(written)?;
+        // The archive after a first format that stopped alone has the posts of every query.
+        if let (true, Some(warnings)) = (format.refusal.refused(), format_warnings.as_mut()) {
+            warnings.hold_unreached()?;
+        }
     }
     if let Some(formats) = search_formats {
         formats.end();
@@ -7217,6 +7222,12 @@ fn open_search_database(
                 args.app(),
                 opened,
             )?
+            // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter.
+            .reading_tax_names(
+                !args.hits_only
+                    && crate::algorithm::common::database::TaxNameReads::NONE
+                        .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
@@ -8618,7 +8629,9 @@ fn write_run_prolog<'s>(
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(args, source);
     let intro = blastn_intro(args);
-    write_pairwise_prologs(outputs, output_formats, intro, &shown, true)?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_pairwise_prologs(outputs, output_formats, intro, &shown, true)
+    })?;
     let (mut batching, overlap_error) = match batching {
         Ok(batching) => batching,
         Err(error) => {
@@ -8666,7 +8679,8 @@ fn after_batch_reports(error: anyhow::Error) -> anyhow::Error {
 /// The seeds of the MegaBLAST database index (`mb_index_seeds::IndexSeeds`) of a batch of a
 /// database search with an index: of the batch's concatenated query `query`, its contexts and
 /// their validity, with the search's word size and two-hit window and, with `-db_hard_mask`, the
-/// algorithm of its masks; `None` for other subjects or without an index. The one producer of a
+/// algorithm of its masks, as search number `search` of the index (`index_pre_search`); `None`
+/// for other subjects or without an index. The one producer of a
 /// batch's index seeds: the search's (`index_search`) and those of the index's `PreSearch` after an
 /// old-style index volume did not load (`index_pre_search`).
 fn batch_index_seeds<'a>(
@@ -8676,6 +8690,7 @@ fn batch_index_seeds<'a>(
     query_contexts: &[QueryContext],
     context_valid: &[bool],
     word_size: usize,
+    search: u32,
 ) -> Option<mb_index_seeds::IndexSeeds<'a>> {
     let (SubjectSource::Database(database), Some(index)) =
         (subjects, args.megablast_index_loaded.as_deref())
@@ -8698,6 +8713,8 @@ fn batch_index_seeds<'a>(
             two_hits: crate::algorithm::blastn::coordination::determine_window_size(args) as u64,
         },
         hard_mask,
+        search,
+        database.db.num_seqs(),
     ))
 }
 
@@ -8706,7 +8723,8 @@ fn batch_index_seeds<'a>(
 /// search, which `context_statistics::context_statistics` places: with an old-style
 /// index whose volume does not load (`LoadedIndex::load_failure`), the seeds of the batch
 /// (`batch_index_seeds`) read and search the volumes before it, then the run ends
-/// (`IndexSeeds::pre_search`); otherwise nothing, and the search makes its own seeds.
+/// (`IndexSeeds::pre_search`); otherwise only its number, which the search's own seeds take
+/// (`batch_index_seeds`; 0 without an index).
 fn index_pre_search(
     args: &BlastnArgs,
     subjects: SubjectSource<'_>,
@@ -8714,13 +8732,13 @@ fn index_pre_search(
     query_contexts: &[QueryContext],
     context_valid: &[bool],
     word_size: usize,
-) -> anyhow::Result<()> {
-    if args
-        .megablast_index_loaded
-        .as_deref()
-        .is_none_or(|index| index.load_failure.is_none())
-    {
-        return Ok(());
+) -> anyhow::Result<u32> {
+    let Some(index) = args.megablast_index_loaded.as_deref() else {
+        return Ok(0);
+    };
+    let search = index.next_search();
+    if index.load_failure.is_none() {
+        return Ok(search);
     }
     batch_index_seeds(
         args,
@@ -8729,8 +8747,10 @@ fn index_pre_search(
         query_contexts,
         context_valid,
         word_size,
+        search,
     )
-    .map_or(Ok(()), |index| index.pre_search(args.app().name()))
+    .map_or(Ok(()), |index| index.pre_search(args.app().name()))?;
+    Ok(search)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:295-312
@@ -10075,6 +10095,7 @@ fn check_batch_found_queries(
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &found_record,
         letters: &other_letters,
+        domain: &crate::report::query_bioseq::no_domain,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -12272,7 +12293,9 @@ fn write_pairwise_prologs(
     shown: &ShownSubjects,
     before_search: bool,
 ) -> Result<()> {
-    for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    let formats = outputs.formats.iter_mut().zip(output_formats);
+    for (index, (format, &output_format)) in formats.enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -12283,7 +12306,11 @@ fn write_pairwise_prologs(
                 spec,
                 shown.tabular_taxdb_found,
                 shown.app,
-                &mut *outputs.diagnostics,
+                &mut crate::api::local_blast::run_part_stderr(
+                    (&mut outputs.later_warnings, index, later_search),
+                    Some(index) == first,
+                    &mut *outputs.diagnostics,
+                ),
             )?;
             crate::report::tabular::write_field_names(
                 spec,
@@ -12625,7 +12652,7 @@ fn write_reports_untimed(
                 letters,
                 (
                     subjects.parsed,
-                    database::prefetch_format(output_formats),
+                    database::loads_format(output_formats),
                     &found_writers(output_formats, false),
                 ),
                 (
@@ -13891,6 +13918,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         any_valid_context,
         search_karlin,
         query_eff_searchsp,
+        index_search_number,
     } = context_statistics::context_statistics::<UNGAPPED>(
         &context_statistics::ContextInputs {
             args,
@@ -14284,7 +14312,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // whole pool (`IndexSeeds::search_volumes`); a batch split into query chunks has none (each
     // chunk searched its own above). An old-style index volume that does not load ended the run
     // at the batch's `PreSearch` (`index_pre_search`).
-    let index_seeds = if index_search {
+    let mut index_seeds = if index_search {
         batch_index_seeds(
             args,
             subjects,
@@ -14292,11 +14320,12 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &query_contexts,
             &context_valid,
             effective_word_size,
+            index_search_number,
         )
     } else {
         None
     };
-    if let Some(index) = &index_seeds {
+    if let Some(index) = &mut index_seeds {
         index.search_volumes(parallel_pool);
     }
     // What the preliminary search of a subject reads of the batch
@@ -14527,6 +14556,18 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &shown,
         )
     })?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:229-256
+    // The index's exception ends the run after the sequences before it (`IndexSeeds::failure`).
+    if let Some(failure) = index_seeds.as_ref().and_then(|index| index.failure()) {
+        let error = crate::algorithm::common::database::PreliminaryReadError(failure.what().into());
+        return Err(database_search_error(
+            error.into(),
+            first_batch,
+            reborrow_outputs(&mut outputs),
+            intro,
+            &shown,
+        ));
+    }
     if let BatchStage::ChunkPrelim { .. } = stage {
         return Ok(batch_result(Vec::new(), prelim_lists));
     }
@@ -14636,7 +14677,11 @@ fn search_query_chunks(
     // failures, D13 negative-pair gap refusal, and post-loop traceback setup checks; BLASTN
     // disables the re-split stop (approved exception 1 of PD-LOSAT-NCBI-DEFECTS).
     let program = args.app().name();
-    let read_fails = context_statistics::split_read_fails(subjects);
+    let read_fails = context_statistics::split_search_read_fails(
+        args,
+        subjects,
+        batching.split.negative_chunk_size(),
+    );
     let setup_checks = context_statistics::gap_align_setup_checks(args, subjects, false);
     let mut steps = SplitBatchSteps::new(
         program,

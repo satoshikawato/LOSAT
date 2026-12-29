@@ -184,8 +184,8 @@ fn the_cut_of_a_querys_lists_reads_shown_before_the_cut() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item s7sort, review 2 note a: BLASTX's model joins two `-subject` records whose
-// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
-// (`joins_in_hit`), not only copies of one record: two hits otherwise.
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
+// the writer do: the ids alone decide (`db_subject::read_joins`), whether copies or not.
 #[test]
 fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     let parsed = crate::report::db_subject::records_joined_in_hit();

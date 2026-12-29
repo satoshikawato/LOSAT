@@ -29,6 +29,8 @@ them (`psort_m1.faa`, `psort_m2.faa`, `nsort_m1.fna`, `nsort_m2.fna`): `-sorthit
 at `-evalue 1e-10`, then N1 three times (t1, t2, t3): a run whose query batches (`BATCH_SIZE`) are prefetched or
 read one by one (`PRE_FETCH_SEQS_LIMIT`) after a query without hits.
 
+`psort_q3.faa` (line WQA, #2271): Q1 three times (p1, p2, p3), such a run of TBLASTN.
+
 `nsort_rep.fna` and its query `nsort_qr.fna` (line WPUB SORT23): a random unit U of 200 nucleotides (seed 20261226),
 the query, and one record of 650 that holds it once and its first 150 nt once more: U at 101-300, the first 150 at
 401-550 (random nucleotides between and around them), as gb|JHT00009.1| and then gb|JHT00009| (ids of the so pair's
@@ -141,6 +143,7 @@ def main() -> int:
     q0 = "".join(other.choice("ACGT") for _ in range(300))
     (out / "nsort_q4.fna").write_text(f">q0 nohit\n{wrap(q0)}" + "".join(
         f">{name} copy\n{wrap(''.join(n1))}" for name in ("t1", "t2", "t3")))
+    (out / "psort_q3.faa").write_text("".join(f">{name} copy\n{wrap(q1)}" for name in ("p1", "p2", "p3")))
     rep = random.Random(20261226)
 
     def nucleotides(count: int) -> str:

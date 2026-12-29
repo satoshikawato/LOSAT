@@ -5516,7 +5516,7 @@ fn open_search_database(
     // open and the output file exists) and before the test for an empty query.
     let database = match resolved.db.as_deref() {
         Some(name) => {
-            let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
+            let keeps_scope = crate::report::db_subject::FormatThrow::first_keeps_scope(
                 outputs.formats.first().map(|format| format.outfmt),
             );
             let program = resolved.program_name();
@@ -5546,11 +5546,7 @@ fn open_search_database(
             )?
             .reading_tax_names(looks_tax_names_up(args, resolved, outputs))
             .showing_gis(args.show_gis)
-            .keeping_scope(
-                keeps_scope,
-                separate_xml2,
-                run_record_keeps(resolved, outputs),
-            );
+            .keeping_scope(keeps_scope, run_record_keeps(resolved, outputs));
             let rps = resolved.rps_search.is_some();
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:96-171
@@ -8668,13 +8664,11 @@ fn search_after_formatter(
                 // there would come in a later block, so their checks then also read every
                 // sequence's taxid and ask whether any lookup can be refused
                 // (`shared::taxdb_may_refuse`, without the scientific names, which the prefetch
-                // does not ask for). The refusal of NCBI's taxonomy cache
-                // (`shared::TaxdbRun::cache_collision`) can come at any batch that prefetches or
-                // reads (`shared::TaxdbRun::cache_may_refuse`), in a later block: such a run takes
-                // the search of all queries, which refuses before any row. So does a run whose first
+                // does not ask for).
+                // A run whose first
                 // format is a Seq-annot that the batches prefetch for
-                // (`PRE_FETCH_SEQS_LIMIT=2147483647`, `shared::seq_annots_prefetch`), whose
-                // prefetch can refuse a subject with parsed Seq-ids too
+                // (`PRE_FETCH_SEQS_LIMIT=2147483647`, `shared::seq_annots_prefetch`) takes the
+                // search of all queries, which refuses before any row: its prefetch can refuse a subject with parsed Seq-ids too
                 // (`ListedTitles::check_prefetched`). A table of fields that read nothing of the
                 // subject has the same refusals of the prefetch, only on a database with parsed
                 // Seq-ids, whose definition lines the checks below never take
@@ -8702,18 +8696,7 @@ fn search_after_formatter(
                         XBlockReport::Tabular | XBlockReport::Pairwise | XBlockReport::Xml
                     ) && database.is_some_and(|database| database.taxdb_found())
                 };
-                // Outfmt 13 to 16 follow the same slot of NCBI's taxonomy cache through the loads
-                // of every batch (their prefetch or reports' reads where it is off), whose refusal
-                // can come at a later block too: the search of all queries, which refuses before
-                // any byte.
                 let titles_allowed = |x_kind: XBlockReport| match (database, x_kind) {
-                    (Some(database), _)
-                        if (x_prefetch_taxids(x_kind)
-                            || matches!(x_kind, XBlockReport::Xml2) && database.taxdb_found())
-                            && database.cache_may_refuse() =>
-                    {
-                        false
-                    }
                     // Outfmt 5 whose batches read the taxids: the check of outfmt 15 and 16.
                     // The prefetch asks for no scientific name.
                     (Some(database), XBlockReport::Xml) if x_prefetch_taxids(x_kind) => {

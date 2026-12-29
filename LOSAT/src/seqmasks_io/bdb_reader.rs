@@ -364,7 +364,7 @@ impl MaskBdbReader {
         if has_letters {
             texts = self
                 .taxdb
-                .bioseq_texts(&self.db, oid, set, None)
+                .bioseq_texts(&self.db, set, None)
                 .map_err(|error| lookup_refusal(oid, error))?;
         }
         // NCBI makes the title of a sequence without one from its BioSource (the taxonomy

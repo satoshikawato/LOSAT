@@ -156,8 +156,11 @@ pub(crate) fn lookup_files(
 
 /// `ERR_POST` text (seqdbtax.cpp:`CTaxDBFileInfo::CTaxDBFileInfo`): the magic number is wrong.
 pub const MSG_WRONG_MAGIC: &str = "Error: Tax database file has wrong magic number.";
-/// `ERR_POST` text (seqdbtax.cpp:`GetTaxNames`): the last entry begins after the end of `taxdb.btd`.
-pub const MSG_OFFSET_ERROR: &str = "Error: Offset error at end of taxdb file.";
+
+/// The start of LOSAT's warning of a `taxdb.btd` that is shorter than `taxdb.bti` says
+/// ([`TaxDb::lookup`], [`err_post_line`]).
+const SHORT_BTD: &str =
+    "The taxonomy database is damaged or its two files are of different releases";
 
 /// The line a BLAST+ program writes to standard error for an `ERR_POST` of
 /// `text` (observed with BLAST+ 2.17.0: `Error: [blastp] Error: Tax database
@@ -166,11 +169,17 @@ pub const MSG_OFFSET_ERROR: &str = "Error: Offset error at end of taxdb file.";
 /// `-version`, in lower case; `None` for blast_formatter, which sets none
 /// (`Error: Error: Offset error at end of taxdb file.`,
 /// `algorithm::common::database::TaxdbRun::unprefixed`).
+/// LOSAT's own warning of a short `taxdb.btd` ([`SHORT_BTD`]) has the severity `Warning`.
 /// A post of NCBI's main thread: its header alone after the stream failed
 /// (`ncbi_exception::post_line`).
 pub fn err_post_line(prefix: Option<&str>, text: &str) -> String {
+    let severity = if text.starts_with(SHORT_BTD) {
+        crate::ncbi_exception::Severity::Warning
+    } else {
+        crate::ncbi_exception::Severity::Error
+    };
     let mut line = String::from_utf8(crate::ncbi_exception::post_line(
-        crate::ncbi_exception::Severity::Error,
+        severity,
         None,
         prefix,
         text.as_bytes(),
@@ -460,7 +469,15 @@ impl TaxDb {
             // Last index is special...
             let end = files.data.len() as u32;
             if end < begin_data {
-                messages.push(MSG_OFFSET_ERROR.to_string());
+                // NCBI's `ERR_POST` "Offset error at end of taxdb file.", once a run and in LOSAT's
+                // words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`, `LazyTaxDb::warn_once`).
+                messages.push(format!(
+                    "{SHORT_BTD}: the last entry of {} begins past the end of {}, so the names of \
+                     taxid {tax_id} are missing from the output. Download taxdb.tar.gz again and \
+                     put both files in place together.",
+                    files.index.path().display(),
+                    files.data.path().display(),
+                ));
                 return Ok(TaxLookup::Unnamed);
             }
             end
@@ -520,13 +537,13 @@ impl TaxDb {
         self.files.as_ref().map_or(0, |files| files.count as u64)
     }
 
-    /// The taxid whose lookup writes [`MSG_OFFSET_ERROR`] ([`Self::names`]): the last entry's,
-    /// when its offset is past the end of `taxdb.btd` and the search for its taxid ends on it (in
-    /// an index that is not sorted the search may end elsewhere). `None` when no lookup writes the
-    /// message, and for a database NCBI treats as missing. No other lookup writes a text (those of
-    /// opening are [`Self::open_messages`]), and this one writes it at every lookup of the taxid.
+    /// The taxid whose lookup gives the warning of a `taxdb.btd` shorter than `taxdb.bti` says
+    /// ([`Self::lookup`]): the last entry's, when its offset is past the end of `taxdb.btd` and the
+    /// search for its taxid ends on it (in an index that is not sorted the search may end
+    /// elsewhere). `None` when no lookup gives it, and for a database NCBI treats as missing. No
+    /// other lookup writes a text (those of opening are [`Self::open_messages`]).
     /// Err: a read error, or the lookup of that taxid faults (an empty `taxdb.btd`).
-    pub fn offset_error_taxid(&self) -> Result<Option<i32>, SeqDbError> {
+    pub fn short_btd_taxid(&self) -> Result<Option<i32>, SeqDbError> {
         let Some(files) = &self.files else {
             return Ok(None);
         };
@@ -537,10 +554,7 @@ impl TaxDb {
         }
         let mut messages = Vec::new();
         self.lookup(taxid, &mut messages)?;
-        Ok(messages
-            .iter()
-            .any(|message| message == MSG_OFFSET_ERROR)
-            .then_some(taxid))
+        Ok((!messages.is_empty()).then_some(taxid))
     }
 
     // No NCBI counterpart: LOSAT's check, from the index alone, of whether `lookup` (the port of
@@ -790,6 +804,9 @@ pub struct LazyTaxDb {
     /// ([`LazyTaxDb::database`], and every read of the shared files, [`TaxDbFiles::database`]) open
     /// the database without taking them, so they stay for the first lookup.
     handed: std::sync::atomic::AtomicBool,
+    /// Whether a lookup of the run has given the warning of a short `taxdb.btd`
+    /// ([`LazyTaxDb::warn_once`]).
+    warned: std::sync::atomic::AtomicBool,
 }
 
 impl LazyTaxDb {
@@ -805,16 +822,34 @@ impl LazyTaxDb {
         Self {
             files,
             handed: std::sync::atomic::AtomicBool::new(false),
+            warned: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    /// Back to a handle that has handed over nothing: the next lookup takes the texts of opening,
-    /// as a new handle's first would (a run that searches the batches before a failed one again,
+    /// Back to a handle of which a lookup has taken the texts of opening where `handed`, and given
+    /// the warning of a short `taxdb.btd` where `warned`; else the next lookup does, as a new
+    /// handle's would (a run that searches the batches before a failed one again,
     /// `algorithm::common::database::TaxdbRun::restart`). The database read is kept: a new handle
     /// opens the same files to the same answers.
-    pub fn restart(&self) {
+    pub fn restart(&self, handed: bool, warned: bool) {
         self.handed
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+            .store(handed, std::sync::atomic::Ordering::Relaxed);
+        self.warned
+            .store(warned, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a lookup of the run has given the warning of a short `taxdb.btd`: once a run, at the
+    /// first lookup of the taxid whose record begins past the end of the file.
+    pub fn warned(&self) -> bool {
+        self.warned.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Drops the texts of a lookup (`messages` from `before` on: only the warning of a short
+    /// `taxdb.btd`, [`TaxDb::lookup`]) where an earlier lookup of the run gave the warning.
+    fn warn_once(&self, messages: &mut Vec<String>, before: usize) {
+        if messages.len() > before && self.warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            messages.truncate(before);
+        }
     }
 
     /// Whether a lookup has taken the texts of opening, so that no later one does until
@@ -865,15 +900,21 @@ impl LazyTaxDb {
         tax_id: i32,
         messages: &mut Vec<String>,
     ) -> Result<Option<TaxNames>, SeqDbError> {
-        self.open_into(Some(&mut *messages))?
-            .names(tax_id, messages)
+        let db = self.open_into(Some(&mut *messages))?;
+        let before = messages.len();
+        let names = db.names(tax_id, messages);
+        self.warn_once(messages, before);
+        names
     }
 
     /// [`TaxDb::lookup`] through the lazily opened database, the texts as [`LazyTaxDb::names`]
     /// appends them.
     pub fn lookup(&self, tax_id: i32, messages: &mut Vec<String>) -> Result<TaxLookup, SeqDbError> {
-        self.open_into(Some(&mut *messages))?
-            .lookup(tax_id, messages)
+        let db = self.open_into(Some(&mut *messages))?;
+        let before = messages.len();
+        let lookup = db.lookup(tax_id, messages);
+        self.warn_once(messages, before);
+        lookup
     }
 
     /// The lazily opened database, for a read that is no lookup of NCBI's (a reader's own lookups,

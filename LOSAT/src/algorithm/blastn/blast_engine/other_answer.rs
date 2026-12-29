@@ -81,15 +81,13 @@ impl OtherAnswerRuns {
     ) -> Result<()> {
         for (index, run) in &self.0 {
             let format = &output_formats[*index];
-            let keeps_scope =
-                crate::report::db_subject::FormatThrow::outfmt_keeps_scope(formats[*index].outfmt);
             let refusal = &mut formats[*index].refusal;
             if run.ended() || refusal.refused() {
                 continue;
             }
             let posts = batch
                 .database
-                .as_answer_run((*index, keeps_scope), || batch.posts(format, run));
+                .as_answer_run(*index, || batch.posts(format, run));
             match posts {
                 Ok(posts) => {
                     for (query, own) in warnings.iter_mut().zip(&posts) {

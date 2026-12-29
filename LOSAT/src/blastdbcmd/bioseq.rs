@@ -88,7 +88,7 @@ impl DbBioseq<'_> {
             source.check_non_positive_protein_range(oid)?;
         }
         if made {
-            source.post_bioseq_texts(oid, &set, None, out)?;
+            source.post_bioseq_texts(&set, None, out)?;
         }
         // `GetBioseq` of `oid`, `gi` and `seqid`: the target's line for the ids and the title,
         // every line the filter keeps for the sources (`x_GetTaxonomy` of `x_GetTaxDefline`, the
@@ -102,7 +102,7 @@ impl DbBioseq<'_> {
             None => None,
         };
         if made {
-            source.post_bioseq_texts(oid, &set, target.as_ref(), out)?;
+            source.post_bioseq_texts(&set, target.as_ref(), out)?;
         }
         // A front line without Seq-ids (makeblastdb writes none; an edited header) makes a Bioseq
         // of no ids, as NCBI's: each formatter reads it as NCBI's does (`fasta::short_header`

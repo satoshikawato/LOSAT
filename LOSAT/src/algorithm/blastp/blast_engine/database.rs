@@ -542,21 +542,15 @@ impl BlastpDatabase {
         self
     }
 
-    /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
-    /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`); one run record per throw answer of the run
+    /// Whether NCBI's formatter keeps its scope across query batches (`SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5); one run record per throw answer of the run
     /// (`report_prep::run_answers`), each keeping earlier batches' scopes as its formats alone do
     /// (`record_keeps`, by answer; `shared::TaxdbRun::set_record_keeps_scope`).
     pub(super) fn keeping_scope(
         mut self,
         keeps: bool,
-        separate_xml2: bool,
         record_keeps: impl IntoIterator<Item = Option<bool>>,
     ) -> Self {
-        self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
-        self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope(record_keeps);
         self
     }
@@ -800,7 +794,7 @@ impl BlastpDatabase {
     /// `model` in the state of NCBI's run alone of the formats of the throw answer `answer`, which
     /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format
     /// (`shared::TaxdbRun::as_answer_run`).
-    pub(super) fn as_answer_run<T>(&self, answer: (usize, bool), model: impl FnOnce() -> T) -> T {
+    pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
         self.taxdb.as_answer_run(&self.db, answer, model)
     }
 
@@ -818,12 +812,6 @@ impl BlastpDatabase {
     pub(super) fn share_taxdb_of(&self, main: &BlastpDatabase) {
         self.db.share_taxdb_of(&main.db);
         self.taxdb.share_taxdb_of(&main.taxdb, &main.db);
-    }
-
-    /// Whether a fetch of the run may be refused for NCBI's taxonomy cache
-    /// (`shared::TaxdbRun::cache_may_refuse`), which can come at a later batch.
-    pub(super) fn cache_may_refuse(&self) -> bool {
-        self.taxdb.cache_may_refuse(&self.db)
     }
 
     /// The number of included sequences (`SeqDb::num_seqs`: the OIDs that the alias files'
@@ -7028,7 +7016,6 @@ impl ListedTitles<'_> {
                         &database.db,
                         &database.taxdb,
                         self.parsed_subject(rank as usize),
-                        (blob, ordinal),
                         &lookups,
                         self.program,
                     )?
@@ -7038,7 +7025,6 @@ impl ListedTitles<'_> {
                     &database.db,
                     &database.taxdb,
                     self.parsed_subject(rank as usize),
-                    (ordinal, ordinal),
                     &[],
                     self.program,
                 )?,

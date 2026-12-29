@@ -492,12 +492,11 @@ impl<'a> Source<'a> {
     #[inline]
     pub fn post_bioseq_texts(
         &self,
-        oid: u32,
         set: &DeflineSet,
         target: Option<&ParsedSeqId>,
         out: &mut Output<'_, '_>,
     ) -> Result<(), Stop> {
-        let texts = self.taxdb.bioseq_texts(self.db, oid, set, target)?;
+        let texts = self.taxdb.bioseq_texts(self.db, set, target)?;
         for text in texts {
             out.post(&text)?;
         }

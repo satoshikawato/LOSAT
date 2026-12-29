@@ -14,11 +14,12 @@ name: Publish crate
 #    is not the source of the tag `v<version>`, or has no GitHub release, is then a notice.
 #    Start it on a release source (RELEASE.md, "Release source"): the crate of a commit with its
 #    development comments may be over the size limit.
-#  - `publish` on: the same, with the tag and the release's crate required, then `cargo publish`
-#    with the token of the environment `crates-io` (its secret CARGO_REGISTRY_TOKEN), once the
-#    environment's required reviewer approves the job.
-# The first version of a crate can only be published with a token. After it, crates.io's Trusted
-# Publishing (no stored secret, as python-wheels.yml uses for PyPI) can be set up for the crate.
+#  - `publish` on: the same, with the tag and the release's crate required, then `cargo publish`,
+#    once the environment's required reviewer approves the job.
+# The upload uses crates.io's Trusted Publishing, as python-wheels.yml uses PyPI's: no token is
+# stored. The crate's settings on crates.io name this repository, this file and the environment
+# `crates-io` (RELEASE.md, "Publish"); without that entry the step `crates.io token` fails and
+# nothing is uploaded.
 on:
   workflow_dispatch:
     inputs:
@@ -121,6 +122,11 @@ jobs:
     environment:
       name: crates-io
       url: https://crates.io/crates/losat/${{ needs.check.outputs.version }}
+    # `id-token: write` lets this job alone ask GitHub for the OpenID Connect token that crates.io
+    # exchanges for an upload token.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -128,20 +134,25 @@ jobs:
         with:
           toolchain: 1.92.0
 
-      # `--no-verify`: job `check` built this commit's crate in this run; the upload starts right
-      # after the approval. The packaged bytes are checked once more against that job's.
-      - name: cargo publish
+      - name: Package the crate that job `check` built
         working-directory: LOSAT
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
           VERSION: ${{ needs.check.outputs.version }}
           CHECKED_SHA256: ${{ needs.check.outputs.sha256 }}
         run: |
           set -euo pipefail
-          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
-            echo "::error::the environment crates-io has no secret CARGO_REGISTRY_TOKEN"
-            exit 1
-          fi
           cargo package --locked --no-verify
           echo "$CHECKED_SHA256  target/package/losat-$VERSION.crate" | sha256sum --check
-          cargo publish --locked --no-verify
+
+      # The token ends after 30 minutes, and the action revokes it when the job ends.
+      - id: auth
+        name: crates.io token
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # `--no-verify`: job `check` built this commit's crate in this run; the upload starts right
+      # after the approval.
+      - name: cargo publish
+        working-directory: LOSAT
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked --no-verify

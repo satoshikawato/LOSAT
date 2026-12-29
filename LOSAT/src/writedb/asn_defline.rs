@@ -9888,8 +9888,28 @@ pub(super) fn lone_titles_without_index(
     feature_tables: Option<FeatureTables>,
     index_answers: impl FnOnce(bool) -> bool,
 ) -> Result<Option<crate::report::defline::BioseqTitles>, LoneTitleEnd> {
-    let mut posts = Vec::new();
     let mut inp = DeflineInput::default();
+    lone_defline_input(ids, bio_descr, inst, shape, &mut inp)?;
+    if let Some(tables) = feature_tables {
+        if titles_ask_features(&inp, tables) {
+            return Err(LoneTitleEnd::FeatureTable);
+        }
+    }
+    if index_answers(inp.has_autodef) {
+        return Ok(None);
+    }
+    Ok(Some(crate::report::defline::generate_defline_titles(&inp)))
+}
+
+/// [`asn_defline_input`] of a Bioseq that is a Seq-entry of its own, without its posts, into the
+/// default input `inp`.
+fn lone_defline_input<'a>(
+    ids: &'a [ParsedSeqId],
+    bio_descr: &'a [Value],
+    inst: &'a Value,
+    shape: BioseqShape,
+    inp: &mut DeflineInput<'a>,
+) -> Result<(), LoneTitleEnd> {
     // A Bioseq without a sequence map other than its letters has no reference chain.
     let bioseq = TitleBioseq {
         ids,
@@ -9901,17 +9921,45 @@ pub(super) fn lone_titles_without_index(
         flags: TitleFlags::default(),
     };
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
-    asn_defline_input(&bioseq, true, &[], &mut posts, &mut inp)
-        .map_err(|()| LoneTitleEnd::NullDescriptor)?;
-    if let Some(tables) = feature_tables {
-        if titles_ask_features(&inp, tables) {
-            return Err(LoneTitleEnd::FeatureTable);
-        }
+    asn_defline_input(&bioseq, true, &[], &mut Vec::new(), inp)
+        .map_err(|()| LoneTitleEnd::NullDescriptor)
+}
+
+/// What NCBI's generator first asks of the annotations as it makes a title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TitleAsks {
+    /// Nothing: the title is made of the Seq-ids and the descriptors.
+    Nothing,
+    /// The features of the Bioseq.
+    Features,
+    /// What LOSAT does not know: an AutoDef title (`CAutoDef`, whose options decide what it
+    /// reads), or the features on the pieces of a segmented sequence.
+    Unknown,
+}
+
+/// What the title of a Bioseq that is a Seq-entry of its own, with the flags 0 or
+/// `fLeavePrefixSuffix` (`leave_prefix_suffix`), asks of its annotations, whatever they hold: the
+/// first question of `generate_defline_core` ([`AskedFeatures`]).
+pub(super) fn lone_title_asks(
+    ids: &[ParsedSeqId],
+    bio_descr: &[Value],
+    inst: &Value,
+    shape: BioseqShape,
+    leave_prefix_suffix: bool,
+) -> TitleAsks {
+    let mut inp = DeflineInput::default();
+    if lone_defline_input(ids, bio_descr, inst, shape, &mut inp).is_err() {
+        return TitleAsks::Unknown;
     }
-    if index_answers(inp.has_autodef) {
-        return Ok(None);
-    }
-    Ok(Some(crate::report::defline::generate_defline_titles(&inp)))
+    inp.leave_prefix_suffix = leave_prefix_suffix;
+    let asked = AskedFeatures {
+        asked: Cell::new(TitleAsks::Nothing),
+        tables: FeatureTables {
+            source_via_cds: true,
+        },
+    };
+    let _ = generate_defline_core(&inp, Some(&asked));
+    asked.asked.get()
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2097,3263-3300
@@ -9928,36 +9976,43 @@ pub(super) fn lone_titles_without_index(
 /// whatever the rows are, as its answer leads to the questions that follow.
 fn titles_ask_features(inp: &DeflineInput<'_>, tables: FeatureTables) -> bool {
     let asked = AskedFeatures {
-        asked: Cell::new(false),
+        asked: Cell::new(TitleAsks::Nothing),
         tables,
     };
     let mut flagged = inp.clone();
     [false, true].into_iter().any(|leave_prefix_suffix| {
         flagged.leave_prefix_suffix = leave_prefix_suffix;
         let _ = generate_defline_core(&flagged, Some(&asked));
-        asked.asked.get()
+        asked.asked.get() != TitleAsks::Nothing
     })
 }
 
-/// Features that answer no question of `DeflineFeatures` and note that one was asked that the
+/// Features that answer no question of `DeflineFeatures` and note the first one asked that the
 /// rows of the Seq-tables `tables` can answer (`titles_ask_features`). The walk of a sequence map
 /// (`suffix_map_walk`) reads no feature: it keeps its default answer.
 struct AskedFeatures {
-    asked: Cell<bool>,
+    asked: Cell<TitleAsks>,
     tables: FeatureTables,
 }
 
 impl AskedFeatures {
-    fn asked<T>(&self) -> Option<T> {
-        self.asked.set(true);
+    /// Notes the question of the kind `asks`, unless one came before, whose answer decides
+    /// whether NCBI asks this one.
+    fn note<T>(&self, asks: TitleAsks) -> Option<T> {
+        if self.asked.get() == TitleAsks::Nothing {
+            self.asked.set(asks);
+        }
         None
+    }
+
+    fn asked<T>(&self) -> Option<T> {
+        self.note(TitleAsks::Features)
     }
 }
 
 impl DeflineFeatures for AskedFeatures {
     fn has_biosrc_clone_feature(&self) -> bool {
-        self.asked.set(true);
-        false
+        self.asked::<()>().is_some()
     }
 
     fn nm_single_gene_and_cds(&self) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -9989,11 +10044,11 @@ impl DeflineFeatures for AskedFeatures {
     }
 
     fn segseq_info_via_cds(&self) -> Option<SegSeqCdsInfo> {
-        self.asked()
+        self.note(TitleAsks::Unknown)
     }
 
     fn autodef_title(&self) -> Option<Vec<u8>> {
-        self.asked()
+        self.note(TitleAsks::Unknown)
     }
 }
 

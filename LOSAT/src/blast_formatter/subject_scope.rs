@@ -10,6 +10,7 @@
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
+use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
@@ -29,6 +30,7 @@ use crate::seqid::relation::{
     weak_match_holds_with, AddedHandles, NameBlockers, RecordPlaces, ScopeIndex,
 };
 use crate::seqid::ParsedSeqId;
+use crate::writedb::asn_defline::TitleAsks;
 
 /// The `-subject` Bioseqs of `subjects` that a Seq-id can match with another one that is not
 /// equal, `None` where no id can match two: ids of two of them share an accession, a number or a
@@ -82,57 +84,93 @@ pub(super) fn ids_meet(
 }
 
 /// The `-subject` Bioseqs of an object of `-outfmt 0` to `4` whose title can bind a Seq-id that a
-/// query Bioseq answers ([`SubjectScope::title`]), or `Some` of none where the title of a query
-/// Bioseq can bind an id of another one; `None` where no title decides a lookup. `finds`: what a
-/// Seq-id finds among the `-subject` Bioseqs `subjects` alone.
+/// query Bioseq which is not equal answers ([`SubjectScope::title`]), or `Some` of none where only
+/// the title of a query Bioseq can bind an id of another one; `None` where no title decides a
+/// lookup. `description`: whether the report makes the titles of its description lines alone.
+/// One walk by the ids of the Bioseqs whose titles ask their annotations, over all query ids.
 pub(super) fn titles_meet(
     queries: &[Bioseq<'_>],
     subjects: &[Bioseq<'_>],
-    finds: impl Fn(&ParsedSeqId) -> Option<Finds>,
+    description: bool,
 ) -> Option<Vec<usize>> {
-    let mut members = Vec::new();
-    for query in queries {
-        let differs = |&at: &usize| {
-            untitled(subjects[at]) && subjects[at].value().value != query.value().value
-        };
-        for found in query.ids().filter_map(&finds) {
-            match found {
-                Finds::One(at) => members.extend(Some(at).filter(differs)),
-                Finds::Several => members.extend((0..subjects.len()).filter(differs)),
+    if queries.is_empty() {
+        return None;
+    }
+    // The Bioseqs that bind an id of a key, and the first query of the key with one that is not
+    // equal to it: a Bioseq that is equal to both is none.
+    #[derive(Default)]
+    struct Holders {
+        binding: Vec<TitleSource>,
+        queries: [Option<usize>; 2],
+    }
+    let mut holders: FxHashMap<u64, Holders> = FxHashMap::default();
+    let queried = queries.iter().enumerate();
+    let sources = (queried.map(|(at, bioseq)| (TitleSource::Query(at), bioseq)))
+        .chain((subjects.iter().enumerate()).map(|(at, b)| (TitleSource::Subject(at), b)));
+    for (source, &bioseq) in sources {
+        if title_asks(bioseq, description) != TitleAsks::Nothing {
+            for id in bioseq.ids() {
+                meeting_keys(id, |key| {
+                    holders.entry(key).or_default().binding.push(source)
+                });
             }
         }
     }
-    (!members.is_empty() || query_titles_meet(queries)).then_some(members)
-}
-
-/// Whether the title of one of the query Bioseqs `queries` can bind a Seq-id of another one that
-/// is not equal ([`SubjectScope::title`]).
-fn query_titles_meet(queries: &[Bioseq<'_>]) -> bool {
-    if queries.len() < 2 || !queries.iter().any(|&query| untitled(query)) {
-        return false;
+    if holders.is_empty() {
+        return None;
     }
-    let mut handles: FxHashMap<FoundKey, Vec<usize>> = FxHashMap::default();
-    let mut accessions: FxHashMap<_, Vec<(usize, &ParsedSeqId)>> = FxHashMap::default();
+    let value = |at: usize| queries[at].value().value;
     for (at, query) in queries.iter().enumerate() {
         for id in query.ids() {
-            if let Some(key) = FoundKey::of(id) {
-                handles.entry(key).or_default().push(at);
-            }
-            if let Some(key) = accession_key(id) {
-                accessions.entry(key).or_default().push((at, id));
+            meeting_keys(id, |key| {
+                let Some(held) = holders.get_mut(&key) else {
+                    return;
+                };
+                match &mut held.queries {
+                    [first @ None, _] => *first = Some(at),
+                    [Some(first), other @ None] if value(*first) != value(at) => *other = Some(at),
+                    _ => {}
+                }
+            });
+        }
+    }
+    let (mut members, mut meet) = (Vec::new(), false);
+    for held in holders.values() {
+        let [Some(first), other] = held.queries else {
+            continue;
+        };
+        for source in &held.binding {
+            let (own, at) = match *source {
+                TitleSource::Subject(at) => (subjects[at].value().value, Some(at)),
+                TitleSource::Query(at) => (value(at), None),
+            };
+            if other.is_some() || own != value(first) {
+                meet = true;
+                members.extend(at);
             }
         }
     }
-    (queries.iter().filter(|&&query| untitled(query))).any(|query| {
-        let other = |at: usize| queries[at].value().value != query.value().value;
-        query.ids().any(|id| {
-            let mut held = FoundKey::of(id).into_iter().flat_map(|key| &handles[&key]);
-            let matched = accession_key(id);
-            let mut matched = matched.iter().flat_map(|key| &accessions[key]);
-            held.any(|&at| other(at))
-                || matched.any(|&(at, held)| version_of(id, held) && other(at))
-        })
-    })
+    members.sort_unstable();
+    members.dedup();
+    meet.then_some(members)
+}
+
+/// Calls `emit` with the keys of `id`: two ids of which one can find a Bioseq by the other have one
+/// alike (ids that have one alike need not match).
+fn meeting_keys(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
+    let key = |kind: u8, value: Vec<u8>| {
+        let mut hasher = FxHasher::default();
+        (kind, value).hash(&mut hasher);
+        hasher.finish()
+    };
+    match (id.textseq(), id) {
+        (Some(text), _) => {
+            let parts = [&text.accession, &text.name].into_iter().flatten();
+            parts.for_each(|part| emit(key(0, part.to_ascii_uppercase())));
+        }
+        (None, ParsedSeqId::Pdb(pdb)) => emit(key(1, pdb_tree_key(pdb))),
+        _ => match_keys_hashed::<FxHasher>(id, emit),
+    }
 }
 
 /// Whether two of the Bioseqs `subjects` have ids of one name, of whatever kinds.
@@ -319,12 +357,10 @@ fn heading_asks_title(bioseq: Bioseq<'_>) -> bool {
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4008
-/// Whether NCBI makes the title of `bioseq` of its annotations: it has none, or an empty one, and
-/// no PDB or patent id, which gives a title without them.
-fn untitled(bioseq: Bioseq<'_>) -> bool {
-    bioseq.title().is_none_or(<[u8]>::is_empty)
-        && !(bioseq.ids()).any(|id| matches!(id, ParsedSeqId::Pdb(_) | ParsedSeqId::Patent(_)))
+/// What NCBI asks of the annotations of `bioseq` as it makes its title for a description line
+/// (`description`) or for the heading of an alignment.
+fn title_asks(bioseq: Bioseq<'_>, description: bool) -> TitleAsks {
+    crate::writedb::asn_source::lone_title_asks(bioseq.value().value, bioseq.ids(), description)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096
@@ -418,6 +454,8 @@ pub(super) struct Request<'h, 'r> {
     pub(super) subjects: &'h [Bioseq<'r>],
     /// The query Bioseqs of the request, by query (none for query locations).
     pub(super) queries: &'h [Option<Bioseq<'r>>],
+    /// The Seq-ids of the query locations ([`LookupPlan::locations`]).
+    pub(super) locations: &'h [&'r ParsedSeqId],
     /// The query Bioseqs, which NCBI's scope asks for first, that answer a Seq-id at the handles'
     /// unpacked accessions of the lookup.
     pub(super) queries_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> Option<Finds>,
@@ -477,21 +515,26 @@ pub(super) struct SubjectScope {
     /// Whether the prefetch of a [`Self::replay`] bound every subject id that it read to one
     /// `-subject` Bioseq or to the queries', which answer it.
     prefetch_bound: bool,
-    /// The [`untitled`] Bioseqs whose titles the report has made.
+    /// The Bioseqs whose titles the report has made of their annotations.
     titled: FxHashSet<TitleSource>,
-    /// The Seq-ids of the request's Bioseqs that a title can bind ([`Self::title`]), made by the
-    /// first title: by accession ([`accession_key`]).
-    by_accession: Option<FxHashMap<(u8, Vec<u8>), Vec<ParsedSeqId>>>,
-    /// The handles that a title bound to a Bioseq that the report's lookup of a query or of a
-    /// subject does not give: the queries are asked first there.
-    hidden: FxHashSet<FoundKey>,
-    /// Whether the report looked one of them up ([`Self::hides_a_find`]).
-    hides: bool,
+    /// The Seq-ids that have handles before the first lookup and that a title can bind, made by
+    /// the first title and taken as titles bind them.
+    unbound: Option<FxHashMap<AccessionKey, Vec<ParsedSeqId>>>,
+    /// Of a later object: the first two of `titled` that hold an id which matches one of the key.
+    titled_ids: FxHashMap<AccessionKey, [Option<TitleSource>; 2]>,
+    /// What a title bound where the lookups of the report, which ask the queries first, give
+    /// another Bioseq ([`Self::taken`]).
+    taken: FxHashMap<FoundKey, TitleSource>,
+    /// What a title may have bound ([`TitleAsks::Unknown`]).
+    unsure: FxHashMap<FoundKey, TitleSource>,
+    /// Whether a lookup of the report may find what a title bound, which LOSAT does not know
+    /// ([`Self::find_unsure`]).
+    find_unsure: bool,
 }
 
 /// A Bioseq of the request whose title a report makes.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum TitleSource {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum TitleSource {
     /// The `-subject` Bioseq at this index.
     Subject(usize),
     /// The query Bioseq of this query.
@@ -507,17 +550,21 @@ impl TitleSource {
     }
 }
 
-/// Whether the text Seq-id `other` has the version of `id`, or none.
-fn version_of(id: &ParsedSeqId, other: &ParsedSeqId) -> bool {
-    let version = |id: &ParsedSeqId| id.textseq().and_then(|text| text.version);
-    version(other).is_none() || version(other) == version(id)
+/// The tree of a text Seq-id's handle, its accession without case and its version, by which one
+/// handle matches another in reverse: that of the same version, or of none.
+type AccessionKey = (u8, Vec<u8>, Option<i32>);
+
+/// The [`AccessionKey`] of `id`; `None` of an id without an accession.
+fn accession_key(id: &ParsedSeqId) -> Option<AccessionKey> {
+    let text = id.textseq()?;
+    let accession = text.accession.as_ref()?.to_ascii_uppercase();
+    Some((handle_tree(id), accession, text.version))
 }
 
-/// The tree of `id`'s handle and its accession without case, by which one handle matches another
-/// in reverse; `None` of an id without an accession.
-fn accession_key(id: &ParsedSeqId) -> Option<(u8, Vec<u8>)> {
-    let accession = id.textseq()?.accession.as_ref()?;
-    Some((handle_tree(id), accession.to_ascii_uppercase()))
+/// The keys of the ids that `id` of the key `key` matches in reverse.
+fn reverse_keys(key: &AccessionKey) -> impl Iterator<Item = AccessionKey> + '_ {
+    let alone = key.2.is_some().then(|| (key.0, key.1.clone(), None));
+    alone.into_iter().chain([key.clone()])
 }
 
 impl SubjectScope {
@@ -564,9 +611,11 @@ impl SubjectScope {
             pick_shows: true,
             prefetch_bound: false,
             titled: FxHashSet::default(),
-            by_accession: None,
-            hidden: FxHashSet::default(),
-            hides: false,
+            unbound: None,
+            titled_ids: FxHashMap::default(),
+            taken: FxHashMap::default(),
+            unsure: FxHashMap::default(),
+            find_unsure: false,
         }
     }
 
@@ -722,8 +771,6 @@ impl SubjectScope {
         if let Some(unpacked) = self.unpacked.as_mut().filter(|_| kept) {
             unpacked.add_ids([id]);
         }
-        self.hides |= !self.hidden.is_empty()
-            && FoundKey::of(id).is_some_and(|key| self.hidden.contains(&key));
         let found = if (request.queries_answer)(id, self.blockers()).is_some() {
             None
         } else {
@@ -736,7 +783,7 @@ impl SubjectScope {
             )
         };
         if kept {
-            self.hides |= self.title_may_bind(request, id, found);
+            self.find_unsure |= self.title_may_bind(request, id, found);
             match found {
                 Some(Finds::One(at)) => self.found[at] = true,
                 Some(Finds::Several) => {
@@ -842,7 +889,7 @@ impl SubjectScope {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1517-1560
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:659-726, 1577-1590
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1051-1131, 1577-1590
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:413-426, 1941-2104
     /// The lookups of `-outfmt 0` to `4` for the result set `set`, in the order of the report's
     /// sort. The description table, where it runs (not for a first Seq-align of `type global`):
@@ -895,7 +942,7 @@ impl SubjectScope {
                     None => Some(source),
                 };
                 if let Some(source) = source {
-                    self.title(request, source);
+                    self.title(request, source, true);
                 }
             }
         }
@@ -925,7 +972,7 @@ impl SubjectScope {
             }
             let shown = self.found_bioseq(request, id, Some(found));
             if let Some((source, _)) = shown.filter(|&(_, bioseq)| heading_asks_title(bioseq)) {
-                self.title(request, source);
+                self.title(request, source, false);
             }
         }
         for align in shown {
@@ -942,6 +989,9 @@ impl SubjectScope {
         id: &ParsedSeqId,
         found: Option<Option<Finds>>,
     ) -> Option<(TitleSource, Bioseq<'r>)> {
+        if let Some(source) = self.taken(id) {
+            return Some((source, source.bioseq(request)?));
+        }
         match found? {
             Some(Finds::One(at)) => Some((TitleSource::Subject(at), request.subjects[at])),
             Some(Finds::Several) => None,
@@ -954,93 +1004,128 @@ impl SubjectScope {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3138-3205
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1295-1350, 1581-1626
-    /// The title of the Bioseq `source`, which the report makes. Where NCBI makes it of the
-    /// annotations ([`untitled`]) it asks the Bioseq's synonyms (`GetSynonyms`), which binds to the
-    /// Bioseq each handle that is not bound yet and is one of its ids', or is of the tree and the
-    /// accession of one, with its version or none; and the accession and version alone of an id
-    /// with a name or a release.
-    fn title(&mut self, request: &Request<'_, '_>, source: TitleSource) {
-        let Some(bioseq) = source.bioseq(request).filter(|&bioseq| untitled(bioseq)) else {
+    /// The title of the Bioseq `source`, which the report makes for a description line
+    /// (`description`) or a heading. Where NCBI makes it of the annotations ([`title_asks`]) it
+    /// asks the Bioseq's synonyms (`GetSynonyms`), which binds to the Bioseq each handle that is
+    /// not bound yet and is one of its ids', or is of the tree and the accession of one, with its
+    /// version or none; and the accession and version alone of an id with a name or a release.
+    fn title(&mut self, request: &Request<'_, '_>, source: TitleSource, description: bool) {
+        let Some(bioseq) = source.bioseq(request) else {
             return;
         };
-        if !self.titled.insert(source) {
+        if self.titled.contains(&source) {
             return;
         }
-        let held = self.by_accession.take().unwrap_or_else(|| {
-            let mut held: FxHashMap<_, Vec<ParsedSeqId>> = FxHashMap::default();
-            let queries = request.queries.iter().flatten();
-            for id in request.subjects.iter().chain(queries).flat_map(|b| b.ids()) {
+        let sure = match title_asks(bioseq, description) {
+            TitleAsks::Nothing => return,
+            TitleAsks::Features => self.titled.insert(source),
+            TitleAsks::Unknown => false,
+        };
+        let mut unbound = self.unbound.take().unwrap_or_else(|| {
+            let mut unbound: FxHashMap<_, Vec<ParsedSeqId>> = FxHashMap::default();
+            let bioseqs = request
+                .subjects
+                .iter()
+                .chain(request.queries.iter().flatten());
+            let ids = bioseqs.flat_map(|bioseq| bioseq.ids());
+            for id in ids.chain(request.locations.iter().copied()) {
                 if let Some(key) = accession_key(id) {
-                    held.entry(key).or_default().push(id.clone());
+                    unbound.entry(key).or_default().push(id.clone());
                 }
             }
-            held
+            unbound
         });
         for id in bioseq.ids() {
-            self.bind(request, id, source);
-            let Some(text) = id.textseq().filter(|text| text.accession.is_some()) else {
+            self.bind(request, id, source, sure);
+            let Some(key) = accession_key(id) else {
                 continue;
             };
-            for other in accession_key(id).iter().flat_map(|key| &held[key]) {
-                if version_of(id, other) {
-                    self.bind(request, other, source);
+            for matched in reverse_keys(&key) {
+                for other in unbound.get(&matched).into_iter().flatten() {
+                    self.bind(request, other, source, sure);
+                }
+                if sure {
+                    unbound.remove(&matched);
+                }
+                if sure && self.places.is_none() {
+                    match self.titled_ids.entry(matched).or_default() {
+                        [first @ None, _] => *first = Some(source),
+                        [Some(first), other @ None] if *first != source => *other = Some(source),
+                        _ => {}
+                    }
                 }
             }
-            if text.version.is_some() && (text.name.is_some() || text.release.is_some()) {
-                let mut alone = id.clone();
-                if let Some(text) = alone.textseq_mut() {
-                    (text.name, text.release) = (None, None);
-                }
-                self.bind(request, &alone, source);
+            let mut alone = id.clone();
+            if let Some(text) = alone.textseq_mut().filter(|text| {
+                text.version.is_some() && (text.name.is_some() || text.release.is_some())
+            }) {
+                (text.name, text.release) = (None, None);
+                self.bind(request, &alone, source, sure);
             }
         }
-        self.by_accession = Some(held);
+        self.unbound = Some(unbound);
     }
 
-    /// Binds the handle of `id`, if none is bound yet, to the Bioseq `source`.
-    fn bind(&mut self, request: &Request<'_, '_>, id: &ParsedSeqId, source: TitleSource) {
+    /// Binds the handle of `id`, if none is bound yet, to the Bioseq `source`; notes it where NCBI
+    /// may not bind it (`sure` false).
+    fn bind(
+        &mut self,
+        request: &Request<'_, '_>,
+        id: &ParsedSeqId,
+        source: TitleSource,
+        sure: bool,
+    ) {
         let Some(key) = FoundKey::of(id).filter(|key| !self.bound.contains_key(key)) else {
             return;
         };
-        match (source, (request.queries_answer)(id, self.blockers())) {
-            (TitleSource::Subject(at), None) => {
-                self.bound.insert(key, Some(Finds::One(at)));
-            }
-            (TitleSource::Query(at), Some(Finds::One(query))) if query == at => {}
-            _ => {
-                self.hidden.insert(key);
-            }
+        if !sure {
+            self.unsure.insert(key, source);
+            return;
         }
+        let answers = (request.queries_answer)(id, self.blockers());
+        let (bound, given) = match source {
+            TitleSource::Subject(at) => (Some(Finds::One(at)), answers.is_none()),
+            TitleSource::Query(at) => (None, answers == Some(Finds::One(at))),
+        };
+        if !given {
+            self.taken.insert(key.clone(), source);
+        }
+        self.bound.insert(key, bound);
     }
 
-    /// Whether a title may have bound the Seq-id `id`, which no Bioseq of the request holds, to
-    /// another Bioseq than the one that its lookup `found`: in a later object of the archive, where
-    /// an earlier one can have made its handle. In the first object it had none before.
+    /// The Bioseq that a title bound the Seq-id `id` to, where a lookup that asks the queries
+    /// first gives another one.
+    pub(super) fn taken(&self, id: &ParsedSeqId) -> Option<TitleSource> {
+        if self.taken.is_empty() {
+            return None;
+        }
+        self.taken.get(&FoundKey::of(id)?).copied()
+    }
+
+    /// Whether a title may have bound the Seq-id `id` to another Bioseq than the one that its
+    /// lookup `found`: one that LOSAT does not know to bind it (`unsure`), or, where no Bioseq of
+    /// the request holds `id`, one in a later object of the archive, where an earlier one can have
+    /// made its handle. In the first object it had none before.
     fn title_may_bind(
         &self,
         request: &Request<'_, '_>,
         id: &ParsedSeqId,
         found: Option<Finds>,
     ) -> bool {
-        if self.places.is_some() || self.titled.is_empty() {
+        if self.titled_ids.is_empty() && self.unsure.is_empty() {
             return false;
         }
-        let Some(key) = accession_key(id) else {
-            return false;
-        };
+        let of_later = accession_key(id).and_then(|key| self.titled_ids.get(&key));
+        let unsure = FoundKey::of(id).and_then(|key| self.unsure.get(&key));
+        let mut binding = (of_later.into_iter().flatten().flatten()).chain(unsure);
         let source = (self.found_bioseq(request, id, Some(found))).map(|(source, _)| source);
-        (self.titled.iter()).any(|titled| {
-            let mut ids = titled.bioseq(request).into_iter().flat_map(Bioseq::ids);
-            Some(*titled) != source
-                && ids
-                    .any(|held| accession_key(held).as_ref() == Some(&key) && version_of(held, id))
-        })
+        binding.any(|&titled| Some(titled) != source)
     }
 
-    /// Whether the report looks up a Seq-id that a title bound to another Bioseq of the request
-    /// than its lookups of a query or of a subject give, which LOSAT refuses.
-    pub(super) fn hides_a_find(&self) -> bool {
-        self.hides
+    /// Whether the report looks up a Seq-id that a title may have bound to another Bioseq of the
+    /// request, which LOSAT refuses.
+    pub(super) fn find_unsure(&self) -> bool {
+        self.find_unsure
     }
 
     /// Whether no row's lookup can bind a `-subject` Bioseq or find several, where the prefetch
@@ -1052,14 +1137,16 @@ impl SubjectScope {
         if self.unpacked.is_some() || !plan.locations.is_empty() || plan.rows.ungapped() {
             return false;
         }
-        let titles_bind = matches!(plan.rows, ScopeRows::Pairwise(_))
-            && ((self.members.iter()).any(|&at| untitled(request.subjects[at]))
-                || plan.blocks.len() > 1
-                    && request
-                        .queries
-                        .iter()
-                        .flatten()
-                        .any(|&query| untitled(query)));
+        let titles_bind = match plan.rows {
+            ScopeRows::Pairwise(rows) => {
+                let asks =
+                    |bioseq: Bioseq<'_>| title_asks(bioseq, !rows.headings) != TitleAsks::Nothing;
+                (self.members.iter()).any(|&at| asks(request.subjects[at]))
+                    || plan.blocks.len() > 1
+                        && (request.queries.iter().flatten()).any(|&query| asks(query))
+            }
+            ScopeRows::Fields(_) => false,
+        };
         if titles_bind {
             return false;
         }

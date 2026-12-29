@@ -11,7 +11,7 @@ use std::io::Read;
 
 use super::asn_defline::{
     generate_asn_bioseq_title, is_autodef_options_user, lone_titles_without_index,
-    make_asn_bioseq_title, no_ref_chain, AsnTitle, BioseqDescrs, BioseqShape, HandleKey,
+    make_asn_bioseq_title, no_ref_chain, AsnTitle, BioseqDescrs, BioseqShape, HandleKey, TitleAsks,
     TitleBioseq, TitleFlags, TseFeatureIndex,
 };
 use super::bioseq::SeqData;
@@ -634,6 +634,32 @@ pub(crate) fn lone_bioseq_titles(
         (None, Some(source)) => source_titles(&source?, lone.shape),
         (None, None) => lone_index_titles(bio, lone.shape),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4060
+/// What NCBI's formatters ask of the annotations of the Bioseq `bio` (its Seq-ids `ids`) of a
+/// request as they make a title of [`lone_bioseq_titles`]: the alignment heading's, or the
+/// description table's (`description`). The one owner of that question.
+pub(crate) fn lone_title_asks<'i>(
+    bio: &Value,
+    ids: impl Iterator<Item = &'i ParsedSeqId>,
+    description: bool,
+) -> TitleAsks {
+    // Any generator keeps a title that no other descriptor can change.
+    if let Some(Value::List(descr)) = bio.member(member::bioseq::DESCR.index()) {
+        let title = |desc: &Value| match desc {
+            Value::Choice(at, text) if usize::from(*at) == member::seqdesc::TITLE.index() => {
+                matches!(&**text, Value::Str(text) if text.iter().any(|b| !b".,;~ ".contains(b)))
+            }
+            _ => false,
+        };
+        if !descr.is_empty() && descr.iter().all(title) {
+            return TitleAsks::Nothing;
+        }
+    }
+    let lone = BioseqReads::of(bio);
+    let ids: Vec<ParsedSeqId> = ids.cloned().collect();
+    super::asn_defline::lone_title_asks(&ids, lone.descr, lone.inst, lone.shape, description)
 }
 
 /// The titles of `lone_bioseq_titles` of the Bioseq `bio` (its shape `shape`) with the TSE

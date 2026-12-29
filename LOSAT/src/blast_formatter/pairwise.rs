@@ -2357,6 +2357,8 @@ pub(super) fn print_object(
     );
     let counts = &formatting.counts;
     let write_end = stopped.as_ref().map_or(planned.len(), |(q, ..)| *q);
+    let table_query_lengths =
+        table_query_lengths(&planned[..write_end], (sort, tblastx), &queries, &lookups)?;
     let title_of = |query: &&QueryEntry<'_>| Arc::from(query.title.as_slice());
     let query_titles: Vec<Arc<[u8]>> = block_queries.iter().map(title_of).collect();
     let ancillary = object_ancillary(options.program, request, results);
@@ -2518,7 +2520,7 @@ pub(super) fn print_object(
 
         config.unconverted = pq.end_exception();
         config.global = pq.global;
-        config.table_query_length = table_query_length(pq, (sort, tblastx), &queries, &lookups)?;
+        config.table_query_length = table_query_lengths.get(q).copied().flatten();
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));
         given.borrow_mut().clear();
@@ -3455,37 +3457,42 @@ impl HitOrder {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1087-1093
-/// The length that the query covers of `-sorthits` are of (`PairwiseConfig::table_query_length`):
-/// that of the sequence which NCBI's scope finds for the query id of the first Seq-align after the
-/// sort. `None` without those columns; refused where the Seq-aligns' sequences differ in length and
-/// the order after the sort is not known here.
-fn table_query_length(
-    pq: &PlannedQuery<'_>,
+/// The length that the query covers of `-sorthits` are of (`PairwiseConfig::table_query_length`),
+/// of each query `planned`: that of the sequence which NCBI's scope finds for the query id of the
+/// first Seq-align after the sort. Empty without those columns; refused where the description table
+/// runs, the Seq-aligns' sequences differ in length and the order after the sort is not known here.
+fn table_query_lengths(
+    planned: &[PlannedQuery<'_>],
     (sort, tblastx): (ReportSort, bool),
     queries: &[QueryEntry<'_>],
     lookups: &QueryLookups<'_>,
-) -> Result<Option<usize>> {
+) -> Result<Vec<Option<usize>>> {
     if !sort.shows_columns() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let length_of = |row| usize::try_from(lookups.entry(queries, row).length).unwrap_or(0);
-    let mut lengths = pq.rows.iter().map(|&row| length_of(row));
-    let first = lengths.next();
-    if lengths.all(|length| Some(length) == first) {
-        return Ok(first);
-    }
-    let first = match HitOrder::of(pq, (sort, tblastx)) {
-        HitOrder::Sorted(hits, _) => (hits.first().and_then(|hit| hit.first()))
-            .and_then(|&first| pq.rows.get(first).copied()),
-        HitOrder::Runs | HitOrder::Every => None,
+    let of_query = |pq: &PlannedQuery<'_>| {
+        let mut lengths = pq.rows.iter().map(|&row| length_of(row));
+        let first = lengths.next();
+        let table_runs = pq.sorted_table || pq.table_rows > 0;
+        if !table_runs || lengths.all(|length| Some(length) == first) {
+            return Ok(first);
+        }
+        let first = match HitOrder::of(pq, (sort, tblastx)) {
+            HitOrder::Sorted(hits, _) => (hits.first().and_then(|hit| hit.first()))
+                .and_then(|&first| pq.rows.get(first).copied()),
+            HitOrder::Runs => return Ok(first),
+            HitOrder::Every => None,
+        };
+        let first = first.ok_or_else(|| {
+            refused(
+                "-sorthits of Seq-aligns whose query ids name sequences of different lengths, and \
+                 whose order after the sort is not known",
+            )
+        })?;
+        Ok(Some(length_of(first)))
     };
-    let first = first.ok_or_else(|| {
-        refused(
-            "-sorthits of Seq-aligns whose query ids name sequences of different lengths, and \
-             whose order after the sort is not known",
-        )
-    })?;
-    Ok(Some(length_of(first)))
+    planned.iter().map(of_query).collect()
 }
 
 /// The hits of `pq` after its sort under `-sorthits` or `-sorthsps` (`sort`; whether the program
@@ -7696,6 +7703,13 @@ fn describe_by_others(
         if pq.runs.iter().all(|&at| own[at as usize]) {
             continue;
         }
+        let described = std::cell::OnceCell::<FxHashSet<usize>>::new();
+        let described = |run: usize| {
+            let runs = || described_runs(pq, &HitOrder::of(pq, (table.0, table.1)), table.2);
+            described
+                .get_or_init(|| runs().into_iter().collect())
+                .contains(&run)
+        };
         let mut others = Vec::new();
         for (i, align) in pq.aligns.iter().enumerate() {
             let run = pq.subject_of(i) as usize;
@@ -7703,19 +7717,19 @@ fn describe_by_others(
             if own[at] {
                 continue;
             }
+            // The lines of a Bioseq that has some are read for each Seq-align.
             let lined = scope.deflines_field(&sources[at]).is_some();
+            if lined && !described(run) {
+                continue;
+            }
             let line = scope.line_shows(&sources[at], pq.run_ids[run], align);
             match line.transpose() {
                 Some(line) => others.push((run, at, line, lined)),
                 None => own[at] = !lined,
             }
         }
-        if others.is_empty() {
-            continue;
-        }
-        let described = described_runs(pq, &HitOrder::of(pq, (table.0, table.1)), table.2);
         for (run, at, line, lined) in others {
-            if !described.contains(&run) {
+            if !described(run) {
                 continue;
             }
             let bioseq = line.map_err(|what| refused(&what))?;

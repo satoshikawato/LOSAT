@@ -126,6 +126,7 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
+        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -163,6 +164,7 @@ fn a_length_read_asks_all_and_binds_nothing() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
+        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -180,6 +182,7 @@ fn a_length_read_asks_all_and_binds_nothing() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
+        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -231,6 +234,7 @@ fn a_lookup_after_a_pick_by_address_depends_on_it() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
+        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -259,6 +263,7 @@ fn a_title_made_of_annotations_binds_the_ids_not_asked_before() {
     let request = Request {
         subjects: &subjects,
         queries: &[],
+        locations: &[],
         queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
@@ -299,6 +304,7 @@ fn a_title_of_a_query_hides_a_later_query() {
     let request = Request {
         subjects: &bioseqs[2..],
         queries: &queries,
+        locations: &[],
         queries_answer: &|asked, _| {
             let holds = |query: &Option<Bioseq<'_>>| query.unwrap().ids().any(|id| id == asked);
             queries.iter().position(holds).map(Finds::One)

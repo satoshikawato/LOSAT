@@ -31,7 +31,7 @@ use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
 use super::subject_scope::{
     dated_pdb, dates_mix, ids_meet, line_id, titles_meet, LookupPlan, RowLookups, ScopeRows,
-    SubjectScope,
+    SubjectScope, TitleSource,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1636,8 +1636,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// Makes the lookups of `plan`, where their order decides which `-subject` Bioseq a Seq-id
     /// names, whose answers the lookups of the `-subject` Bioseqs then read, or takes the scope
     /// `located` after them where the queries are locations ([`replayed_queries`]). Refused where
-    /// the report looks up a Seq-id that a title bound to a Bioseq which LOSAT does not follow
-    /// ([`SubjectScope::hides_a_find`]).
+    /// LOSAT does not know whether a title bound a Seq-id that the report looks up
+    /// ([`SubjectScope::find_unsure`]).
     pub(super) fn follow_order(
         &mut self,
         plan: Option<&LookupPlan<'_, 'r>>,
@@ -1646,9 +1646,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     ) -> Result<()> {
         self.replay_order(plan, located, inputs.loaders.first_object());
         match &self.subject_scope {
-            Some(scope) if scope.hides_a_find() => Err(refused_in(
+            Some(scope) if scope.find_unsure() => Err(refused_in(
                 inputs.formats(),
-                "a Seq-id that the title of a sequence of the request without a title binds to it",
+                "a Seq-id that NCBI BLAST+ may find in another sequence of the request once it \
+                 has made the title of an untitled one",
             )),
             _ => Ok(()),
         }
@@ -1683,6 +1684,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let request = super::subject_scope::Request {
             subjects: self.subjects,
             queries: &queries,
+            locations: &[],
             queries_answer: &queries_answer,
             others_answer: &|id, blockers| {
                 found_alone(&self.subject_ids, self.subjects, id, blockers)
@@ -1706,6 +1708,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         scope.finds(self.subjects, id).or_else(|| {
             scope.of_others(found_alone(&self.subject_ids, self.subjects, id, blockers))
         })
+    }
+
+    /// The Bioseq that a title of `-outfmt 0` to `4` bound the Seq-id `id` to before any lookup of
+    /// it, where the lookups below, which ask the queries first, give another one.
+    fn taken_by_title(&self, id: &ParsedSeqId) -> Option<TitleSource> {
+        self.subject_scope.as_ref()?.taken(id)
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -1820,7 +1828,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             }
         }
         self.note_handles([id]);
-        let at = match self.queries_holding(id) {
+        let holding = match self.taken_by_title(id) {
+            Some(source) => Some(Finds::One(lookups.taken_query(
+                self,
+                source,
+                inputs.believe,
+            ))),
+            None => self.queries_holding(id),
+        };
+        let at = match holding {
             Some(Finds::One(at)) => at,
             Some(Finds::Several) => {
                 return Err(refused_in(
@@ -1931,14 +1947,19 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             return Ok(None);
         };
         let own = OwnKeys::of(&line);
-        let found = match self.queries_holding_own(&own, &line) {
-            Some(Finds::One(query)) => self.queries[query].bioseq(),
-            None => match self.subjects_holding(&own, &line)? {
-                Some(Finds::One(at)) => Some(self.subjects[at]),
-                Some(Finds::Several) => return Err(Cow::Borrowed(LINE_SEVERAL)),
-                None => None,
+        let (holding, subject) = match self.taken_by_title(&line) {
+            Some(TitleSource::Query(at)) => (Some(Finds::One(at)), None),
+            Some(TitleSource::Subject(at)) => (None, Some(Finds::One(at))),
+            None => match self.queries_holding_own(&own, &line) {
+                None => (None, self.subjects_holding(&own, &line)?),
+                holding => (holding, None),
             },
-            Some(Finds::Several) => return Err(Cow::Borrowed(LINE_SEVERAL)),
+        };
+        let found = match (holding, subject) {
+            (Some(Finds::One(query)), _) => self.queries[query].bioseq(),
+            (None, Some(Finds::One(at))) => Some(self.subjects[at]),
+            (None, None) => None,
+            _ => return Err(Cow::Borrowed(LINE_SEVERAL)),
         };
         Ok(found.filter(|found| found.place() != bioseq.place()))
     }
@@ -2766,10 +2787,15 @@ impl<'r> QueryLookups<'r> {
             // A query Bioseq's result id (its best id) finds the first query Bioseq that holds
             // it (`ScopeBioseqs::queries_holding`): an earlier one of the same id, as NCBI's
             // pairwise report's block shows it (edge archive `l2q_sev` of line RG-F3 item L2Q).
-            None => match scope.bioseq_found(q, 1) {
-                Some(at) => (at, true),
-                None => (q, false),
-            },
+            // A title can have bound it to another Bioseq before.
+            None => {
+                let taken = (scope.queries[q].result_id()).and_then(|id| scope.taken_by_title(id));
+                match (taken, scope.bioseq_found(q, 1)) {
+                    (Some(source), _) => (self.taken_query(scope, source, inputs.believe), true),
+                    (None, Some(at)) => (at, true),
+                    (None, None) => (q, false),
+                }
+            }
             Some(id) => {
                 let before = self.loaded.len();
                 let at = scope.row_query(id, self, inputs, subjects)?;
@@ -2784,6 +2810,27 @@ impl<'r> QueryLookups<'r> {
         };
         self.blocks.push(at);
         Ok((at, found))
+    }
+
+    /// The index of `entry` of the Bioseq of the request `source` that a query id finds
+    /// (`ScopeBioseqs::taken_by_title`): a query, or a `-subject` Bioseq as a row's query that no
+    /// query is, of a formatter whose `-parse_deflines` is `believe`.
+    fn taken_query(
+        &mut self,
+        scope: &ScopeBioseqs<'_, 'r>,
+        source: TitleSource,
+        believe: bool,
+    ) -> usize {
+        let at = match source {
+            TitleSource::Query(at) => return at,
+            TitleSource::Subject(at) => at,
+        };
+        let sequence = ScopeSequence::Bioseq(scope.subjects[at].place());
+        let row = *self.row_of.entry(sequence).or_insert_with(|| {
+            self.rows.push(QueryEntry::new(scope.subjects[at], believe));
+            self.rows.len() - 1
+        });
+        scope.queries.len() + row
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:765-768
@@ -4152,7 +4199,14 @@ impl<'db> Subjects<'db> {
     ) -> Result<(SubjectSource, LoaderGives)> {
         // The id's own keys, made once for both data sources.
         let own = OwnKeys::of(id);
-        let source = match scope.queries_holding_own(&own, id) {
+        let holding = match scope.taken_by_title(id) {
+            Some(TitleSource::Subject(at)) => {
+                return Ok((SubjectSource::Bioseq(at), LoaderGives::AS_IS))
+            }
+            Some(TitleSource::Query(at)) => Some(Finds::One(at)),
+            None => scope.queries_holding_own(&own, id),
+        };
+        let source = match holding {
             Some(Finds::One(query)) => SubjectSource::Query(query),
             Some(Finds::Several) => {
                 return Err(refused_in(
@@ -6585,9 +6639,8 @@ pub(super) fn lookup_plan<'p, 'a>(
         ));
     }
     let mut members = ids_meet(subjects, index, names_asked);
-    if matches!(rows, ScopeRows::Pairwise(_)) {
-        let finds = |id: &ParsedSeqId| found_alone(index, subjects, id, NameBlockers::Unknown);
-        if let Some(titled) = titles_meet(&queries, subjects, finds) {
+    if let ScopeRows::Pairwise(rows) = rows {
+        if let Some(titled) = titles_meet(&queries, subjects, !rows.headings) {
             let members = members.get_or_insert_default();
             members.extend(titled);
             members.sort_unstable();
@@ -6730,6 +6783,7 @@ pub(super) fn located_queries<'r>(
             let request = super::subject_scope::Request {
                 subjects,
                 queries: &[],
+                locations: &plan.locations,
                 queries_answer: &|_, _| None,
                 others_answer: &|id, blockers| found_alone(&index, subjects, id, blockers),
             };

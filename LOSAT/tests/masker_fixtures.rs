@@ -1774,6 +1774,14 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     RefusedRow {
         program: "blast_formatter",
+        name: "wkfl3_WG8",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a Bioseq without a title of its own, a Seq-id of which",
+    },
+    RefusedRow {
+        program: "blast_formatter",
         name: "wkfl3_WD1_6",
         kind: "NotCovered",
         ncbi_status: 0,

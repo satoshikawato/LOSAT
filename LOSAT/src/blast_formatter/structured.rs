@@ -425,12 +425,16 @@ impl HeldIter<'_> {
     fn conflict(&mut self) {
         if self.made_before {
             for hsp in &mut self.data.hsps {
-                *hsp = OwnedHsp::unaligned(HspScores {
+                let scores = HspScores {
                     score: hsp.score,
                     bit_score: hsp.bit_score,
                     evalue: hsp.evalue,
                     alignment_identities: hsp.alignment_identities,
-                });
+                };
+                *hsp = OwnedHsp {
+                    caught: true,
+                    ..OwnedHsp::unaligned(scores)
+                };
             }
         }
     }

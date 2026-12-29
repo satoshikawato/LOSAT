@@ -1,3 +1,13 @@
 # Row wkfl3_WG1 (item WKF-L3, line RG-F3, ad-RG-F3-140, 2026-12-29): NCBI BLAST+ 2.17.0 as for wkfl3_Vv_h1 of cases.tsv, run eight times (twice in each of four glibc malloc settings) with identical bytes (cell r23_d3 of remaining-gaps-20261112/F/f3/tmp/s112/r16/p, by its s140/rows/rowsG.py), blastp, -subject Bioseqs, three objects.
 # In XML2 and JSON the last report of an object is written when a later object starts another query, and only then does NCBI make the title of that report's query: here a query location, whose untitled Bioseq the title binds to its other Seq-id, which object 3 names. The hit limit leaves that Bioseq out of the report's own hits. LOSAT takes the title as made at that flush.
 wkfl3_WG1	-archive in/wkfl3_WG1.asn -outfmt 15 -max_target_seqs 1
+# Rows wkfl3_WG2 to wkfl3_WG7 (item WKF-L3, line RG-F3, ad-RG-F3-140, 2026-12-29): NCBI BLAST+ 2.17.0 as for wkfl3_WG1, each run eight times (twice in each of four glibc malloc settings) with identical bytes (cells r23_ea7, r23_re1, r23_re2, r23_rd2, r23_fb1 and r23_u5 of remaining-gaps-20261112/F/f3/tmp/s112/r16/p, by its s140/rows/rowsG2.py), blastp, -subject Bioseqs, two or three objects.
+# After a title that may have bound Seq-ids of a -subject Bioseq, a Seq-id that no lookup had bound is looked up among the object's own queries, then the -subject Bioseqs: WG2, not in object 2's query Bioseq that holds it too; WG3, a hit of a held report whose title the flush makes, by its second Seq-id; WG4, the Bioseq of the object's own query location before another one that the id matches; WG5, the object's own query Bioseq, for which object 1's stands. WG6 without such a title: a query Bioseq whose Seq-id a lookup bound to a -subject Bioseq is a query at that id, so the Bioseq's other Seq-id finds two copies. WG7, a report whose query id a later object's query has too: its hits have no letters.
+wkfl3_WG2	-archive in/wkfl3_WG2.asn -outfmt 15
+wkfl3_WG3	-archive in/wkfl3_WG3.asn -outfmt 15
+wkfl3_WG4	-archive in/wkfl3_WG4.asn -outfmt 15
+wkfl3_WG5	-archive in/wkfl3_WG5.asn -outfmt 15 -max_target_seqs 1
+wkfl3_WG6	PRE_FETCH_SEQS_LIMIT=2 -archive in/wkfl3_WG6.asn -outfmt 15
+wkfl3_WG7	-archive in/wkfl3_WG7.asn -outfmt 15
+# Row wkfl3_WG8 (the same, cell r23_rd6; refused): after such a title object 2's hit lcl|5 names two -subject Bioseqs, one by the string and one by the number, which LOSAT refused before too.
+wkfl3_WG8	PRE_FETCH_SEQS_LIMIT=2 -archive in/wkfl3_WG8.asn -outfmt 15

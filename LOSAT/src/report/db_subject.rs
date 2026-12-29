@@ -5975,6 +5975,11 @@ impl ParsedSubject {
             && self.resolution.gives_build == GivenBuild::Bioseq
     }
 
+    /// The sequence of [`ParsedSubject::lookup_gives_holder`], where the lookup gives one.
+    pub fn lookup_holder(&self) -> Option<DbSequence> {
+        (self.resolution.gives).filter(|&sequence| self.lookup_gives_holder(sequence))
+    }
+
     /// Whether `sequence`, which NCBI's places give for this subject's Seq-align id, is not what
     /// the lookup gives (step 4 of [`ScopeWalk::load`]): another sequence than this record or the
     /// copy of it that the lookup gives, or this subject's own where the lookup gives another
@@ -6156,6 +6161,40 @@ impl ParsedSubject {
     /// [`ParsedSubject::display_other_id`] of a hit of this Bioseq whose Seq-align id is `id`.
     pub fn display_other_id_for(&self, id: &ParsedSeqId) -> Option<&ParsedSeqId> {
         display_other_id_of(&self.set, id)
+    }
+
+    /// [`ParsedSubject::display_other_id`] of the record of the definition lines `set` in this
+    /// one's place, which a load can give for the Seq-align id
+    /// (`DescribedHolders::shown_beside` of `algorithm::blastp`).
+    pub fn display_other_id_in<'a>(
+        &self,
+        set: &'a crate::seqid::DeflineSet,
+    ) -> Option<&'a ParsedSeqId> {
+        display_other_id_of(set, &self.alignment_id)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// This record as the load of its display id gives it, where that is another lookup than the
+    /// Seq-align id's ([`ParsedSubject::display_other_id`]): asked for by that id, and viewed by
+    /// the first line that holds it (`GetBioseq`'s).
+    pub fn by_display_id(&self) -> Option<Self> {
+        let id = self.display_other_id()?.clone();
+        let line = self.set.bioseq_defline(&loader_seq_id(&id))?;
+        let asked = Self {
+            alignment_id: id,
+            ..self.clone()
+        };
+        Self::shown_by(self, line, &asked).ok()
+    }
+
+    /// Whether NCBI's scope finds the Bioseq of this record (its line's ids) by `id`.
+    pub(crate) fn found_by(&self, id: &ParsedSeqId) -> crate::seqid::relation::LoadedFind {
+        crate::seqid::relation::loaded_find(
+            &self.bioseq_defline().ids,
+            || self.set.ids(),
+            id,
+            crate::seqid::relation::NameBlockers::Unknown,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451 (cited at
@@ -10385,14 +10424,13 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// format), so that a sequence that NCBI's scope finds for a subject whose lookup fails holds it
 /// in a later batch too ([`ScopeHolders::scope`]; review 2 of line DBID pfoff-4, M1). The formats
 /// of one search of a call of the library, outfmt 5 and another, take the scope of the outfmt 5
-/// run for all ([`FormatThrow::and`]), whose loads may give a subject another record than the
-/// other format's own run does, whose scope holds no more: another sequence that an earlier batch
-/// loaded, or the subject's own that one loaded before a holder. TBLASTN walks the other formats'
-/// scope too and refuses such a subject (`tblastn::database::refuse_scopes_apart`: the library
-/// then runs each format alone); BLASTP walks once for each answer ([`FormatAnswers`]). The
-/// call's searches by hit list size each walk with their own formats' answer
-/// ([`FormatThrow::of_search`] keeps it where the call does not refuse), each format's own NCBI
-/// run (review 3 of line DBID pfoff-4, L1).
+/// run for all ([`FormatThrow::and`]) in a call of one batch, whose two scopes are one. Over
+/// several batches the two scopes may give a subject different records, so BLASTN, BLASTX, TBLASTN
+/// and TBLASTX refuse each subject that another sequence may answer for
+/// ([`FormatThrow::over_batches`]; the library then runs each format alone); BLASTP walks once for
+/// each answer ([`FormatAnswers`]). The call's searches by hit list size each walk with their own
+/// formats' answer ([`FormatThrow::of_search`] keeps it where the call does not refuse), each
+/// format's own NCBI run (review 3 of line DBID pfoff-4, L1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunThrow {
     pub after: AfterThrow,
@@ -10492,9 +10530,9 @@ impl RunThrow {
 
 /// Why LOSAT refuses a subject whose lookup throws where its batch's prefetch is off
 /// ([`FormatThrow::Refused`]): the one owner of the words of each situation
-/// ([`ThrowRefusal::words`], in the refusal's reason, `LookupFailure::what_ncbi_does`). Ordered:
-/// a format that refuses it alone comes before a mix of formats (`FormatThrow::and`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// ([`ThrowRefusal::words`], in the refusal's reason, `LookupFailure::what_ncbi_does`): the words
+/// of a format that refuses it alone come before those of a mix of formats (`FormatThrow::and`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThrowRefusal {
     /// A call of the library whose formats NCBI's runs of each end apart after the throw
     /// (`FormatThrow::and`, `RunThrow::stops_apart`): outfmt 0, outfmt 1 to 4, the formats that
@@ -10505,16 +10543,37 @@ pub enum ThrowRefusal {
     Mixed,
     /// A format whose writer LOSAT does not make write it as NCBI does (outfmt 17).
     Format,
+    /// `Format` beside other formats of a call of the library that read the subjects.
+    FormatBeside,
+    /// A call of the library over several query batches whose formats read in different scopes
+    /// (outfmt 5 in the run's, the others in each batch's: [`FormatThrow::over_batches`]), whatever
+    /// else its formats refuse.
+    Scopes,
 }
 
 impl ThrowRefusal {
+    /// Whether formats that load in orders of their own share the reports
+    /// ([`HitLoads::unordered`]).
+    pub fn of_several(self) -> bool {
+        self != ThrowRefusal::Format
+    }
+
+    /// The reason of two formats of one call that refuse for `self` and `other`.
+    fn beside(self, other: Self) -> Self {
+        if self == other {
+            self
+        } else {
+            ThrowRefusal::FormatBeside
+        }
+    }
+
     /// What LOSAT does not write, after NCBI's part of the reason
     /// (`LookupFailure::NCBI_THROWS`): the command line meets `Format` alone (its one format),
     /// a call of the library either.
     pub fn words(self) -> &'static str {
         match self {
-            ThrowRefusal::Format => "LOSAT does not write that for outfmt 17",
-            ThrowRefusal::Mixed => "LOSAT does not write that in a call of its library whose formats NCBI BLAST+ stops at different places after it or answers with different standard errors (outfmt 0; outfmt 1 to 4; outfmt 13, 14 and the tables that read the subject after its subject block, each at the rows that read it; outfmt 15 and 16, which post the error on standard error; the other formats, those that read nothing of the subject among them), also where the call searches once for each hit list size: NCBI BLAST+ writes each format in a run of its own, and those runs end with different exit statuses or standard errors, where the call has one result and one standard error",
+            ThrowRefusal::Format | ThrowRefusal::FormatBeside => "LOSAT does not write that for outfmt 17",
+            ThrowRefusal::Mixed | ThrowRefusal::Scopes => "LOSAT does not write that in a call of its library whose formats NCBI BLAST+ stops at different places after it or answers with different standard errors (outfmt 0; outfmt 1 to 4; outfmt 13, 14 and the tables that read the subject after its subject block, each at the rows that read it; outfmt 15 and 16, which post the error on standard error; the other formats, those that read nothing of the subject among them) or reads in different scopes (outfmt 5 in one scope for the run, the others in one for each query batch), also where the call searches once for each hit list size: NCBI BLAST+ writes each format in a run of its own, and those runs may end with different exit statuses or standard errors, where the call has one result and one standard error",
         }
     }
 }
@@ -10613,6 +10672,13 @@ impl FormatThrow {
             .is_some()
     }
 
+    /// Whether `outfmt` writes a description table (outfmt 0 to 4).
+    pub fn describes(outfmt: impl AsRef<[u8]>) -> bool {
+        Self::report_format(outfmt)
+            .and_then(super::pairwise::PairwiseView::of)
+            .is_some()
+    }
+
     /// `(keeps_scope, separate_xml2)` for the first format `outfmt` of a run (`None` when a call
     /// has no output format): whether NCBI's formatter keeps its scope across query batches
     /// ([`Self::outfmt_keeps_scope`]), and whether any XML2/JSON format in the call is secondary
@@ -10668,13 +10734,15 @@ impl FormatThrow {
     /// organism report, the formats that read nothing) agree, and so do 15 and 16; of two
     /// refusals, a format's own comes first.
     pub fn and(self, other: Self) -> Self {
-        use super::tabular::SubjectFetch;
         match (self, other) {
             (FormatThrow::Refused(one), FormatThrow::Refused(other)) => {
-                FormatThrow::Refused(one.max(other))
+                FormatThrow::Refused(one.beside(other))
             }
-            (FormatThrow::Refused(why), _) | (_, FormatThrow::Refused(why)) => {
-                FormatThrow::Refused(why)
+            (FormatThrow::Refused(why), FormatThrow::Unread)
+            | (FormatThrow::Unread, FormatThrow::Refused(why)) => FormatThrow::Refused(why),
+            (FormatThrow::Refused(why), FormatThrow::Writes(_))
+            | (FormatThrow::Writes(_), FormatThrow::Refused(why)) => {
+                FormatThrow::Refused(why.beside(ThrowRefusal::Mixed))
             }
             (FormatThrow::Unread, FormatThrow::Unread) => FormatThrow::Unread,
             (FormatThrow::Unread, FormatThrow::Writes(run))
@@ -10694,16 +10762,11 @@ impl FormatThrow {
                 FormatThrow::Refused(ThrowRefusal::Mixed)
             }
             (FormatThrow::Writes(one), FormatThrow::Writes(other)) => {
-                let merge_rows = |a, b| match (a, b) {
-                    (x, y) if x == y => x,
-                    (SubjectFetch::Never, y) | (y, SubjectFetch::Never) => y,
-                    _ => SubjectFetch::Every,
-                };
                 FormatThrow::Writes(RunThrow {
                     after: one.after.max(other.after),
-                    rows: merge_rows(one.rows, other.rows),
+                    rows: one.rows.or(other.rows),
                     bioseq_after: one.bioseq_after.max(other.bioseq_after),
-                    bioseq_rows: merge_rows(one.bioseq_rows, other.bioseq_rows),
+                    bioseq_rows: one.bioseq_rows.or(other.bioseq_rows),
                     bioseq_mixed: one.bioseq_mixed
                         || other.bioseq_mixed
                         || one.bioseq_apart(Some(other)),
@@ -10723,6 +10786,20 @@ impl FormatThrow {
             .into_iter()
             .reduce(FormatThrow::and)
             .unwrap_or(FormatThrow::Unread)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// This answer of a call's formats for reports of a run of several query batches (`several`):
+    /// where the formats read in different scopes (`scopes_apart`,
+    /// `common::database::FormatBatches::scopes_apart`: outfmt 5 in the run's, every other one in
+    /// each batch's), a refusal (`ThrowRefusal::Scopes`), whose loads assume no order
+    /// ([`HitLoads::of_call`]). In a run of one batch the two scopes are one.
+    pub fn over_batches(self, several: bool, scopes_apart: bool) -> Self {
+        if several && scopes_apart {
+            FormatThrow::Refused(ThrowRefusal::Scopes)
+        } else {
+            self
+        }
     }
 
     /// Whether NCBI keeps one scope for the run ([`ScopeWalk`], `RunThrow::keeps_scope`: outfmt
@@ -10750,6 +10827,41 @@ impl FormatThrow {
     pub fn ends_on_throw(self) -> bool {
         self.run()
             .is_some_and(|run| matches!(run.after, AfterThrow::EndsReport | AfterThrow::EndsRun))
+    }
+
+    /// Whether NCBI's run of the format goes on to its end, with exit status 0 and nothing on
+    /// standard error, where only the build of a subject's Bioseq throws while
+    /// `sequence::GetLength` succeeds (`ParsedSubject::bioseq_load_throws`; a deltablast domain
+    /// section's subject whose `-db` load throws, blastp's `LoaderAnswers::catch_sections`):
+    /// a format that reads nothing of the subject (`Unread`: outfmt 8, 9, 11, 12, a table of
+    /// fields that read nothing of it), which never meets the throw, and one whose run goes on
+    /// after it and posts nothing ([`RunThrow::bioseq_apart`] against a format that reads
+    /// nothing: XML2 and JSON and outfmt 5 write the `Hit`, a table with a field of the subject
+    /// block and the organism report write the row, a table whose rows never load the Bioseq,
+    /// `slen` alone, writes the length that NCBI reads without it), where its run does not end at
+    /// the first row whose load throws (`RunThrow::first_row_ends`: the default outfmt 6, 7 and
+    /// 10) and its formats do not end apart (`RunThrow::bioseq_mixed`). Not a pairwise report, a
+    /// table whose rows read the Bioseq after the subject block (its letters, frames or
+    /// identities), or a format that LOSAT refuses (`Refused`).
+    pub fn goes_on_after_bioseq_throw(self) -> bool {
+        match self {
+            FormatThrow::Unread => true,
+            FormatThrow::Writes(run) => {
+                !run.first_row_ends && !run.bioseq_mixed && !run.bioseq_apart(None)
+            }
+            FormatThrow::Refused(_) => false,
+        }
+    }
+
+    /// Whether the format's run loads the Bioseq of a reported subject (`RunThrow::bioseq_rows`):
+    /// not one that reads nothing of it (`Unread`), nor a table of `slen` alone, whose length NCBI
+    /// reads without it.
+    pub fn loads_bioseq(self) -> bool {
+        match self {
+            FormatThrow::Unread => false,
+            FormatThrow::Writes(run) => run.bioseq_rows != super::tabular::SubjectFetch::Never,
+            FormatThrow::Refused(_) => true,
+        }
     }
 
     /// [`FormatThrow::run`] of the answer of the formats `formats` ([`FormatThrow::of_formats`]).
@@ -11737,6 +11849,12 @@ pub struct HitLoads {
     /// The found subjects whose Bioseq is a sequence of deltablast's domain database
     /// ([`CallReads::domain`]): loaded, though `-db`'s loader is not asked for them.
     domain: std::collections::HashMap<usize, (u32, u32)>,
+    /// The subjects of a deltablast domain section whose `-db` load throws, which every format
+    /// of the call catches, with the exception (`ListedTitles::section_shown`,
+    /// [`HitLoads::note_section_throws`]): kept apart from `throws`, which the walk's own loads
+    /// answer (an XML2 report ends at those, while its catch of these writes the `Hit`), and read
+    /// only by a table's rows ([`HitLoads::section_thrown`]).
+    section_throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
@@ -13659,6 +13777,12 @@ impl HitLoads {
     /// (BLASTP's, `CallReads::held`) answer each format as its run alone, and no format of theirs
     /// refuses a throw (`FormatThrow::of_outfmt`'s refusal is of outfmt 17, which those programs
     /// refuse before).
+    ///
+    /// The formats of a call whose runs alone end or read apart ([`ThrowRefusal::of_several`]) load
+    /// in orders of their own, some in the batches' prefetch and some one by one: there every
+    /// subject of `reports` is taken as read one by one; where some also read in a scope that still
+    /// finds an earlier batch's query and some not ([`HitLoads::scopes_apart`]), those that a query
+    /// hides ([`CallReads::found`]) among them.
     #[inline(never)]
     fn unordered<'p>(
         &mut self,
@@ -13670,6 +13794,8 @@ impl HitLoads {
         let mut seen = std::collections::HashSet::new();
         // The end of the batch whose prefetch ran last (`batch_end`).
         let mut prefetched_end = None;
+        let mixed = self.refused.is_some_and(ThrowRefusal::of_several);
+        let apart = self.scopes_apart();
         // Every other subject is loaded: those that the scope finds as a query in each report
         // that shows them, which no read of a report reads, are not (`HitLoads::loaded`).
         if !call.found.is_empty() {
@@ -13677,11 +13803,12 @@ impl HitLoads {
         }
         for (report, (read, keys)) in reports.iter().enumerate() {
             walk.enter(read.batch);
-            if read.one_by_one {
+            if read.one_by_one || mixed {
                 // The reads after a report (`CallReads::after`) load one by one too.
                 for key in keys
                     .keys()
-                    .filter(|&key| !call.found(report, key))
+                    .chain(call.prefetched(report).iter().copied().filter(|_| mixed))
+                    .filter(|&key| apart || !call.found(report, key))
                     .chain(call.after(report).iter().copied())
                 {
                     if seen.insert(key) {
@@ -14171,6 +14298,11 @@ impl HitLoads {
                 .into_iter()
                 .filter_map(|(old, served)| Some((key(old)?, served)))
                 .collect(),
+            section_throws: self
+                .section_throws
+                .into_iter()
+                .filter_map(|(old, exception)| Some((key(old)?, exception)))
+                .collect(),
             // The scopes are the reports': only the subjects' keys are renamed.
             scoped: self.scoped.renamed(&key),
         }
@@ -14439,6 +14571,26 @@ impl HitLoads {
         self.found.has(report, key)
     }
 
+    /// Whether the reports are of several query batches, of formats that read in different scopes
+    /// ([`FormatThrow::over_batches`]).
+    pub fn scopes_apart(&self) -> bool {
+        self.refused == Some(ThrowRefusal::Scopes)
+    }
+
+    /// Whether formats that read in different scopes ([`HitLoads::scopes_apart`]) may write the
+    /// subject `subject` (`key`), which the scope of the batch of report `report` finds as a query
+    /// in some of them, apart from each other: a format whose scope does not hold that query loads
+    /// it, and another sequence may answer that load, or the lookup throws or gives what LOSAT
+    /// refuses in that format's run alone ([`ParsedSubject::fetched`]), or its handle is empty
+    /// there ([`ParsedSubject::empty_handle`]).
+    pub fn found_apart(&self, report: usize, key: usize, subject: &ParsedSubject) -> bool {
+        self.scopes_apart()
+            && self.found(report, key)
+            && (self.shown.contains_key(&key)
+                || subject.empty_handle()
+                || subject.fetched(true, HitLoad::Loaded).is_err())
+    }
+
     /// Whether the scope of the batch of some report of `reports` finds the subject `key` as a
     /// query ([`HitLoads::found`]): for a batch's reports, NCBI's data loader loaded nothing of
     /// it for the batch (the run's record of the batch's loads leaves it out). One search of the
@@ -14469,6 +14621,32 @@ impl HitLoads {
     fn exception_of(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
         let exception = self.throws.get(&key)?;
         (!self.shown.contains_key(&key)).then_some(exception)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532,836-877
+    /// Notes the subjects `keys` of a deltablast domain section whose `-db` load throws, which
+    /// every format of the call catches (`ListedTitles::section_shown`): the load of `-db`'s
+    /// sequence throws as a database sequence whose headers hold no Seq-id of it does
+    /// (`ParsedSubject::lookup_throws`), so that a table's row of one is NCBI's `catch` of
+    /// `GetBioseqHandle`, which sets the Seq-align id alone and keeps the subject id of the row
+    /// before (`SetSubjectId` of a Bioseq handle clears it, the `catch`'s of a Seq-id list does
+    /// not), where its empty handle would clear it ([`HitLoads::section_thrown`]).
+    pub fn note_section_throws(&mut self, keys: &[usize]) {
+        self.section_throws.extend(keys.iter().map(|&key| {
+            (
+                key,
+                crate::ncbi_exception::NcbiException::new(
+                    crate::seqdb::GET_BIOSEQ_SITE,
+                    crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
+                ),
+            )
+        }));
+    }
+
+    /// The exception of the domain section's subject `key` whose `-db` load throws
+    /// ([`HitLoads::note_section_throws`]), which a table's rows write as NCBI's `catch` of it.
+    pub fn section_thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.section_throws.get(&key)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
@@ -15244,25 +15422,6 @@ impl<'l> ScopeLoads<'l> {
             Some(report) => self.loads.describes_thrown_in(report, key),
             None => self.loads.describes_thrown(key),
         }
-    }
-
-    /// Whether the writers write the same record of the subject `key` by these answers as by
-    /// `other`'s, those of another walk of the same reports: the same holder's by the same line,
-    /// read alike by the checks of its lines (`common::database::ShownHolders::holder_lines`: by a
-    /// weak match or not, and loaded for the id or not), or no holder's and the same answer of the
-    /// load. Not of what the pairwise reports alone read ([`ScopeLoads::described_line`],
-    /// [`ScopeLoads::anchored_row`]).
-    pub fn reads_alike(&self, other: ScopeLoads<'_>, key: usize) -> bool {
-        let holder = self.written_holder(key);
-        if holder != other.written_holder(key) {
-            return false;
-        }
-        let (load, other_load) = (self.load(key), other.load(key));
-        if holder.is_none() {
-            return load == other_load && self.thrown(key).is_some() == other.thrown(key).is_some();
-        }
-        let weak = |load| matches!(load, HitLoad::Shown(shown) if shown.by() == ShownBy::Weak);
-        weak(load) == weak(other_load) && self.loaded_for_id(key) == other.loaded_for_id(key)
     }
 
     /// [`HitLoads::stops_report`] (or [`HitLoads::stops_report_in`]).

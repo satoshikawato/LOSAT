@@ -611,6 +611,27 @@ fn lazy_handle_opens_once_and_hands_over_the_open_messages_once() {
     assert!(lazy.is_open());
 }
 
+/// Line LIB-SESSION: a handle tells whether a lookup has taken its texts of opening
+/// ([`LazyTaxDb::handed`]), for the later query batch of a run, which goes on where the batches
+/// before left them: a read that is no lookup leaves them, and a handle started again
+/// ([`LazyTaxDb::restart`]), also one that nothing had opened, has them to give, once.
+#[test]
+fn a_handle_tells_whether_its_open_messages_were_taken() {
+    let searching = path_of(&fixture_dir().join("bad_magic"));
+    let lazy = LazyTaxDb::new(searching.search.clone());
+    lazy.restart();
+    assert!(!lazy.is_open() && !lazy.handed());
+    lazy.database().unwrap();
+    assert!(lazy.is_open() && !lazy.handed(), "still to give");
+    for _ in 0..2 {
+        assert_eq!(lazy.open().unwrap(), [MSG_WRONG_MAGIC]);
+        assert!(lazy.handed());
+        assert!(lazy.open().unwrap().is_empty(), "given once");
+        lazy.restart();
+        assert!(lazy.is_open() && !lazy.handed());
+    }
+}
+
 // The readers of a search's database read its taxonomy files (`SeqDb::taxdb`, `TaxDbFiles`)
 // without the texts of opening, and each run's handle over those files (`LazyTaxDb::over`, one
 // per `algorithm::common::database::TaxdbRun`) takes them at its own first lookup, whoever opened

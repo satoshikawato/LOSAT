@@ -32,6 +32,7 @@ use super::runtime::BatchResults;
 use super::subjects::Subjects;
 use super::PROTEIN_SUBJECTS;
 use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
+use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject};
@@ -72,6 +73,45 @@ pub(crate) struct BlastxDatabase {
     pub(crate) program: &'static str,
 }
 
+/// The BLASTX database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened by
+/// the call's first search and read by each later one (`BlastxDatabase::open_held`).
+pub(crate) type HeldBlastx = HeldDatabase<BlastxDatabase>;
+
+impl SearchDatabase for BlastxDatabase {
+    const SEQTYPE: SeqType = SeqType::Protein;
+
+    fn db(&self) -> &SeqDb {
+        &self.db
+    }
+
+    fn db_mut(&mut self) -> &mut SeqDb {
+        &mut self.db
+    }
+
+    fn db_name(&self) -> &[u8] {
+        &self.name
+    }
+
+    fn taxdb_mut(&mut self) -> &mut shared::TaxdbRun {
+        &mut self.taxdb
+    }
+
+    /// `program` is the opening's; no field of its own is made again. What each search sets for
+    /// itself (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
+    /// `local::open_search_database` sets after the opening. The stream of the sequences
+    /// (`x_db_stream::XStreamDb`) and the reported subjects (`ReportedSubjects`) are each search's
+    /// own.
+    fn begin_own_fields(&mut self) {
+        let Self {
+            db: _,
+            name: _,
+            taxdb: _,
+            formatter_reads: _,
+            program: _,
+        } = self;
+    }
+}
+
 impl BlastxDatabase {
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
     pub(crate) fn showing_gis(mut self, show_gis: bool) -> Self {
@@ -79,9 +119,10 @@ impl BlastxDatabase {
         self
     }
 
-    /// Whether the search looks its subjects' names up (`SeqDb::set_reads_tax_names`).
+    /// Whether the search looks its subjects' names up (`shared::TaxdbRun::set_reads_tax_names`).
     pub(crate) fn reading_tax_names(mut self, reads_tax_names: bool) -> Self {
-        self.db.set_reads_tax_names(reads_tax_names);
+        self.taxdb
+            .set_reads_tax_names(&mut self.db, reads_tax_names);
         self
     }
 
@@ -89,14 +130,6 @@ impl BlastxDatabase {
     /// Sets whether multithreaded DB-split scans stop at the first negative-length OID.
     pub(crate) fn with_mt_stop_at_negative(mut self, stop: bool) -> Self {
         self.db.set_mt_stop_at_negative(stop);
-        self
-    }
-
-    /// The database of a call of the run after other calls whose loads its record does not hold
-    /// where `unrecorded` (`shared::TaxdbRun::note_calls_before`: the call's first query is not the
-    /// run's first, `first_query_ordinal` above 0).
-    pub(crate) fn after_calls(mut self, unrecorded: bool) -> Self {
-        self.taxdb.note_calls_before(unrecorded);
         self
     }
 
@@ -158,7 +191,7 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
-        let mut db = shared::open_database(name, SeqType::Protein, settings, refusal)?;
+        let mut db = shared::open_database(name, Self::SEQTYPE, settings, refusal)?;
         // rpstblastn's database is an RPS database (`ProgramName::of`).
         let profiles = if program.upper == super::args::ProgramName::RPSTBLASTN.upper {
             crate::seqdb::SearchProfiles::Rps
@@ -182,6 +215,36 @@ impl BlastxDatabase {
             formatter_reads: shared::FormatterReads::of(settings),
             program: refusal,
         })
+    }
+
+    /// The database of the search in `held` (line LIB-SESSION `Held`, [`HeldDatabase::open`]): the
+    /// one opened by an earlier search of the call, as a fresh opening, else `open_restricted`,
+    /// kept in `held` for the later searches. `stream` and `archive` take the opening's writes;
+    /// `first_query_ordinal` is the run's place of the search's first query.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_held(
+        held: &mut HeldBlastx,
+        name: &[u8],
+        first_query_ordinal: usize,
+        settings: &ApplicationSettings,
+        list: Option<&crate::seqdb::DbList>,
+        mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
+        (stream, archive): (
+            &mut dyn std::io::Write,
+            Option<&crate::report::archive::ArchiveHandle>,
+        ),
+        program: super::args::ProgramName,
+    ) -> Result<Self> {
+        // No opening is made before the search: BLASTN's mixer sizes no batch of this program.
+        held.open(
+            name,
+            first_query_ordinal,
+            stream,
+            archive,
+            |diagnostics, _| {
+                Self::open_restricted(name, settings, list, mask, diagnostics, program)
+            },
+        )
     }
 
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
@@ -656,6 +719,54 @@ impl BatchTitles {
             .iter()
             .filter_map(|(&oid, subject)| Some((u32::try_from(oid).ok()?, subject.as_ref())))
     }
+
+    /// Whether the prefetch of the query batch whose hit lists are `batches` (their subjects named
+    /// by ordinal id) stops the run at a Seq-align id whose lookup or Bioseq load fails
+    /// (`shared::batch_prefetch`): the batch's one answer, `shared::batch_stops`, of the subjects
+    /// that its prefetch reads (`ReportedSubjects::prefetch_subjects`).
+    fn stops(
+        &self,
+        database: &BlastxDatabase,
+        batches: &[BatchResults],
+        gapped: bool,
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> bool {
+        !self.parsed.is_empty()
+            && shared::batch_stops(
+                &database.db,
+                batches
+                    .iter()
+                    .flat_map(|batch| batch.queries.iter().flatten())
+                    .filter(|list| super::report::reported(list, gapped))
+                    .filter_map(|list| {
+                        Some(shared::PrefetchSubject::unflipped(
+                            u32::try_from(list.oid).ok()?,
+                            self.parsed.get(&list.oid).map(Arc::as_ref),
+                        ))
+                    }),
+                queries,
+            )
+    }
+
+    /// LOSAT's refusal of the batch where its prefetch, which a later format of the call runs and
+    /// the first does not, stops that format's run alone (`shared::later_stop_refusal`).
+    pub(crate) fn refuse_later_stop(
+        &self,
+        database: &BlastxDatabase,
+        batches: &[BatchResults],
+        gapped: bool,
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> Result<()> {
+        if !self.stops(database, batches, gapped, queries) {
+            return Ok(());
+        }
+        Err(shared::later_stop_refusal(
+            self.parsed_subjects()
+                .map(|(ordinal, subject)| (ordinal, Some(subject))),
+            |ordinal| database.db.oid(ordinal),
+            database.program,
+        ))
+    }
 }
 
 /// The records of the holders that the reports of a batch write for its subjects
@@ -1003,33 +1114,16 @@ impl ReportedSubjects {
         holder_tables: shared::HolderTables,
         prefetch_queries: &shared::PrefetchQueries<'_>,
     ) -> Result<Self> {
+        // A batch whose prefetch stops the run (`BatchTitles::stops`) stops it before any of its
+        // reports: none of their checks and reads is made.
+        let reports = !(prefetched && titles.stops(database, batches, gapped, prefetch_queries));
+        let scope = std::cell::OnceCell::new();
         let BatchTitles {
             listed,
             parsed,
             mut sources,
             utf8: _,
         } = titles;
-        // A batch whose prefetch looks up a Seq-align id whose lookup or Bioseq load fails stops
-        // the run there (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`,
-        // of the subjects that its prefetch reads, `prefetch_subjects`), before any of its
-        // reports: none of their checks and reads is made.
-        let scope = std::cell::OnceCell::new();
-        let reports = !(prefetched
-            && !parsed.is_empty()
-            && shared::batch_stops(
-                &database.db,
-                batches
-                    .iter()
-                    .flat_map(|batch| batch.queries.iter().flatten())
-                    .filter(|list| super::report::reported(list, gapped))
-                    .filter_map(|list| {
-                        Some(shared::PrefetchSubject::unflipped(
-                            u32::try_from(list.oid).ok()?,
-                            parsed.get(&list.oid).map(Arc::as_ref),
-                        ))
-                    }),
-                prefetch_queries,
-            ));
         // The subjects that no report reads (`cut_to_shown`), but where a report takes every list.
         let mut past_cut = cut_to_shown(database, batches, &parsed, cut, reports)?;
         if every_list {
@@ -1208,11 +1302,22 @@ impl ReportedSubjects {
             if let Some(written) = written {
                 let (subject, load) = (written.record, written.load);
                 // A query of the batch's scope takes the subject's place
-                // (`ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`).
-                let seen_by_scope = written.seen_by_scope(
+                // (`ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`),
+                // nor where some format's scope may not hold that query (`HitLoads::scopes_apart`),
+                // whose report reads the subject itself: a hidden subject without a Bioseq of its
+                // own (`scope_finds_none`), which no check below refuses, is written apart from the
+                // query's record. (One whose lookup gives another sequence first is not hidden
+                // here: `refuse_ids_of_queries` refuses the find of an earlier batch's query.)
+                let hidden = written.seen_by_scope(
                     parsed[&oid]
                         .hidden_by_query(|keys| prefetch_queries.surely_finds(keys, &scope)),
                 );
+                let apart = loads.scopes_apart();
+                if apart && hidden && subject.empty_handle() {
+                    let oid = database.db.oid(ordinal);
+                    return Err(shared::found_apart_refusal(oid, subject, database.program));
+                }
+                let seen_by_scope = hidden && !apart;
                 if read_here && reads {
                     subject
                         .fetched_with_scope(bioseq_reads, load, seen_by_scope)

@@ -706,15 +706,24 @@ pub(crate) fn sort_hsplist_by_evalue<H: HitListHsp>(list: &mut BlastpHspList<H>)
 // ScoreCompareHSPs order here, the smaller subject offset first. An HSP of score 0 (kept by a
 // very large -evalue) is in no report, and a subject with only such HSPs has none (blastp's hit
 // list was already cut to -max_target_seqs; psiblast's is cut afterwards, `psiblast_hits_found`).
-pub(crate) fn hit_list_to_seqalign_order(hit_list: &mut BlastpHitList) {
+/// `left` gets the place and the subject (`oid`) of each list that leaves.
+pub(crate) fn hit_list_to_seqalign_order(
+    hit_list: &mut BlastpHitList,
+    mut left: impl FnMut(usize, u32),
+) {
     let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
     let mut kept: Vec<_> = hit_list
         .hsplist_array
         .drain(..count)
-        .filter_map(|mut hsp_list| {
+        .enumerate()
+        .filter_map(|(place, mut hsp_list)| {
             sort_hsplist_by_evalue(&mut hsp_list);
             hsp_list.hsps.retain(|hsp| has_seqalign(hsp.raw_score));
-            (!hsp_list.hsps.is_empty()).then_some(hsp_list)
+            if hsp_list.hsps.is_empty() {
+                left(place, hsp_list.oid);
+                return None;
+            }
+            Some(hsp_list)
         })
         .collect();
     hit_list.hsplist_count = kept.len();

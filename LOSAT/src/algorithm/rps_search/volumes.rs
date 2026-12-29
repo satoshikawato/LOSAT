@@ -1410,7 +1410,7 @@ pub(crate) fn merge_volume(
         let Some(mut input) = input else {
             continue;
         };
-        crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(&mut input);
+        crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(&mut input, |_, _| {});
         if input.hsplist_count == 0 {
             continue;
         }
@@ -1420,7 +1420,7 @@ pub(crate) fn merge_volume(
                 *slot = Some(input);
             }
             Some(final_list) => {
-                crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(final_list);
+                crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(final_list, |_, _| {});
                 if final_list.hsplist_count == 0 {
                     input.hsplist_array.shrink_to_fit();
                     *slot = Some(input);

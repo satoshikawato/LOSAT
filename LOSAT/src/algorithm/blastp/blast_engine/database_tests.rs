@@ -4068,10 +4068,9 @@ fn check_seq_aligns(
         listed.read_titles(&db, &hit_lists, &starts).unwrap(),
         listed.x_read_titles_lean(&db, &hit_lists, &starts).unwrap(),
     ];
-    for list in hit_lists.iter_mut().flatten() {
-        crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(list);
-    }
-    for titles in both {
+    for mut titles in both {
+        let mut hit_lists = hit_lists.clone();
+        ListedTitles::seqalign_order(Some(&mut titles), &mut hit_lists);
         assert_eq!(titles.seq_aligns.subjects, subjects);
         let spans = batches.iter().map(|batch| (batch, None));
         let posts = titles

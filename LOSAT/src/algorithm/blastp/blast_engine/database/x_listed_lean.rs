@@ -80,12 +80,12 @@ impl ListedSubjects {
             };
             reads.query(query);
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for (place, hsp_list) in hit_list.hsplist_array[..count].iter().enumerate() {
-                let rank = hsp_list.oid as usize;
-                let ordinal = self.ordinals[rank];
-                if !reads.first_read((rank, ordinal), (query, place), &hsp_list.hsps) {
+            for hsp_list in &hit_list.hsplist_array[..count] {
+                if !reads.first_read(&self.ordinals, hsp_list) {
                     continue;
                 }
+                let rank = hsp_list.oid as usize;
+                let ordinal = self.ordinals[rank];
                 let stored = match parsed.read(database, &headers, rank, ordinal, query, ranks) {
                     Ok(stored) => stored,
                     Err(error) => {
@@ -117,7 +117,7 @@ impl ListedSubjects {
             seen_first: 0,
             ordinal_taxonomy: Vec::new(),
             prefetch_warning: Default::default(),
-            seq_aligns: reads.found,
+            seq_aligns: reads.seq_aligns(),
         })
     }
 }

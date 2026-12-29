@@ -29,7 +29,7 @@ use anyhow::{bail, Result};
 ))]
 use rayon::prelude::*;
 
-use crate::algorithm::blastp::hsp::BlastCompoHeap;
+use crate::algorithm::blastp::hsp::{hit_list_to_seqalign_order, BlastCompoHeap, BlastpHspList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
 use crate::algorithm::common::database as shared;
 pub(super) use crate::algorithm::common::database::{PreliminaryReadError, Utf8Read};
@@ -2361,12 +2361,12 @@ impl ListedSubjects {
             };
             reads.query(query);
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for (place, hsp_list) in hit_list.hsplist_array[..count].iter().enumerate() {
+            for hsp_list in &hit_list.hsplist_array[..count] {
                 let rank = hsp_list.oid as usize;
-                let ordinal = self.ordinals[rank];
-                if !reads.first_read((rank, ordinal), (query, place), &hsp_list.hsps) {
+                if !reads.first_read(&self.ordinals, hsp_list) {
                     continue;
                 }
+                let ordinal = self.ordinals[rank];
                 match parsed.read(
                     database,
                     &headers,
@@ -2424,20 +2424,21 @@ impl ListedSubjects {
             seen_first: 0,
             ordinal_taxonomy: Vec::new(),
             prefetch_warning: shared::PrefetchWarning::Own,
-            seq_aligns: reads.found,
+            seq_aligns: reads.seq_aligns(),
         })
     }
 }
 
-/// What the readers of a call's titles find of its batches' Seq-aligns (`TitleWalk`), for
-/// `ListedTitles::title_posts`.
+/// What a call's titles know of its batches' Seq-aligns, for `ListedTitles::title_posts`.
 #[derive(Clone, Default)]
 struct BatchSeqAligns {
     /// The distinct subjects (ordinal ids) with a Seq-align of each batch with a hit, from the last
     /// one whose prefetch leaves nothing of those before it in the model of NCBI's cache of
-    /// released blobs (`SeqDb::prefetch_fills_blobs`).
+    /// released blobs (`SeqDb::prefetch_fills_blobs`); the readers of the titles find them
+    /// (`TitleWalk`).
     subjects: Vec<Vec<u32>>,
-    /// The reads of the subjects without one, in the call's order.
+    /// The reads of the subjects without one, in the call's order, from the step that drops them
+    /// (`ListedTitles::seqalign_order`).
     unaligned: Vec<UnalignedRead>,
 }
 
@@ -2453,7 +2454,7 @@ struct UnalignedRead {
 }
 
 /// The reads of `ListedSubjects::read_titles` by the call's batches: whether each is the call's
-/// first of its subject, and what they find of the batches' Seq-aligns.
+/// first of its subject, and the subjects of the batches' Seq-aligns.
 struct TitleWalk<'a> {
     db: &'a crate::seqdb::SeqDb,
     /// The first queries of the batches not begun yet, ascending.
@@ -2462,11 +2463,19 @@ struct TitleWalk<'a> {
     /// one alone; 0: not read yet).
     last: Vec<u32>,
     begun: u32,
-    found: BatchSeqAligns,
+    /// `BatchSeqAligns::subjects`.
+    subjects: Vec<Vec<u32>>,
 }
 
 impl<'a> TitleWalk<'a> {
     const READ: u32 = u32::MAX;
+
+    fn seq_aligns(self) -> BatchSeqAligns {
+        BatchSeqAligns {
+            subjects: self.subjects,
+            unaligned: Vec::new(),
+        }
+    }
 
     fn new(db: &'a crate::seqdb::SeqDb, starts: &'a [usize], ranks: usize) -> Self {
         Self {
@@ -2474,13 +2483,13 @@ impl<'a> TitleWalk<'a> {
             starts,
             last: vec![0; ranks],
             begun: 0,
-            found: BatchSeqAligns::default(),
+            subjects: Vec::new(),
         }
     }
 
     /// The reads that follow are those of the query `query`, in the call's order.
     fn query(&mut self, query: usize) {
-        let batches = &mut self.found.subjects;
+        let batches = &mut self.subjects;
         if !batches.is_empty() && self.starts.first().is_none_or(|&next| query < next) {
             return;
         }
@@ -2497,30 +2506,23 @@ impl<'a> TitleWalk<'a> {
         batches.push(Vec::new());
     }
 
-    /// Whether this read of the subject of rank `rank`, `ordinal`, of the HSPs `hsps`, at `place`
-    /// in the list of `query`, is its first in the call.
+    /// Whether this read of the subject of `hsp_list` (its rank in `ordinals`) is its first in the
+    /// call. Nearly every read is of a subject that the batch has a Seq-align of already, which
+    /// asks nothing of the list.
     #[inline]
-    fn first_read(
-        &mut self,
-        (rank, ordinal): (usize, u32),
-        (query, place): (usize, usize),
-        hsps: &[super::super::hsp::BlastpHsp],
-    ) -> bool {
+    fn first_read(&mut self, ordinals: &[u32], hsp_list: &BlastpHspList) -> bool {
+        let rank = hsp_list.oid as usize;
         let last = self.last[rank];
-        if !hsps.iter().any(|hsp| has_seqalign(hsp.raw_score)) {
-            self.found.unaligned.push(UnalignedRead {
-                query,
-                place,
-                ordinal,
-            });
-            if last == 0 {
-                self.last[rank] = Self::READ;
-            }
-        } else if last != self.begun {
+        if last == self.begun {
+            return false;
+        }
+        if hsp_list.hsps.iter().any(|hsp| has_seqalign(hsp.raw_score)) {
             self.last[rank] = self.begun;
-            if let Some(batch) = self.found.subjects.last_mut() {
-                batch.push(ordinal);
+            if let Some(batch) = self.subjects.last_mut() {
+                batch.push(ordinals[rank]);
             }
+        } else {
+            self.last[rank] = Self::READ;
         }
         last == 0
     }
@@ -5293,6 +5295,28 @@ impl ListedTitles<'_> {
     /// Whether the stored title of the subject of rank `rank` held a byte outside `' '..='~'`.
     pub(super) fn has_replaced_title_bytes(&self, rank: usize) -> bool {
         self.replaced_title_bytes[rank]
+    }
+
+    /// The final hit lists of the call as its Seq-aligns (`hit_list_to_seqalign_order`), with a
+    /// note of each subject that leaves them in its `titles`, where a database has them.
+    pub(super) fn seqalign_order(
+        mut titles: Option<&mut Self>,
+        hit_lists: &mut [Option<BlastpHitList>],
+    ) {
+        for (query, hit_list) in hit_lists.iter_mut().enumerate() {
+            let Some(hit_list) = hit_list else {
+                continue;
+            };
+            hit_list_to_seqalign_order(hit_list, |place, rank| {
+                if let Some(titles) = &mut titles {
+                    titles.seq_aligns.unaligned.push(UnalignedRead {
+                        query,
+                        place,
+                        ordinal: titles.listed.ordinals[rank as usize],
+                    });
+                }
+            });
+        }
     }
 
     /// The reads of the headers where NCBI makes the Seq-aligns of the queries `batch` (one batch;

@@ -171,9 +171,8 @@ use super::gapalign::{
     BlastpGappedAlignmentMode, BlastpPreliminaryHsp, GapAlignScratch,
 };
 use super::hsp::{
-    collect_hits_and_methods_from_hit_lists, fill_results_from_compo_heaps,
-    hit_list_to_seqalign_order, reap_hsplist_by_evalue, BlastCompoHeap, BlastpHitList, BlastpHsp,
-    BlastpHspList,
+    collect_hits_and_methods_from_hit_lists, fill_results_from_compo_heaps, reap_hsplist_by_evalue,
+    BlastCompoHeap, BlastpHitList, BlastpHsp, BlastpHspList,
 };
 use super::kappa::{
     blastp_kappa_range_counters_env_enabled, print_blastp_kappa_range_counters,
@@ -15374,6 +15373,9 @@ fn prefetch_call<'a>(
         )?;
     }
     report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);
+    // The reports are made from the Seq-aligns of the final hit lists, in the order and with
+    // the HSPs that BlastHitList2SeqAlign_OMF gives them.
+    database::ListedTitles::seqalign_order(listed_titles.as_mut(), &mut hit_lists);
     let mut record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks

@@ -11,7 +11,7 @@ use super::*;
 use crate::algorithm::common::database::SEARCH_OPENINGS;
 use crate::api::{
     read_fasta, read_input_records, run, run_batches_written, run_collect, run_collect_written,
-    run_to_file, validate, Batch, Program, Report, Role,
+    run_to_file, validate, Batch, PackedRecords, Program, Report, Role,
 };
 use crate::lib_child_support::in_child;
 use crate::seqdb::held::HELD_SEARCHES;
@@ -143,6 +143,7 @@ fn pssm_file(name: &str) -> PathBuf {
 #[derive(Clone, Copy)]
 enum Ask<'a> {
     Records(&'a [FastaRecord]),
+    Packed(&'a PackedRecords),
     /// The records of one reading, with its end and options, shown with a name, whose results
     /// have the subjects' rows.
     Read(&'a InputRecords, &'a str),
@@ -156,6 +157,7 @@ impl<'a> Ask<'a> {
     fn queries(self) -> Queries<'a> {
         match self {
             Ask::Records(query) => Queries::new(query),
+            Ask::Packed(query) => Queries::packed(query),
             Ask::Read(records, name) => records.queries().named(name).subject_rows(true),
             Ask::Pssm(path) => Queries::pssm(path),
             Ask::Msa(path) => Queries::msa(path),
@@ -166,6 +168,7 @@ impl<'a> Ask<'a> {
     fn inputs(self, database: &'a str) -> Inputs<'a> {
         match self {
             Ask::Records(query) => Inputs::database(query, database),
+            Ask::Packed(query) => Inputs::packed_database(query, database),
             Ask::Read(records, name) => records
                 .database(database)
                 .named(name, "ignored")
@@ -597,6 +600,39 @@ fn tblastn_calls_are_as_alone() {
 #[test]
 fn tblastx_calls_are_as_alone() {
     every_call_as_alone(Program::Tblastx, "tblastx_calls_are_as_alone");
+}
+
+// A blastn session searches records with packed letters as it searches the records themselves; a
+// session of another program refuses them as each entry alone does, and its next call searches.
+#[test]
+fn calls_of_packed_queries_are_as_alone() {
+    if !in_child(module_path!(), "calls_of_packed_queries_are_as_alone", &[]) {
+        return;
+    }
+    let _dir = scratch("api-session-packed");
+    let queries = globin_queries(Program::Blastn);
+    let mut packed = PackedRecords::new();
+    for query in &queries {
+        packed.push(query.clone()).unwrap();
+    }
+    let database = globins(Program::Blastn);
+    let search = validate(Program::Blastn, &["-evalue", "1e-5"]).unwrap();
+    let records = Ask::Records(&queries);
+    let asks = [records, Ask::Packed(&packed), records];
+    let steps = assert_calls_as_alone(&search, text(&database), &asks, &FORMATS);
+    assert!(!outcome(&steps, 0).hsps.is_empty(), "hits");
+    assert_eq!(outcome(&steps, 1).hsps, outcome(&steps, 0).hsps);
+
+    let proteins = globin_queries(Program::Blastp);
+    let database = globins(Program::Blastp);
+    let search = validate(Program::Blastp, &[]).unwrap();
+    let asks = [Ask::Packed(&packed), Ask::Records(&proteins)];
+    let steps = assert_calls_as_alone(&search, text(&database), &asks, &FORMATS);
+    assert!(matches!(
+        &steps[0].gave,
+        Gave::Collected(Err(failed)) if matches!(failed.error, Error::Argv(_))
+    ));
+    assert!(!outcome(&steps, 1).hsps.is_empty(), "the next call");
 }
 
 // A psiblast session searches records, a PSSM, an alignment and a pattern in turn, each as alone;

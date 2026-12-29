@@ -82,6 +82,7 @@ use super::batches::{run_batches_written_in, Batches};
 use super::error::Error;
 use super::input::{InputRecords, Inputs, QueryEnd};
 use super::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+use super::packed::PackedRecords;
 use super::run::{
     run_collect_written_in, run_in, run_local, run_to_file_in, CountingWriter, Failed, Outcome,
 };
@@ -102,6 +103,13 @@ impl<'a> Queries<'a> {
     pub fn new(query: &'a [FastaRecord]) -> Self {
         Self {
             inputs: Inputs::database(query, ""),
+        }
+    }
+
+    /// The query records `query` with packed letters ([`Inputs::packed_database`]; blastn).
+    pub fn packed(query: &'a PackedRecords) -> Self {
+        Self {
+            inputs: Inputs::packed_database(query, ""),
         }
     }
 

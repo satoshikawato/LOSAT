@@ -481,6 +481,7 @@ impl<'a> losat::api::Queries<'a>
 pub fn losat::api::Queries<'a>::msa(&'a std::path::Path) -> Self
 pub fn losat::api::Queries<'a>::named(self, &'a str) -> Self
 pub fn losat::api::Queries<'a>::new(&'a [losat::api::FastaRecord]) -> Self
+pub fn losat::api::Queries<'a>::packed(&'a losat::api::PackedRecords) -> Self
 pub fn losat::api::Queries<'a>::phi_pattern(self, &'a [u8]) -> Self
 pub fn losat::api::Queries<'a>::pssm(&'a std::path::Path) -> Self
 pub fn losat::api::Queries<'a>::query_end(self, &'a losat::api::QueryEnd) -> Self

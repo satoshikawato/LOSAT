@@ -16070,22 +16070,8 @@ fn prefetch_call<'a>(
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
-        let finds = found.is_some() || held.reads_pairs();
-        if let (true, Some(observer)) = (finds, outputs.observer.as_deref_mut()) {
-            let record = |q, s| match found.and_then(|found| found(q, s)) {
-                Some((bioseq, _, _)) => Some(PairRecord::Query(bioseq)),
-                None => {
-                    let (record, length) = held.batch_holder(q, s)?;
-                    Some(PairRecord::Holder(record, length))
-                }
-            };
-            let subjects =
-                crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, true, record);
-            if !subjects.is_empty() {
-                observer.found_subjects(subjects);
-            }
-        }
         if let Some(observer) = outputs.observer.as_deref_mut() {
+            report_found_subjects(observer, pairwise_hits, found, &held);
             let parsed = listed_titles
                 .as_ref()
                 .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice());
@@ -16400,6 +16386,31 @@ fn report_database_subjects(
         );
     }
     Ok(())
+}
+
+/// The subjects of the rows `hits` whose record the reports of a query's batch alone write
+/// (`FormatObserver::found_subjects`): the query's that `found` gives for the pair, else the
+/// holder's of that batch (`held`).
+fn report_found_subjects<'f>(
+    observer: &mut (dyn FormatObserver + Send),
+    hits: &[PairwiseHit],
+    found: Option<impl Fn(usize, usize) -> Option<report_prep::FoundAt<'f>>>,
+    held: &report_prep::HeldLetters,
+) {
+    if found.is_none() && !held.reads_pairs() {
+        return;
+    }
+    let record = |q, s| match found.as_ref().and_then(|found| found(q, s)) {
+        Some((bioseq, ..)) => Some(PairRecord::Query(bioseq)),
+        None => {
+            let (record, length) = held.batch_holder(q, s)?;
+            Some(PairRecord::Holder(record, length))
+        }
+    };
+    let subjects = crate::api::local_blast::FoundSubject::of_hits(hits, true, record);
+    if !subjects.is_empty() {
+        observer.found_subjects(subjects);
+    }
 }
 
 /// The caller's values of each subject of the call's final hits (`FormatObserver::subject_scores`),

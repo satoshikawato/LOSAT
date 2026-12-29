@@ -312,7 +312,7 @@ async function searchAndMake(words: readonly string[], query: Uint8Array, target
     blobs.set(file, bytes);
     return { name, file };
   };
-  // node has no FileReaderSync: the directory reads each Blob from its bytes.
+  // The directory reads each Blob from its bytes, without the tests' reader (support/blob-reader.ts).
   const directory = new RunDirectory(undefined, (blob, start, end) => blobs.get(blob)!.slice(start, end));
   const { abi } = await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource), directory);
   const program = words[0]!;

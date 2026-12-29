@@ -10,6 +10,7 @@ import { loadReactor, sha256Hex, type MemoryLimits } from 'losat';
 import { InstanceUse } from '../../../../packages/losat/src/infra/engine-worker/instance-use';
 import { ThreadHost } from '../../../../packages/losat/src/infra/engine-worker/thread-host';
 import { ReactorAbi, ROLE_QUERY, ROLE_SUBJECT, type AbiExports } from '../../../../packages/losat/src/infra/reactor/abi';
+import { hostImports } from '../../../../packages/losat/src/infra/reactor/instance';
 import { createSharedMemory } from '../../../../packages/losat/src/infra/reactor/shared-memory';
 import { createWasi } from '../../../../packages/losat/src/infra/reactor/wasi';
 import type { HighMemoryCase, HighMemoryEvent, HighMemoryMode, HighMemoryRequest, HighMemoryResult } from './protocol';
@@ -63,7 +64,7 @@ async function runMode(
     const wasi = createWasi();
     const bound: { abi?: ReactorAbi } = {};
     const instance = await WebAssembly.instantiate(module, {
-      losat_host: { emit: (stream: number, ptr: number, len: number) => bound.abi!.emit(stream, ptr, len) },
+      ...hostImports(() => bound.abi!),
       env: { memory },
       wasi: { 'thread-spawn': host.spawn },
       wasi_snapshot_preview1: wasi.imports,

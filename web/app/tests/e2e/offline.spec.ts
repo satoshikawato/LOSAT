@@ -262,6 +262,25 @@ test('a search on several threads takes both engine modules from the kept releas
   expect(site.asked.filter((path) => path !== '/release.json' && path !== SERVICE_WORKER_PATH)).toEqual([]);
 });
 
+test('inputs are checked, two at once too, each in a worker from the kept release, where the network does not answer', async ({ page, site }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine checks an input without a worker.');
+  site.noStore = true;
+  await open(site, page);
+  await offlineReady(page);
+  for (const path of paths(releaseIn(DIST))) site.stalled.add(path);
+  site.asked.length = 0;
+  // Both checks ask for their worker's script at the same time (startInTurn, for WebKit).
+  const file = (name: string) => ({ name: `${name}.fna`, mimeType: 'text/plain', buffer: Buffer.from(`>${name}\n${NUCLEOTIDES}\n`) });
+  await Promise.all((['query', 'subject'] as const).map((role) => page.getByTestId(`${role}-files`).setInputFiles([file(`${role}1`), file(`${role}2`)])));
+  for (const role of ['query', 'subject'] as const) {
+    for (const index of [0, 1]) {
+      await settled(page, role, index);
+      await expect(page.getByTestId(`${role}-source-${index}-check`)).toHaveAttribute('data-check', 'ok');
+    }
+  }
+  expect(site.asked.filter((path) => path !== '/release.json' && path !== SERVICE_WORKER_PATH)).toEqual([]);
+});
+
 test('another release on the site changes nothing until the user updates, which opens it whole', async ({ page, context, site, next }) => {
   const first = releaseIn(DIST);
   const second = releaseIn(next);

@@ -48,8 +48,10 @@ export { reactorControl, toProgramDescription, type EngineControl, type ToolCont
 export { ReactorInflater } from './infra/reactor/inflater.js';
 export { compileReactor, instantiateSerial, loadReactor, reopening, type CompiledReactor, type ReactorInstance } from './infra/reactor/instance.js';
 export { ReactorLetterReader } from './infra/reactor/letters.js';
-export { fileReaderSync, RunDirectory, TABLE_BYTES, type BlobReader } from './infra/reactor/run-directory.js';
+export { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, fileReaderSync, type BlobRange, type BlobRead, type BlobReader, type RangeColumns } from './infra/reactor/input-source.js';
+export { RunDirectory, TABLE_BYTES } from './infra/reactor/run-directory.js';
 export { ReactorScanner } from './infra/reactor/scanner.js';
+export { MAX_CHECKS, WorkerInputChecker, type SourceCheck, type SourceChecker } from './infra/reactor/worker-checker.js';
 export { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type RuntimeEnd, type WasmEngineOptions } from './infra/engine-worker/gateway.js';
 export { pieceRanges } from './infra/engine-worker/input-pieces.js';
 export { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, DEFAULT_RENEWAL, type RenewalLimits } from './infra/engine-worker/policy.js';

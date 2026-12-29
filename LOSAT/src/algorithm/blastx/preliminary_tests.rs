@@ -111,8 +111,9 @@ fn a_one_hit_gapped_start_of_negative_length_scores_its_first_window() {
 // `gapped_observed_with`) and c++/src/algo/blast/core/blast_traceback.c:367-407
 /// `LOSAT_X_BXGAPKEEP`: the gapped stage (BLOSUM62's function and the other matrices') and the
 /// ordinary traceback give on one kept `XGapped` what they give on a new one, for subjects of mixed
-/// lengths (long after short and short after long) and two query batches in turn, also after a
-/// subject that ended early (`None`: an HSP the tree cannot take), and observe the same HSPs.
+/// lengths (long after short and short after long) and three query batches in turn, one with
+/// extensions of up to 1,400 residues, for which the DP rows grow, also after a subject that ended
+/// early (`None`: an HSP the tree cannot take), and observe the same HSPs.
 #[test]
 fn a_kept_scratch_gives_what_a_new_one_gives() {
     use super::super::{
@@ -126,14 +127,20 @@ fn a_kept_scratch_gives_what_a_new_one_gives() {
         state ^= state << 17;
         (state % n as u64) as usize
     };
-    let mut fasta = b">q\n".to_vec();
-    fasta.extend((0..1_500).map(|_| b"ACGT"[below(4)]));
-    fasta.push(b'\n');
+    let mut fasta = |letters: usize| {
+        let mut fasta = b">q\n".to_vec();
+        fasta.extend((0..letters).map(|_| b"ACGT"[below(4)]));
+        fasta.push(b'\n');
+        fasta
+    };
+    let queries = [1_500, 4_500].map(&mut fasta);
     let options = stage_c_tests::options();
-    let records = parse_fasta(&fasta, false, false).unwrap();
+    let [short, long] =
+        queries.map(|fasta| prepare_queries(&parse_fasta(&fasta, false, false).unwrap(), &options));
     let batches = [
-        prepare_queries(&records, &options).unwrap(),
+        short.unwrap(),
         stage_c_tests::fixture("S06_seed.fna").1,
+        long.unwrap(),
     ]
     .map(|batch| {
         let mut parameters = score_block(&batch);
@@ -144,16 +151,26 @@ fn a_kept_scratch_gives_what_a_new_one_gives() {
     let (mut kept, mut kept_of, mut kept_traceback) = (None, None, None);
     let (mut found, mut refused, mut traced) = (0, 0, 0);
     for round in 0..300 {
-        let (batch, parameters) = &batches[usize::from(round % 5 == 4)];
+        let long = round % 10 == 9;
+        let (batch, parameters) = &batches[match round % 10 {
+            4 => 1,
+            9 => 2,
+            _ => 0,
+        }];
         // Random residues with mutated pieces of the query's frames in them, one initial HSP or
         // more on each piece.
-        let length = [60, 9_000, 200, 2_500, 45][below(5)] + below(40);
+        let length = match long {
+            true => 2_000,
+            false => [60, 9_000, 200, 2_500, 45][below(5)],
+        } + below(40);
         let residue = |below: &mut dyn FnMut(usize) -> usize| 3 + below(18) as u8;
         let mut subject: Vec<u8> = (0..length).map(|_| residue(&mut below)).collect();
         let mut initial = Vec::new();
-        for _ in 0..1 + below(12) {
+        let pieces = if long { 1 } else { 1 + below(12) };
+        for _ in 0..pieces {
             let c = &batch.contexts[below(batch.contexts.len())];
-            let piece = (20 + below(60)).min(c.length).min(length);
+            let piece = if long { 1_400 } else { 20 + below(60) };
+            let piece = piece.min(c.length).min(length);
             let (q, s) = (below(c.length - piece + 1), below(length - piece + 1));
             for i in 0..piece {
                 subject[s + i] = if below(8) == 0 {

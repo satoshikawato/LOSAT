@@ -750,16 +750,23 @@ impl XScratch<'_> {
     }
 }
 
+// No NCBI counterpart: buffer reuse only.
+/// The scratches of the gapped stage that wait for a task (`chunk_subjects_on_pool`).
+pub(super) type XGappedSpare =
+    std::sync::Mutex<Vec<Option<Box<crate::algorithm::blastx::preliminary::XGapped>>>>;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 // NCBI scans a chunk's subjects one after another on one diagonal table. Here they are tasks of
 // consecutive subjects on the pool, each task on its thread's table (module comment: the table's
 // history does not change a subject's computation), and the results are kept in subject order.
 /// `search::x_compute_chunk`'s subject loop as tasks of `k` consecutive subjects on the pool
 /// (`LOSAT_X_BXUNITCAP`, `chunk_unit_cap`): the subjects with something for the sink, in subject
-/// order, or the error of the first subject that failed.
+/// order, or the error of the first subject that failed. `spare` holds the scratches of the gapped
+/// stage that no task has now, for the tasks of all the split query's chunks: a task takes one and
+/// gives it back, so there are at most as many as threads.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn chunk_subjects_on_pool(
-    k: usize,
+    (k, spare): (usize, &XGappedSpare),
     subjects: Subjects<'_>,
     batch: &PreparedQueryBatch,
     params: &[ContextParameters],
@@ -776,9 +783,6 @@ pub(super) fn chunk_subjects_on_pool(
     // The fused loop's choice for the chunk's table, worked out once for every task (a thread
     // takes tasks of the wave's chunks in turn).
     let ratio = crate::algorithm::blastx::seed::x_seed_diag::x_shared_table_ratio(lookup, options);
-    // The tasks' scratches of the gapped stage (`preliminary::XGapped`), each back here when its task
-    // ends: at most one per thread for the chunk (a table's slot drops it with the task).
-    let spare = std::sync::Mutex::new(Vec::new());
     let parts: Vec<Result<Vec<(usize, SubjectComputation)>>> = (0..n.div_ceil(k))
         .into_par_iter()
         .with_max_len(1)
@@ -790,7 +794,11 @@ pub(super) fn chunk_subjects_on_pool(
             let subjects = subjects.x_with_block(block.as_ref());
             let mut slot = XDiagSlot::new(length, options.window_size);
             let table = slot.get()?;
-            table.x_gapped = spare.lock().expect("no panic under this lock").pop();
+            table.x_gapped = spare
+                .lock()
+                .expect("no panic under this lock")
+                .pop()
+                .flatten();
             let mut kept = Vec::new();
             for oid in first..end {
                 let computed = compute_subject_any(
@@ -808,7 +816,9 @@ pub(super) fn chunk_subjects_on_pool(
                     kept.push((oid, computed));
                 }
             }
-            if let Some(scratch) = table.x_gapped.take() {
+            // Back before the slot ends: the slot drops a scratch that is still in the table.
+            let scratch = table.x_gapped.take();
+            if scratch.is_some() {
                 spare
                     .lock()
                     .expect("no panic under this lock")

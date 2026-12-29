@@ -135,16 +135,18 @@ fn save_hsp(hits: &mut Vec<PreliminaryHsp>, h: PreliminaryHsp, max: usize, heap:
     heapify(hits, 0);
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:289-323
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:289-323,3826-3831,4107
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1664-1669,1694
 /// No NCBI counterpart (buffer reuse only): the interval tree and the DP memory of a gapped stage,
-/// kept from one subject to the next where NCBI keeps the `BlastGapAlignStruct` of a thread
-/// (`dp_mem`) for all the subjects of its search. BLASTX's preliminary stage keeps one in each
-/// worker's table (`seed::Diagonals::x_gapped`; tasks that take a table each hand theirs on,
-/// `x_bx_mem::chunk_subjects_on_pool`), its ordinary traceback one for a query batch.
+/// kept from one subject to the next. NCBI keeps the DP memory so (`dp_mem` of a thread's
+/// `BlastGapAlignStruct`) and makes the tree for each subject. BLASTX's preliminary stage keeps one
+/// in each worker's table (`seed::Diagonals::x_gapped`; tasks that take a table each hand theirs
+/// on, `x_bx_mem::chunk_subjects_on_pool`), its ordinary traceback one for a query batch.
 ///
 /// No value in it passes from one use to the next: `tree` empties the tree and its indexes and
-/// gives them the bounds of the next one, and each extension writes the cells of the DP memory
-/// before it reads them, as it must between two HSPs of one subject.
+/// gives them the bounds of the next one, and each extension starts by clearing what the last one
+/// wrote in the DP memory (the vector kernels, `XdropScratch::reset`) or writes each cell before it
+/// reads it (the scalar port), as it must between two HSPs of one subject.
 pub(crate) struct XGapped {
     tree: BlastIntervalTree,
     dp: GapAlignScratch,

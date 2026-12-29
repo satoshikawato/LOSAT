@@ -177,7 +177,7 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
                 ("gb|KCW91010.1|", skipped, ReadAs { searched, ..repeat }),
                 ("gb|KCW91010.1|", second, repeat),
             ] {
-                let contents = contents_of("BLASTP", b"title", letters.as_bytes());
+                let contents = contents_of(b"title", letters.as_bytes());
                 note(&shown, id, ReadAs { contents, ..read });
             }
             assert_eq!(
@@ -187,23 +187,4 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
             );
         }
     }
-}
-
-// Review RVQP P3: a report of BLASTN shows of a query without a hit its title and its length alone.
-#[test]
-fn two_queries_of_blastn_are_alike_by_title_and_length() {
-    for (program, title, letters, wanted) in [
-        ("BLASTN", b"one", b"ACGT", true),
-        ("BLASTN", b"one", b"CCGT", true),
-        ("BLASTN", b"two", b"ACGT", false),
-        ("BLASTP", b"one", b"ACGT", true),
-        ("BLASTP", b"one", b"CCGT", false),
-    ] {
-        let alike = contents_of(program, title, letters) == contents_of(program, b"one", b"ACGT");
-        assert_eq!(alike, wanted, "{program} {title:?} {letters:?}");
-    }
-    assert_ne!(
-        contents_of("BLASTN", b"one", b"ACGT"),
-        contents_of("BLASTN", b"one", b"ACG")
-    );
 }

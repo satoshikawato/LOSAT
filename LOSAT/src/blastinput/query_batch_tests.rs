@@ -2685,6 +2685,25 @@ fn a_type_refuses_a_line_of_deltablast_under_a_range_alone() {
     }
 }
 
+// Line RG-XT item qloc-ownid: NCBI looks a query up by the best of its own ids, also one that repeats a
+// query with a gi, whose ids its record shows (NCBI BLAST+ 2.17.0, row `db.qlo.ps.sub.sevd.gibefore.f0.reject`).
+#[test]
+fn a_repeated_query_is_looked_up_by_its_own_best_id() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::report::query_bioseq::QueryRecordRef;
+    let range = Some(crate::blastinput::seq_range::SequenceRange { from: 0, to: 1 });
+    let records = parsed_records(
+        b">gi|5|gb|KCW91004.1| x\nAC\n>gb|KCW91004.1| x\nAC\n>gi|5|gb|KCW91004.1| x\nAC\n",
+    );
+    let scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    let mut scopes = scopes.with_query_range(range);
+    scopes.add_batch(&records, &[false; 3], 0).unwrap();
+    let id = &records[1].believed().unwrap().best;
+    let first = QueryRecordRef::of(&records[0]);
+    let looked_up = [0, 1, 2].map(|query| scopes.is_looked_up_by(query, first, id));
+    assert_eq!(looked_up, [false, true, false]);
+}
+
 // The last query of a batch and the first query of the next map to their own batches
 // (`partition_point` of the batches' first searched queries), in the middle of three batches and
 // at the ends.

@@ -2280,7 +2280,12 @@ impl FoundShown {
                 && !repeat
                 && scopes.holds_later_batches(query)
                 && scopes.later_searched_holds(query, &keys.display)
-                && is_looked_up_from(scopes.read_span_of(first.possible).end, display, run, None)
+                && is_looked_up_from(
+                    (scopes, scopes.read_span_of(first.possible).end),
+                    display,
+                    run,
+                    None,
+                )
         {
             return Err(NotNoted::NoHolder);
         }
@@ -6484,7 +6489,7 @@ fn repeats_alone(
 /// `gb|X.1|`), but in SAM, which names a query that has rows (`has_rows`; `None`: not known) by its
 /// accession and looks it up by that. `true` where the caller holds no query.
 fn is_looked_up_from(
-    from: usize,
+    (scopes, from): (&crate::blastinput::query_batch::QueryScopes, usize),
     id: &crate::seqid::model::ParsedSeqId,
     run: &SeenRun<'_, '_>,
     has_rows: Option<&dyn Fn(usize) -> bool>,
@@ -6499,13 +6504,10 @@ fn is_looked_up_from(
         .peekable();
     later.peek().is_none()
         || later.any(|(query, record)| {
-            let ids = match record.believed {
-                Some(own) if !(sam && has_rows.is_none_or(|has_rows| has_rows(query))) => {
-                    std::slice::from_ref(&own.best)
-                }
-                _ => record.bioseq_ids(),
-            };
-            has_handle_of(ids, id)
+            match sam && has_rows.is_none_or(|has_rows| has_rows(query)) {
+                true => has_handle_of(record.bioseq_ids(), id),
+                false => scopes.is_looked_up_by(query, record, id),
+            }
         })
 }
 
@@ -6517,7 +6519,7 @@ fn is_looked_up_from(
 /// BLAST+ 2.17.0, probe `bxl.py` of h/lead150/QLX).
 #[cold]
 fn unread_in_place(
-    start: usize,
+    (scopes, start): (&crate::blastinput::query_batch::QueryScopes, usize),
     records: &[(Named<'_>, &ParsedSubject)],
     run: &SeenRun<'_, '_>,
     (has_rows, has_letters): (&dyn Fn(usize) -> bool, &dyn Fn(usize) -> bool),
@@ -6525,9 +6527,8 @@ fn unread_in_place(
     let mut another = false;
     let batch = start.max(run.known.start)..run.known.end;
     for (query, record) in batch.map_while(|query| Some((query, (run.record)(query)?))) {
-        let own = record.believed.map(|own| std::slice::from_ref(&own.best));
         let in_place = |(_, subject): &(Named<'_>, &ParsedSubject)| {
-            own.is_some_and(|own| has_handle_of(own, subject.alignment_id()))
+            scopes.is_looked_up_by(query, record, subject.alignment_id())
         };
         if !records.iter().any(in_place) {
             another |= has_letters(query);
@@ -6572,7 +6573,8 @@ pub(crate) fn check_replaced_queries<'s>(
     }
     let records: Vec<_> = records.into_iter().collect();
     let unread = other_molecule.is_some_and(|has_letters| {
-        writers.shows_rows_alone() && unread_in_place(start, &records, run, (has_rows, has_letters))
+        writers.shows_rows_alone()
+            && unread_in_place((scopes, start), &records, run, (has_rows, has_letters))
     });
     for (named, subject) in records {
         let keys = subject.reported_keys();
@@ -6584,7 +6586,7 @@ pub(crate) fn check_replaced_queries<'s>(
             first < start
                 && scopes.later_searched_holds(start, own)
                 && scopes.taken_at(first, own, weak).unwrap_or(!twin)
-                && is_looked_up_from(start, id, run, Some(has_rows))
+                && is_looked_up_from((scopes, start), id, run, Some(has_rows))
         };
         let own = || {
             let id = subject.alignment_id();

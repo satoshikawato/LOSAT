@@ -228,14 +228,9 @@ impl Noted {
     }
 }
 
-/// [`ReadAs::contents`] of a query of `program` of the title `title` and the letters `letters`. BLASTN's
-/// report of a query without a hit shows how many letters it has alone (the other programs' statistics
-/// follow them), so two of one title and one length are alike there; of one that has a hit, whose rows LOSAT
-/// searches in the first one's letters, it is written as with #2498.
-pub(crate) fn contents_of(program: &str, title: &[u8], letters: &[u8]) -> u64 {
-    let shown: &[u8] = if program == "BLASTN" { &[] } else { letters };
-    let hash = FxBuildHasher.hash_one((title, letters.len(), shown));
-    hash.max(1)
+/// [`ReadAs::contents`] of a query of the title `title` and the letters `letters`.
+pub(crate) fn contents_of(title: &[u8], letters: &[u8]) -> u64 {
+    FxBuildHasher.hash_one((title, letters)).max(1)
 }
 
 /// How a query record is read of which [`QueryNotes::note`] notes the ids.

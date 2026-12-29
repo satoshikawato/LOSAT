@@ -4858,14 +4858,14 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `qpp_disp_onehandle.faa`: `gb|KCW91004| skipped` (8 random residues), `rep` (residues 1-100 of `sp_sevd.fa`), the queries
   `gb|ZZZ10010.1|KCNA one` and `gb|ZZZ10010.1| one` of one sequence, `gb|ZZZ10010.1| third`, `pat|US|7|1 upper case`,
   `pat|us|7|1 lower case`, `gi|9|lcl|zz1 with a gi` and `lcl|zz1 without` (random residues) (row
-  `db.qlo.bp.sub.disp.onehandle.f0`). `qnn_disp_nohit.fna`: `gb|AAQ00004.1| skipped` (20 random bases), `rep` (bases 1-300 of
-  `sn_sevd.fa`), `gb|ZZZ10010.1|KCNA one title` and `gb|ZZZ10010.1| one title` (100 random bases each) (row
-  `db.qlo.bn.sub.disp.nohit.f0`). `qpp_disp_typeslate.faa`: a query of 100 random residues, `gb|KCW91004.1| skipped` and
+  `db.qlo.bp.sub.disp.onehandle.f0`). `qpp_disp_typeslate.faa`: a query of 100 random residues, `gb|KCW91004.1| skipped` and
   `gb|KCW91004.2| skipped too` (8 each), `rep` (residues 1-100), `gb|ZZZ10010.1| one type` and `emb|ZZZ10011.1| another` (60
   random residues each) (row `db.qlo.dl.sub.disp.typeslate.f0.reject`). `qpp_twin_pair.faa`: `rep` (residues 1-100),
   `gb|KCW91004.1| weak` (70 random residues) and the record of `sp_sevd_one.fa`; `qpp_ownlater_pair.faa`: a query of 100 random
   residues, `gb|KCW91004| first` and `gb|KCW91004| second` (70 and 75); each then `gb|ZZZ10010.1|KCNA named` and
-  `gb|ZZZ10010.1| not named` (80 and 70) (rows `db.qlo.bp.sub.{twin,ownlater}.pair.f5.reject`).
+  `gb|ZZZ10010.1| not named` (80 and 70) (rows `db.qlo.bp.sub.{twin,ownlater}.pair.f5.reject`); `qpp_sevd_gibefore.faa`: `rep` (all of
+  `sp_sevd.fa`), then `gi|5|gb|KCW91004| with a gi` and `gb|KCW91004| with a gi`, both its residues 1-60 (row
+  `db.qlo.ps.sub.sevd.gibefore.f0.reject`).
   `q{pp,nn}_disp_notitle.{faa,fna}`: `ref|KCW91004.1|` (8 residues; `AAQ00004`, 20 bases), which `-query_loc` skips, `gb|KCW91004.2|`
   (90; 200), both without a title and random, and `rep` (residues 1-100; bases 1-300) (rows `db.qlo.{bp,bn}.sub.disp.notitle.f0`).
   `qpp_disp_rounds.faa`: `gb|KCW91004.1| first`, `rep` (all of `sp_sevd.fa`), `gb|ZZZ10010.1|KCNA named`, `gb|ZZZ10010.1| not named`

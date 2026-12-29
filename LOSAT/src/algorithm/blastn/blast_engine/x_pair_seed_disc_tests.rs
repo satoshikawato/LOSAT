@@ -2993,7 +2993,8 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
 
 // EXPERIMENT (LOSAT_X_BNUNITS): the two-hit stage from a point where the reference scan stopped
 // (`Inputs::from`), on the table (or the diagonal array) and hits the reference scan left before
-// that point (its pairs up to the stop folded serially), leaves the table (every cell), its level
+// that point (its pairs up to the stop folded serially, without the memo of LOSAT_X_DIAGLV2 and with
+// the mark that it is to be made again), leaves the table (every cell), its level
 // bounds and the hits (element by element, in order) of the reference scan of the whole chunk,
 // and counts the seeds after the point (`x_pair_seed`'s test of the same name, for the template
 // tables, whose walk is the kernel's: template length for both lengths, step 1, on the CSR of
@@ -3052,12 +3053,17 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 subject_masked: masked,
                 ..inputs(&c, &lookup, diag_offset, window_size)
             };
+            let ascend = latest_ranges_ascend(&x, template_length);
+            // (the batch decides it from the masks: `PrelimBatch::ranges_can_step_back`)
+            let x = Inputs {
+                ranges_can_step_back: !ascend,
+                ..x
+            };
             let x_arr = Inputs {
                 use_array_indexing: true,
                 ..x
             };
             assert!(in_scope(&x) && in_scope_array(&x_arr));
-            let ascend = latest_ranges_ascend(&x, template_length);
             let new_hash = || {
                 let mut h = DiagHashTable::new(window_size as i32);
                 h.offset = diag_offset as i32;
@@ -3188,7 +3194,19 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                     stops += 1;
                     let mut prefix_hash = new_hash();
                     let mut prefix_hits = Vec::new();
-                    fold_hash(&prefix, &mut prefix_hash, &mut prefix_hits);
+                    // as the reference fold: without the memo, and with its mark
+                    fold_two_hit::<false, false, false>(
+                        &x,
+                        &prefix,
+                        &mut prefix_hash,
+                        &mut prefix_hits,
+                        None,
+                        &mut 0,
+                        &mut FoldCounts::default(),
+                        &mut part::PartOut::default(),
+                        &[],
+                    );
+                    prefix_hash.x_memo_left = true;
                     let xp = Inputs { from: p, ..x };
                     let rest = (seeds.len() - prefix.len()) as u64;
                     let at = format!(

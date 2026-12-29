@@ -1833,7 +1833,7 @@ Rebuilding less:
   over the result at the start of the window, and those after it while they are there (one thread at a
   time holds the hand-over and looks again after letting go). The hand-over starts with the thread that
   calls the pass and stays with the thread that held it last, as with the owner, so that the hit lists stay in one
-  core's cache and grow in one thread's heap from pass to pass (handed over by the thread
+  core's cache and grow in the calling thread's heap first (handed over by the thread
   that finished the next subject, megablast of 100 16S queries against 336,000 short subjects took 1.2 % more
   cycles and 8 MiB more than with `=0` at 16 threads); another thread takes it after an item it claimed half a window
   past the last item handed over, or when it finds no item to claim. A thread with no item to claim runs a
@@ -6054,7 +6054,8 @@ Scheduling (each value computed by one thread with the original function; order 
   keeps and reads it, from stage to stage: a stage makes it again from `LOSAT_X_DIAGLV`'s bounds at its start only where
   the reference fold took a chunk with the table since (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
   bucket's bound, which answers no cell exactly where the bound skips), so the reference fold
-  (`extend_offset_pairs`: one thread without `LOSAT_X_BNDCONE`, and every worker with many subjects) runs the code before the switch
+  (`extend_offset_pairs`: one thread without `LOSAT_X_BNDCONE`, and on a pool a chunk that finds no idle thread and the part
+  of a chunk before a split, `LOSAT_X_BNUNITS`) runs the code before the switch
   (`DiagHashTable::insert_plain`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
   in the reference fold made 100 16S queries against a 16S database at 16 threads x1.008 slower, where the walks it
   saves are one cell long.) One-hit tables (megablast, blastn, blastn-short) keep no memo, and the one-hit strips folds

@@ -1257,27 +1257,32 @@ fn the_hand_over_stays_with_its_last_holder_until_half_a_window_is_claimed() {
 }
 
 // EXPERIMENT (LOSAT_X_BNHANDANY, `drive`): the hand-over of a pass starts with the thread that calls
-// it, whatever thread ends its item first. Four threads, a window of all 40 items: the caller's items
-// end after three of the other threads', whose further items wait for the first hand-over, so that at
-// most 7 items are claimed before it. Catches a first holder left to chance: the hit lists of each
-// pass then grew in another thread's heap.
+// it. Two threads, a window of all 40 items, item 0's result stored before the pass: the other
+// thread ends an item first (the caller's items end after it started a second one) and leaves item 0
+// to the caller (its second item waits for that hand-over). Catches a first holder left to chance:
+// the hit lists of each pass then grew in another thread's heap.
 #[test]
 fn the_hand_over_of_a_pass_starts_with_the_thread_that_calls_it() {
     use crate::utils::thread_wait_tests::wait_for;
     use std::sync::atomic::AtomicBool;
     let others = AtomicUsize::new(0);
     let handed_0 = AtomicBool::new(false);
-    pool(4).install(|| {
+    pool(2).install(|| {
         let caller = rayon::current_thread_index();
         let search = |_: &mut (), _: usize| {
             if rayon::current_thread_index() == caller {
-                wait_for(|| others.load(Ordering::SeqCst) >= 3, "the others' items");
-            } else if others.fetch_add(1, Ordering::SeqCst) >= 3 {
+                let second = "the other thread's second item";
+                wait_for(|| others.load(Ordering::SeqCst) >= 2, second);
+            } else if others.fetch_add(1, Ordering::SeqCst) >= 1 {
                 wait_for(|| handed_0.load(Ordering::SeqCst), "the first hand-over");
             }
         };
+        let shared = Window::new(40, 40, false, None);
+        shared.next.0.store(1, Ordering::SeqCst);
+        *shared.slots[0].lock().unwrap() = Some(());
+        shared.ready[0].store(true, Ordering::SeqCst);
         let mut handed = Vec::new();
-        pass(true, 40, 40, false, None, &|| (), &search, &mut |i, ()| {
+        drive(true, shared, &|| (), &search, &mut |i, ()| {
             if i == 0 {
                 assert_eq!(rayon::current_thread_index(), caller);
                 handed_0.store(true, Ordering::SeqCst);
@@ -1286,6 +1291,28 @@ fn the_hand_over_of_a_pass_starts_with_the_thread_that_calls_it() {
         });
         assert_eq!(handed, (0..40).collect::<Vec<_>>());
     });
+}
+
+// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a thread that does not hold the hand-over
+// takes it after the item it claimed half a window ahead: the fifth of a window of 8 (the holder,
+// thread 1, never comes). Catches a thread that hands over only where it finds the window full.
+#[test]
+fn a_thread_takes_the_hand_over_after_an_item_half_a_window_ahead() {
+    let shared = Window::<usize>::new(20, 8, false, None);
+    shared.holder.0.store(1, Ordering::SeqCst);
+    let searched = AtomicUsize::new(0);
+    let search = |_: &mut (), i: usize| {
+        searched.fetch_add(1, Ordering::SeqCst);
+        i
+    };
+    let mut handed = Vec::new();
+    let mut each = |i: usize, _: usize| handed.push((i, searched.load(Ordering::SeqCst)));
+    shared.participant(2, &|| (), &search, &std::sync::Mutex::new(&mut each));
+    assert_eq!(handed.len(), 20);
+    assert_eq!(
+        handed[..6],
+        [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 6)]
+    );
 }
 
 // EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a thread that finds no item left hands over

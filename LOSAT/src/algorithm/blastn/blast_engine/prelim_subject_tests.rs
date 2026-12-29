@@ -447,7 +447,7 @@ fn the_stage_gate_without_the_idle_count_is_the_one_subject_gate() {
     for pool in [false, true] {
         for use_parallel in [false, true] {
             for reuse_prelim_hits in [false, true] {
-                // The gate before the switch (`one_subject_owner`), and every chunk on a pool.
+                // The gate before the switch (a subject its owner searches), and every chunk on a pool.
                 let before = !use_parallel && reuse_prelim_hits;
                 let expected = pool || before;
                 let what = format!(

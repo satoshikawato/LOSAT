@@ -115,20 +115,21 @@
 //!   reference fold searched the chunk's seeds before the point on the chains, and the maps take
 //!   over what it left (`take_over_live`, after `begin`), with S0 the S of the point and `bound0`
 //!   its bound. The point is a grid point of its range (`ScanPoint`: the walk stops before a segment
-//!   that starts at or before the range's end), so S0 is the S of the stage's first word. The ranges ascend ((vi), asked of the whole chunk), so every seed of the stage has
-//!   S >= S0, and a cell dead at S0 is dead for the whole stage (ii): only the live cells matter.
-//!   The cells of a diagonal d lie in its bucket's chain in the order of their inserts, the latest
-//!   first: an insert of d writes the first cell of the chain that is d's or stale, so none of d's
-//!   lies before the cell it wrote, an append goes to the head, and no later insert moves a cell.
-//!   By (iii) a cell taken over was dead, so where d's latest insert is live it is d's first cell,
-//!   and where it is dead every cell of d is dead (their levels are no higher). The first live
-//!   cell of each diagonal in the chain is therefore its latest insert, and a diagonal without one
-//!   has no live insert. `take_over` puts these cells as inserts of a seed at S0, a further cell of
-//!   a diagonal it holds live is passed over, and so the map returns for every seed the live latest
-//!   insert or something dead, as (iv) needs. In the band of (v) LOSAT's chains may have lost a live
-//!   cell, and no output depends on it. Partition p takes the buckets b with b modulo the partitions
-//!   equal to p, those of its seeds. The stage's inserts do not go back to the chains, whose cells
-//!   of the chunk are dead at the next chunk (vii).
+//!   that starts at or before the range's end), so S0 is the S of the stage's first word. The ranges
+//!   ascend ((vi), decided once for the search), so every seed of the stage has S >= S0, and a cell
+//!   dead at S0 is dead for the whole stage (ii): only the live cells matter. The cells of a
+//!   diagonal d lie in its bucket's chain in the order of their inserts, the latest first: an
+//!   insert of d writes the first cell of the chain that is d's or stale, so none of d's lies
+//!   before the cell it wrote, an append goes to the head, and no later insert moves a cell. By
+//!   (iii) a cell taken over was dead, so where d's latest insert is live it is d's first cell, and
+//!   where it is dead every cell of d is dead (their levels are no higher). The first live cell of
+//!   each diagonal in the chain is therefore its latest insert, and a diagonal without one has no
+//!   live insert. `take_over` puts these cells as inserts of a seed at S0, a further cell of a
+//!   diagonal it holds live is passed over, and so the map returns for every seed the live latest
+//!   insert or something dead, as (iv) needs. In the band of (v) the prefix's chains have lost no
+//!   live cell: the reference fold takes NCBI's window there. Partition p takes the buckets b with
+//!   b modulo the partitions equal to p, those of its seeds. The stage's inserts do not go back to
+//!   the chains, whose cells of the chunk are dead at the next chunk (vii).
 //!
 //! The layout: buckets of one cache line, `Bucket`, with 7 slots each (the diagonals, the levels,
 //! and in the eighth lanes the bucket's `stash_until` and its slots' `hit_saved` bits); a home

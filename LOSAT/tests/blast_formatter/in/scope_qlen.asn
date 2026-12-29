@@ -1,0 +1,413 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 156,
+          strand unknown,
+          id swissprot {
+            accession "P12341",
+            release "reviewed"
+          }
+        },
+        int {
+          from 0,
+          to 208,
+          strand unknown,
+          id swissprot {
+            name "AB12",
+            accession "P12341",
+            release "unreviewed"
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            swissprot {
+              accession "P12341",
+              release "reviewed"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P12341| s0 kinase domain family 7, "
+                }
+              }
+            },
+            title "s0 kinase domain family 7,"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 157,
+            seq-data ncbieaa "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNL
+SGAEKAVQVKGKALPDARFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWERVMGDG
+ERQFSTLKSTVEAIWAGIKATEAAVSEEDGL"
+          }
+        },
+        {
+          id {
+            swissprot {
+              name "AB12",
+              accession "P12341",
+              release "unreviewed"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">tr|P12341|AB12 s1 kinase domain family 7, "
+                }
+              }
+            },
+            title "s1 kinase domain family 7,"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 209,
+            seq-data ncbieaa "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVHSLAKWKRQTLKQHDFSAGEGLYTHMKALRPDEDRLSPLHRVYVDQWDWERVMGDG
+ERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELTSRYPDLDAKGRERAIAKDLGAVTLVGIWGK
+LSDGH"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 0 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 42880
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 825
+          },
+          {
+            id str "blast_score",
+            value int 825
+          },
+          {
+            id str "e_value",
+            value real { 100976192300448, 10, -133 }
+          },
+          {
+            id str "bit_score",
+            value real { 32239788241186, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 157
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 157
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              accession "P12341",
+              release "reviewed"
+            },
+            swissprot {
+              accession "P12341",
+              release "reviewed"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            157
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 787
+          },
+          {
+            id str "blast_score",
+            value int 787
+          },
+          {
+            id str "e_value",
+            value real { 436680259500563, 10, -127 }
+          },
+          {
+            id str "bit_score",
+            value real { 307760298527001, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 152
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 153
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              accession "P12341",
+              release "reviewed"
+            },
+            swissprot {
+              name "AB12",
+              accession "P12341",
+              release "unreviewed"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            157
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1097
+          },
+          {
+            id str "blast_score",
+            value int 1097
+          },
+          {
+            id str "e_value",
+            value real { 165346685428656, 10, -173 }
+          },
+          {
+            id str "bit_score",
+            value real { 427172167061381, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 209
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 209
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "AB12",
+              accession "P12341",
+              release "unreviewed"
+            },
+            swissprot {
+              name "AB12",
+              accession "P12341",
+              release "unreviewed"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            209
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 787
+          },
+          {
+            id str "blast_score",
+            value int 787
+          },
+          {
+            id str "e_value",
+            value real { 581313211691832, 10, -127 }
+          },
+          {
+            id str "bit_score",
+            value real { 307760298527001, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 152
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 153
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 756196172248804, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "AB12",
+              accession "P12341",
+              release "unreviewed"
+            },
+            swissprot {
+              accession "P12341",
+              release "reviewed"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            157
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 315507967892914, 10, -15 },
+        k { 130625941159246, 10, -15 },
+        h { 380256476515609, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 42880",
+      "Effective search space used: 42880",
+      "Length adjustment: 23"
+    }
+  }
+}

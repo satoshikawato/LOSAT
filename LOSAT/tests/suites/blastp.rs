@@ -14,6 +14,8 @@ mod blastp_batch_refusal;
 mod blastp_culling;
 #[path = "../blastp_db_cut.rs"]
 mod blastp_db_cut;
+#[path = "../blastp_db_negative_length.rs"]
+mod blastp_db_negative_length;
 #[path = "../blastp_db_wide.rs"]
 mod blastp_db_wide;
 #[path = "../blastp_diag_batch.rs"]

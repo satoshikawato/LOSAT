@@ -862,6 +862,41 @@ fn the_carries_hand_each_format_s_kept_searches_to_the_next_call() {
     assert_eq!(carries.take_kept(0)[0].id, b"Query_3");
 }
 
+// Line PS (deltablast -show_domain_hits with rounds): the walk of a call goes to its failure where
+// the rest of the call's prefetch fails (`WalkOnFailure` dropped); a prefetch that ends well
+// forgets the guard and hands nothing on.
+#[test]
+fn a_call_hands_its_walk_on_only_where_it_fails() {
+    let made = [HeldMade {
+        at: 0,
+        hits: Vec::new(),
+        answers: Vec::new(),
+        thrown: None,
+        exception: None,
+        made_first: true,
+    }];
+    let records = [holder_made(1)];
+    let call = |fails: bool| {
+        let mut carried = None;
+        let on_failure = WalkOnFailure {
+            made: &made,
+            records: &records,
+            carried: &mut carried,
+        };
+        if fails {
+            drop(on_failure);
+        } else {
+            std::mem::forget(on_failure);
+        }
+        carried
+    };
+    let walk = call(true).expect("the failed call's walk");
+    assert_eq!(walk.made, made);
+    assert_eq!(walk.records.len(), 1);
+    assert_eq!(walk.records[0].hit, HeldKey::Carried(1));
+    assert!(call(false).is_none());
+}
+
 // Line PS, PS15b-7 S3b2b: a `Search` that a call kept and handed on is made by a later call whose
 // writer has other parameters, with the head of the call that kept it (`with_head_params`) and the
 // texts of the lookups that the keeping call made (`HeldSearchHit::text`): the bytes and posts of

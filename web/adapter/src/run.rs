@@ -127,11 +127,10 @@ pub struct Requested {
 
 /// The outputs of a run: the output of the argv's `-outfmt` (`parse_run`) if it has one, then
 /// the program's formats; the argv's format among them is `Output::requested`. The first format
-/// of a search writes the warnings that the formats share (the formatting handler's, the
-/// queries'), and the output of the `-outfmt` adds those of its fields' writer (NCBI's taxdb
-/// warning): the argv's format comes first in its search (`search_groups`), so that stream 3
-/// starts with the CLI's standard error for the argv (BLASTX writes the warnings of its first
-/// format only).
+/// of a search writes the warnings that the formats share (the formatting handler's, the queries'),
+/// and the output of the `-outfmt` adds those of its fields' writer (NCBI's taxdb warning): the
+/// argv's format comes first in its search (`search_groups`), so that stream 3 starts with the
+/// CLI's standard error for the argv.
 ///
 /// A value left to the formatting handler (`Requested::number` none) is the run's one output,
 /// numbered 0 (the CLI's default; its search stops at the formatting handler at the latest, before

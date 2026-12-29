@@ -1,0 +1,15 @@
+# DELTABLAST 2.17.0+
+# Query: lcl|zzq other query
+# Database: tests/db_search/dlz/pg
+# Fields: query id, subject length, evalue
+# 1 hits found
+lcl|zzq	18	1.32e-11
+# DELTABLAST 2.17.0+
+# Query: lcl|zzq other query
+# Database: tests/db_search/dlz/pg
+# Fields: query id, subject length, evalue
+# 3 hits found
+lcl|zzq	18	2.28e-10
+lcl|zzq	18	2.31e-10
+lcl|zzq	20	1.18e-09
+# BLAST processed 2 queries

@@ -4815,6 +4815,11 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `qpp_disp_twotrees.faa`: `emb|KCW91004.2|NMA skipped` (8 random residues), `ref|KCW91004|NMB searched` (90) and `rep` (residues 1-100)
   (row `db.qlo.bp.sub.disp.twotrees.f0`). `qnn_disp_pairclip.fna`: `gb|AAQ00004.1| first` and
   `gb|AAQ00004.1|NMA second` (200 and 160 random bases) and `rep`, bases 1-300 (row `db.qlo.bn.sub.disp.pairclip.f17.reject`).
+- `qpp_disp_{ownkey,treeslate}.faa`: `gb|KCW91004.1|` (90 random residues), `ref|KCW91004|` (80; 8, which `-query_loc` skips) and
+  `rep`, residues 1-100 of `sp_sevd.fa` (rows `db.qlo.bp.sub.disp.{ownkey.f0,treeslate.f0.reject}`, the second in query batches of one).
+  `qnn_disp_oneclip.fna`: `ref|AAQ00004.1| skipped` (12 random bases), `emb|AAQ00004.2| long` (480, as many as `sn_sevd.fa`) and `rep`,
+  its bases 1-300. `qnn_disp_maxhsps.fna`: `gb|AAQ00004.1| first` and `gb|AAQ00004.1|NMA second` (450 and 440 random bases) and `rep`:
+  bases 181-480, 100 random ones, bases 1-100 (rows `db.qlo.bn.sub.disp.{oneclip,maxhsps}.f17`).
 - `sp_ver.fa`: the letters of `sp_sevd.fa` as `>gi|91011|gb|KCW91004.1| subject with a version`. `qpp_names_boundlater.faa`: `rep`
   (residues 1-100) and `gb|KCW91004.1|NMX named` (90 random residues) in the first query batch, `gb|KCW91004.1| second` (80) in the second
   (row `db.qlo.bp.sub.names.boundlater.f0`).

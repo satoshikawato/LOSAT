@@ -1,4 +1,5 @@
-// The input check of the Data worker (ports/input-check.ts): `register` of the program on
+// The check of an input (ports/input-check.ts), on the thread that calls it: that of a check's worker in LOSAT Web
+// (check-worker.ts, worker-checker.ts). It is `register` of the program on
 // the serial reactor (docs/web/abi_v2.md §4). The engine's refusal (an
 // export that returned -1) is the verdict with the engine's message; an input that does not
 // fit in the instance's memory, a stopped instance, or an answer of the engine that does not fit

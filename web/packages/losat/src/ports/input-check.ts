@@ -1,9 +1,10 @@
 // Input check port (plan §5.4): whether the engine reads an input, and the records it
 // reads. The real implementation registers the input with the program's `register`
-// (docs/web/abi_v2.md §4) on an instance of the serial reactor in the Data worker, one for
-// each check, dropped at its end, so the verdict and its message are the engine's own (for
-// example "query record 3 (id) has … which is not supported by LOSAT's BLASTN"). The
-// application never rebuilds these rules; it shows the message and lets the user exclude the record.
+// (docs/web/abi_v2.md §4) on an instance of the serial reactor, one for each check, dropped at
+// its end (in LOSAT Web with the worker of the check, infra/reactor/worker-checker.ts), so the
+// verdict and its message are the engine's own (for example "query record 3 (id) has … which is
+// not supported by LOSAT's BLASTN"). The application never rebuilds these rules; it shows the
+// message and lets the user exclude the record.
 import type { FastaReader, RecordKeys } from '../domain/dataset.js';
 
 export type InputCheck =

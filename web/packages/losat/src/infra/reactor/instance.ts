@@ -200,18 +200,24 @@ export function reopening(open: () => Promise<ReactorAbi>): () => Promise<Reacto
 }
 
 /**
- * The instance that `open` gives for the scan or the check of one input. One that cannot be opened is a failure of LOSAT, not of
- * the input (UnavailableError, which the page asks again): a tab without memory for a new instance refuses it whatever the input
- * (Chromium, 250 compressed files of 43 bytes at once: "WebAssembly.instantiate(): Out of memory: Cannot allocate Wasm memory for
- * new instance", line WPUB, 2026-12-21). A module that could not be loaded is an UnavailableError already.
+ * What `open` gives for the scan or the check of one input: an instance, or the module for a check's worker. One that cannot be
+ * opened is a failure of LOSAT, not of the input (UnavailableError, which the page asks again): a tab without memory for a new
+ * instance refuses it whatever the input (Chromium, 250 compressed files of 43 bytes at once: "WebAssembly.instantiate(): Out of
+ * memory: Cannot allocate Wasm memory for new instance", line WPUB, 2026-12-21). A module that could not be loaded is an
+ * UnavailableError already.
  */
-export async function openInstance(open: () => Promise<ReactorAbi>): Promise<ReactorAbi> {
+export async function openInstance<T>(open: () => Promise<T>): Promise<T> {
   try {
     return await open();
   } catch (error) {
-    if (isUnavailable(error)) throw error;
-    throw new UnavailableError(`LOSAT could not start its engine (${failureText(error).message})`, { cause: error });
+    throw engineNotStarted(error);
   }
+}
+
+/** The failure of an engine that could not start because of `error`: itself when it is an UnavailableError. */
+export function engineNotStarted(error: unknown): Error {
+  if (isUnavailable(error)) return error;
+  return new UnavailableError(`LOSAT could not start its engine (${failureText(error).message})`, { cause: error });
 }
 
 /**

@@ -2896,6 +2896,27 @@ fn the_check_of_a_block_refuses_a_sequence_past_32_bits() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// A file replaced between its look-up and its opening: the bytes read are of the second one, which
+// the record of a session's files holds from the opened file, whatever the name gives later.
+#[test]
+fn the_opening_of_a_file_records_the_file_that_it_opened() {
+    use crate::utils::files_read::{enter, FilesRead};
+    let dir = temp_dir("files-read");
+    let [path, first] = ["name", "first"].map(|name| dir.join(name));
+    std::fs::write(&path, b"one").unwrap();
+    let files = std::sync::Arc::new(FilesRead::default());
+    let run = enter(Some(files.clone()));
+    assert!(alias::exists(&path));
+    std::fs::rename(&path, &first).unwrap();
+    std::fs::write(&path, b"second").unwrap();
+    assert_eq!(file::DbFile::open_existing(&path).unwrap().len(), 6);
+    drop(run);
+    assert!(files.changed());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&first, &path).unwrap();
+    assert!(files.changed());
+}
+
 #[test]
 fn x_check_range_gives_the_errors_of_read_range() {
     let dir = temp_dir("x-check-range");

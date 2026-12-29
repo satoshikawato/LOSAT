@@ -25,7 +25,9 @@
 //! (`SeqDb::begin_search`).
 //!
 //! The calls of a session (`api::open_session`) share them as the searches of one run do: the
-//! session's opening fills the slot of its program ([`HeldDatabases::set_only_opens`]).
+//! session's opening fills the slot of its program ([`HeldDatabases::set_only_opens`]), and a call
+//! that finds the database's files changed on disk empties the slots first
+//! (`HeldStart::close_changed_databases`).
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-170

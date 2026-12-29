@@ -10,6 +10,7 @@
 
 use std::ffi::OsStr;
 use std::io::Write;
+use std::sync::Arc;
 
 use super::error::Error;
 use super::held::HeldDatabases;
@@ -22,6 +23,7 @@ use crate::cli::Commands;
 use crate::ncbi_app::args::Reading;
 use crate::report::log_inputs::Supplied;
 use crate::report::run_files::RunFiles;
+use crate::utils::files_read::{self, FilesRead};
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
 pub(super) struct Opened {
@@ -193,6 +195,36 @@ pub(super) struct HeldStart {
     /// batches of `run_batches`), as the command line's run opens its database once for all its
     /// batches.
     databases: HeldDatabases,
+    /// The files that `databases` were read from, in a session ([`CallStart::record_files`]);
+    /// `None` for a call of its own, whose databases end with it.
+    files: Option<Arc<FilesRead>>,
+}
+
+impl HeldStart {
+    // No NCBI counterpart (`utils::files_read`).
+    /// Closes the databases where a file that they were read from has changed on disk or is gone,
+    /// or a file is where the look-up of a name found none, so that the call that follows opens
+    /// them again as a call of its own does. Every slot is emptied: an opening that failed and the
+    /// total for the mixer's size are read from the files too.
+    pub(super) fn close_changed_databases(&mut self) {
+        if let Some(files) = self.files.as_ref().filter(|files| files.changed()) {
+            files.forget();
+            self.databases = Default::default();
+        }
+    }
+
+    /// The names that the session's record holds ([`FilesRead::names`]).
+    #[cfg(test)]
+    pub(super) fn files_read(&self) -> [Vec<std::path::PathBuf>; 3] {
+        self.files.as_ref().expect("a session's start").names()
+    }
+}
+
+/// The guards of a thread that runs a call ([`CallStart::enter`]): the call's diagnostic stream,
+/// and the record of the files that its session's database is read from.
+pub(super) struct Entered {
+    _diag: crate::ncbi_exception::MainDiagGuard,
+    _files: files_read::FilesReadGuard,
 }
 
 /// What a search call starts from, which its entry gives to `CallStart::new`: `None`, a start of
@@ -311,9 +343,19 @@ pub fn give_subject_matrix_search(command: &mut Commands, settings: &Application
 
 impl<'a> CallStart<'a> {
     /// The calling thread runs this call until the guard is dropped: the call's posts read its
-    /// own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another call's.
-    pub(super) fn enter(&self) -> crate::ncbi_exception::MainDiagGuard {
-        crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone()))
+    /// own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another call's, and a
+    /// session's call records the files of the database that it reads (`utils::files_read`).
+    pub(super) fn enter(&self) -> Entered {
+        Entered {
+            _diag: crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone())),
+            _files: files_read::enter(self.held.get().files.clone()),
+        }
+    }
+
+    /// Records the files that the call's databases are read from from here on, for the session
+    /// whose opening this call is ([`HeldStart::close_changed_databases`]).
+    pub(super) fn record_files(&mut self) {
+        self.held.get_mut().files = Some(Default::default());
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6395-6398
@@ -322,7 +364,7 @@ impl<'a> CallStart<'a> {
     /// pool's workers post to the stream of the thread that builds it (`with_search_pool`), so the
     /// call is entered before its pool is built.
     pub(super) fn with_pool<R>(
-        entered: crate::ncbi_exception::MainDiagGuard,
+        entered: Entered,
         threads: usize,
         program: &str,
         work: impl FnOnce() -> R,
@@ -357,7 +399,13 @@ impl<'a> CallStart<'a> {
         // The call is a run of its own: NCBI's application of it starts with a diagnostic stream
         // that no other run in the process fails or reads.
         let diag: std::sync::Arc<crate::ncbi_exception::MainDiag> = Default::default();
-        let _run = crate::ncbi_exception::MainDiag::enter(Some(diag.clone()));
+        // A session's call looks its database up on the search path of the session here too (the
+        // check of the file of `-logfile` against the files that the run reads).
+        let files = opening.as_ref().and_then(|held| held.files.clone());
+        let _run = Entered {
+            _diag: crate::ncbi_exception::MainDiag::enter(Some(diag.clone())),
+            _files: files_read::enter(files),
+        };
         let program = search.program().name();
         // The start reads the words that the call's reader reads (`Search::words`: the argv with
         // the inputs' words), so that the reader takes the reading of the start's `-logfile` check
@@ -381,6 +429,7 @@ impl<'a> CallStart<'a> {
                         start,
                         settings,
                         databases: Default::default(),
+                        files: None,
                     }))
                 });
                 (held, target, reading)

@@ -116,6 +116,8 @@ type BatchSizes = LoopBatchSizes;
 /// application's over a database reads the call's settings and its database (`start`,
 /// `api::held`: the opening that the first batch's search takes).
 fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart<'_>) -> anyhow::Result<BatchSizes> {
+    // The size's reading opens the database as the call's searches do.
+    let _run = start.enter();
     let settings = start.settings();
     let (command, databases) = start.command_and_databases();
     Ok(match command {

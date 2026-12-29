@@ -10,7 +10,8 @@ fn runs_here(rows: XRows) -> bool {
         XRows::Avx2 => cpu_has_avx2(),
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         XRows::W128 => cpu_has_w128(),
     }
@@ -106,17 +107,18 @@ fn reference(
 
 /// The rows this machine runs, each with its `narrow` (LOSAT_X_BPGAP16): the scalar rows; with
 /// AVX2, BMI1 and LZCNT the AVX2 rows without and with the sixteen-bit rows; with SSSE3 and
-/// SSE4.1 (always on wasm32 simd128) the 128-bit rows (LOSAT_X_BPGAP128), sixteen-bit rows
-/// only.
+/// SSE4.1 (always on wasm32 simd128 and aarch64) the 128-bit rows (LOSAT_X_BPGAP128),
+/// sixteen-bit rows only.
 fn kernels() -> Vec<(XRows, bool)> {
     #[cfg_attr(
         not(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         )),
         expect(
             unused_mut,
-            reason = "the vector rows exist on x86_64 and wasm32 simd128 only"
+            reason = "the vector rows exist on x86_64, wasm32 simd128 and aarch64 only"
         )
     )]
     let mut kernels = vec![(XRows::Scalar, false)];
@@ -126,7 +128,8 @@ fn kernels() -> Vec<(XRows, bool)> {
     }
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if cpu_has_w128() {
         kernels.push((XRows::W128, true));
@@ -139,7 +142,8 @@ fn kernels() -> Vec<(XRows, bool)> {
 /// start of a row whose best score is past it).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn w128_may_decline(m: BlastpScoreMatrix<'_>, go: i32, ge: i32, x: i32, best: i32) -> bool {
     let tables = x_score_tables(m).expect("tables");
@@ -163,7 +167,8 @@ fn assert_rows_result(
 ) {
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if rows == XRows::W128 && got.is_none() {
         assert!(
@@ -174,7 +179,8 @@ fn assert_rows_result(
     }
     #[cfg(not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )))]
     let _ = (rows, m, go, ge, x);
     assert_eq!(got, Some(want), "{case}");
@@ -296,10 +302,11 @@ const MATRICES: [BlastpScoreMatrix<'static>; 4] = [
 ];
 
 /// The sixteen-bit rows this machine runs (`narrow16`): the AVX2 rows (AVX2, BMI1 and LZCNT)
-/// and the 128-bit rows (LOSAT_X_BPGAP128: SSSE3 and SSE4.1; wasm32 simd128).
+/// and the 128-bit rows (LOSAT_X_BPGAP128: SSSE3 and SSE4.1; wasm32 simd128; aarch64).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn narrow_kernels() -> Vec<XRows> {
     let mut kernels = Vec::new();
@@ -319,7 +326,8 @@ fn narrow_kernels() -> Vec<XRows> {
 /// stopped at the 16-bit bound. Only for the rows of `narrow_kernels`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn narrow16(
     rows: XRows,
@@ -405,12 +413,13 @@ fn narrow16(
 #[cfg_attr(
     not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )),
     expect(
         unused_variables,
         unused_mut,
-        reason = "the comparison with the sixteen-bit rows below exists only on x86_64 and wasm32 simd128"
+        reason = "the comparison with the sixteen-bit rows below exists only on x86_64, wasm32 simd128 and aarch64"
     )
 )]
 fn x_bpgap16_falls_back_past_the_16_bit_bound() {
@@ -452,7 +461,8 @@ fn x_bpgap16_falls_back_past_the_16_bit_bound() {
                 );
                 #[cfg(any(
                     target_arch = "x86_64",
-                    all(target_arch = "wasm32", target_feature = "simd128")
+                    all(target_arch = "wasm32", target_feature = "simd128"),
+                    target_arch = "aarch64"
                 ))]
                 {
                     let mut first: Option<Option<(usize, usize, i32)>> = None;
@@ -491,7 +501,8 @@ fn x_bpgap16_falls_back_past_the_16_bit_bound() {
         }
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         if !narrow_kernels().is_empty() {
             assert!(
@@ -510,12 +521,13 @@ fn x_bpgap16_falls_back_past_the_16_bit_bound() {
 #[cfg_attr(
     not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )),
     expect(
         unused_variables,
         unused_mut,
-        reason = "the comparison with the sixteen-bit rows below exists only on x86_64 and wasm32 simd128"
+        reason = "the comparison with the sixteen-bit rows below exists only on x86_64, wasm32 simd128 and aarch64"
     )
 )]
 fn x_bpgap16_matches_at_the_edges_of_its_costs() {
@@ -540,7 +552,8 @@ fn x_bpgap16_matches_at_the_edges_of_its_costs() {
         check_seed(&q, &s, qs, ss, m, go, ge, x, &mut scratch);
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         for rows in narrow_kernels() {
             let got = narrow16(rows, &q, 0, &s, 0, ql, sl, m, go, ge, x, true, &mut scratch);
@@ -556,7 +569,8 @@ fn x_bpgap16_matches_at_the_edges_of_its_costs() {
     }
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if !narrow_kernels().is_empty() {
         assert!(taken > 0 && declined > 0, "{taken} {declined}");
@@ -573,7 +587,8 @@ fn x_bpgap16_matches_at_the_edges_of_its_costs() {
 #[test]
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_bpgap128_rows_match_the_reference_and_the_avx2_rows() {
     if !cpu_has_w128() {
@@ -704,7 +719,8 @@ fn x_bpgap128_rows_match_the_reference_and_the_avx2_rows() {
 #[test]
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_bpgap128_layer_operations_match_their_definitions() {
     use crate::utils::xdrop_simd::arch::*;
@@ -726,8 +742,8 @@ fn x_bpgap128_layer_operations_match_their_definitions() {
         let idx: [u8; 16] = std::array::from_fn(|_| rng.below(32) as u8);
         let mut w = [[0i16; 8]; 4];
         let mut bytes = [0u8; 16];
-        // SAFETY: SSSE3 and SSE4.1 on x86_64 (checked above), simd128 on wasm32; the loads and
-        // stores are of 16-byte arrays.
+        // SAFETY: SSSE3 and SSE4.1 on x86_64 (checked above), simd128 on wasm32, NEON on
+        // aarch64; the loads and stores are of 16-byte arrays.
         unsafe {
             let (va, vb) = (load(a.as_ptr()), load(b.as_ptr()));
             store(w[0].as_mut_ptr(), subs16(va, vb));
@@ -1038,7 +1054,8 @@ fn x_bpgapband_arrays_hold_the_band_not_the_subject() {
         let held = |sc: &XRestrictedScratch| {
             #[cfg(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             ))]
             if rows == XRows::W128 {
                 return sc.h16[0].len();

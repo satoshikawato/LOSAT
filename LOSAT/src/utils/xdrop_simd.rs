@@ -1784,9 +1784,7 @@ pub(crate) mod arch {
     pub unsafe fn blend8(a: V, b: V, mask: V) -> V {
         _mm_blendv_epi8(a, b, mask)
     }
-    // The wrappers below are used by blastp's 128-bit restricted alignment
-    // (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128) on x86-64 and wasm32 only; the aarch64
-    // layer does not have them.
+    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
     /// 16-bit lanes: `a - b` with signed saturation.
     #[inline(always)]
     pub unsafe fn subs16(a: V, b: V) -> V {
@@ -2111,9 +2109,7 @@ pub(crate) mod arch {
     pub unsafe fn blend8(a: V, b: V, mask: V) -> V {
         v128_bitselect(b, a, mask)
     }
-    // The wrappers below are used by blastp's 128-bit restricted alignment
-    // (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128) on x86-64 and wasm32 only; the aarch64
-    // layer does not have them.
+    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
     /// 16-bit lanes: `a - b` with signed saturation.
     #[inline(always)]
     pub unsafe fn subs16(a: V, b: V) -> V {
@@ -2155,7 +2151,7 @@ pub(crate) mod arch {
 // single instruction for an x86 one, the comment gives the sequence; the result is the wasm result
 // for every input (`pick` and `lut32` included) and the x86 result where x86 and wasm agree.
 #[cfg(target_arch = "aarch64")]
-mod arch {
+pub(crate) mod arch {
     use core::arch::aarch64::*;
     pub type V = uint8x16_t;
     #[inline(always)]
@@ -2382,6 +2378,31 @@ mod arch {
     #[inline(always)]
     pub unsafe fn packs32(a: V, b: V) -> V {
         vreinterpretq_u8_s16(vqmovn_high_s32(vqmovn_s32(s32(a)), s32(b)))
+    }
+    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
+    /// 16-bit lanes: `a - b` with signed saturation.
+    #[inline(always)]
+    pub unsafe fn subs16(a: V, b: V) -> V {
+        vreinterpretq_u8_s16(vqsubq_s16(s16(a), s16(b)))
+    }
+    /// The 16-bit lanes of `v` moved up by one lane (two, four); the lanes moved in are the last
+    /// ones of `fill`.
+    #[inline(always)]
+    pub unsafe fn up16_1(v: V, fill: V) -> V {
+        vextq_u8::<14>(fill, v)
+    }
+    #[inline(always)]
+    pub unsafe fn up16_2(v: V, fill: V) -> V {
+        vextq_u8::<12>(fill, v)
+    }
+    #[inline(always)]
+    pub unsafe fn up16_4(v: V, fill: V) -> V {
+        vextq_u8::<8>(fill, v)
+    }
+    /// `lut32` for indices below 32 (`tbl` with two table registers; `minus16` unused).
+    #[inline(always)]
+    pub unsafe fn lut32k(t0: V, t1: V, idx: V, _minus16: V) -> V {
+        lut32(t0, t1, idx)
     }
 }
 

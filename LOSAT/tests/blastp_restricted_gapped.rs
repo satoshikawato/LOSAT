@@ -322,23 +322,20 @@ fn run(
 }
 
 /// The CPU runs the vector restricted alignment (`x_restricted_gap.rs`: the AVX2 rows with AVX2,
-/// BMI1 and LZCNT, else the 128-bit rows of `LOSAT_X_BPGAP128` with SSSE3 and SSE4.1).
+/// BMI1 and LZCNT, else the 128-bit rows of `LOSAT_X_BPGAP128`).
 fn vector_kernel_runs() -> bool {
     #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2")
+        && is_x86_feature_detected!("bmi1")
+        && is_x86_feature_detected!("lzcnt")
     {
-        (is_x86_feature_detected!("avx2")
-            && is_x86_feature_detected!("bmi1")
-            && is_x86_feature_detected!("lzcnt"))
-            || w128_cpu()
+        return true;
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
+    w128_cpu()
 }
 
-/// The CPU runs the 128-bit rows (`LOSAT_X_BPGAP128=2` takes them on any such CPU): SSSE3 and
-/// SSE4.1.
+/// The CPU runs the 128-bit rows (`LOSAT_X_BPGAP128=2` takes them on any such CPU): x86-64 with
+/// SSSE3 and SSE4.1, every aarch64 CPU.
 fn w128_cpu() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
@@ -346,7 +343,7 @@ fn w128_cpu() -> bool {
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        false
+        cfg!(target_arch = "aarch64")
     }
 }
 
@@ -383,9 +380,9 @@ fn the_vector_kernel_computes_the_restricted_alignments_of_the_fixture() {
     }
 }
 
-/// `LOSAT_X_BPGAP128=2`: the 128-bit rows (the rows of the WebAssembly build, here in their x86-64
-/// SSSE3 / SSE4.1 build, taken in place of the AVX2 rows) compute every restricted alignment of the
-/// fixture where the CPU has SSSE3 and SSE4.1, and the report is NCBI's at one and four threads.
+/// `LOSAT_X_BPGAP128=2`: the 128-bit rows (the rows of the WebAssembly and aarch64 builds; on x86-64
+/// in their SSSE3 / SSE4.1 build, taken in place of the AVX2 rows) compute every restricted alignment
+/// of the fixture where the CPU runs them (`w128_cpu`), and the report is NCBI's at one and four threads.
 #[test]
 fn the_128_bit_rows_compute_the_restricted_alignments_of_the_fixture() {
     for threads in [1, 4] {

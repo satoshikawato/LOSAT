@@ -928,7 +928,7 @@ fn shown_sources<'a>(
             show_gis,
         )?);
     }
-    refuse_shown_titles(planned, &records.title_refusals, psi_task)?;
+    refuse_shown_titles(planned, &records.title_refusals, psi_task, (table, display))?;
     describe_by_others(
         planned,
         &subjects.sources,
@@ -3110,12 +3110,23 @@ fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool)
 /// `-num_descriptions`) and its alignment heading (among the first `-num_alignments`), so a hit
 /// past both (`PlannedQuery::unread_from`) is not refused. Under a sort, and in a PSI-BLAST
 /// report (`every_hit`), every hit counts as shown: LOSAT does not know before the writer which
-/// hits those are. The walk is over the refused Bioseqs: none where LOSAT makes every title.
+/// hits those are. The sort can also put another Bioseq of a hit than its run's first
+/// (`PlannedQuery::subject_of`), whose title the line (`table` as `described_runs`) and the
+/// heading (`display`: `-num_alignments` and the view) then show. The walk is over the refused
+/// Bioseqs: none where LOSAT makes every title.
 fn refuse_shown_titles(
     planned: &[PlannedQuery<'_>],
     refusals: &[super::tabular::TitleRefusal],
     every_hit: bool,
+    ((sort, tblastx, described), (num_alignments, view, _)): (
+        (ReportSort, bool, usize),
+        (usize, PairwiseView, bool),
+    ),
 ) -> Result<()> {
+    if refusals.is_empty() {
+        return Ok(());
+    }
+    let headed = num_alignments * usize::from(view == PairwiseView::Pairwise);
     for pq in planned {
         let reported = if every_hit {
             pq.hits
@@ -3132,6 +3143,19 @@ fn refuse_shown_titles(
             .min_by_key(|&(first, _)| first)
         {
             return Err(refused(&format!("a subject Bioseq {what}")));
+        }
+        if !sort.sorts() || pq.runs.len() == pq.hits {
+            continue;
+        }
+        let mut joined = None;
+        HitOrder::of(pq, (sort, tblastx)).visit(pq, described.max(headed), |i, first| {
+            let at = pq.runs[pq.subject_of(i) as usize] as usize;
+            if first && joined.is_none() {
+                joined = refusals.iter().find(|refusal| refusal.at == at);
+            }
+        });
+        if let Some(refusal) = joined {
+            return Err(refused(&format!("a subject Bioseq {}", refusal.what)));
         }
     }
     Ok(())

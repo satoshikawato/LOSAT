@@ -3199,6 +3199,20 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
         .is_empty());
     let run = read(None, expected.clone(), true);
     assert_eq!(QueryScopes::repeats_in(Some(&run), 0..2).len(), 1);
+    // Fuzz ablastpcopy4 379: the first batch has the id itself: the report finds that query, of which
+    // the later one is a repeat.
+    let records = parsed_records(
+        b">gb|KCW91010.1|KCNA a\nMKVL\n>gb|KCW91010.1| b\nMKV\n>gb|KCW91010.1| b\nMKV\n",
+    );
+    let mut held =
+        QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_record_finds(true, true, false);
+    held.add_batch(&records[..2], &[false; 2], 0).unwrap();
+    held.add_batch(&records[2..], &[false], 2).unwrap();
+    let best = |item: usize| Some(&records.get(item)?.believed()?.best);
+    assert_eq!(held.later_own_handle(id, &best), Some(2));
+    assert!(held
+        .record_finds_to_expect([(4, subject)], &best)
+        .is_empty());
     assert_eq!((run.record_kept(id), run.record_shown(id)), (Some(0), None));
     let told = (run.record_find_to_keep(id, searched(0))).expect("told again");
     assert_eq!(told, expected[0]);
@@ -3284,6 +3298,131 @@ fn a_records_find_may_be_of_any_batch_before_the_later_querys() {
             (resolved.unfollowed([(0, 0)], |_| false, &scopes, "BLASTP")).is_some(),
             unshown
         );
+    }
+}
+
+/// LOSAT's resolution of the `-subject` record `record` in `outfmts` of `program`, which tells no
+/// report, with the queries `queries`, one a batch, and the records `beside` before it: the query (by
+/// input record) at which a refusal stops, else whether a report that shows the record is refused.
+fn resolved_untold(
+    program: &'static str,
+    writer: crate::report::query_bioseq::FoundWriter<'static>,
+    outfmt: &str,
+    queries: &[u8],
+    (beside, record): (&[&[u8]], &[u8]),
+) -> Result<bool, Option<usize>> {
+    use super::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::query_bioseq::{FoundWriters, QueryRecordRef, SearchReads, WrittenFinds};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let queries = parsed_records(queries);
+    let records: Vec<_> = (beside.iter().chain([&record]))
+        .map(|record| parsed_records(record).remove(0))
+        .collect();
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let (scope, last) = (IdScope::new(), records.last().unwrap());
+    let ids = last.believed().unwrap();
+    scope.add_record(&ids.ids, mark(last.seq()), "subject");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program)
+        .with_subject_types(
+            crate::seqid::mask_handle::TypesWritten::SeqAlignIds,
+            records.iter().map(|record| record.believed()),
+        )
+        .with_record_finds(true, true, false)
+        .with_untitled_queries([outfmt], (true, false));
+    for (at, query) in queries.iter().enumerate() {
+        let ids = &query.believed().unwrap().ids;
+        scope.add_record(ids, mark(query.seq()), "query");
+        (scopes.add_batch(std::slice::from_ref(query), &[false], at)).unwrap();
+    }
+    let writers = FoundWriters {
+        program: crate::blastinput::app::Program::Blastp,
+        writers: vec![writer],
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+        alone: false,
+        split: false,
+    };
+    let subject = ParsedSubject::of_record(ids, last.title());
+    let record = |item: usize| queries.get(item).map(QueryRecordRef::of);
+    let read = scopes.read_finds(0, false, false);
+    let found = SubjectFinds::resolve(&scope, read, [(4, &subject)], &record, &writers, program);
+    let found = found.map_err(|refused| refused.query)?;
+    Ok((found.unfollowed([(0, 4)], |_| false, &scopes, program)).is_some())
+}
+
+// Fuzz atblastnz4 642: a report writes the title of a `-subject` record without one, for which NCBI
+// asks its scope for the synonyms of the record: a later batch's query with one of the record's
+// accessions, with its name or without one, is that record to NCBI, and LOSAT refuses it. The held
+// documents write the title with the next batch's results, a table none.
+#[test]
+fn an_untitled_record_that_a_later_batchs_query_is_read_as_is_refused() {
+    use crate::report::query_bioseq::FoundWriter::{Structured, Table, TaxReport, Xml};
+    let run = |outfmt: &str, queries: &[u8], record: &[u8]| {
+        let writer = match outfmt {
+            "5" => Xml,
+            "18" => TaxReport,
+            "15" => Structured,
+            _ => Table(None),
+        };
+        resolved_untold("BLASTP", writer, outfmt, queries, (&[], record))
+            .err()
+            .flatten()
+    };
+    let second = |ids: &str| format!(">lcl|a a\nMKVLA\n>{ids} b\nMKW\n").into_bytes();
+    let bare = &second("gb|KCW99999.1|");
+    let record = b">gi|50|gb|KCW99999.1|KCNB\nMKVLAM\n";
+    let other_first = b">gi|50|gb|KCW99999.1|KCNB|ref|NP_000777.1|\nMKVLAM\n";
+    for record in [&record[..], other_first, b">gi|50|gb|KCW99999.1|\nMKVLAM\n"] {
+        assert_eq!(run("5", bare, record), Some(1));
+        assert_eq!(run("18", bare, record), Some(1));
+        assert_eq!(run("15", bare, record), None, "not titled yet");
+        assert_eq!(run("6", bare, record), None);
+    }
+    assert_eq!(run("5", &second("gb|KCW99999.1|KCNB"), record), Some(1));
+    assert_eq!(
+        run("5", bare, b">gi|50|gb|KCW99999.1|KCNB s\nMKVLAM\n"),
+        None,
+        "a title"
+    );
+    for ids in [
+        "gb|KCW99999.1|KCNA",
+        "gb|KCW99999|",
+        "ref|KCW99999.1|",
+        "gi|7|gb|KCW99999.1|",
+    ] {
+        assert_eq!(run("5", &second(ids), record), None, "{ids}");
+    }
+    let third = b">lcl|a a\nMKVLA\n>lcl|b b\nMKVLA\n>gb|KCW99999.1| c\nMKW\n";
+    assert_eq!(run("15", third, record), Some(2));
+    // A query of the first batch, and one that is read as a query before it.
+    assert_eq!(
+        run("5", b">gb|KCW99999.1| a\nMKW\n>lcl|b b\nMKVLA\n", record),
+        None
+    );
+    let repeat = b">gb|KCW99999.1|KCNA\nMKVLA\n>gb|KCW99999.1| b\nMKW\n";
+    assert_eq!(run("5", repeat, record), None);
+}
+
+// Fuzz s3e 1069: NCBI writes a record's own Seq-align id with the type of the first Seq-id of its
+// info, here an earlier record's: the reports of Seq-aligns that show the record are refused.
+#[test]
+fn a_record_whose_own_id_has_another_records_type_is_followed_unshown() {
+    use crate::report::query_bioseq::FoundWriter::{Annots, Table};
+    let queries = b">dbj|KCW99999.1| a\nMKVLA\n>lcl|b b\nMKW\n";
+    let record = b">dbj|KCW99999| s\nMKVLAM\n";
+    let refused = |writer, beside: &[&[u8]]| {
+        resolved_untold("BLASTP", writer, "9", queries, (beside, record)).unwrap()
+    };
+    let genbank = &b">gb|KCW88888| r\nMKV\n"[..];
+    assert!(refused(Annots, &[genbank]));
+    assert!(!refused(Table(None), &[genbank]));
+    for beside in [
+        &[][..],
+        &[&b">dbj|KCW88888| r\nMKV\n"[..]],
+        &[&b">gb|KCW88888.1| r\nMKV\n"[..]],
+    ] {
+        assert!(!refused(Annots, beside));
     }
 }
 

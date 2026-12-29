@@ -278,3 +278,7 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `lcl|r` (c); `sp_ntnamed.faa` `gb|KCW99999.1|KCNA` (e) and `lcl|r` (c) for the same queries. `movedpssm` queries `gb|KCW99999.2|KCNA` (a b c) and
   `lcl|m` (b e), records `gb|KCW99999.2|` (parts of a, d and b, 20 others, c) and `lcl|r` (e). `boundtwin` queries `gi|5|gb|KCW99999.1|` (a b),
   also the one record, and `gb|KCW99999.1|KCNA` without a title (b, 30 times AT, c).
+- Added 2026-12-30 (random letters, Python `random.Random('ST3O titles')`; segments a to e of 60 residues; the nucleotide files hold one codon a
+  residue): `recbind` queries `lcl|m` (a b) and `gb|KCW99999.1|` (c), records `gi|50|gb|KCW99999.1|KCNB` without a title (b c d) and `lcl|r` (c).
+  `recordtype` queries `lcl|q` (a b) and `dbj|KCW99999.1|` (c d), records `gb|KCW88888|` (e) and `dbj|KCW99999|` (b d). `firstheld` queries
+  `gb|KCW99999.1|KCNB` (a b), `gb|KCW99999.1|KCNA` (b), `lcl|m` (c) and the second again, records the second query and `lcl|r` (c).

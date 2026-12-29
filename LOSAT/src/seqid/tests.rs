@@ -2552,6 +2552,36 @@ fn the_scope_tells_a_record_whose_title_may_bind_a_querys_accession_alone() {
     assert!(!binds(alone, "gb|KCW88888.1|KCNA", false), "another");
 }
 
+// Whether a `-subject` record has a query's accession with its name itself, not beside another name
+// or none.
+#[test]
+fn the_scope_tells_the_name_of_a_record_beside_its_accession() {
+    use super::id_scope::{IdScope, RecordMark};
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        (super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("ids")
+            .into_iter())
+        .map(|id| id.expect("a Seq-id"))
+        .collect()
+    };
+    let mark = Some(RecordMark::new(b">x", true, b"MKW", std::iter::empty()));
+    let scope = IdScope::new();
+    scope.add_record(&ids("ref|NP_000777.1||gb|KCW99999.1|KCNA"), mark, "subject");
+    scope.add_record(&ids("gb|KCW88888.1|"), mark, "subject");
+    scope.add_record(&ids("gb|KCW88888.1|KCNB"), mark, "query");
+    for (id, named) in [
+        ("gb|KCW99999.1|KCNA", true),
+        ("gb|KCW99999.1|kcna", true),
+        ("gb|KCW99999.1|KCNB", false),
+        ("gb|KCW99999.1|", false),
+        ("gb|KCW99999|KCNA", false),
+        ("ref|NP_000777.1|", false),
+        ("gb|KCW88888.1|KCNB", false),
+    ] {
+        assert_eq!(scope.subject_names(&ids(id)[0]), named, "{id}");
+    }
+}
+
 /// The pairs of a query's and a `-subject`'s Seq-align ids that `-subject`'s remap takes for one
 /// sequence (`mapper_synonyms`: one handle, or one's handle among the other's matching ids), and
 /// pairs that `CSeq_id::Match`es but it does not (NCBI BLAST+ 2.17.0, BLASTX and TBLASTN

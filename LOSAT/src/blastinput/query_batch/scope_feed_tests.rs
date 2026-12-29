@@ -1035,6 +1035,22 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
             assert!(!refused("TBLASTN", outfmt, &pair), "{ids} {outfmt}");
         }
         assert!(!refused("BLASTP", 0, &two(bare(), named())), "{ids}");
+        // A held document may have the title of a hit of the first batch by the third.
+        let later = [other(), named(), bare()];
+        for program in ["BLASTP", "TBLASTN"] {
+            assert!(refused(program, 15, &later), "{ids}");
+        }
+    }
+    let later = [other(), named(), bare()];
+    assert_eq!(read_untold(&[15], false, &later, &[named()]), [0, 1, 1]);
+    // A sequence of a database may have made the handle of a later query's name (`read_untold`'s
+    // iterative searches one): read as every query of one accession.
+    let name_later = |first| two(first, titled("gb|KCW99999.1|KCNB", 50, &[]));
+    for (first, read) in [
+        (untitled("gb|KCW99999.1|", 60, &[]), [0, 0]),
+        (titled("gb|KCW99999.1|", 60, &[]), [0, 1]),
+    ] {
+        assert_eq!(read_untold(&[5], true, &name_later(first), &subjects), read);
     }
     // Two queries, whatever the key.
     let named_other = || titled("gb|KCW99999.1|KCNB", 50, &[]);

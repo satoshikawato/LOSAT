@@ -12,13 +12,13 @@ use std::cell::OnceCell;
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
-use super::tabular::{asks_no_server, FoundKey};
+use super::tabular::{asks_no_server, take_asked_ids, FoundKey};
 use crate::report::archive::read::request::Bioseq;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{iter_set, ReadAlign};
 use crate::report::tabular::{TabularField, TabularSpec};
 use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row_scores};
-use crate::seqid::defline_set::{compare, match_keys_hashed, ordered_key, Sic};
+use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
 use crate::seqid::id_scope::Finds;
 use crate::seqid::mask_handle::{pdb_normalized, UnpackedAccessions};
 use crate::seqid::model::PdbSeqId;
@@ -176,9 +176,8 @@ pub(super) struct LookupPlan<'p, 'a> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-130
 /// The reads of each tabular row by a Seq-id in NCBI's scope, in `CBlastTabularInfo::SetFields`'
-/// order ([`Self::walk`]). `qlen` is not among them: the query block or the result set's location
-/// has bound the id that it reads, and the taxonomy, title and coverage fields read the Bioseqs of
-/// the two blocks.
+/// order ([`Self::walk`]). The taxonomy, title and coverage fields read the Bioseqs of the query and
+/// the subject block.
 #[derive(Clone, Copy)]
 pub(super) struct RowLookups<'s> {
     pub(super) spec: &'s TabularSpec,
@@ -193,13 +192,10 @@ impl RowLookups<'_> {
     /// The reads of the row of `align`, each made by `look` of its Seq-id, which returns whether
     /// it found a Bioseq: the query block's, the subject block's (a block whose lookup finds no
     /// Bioseq, or whose query coverage throws, ends the row after both), the lengths of `qlen` and
-    /// `slen` without the block of their row, the letters' of both rows (`CAlnVec`), then the frames' of a
-    /// Std-seg. `false` where a read of the row throws, at which the object ends.
+    /// `slen` without the block of their row, the letters' of both rows (`CAlnVec`), then the
+    /// frames' of a Std-seg. `false` where a read of the row throws, at which the object ends.
     fn walk(self, align: &ReadAlign<'_>, mut look: impl FnMut(&ParsedSeqId, Read) -> bool) -> bool {
         let spec = self.spec;
-        let Ok(scores) = row_scores(align, spec) else {
-            return false;
-        };
         let mut found = true;
         for (row, block) in [(0, spec.reads_query()), (1, spec.reads_subject_bioseq())] {
             if block {
@@ -221,7 +217,10 @@ impl RowLookups<'_> {
                 look(id, Read::Length(row));
             }
         }
-        if !spec.opens_counts(&scores.identities()) {
+        // Only `nident` alone asks the count of identities. (A throw at the scores ends the object
+        // where the row is made.)
+        let counts = || row_scores(align, spec).is_ok_and(|row| row.identities() > 0);
+        if !spec.opens_counts(&0) && !(spec.opens_counts(&1) && counts()) {
             return true;
         }
         let letters = reads_letters(spec, self.blastn);
@@ -266,9 +265,9 @@ pub(super) struct Request<'h, 'r> {
     /// Whether a query Bioseq, which NCBI's scope asks for first, answers a Seq-id at the handles'
     /// unpacked accessions of the lookup.
     pub(super) queries_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> bool,
-    /// The one `-subject` Bioseq that answers a Seq-id which no member of the scope does
+    /// What a Seq-id which no member of the scope answers finds among the other `-subject` Bioseqs
     /// ([`LookupPlan::members`]).
-    pub(super) others_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> Option<usize>,
+    pub(super) others_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> Option<Finds>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2117-2157, 2195-2229, 2935-2969
@@ -294,6 +293,10 @@ pub(super) struct SubjectScope {
     /// What each handle is bound to: the `-subject` Bioseq found first for it, or several
     /// (`Finds::Several`: NCBI's pick follows memory addresses), or `None`, a query Bioseq.
     bound: FxHashMap<FoundKey, Option<Finds>>,
+    /// The two ids of bound handles that lookups asked last, with what they are bound to, as the
+    /// rows of a query and a hit ask the same two; `last`: the one asked last.
+    recent: [Option<(ParsedSeqId, Option<Finds>)>; 2],
+    last: usize,
     /// The unpacked accessions of the handles made so far, where a Bioseq holds a name alone.
     unpacked: Option<UnpackedAccessions>,
     /// Of each row read, in order: the `-subject` Bioseqs whose lengths `qlen` and `slen` read by
@@ -342,6 +345,8 @@ impl SubjectScope {
             found: vec![false; subjects.len()],
             may_be_found: Vec::new(),
             bound: FxHashMap::default(),
+            recent: [None, None],
+            last: 0,
             unpacked,
             lengths: Vec::new(),
             pick_shows: true,
@@ -432,7 +437,8 @@ impl SubjectScope {
 
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` now, which no query Bioseq
     /// answers: what its handle is bound to, else among the Bioseqs found before, else among all;
-    /// `None` also where the Bioseq is none of the scope's (`Request::others_answer`). Of several, the first that `id` matches where the report does not show which.
+    /// `None` also where the Bioseq is none of the scope's (`Request::others_answer`). Of several,
+    /// the first that `id` matches where the report does not show which.
     pub(super) fn finds(&self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> Option<Finds> {
         let found = match FoundKey::of(id).and_then(|key| self.bound.get(&key)) {
             Some(bound) => *bound,
@@ -458,9 +464,17 @@ impl SubjectScope {
         id: &ParsedSeqId,
         read: Read,
     ) -> Option<Option<Finds>> {
+        for (at, held) in self.recent.iter().enumerate() {
+            if let Some((_, bound)) = held.as_ref().filter(|(held, _)| held == id) {
+                self.last = at;
+                return Some(*bound);
+            }
+        }
         let key = FoundKey::of(id);
-        if let Some(bound) = key.as_ref().and_then(|key| self.bound.get(key)) {
-            return Some(*bound);
+        if let Some(&bound) = key.as_ref().and_then(|key| self.bound.get(key)) {
+            self.last = 1 - self.last;
+            self.recent[self.last] = Some((id.clone(), bound));
+            return Some(bound);
         }
         // A length's handle is gone after its read, as the scope keeps none of it.
         let kept = !matches!(read, Read::Length(_));
@@ -475,7 +489,7 @@ impl SubjectScope {
                     Read::Handle => self.finds_unbound(request.subjects, id),
                     Read::Prefetch | Read::Length(_) => self.finds_in(request.subjects, id, false),
                 }
-                .or_else(|| (request.others_answer)(id, self.blockers()).map(Finds::One))?,
+                .or_else(|| (request.others_answer)(id, self.blockers()))?,
             )
         };
         if kept {
@@ -508,10 +522,11 @@ impl SubjectScope {
         plan: &LookupPlan<'_, '_>,
     ) -> Option<Vec<Option<Finds>>> {
         if let Some(ids) = &plan.prefetched {
+            let mut firsts = ids.clone();
+            take_asked_ids(&mut firsts);
+            // One reference stands for each family.
             let mut families = FxHashSet::default();
-            let firsts: Vec<&ParsedSeqId> = (ids.iter().copied())
-                .filter(|id| families.insert(ordered_key(id)))
-                .collect();
+            firsts.retain(|&id| families.insert(std::ptr::from_ref(id)));
             if let Some(unpacked) = &mut self.unpacked {
                 unpacked.add_ids(firsts.iter().copied());
             }

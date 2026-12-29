@@ -980,18 +980,15 @@ fn repeated_bioseq(
     }
 }
 
-/// The one Bioseq of `subjects` that `id` finds by their index `index` (`subject_finds`), `None`
-/// where it finds none or several.
+/// The one Bioseq of `subjects` that `id` finds by their index `index` (`subject_finds`): several
+/// where it finds more, or where that is not known.
 fn found_alone(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],
     id: &ParsedSeqId,
     blockers: NameBlockers<'_>,
-) -> Option<usize> {
-    match subject_finds(index, subjects, &OwnKeys::of(id), id, blockers) {
-        Ok(Some(Finds::One(at))) => Some(at),
-        _ => None,
-    }
+) -> Option<Finds> {
+    subject_finds(index, subjects, &OwnKeys::of(id), id, blockers).unwrap_or(Some(Finds::Several))
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
@@ -1672,7 +1669,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
         (scope.finds(self.subjects, id))
-            .or_else(|| found_alone(&self.subject_ids, self.subjects, id, blockers).map(Finds::One))
+            .or_else(|| found_alone(&self.subject_ids, self.subjects, id, blockers))
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -6404,6 +6401,9 @@ pub(super) fn print_object(
 /// The refusal of a subject id without a database that finds no one Bioseq.
 const UNHELD: &str = "a subject id that names no -subject Bioseq of the request, or several";
 
+/// The refusal of a query location whose Seq-id finds no one Bioseq.
+const LOCATED_SEVERAL: &str = "a query location whose id names several -subject Bioseqs";
+
 /// The refusal of queries given as locations that NCBI BLAST+ asks its servers for.
 const LOCATED_ELSEWHERE: &str =
     "queries given as locations that neither the database nor the subjects hold, whose \
@@ -6646,12 +6646,7 @@ pub(super) fn located_queries<'r>(
                 }
                 None if asks_no_server(id) => out.push(QueryEntry::unresolved(id, believe, None)),
                 None => return Ok(Located::Elsewhere),
-                Some(Finds::Several) => {
-                    return Err(refused_in(
-                        format,
-                        "a query location whose id names several -subject Bioseqs",
-                    ))
-                }
+                Some(Finds::Several) => return Err(refused_in(format, LOCATED_SEVERAL)),
             }
         }
         return Ok(Located::Found(out));
@@ -7471,7 +7466,8 @@ impl<'p> PrePass<'p, '_, '_> {
                     }
                 }
                 Some(Finds::Several) => {
-                    return Err(RowEnd::Refusal(refused_in(self.inputs.formats(), UNHELD)))
+                    let what = [LOCATED_SEVERAL, UNHELD][at];
+                    return Err(RowEnd::Refusal(refused_in(self.inputs.formats(), what)));
                 }
                 None => {}
             }
@@ -8021,7 +8017,7 @@ pub(super) fn prefetch_object<'db, 'r>(
 /// `CSeq_id::CompareOrdered`, whose key is the first id met of those that compare equal
 /// (`ordered_key`: `gb|A.1|` and `gb|A.1|NAME`). Another id of that key is looked up where the
 /// report reads it, in a scope that holds the key's Bioseq (`Subjects::index_of`).
-fn take_asked_ids(ids: &mut [&ParsedSeqId]) {
+pub(super) fn take_asked_ids(ids: &mut [&ParsedSeqId]) {
     let mut asked: FxHashMap<&ParsedSeqId, &ParsedSeqId> = FxHashMap::default();
     let mut first: FxHashMap<Vec<u8>, &ParsedSeqId> = FxHashMap::default();
     let mut last: Option<(&ParsedSeqId, &ParsedSeqId)> = None;

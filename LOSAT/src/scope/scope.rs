@@ -477,7 +477,8 @@ impl Scopes {
     }
 
     /// `GetSynonyms`, once a Bioseq: its ids and those that match them in reverse are bound to it
-    /// where the map has no answer; those that are bound to another one are given back
+    /// where the map has no answer; those that are bound to another one are given back, one for each
+    /// warning
     /// (OM/scope_impl.cpp:1788-1804, 3136-3198).
     pub(crate) fn synonyms(&mut self, scope: ScopeId, bioseq: BioseqId) -> Vec<BoundElsewhere> {
         let mut elsewhere = Vec::new();
@@ -486,10 +487,7 @@ impl Scopes {
             return elsewhere;
         }
         for handle in own.handles.clone() {
-            self.process.ids.hold(handle);
-            let mut bound = vec![handle];
-            bound.extend(self.process.ids.reverse_matching(handle));
-            for handle in bound {
+            for handle in self.process.ids.reverse_matching(handle) {
                 let own = &mut self.scopes[scope];
                 match own.known(handle) {
                     None => own.keep(&mut self.process, handle, Ok(Some(bioseq))),

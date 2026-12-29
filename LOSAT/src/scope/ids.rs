@@ -212,16 +212,18 @@ impl Handles {
         found
     }
 
-    /// The handles that a Bioseq with the id `handle` is bound to besides it, each held once for
-    /// the caller (`GetReverseMatchingHandles`, SEQ/seq_id_tree.cpp:1300-1340, 1581-1628; the last:
-    /// OM/scope_impl.cpp:3160-3198).
+    /// The handles that a Bioseq with the id `handle` is bound to, each held once for the caller:
+    /// the set of `GetReverseMatchingHandles` in its order (SEQ/seq_id_tree.cpp:1300-1340,
+    /// 1581-1628), then the id without name and release, also where the set has it
+    /// (OM/scope_impl.cpp:3160-3198).
     pub(super) fn reverse_matching(&mut self, handle: Handle) -> Vec<Handle> {
         let id = self.id(handle).clone();
         let Some((text, accession)) = id
             .textseq()
             .and_then(|text| Some((text, text.accession.as_ref()?)))
         else {
-            return Vec::new();
+            self.hold(handle);
+            return vec![handle];
         };
         let plain = |version: Option<i32>| {
             let mut plain = (*id).clone();
@@ -229,7 +231,8 @@ impl Handles {
             (own.version, own.name, own.release) = (version, None, None);
             plain
         };
-        let mut found = Vec::new();
+        self.hold(handle);
+        let mut found = vec![handle];
         for version in [text.version, None]
             .into_iter()
             .take(1 + usize::from(text.version.is_some()))
@@ -259,10 +262,7 @@ impl Handles {
             self.hold(held);
             found.push(held);
         }
-        if text.version.is_some() && (text.name.is_some() || text.release.is_some()) {
-            found.push(self.intern(&plain(text.version)));
-        }
-        let mut seen = vec![handle];
+        let mut seen = Vec::new();
         found.retain(|&held| {
             let new = !seen.contains(&held);
             match new {
@@ -271,6 +271,10 @@ impl Handles {
             }
             new
         });
+        found.sort_by_key(|&held| self.rank(held).order);
+        if text.version.is_some() && (text.name.is_some() || text.release.is_some()) {
+            found.push(self.intern(&plain(text.version)));
+        }
         found
     }
 

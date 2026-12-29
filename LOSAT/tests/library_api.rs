@@ -1920,15 +1920,13 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
 const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
 
 /// Line RG-XT item X7-6, fix round F1 of #1991 (review R-b, FINDING 1): NCBI's scope keeps a
-/// `-subject` record's first lookup for the run, and LOSAT refuses a record that its scope finds as
-/// a query of a batch after the first. `run_batches` searches each batch in a call of its own,
-/// which does not see the queries of the calls before it: under `BATCH_SIZE=1` BLASTN's call of
-/// the second query refuses the record that the scope finds as that query (R-b's mb3,
-/// `qnn_batch_later.fna`), and the record found as the first batch's query (mb2,
-/// `qnn_batch_first.fna`), which that call cannot see (an over-refusal of `run_batches` alone: the
-/// command line keeps the first batch's found records for the later batches and writes that hit as
-/// NCBI does, fix round F3, review RR N2 and X7-6d), after the first call's hits, with the command
-/// line's words. The variable is set in a child process (`LATER_BATCH_CHILD`), not in this one,
+/// `-subject` record's first lookup for the run. `run_batches` searches each batch in a call of its
+/// own, which does not see the queries of the calls before it, nor what their reports looked up:
+/// under `BATCH_SIZE=1` BLASTN's call of the second query refuses the record that the scope finds as
+/// that query (R-b's mb3, `qnn_batch_later.fna`), and the record found as the first batch's query
+/// (mb2, `qnn_batch_first.fna`), after the first call's hits. Over-refusals of `run_batches` alone:
+/// the command line follows its own reports and writes both as NCBI does. The variable is set in a
+/// child process (`LATER_BATCH_CHILD`), not in this one,
 /// whose other tests run at once.
 #[test]
 fn run_batches_refuses_a_subject_found_as_a_query_of_a_later_batch() {
@@ -1954,9 +1952,9 @@ fn run_batches_later_batch_finds_child() {
     let search = validate(Program::Blastn, options).unwrap();
     let subject_path = fixture("kcn.fa");
     let subject_bytes = std::fs::read(&subject_path).unwrap();
-    for (query, id) in [
-        ("qnn_batch_later.fna", "gb|KCW91004.1|"),
-        ("qnn_batch_first.fna", "lcl|kco1"),
+    for (query, id, row) in [
+        ("qnn_batch_later.fna", "gb|KCW91004.1|", "batch_later"),
+        ("qnn_batch_first.fna", "lcl|kco1", "batch_first"),
     ] {
         let query_path = fixture(query);
         let query_bytes = std::fs::read(&query_path).unwrap();
@@ -1973,8 +1971,7 @@ fn run_batches_later_batch_finds_child() {
         let refusal = batches[1].as_ref().map(|_| ()).unwrap_err().to_string();
         let words = format!("a query and a subject record have the Seq-id {id} under");
         assert!(refusal.contains(&words), "{query}: {refusal}");
-        // The command line under the same `BATCH_SIZE`: the first batch's rows, then the refusal of
-        // the later batch's find; NCBI's rows where the found query is the first batch's.
+        // The command line under the same `BATCH_SIZE`: NCBI's rows.
         let output = command(env!("CARGO_BIN_EXE_losat"))
             .arg("blastn")
             .arg("-query")
@@ -1986,20 +1983,11 @@ fn run_batches_later_batch_finds_child() {
             .output()
             .expect("run the command line");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if query == "qnn_batch_first.fna" {
-            assert!(output.status.success(), "{query}: {stderr}");
-            let ncbi = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/db_search/db.x76.blastn.batch_first.f6.out");
-            assert_eq!(output.stdout, std::fs::read(ncbi).unwrap(), "{query}");
-            continue;
-        }
-        assert!(!output.status.success(), "{query}");
-        assert!(stderr.contains(&words), "{query}: {stderr}");
-        let rows = output
-            .stdout
-            .split(|&byte| byte == b'\n')
-            .filter(|row| !row.is_empty());
-        assert_eq!(rows.count(), first.hsps.len(), "{query}");
+        assert!(output.status.success(), "{query}: {stderr}");
+        let ncbi = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/db_search")
+            .join(format!("db.x76.blastn.{row}.f6.out"));
+        assert_eq!(output.stdout, std::fs::read(ncbi).unwrap(), "{query}");
     }
 }
 

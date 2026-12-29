@@ -96,6 +96,26 @@ impl Scope {
         }
     }
 
+    /// The loader's source that `bioseq` is from.
+    fn source_of(&mut self, process: &Process, bioseq: BioseqId) -> Option<&mut Source> {
+        let Origin::Loader(loader) = process.bioseq(bioseq).origin else {
+            return None;
+        };
+        let mut sources = self.sources.iter_mut().map(|(_, source)| source);
+        sources.find(|source| source.loader == Some(loader))
+    }
+
+    /// A handle of an answer of the map is taken: a dropped blob is loaded again (rule 3.9).
+    fn used(
+        &mut self,
+        process: &mut Process,
+        db: &dyn Database,
+        bioseq: BioseqId,
+    ) -> Result<(), Throw> {
+        let source = self.source_of(process, bioseq);
+        source.map_or(Ok(()), |source| source.used(process, db, bioseq))
+    }
+
     /// `GetBioseqHandle`: every source of one priority is asked, a lower one only where they find
     /// nothing; of two answers the one editable entry wins (OM/scope_impl.cpp:2117-2157).
     fn choose(
@@ -246,6 +266,10 @@ impl Scopes {
         let (own, process) = (&mut self.scopes[scope], &mut self.process);
         let handle = process.ids.intern(id);
         let got = match own.known(handle) {
+            Some(Ok(Some(bioseq))) => own
+                .used(process, db, bioseq)
+                .map(|()| Some(bioseq))
+                .map_err(Stop::Throws),
             Some(found) => found.map_err(Stop::Undetermined),
             None => {
                 let got = own.choose(process, db, handle, id);
@@ -291,20 +315,31 @@ impl Scopes {
         id: &ParsedSeqId,
         length: bool,
     ) -> Answer {
-        let (own, process) = (&self.scopes[scope], &mut self.process);
+        let (own, process) = (&mut self.scopes[scope], &mut self.process);
         let handle = process.ids.intern(id);
         let mut got = own
             .map
             .get(&handle)
             .map_or(Ok(None), |entry| entry.found)
             .map_err(Stop::Undetermined);
+        // A length is read through a handle, ids are not (OM/scope_impl.cpp:2713-2717, 2950-2954).
+        if let (true, Ok(Some(bioseq))) = (length, &got) {
+            if let Err(throw) = own.used(process, db, *bioseq) {
+                got = Err(throw.into());
+            }
+        }
+        let mut loaded = None;
         for (_, source) in &own.sources {
             if !matches!(got, Ok(None)) {
                 break;
             }
             got = match source.loader {
                 None => source.pick(process, handle).map_err(Stop::Undetermined),
-                Some(loader) if !length => process.load(db, loader, handle, id),
+                Some(loader) if !length => {
+                    let got = process.load(db, loader, handle, id);
+                    loaded = got.as_ref().ok().copied().flatten();
+                    got
+                }
                 Some(loader) => match db.oid(loader, &process.ids.written(id)) {
                     Ok(None) => Ok(None),
                     Err(throw) => Err(throw.into()),
@@ -323,13 +358,18 @@ impl Scopes {
             };
         }
         let answer = self.answer(got);
+        loaded
+            .into_iter()
+            .for_each(|blob| self.process.unlock(blob));
         self.process.ids.release(handle);
         answer
     }
 
-    /// `GetBioseqHandles` of the prefetch: the first source that has an id wins; a throw leaves the
-    /// ids of its piece out of the map (OM/scope_impl.cpp:3286-3366).
-    pub(crate) fn bulk(
+    /// The prefetch: `GetBioseqHandles`, where the first source that has an id wins and a throw
+    /// leaves the ids of its piece out of the map (OM/scope_impl.cpp:3286-3366); then the blobs are
+    /// linked to a virtual Bioseq, up to the first id without one: they stay loaded until the reset
+    /// (c++/src/algo/blast/api/blast_aux.cpp:1111-1152, OM/seq_map.cpp:1076-1094).
+    pub(crate) fn prefetch(
         &mut self,
         db: &dyn Database,
         scope: ScopeId,
@@ -346,7 +386,10 @@ impl Scopes {
             rest = &sorted;
         }
         let whole = rest.len() <= ONE_PIECE;
-        while !rest.is_empty() {
+        // One lock for each id that has a blob.
+        let mut locked = FxHashMap::default();
+        let mut thrown = Ok(());
+        while !rest.is_empty() && thrown.is_ok() {
             let size = if whole || rest.len() <= LAST_PIECE {
                 rest.len()
             } else {
@@ -354,9 +397,40 @@ impl Scopes {
             };
             let (piece, after) = rest.split_at(size);
             rest = after;
-            self.bulk_piece(db, scope, piece)?;
+            thrown = self.bulk_piece(db, scope, piece, &mut locked);
         }
-        Ok(())
+        let (own, process) = (&mut self.scopes[scope], &mut self.process);
+        let handles: Vec<Option<Handle>> = ids.iter().map(|id| process.ids.find(id)).collect();
+        if thrown.is_ok() {
+            for handle in handles.iter().flatten() {
+                match own.map.get(handle).map(|entry| entry.found) {
+                    Some(Ok(Some(bioseq))) => {
+                        if let Some(source) = own.source_of(process, bioseq) {
+                            source.link(process, db, bioseq);
+                        }
+                    }
+                    Some(Err(_)) => {}
+                    _ => break,
+                }
+            }
+        }
+        // The handles go in the order of `ids`, a repeated one at its last place.
+        let mut last: FxHashMap<Handle, usize> = FxHashMap::default();
+        last.extend(
+            handles
+                .iter()
+                .zip(0..)
+                .filter_map(|(handle, at)| Some(((*handle)?, at))),
+        );
+        for (handle, at) in handles.iter().zip(0..) {
+            if let Some(handle) = handle.filter(|handle| last[handle] == at) {
+                if let Some(bioseq) = locked.remove(&handle) {
+                    let source = own.source_of(process, bioseq).expect("a blob's source");
+                    source.give_back(process, bioseq);
+                }
+            }
+        }
+        thrown
     }
 
     fn bulk_piece(
@@ -364,34 +438,45 @@ impl Scopes {
         db: &dyn Database,
         scope: ScopeId,
         ids: &[&ParsedSeqId],
+        locked: &mut FxHashMap<Handle, BioseqId>,
     ) -> Result<(), Throw> {
         let (own, process) = (&mut self.scopes[scope], &mut self.process);
         let mut answers: FxHashMap<Handle, Result<Option<BioseqId>, Reason>> = FxHashMap::default();
         let mut asked: Vec<(Handle, &ParsedSeqId)> = Vec::with_capacity(ids.len());
+        let mut thrown = None;
         for &id in ids {
             let handle = process.ids.intern(id);
-            let found = own
-                .map
-                .get(&handle)
-                .is_some_and(|entry| entry.found != Ok(None));
-            if found || answers.insert(handle, Ok(None)).is_some() {
+            let found = own.map.get(&handle).map_or(Ok(None), |entry| entry.found);
+            if let Ok(Some(bioseq)) = found {
+                let is_blob = matches!(process.bioseq(bioseq).origin, Origin::Loader(_));
+                if thrown.is_none() && is_blob && !locked.contains_key(&handle) {
+                    match process.lock(db, bioseq) {
+                        Ok(()) => drop(locked.insert(handle, bioseq)),
+                        Err(throw) => thrown = Some(throw),
+                    }
+                }
+            }
+            if found != Ok(None) || answers.insert(handle, Ok(None)).is_some() {
                 process.ids.release(handle);
             } else {
                 asked.push((handle, id));
             }
         }
         let mut left = asked.clone();
-        let mut thrown = None;
         for (_, source) in &mut own.sources {
-            if left.is_empty() {
+            if left.is_empty() || thrown.is_some() {
                 break;
             }
             match source.bulk(process, db, &mut left) {
-                Ok(got) => answers.extend(left.iter().map(|&(handle, _)| handle).zip(got)),
-                Err(Stop::Throws(throw)) => {
-                    thrown = Some(throw);
-                    break;
+                Ok(got) => {
+                    for (&(handle, _), got) in left.iter().zip(got) {
+                        if let (Ok(Some(bioseq)), Some(_)) = (got, source.loader) {
+                            locked.insert(handle, bioseq);
+                        }
+                        answers.insert(handle, got);
+                    }
                 }
+                Err(Stop::Throws(throw)) => thrown = Some(throw),
                 Err(Stop::Undetermined(_)) => unreachable!("a piece answers id by id"),
             }
             left.retain(|(handle, _)| answers[handle] == Ok(None));
@@ -444,9 +529,6 @@ impl Scopes {
         empty(&mut own.map);
         for (_, source) in &mut own.sources {
             source.clear(process);
-        }
-        for loader in own.sources.iter().filter_map(|(_, source)| source.loader) {
-            process.unlock(loader);
         }
     }
 

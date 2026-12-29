@@ -319,7 +319,7 @@ fn replays_the_model() {
                         .collect();
                     let got = play
                         .state
-                        .bulk(&db, scope(), &ids.iter().collect::<Vec<_>>());
+                        .prefetch(&db, scope(), &ids.iter().collect::<Vec<_>>());
                     let outcome = got.map_or_else(
                         |throw| play.text(&Answer::Throws(throw), &ids[0], ""),
                         |()| "ok".into(),
@@ -498,7 +498,7 @@ fn measures_an_operation() {
                     .map(|hit| db.id((batch * hits + hit) % 900_000))
                     .collect();
                 state
-                    .bulk(&db, scope, &ids.iter().collect::<Vec<_>>())
+                    .prefetch(&db, scope, &ids.iter().collect::<Vec<_>>())
                     .unwrap();
                 state.resolve(&db, scope, &own);
                 for id in &ids {

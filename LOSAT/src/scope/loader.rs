@@ -1,5 +1,7 @@
 //! The BLAST database data loader: the OIDs that it remembers (`m_Ids`) and its loaded blobs.
 
+use std::collections::VecDeque;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::ids::{Handle, Handles};
@@ -30,13 +32,23 @@ pub(super) struct Bioseq {
     pub(super) resolved: bool,
     /// Its synonyms were asked in this scope (OM/scope_impl.cpp:3160-3198).
     pub(super) synonyms: bool,
+    /// A prefetch keeps it (`m_UsedByTSE`).
+    pub(super) linked: bool,
+    /// The sources that hold it, and its loader while it is loaded.
     holders: u32,
+    /// The handle that a loader's blob was asked by (BDB/bdbloader.cpp:209, 446).
+    asked: Handle,
+    loaded: bool,
+    /// What keeps a loaded blob from the loader's cache (`m_LockCounter`).
+    locks: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Slot {
     handle: Handle,
     oid: u32,
+    /// Only if a blob was loaded again was the handle registered; else the index answers.
+    unsure: bool,
     older: u32,
     newer: u32,
 }
@@ -73,26 +85,29 @@ impl RememberedIds {
         }
     }
 
-    fn peek(&self, handle: Handle) -> Option<u32> {
-        self.at.get(&handle).map(|&at| self.slots[at as usize].oid)
+    fn peek(&self, handle: Handle) -> Option<(u32, bool)> {
+        let slot = &self.slots[*self.at.get(&handle)? as usize];
+        Some((slot.oid, slot.unsure))
     }
 
-    fn get(&mut self, handle: Handle) -> Option<u32> {
+    fn get(&mut self, handle: Handle) -> Option<(u32, bool)> {
         let at = *self.at.get(&handle)?;
         self.unlink(at);
         self.link_newest(at);
-        Some(self.slots[at as usize].oid)
+        self.peek(handle)
     }
 
-    fn put(&mut self, handle: Handle, oid: u32, ids: &mut Handles) {
+    fn put(&mut self, handle: Handle, oid: u32, unsure: bool, ids: &mut Handles) {
         if self.get(handle).is_some() {
-            self.slots[self.newest as usize].oid = oid;
+            let slot = &mut self.slots[self.newest as usize];
+            (slot.oid, slot.unsure) = (oid, unsure);
             return;
         }
         ids.hold(handle);
         let slot = Slot {
             handle,
             oid,
+            unsure,
             older: NONE,
             newer: NONE,
         };
@@ -118,9 +133,14 @@ impl RememberedIds {
 #[derive(Clone, Debug)]
 struct Loader {
     remembered: RememberedIds,
-    /// The blobs by (OID, asked id) (BDB/bdbloader.cpp:209, 446), each with its last use.
-    blobs: FxHashMap<(u32, Handle), (BioseqId, u64)>,
-    uses: u64,
+    /// The blobs that are loaded or in a scope, by (OID, asked id) (BDB/bdbloader.cpp:209, 446).
+    blobs: FxHashMap<(u32, Handle), BioseqId>,
+    /// `m_Blob_Cache`: the loaded blobs without a lock, the oldest first, each with the number of
+    /// its release: those of one number were released in the order of addresses.
+    unlocked: VecDeque<(BioseqId, u64)>,
+    releases: u64,
+    /// The keys of blobs that such an order may have kept.
+    maybe_loaded: FxHashSet<(u32, Handle)>,
 }
 
 /// What outlives a scope: the handles, the Bioseqs and the loaders.
@@ -143,7 +163,9 @@ impl Process {
         self.loaders.push(Loader {
             remembered,
             blobs: FxHashMap::default(),
-            uses: 0,
+            unlocked: VecDeque::new(),
+            releases: 0,
+            maybe_loaded: FxHashSet::default(),
         });
         self.loaders.len() as u8 - 1
     }
@@ -177,7 +199,11 @@ impl Process {
             handles,
             resolved: false,
             synonyms: false,
+            linked: false,
             holders: 1,
+            asked: 0,
+            loaded: false,
+            locks: 0,
         };
         let id = self.free.pop().unwrap_or(self.bioseqs.len() as BioseqId);
         match self.bioseqs.get_mut(id as usize) {
@@ -194,13 +220,119 @@ impl Process {
     pub(super) fn release(&mut self, id: BioseqId) {
         let bioseq = self.bioseq_mut(id);
         bioseq.holders -= 1;
-        if bioseq.holders == 0 {
-            let bioseq = self.bioseqs[id as usize].take().expect("a held Bioseq");
-            self.free.push(id);
-            bioseq
-                .handles
-                .iter()
-                .for_each(|&handle| self.ids.release(handle));
+        if bioseq.holders > 0 {
+            return;
+        }
+        let bioseq = self.bioseqs[id as usize].take().expect("a held Bioseq");
+        self.free.push(id);
+        if let Origin::Loader(loader) = bioseq.origin {
+            let blobs = &mut self.loaders[loader as usize].blobs;
+            blobs.remove(&(bioseq.number, bioseq.asked));
+            self.ids.release(bioseq.asked);
+        }
+        let handles = bioseq.handles.iter();
+        handles.for_each(|&handle| self.ids.release(handle));
+    }
+
+    /// A blob gets a lock; one that was dropped is loaded again, and registers its ids again
+    /// (OM/scope_info.cpp:578-600, BDB/bdbloader.cpp:449-462). Queries and subjects have none.
+    pub(super) fn lock(&mut self, db: &dyn Database, id: BioseqId) -> Result<(), Throw> {
+        let bioseq = self.bioseq(id);
+        let Origin::Loader(loader) = bioseq.origin else {
+            return Ok(());
+        };
+        let (oid, asked, locks) = (bioseq.number, bioseq.asked, bioseq.locks);
+        if !bioseq.loaded {
+            let record = db.record(loader, oid)?;
+            self.register(loader, oid, asked, &record);
+            db.letters(loader, oid)?;
+            self.bioseq_mut(id).loaded = true;
+            self.hold(id);
+        } else if locks == 0 {
+            // OM/data_source.cpp:2374-2392
+            self.loaders[loader as usize]
+                .unlocked
+                .retain(|&(other, _)| other != id);
+        }
+        self.bioseq_mut(id).locks += 1;
+        Ok(())
+    }
+
+    /// A lock goes; the last leaves the blob to the loader's cache of ten.
+    pub(super) fn unlock(&mut self, id: BioseqId) {
+        if let Some(loader) = self.drop_lock(id) {
+            self.keep_unlocked(loader, &[id]);
+        }
+    }
+
+    /// The loader whose blob has lost its last lock.
+    fn drop_lock(&mut self, id: BioseqId) -> Option<u8> {
+        let bioseq = self.bioseq_mut(id);
+        let Origin::Loader(loader) = bioseq.origin else {
+            return None;
+        };
+        bioseq.locks -= 1;
+        (bioseq.locks == 0).then_some(loader)
+    }
+
+    /// The end of a scope's locks, all at one time: `m_TSE_LockSet` lets them go in the order of
+    /// addresses (OM/scope_info.cpp:636-646, c++/include/objmgr/impl/tse_lock.hpp:162).
+    pub(super) fn unlock_all(&mut self, loader: u8, locked: &[BioseqId]) {
+        let last = |id: &BioseqId| self.drop_lock(*id).is_some();
+        let released: Vec<BioseqId> = locked.iter().copied().filter(last).collect();
+        self.keep_unlocked(loader, &released);
+    }
+
+    /// `x_ReleaseLastTSELock` (OM/data_source.cpp:2326-2370).
+    fn keep_unlocked(&mut self, loader: u8, released: &[BioseqId]) {
+        let own = &mut self.loaders[loader as usize];
+        own.releases += 1;
+        let number = own.releases;
+        own.unlocked.extend(released.iter().map(|&id| (id, number)));
+        if own.unlocked.len() >= UNLOCKED_BLOBS {
+            let gone = std::mem::take(&mut own.maybe_loaded);
+            gone.iter().for_each(|&(_, asked)| self.ids.release(asked));
+        }
+        let own = &mut self.loaders[loader as usize];
+        let mut excess = own.unlocked.len().saturating_sub(UNLOCKED_BLOBS);
+        let mut dropped = Vec::new();
+        while excess > 0 {
+            let number = own.unlocked[0].1;
+            let tied = own.unlocked.partition_point(|&(_, other)| other <= number);
+            let unsure = tied > excess;
+            dropped.extend(own.unlocked.drain(..tied).map(|(id, _)| (id, unsure)));
+            excess = excess.saturating_sub(tied);
+        }
+        for (id, unsure) in dropped {
+            let bioseq = self.bioseq_mut(id);
+            bioseq.loaded = false;
+            let key = (bioseq.number, bioseq.asked);
+            if unsure {
+                self.ids.hold(key.1);
+                self.loaders[loader as usize].maybe_loaded.insert(key);
+            }
+            self.release(id);
+        }
+    }
+
+    /// Every id of every line, before the letters (BDB/cached_sequence.cpp:46-110). Where the blob
+    /// may still have been loaded, only what both cases remember is sure.
+    fn register(&mut self, loader: u8, oid: u32, asked: Handle, record: &Record) {
+        let own = &mut self.loaders[loader as usize];
+        let maybe = own.maybe_loaded.remove(&(oid, asked));
+        if maybe {
+            self.ids.release(asked);
+        }
+        for held in record.lines.deflines.iter().flat_map(|line| &line.ids) {
+            let handle = self.ids.intern(held);
+            let (oid, unsure) = match own.remembered.peek(handle) {
+                Some((other, _)) if maybe && other != oid => (UNSURE, false),
+                Some((_, unsure)) if maybe => (oid, unsure),
+                None if maybe => (oid, true),
+                _ => (oid, false),
+            };
+            own.remembered.put(handle, oid, unsure, &mut self.ids);
+            self.ids.release(handle);
         }
     }
 
@@ -226,8 +358,11 @@ impl Process {
     ) -> Result<Option<u32>, Stop> {
         let remembered = &mut self.loaders[loader as usize].remembered;
         match remembered.get(asked) {
-            Some(UNSURE) => return Err(Stop::Undetermined(Reason::LoadOrder)),
-            Some(oid) => return Ok(Some(oid)),
+            Some((UNSURE, _)) => return Err(Stop::Undetermined(Reason::LoadOrder)),
+            Some((oid, true)) if db.oid(loader, id)? != Some(oid) => {
+                return Err(Stop::Undetermined(Reason::LoadOrder))
+            }
+            Some((oid, _)) => return Ok(Some(oid)),
             None => {}
         }
         // From 127 on a chain number without a chain-id finds no record (rule 2.19: NCBI's runs).
@@ -248,12 +383,12 @@ impl Process {
         {
             return Ok(None);
         }
-        remembered.put(asked, oid, &mut self.ids);
+        remembered.put(asked, oid, false, &mut self.ids);
         Ok(Some(oid))
     }
 
-    /// `GetRecords` (BDB/bdbloader.cpp:230-290, 441-462): the blob of `asked`, which the loader's
-    /// cache holds.
+    /// `GetRecords` (BDB/bdbloader.cpp:230-290, 441-462): the blob of `asked`, with a lock for the
+    /// caller.
     pub(super) fn load(
         &mut self,
         db: &dyn Database,
@@ -266,13 +401,10 @@ impl Process {
         let Some(oid) = self.oid(db, loader, id, asked)? else {
             return Ok(None);
         };
-        let own = &mut self.loaders[loader as usize];
-        own.uses += 1;
-        if let Some((bioseq, used)) = own.blobs.get_mut(&(oid, asked)) {
-            *used = own.uses;
-            return Ok(Some(*bioseq));
+        if let Some(&blob) = self.loaders[loader as usize].blobs.get(&(oid, asked)) {
+            self.lock(db, blob)?;
+            return Ok(Some(blob));
         }
-        let used = own.uses;
         let record = db.record(loader, oid)?;
         // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1332-1357
         let Some(line) = record.lines.bioseq_defline(id) else {
@@ -283,21 +415,15 @@ impl Process {
             }
             .into());
         };
-        // Every id of every line, before the letters (BDB/cached_sequence.cpp:46-110).
-        for held in record.lines.deflines.iter().flat_map(|line| &line.ids) {
-            let handle = self.ids.intern(held);
-            self.loaders[loader as usize]
-                .remembered
-                .put(handle, oid, &mut self.ids);
-            self.ids.release(handle);
-        }
+        self.register(loader, oid, asked, &record);
         db.letters(loader, oid)?;
-        let bioseq = self.add_bioseq(Origin::Loader(loader), oid, record, line as u32);
+        let blob = self.add_bioseq(Origin::Loader(loader), oid, record, line as u32);
         self.ids.hold(asked);
-        self.loaders[loader as usize]
-            .blobs
-            .insert((oid, asked), (bioseq, used));
-        Ok(Some(bioseq))
+        let bioseq = self.bioseq_mut(blob);
+        (bioseq.asked, bioseq.loaded, bioseq.locks) = (asked, true, 1);
+        let blobs = &mut self.loaders[loader as usize].blobs;
+        blobs.insert((oid, asked), blob);
+        Ok(Some(blob))
     }
 
     /// The loads of a piece in the order of `CSeq_id_Handle::operator<`
@@ -321,18 +447,24 @@ impl Process {
             for &(handle, id) in tied {
                 let got = match self.load(db, loader, handle, id) {
                     Err(Stop::Undetermined(why)) => Err(why),
-                    got => Ok(got?),
+                    Err(throw) => {
+                        // The map of the locks goes from its last key to its first.
+                        let locked = loaded.into_iter().rev().filter_map(Result::ok).flatten();
+                        locked.for_each(|blob| self.unlock(blob));
+                        return Err(throw);
+                    }
+                    Ok(Some(blob)) if unsure.contains(&handle) => {
+                        self.unlock(blob);
+                        Err(Reason::LoadOrder)
+                    }
+                    Ok(got) => Ok(got),
                 };
-                loaded.push(if unsure.contains(&handle) {
-                    Err(Reason::LoadOrder)
-                } else {
-                    got
-                });
+                loaded.push(got);
             }
             for handle in unsure {
                 self.loaders[loader as usize]
                     .remembered
-                    .put(handle, UNSURE, &mut self.ids);
+                    .put(handle, UNSURE, false, &mut self.ids);
             }
         }
         Ok(loaded)
@@ -358,6 +490,7 @@ impl Process {
                     handle,
                     remembered
                         .peek(handle)
+                        .map(|(oid, _)| oid)
                         .or_else(|| db.oid(loader, id).ok().flatten()),
                 )
             })
@@ -382,35 +515,6 @@ impl Process {
         unsure
     }
 
-    /// The end of a scope's locks: the last ten blobs stay (OM/data_source.cpp:2326-2370).
-    pub(super) fn unlock(&mut self, loader: u8) {
-        let blobs = &mut self.loaders[loader as usize].blobs;
-        let mut out = Vec::new();
-        if blobs.len() > UNLOCKED_BLOBS {
-            let mut uses: Vec<u64> = blobs.values().map(|&(_, used)| used).collect();
-            let at = uses.len() - UNLOCKED_BLOBS;
-            let first = *uses.select_nth_unstable(at).1;
-            blobs.retain(|&(_, asked), &mut (bioseq, used)| {
-                if used < first {
-                    out.push((asked, bioseq));
-                }
-                used >= first
-            });
-            if blobs.capacity() > 64 {
-                blobs.shrink_to(2 * UNLOCKED_BLOBS);
-            }
-        }
-        let kept: Vec<BioseqId> = blobs.values().map(|&(bioseq, _)| bioseq).collect();
-        for bioseq in kept {
-            let bioseq = self.bioseq_mut(bioseq);
-            (bioseq.resolved, bioseq.synonyms) = (false, false);
-        }
-        for (asked, bioseq) in out {
-            self.ids.release(asked);
-            self.release(bioseq);
-        }
-    }
-
     #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         let handles: usize = self
@@ -423,9 +527,10 @@ impl Process {
             .loaders
             .iter()
             .map(|own| {
-                own.remembered.slots.capacity() * 16
+                own.remembered.slots.capacity() * 20
                     + own.remembered.at.capacity() * 10
-                    + own.blobs.capacity() * 27
+                    + own.blobs.capacity() * 13
+                    + own.maybe_loaded.capacity() * 9
             })
             .sum();
         self.ids.bytes() + self.bioseqs.capacity() * size_of::<Option<Bioseq>>() + handles + loaders

@@ -4393,7 +4393,7 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
 
 /// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with deltablast's
 /// scopes of the run (each searched query its own input record), and their searched queries.
-fn scoped_batches(
+pub(super) fn scoped_batches(
     fasta: &[u8],
     sizes: &[usize],
 ) -> (

@@ -11197,7 +11197,7 @@ struct DomainResults<'a> {
     /// The walk of `-db` that loads the `-db` `Hit`s of the report that the section's arrival
     /// makes (`blast_xml::BlastpXml::db_walk`): the made reports and their records
     /// (`report_prep::ReportedPrefetch`) of the `-db` call of the section's query that the run
-    /// reports next, which joins the section (`PsiRoundIo::follows_section`); `None` at the
+    /// reports next, which joins the section (`HeldJoin::JoinsSections`); `None` at the
     /// section's search and prefetch, and where no such call follows it.
     db_walk: Option<(
         &'a [crate::report::db_subject::HeldMade],

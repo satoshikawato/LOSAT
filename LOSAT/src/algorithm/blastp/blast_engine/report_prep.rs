@@ -1601,9 +1601,9 @@ pub(super) fn prefetch_reported_subjects(
     // the batch's prefetch, before which no `-db` load comes; with rounds, the batch's sections
     // come in a row before its round 1's prefetch, each making the report held before it, so that
     // the first makes the `-db` `Hit`s that the batch before held there, before that prefetch
-    // (`HeldCarry::made_first`), and with several queries in the batch the first query's result
-    // of round 1 makes the last section's report, whose domain `Hit`s the next batch's first
-    // section's walk, or the rounds' epilog, makes first, `psi_round::note_section_made`).
+    // (`HeldCarry::made_first`), and with several queries in the batch a result of round 1 that
+    // does not join the last sections' report makes it, whose domain `Hit`s the next batch's first
+    // section's walk, or the rounds' epilog, makes first, `psi_round::HeldReport::arrive`).
     let held_of = reports.held_of();
     let held_carry = reports.xml2_carries.filter(|_| held);
     // The `Hit`s of the held report that the calls before handed on, and where it is made.
@@ -3869,21 +3869,20 @@ fn record_call_loads<I: IntoIterator<Item = usize>>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
 /// Whether each reported list's result joins the held report (no report is made at its arrival):
-/// the run's result before it is its query's (`PsiRoundIo::follows_query`: its round before; not
-/// its domain section, `PsiRoundIo::follows_section`, whose arrival made the `-db` report held
-/// before it), or it is of a query of the held report's Seq-id (as the writer's
-/// `XmlQuery::joins_held`). None where the call holds no report.
+/// as the writer's (`XmlQuery::joins_held`), but a round 1 that joins domain sections alone, whose
+/// arrival made the `-db` report held before them (`HeldJoin::joins_db_hits`). None where the call
+/// holds no report.
 fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool> {
     if !held {
         return Vec::new();
     }
     (0..lists)
         .map(|query| {
+            let by_queries =
+                crate::blastinput::query_batch::xml_show_of(reports.query_scopes, query).joins_held;
             reports
                 .psi_round
-                .is_some_and(|io| io.follows_query && !io.follows_section)
-                || crate::blastinput::query_batch::xml_show_of(reports.query_scopes, query)
-                    .joins_held
+                .map_or(by_queries, |io| io.held_join.joins_db_hits(by_queries))
         })
         .collect()
 }

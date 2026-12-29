@@ -124,12 +124,9 @@ pub(crate) struct BlastpXml<'a> {
     /// rounds, `BlastpReports::all_searched_queries`): a result may show an earlier query of its
     /// batch that the call does not hold (`query_batch::XmlShow::before`). `None` elsewhere.
     pub run_queries: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
-    /// A round's call whose query's result the run reported last (`psi_round`,
-    /// `PsiRoundIo::follows_query`: its round before, its subject before, its domain section):
-    /// its result joins the held report of the query (`XmlQuery::joins_held`), as NCBI's
-    /// accumulated results of one Seq-id (blast_format.cpp:2362-2389; the XML2 and JSON documents
-    /// of an iterative search hold each query's report, `Xml2Run::holds_back`).
-    pub follows_query: bool,
+    /// How a round's result meets the held report (`PsiRoundIo::held_join`; the XML2 and JSON
+    /// documents of an iterative search hold each query's report, `Xml2Run::holds_back`).
+    pub held_join: crate::algorithm::psiblast::rounds::HeldJoin,
     /// PHI-BLAST's results (`report_write::phi_xml_results`), one per pattern occurrence of a
     /// batch's query: the lists, statistics, messages, masks and records of the document are the
     /// results' then, each shown as its batch's first query; `None`: one result per query.
@@ -478,7 +475,7 @@ fn write_documents<W: StructuredXml>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
         // The arrival of a result that does not join the held database report: NCBI makes that
         // report now, after this query's warnings and its batch's prefetch.
-        let joins = show.joins_held || xml.follows_query;
+        let joins = xml.held_join.joins(show.joins_held);
         let start = buf.len();
         // The held report made at this arrival, written as the arriving report's document writes
         // the report held before it (`StructuredXml::write_made`).
@@ -563,7 +560,7 @@ fn write_documents<W: StructuredXml>(
             message: texts[q_idx].message.as_deref(),
             result: crate::report::blast_xml::ResultSet::of_batch(xml.searched[q_idx]),
             masks: &xml.masks[q_idx],
-            joins_held: show.joins_held || xml.follows_query,
+            joins_held: joins,
             found: found.is_some(),
         };
         // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of the

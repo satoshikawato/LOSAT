@@ -359,20 +359,8 @@ pub(crate) struct PsiRoundIo {
     /// (deltablast_app.cpp:569-577 reads the function's round-1 result, `results_1st_query`).
     pub(crate) first_round_ancillary: Option<super::pssm::PssmAncillary>,
     pub(crate) outcome: std::sync::Mutex<Option<RoundOutcome>>,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
-    /// The run's result reported before this call's is its query's (its round before, its
-    /// subject before in deltablast's round 1 of `-subject`, or its section of deltablast's
-    /// `-show_domain_hits` before round 1): the result joins the XML2 and JSON report that NCBI's
-    /// formatter holds for its Seq-id (`BlastpXml::follows_query`), as the next `Iteration` of
-    /// that report. Not deltablast's round 2 after round 1 of a batch of several queries, which
-    /// ends with the batch's last query's result.
-    pub(crate) follows_query: bool,
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
-    /// deltablast's `-show_domain_hits`: the result reported before this call's is its query's
-    /// domain section (`follows_query` too), whose arrival made the `-db` report held before it
-    /// (the section's `Hit`s are the domain database's): this call's walk makes that report at its
-    /// arrival, after the batch's prefetch as the section's arrival was with one round.
-    pub(crate) follows_section: bool,
+    /// How the call's result meets the XML2 and JSON report that NCBI's formatter holds.
+    pub(crate) held_join: HeldJoin,
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
     /// deltablast's `-show_domain_hits` with one round, a `-db` call: the `-db` Bioseqs that the
     /// prefetch of the batch's domain results, which NCBI runs in the batch's scope before the
@@ -390,6 +378,40 @@ pub(crate) struct PsiRoundIo {
     /// the round driver tells whether the archive's own run would make the same
     /// (`blastp::blast_engine::psi_round::archives_at_boundary`); `false` for every other call.
     pub(crate) archive_keys: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2399
+/// How a round's result meets the XML2 and JSON report that NCBI's formatter holds where it
+/// arrives (`m_AccumulatedResults`), in the order of the run's results.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HeldJoin {
+    /// As the order of the run's queries tells (`XmlShow::joins_held`).
+    #[default]
+    ByQueries,
+    /// It makes the held report and leads the next.
+    Leads,
+    /// It joins the held report, as its next `Search`.
+    Joins,
+    /// It joins a held report of deltablast's `-show_domain_hits` sections alone, whose first
+    /// section's arrival made the `-db` report held before it: the `-db` `Hit`s that the run still
+    /// carries are that earlier report's.
+    JoinsSections,
+}
+
+impl HeldJoin {
+    /// Whether the result joins the held report; `by_queries`: `XmlShow::joins_held`.
+    pub(crate) fn joins(self, by_queries: bool) -> bool {
+        match self {
+            Self::ByQueries => by_queries,
+            Self::Leads => false,
+            Self::Joins | Self::JoinsSections => true,
+        }
+    }
+
+    /// Whether the result joins the report of the `-db` `Hit`s that the run carries.
+    pub(crate) fn joins_db_hits(self, by_queries: bool) -> bool {
+        self != Self::JoinsSections && self.joins(by_queries)
+    }
 }
 
 impl PsiRoundIo {

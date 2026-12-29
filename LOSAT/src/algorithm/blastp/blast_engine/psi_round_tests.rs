@@ -272,7 +272,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         scope_next: None,
         record_hits: &record_hits,
         apart: &[],
-        followed: false,
+        dropped: None,
         before_prefetch: false,
         prefetch: super::super::DomainPrefetch::Batch(0),
         batch_others: super::super::BatchOthers::default(),
@@ -334,7 +334,7 @@ fn a_domain_section_takes_the_walk_of_its_query_s_failed_call() {
         scope_next: None,
         record_hits: &record_hits,
         apart: &[],
-        followed: false,
+        dropped: None,
         before_prefetch: true,
         prefetch: super::super::DomainPrefetch::Batch(0),
         batch_others: super::super::BatchOthers::default(),
@@ -434,48 +434,94 @@ fn ncbi_s_own_error_of_round_one_follows_the_domain_sections() {
     )));
 }
 
-// Line PS, PS15b-7 (deltablast -show_domain_hits -num_iterations 0 with batches of several
-// queries whose batch's last query has domain Hits, NCBI BLAST+ 2.17.0 rows
-// `db.dl15b6.hm.it0.b2sw.15` and `.16`): the first query's round 1 follows the last section of its
-// batch, another query's, and its arrival makes that section's report; the section's domain
-// `Hit`s that the run's carry still holds are that report's, made first by the next walk of the
-// domain database (`HeldCarry::made_first`), whose writer (the next batch's first section's) then
-// reads none of them as its own report's (`blast_xml::own_made_at`). Taking them as its own failed
-// that section's report after output ("keeps 0 Hits where NCBI makes 3"). A round that follows
-// its own section joins its report, whose domain `Hit`s the next section's arrival makes.
+// deltablast -show_domain_hits -num_iterations 0 (NCBI BLAST+ 2.17.0): the batch's sections come
+// first, then its round 1s, and each result joins the held report where its Seq-id matches the
+// report's first result's. A round 1 that makes a report with sections hands their domain `Hit`s
+// on as made first (`HeldCarry::made_first`; line PS, PS15b-7: taken as its own, they failed the
+// next batch's first section's report after output).
 #[test]
-fn a_round_after_another_query_s_section_hands_its_domain_hits_on_as_made_first() {
+fn a_result_joins_the_held_report_by_seq_id_across_sections_and_round_ones() {
+    use super::super::tests::scoped_batches;
     use crate::algorithm::blastp::held_report::{HeldCarries, HeldOf};
-    use crate::report::db_subject::{HeldCarry, HeldHit};
-    let noted = |before: Option<(usize, bool)>, query: usize| {
-        let carries = HeldCarries::default();
-        let hits = (0..3)
-            .map(|ordinal| HeldHit {
-                subject: None,
-                ordinal,
-                written: None,
-            })
-            .collect();
-        carries.put_held_hits(
-            HeldOf::Domain,
-            HeldCarry {
-                hits,
-                ..HeldCarry::default()
-            },
-        );
-        note_section_made(&carries, before, query);
-        assert!(!carries.take_held_hits(HeldOf::Db).made_first);
-        let domain = carries.take_held_hits(HeldOf::Domain);
-        assert_eq!(domain.hits.len(), 3);
-        domain.made_first
+    use HeldJoin::{Joins, JoinsSections, Leads};
+    // Each round 1's join, and whether it notes the sections' `Hit`s as made first; the sections'.
+    let arrivals = |fasta: &[u8]| {
+        let queries = fasta.iter().filter(|&&letter| letter == b'>').count();
+        let (batches, searched) = scoped_batches(fasta, &[queries]);
+        let mut held = HeldReport::before(&batches, &searched, 0);
+        let mut arrive = |query, section| {
+            let carries = HeldCarries::default();
+            let join = held.arrive(query, section, &carries);
+            assert!(!carries.take_held_hits(HeldOf::Db).made_first);
+            (join, carries.take_held_hits(HeldOf::Domain).made_first)
+        };
+        let sections: Vec<_> = (0..queries).map(|query| arrive(query, true)).collect();
+        assert!(sections.iter().all(|&(_, noted)| !noted));
+        // The sections alone join as the writer reads it from the order of the queries.
+        for (query, &(join, _)) in sections.iter().enumerate() {
+            let show = QueryScopes::xml_show(batches.query_scopes.as_ref(), query);
+            assert_eq!(join != Leads, show.joins_held);
+        }
+        let rounds: Vec<_> = (0..queries).map(|query| arrive(query, false)).collect();
+        (rounds, batches.sections_dropped_run(0..queries).is_some())
     };
-    // The first query's round 1 after the batch's last section, of query 1.
-    assert!(noted(Some((1, true)), 0));
-    // A round after its own query's section (one round, or a batch of one query).
-    assert!(!noted(Some((0, true)), 0));
-    // A round after another query's round, or the run's first result.
-    assert!(!noted(Some((1, false)), 0));
-    assert!(!noted(None, 0));
+    // One Seq-id, also in another spelling: one report, made after the batch is dropped.
+    let one = (vec![(JoinsSections, false), (Joins, false)], true);
+    assert_eq!(arrivals(b">lcl|z a\nMKV\n>lcl|z b\nMKV\n"), one);
+    assert_eq!(
+        arrivals(b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001| b\nMKV\n"),
+        one
+    );
+    // z y: the first round 1 makes the last section's report.
+    assert_eq!(
+        arrivals(b">lcl|z a\nMKV\n>lcl|y b\nMKV\n"),
+        (vec![(Leads, true), (Leads, false)], false)
+    );
+    // z y z: the first round 1 joins the third query's section, the second makes that report.
+    assert_eq!(
+        arrivals(b">lcl|z a\nMKV\n>lcl|y b\nMKV\n>lcl|z c\nMKV\n"),
+        (
+            vec![(JoinsSections, false), (Leads, true), (Leads, false)],
+            false
+        )
+    );
+    // A, A.1, y, A.2: the round 1 of A joins the section of A.2, whose Seq-id A.1 does not match.
+    assert_eq!(
+        arrivals(
+            b">ref|NP_000001| a\nMKV\n>ref|NP_000001.1| b\nMKV\n>lcl|y c\nMKV\n\
+              >ref|NP_000001.2| d\nMKV\n"
+        ),
+        (
+            vec![
+                (JoinsSections, false),
+                (Leads, true),
+                (Leads, false),
+                (Leads, false)
+            ],
+            false
+        )
+    );
+}
+
+// With one round, and in a batch of one query, each round 1 follows its own query's section.
+#[test]
+fn a_round_one_joins_its_own_section_and_the_next_section_makes_the_report() {
+    use super::super::tests::scoped_batches;
+    use crate::algorithm::blastp::held_report::{HeldCarries, HeldOf};
+    let (batches, searched) =
+        scoped_batches(b">lcl|z a\nMKV\n>lcl|z b\nMKV\n>lcl|y c\nMKV\n", &[1, 1, 1]);
+    let carries = HeldCarries::default();
+    for (query, section, round) in [
+        (0, HeldJoin::Leads, HeldJoin::JoinsSections),
+        (1, HeldJoin::Joins, HeldJoin::Joins),
+        (2, HeldJoin::Leads, HeldJoin::JoinsSections),
+    ] {
+        let mut held = HeldReport::before(&batches, &searched, query);
+        assert_eq!(held.arrive(query, true, &carries), section);
+        assert_eq!(held.arrive(query, false, &carries), round);
+        assert_eq!(held.arrive(query, false, &carries), HeldJoin::Joins);
+    }
+    assert!(!carries.take_held_hits(HeldOf::Domain).made_first);
 }
 
 // PS8a-5: the PSSM reads a database subject's stored residues (`ShownLetters::Stored`) where they

@@ -42,8 +42,8 @@ use crate::algorithm::psiblast::pssm::{
 };
 use crate::algorithm::psiblast::pssm_save::AsnText;
 use crate::algorithm::psiblast::rounds::{
-    HandleIndex, InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles, RoundOutcome,
-    SetKey,
+    HandleIndex, HeldJoin, InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles,
+    RoundOutcome, SetKey,
 };
 use crate::algorithm::pssm_search::PsiSearch;
 use crate::algorithm::tblastx::lookup::QueryContext;
@@ -869,8 +869,7 @@ fn round_io(
         phi_handle,
         outcome: std::sync::Mutex::new(None),
         // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
-        follows_query: false,
-        follows_section: false,
+        held_join: HeldJoin::default(),
         domain_loads: None,
         archive_keys: false,
     }
@@ -1575,10 +1574,9 @@ struct DomainCall<'d> {
     record_hits: &'d super::RunRecords,
     /// Each format's rounds apart from the run's counts (`RoundsRun::apart`).
     apart: &'d [isize],
-    /// Another query's report follows the section in its batch: with rounds, the first query's
-    /// round 1 follows the sections of a batch of several queries, so no section is the batch's
-    /// last report (`ScopeRecords::dropped`).
-    followed: bool,
+    /// The queries whose section is in the batch's last report (`ScopeRecords::dropped`; with
+    /// rounds, `QueryBatches::sections_dropped_run`).
+    dropped: Option<crate::blastinput::query_batch::DroppedRun>,
     /// With rounds NCBI formats the batch's sections before its round 1 is prefetched
     /// (`DomainResults::before_prefetch`).
     before_prefetch: bool,
@@ -1626,7 +1624,7 @@ fn call_db_walk<'p>(
 /// section `section` makes (`DomainResults::db_walk`): that of the `-db` call that the run reports
 /// next (`next`: prefetched, `call_db_walk`; or with rounds the batch's first, which failed after
 /// it made the walk, `phase_error`), where it is of the section's query. That call's result
-/// joins the section (`PsiRoundIo::follows_section`), so its writer makes no report at its arrival,
+/// joins the section (`HeldJoin::JoinsSections`), so its writer makes no report at its arrival,
 /// and its walk's report there (at the arrival, after the batch's prefetch, with one round; before
 /// that prefetch with rounds, `HeldCarry::made_first`) is the one that the section's writer makes.
 /// `None` where the next call is another query's (a section of a batch of several queries with
@@ -1644,8 +1642,7 @@ fn section_db_walk<'p>(
 /// round 1 is prefetched (`search_delta_batch`), each in turn, the batch's first with the walk of
 /// `-db` of the call of its query that the run reports next (`next`, `section_db_walk`); a
 /// section's error is its call's (`domain_call_error`), as NCBI fails there before the prefetch.
-/// `domain`: the sections' calls (`DomainReports`), which `sections` need. Returns the query of
-/// the section reported last.
+/// `domain`: the sections' calls (`DomainReports`), which `sections` need.
 fn report_sections_first(
     sections: Vec<(
         DomainCall<'_>,
@@ -1659,10 +1656,8 @@ fn report_sections_first(
         super::ScopeRecords<'_>,
     ),
     outputs: &mut ReportOutputs<'_>,
-) -> Result<Option<usize>> {
-    let mut reported_query = None;
+) -> Result<()> {
     for (call, searched, done) in sections {
-        reported_query = Some(call.query);
         let domain = domain.expect("the domain sections' calls");
         let reported = report_call(
             searched,
@@ -1683,7 +1678,7 @@ fn report_sections_first(
             return Err(domain_call_error(error, domain, outputs)?);
         }
     }
-    Ok(reported_query)
+    Ok(())
 }
 
 /// The error of a domain section's call: as a round's (`round_call_error`, the posts of the
@@ -1875,24 +1870,67 @@ fn section_db_loads(
     DomainLoads::of(Some(read.unwrap_or(ReportRead::from(true))), loaded)
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
-/// Notes on the run's carries that the arrival of the `-db` result of query `query`, reported
-/// after the result `before` (its query, and whether it was a domain section), makes the report of
-/// a domain section of another query (with rounds, the first query's round 1 after the sections of
-/// a batch of several queries makes the last section's report): the section's domain `Hit`s, which
-/// the walk of `-db` does not load, are that report's, made first by the next walk of the domain
-/// database (the next batch's first section, as it enters its batch; else the rounds' epilog), and
-/// the writer of that walk's call reads none of them as its own (`HeldCarry::made_first`,
-/// `HeldMade::made_first`), as a section's arrival before its batch's prefetch makes the `-db`
-/// `Hit`s of the report held before it (`report_prep`).
-fn note_section_made(
-    xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
-    before: Option<(usize, bool)>,
-    query: usize,
-) {
-    if before.is_some_and(|(before, section)| section && before != query) {
-        xml2_carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Domain);
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-375,405-417
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2399
+/// The XML2 and JSON report that NCBI's formatter holds as the results of a deltablast batch
+/// arrive, its domain sections and its round 1s: a result joins it where its Seq-id matches that
+/// of the report's first result, whichever queries stand between them in the input.
+struct HeldReport<'r> {
+    searched: &'r [FastaRecord],
+    /// The query of the report's first result (NCBI's `m_AccumulatedResults[0]`); `None` where the
+    /// batch's first result joins no report.
+    lead: Option<usize>,
+    /// The report holds a domain section of this batch.
+    sections: bool,
+    /// The report holds a `-db` result.
+    rounds: bool,
+}
+
+impl<'r> HeldReport<'r> {
+    /// The report held before the batch whose first searched query is `first`: that of an earlier
+    /// batch where `first` joins it (`QueryBatches::held_lead`).
+    fn before(batches: &QueryBatches, searched: &'r [FastaRecord], first: usize) -> Self {
+        let lead = Some(batches.held_lead(first)).filter(|&lead| lead < first);
+        Self {
+            searched,
+            lead,
+            sections: false,
+            rounds: lead.is_some(),
+        }
+    }
+
+    /// The arrival of a result of `query`, its domain section (`section`) or a `-db` result. A
+    /// `-db` result that makes a report with domain sections notes on the run's carries that
+    /// their domain `Hit`s, which the walk of `-db` does not load, are that report's, made first
+    /// by the next walk of the domain database (the next batch's first section, or the rounds'
+    /// epilog; `HeldCarry::made_first`), whose call's writer reads none of them as its own.
+    fn arrive(
+        &mut self,
+        query: usize,
+        section: bool,
+        carries: &crate::algorithm::blastp::held_report::HeldCarries,
+    ) -> HeldJoin {
+        let joins = self.lead.is_some_and(|lead| {
+            lead == query
+                || super::same_held_id(
+                    &super::held_query_id(&self.searched[lead]),
+                    &super::held_query_id(&self.searched[query]),
+                )
+        });
+        let join = match (joins, self.rounds) {
+            (false, _) => HeldJoin::Leads,
+            (true, true) => HeldJoin::Joins,
+            (true, false) => HeldJoin::JoinsSections,
+        };
+        if !joins {
+            if self.sections && !section {
+                carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Domain);
+            }
+            (self.lead, self.sections, self.rounds) = (Some(query), false, false);
+        }
+        self.sections |= section;
+        self.rounds |= !section;
+        join
     }
 }
 
@@ -1944,7 +1982,7 @@ impl DomainCall<'_> {
             all_searched_queries: Some(searched_queries),
             run_batches: Some(batches),
             scope_records: Some(super::ScopeRecords {
-                dropped: scope_records.dropped.filter(|_| !self.followed),
+                dropped: self.dropped,
                 ..scope_records
             }),
             strategy_next: None,
@@ -2444,7 +2482,10 @@ fn search_delta_batch(
                 xml2_carries,
                 record_hits,
                 apart,
-                followed: !one_round && !alone,
+                dropped: match one_round {
+                    true => scope_records.dropped,
+                    false => batches.sections_dropped_run(batch_queries.clone()),
+                },
                 before_prefetch: !one_round,
                 prefetch: domain_prefetch,
                 batch_others: super::BatchOthers::default(),
@@ -2717,18 +2758,18 @@ fn search_delta_batch(
     // every `-db` report of the batch (`PsiRoundIo::domain_loads`).
     let domain_loads = (one_round && domain_reports.is_some() && scope_next.is_some())
         .then(|| std::sync::Arc::new(section_db_loads(&domain_prefetched)));
-    // The query of the result reported last, and whether it was a domain section
-    // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
-    let mut reported_query = None;
+    let mut held_report = HeldReport::before(batches, searched_queries, batch_queries.start);
     if !one_round {
         // The batch's round 1 follows its sections, which NCBI formats before its prefetch.
-        reported_query = report_sections_first(
+        for (section, _, _) in &domain_prefetched {
+            held_report.arrive(section.query, true, xml2_carries);
+        }
+        report_sections_first(
             std::mem::take(&mut domain_prefetched),
             prefetched.first().map(call_db_walk),
             (run, domain_reports.as_ref(), scope_records),
             outputs,
-        )?
-        .map(|query| (query, true));
+        )?;
     }
     let mut domain_sections = domain_prefetched.into_iter().peekable();
     write_delta_batch_archive(
@@ -2756,7 +2797,7 @@ fn search_delta_batch(
         };
         if domain_next {
             let (call, searched, done) = domain_sections.next().expect("a domain section");
-            reported_query = Some((call.query, true));
+            held_report.arrive(call.query, true, xml2_carries);
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let next = rounds.peek();
             let db_walk = section_db_walk(&call, next.map(call_db_walk));
@@ -2777,11 +2818,8 @@ fn search_delta_batch(
             continue;
         }
         let (mut call, searched, done) = rounds.next().expect("a round's call");
-        let before = reported_query.replace((call.query, false));
-        call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
-        call.io.follows_section = before == Some((call.query, true));
+        call.io.held_join = held_report.arrive(call.query, false, xml2_carries);
         call.io.domain_loads = domain_loads.clone();
-        note_section_made(xml2_carries, before, call.query);
         let record = std::slice::from_ref(&searched_queries[call.query]);
         // The scope of the call's report, as at its prefetch (`round_one_scope`).
         let round_scope = round_one_scope(
@@ -3294,11 +3332,17 @@ fn run_queries(
                             // The result before is the query's round before, but round 1 of the
                             // batch's last query before deltablast's round 2 in a batch of several,
                             // whose report round 2 joins where `QueryBatches::rounds_join`.
-                            io.follows_query = round > 1
-                                && !(delta.is_some()
-                                    && round == 2
-                                    && batch_queries.len() > 1
-                                    && !batches.rounds_join(batch_queries.clone()));
+                            io.held_join = if round == 1 {
+                                HeldJoin::ByQueries
+                            } else if delta.is_some()
+                                && round == 2
+                                && batch_queries.len() > 1
+                                && !batches.rounds_join(batch_queries.clone())
+                            {
+                                HeldJoin::Leads
+                            } else {
+                                HeldJoin::Joins
+                            };
                             // The reader's messages of the batch come with its first round
                             // (deltablast's before its domain search; PHI-BLAST's before NCBI's
                             // second `SetOptions`, `phi_second_set_options`).

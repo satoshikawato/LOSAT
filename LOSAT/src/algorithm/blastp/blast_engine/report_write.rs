@@ -905,7 +905,9 @@ fn write_xml_of<const PHI: bool>(
         }),
         query_scopes: reports.query_scopes,
         run_queries: reports.all_searched_queries,
-        follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
+        held_join: reports
+            .psi_round
+            .map_or_else(Default::default, |io| io.held_join),
         results: phi_results.as_ref().map(|results| &results.results[..]),
         dropped_queries: &args.dropped_queries,
         // Read where the `catch` of a `Hit`'s load reads its length: XML2 and JSON alone.

@@ -4336,6 +4336,14 @@ impl QueryBatches {
         }
     }
 
+    /// With rounds, the queries whose domain section (`-show_domain_hits`, formatted before the
+    /// batch's round 1s) is in the report that ends the batch of the searched queries `span`: all
+    /// where the batch is one joined run, whose round 1s and later rounds then join the sections'
+    /// report too; else none, as a round 1 of another Seq-id makes that report in NCBI's scope.
+    pub(crate) fn sections_dropped_run(&self, span: std::ops::Range<usize>) -> Option<DroppedRun> {
+        Some(self.dropped_run(span.clone())).filter(|run| run.queries() == span)
+    }
+
     /// The `DroppedRun` of the batch of the searched queries `span` (not empty): from the first of
     /// its queries whose results the held report of its last query holds (`held_lead`, the
     /// batch's first where that report starts in an earlier batch) to its end.

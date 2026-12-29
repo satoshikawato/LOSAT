@@ -3672,7 +3672,7 @@ impl DisplayFinds {
     /// The finds of an object whose queries are Bioseqs, after the prefetch of the `answers` (of
     /// every Seq-align subject id; where they are not known, no order of the reads is), or `None`
     /// where each display id of `subjects` is of one Bioseq of the request and the scope keeps no
-    /// other for one (`Subjects::shown_by`).
+    /// other for one (`Subjects::shown_by`, `Subjects::keeps_bioseqs`).
     pub(super) fn of(
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &Subjects<'_>,
@@ -3681,6 +3681,7 @@ impl DisplayFinds {
         let mut finds = DisplayFinds::default();
         let mut sources = subjects.sources.iter();
         if subjects.shown_by.is_empty()
+            && !subjects.keeps_bioseqs(scope)
             && !sources.any(|source| Self::display_shared(scope, source))
         {
             return None;
@@ -3818,9 +3819,9 @@ impl DisplayFinds {
         if own_bioseq.place() == other.place() {
             return Ok(Described::Own);
         }
-        // Not probed: a find by a weak match.
-        let weak = !with_handle_key(display, |handle| holds_handle(other, handle)).unwrap_or(false);
-        if weak {
+        // Not probed: a find by a weak match that no read before made (row `d75_ka004_0_np`).
+        let held = || with_handle_key(display, |handle| holds_handle(other, handle));
+        if kept.is_none() && !held().unwrap_or(false) {
             return Ok(Described::Unsure(vec![found]));
         }
         Ok(Described::By(found))
@@ -4640,6 +4641,16 @@ impl<'db> Subjects<'db> {
     fn kept_bioseq(&self, id: &ParsedSeqId) -> Option<usize> {
         let &index = self.by_handle.get(&handle_key(id)?)?;
         matches!(self.sources[index], SubjectSource::Bioseq(_)).then_some(index)
+    }
+
+    /// Whether NCBI's scope keeps for an id a `-subject` Bioseq loaded before in the place of the
+    /// id's own (`kept_bioseq`), which the title of a line whose display id it is then comes from
+    /// too (row `d75_ka004_0_np`: `lcl|b0`, of the Bioseq that holds `gb|AB000013.2|LOCN`, after a
+    /// read of that id found the Bioseq of `gb||LOCN`).
+    fn keeps_bioseqs(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        let of_subject_set =
+            |&index: &usize| matches!(self.sources[index], SubjectSource::Bioseq(_));
+        Self::reads_load(scope) && self.by_handle.values().any(of_subject_set)
     }
 
     /// The subject index that an id of the handle `key` of `id` (`text_key`) found before.

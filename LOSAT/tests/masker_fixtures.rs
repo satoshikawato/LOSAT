@@ -2397,14 +2397,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a subject id that names no -subject Bioseq of the request, or several",
     },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_jh2_1sh1d1a1_np",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "Examining 5 or more matches",
-        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
-    },
     // Without the prefetch the id that the sort puts first is held, and so is the other text.
     RefusedRow {
         program: "blast_formatter",
@@ -2412,7 +2404,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "Examining 5 or more matches",
-        losat_err: "two hits of matching subject ids that the sort",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
     },
     // Without the prefetch, a further id of a hit that two of the sequences read match by name.
     RefusedRow {
@@ -3668,7 +3660,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     // Unequal `-subject` Bioseqs of one Seq-id where the order of the report's reads, which LOSAT
     // does not model, decides which of them NCBI's scope finds: without the prefetch, an id that
-    // matches a Bioseq loaded before (under a sort, one that several hold and the report reads);
+    // matches a Bioseq loaded before;
     // in the default run, an id next to one that NCBI asks its servers for, which ends the
     // prefetch.
     RefusedRow {
@@ -3681,27 +3673,11 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     RefusedRow {
         program: "blast_formatter",
-        name: "d75_bn041_0sh2d2a5_np",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
-    },
-    RefusedRow {
-        program: "blast_formatter",
         name: "d75_bza_5",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "a subject id that finds several -subject Bioseqs, next to one that names none",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_gd_0sh1_np",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -3721,44 +3697,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     RefusedRow {
         program: "blast_formatter",
-        name: "d75_sbd_0sh1_np",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
-    },
-    RefusedRow {
-        program: "blast_formatter",
         name: "d75_ubd_17_np",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
-    },
-    // The sort joins AB000013 to the hit of AB000013.2 before it: without the prefetch NCBI shows for
-    // it the letters of the loaded Bioseq, which differ (row d75_zb5_0sh1 with the prefetch).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_zb5_0sh1_np",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
-    },
-    // The same beside a Seq-id that no Bioseq holds.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_ka040_0sh1d1a1_np",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "Examining 5 or more matches",
-        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
-    },
-    // An id for which NCBI's scope kept another Bioseq in a joined hit of an earlier query heads a
-    // hit (row d75_ag_0sh1_np: it follows that Bioseq again, and the report is written).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_af_0sh1_np",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

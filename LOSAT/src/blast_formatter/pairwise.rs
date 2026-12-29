@@ -8810,9 +8810,10 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
 }
 
 /// When the pairwise report reads the subject id of a Seq-align that `ReadHits::load_in_order` did
-/// not look up: in an order that LOSAT does not follow (`sorts`), in the description table (`table`: the first id of one of its hits), or in the
-/// alignments (`aligned`: the id of a hit that they show), where they may show only `letters` of it
-/// (a further id of the hit at `-outfmt 0`, with `-html` too).
+/// not look up: in an order that LOSAT does not follow (`sorts`), in the description table
+/// (`table`: the first id of one of its hits), or in the alignments (`aligned`: the id of a hit that
+/// they show), where they may show only `letters` of it (a further id of the hit at `-outfmt 0`,
+/// with `-html` too).
 fn read_when(sorts: bool, table: bool, aligned: bool, letters: bool) -> When {
     match (sorts, table, aligned) {
         (true, ..) => When::Sorted,

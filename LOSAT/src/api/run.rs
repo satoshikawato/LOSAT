@@ -1282,8 +1282,9 @@ pub(super) struct CallParts {
 /// them, and the queries that it marks as one record with a subject and their own reading did not
 /// (`CallReading`); none where the ids of the subjects find no query
 /// (`pssm_search::scope_of_subjects`): the ordinary call ends there. `paired`: two subjects are of
-/// one weak family (`input::subject_pair`), which the search judges in the scope of the subjects
-/// (`CallReading::scope`): it has no find to resolve, as the end refuses it.
+/// one weak family (`input::subject_pair`), which the search judges in the scope of the subjects,
+/// or where they find a query, in the scope of the reading of the queries searched
+/// (`CallReading::scope`), as the command line judges a query of a later batch.
 #[inline(never)]
 fn left_reading(search: &Search, inputs: Inputs<'_>, paired: bool) -> CallReading {
     use crate::seqid::id_scope::Collision;
@@ -1296,19 +1297,31 @@ fn left_reading(search: &Search, inputs: Inputs<'_>, paired: bool) -> CallReadin
         .iter()
         .filter_map(FastaRecord::believed)
         .any(|believed| !matches!(subjects.collision(&believed.ids, "query"), Collision::None));
-    let mut reading = CallReading::default();
-    if found {
-        reading = call_reading(search.program(), inputs, false);
-        let name = search.program().reader_name();
-        reading.end = reading.scope.as_deref().and_then(|scope| {
+    if !found {
+        let scope = paired.then(|| {
+            subjects.note_subject_pair();
+            Arc::new(subjects)
+        });
+        return CallReading {
+            scope,
+            ..CallReading::default()
+        };
+    }
+    // The queries before the refused one are read again without it and those after it, whose own
+    // ids hide no find in their batches: one of them may then be refused.
+    let (program, mut inputs, mut end) = (search.program(), inputs, None);
+    loop {
+        let reading = call_reading(program, inputs, paired);
+        let refused = reading.scope.as_deref().and_then(|scope| {
+            let name = program.reader_name();
             super::input::subject_find_end(scope, name, inputs.query, inputs.subject)
         });
+        let Some((at, refusal)) = refused else {
+            return CallReading { end, ..reading };
+        };
+        inputs.query = &inputs.query[..at];
+        end = Some((at, refusal));
     }
-    reading.scope = paired.then(|| {
-        subjects.note_subject_pair();
-        Arc::new(subjects)
-    });
-    reading
 }
 
 /// The mark of a query (its index) in a call: whether it is one record with a subject.
@@ -1330,8 +1343,8 @@ struct CallReading {
     /// that mark.
     marks: Vec<QueryMark>,
     /// The scope that the search takes in place of the inputs': the call's reading's, or of the
-    /// subjects alone where two of them are of one weak family (`left_reading`); `None`: the
-    /// inputs'.
+    /// subjects alone where two of them are of one weak family and find no query (`left_reading`);
+    /// `None`: the inputs'.
     scope: Option<Arc<crate::seqid::id_scope::IdScope>>,
 }
 

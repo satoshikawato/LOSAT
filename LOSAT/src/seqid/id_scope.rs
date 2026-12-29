@@ -247,6 +247,9 @@ struct Records {
     /// Whether a record was added that the scope finds as another record of the other role
     /// (`Collision::other`), so the search resolves its finds (`IdScope::differs`). Sticky.
     differs: bool,
+    /// Whether one of those records is no copy of a record of the other role (`Collision::Differs`;
+    /// `IdScope::judges_copies`). Sticky.
+    apart: bool,
     /// Whether two subjects of one weak family were read (`IdScope::note_subject_pair`). Sticky.
     subject_pair: bool,
 }
@@ -332,6 +335,17 @@ impl IdScope {
         records.differs || records.subject_pair
     }
 
+    /// Whether `query_batch::SubjectFinds::resolve` judges a subject that is one record with a query
+    /// (`Collision::Shared`): where a record that is no copy was found as another one
+    /// (`Collision::Differs`) or two subjects are of one weak family. Not where the finds are of
+    /// copies alone (`Collision::SharedAndFound`), as in a file with `emb||N` and `gb||N` against
+    /// itself: NCBI writes both as themselves unless a batch between the two queries' reports the
+    /// second record, and LOSAT does not follow which batch reported it.
+    pub(crate) fn judges_copies(&self) -> bool {
+        let records = self.lock();
+        records.apart || records.subject_pair
+    }
+
     /// The pairs among the subjects of this scope, `subjects` (their ids and whether each has a
     /// title), made once; `None` where no two are of one weak family.
     pub(crate) fn subject_pairs<'a>(
@@ -397,6 +411,7 @@ impl IdScope {
             roles: [queries, subjects],
             added,
             differs,
+            apart,
             ..
         } = &mut *records;
         added[usize::from(!query)] += 1;
@@ -435,6 +450,7 @@ impl IdScope {
             }
         }
         *differs |= collision.other().is_some();
+        *apart |= matches!(collision, Collision::Differs { .. });
         collision
     }
 

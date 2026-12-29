@@ -1398,7 +1398,8 @@ impl SubjectFinds {
     /// identical query is then of a batch that NCBI does not search, whose queries the scope does
     /// not hold, and the record is a find of the other query. A call after others of one run
     /// (`read.start` 0) does not see the batches: there such a record is refused where any query of
-    /// the run may hold it weakly by another id (`IdScope::finds_weakly`).
+    /// the run may hold it weakly by another id (`IdScope::finds_weakly`). None of this is asked
+    /// where the finds of the run are of copies alone (`IdScope::judges_copies`).
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1455,6 +1456,7 @@ impl SubjectFinds {
             }
         }
         let subjects = scope.differs().then_some(subjects);
+        let judges_copies = scope.judges_copies();
         let pairwise = |writer: &FoundWriter<'_>| {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
         };
@@ -1488,6 +1490,7 @@ impl SubjectFinds {
             let mut deferred: Option<(usize, usize)> = None;
             let met = match scope.collision(ids, "subject") {
                 Collision::None => continue,
+                Collision::Shared(_) if !judges_copies => continue,
                 Collision::Shared(_) if read.start == 0 => {
                     let Some(id) = scope.finds_weakly(ids) else {
                         continue;

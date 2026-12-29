@@ -267,12 +267,15 @@ fn gapped_start_window_past_a_query_pssm_is_refused() {
 #[test]
 fn first_window_past_is_the_first_subjects() {
     let first = FirstWindowPast::default();
-    assert!(first.check("PSIBLAST").is_ok());
+    assert!(first.check(None, "PSIBLAST").is_ok());
     first.note(7, WindowPastPssm { q_start: 70 });
     first.note(3, WindowPastPssm { q_start: 30 });
     first.note(5, WindowPastPssm { q_start: 50 });
+    // A scan of the database that ended before the first of them read none.
+    assert!(first.check(Some(3), "PSIBLAST").is_ok());
+    assert!(first.check(Some(4), "PSIBLAST").is_err());
     assert_eq!(
-        first.check("DELTABLAST").unwrap_err().to_string(),
+        first.check(None, "DELTABLAST").unwrap_err().to_string(),
         "DELTABLAST with -window_size 0: a one-hit alignment of negative length at query \
          position 31 would read past the PSSM (NCBI BLAST+ reads past its matrix there), which \
          LOSAT does not support"

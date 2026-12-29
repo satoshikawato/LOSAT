@@ -37,9 +37,9 @@ fn refused(sequences: &str, queries: &str) -> bool {
         note(&shown, id, read);
     }
     // Without a find no batch is refused.
-    assert!(!shown.refuses_batch(true));
+    assert!(shown.refused_at_batch().is_none());
     let refused = shown.refuses_find(RefusedFormats::Every);
-    assert_eq!(shown.refuses_batch(true), refused);
+    assert_eq!(shown.refused_at_batch().is_some(), refused);
     refused
 }
 
@@ -144,15 +144,44 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     // One batch's scope ends with it: the accession's other handle is no repeat there.
     shown.end_scope();
     note(&shown, "gb|KCW91010.1|", read);
-    assert!(!shown.refuses_batch(true));
+    assert!(shown.refused_at_batch().is_none());
     assert!(shown.refuses_sequence(query("emb|KCW91012.1|").ids.iter(), false));
-    assert!(shown.refuses_batch(true));
+    assert!(shown.refused_at_batch().is_some());
 
     // A sequence that NCBI shows for a query that it dropped.
     let shown = ShownIds::default();
     assert!(!shown.refuses_find(RefusedFormats::Every));
     assert!(!shown.refuses_sequence(query("lcl|a").ids.iter(), false));
     assert!(shown.refuses_sequence(query("lcl|b").ids.iter(), true));
+}
+
+// A find that every format but the `-subject` archive writes refuses the archive at no later batch: it
+// shows the record as itself. One that the archive writes too, before or after, does.
+#[test]
+fn a_find_that_the_archive_does_not_write_does_not_refuse_it() {
+    use RefusedFormats::{ButArchive, Every, Lines};
+    for (finds, wanted) in [
+        (&[ButArchive][..], ButArchive),
+        (&[Lines, ButArchive], ButArchive),
+        (&[Every, ButArchive], Every),
+        (&[ButArchive, Every], Every),
+    ] {
+        let shown = ShownIds::default();
+        for &find in finds {
+            assert!(!shown.refuses_find(find));
+        }
+        assert_eq!(shown.refused_at_batch(), None);
+        for (id, repeats) in [("gb|KCW91010.1|KCNA", false), ("gb|KCW91010.1|", true)] {
+            let read = ReadAs {
+                contents: 0,
+                searched: true,
+                met: repeats,
+                repeats,
+            };
+            note(&shown, id, read);
+        }
+        assert_eq!(shown.refused_at_batch(), Some(wanted), "{finds:?}");
+    }
 }
 
 // What one batch's scope met is kept for a find of a later batch.
@@ -170,7 +199,7 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
             note(&shown, id, read);
         }
         shown.end_scope();
-        assert!(!shown.refuses_batch(true), "{second}");
+        assert!(shown.refused_at_batch().is_none(), "{second}");
         assert_eq!(
             shown.refuses_find(RefusedFormats::Every),
             wanted,
@@ -212,8 +241,12 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
             assert!(!shown.refuses_find(of));
             note(&shown, first, read);
             note(&shown, second, second_read);
-            assert_eq!(shown.refuses_batch(true), lines, "{of:?} {second}");
-            assert_eq!(shown.refuses_batch(false), other, "{of:?} {second}");
+            assert_eq!(shown.refused_at_batch().is_some(), lines, "{of:?} {second}");
+            assert_eq!(
+                shown.refused_at_batch() == Some(RefusedFormats::Every),
+                other,
+                "{of:?} {second}"
+            );
         }
         // The second after a record that the range skips, of the letters `skipped`.
         for (skipped, second, lines) in [
@@ -234,7 +267,7 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
                 note(&shown, id, ReadAs { contents, ..read });
             }
             assert_eq!(
-                shown.refuses_batch(true),
+                shown.refused_at_batch().is_some(),
                 lines,
                 "{of:?} {skipped} {second}"
             );

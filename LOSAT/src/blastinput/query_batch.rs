@@ -2270,7 +2270,8 @@ struct MetQueries {
 struct ListedQueries {
     listed: rustc_hash::FxHashSet<usize>,
     /// Of a read that goes over its input twice (`QueryScopes::reads_twice`): in the second, the queries
-    /// that a later batch's meet, listed with their own batch; in the first `None`, and `missed` takes them.
+    /// that a later batch's meet, listed with their own batch; in the first `None`, and `missed` takes them
+    /// (from the first one on it lists nothing, so that it goes on to the last one).
     ahead: Option<Vec<usize>>,
     missed: Vec<usize>,
 }
@@ -2307,6 +2308,13 @@ impl ListedQueries {
         self.listed.extend(met.iter().map(|&(item, _)| item));
         let (of_before, of_batch) =
             firsts.split_at(firsts.partition_point(|&first| first < before));
+        if earlier.is_none() && self.ahead.is_none() {
+            // What this read would tell is not known without them: the second one lists them all.
+            self.missed.extend_from_slice(of_before);
+            if !self.missed.is_empty() {
+                return;
+            }
+        }
         let mut told = of_before.is_empty();
         if let Some(earlier) = earlier.filter(|_| !told) {
             let mut given = 0;
@@ -2315,9 +2323,6 @@ impl ListedQueries {
                 list(believed, Meets::New.read_as(contents, true));
             });
             told = given == of_before.len();
-        } else if self.ahead.is_none() {
-            self.missed.extend_from_slice(of_before);
-            told = true;
         }
         let (mut met, mut firsts) = (met.iter().peekable(), of_batch.iter().peekable());
         for (place, (believed, _, is_searched)) in records.enumerate() {
@@ -3622,7 +3627,7 @@ pub(crate) struct BatchScope {
 #[derive(Clone, Debug)]
 pub(crate) struct ShownRefusal {
     text: String,
-    /// The formats that wrote one: every one, or the description lines alone.
+    /// The formats that wrote one: every one, every one but the archive, or the description lines alone.
     formats: RefusedFormats,
 }
 
@@ -4415,7 +4420,7 @@ impl QueryScopes {
     pub(crate) fn note_shown_otherwise(&self) -> anyhow::Result<()> {
         self.shown.iter().for_each(|shown| shown.note_otherwise());
         match self.shown_batch() {
-            Err(refusal) if refusal.formats == RefusedFormats::Every => Err(refusal.into()),
+            Err(refusal) if refusal.formats != RefusedFormats::Lines => Err(refusal.into()),
             _ => Ok(()),
         }
     }
@@ -4436,11 +4441,8 @@ impl QueryScopes {
     /// LOSAT's refusal of the batch added last where it gives a run with a find an id that NCBI shows
     /// another way (`ShownIds`).
     fn shown_batch(&self) -> Result<(), ShownRefusal> {
-        let Some(shown) = self
-            .shown
-            .as_ref()
-            .filter(|shown| shown.refuses_batch(true))
-        else {
+        let shown = self.shown.as_deref();
+        let Some(formats) = shown.and_then(ShownIds::refused_at_batch) else {
             return Ok(());
         };
         Err(ShownRefusal {
@@ -4449,10 +4451,7 @@ impl QueryScopes {
                 crate::blastinput::shown_ids::REFUSED,
                 self.name
             ),
-            formats: match shown.refuses_batch(false) {
-                true => RefusedFormats::Every,
-                false => RefusedFormats::Lines,
-            },
+            formats,
         })
     }
 

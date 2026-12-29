@@ -63,8 +63,10 @@ pub(crate) const REFUSED: &str =
 
 #[derive(Debug, Default)]
 struct Noted {
-    /// Whether a report wrote a find, and whether the description lines alone wrote one.
+    /// Whether a report wrote a find, whether the `-subject` archive did too
+    /// ([`RefusedFormats::ButArchive`]), and whether the description lines alone wrote one.
     found: bool,
+    found_archive: bool,
     found_lines: bool,
     /// Whether an id shows another way in NCBI's reports, and whether in those with description lines:
     /// not a type, nor the letters of a name beside an accession, which they do not write, nor of two
@@ -517,7 +519,10 @@ impl ShownIds {
         let mut noted = self.noted();
         match of {
             RefusedFormats::Lines => noted.found_lines = true,
-            _ => noted.found = true,
+            _ => {
+                noted.found = true;
+                noted.found_archive |= of != RefusedFormats::ButArchive;
+            }
         }
         noted.read_ids();
         noted.read_names();
@@ -541,10 +546,17 @@ impl ShownIds {
         self.noted().count
     }
 
-    /// Whether the reports are refused at a batch whose queries are noted: `lines`, whether one of
-    /// them writes description lines.
-    pub(crate) fn refuses_batch(&self, lines: bool) -> bool {
-        self.noted().refused(lines)
+    /// The reports that are refused at a batch whose queries are noted; `None`: none.
+    pub(crate) fn refused_at_batch(&self) -> Option<RefusedFormats> {
+        let noted = self.noted();
+        let of_every = match noted.found_archive {
+            true => RefusedFormats::Every,
+            false => RefusedFormats::ButArchive,
+        };
+        match noted.refused(false) {
+            true => Some(of_every),
+            false => noted.refused(true).then_some(RefusedFormats::Lines),
+        }
     }
 }
 

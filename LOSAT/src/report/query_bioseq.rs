@@ -6543,6 +6543,23 @@ fn repeats_alone(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
+/// Whether a searched query from `start` on has the id `id` of a `-subject` record itself (its keys `own`),
+/// which the report of the query `first` looked up before, and whose lookup took another Bioseq: another
+/// query, or the record (not where that query repeats it, `twin`).
+fn is_replaced(
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    (first, start): (usize, usize),
+    (own, weak, id): (&[u64], &[u64], &crate::seqid::ParsedSeqId),
+    twin: bool,
+    (run, has_rows): (&SeenRun<'_, '_>, &dyn Fn(usize) -> bool),
+) -> bool {
+    first < start
+        && scopes.later_searched_holds(start, own)
+        && scopes.taken_at(first, own, weak).unwrap_or(!twin)
+        && is_looked_up_from(start, id, run, Some(has_rows))
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-141, 179-187, 212-243
 /// Whether NCBI looks a searched query from `from` on, of those that the caller `run` holds, up by
@@ -6643,10 +6660,13 @@ pub(crate) fn check_replaced_queries<'s>(
         // Whether the report of the query `first` looked an id up for which a later batch's query
         // has the id itself (the keys `own`, and the handle of `id`), and took another Bioseq.
         let replaced = |first: usize, own: &[u64], weak: &[u64], id: &crate::seqid::ParsedSeqId| {
-            first < start
-                && scopes.later_searched_holds(start, own)
-                && scopes.taken_at(first, own, weak).unwrap_or(!twin)
-                && is_looked_up_from(start, id, run, Some(has_rows))
+            is_replaced(
+                scopes,
+                (first, start),
+                (own, weak, id),
+                twin,
+                (run, has_rows),
+            )
         };
         let own = || {
             let id = subject.alignment_id();
@@ -6677,28 +6697,30 @@ pub(crate) fn check_replaced_queries<'s>(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
-/// Notes that the batch of the searched query `query` looks the found `-subject` record `record` up by its
-/// Seq-align id though no report of that query shows it ([`FirstReports`]): psiblast's and deltablast's
-/// prefetch reads the hits before `-max_target_seqs` cuts them. LOSAT's refusal
-/// ([`check_replaced_queries`]) where a later batch holds a query with that id, whose place the Bioseq of
-/// the lookup takes for the run (NCBI BLAST+ 2.17.0, psiblast `-max_target_seqs 1`).
+/// Notes that the run of the format of `writer` looks the found `-subject` record `subject` up by its
+/// Seq-align id at the searched query `query`, whether a report shows it or not ([`FirstReports`]):
+/// psiblast's and deltablast's prefetch reads the hits before `-max_target_seqs` cuts them, and their
+/// PSSM reads the included ones beside every format. LOSAT's refusal where a later batch holds a query
+/// with that id, whose place the Bioseq of the lookup takes for the run ([`is_replaced`]; NCBI BLAST+
+/// 2.17.0, psiblast `-max_target_seqs 1`).
 pub(crate) fn check_looked_up(
     seen: &mut FoundShown,
     (named, subject): (Named<'_>, &ParsedSubject),
     (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
-    run: &SeenRun<'_, '_>,
+    (writer, run): (&FoundWriter<'_>, &SeenRun<'_, '_>),
     program: &str,
 ) -> anyhow::Result<()> {
-    seen.first_report(subject.reported_keys(), query);
-    let later = scopes.read_span_of(query).end;
-    check_replaced_queries(
-        seen,
-        [(named, subject)],
-        (scopes, later),
-        (&|_| true, None),
-        run,
-        program,
-    )
+    let keys = subject.reported_keys();
+    seen.first_report(keys, query);
+    let looked_up = writer.first_own_lookup(query).unwrap_or(query);
+    let (own, weak) = (keys.own.as_slice(), keys.weak.as_slice());
+    let twin = matches!(named, Named::Twin(_));
+    let later = (looked_up, scopes.read_span_of(query).end);
+    let id = subject.alignment_id();
+    match is_replaced(scopes, later, (own, weak, id), twin, (run, &|_| true)) {
+        true => Err(named.generated_refusal(subject, program, "")),
+        false => Ok(()),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3157

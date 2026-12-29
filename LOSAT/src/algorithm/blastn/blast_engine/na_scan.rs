@@ -248,6 +248,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         subject_seq_ranges,
         subject_masked,
         mb_scan_kind,
+        scan.batch.parallel_pool.stop(),
         |kmer_start, _s_range, current_kmer| {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
             if debug_enabled {

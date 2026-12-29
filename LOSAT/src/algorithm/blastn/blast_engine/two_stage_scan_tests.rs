@@ -123,6 +123,7 @@ fn x_ring_scan(
         ranges,
         masked,
         select_mb_scan_kind(lut, scan_step, masked),
+        crate::utils::stop::Stop::NONE,
         |s_off, s_range, k| {
             if (!pv_first || pv.has_hits(k)) && head.x_present(k as usize) {
                 words.keep(s_off, s_range, k);
@@ -300,6 +301,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     &ranges,
                     masked,
                     select_mb_scan_kind(lut, scan_step, masked),
+                    crate::utils::stop::Stop::NONE,
                     |_, _, _| scanned += 1,
                 );
                 let what = format!("lut {lut} word {word_length} case {case} s_len {s_len}");

@@ -322,8 +322,9 @@ fn give_says_whether_the_pool_kept_the_buffer() {
     assert_eq!(over.capacity() == 0, X_MAPPED_ALLOCATOR);
 }
 
-// A new buffer's bytes are zeros, also where its room held others, and its whole pages are resident
-// before a byte is written, none past it (a kernel before Linux 5.14 makes none resident).
+// A new buffer's bytes are zeros, also where its room held others, and where the kernel takes
+// MADV_POPULATE_WRITE (Linux 5.14 on) its whole pages are resident before a byte is written, none
+// past it.
 #[test]
 fn a_new_buffer_is_zeros_and_its_pages_are_resident() {
     let page = 4096;
@@ -339,14 +340,20 @@ fn a_new_buffer_is_zeros_and_its_pages_are_resident() {
         let page = rustix::param::page_size();
         let length = 50 * page;
         let mut new = Vec::with_capacity(X_MAPPED_BYTES);
-        x_advise_no_huge_pages(new.as_ptr(), X_MAPPED_BYTES);
+        // Also where an arena's free chunk gave the room, with pages resident.
+        x_return_unused(new.as_ptr(), X_MAPPED_BYTES);
         x_fill_new(&mut new, length);
         let (start, len) = x_whole_pages(new.as_ptr(), length).expect("whole pages");
         // The page at the buffer's end is touched by its last bytes.
         let (from, to) = (start.addr(), start.addr() + len);
         let resident = (from..to).step_by(page).filter(|&at| x_page_resident(at));
         let resident = resident.count();
-        assert!(resident == 0 || resident == len / page, "{resident}");
         assert!(!x_page_resident(to + page));
+        let other = start.with_addr(to + 2 * page);
+        // SAFETY: a page of the buffer's room past its bytes; the advice changes no byte.
+        let known = unsafe {
+            rustix::mm::madvise(other, page, rustix::mm::Advice::LinuxPopulateWrite).is_ok()
+        };
+        assert_eq!(resident, if known { len / page } else { 0 });
     }
 }

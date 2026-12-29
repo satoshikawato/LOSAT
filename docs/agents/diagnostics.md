@@ -1523,10 +1523,10 @@ Rebuilding less:
   medians of 8 runs of one build, no huge pages: 101 MiB from the heap, 67 MiB mapped). Mapped again
   for every plan they faulted again on every page, so those of a replaced page that no reader holds go
   to the plans of the page that took its cell (`XPageSpares`), each of which grows or shrinks the one
-  nearest in size in place (`mremap`). Where none waits, a new buffer's pages are asked for in one call and not
-  cleared twice (`utils::x_mapped::x_fill_new`; Linux 5.14 or later). The waiting buffers and the new page's plans are together never
-  more bytes than the replaced page's plans or the new page's own, and what still waits when a reader
-  leaves the new page is freed. A frame of 1 MiB or more never waits (lib tests
+  nearest in size in place (`mremap`). Where none waits, the pages of a new buffer are not cleared twice and,
+  from Linux 5.14 on, asked for in one call (`utils::x_mapped::x_fill_new`). The waiting buffers and
+  the new page's plans are together never more bytes than the replaced page's plans or the new page's
+  own, and what still waits when a reader leaves the new page is freed. A frame of 1 MiB or more never waits (lib tests
   `c5_large_buffers_of_page_plans_are_mapped`, `c5_a_plan_takes_the_waiting_buffer_nearest_in_size`,
   `c5_waiting_buffers_and_new_plans_fit_in_the_replaced_page`,
   `c5_a_page_takes_over_the_buffers_of_the_page_it_replaces`).

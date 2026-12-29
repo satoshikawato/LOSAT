@@ -190,17 +190,19 @@ impl<'a> BlastpDbMasking<'a> {
             } else {
                 Vec::new()
             },
-            program: args.app.name(),
+            program: args.program_name(),
             error: Mutex::new(None),
         })
     }
 
-    /// The first read error of the masks by ordinal id, taken (`None`: every read succeeded).
-    pub(super) fn take_error(&self) -> Option<anyhow::Error> {
+    /// The first read error of the masks by ordinal id, taken (`None`: every read succeeded): with
+    /// `end`, only of a sequence before that ordinal id (`ScanEnd::stopped_at`).
+    pub(super) fn take_error(&self, end: Option<u32>) -> Option<anyhow::Error> {
         self.error
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
+            .filter(|(ordinal, _)| end.is_none_or(|end| *ordinal < end))
             .map(|(_, error)| error)
     }
 

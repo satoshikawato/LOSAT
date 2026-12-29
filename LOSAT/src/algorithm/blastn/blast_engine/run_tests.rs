@@ -1900,6 +1900,70 @@ fn hard_masked_chunks_follow_ncbi_s_get_next_subject_chunk() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:279-308 (cited at
+// `SubjectSplitState::next_chunk` and `cut_soft_ranges`)
+// `PrelimBatch::ranges_can_step_back` is decided on a sequence's masks, the word finder scans the
+// ranges of its chunks: with masks in the order of their start (`masks_in_start_order`) the
+// ranges with letters of every chunk ascend from its start, also when they are cut for the chunks
+// of a sequence over MAX_DBSEQ_LEN and the masks overlap or nest. The first case is why the order
+// of the starts decides and not the ranges of the whole sequence: they ascend, and yet the last
+// chunk gets a range that starts before it.
+#[test]
+fn the_soft_ranges_of_every_chunk_ascend_with_masks_in_start_order() {
+    use crate::core::subject_split::masks_in_start_order;
+    let length = 12_000_000;
+    // Whether the ranges with letters ascend from 0: in the whole sequence, and in every chunk.
+    let ascend = |ranges: &[(i32, i32)]| {
+        let mut read = 0;
+        ranges
+            .iter()
+            .filter(|range| range.0 < range.1)
+            .all(|range| {
+                let after = range.0 >= read;
+                read = range.1;
+                after
+            })
+    };
+    let chunks_ascend = |masks: &[(i32, i32)]| {
+        losat_chunks(length, None, Some(&complement(masks, length)))
+            .iter()
+            .all(|chunk| ascend(&chunk.2))
+    };
+    let stored = |masks: &[(i32, i32)]| -> Vec<(u32, u32)> {
+        masks.iter().map(|&(s, e)| (s as u32, e as u32)).collect()
+    };
+    let masks = [
+        (590, 585_293),
+        (5_000_274, 10_221_682),
+        (10_000_067, 10_000_269),
+        (5_000_078, 9_764_910),
+        (5_000_410, 5_000_416),
+        (9_999_917, 10_000_007),
+    ];
+    assert!(ascend(&complement(&masks, length)) && !chunks_ascend(&masks));
+    assert!(!masks_in_start_order(&stored(&masks)));
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound) as i32
+    };
+    for _ in 0..3000 {
+        // Masks that crowd around the ends of the chunks (5,000,000 less the overlap apart).
+        let mut masks: Vec<(i32, i32)> = (0..1 + next(12))
+            .map(|_| {
+                let start = 4_999_900 * next(3) + next(600);
+                let longest = if next(4) == 0 { 7_000_000 } else { 300 };
+                (start, (start + next(longest)).min(length))
+            })
+            .collect();
+        masks.sort_by_key(|&(start, _)| start);
+        assert!(masks_in_start_order(&stored(&masks)));
+        assert!(chunks_ascend(&masks), "{masks:?}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-310, 579-584 (quoted
 // at `SubjectSplitState::next_chunk`); na_ungapped.c:1647-1668, masksubj.inl:43-58,
 // blast_engine.c:493-500, 565 and blast_hits.c:2873-2911, 2956 (cited at `HardMaskShape::of_scan`)
@@ -2790,14 +2854,12 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
         whole.sort_by(score_compare_ungapped_hits);
 
         let mut grouped = hits.clone();
-        let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-        let (census, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+        let (census, order, _, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
             &mut grouped,
             &contexts,
-            true,
-            true,
+            prelim_hsp_list::PerQuery::FromStart,
+            None,
             &queries,
-            &good_init_extends,
         );
         let census = census.expect("grouped by query");
         assert!(order.is_some(), "the plan runs the query tasks: {census:?}");
@@ -2872,14 +2934,12 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
         .map(|index| FastaRecord::new(format!("Query_{index}"), b"q", b"ACGT"))
         .collect();
     let mut grouped = hits[..999].to_vec();
-    let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-    let (census, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+    let (census, order, _, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         &mut grouped,
         &contexts,
-        true,
-        true,
+        prelim_hsp_list::PerQuery::FromStart,
+        None,
         &queries,
-        &good_init_extends,
     );
     assert!(order.is_some(), "the plan runs the query tasks: {census:?}");
     assert_eq!(census.expect("grouped by query").total(), 999);

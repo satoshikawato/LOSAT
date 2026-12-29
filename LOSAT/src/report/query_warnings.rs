@@ -398,6 +398,17 @@ impl LoadTexts {
         *self.pending.lock().expect("the texts of the loads") = PendingTexts::default();
     }
 
+    /// The texts left out at a query block's start (`TaxdbRun::mark`), to which
+    /// [`LoadTexts::restore`] returns.
+    pub fn mark(&self) -> LoadTextsMark {
+        LoadTextsMark(self.pending.lock().expect("the texts of the loads").clone())
+    }
+
+    /// Back to the texts left out at `mark` ([`LoadTexts::mark`]).
+    pub fn restore(&self, mark: LoadTextsMark) {
+        *self.pending.lock().expect("the texts of the loads") = mark.0;
+    }
+
     /// Swaps the texts left out with `other`'s (`TaxdbRun::as_answer_run`: the run alone of the
     /// formats of another answer of `s_PreFetchSeqs` leaves out its own loads' texts, which the
     /// call's ledger never holds).
@@ -470,7 +481,11 @@ impl LoadTexts {
     }
 }
 
-#[derive(Debug, Default)]
+/// The texts that the loads left out at a query block's start ([`LoadTexts::mark`]).
+#[derive(Debug)]
+pub struct LoadTextsMark(PendingTexts);
+
+#[derive(Clone, Debug, Default)]
 struct PendingTexts {
     /// NCBI's warning of a UTF8String header that a left-out load's lookup read (`ReadLoad::lead`).
     utf8: Vec<u8>,
@@ -1349,10 +1364,11 @@ fn write_document_post<R: Write + ?Sized>(
 
 /// Where the posts of a `-html` report's reads of NCBI's formatter registries go: `posts`, the
 /// sink that a caller sets apart for them (`ReportOutputs::html_posts` of a library call's later
-/// search, the diagnostics of a later format of BLASTX), else `diagnostics`, the run's. The one
-/// owner of that rule, for the reports' writers (`QueryWarnings::html_posts_sink`) and for the
-/// prologs' references, which every program writes before its search (each program's prolog
-/// writers; line RG T4a2 fix round 3, review e N1; line RG item T4b-f).
+/// search, the diagnostics for a later format of a call without receivers), else `diagnostics`,
+/// the run's. The one owner of that rule, for the reports' writers
+/// (`QueryWarnings::html_posts_sink`) and for the prologs' references, which every program writes
+/// before its search (each program's prolog writers; line RG T4a2 fix round 3, review e N1; line RG
+/// item T4b-f).
 pub(crate) fn html_posts_sink<'s, W: Write + ?Sized>(
     posts: Option<&'s mut W>,
     diagnostics: &'s mut W,
@@ -1410,8 +1426,10 @@ impl Write for PostsAfterReport<'_> {
     }
 }
 
-/// `ArchiveHandle::unsaved` of a call that may have no archive.
-fn unsaved<R>(archive: Option<&ArchiveHandle>, write: impl FnOnce() -> R) -> R {
+/// `ArchiveHandle::unsaved` of a call that may have no archive: the posts of the search's first
+/// format, and those of every format's prolog (outfmt 20's formatter's warning, a `-html` prolog's
+/// references), which a run of the archive alone does not write.
+pub(crate) fn unsaved<R>(archive: Option<&ArchiveHandle>, write: impl FnOnce() -> R) -> R {
     match archive {
         Some(archive) => archive.unsaved(write),
         None => write(),
@@ -1620,9 +1638,10 @@ impl<'a> QueryWarnings<'a> {
     /// of NCBI's formatter registries (`html_post`; the prologs' references
     /// post through `html_posts_sink`), where `sink` takes texts that the call writes elsewhere:
     /// the repeats of a later search of a library call (`ReportOutputs::html_posts`) and the
-    /// standard error of a later format of BLASTX (`algorithm::blastx::local`), so that each
-    /// report posts what a run of its format alone posts, also in a call of several formats
-    /// (line RG T4a2 fix round 2, review c C3 = review d D5). `None` leaves them on `sink`.
+    /// standard error of a later format of a call without receivers, which goes nowhere
+    /// (`local_blast::ReportStderr::Dropped`), so that each report posts what a run of its format
+    /// alone posts, also in a call of several formats (line RG T4a2 fix round 2, review c C3 =
+    /// review d D5). `None` leaves them on `sink`.
     pub fn with_html_posts(mut self, posts: Option<&'a mut dyn Write>) -> Self {
         if posts.is_some() {
             self.html_posts = posts;

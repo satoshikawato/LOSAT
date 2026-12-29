@@ -2430,3 +2430,53 @@ fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
     assert_eq!(row(Some(1), 3, 4), "row LA");
     assert_eq!(row(None, 1, 4), "row KV");
 }
+
+// Rows db.x7.s7.v.bn.lcs.lc.f2 and .lcr.loc.f1: the one row of the subjects that are the query's own
+// Bioseq has the query's Seq-id. It takes the masks of the subject with that Seq-align id (the
+// copy), whichever subject the row is, and none where only a record of another id is aligned; a
+// row of another subject keeps its own.
+#[test]
+fn the_row_of_the_querys_subjects_takes_the_masks_of_the_querys_seq_id() {
+    use crate::report::seqid::SeqId;
+    struct Copies;
+    impl ReportSequences for Copies {
+        fn subject_is_query(&self, _q_idx: usize, s_idx: u32) -> bool {
+            s_idx < 2
+        }
+        fn query_letters(&self, _q_idx: usize, _from: u64, _to: u64, _out: &mut Vec<u8>) {}
+        fn subject_letters(&self, _: usize, _: u32, _: u64, _: u64, _out: &mut Vec<u8>) {}
+        fn query_label(&self, _q_idx: usize, _out: &mut Vec<u8>) {}
+        fn subject_label(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<u8>) {}
+        fn query_masks(&self, _q_idx: usize, _out: &mut Vec<Mask>) {}
+        fn subject_masks(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<Mask>) {
+            out.push((s_idx, s_idx, 0));
+        }
+        fn query_seq_id(&self, _q_idx: usize) -> SeqId<'_> {
+            SeqId::Local("1")
+        }
+        fn subject_seq_id(&self, s_idx: u32) -> SeqId<'_> {
+            SeqId::Local(["0", "1", "2"][s_idx as usize])
+        }
+    }
+    // The masks of the row `row`, and whether it has the query's Seq-id, where the subjects `own`
+    // are the query's Bioseq with the row `own_row`.
+    let shown = |own: &[u32], own_row: u32, row: u32| {
+        let mut hsps = Hsps::default();
+        hsps.set_query_bioseq(own_row);
+        for &subject in own {
+            hsps.add_query_subject(subject);
+        }
+        let mut of_query = OfQuery::new(&Copies, 0);
+        of_query.set_query_bioseq(&hsps);
+        let mut masks = Vec::new();
+        of_query.masks(SeqKey::Subject(row), &mut masks);
+        (
+            masks,
+            of_query.rows_match(SeqKey::Query, SeqKey::Subject(row)),
+        )
+    };
+    assert_eq!(shown(&[0, 1], 0, 0), (vec![(1, 1, 0)], true));
+    assert_eq!(shown(&[1, 0], 1, 1), (vec![(1, 1, 0)], true));
+    assert_eq!(shown(&[0], 0, 0), (vec![], true));
+    assert_eq!(shown(&[0, 1], 0, 2), (vec![(2, 2, 0)], false));
+}

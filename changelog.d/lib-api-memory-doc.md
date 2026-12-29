@@ -1,0 +1,1 @@
+- Manual: [Rust (`losat`)](docs/manual/src/libraries/rust.md#using-less-memory) adds which library calls use less memory: `run` for reports alone, `run_batches` for typed records of many queries, and records that are read once and searched in both directions.

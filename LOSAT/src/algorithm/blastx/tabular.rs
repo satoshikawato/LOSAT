@@ -322,9 +322,14 @@ fn subject_values<'a>(
                     gi: 0,
                     all_ids: std::borrow::Cow::Borrowed(&[]),
                     titles: None,
-                    length: parsed.thrown_length(subject.placement().length),
+                    // No domain database in blastx's scope.
+                    length: parsed.thrown_length(subject.placement().length, None),
                     taxonomy: no_taxonomy,
-                    failed: Some(FailedValues::thrown(parsed, exception)),
+                    failed: Some(FailedValues::thrown(
+                        parsed,
+                        exception,
+                        parsed.throw_keeps_length(),
+                    )),
                 };
             }
             // No ids where the lookup fails (`ReportedSubjects::tabular_ids`).

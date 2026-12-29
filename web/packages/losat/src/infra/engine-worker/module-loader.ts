@@ -7,26 +7,28 @@
 // ready later in Chromium and WebKit than two (probe 5). A loader starts when its module is asked for, after a loader that is
 // still starting, and ends with its answer.
 import { isUnread } from '../../domain/unread.js';
-import { UnavailableError } from '../../ports/engine.js';
+import { UnavailableError, type EngineDownloadProgress } from '../../ports/engine.js';
 import type { ReactorAsset } from '../reactor/assets.js';
 import { startInTurn } from '../worker-start.js';
 import type { LoaderAnswer, LoaderCommand, ModuleSource } from './protocol.js';
+
+type OnProgress = (progress: EngineDownloadProgress) => void;
 
 /**
  * Loads `asset` in a new loader worker, which ends with its answer: the compiled module; the asset itself where the browser
  * cannot post a compiled module, or the page cannot read the posted one (it was checked, and the Engine worker fetches and
  * compiles it); or the loader's error, an UnavailableError again where it was one (a file that could not be downloaded or is
  * not this release's). A loader whose script cannot be loaded fails with `notStarted`, as an UnavailableError; a
- * `createWorker` that throws fails with its own error.
+ * `createWorker` that throws fails with its own error. `onProgress` is told how much of the file came while it downloads.
  *
  * Loaders start one after the other (startInTurn).
  */
-export function loadInWorker(asset: ReactorAsset, notStarted: string, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
-  return startInTurn((started) => answerOf(createWorker(), asset, notStarted, started));
+export function loadInWorker(asset: ReactorAsset, notStarted: string, onProgress?: OnProgress, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
+  return startInTurn((started) => answerOf(createWorker(), asset, notStarted, started, onProgress));
 }
 
 /** What `worker` answers to `asset`; `started` is called when its script runs. */
-function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, started: () => void): Promise<ModuleSource> {
+function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, started: () => void, onProgress: OnProgress | undefined): Promise<ModuleSource> {
   return new Promise<ModuleSource>((resolve, reject) => {
     const end = (): void => {
       worker.onmessage = null;
@@ -36,14 +38,16 @@ function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, start
     };
     const unread = () => {
       end();
-      // Only the loaded module can fail to be read here, and the loader checked its file first: as for `checked`, the
-      // Engine worker fetches and compiles it.
+      // Mostly the loaded module, whose file the loader checked first: as for `checked`, the Engine worker fetches and
+      // compiles it. A progress message can be lost too, and which one it was cannot be told: a loader left running
+      // could have sent its answer already, so the Engine worker downloads the file, without telling how much came.
       resolve({ asset });
     };
     worker.onmessage = (event: MessageEvent<LoaderAnswer | null>) => {
       const answer = event.data;
       if (isUnread(answer)) return unread();
       if (answer.type === 'started') return started();
+      if (answer.type === 'progress') return onProgress?.(answer.progress);
       end();
       if (answer.type === 'loaded') resolve({ module: answer.module, artifact: answer.artifact });
       else if (answer.type === 'checked') resolve({ asset });

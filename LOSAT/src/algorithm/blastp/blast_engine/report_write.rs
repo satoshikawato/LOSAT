@@ -828,6 +828,12 @@ fn write_xml_of<const PHI: bool>(
             &filter_owned
         }
     };
+    // deltablast's `-show_domain_hits` domain database of the main calls (`args.delta`; the calls
+    // of the domain reports have none), as the prefetch's `refuse_dropped_hits` asks it.
+    let scope_domain = args
+        .delta
+        .as_deref()
+        .and_then(super::DeltaRun::scope_domain);
     let xml = blast_xml::BlastpXml {
         run: crate::report::blast_xml::XmlRun {
             program: args.report_program(),
@@ -902,6 +908,11 @@ fn write_xml_of<const PHI: bool>(
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
         dropped_queries: &args.dropped_queries,
+        // Read where the `catch` of a `Hit`'s load reads its length: XML2 and JSON alone.
+        caught_domain: scope_domain
+            .as_deref()
+            .filter(|_| xml2_kind.is_some())
+            .map(|side| side.database().seqdb()),
         searched_base: ranges.searched_base,
     };
     if PHI && xml2_kind.is_none() {
@@ -1536,10 +1547,9 @@ pub(super) fn write_phi_report(
     (outfmt, format_index): (BlastpReport, usize),
     phi: PhiPairwise<'_>,
     format: &mut FormatOutput<'_>,
-    (warnings, probe, pairwise_shown, side_sink): (
+    (warnings, probe, side_sink): (
         &mut Option<QueryWarnings<'_>>,
         &mut Option<FormatProbe<'_>>,
-        &Option<BTreeSet<usize>>,
         &Option<SideFileSink>,
     ),
     query_stats: &impl Fn() -> Vec<XmlStats>,
@@ -1556,16 +1566,9 @@ pub(super) fn write_phi_report(
             rows_of,
             Some(phi),
         ),
-        BlastpReport::Pairwise(pairwise) => write_pairwise(
-            view,
-            pairwise,
-            format,
-            warnings,
-            probe,
-            pairwise_shown,
-            rows_of,
-            Some(phi),
-        ),
+        BlastpReport::Pairwise(pairwise) => {
+            write_pairwise(view, pairwise, format, warnings, probe, rows_of, Some(phi))
+        }
         BlastpReport::CustomTabular(spec) => {
             write_custom_tabular(view, spec, format, warnings, probe, rows_of, Some(phi))
         }
@@ -1637,36 +1640,25 @@ fn write_phi_archive_round(
         reports: &reports,
         ..*view
     };
-    write_pairwise(
-        &view,
-        pairwise,
-        format,
-        warnings,
-        probe,
-        &Some(shown),
-        rows_of,
-        Some(phi),
-    )
+    write_pairwise(&view, pairwise, format, warnings, probe, rows_of, Some(phi))
 }
 
 /// Outfmt 0 to 4: the pairwise report of the queries (`write_blastp_pairwise_window`), or psiblast's
 /// round report (`psiblast_round::write_psiblast_round_report`), a window of queries at a time
 /// (`query_rows::row_windows`); outfmt 1 to 4 read the sequences and their masks
-/// (`anchored::AnchoredSequences`). The subjects that it shows are the loop's `pairwise_shown`,
-/// whose titles the loop has checked. `view` is the report's layout (`BlastpReport::Pairwise`).
+/// (`anchored::AnchoredSequences`). The loop over the formats has checked the titles of the
+/// subjects that it shows (`check_pairwise_shown_titles`). `view` is the report's layout (`BlastpReport::Pairwise`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1539-1541
 /// `CBlastFormat::PrintOneResultSet`'s descriptions, then its alignments
 /// (`CDisplaySeqalign::DisplaySeqalign`, :1585) and the query's footer (`x_PrintOneQueryFooter`,
 /// :1589).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn write_pairwise(
     report_view: &ReportView<'_>,
     view: PairwiseView,
     format: &mut FormatOutput<'_>,
     warnings: &mut Option<QueryWarnings<'_>>,
     probe: &mut Option<FormatProbe<'_>>,
-    pairwise_shown: &Option<BTreeSet<usize>>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
     phi: Option<PhiPairwise<'_>>,
 ) -> Result<()> {
@@ -1845,15 +1837,6 @@ pub(super) fn write_pairwise(
     // PHI-BLAST: the footers' Karlin blocks and search spaces are the pattern's.
     if let Some(phi) = phi.as_ref() {
         super::phi_hooks::phi_footers(phi.call, &mut pairwise_queries, &mut pairwise_report);
-    }
-    // The shown subjects, whose titles the loop over the formats checks (`pairwise_shown`).
-    let shown = pairwise_shown
-        .as_ref()
-        .expect("made for every pairwise format");
-    // psiblast's two-part table looks each shown subject up in the previous round's
-    // set by its handle: LOSAT refuses one that it cannot place as NCBI does.
-    if let (Some(_), Some(found)) = (reports.psi_round, psi_found_before.as_ref()) {
-        found.refuse_unsure_shown(shown.iter().copied(), args.app)?;
     }
     // The results' query masks (`result_query_masks`: none for psiblast's rounds), which the rows
     // show in lower case.
@@ -2326,6 +2309,47 @@ pub(super) fn write_custom_tabular(
             .as_ref()
             .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // deltablast's `-show_domain_hits` domain database, whose loader NCBI's scope asks before
+    // `-db`'s for the length of a subject by its Seq-align id where the scope holds no Bioseq for
+    // it, in every row that prints that length alone (`TabularSpec::light_length`), whether the
+    // subject's load throws or not: the main calls' (`args.delta`); and a domain
+    // section's own database, which NCBI formats with the main search's scope, with `-db` as its
+    // next loader (`DomainResults::scope_next`; none where `-rpsdb` names `-db`). Its lookups open
+    // at the first such subject, once for the call.
+    let scope_domain = args
+        .delta
+        .as_deref()
+        .filter(|_| spec.light_length())
+        .and_then(super::DeltaRun::scope_domain);
+    let section_next = reports
+        .domain_results
+        .and_then(|results| results.scope_next)
+        .filter(|_| spec.light_length());
+    let caught = crate::report::query_bioseq::CaughtLength::of(
+        match (scope_domain.as_deref(), section_next) {
+            (Some(side), _) => Some(side.database().seqdb()),
+            (None, Some(_)) => database.map(|database| database.seqdb()),
+            (None, None) => None,
+        },
+    );
+    // The prefetch of `-db` that runs in the batch's scope before a domain section with one
+    // round (`DomainResults::db_read`; unknown where no `-db` call of the section's query follows
+    // it); none before a section with rounds, formatted before its batch's `-db` prefetch
+    // (`DomainResults::before_prefetch`), or a `-db` report, whose prefetch of `-db` is its own.
+    // Before a `-db` report with one round and domain sections, the prefetch of the batch's
+    // domain results runs (`PsiRoundIo::domain_loads`), which its rows take by the Seq-id.
+    let before = match reports.domain_results {
+        Some(domain) if !domain.before_prefetch => domain.db_read.map_or(
+            crate::report::query_bioseq::PrefetchBefore::Unknown,
+            crate::report::query_bioseq::PrefetchBefore::Db,
+        ),
+        _ => crate::report::query_bioseq::PrefetchBefore::None,
+    };
+    let domain_loads = reports
+        .psi_round
+        .filter(|_| reports.domain_results.is_none())
+        .and_then(|io| io.domain_loads.as_deref());
     // The holders that the reports of some query batches only write for a subject, by the pair
     // of a query of those batches and the subject (line DBID hlb).
     let batch_length = |q_idx: usize, s_idx: usize| Some(view.held.batch_holder(q_idx, s_idx)?.1);
@@ -2341,6 +2365,16 @@ pub(super) fn write_custom_tabular(
             length: &subject_length,
             taxonomy: &taxonomy,
             loads: view.hit_loads,
+            caught: &caught,
+            // The union of the earlier rounds' sets, in a round after one with a set
+            // (`psi_found_before`), which a row looks its subject up in where that decides.
+            pssm_read: view
+                .psi_found_before
+                .as_ref()
+                .and(reports.psi_round)
+                .map(|io| io.state.ever_found()),
+            before,
+            domain_loads,
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),
@@ -2380,6 +2414,7 @@ pub(super) fn write_custom_tabular(
     let tab = tabular::BlastpTabular {
         spec,
         app: args.app,
+        program: args.program_name(),
         formatter_app: args.formatter_app(),
         program_version: &program_version,
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1458
@@ -2758,7 +2793,7 @@ pub(super) fn write_phi_text(
                     0,
                     Some(1),
                     None,
-                    (&stopped, view.args.app.name()),
+                    (&stopped, view.args.program_name()),
                 )
             });
             if let Err(err) = written {

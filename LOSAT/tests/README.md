@@ -186,7 +186,10 @@ artifact, and LOSAT Web's build guards its threaded reactor (`web/app/build/reac
 `prepare_release_candidate_v020.py wasm` takes the threaded artifact with
 `--unguarded-binary`, refuses it unless it is the guard's output of that module,
 and records both hashes in the sidecar; `verify_release_archive_v020.py` and
-`aggregate` refuse a threaded archive without a guard.
+`aggregate` refuse a threaded archive without a guard. The archive holds the guarded
+module without its function names (`scripts/strip_release_binary.py`, as every archive):
+`shared_memory_guard.sha256` is the archived file's hash, and
+`binary.names_removed.input_sha256` the guarded module's.
 The command line is
 `node wasi_shared_memory.js guard <input.wasm> <output.wasm>` and
 `node wasi_shared_memory.js verify <file.wasm>`; both print a JSON record. A
@@ -292,6 +295,7 @@ python check_wasm_threading.py --native ../target/release/losat \
   --output-dir ../../.tmp/threading-gates
 ```
 
+`--kind serial-reactor` (repeat for more kinds) builds only that artifact.
 For compatibility checks, add `--include-serial` to the builder and pass
 `--serial` and `--serial-reactor` with those explicit artifacts to the checker.
 To also check native without parallel support, build it using

@@ -65,7 +65,9 @@ flowchart LR
 - The Web: Web ABI v1 is the `extern "C"` exports of `web_api` (built only for `wasm32`, and not
   for the WASI command line, which selects the feature `no-web-abi-v1`), which
   call `run_local` for blastn, blastp and tblastx and `web::run_pair` for blastx and tblastn; Web
-  ABI v2 is the separate crate `web/adapter`, which calls `run_local*` like the library.
+  ABI v2 is the separate crate `web/adapter`, which calls `run_local` like the library, and for a
+  database `api::run::search_database`, the library's one dispatch to `run_local_database`. The
+  searches of one run or library call share the databases that the first opens (`api::held`).
 
 `-db` is not a separate entry: each program's `run` branches on `args.db` and opens the database
 through `algorithm::common::database`.
@@ -205,6 +207,14 @@ types (in `blastp/args.rs`, `blastp/blast_engine.rs` and the hook files `blast_e
 blastp↔rps_search. Once they are cut, psiblast and pssm_search join the layer order above blastp
 (`algorithm/mod.rs`, `LOSAT/tests/check_program_edges.py`); neither file places rps_search and
 rpsblast yet.
+
+The top-level modules (`lib.rs`) have no layer order. On 2026-12-26, 35 of the 40 formed one cycle.
+`LOSAT/tests/module_edges.tsv` lists every edge between two of them (but not what a module
+that `lib.rs` declares under `#[cfg(test)]` or `#[cfg(losat_fuzz)]` names, nor a test's use of it), and
+`LOSAT/tests/check_module_edges.py` (CI job `rust lint`) fails on an edge the list lacks, on a row
+whose edge is gone and, in a pull request, on a row added between two modules that dev has. A new
+module, or one that takes over a removed one, may bring edges. The check's last line
+gives the size of the largest cycle.
 
 ### Shared code and its owner
 
@@ -442,6 +452,8 @@ into the NCBI order" ("Program and target boundaries").
   With `N = 1` no pool is built and the work runs on the calling thread.
 - `x_with_search_pool_local` keeps one pool across a loop of query batches, and `with_run_pool`
   keeps one pool across the searches of a run (the library and the Web adapter).
+- Each batch of a `run_batches` call makes its own pool: the call returns to its caller between two
+  batches and holds its database there, not a pool.
 - The code receives a `&SearchPool` and runs parallel work inside `pool.install(..)`, after
   checking `pool.enabled()`. Free rayon calls (`rayon::scope`, `in_place_scope`, `broadcast`,
   `spawn`) run on the pool of the calling worker; outside a worker they would start rayon's global
@@ -465,7 +477,7 @@ single-threaded run inserts results into the hit lists. The patterns, each with 
 | a result slot per index, merged in index order | blastp `-subject` runs (`x_subject_runs.rs`), tblastx units (`x_pair_par.rs`) |
 | a collector that holds early results until their OID is next | tblastx `HitCollector` (`hit_collector.rs`) |
 | a bounded window whose owner merges in OID order | blastn `x_bnstream.rs`, tblastn `x_oid_flow.rs`, blastp `database/x_db_window.rs` |
-| an owner loop in NCBI's order with look-ahead helpers that compute values ahead | `utils/xahead.rs` (`with_helpers`) |
+| an owner loop in NCBI's order with look-ahead helpers that compute values ahead | `utils/xahead.rs` (`with_helpers`, `with_blocking_helpers`) |
 | a writer that writes batches in reading order | blastx `native.rs` (`LOSAT_X_BXFLOW`) |
 
 ### Parallel work outside the pool's own methods

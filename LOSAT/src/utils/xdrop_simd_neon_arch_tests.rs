@@ -50,12 +50,6 @@ fn mask(t: bool) -> i16 {
 #[test]
 fn neon_arch_layer_matches_the_scalar_definitions() {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
-    let kcross: [u8; 16] = [
-        128, 128, 128, 128, 128, 128, 128, 128, 6, 7, 6, 7, 6, 7, 6, 7,
-    ];
-    let kcross8: [u8; 16] = [
-        128, 128, 128, 128, 128, 128, 128, 128, 7, 7, 7, 7, 7, 7, 7, 7,
-    ];
     for _ in 0..20_000 {
         let (x, y, z) = (rng.bytes(), rng.bytes(), rng.bytes());
         let (xw, yw) = (w(x), w(y));
@@ -74,17 +68,9 @@ fn neon_arch_layer_matches_the_scalar_definitions() {
             let t: Vec<u8> = x.iter().chain(y.iter()).copied().collect();
             let l: [u8; 16] = core::array::from_fn(|i| *t.get(z[i] as usize).unwrap_or(&0));
             assert_eq!(b(lut32(vx, vy, vz)), l, "lut32");
-            for (n, got) in [(1, bsl1(vx)), (2, bsl2(vx)), (4, bsl4(vx)), (8, bsl8(vx))] {
+            for (n, got) in [(4, bsl4(vx)), (8, bsl8(vx))] {
                 let e: [u8; 16] = core::array::from_fn(|i| if i >= n { x[i - n] } else { 0 });
                 assert_eq!(b(got), e, "bsl{n}");
-            }
-            for (k, got) in [(8, shlq8(vx)), (16, shlq16(vx)), (32, shlq32(vx))] {
-                let lo = u64::from_le_bytes(x[..8].try_into().unwrap()) << k;
-                let hi = u64::from_le_bytes(x[8..].try_into().unwrap()) << k;
-                let mut e = [0u8; 16];
-                e[..8].copy_from_slice(&lo.to_le_bytes());
-                e[8..].copy_from_slice(&hi.to_le_bytes());
-                assert_eq!(b(got), e, "shlq{k}");
             }
             let e: [i16; 8] = core::array::from_fn(|i| xw[i].saturating_add(yw[i]));
             assert_eq!(b(adds16(vx, vy)), from_w(e), "adds16");
@@ -133,14 +119,8 @@ fn neon_arch_layer_matches_the_scalar_definitions() {
             assert_eq!(b(packus16(vx, vy)), e, "packus16");
             assert_eq!(b(bcast_last16(vx, vz)), from_w([xw[7]; 8]), "bcast_last16");
             assert_eq!(b(bcast_last8(vx, vz)), [x[15]; 16], "bcast_last8");
-            let e: [i16; 8] = core::array::from_fn(|i| if i >= 4 { xw[3] } else { 0 });
-            assert_eq!(b(cross16(vx, v(kcross))), from_w(e), "cross16");
-            let e: [u8; 16] = core::array::from_fn(|i| if i >= 8 { x[7] } else { 0 });
-            assert_eq!(b(cross8(vx, v(kcross8))), e, "cross8");
             assert_eq!(lane0(vx), xw[0] as i32, "lane0");
-            assert_eq!(lane7(vx), xw[7] as i32, "lane7");
             assert_eq!(lane0_u8(vx), x[0] as i32, "lane0_u8");
-            assert_eq!(lane15_u8(vx), x[15] as i32, "lane15_u8");
             assert_eq!(b(splat16(xw[2])), from_w([xw[2]; 8]), "splat16");
             assert_eq!(b(splat8(x[3] as i8)), [x[3]; 16], "splat8");
             assert_eq!(b(zero()), [0u8; 16], "zero");

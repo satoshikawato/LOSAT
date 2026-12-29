@@ -46,6 +46,7 @@ export { engineBuildName, type EngineAssets, type ReactorAsset } from './infra/r
 export { ReactorInputChecker } from './infra/reactor/checker.js';
 export { reactorControl, toProgramDescription, type EngineControl, type ToolControl } from './infra/reactor/control.js';
 export { ReactorInflater } from './infra/reactor/inflater.js';
+export type { LoadOptions } from './infra/reactor/download.js';
 export { compileReactor, instantiateSerial, loadReactor, reopening, type CompiledReactor, type ReactorInstance } from './infra/reactor/instance.js';
 export { ReactorLetterReader } from './infra/reactor/letters.js';
 export { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, fileReaderSync, type BlobRange, type BlobRead, type BlobReader, type RangeColumns } from './infra/reactor/input-source.js';

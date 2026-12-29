@@ -2024,7 +2024,7 @@ fn another_read_of_the_names_is_an_internal_error() {
 }
 
 /// What `NameRecord`s show, but the masks.
-type Shown = Vec<(Vec<u8>, Vec<u8>, String, i64, u64, Vec<Vec<u8>>)>;
+type Shown = Vec<(Vec<u8>, Vec<u8>, Vec<u8>, i64, u64, Vec<Vec<u8>>)>;
 
 /// The records of the names of the `-db` value `value` that `db`, opened as `value`, reads, with
 /// the lines of their openings.

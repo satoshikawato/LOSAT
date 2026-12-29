@@ -1619,6 +1619,9 @@ struct Obj1Source {
 /// `kSubjectsDataLoaderPriority`), so that a query Bioseq is found first.
 pub(super) struct ScopeBioseqs<'b, 'r> {
     pub(super) queries: &'b [QueryEntry<'r>],
+    /// How many of them are the object's own: of an XML2/JSON object 2..N the held reports' and
+    /// the earlier objects' come after ([`Self::holders_alike`]).
+    pub(super) own_queries: usize,
     /// The ids of the queries given as Bioseqs (each query whose `QueryEntry::location` is
     /// `None`: a query Bioseq of the object, a Bioseq that an earlier object's location took
     /// and the scope kept, a report held past its object's query Bioseq), which NCBI's query
@@ -1668,7 +1671,7 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     ranks: OnceCell<Arc<HandleRanks>>,
     /// The type of the first id of each family of packed accessions of the request
     /// ([`Self::first_of_another_type`], which makes it at its first question).
-    /// At `-outfmt 5` with several objects from the start ([`LoaderRun::note_packed_types`]).
+    /// At `-outfmt` 5 and 13 to 16 with several objects from the start ([`LoaderRun::note_packed_types`]).
     first_types: OnceCell<Rc<PackedTypes>>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
@@ -2136,6 +2139,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         let handles = (trees != 0).then(|| start_handles(queries, subjects, loaders, trees));
         let mut scope = ScopeBioseqs {
             queries,
+            own_queries: queries.len(),
             query_ids,
             obj1_ids,
             location_ids,
@@ -3168,7 +3172,12 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             return None;
         }
         let risk = self.subject_scope()?.risk.as_ref()?;
-        debug_assert!(risk.why.is_none() || self.due.is_none() || self.binds_possible());
+        // A plan of numbered rows (XML2/JSON) makes its replay at once: no pre-check is asked.
+        debug_assert!(
+            risk.why.is_none()
+                || (self.due.as_ref()).is_none_or(|plan| plan.numbered.is_some())
+                || self.binds_possible()
+        );
         debug_assert!(
             (self.due.as_ref()).is_none_or(|plan| self.alike_possible(plan))
                 || !self.finds_alike(risk)
@@ -3266,9 +3275,10 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     }
 
     /// The Bioseq of the request that the Seq-id `id` names by the data sources alone, as if no
-    /// lookup had been made before, the queries' first: its place (a `-subject` Bioseq's, then
-    /// the queries' after them); several where two that are not equal hold it, or where the walk
-    /// of its weak matches ends at two.
+    /// lookup had been made before, the object's own queries' first (`own_queries`; not another
+    /// object's, which XML2/JSON's scope keeps): its place (a `-subject` Bioseq's,
+    /// then the queries' after them); several where two that are not equal hold it, or where the
+    /// walk of its weak matches ends at two.
     fn holders_alike(&self, id: &ParsedSeqId) -> Option<Finds> {
         let own = self.own_keys(id);
         let unranked = HandleRanks::default();
@@ -3289,9 +3299,11 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             })
         });
         match query {
-            Some(Finds::One(at)) => Some(Finds::One(self.subjects.len() + at)),
+            Some(Finds::One(at)) if at < self.own_queries => {
+                Some(Finds::One(self.subjects.len() + at))
+            }
             Some(Finds::Several) => Some(Finds::Several),
-            None => self.subjects_alike(id),
+            _ => self.subjects_alike(id),
         }
     }
 
@@ -4388,7 +4400,7 @@ pub(super) struct LoaderRun {
     /// scope keeps for the objects after it (`keep_first_ranks`).
     first_ranks: OnceCell<Arc<HandleRanks>>,
     /// The types of the packed accessions' records that NCBI holds in the current object of an
-    /// `-outfmt 5` document, and those of its first object ([`Self::note_packed_types`]).
+    /// XML or JSON document, and those of its first object ([`Self::note_packed_types`]).
     packed_types: std::cell::RefCell<Option<[Rc<PackedTypes>; 2]>>,
     /// Whether the current object's report read a subject's Bioseq in a way that builds the
     /// classes of the definition lines ([`Self::subjects_read`]).
@@ -4473,17 +4485,23 @@ impl LoaderRun {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:477-488
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:220-236, 1161-1185
     /// Notes the ids of the request's Bioseqs `bioseqs` (queries, then `-subject` Bioseqs) of an
-    /// object of an `-outfmt 5` document of several objects. A packed accession's record keeps
-    /// the type of the Seq-id that made it while a handle holds it: the first object's to the
-    /// end (the formatter's scope), a later object's until the object after it has made its query
+    /// object of an XML or JSON document of several objects. A packed accession's record keeps
+    /// the type of the Seq-id that made it while a handle holds it. With one scope for all objects
+    /// (`one_scope`, `-outfmt` 13 to 16) that is to the end; at 5 the first object's to the end
+    /// (the formatter's scope), a later object's until the object after it has made its query
     /// Bioseqs (`x_ExtractQueries`), which take the record again.
-    pub(super) fn note_packed_types<'i>(&self, bioseqs: impl Iterator<Item = Bioseq<'i>>) {
+    pub(super) fn note_packed_types<'i>(
+        &self,
+        bioseqs: impl Iterator<Item = Bioseq<'i>>,
+        one_scope: bool,
+    ) {
         if !self.several_objects() {
             return;
         }
         let mut held = self.packed_types.borrow_mut();
-        let mut types = (held.as_ref())
-            .map_or_else(PackedTypes::default, |[_, first]| PackedTypes::clone(first));
+        let mut types = (held.as_ref()).map_or_else(PackedTypes::default, |[last, first]| {
+            PackedTypes::clone(if one_scope { last } else { first })
+        });
         for id in bioseqs.flat_map(Bioseq::ids) {
             if let Some(family) = packed_genbank_family(id) {
                 let before = held.as_ref().and_then(|[last, _]| last.get(&family));

@@ -2688,103 +2688,57 @@ fn no_aligns(rows: RowIds<'_>) -> PrefetchAligns<'_, '_> {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3134-3205
-/// The ids that the title of an untitled `-subject` Bioseq binds for the later objects
-/// (`SubjectScope::bind_titled`; cells `r21_wa2`, `r21_wk2`, `r21_wk4` and `r21_wl2`, NCBI BLAST+
-/// 2.17.0 rc 0): the form of an accession.version without its name and release, and an id that
-/// another `-subject` Bioseq holds and that one of its ids matches in reverse; not an id that no
-/// `-subject` Bioseq holds, a name alone, another version, or anything of a titled Bioseq.
+/// Which `-subject` Bioseqs `title_may_bind` takes: without a title or with a descriptor that can
+/// drop or remake it, of several Seq-ids or of one that another id can match in reverse.
 #[test]
-fn a_title_binds_the_form_without_a_name_and_the_reverse_matches_of_the_subjects() {
-    const NAMED: &str = "genbank { name \"NAMEX\", accession \"ABCDE7\", version 1 }";
-    const PLAIN: &str = "genbank { accession \"ABCDE7\", version 1 }";
-    // Whether the title of the first Bioseq, found by `shown`, binds the id `asked`.
-    let binds = |first: (&str, &str), second: &str, shown: &str, asked: &ParsedSeqId| {
-        let value = set_of(&[first, (second, "two")]);
-        let subjects = bioseqs_of(&value);
-        let deflines = RefCell::default();
-        let held = held_of(&subjects, &deflines);
-        let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
-        scope.shared = true;
-        // A Seq-align names the id asked: LOSAT numbers it before any lookup.
-        scope.ids.entry(asked);
-        assert!(!scope.find_by_source(held, &text_id(shown)));
-        scope.hit_title(held, &text_id(shown));
-        let mut kept = KeptAnswers::default();
-        kept.keep_titled(&scope, 0);
-        let bound = kept.subject(&ScopeHandle::of(asked).unwrap());
-        assert!(matches!(bound, None | Some(0)), "{asked:?}");
-        bound.is_some()
-    };
-    let named = (NAMED, "");
-    let other = "genbank { accession \"EF000003\", version 1 }";
-    let shown = "gb|ABCDE7.1|NAMEX";
-    let bare = text_id("gb|ABCDE7.1|");
-    // The id looked up is bound by its lookup, not by the title.
-    assert!(!binds(named, other, shown, &text_id(shown)));
-    assert!(binds(named, other, shown, &bare));
-    assert!(binds(named, PLAIN, shown, &bare));
-    assert!(!binds((NAMED, "one"), PLAIN, shown, &bare));
-    // Of a release and a name, neither: `sp|P12345.1|` as text has the release.
-    let released =
-        "swissprot { name \"NM_X\", accession \"P12345\", release \"reviewed\", version 1 }";
-    let mut bare = text_id("sp|P12345.1|");
-    bare.textseq_mut().unwrap().release = None;
-    assert!(binds((released, ""), other, "sp|P12345.1|NM_X", &bare));
-    let plain = (PLAIN, "");
-    let shown = "gb|ABCDE7.1|";
-    for (second, asked, bound) in [
-        ("embl { accession \"abcde7\" }", "emb|abcde7|", true),
-        (
-            "embl { name \"N2\", accession \"ABCDE7\", version 1 }",
-            "emb|ABCDE7.1|N2",
-            true,
-        ),
-        (other, "emb|abcde7|", false),
-        ("genbank { name \"ABCDE7\" }", "gb||ABCDE7", false),
-        (
-            "genbank { accession \"ABCDE7\", version 2 }",
-            "gb|ABCDE7.2|",
-            false,
-        ),
-        ("tpg { accession \"ABCDE7\" }", "tpg|ABCDE7|", false),
+fn a_title_may_bind_where_it_can_be_made_of_a_bioseq_with_other_ids() {
+    const TEXT: &str = "genbank { accession \"ABCDE7\", version 1 }";
+    const TWO: &str = "local str \"x\", local str \"y\"";
+    for (id, title, binds) in [
+        (TEXT, "", true),
+        (TEXT, "one", false),
+        (TEXT, ".", false),
+        (TWO, "", true),
+        (TWO, "one", false),
+        ("local str \"x\"", "", false),
+        ("gi 5", "", false),
+        ("pdb { mol \"1ABC\", chain 65 }", "", true),
     ] {
+        let value = set_of(&[(id, title)]);
         assert_eq!(
-            binds(plain, second, shown, &text_id(asked)),
-            bound,
-            "{asked}"
+            title_may_bind(bioseqs_of(&value)[0]),
+            binds,
+            "{id} {title:?}"
         );
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800
-/// A handle whose lookup conflicted before the title in an XML2/JSON object 2..N stays unbound
-/// (cell `r21_c9`, NCBI BLAST+ 2.17.0 rc 0); asked after the title it is the title's Bioseq.
+/// The title of a `-subject` Bioseq that may bind another Seq-id, made before object 1's held tail,
+/// puts the later objects at risk (`KeptAnswers::by_source`): they take no conflict.
 #[test]
-fn a_title_leaves_a_handle_that_conflicted_before_it() {
-    let value = set_of(&[
-        ("local str \"x\", local str \"zz\"", ""),
-        ("local str \"b\"", "two"),
-    ]);
-    let subjects = bioseqs_of(&value);
-    let deflines = RefCell::default();
-    let held = held_of(&subjects, &deflines);
-    let (shown, asked) = (text_id("lcl|x"), text_id("lcl|zz"));
-    let mut found = KeptAnswers::default();
-    found.keep(&ScopeHandle::of(&shown).unwrap(), &Ok(Some(Finds::One(0))));
-    for conflicted in [true, false] {
+fn a_title_that_may_bind_leaves_the_later_objects_to_the_data_sources() {
+    for (title, set, by_source) in [("", 1, true), ("", 0, false), ("one", 1, false)] {
+        let value = set_of(&[
+            ("local str \"x\", local str \"zz\"", title),
+            ("local str \"b\"", "two"),
+        ]);
+        let subjects = bioseqs_of(&value);
+        let deflines = RefCell::default();
+        let held = held_of(&subjects, &deflines);
         let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
-        scope.shared = true;
-        scope.seed(&found);
-        if conflicted {
-            let answer = scope.find(held, &asked);
-            assert!(matches!(answer, Err(SubjectMiss::Conflict { .. })));
-        }
-        scope.hit_title(held, &shown);
+        scope.turn = 1;
+        assert!(!scope.find_by_source(held, &text_id("lcl|x")));
+        scope.hit_title(held, &text_id("lcl|x"));
         let mut kept = KeptAnswers::default();
-        kept.keep_from(&scope, 0);
-        let bound = kept.subject(&ScopeHandle::of(&asked).unwrap());
-        assert_eq!(bound, (!conflicted).then_some(0));
+        kept.keep_from(&scope, set);
+        assert_eq!(kept.by_source, by_source, "{title:?} {set}");
+        let mut later = SubjectScope::new(None, &subjects, &[], Handles::default());
+        later.seed(&kept);
+        let conflicts = matches!(
+            later.find(held, &text_id("lcl|zz")),
+            Err(SubjectMiss::Conflict { .. })
+        );
+        assert_eq!(conflicts, !by_source, "{title:?} {set}");
     }
 }
 
@@ -2923,8 +2877,9 @@ fn a_query_of_object_1_can_hold_what_a_title_binds() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:477-488
 /// `LoaderRun::note_packed_types` over the objects of an `-outfmt 5` document (cells `c138_w1` to
-/// `c138_w7`, NCBI BLAST+ 2.17.0 rc 0): the type of a family's record is that of the Seq-id that
-/// made it, of object 1 to the end, of a later object while each object after it has the family.
+/// `c138_w7`, NCBI BLAST+ 2.17.0 rc 0) and of one with one scope: the type of a family's record is that of the Seq-id that
+/// made it, of object 1 to the end, of a later object while each object after it has the family, with
+/// one scope of each object to the end.
 #[test]
 fn a_packed_type_lasts_while_an_object_holds_its_record() {
     let value = set_of(&[
@@ -2939,18 +2894,19 @@ fn a_packed_type_lasts_while_an_object_holds_its_record() {
     let family = packed_genbank_family(e.ids().next().unwrap()).unwrap();
     let kind = |bioseq: Bioseq<'_>| bioseq.ids().next().unwrap().alternative();
     let (emb, gb) = (Some(kind(e)), Some(kind(b)));
-    let types = |objects: &[Bioseq<'_>]| -> Vec<Option<u8>> {
+    let types_in = |one_scope: bool, objects: &[Bioseq<'_>]| -> Vec<Option<u8>> {
         let run = LoaderRun::default();
         let each = objects.iter().enumerate().map(|(at, &query)| {
             run.next_object();
             run.note_last(at + 1 == objects.len());
-            run.note_packed_types([query].into_iter());
+            run.note_packed_types([query].into_iter(), one_scope);
             let types = run.packed_types();
             assert_eq!(types.is_some(), objects.len() > 1);
             types.and_then(|types| types.get(&family).copied())
         });
         each.collect()
     };
+    let types = |objects: &[Bioseq<'_>]| types_in(false, objects);
     assert_eq!(types(&[e]), [None]);
     assert_eq!(types(&[q0, e, b]), [None, emb, emb]);
     assert_eq!(types(&[q0, e, q0, b]), [None, emb, None, gb]);
@@ -2959,12 +2915,13 @@ fn a_packed_type_lasts_while_an_object_holds_its_record() {
     assert_eq!(types(&[q0, q0, e, b, b]), [None, None, emb, emb, emb]);
     assert_eq!(types(&[e, q0, q0, b]), [emb; 4]);
     assert_eq!(types(&[q0, b, e, q0, e]), [None, gb, gb, None, emb]);
+    assert_eq!(types_in(true, &[q0, b, e, q0, e]), [None, gb, gb, gb, gb]);
     // The reader: the id of object 2's own type is written with another one.
     let run = LoaderRun::default();
     for (last, query) in [(false, e), (true, b)] {
         run.next_object();
         run.note_last(last);
-        run.note_packed_types([query].into_iter());
+        run.note_packed_types([query].into_iter(), false);
     }
     let scope = ScopeBioseqs::new(&[], &bioseqs[2..], &run, false);
     assert!(scope.first_of_another_type(b.ids().next().unwrap()));

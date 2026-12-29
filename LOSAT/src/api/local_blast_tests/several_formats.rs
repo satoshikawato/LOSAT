@@ -236,10 +236,10 @@ fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
 /// Outfmt 0 looks the sequence of a description line up a second time, by the id that it shows:
-/// after outfmt 8 it writes the other sequence's title there, as its run alone (rows
-/// `db.hr1.bp.disp.*` of BLASTP).
+/// where that finds another sequence, LOSAT refuses the format alone (rows `db.hr1.bp.disp.*` of
+/// BLASTP), and so beside another format, which it writes.
 #[test]
-fn a_description_line_after_outfmt_8_shows_the_title_of_its_own_lookup() {
+fn a_description_line_whose_title_another_sequence_gives_is_refused_as_alone() {
     let protein = read_records("tests/db_search/multidb/pq_U.faa".as_ref());
     let nucleotide: String = protein[0]
         .seq()
@@ -251,7 +251,7 @@ fn a_description_line_after_outfmt_8_shows_the_title_of_its_own_lookup() {
     let database = multidb(&["zhApP", "zhBpP"]);
     let argv = ["losat", "blastx", "-query", &query, "-db", &database];
     for formats in [["8", "0"], ["11", "0"], ["8", "1"], ["6", "0"], ["0", "6"]] {
-        let formats = formats.map(|outfmt| (outfmt, false));
+        let formats = formats.map(|outfmt| (outfmt, ["0", "1"].contains(&outfmt)));
         assert_owned_formats_as_alone(&argv, &formats);
     }
 }

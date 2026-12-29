@@ -498,9 +498,10 @@ fn search_together(
 /// (`QueryScopes::record_finds_to_expect`), those that a report before that query's batch tells: the
 /// first that shows the record (in outfmt 8, 9 and 12 the first PSSM that takes it,
 /// `looks_record_up`), where the scope holds the query found by then (that query's batch is not after
-/// it). The run `run`, read without a find, is searched for it once, without a report (the
-/// queries before the later query's batch are the same in either reading). NCBI reads the later query
-/// of another as itself.
+/// it). The BLAST archive looks every record up at the run's first batch: a query of a later one is
+/// found for none. The run `run`, read without a find, is searched for it once, without a report
+/// (the queries before the later query's batch are the same in either reading). NCBI reads the later
+/// query of another as itself.
 pub(super) fn told_record_finds(
     (args, subjects, source, subject_label): SearchOf<'_>,
     run: &RunQueries<'_>,
@@ -548,8 +549,16 @@ pub(super) fn told_record_finds(
             })
         })
     };
+    let archive = (writers.writers.iter()).any(|writer| {
+        matches!(
+            writer,
+            crate::report::query_bioseq::FoundWriter::SubjectArchive
+        )
+    });
+    let first = spans().next().map(|span| span.start);
     Ok(settled(&|between, record| {
-        first_shown(record).is_some_and(|query| between.contains(&query))
+        (!archive || Some(between.start) == first)
+            && first_shown(record).is_some_and(|query| between.contains(&query))
     }))
 }
 

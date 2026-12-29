@@ -5683,8 +5683,13 @@ pub(crate) fn check(
         run.shows() && found_load_effect(run, subject).is_none() && !throws_in_read && !kept;
     let (mut own_unsure, mut like) = (false, false);
     let noted = notes.then(|| {
-        let first_lookup =
-            |span| FirstReports::held_span(first, span, |query| scopes.batch_span_of(query));
+        // A `-subject` search tells its batches by what each has read (psiblast's rounds hold every
+        // query of the run from the start).
+        let batch_of = |query| match named {
+            Named::Record(_) => scopes.read_span_of(query),
+            _ => scopes.batch_span_of(query),
+        };
+        let first_lookup = |span| FirstReports::held_span(first, span, batch_of);
         seen.note_found(
             (query, earlier),
             ordinal,

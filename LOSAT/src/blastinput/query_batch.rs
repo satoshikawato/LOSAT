@@ -525,6 +525,13 @@ impl BatchCount {
         {
             self.handles.read_by_own_keys();
             (meets, by_key) = meetings(&self.handles);
+        } else if let Meets::Repeat {
+            first: Some((first, _)),
+        } = meets
+        {
+            if (self.scope).repeats_another_title(earlier, believed, &self.handles, first) {
+                meets = Meets::Other;
+            }
         }
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         {
@@ -1117,6 +1124,9 @@ struct UntitledQueries {
     titled: Vec<u64>,
     /// The queries of the batch added last whose title waits for the next batch's results.
     held: Vec<usize>,
+    /// By the number of the query in the scope, a bit: whether it has another Seq-id than its Seq-loc's
+    /// (`gi|6|gb|X.1|`), which its set-up looks up under no batch.
+    of_several_ids: Vec<u64>,
 }
 
 impl UntitledQueries {
@@ -1133,22 +1143,30 @@ impl UntitledQueries {
         })
     }
 
-    fn mark(&mut self, query: usize) {
+    fn set(bits: &mut Vec<u64>, query: usize) {
         let word = query / 64;
-        if self.titled.len() <= word {
-            self.titled.resize(word + 1, 0);
+        if bits.len() <= word {
+            bits.resize(word + 1, 0);
         }
-        self.titled[word] |= 1 << (query % 64);
+        bits[word] |= 1 << (query % 64);
+    }
+
+    fn holds(bits: &[u64], query: usize) -> bool {
+        let word = bits.get(query / 64);
+        word.is_some_and(|word| word >> (query % 64) & 1 != 0)
+    }
+
+    fn mark(&mut self, query: usize) {
+        Self::set(&mut self.titled, query);
     }
 
     fn is_titled(&self, query: usize) -> bool {
-        let word = self.titled.get(query / 64);
-        word.is_some_and(|word| word >> (query % 64) & 1 != 0)
+        Self::holds(&self.titled, query)
     }
 
     /// Notes the batch of the records `records` (`QueryScopes::add_batch_records`), of which its
     /// count read `reads` and whose first is numbered `first`. A hit may be such a query where the
-    /// scope finds it for a `-subject` record (`BelievedIds::found`).
+    /// scope finds it for a `-subject` record (`ReadMarks::found`).
     fn note_batch<'r>(
         &mut self,
         records: impl Iterator<Item = (Option<&'r BelievedIds>, usize, bool)>,
@@ -1159,7 +1177,10 @@ impl UntitledQueries {
             self.mark(query);
         }
         for (place, (believed, _, is_searched)) in records.enumerate() {
-            let Some(ids) = believed.filter(|ids| ids.untitled && is_searched) else {
+            if believed.is_some_and(|ids| ids.ids.len() > 1) {
+                Self::set(&mut self.of_several_ids, first + place);
+            }
+            let Some(ids) = believed.filter(|ids| ids.marks.untitled() && is_searched) else {
                 continue;
             };
             let repeats = (reads.binary_search_by_key(&place, |&(at, _)| at))
@@ -1167,7 +1188,7 @@ impl UntitledQueries {
             if repeats {
                 continue;
             }
-            if self.of_queries == Some(false) || self.of_hits && ids.found {
+            if self.of_queries == Some(false) || self.of_hits && ids.marks.found() {
                 self.mark(first + place);
             } else if self.of_queries.is_some() {
                 self.held.push(first + place);
@@ -1672,7 +1693,7 @@ impl QueryScope {
         };
         let is_of =
             |held: &[u8]| AccessionForm::of(held).is_some_and(|held| held.reverse_matches(&own));
-        (!own.is_named() || believed.found)
+        (!own.is_named() || believed.marks.found())
             && (crate::seqid::relation::OwnKeys::of(&believed.best)
                 .keys()
                 .iter())
@@ -1680,6 +1701,46 @@ impl QueryScope {
             .any(|first| {
                 untitled.is_titled(first) && earlier.handles.first_holds_like(first, is_of)
             })
+    }
+
+    /// Whether a query with the ids `believed`, whose handles are `handles`, that repeats the query
+    /// `first` may be another one to NCBI: its Seq-loc id, an accession without a name, is one of
+    /// several ids of `first`, by which no set-up looks that one up, so that the title of a query with
+    /// a name beside the accession binds it (`UntitledQueries`; `gi|6|gb|X.1|`, `gi|5|gb|X.1|KCNA`
+    /// without a title, `gb|X.1|`). It is refused.
+    #[cold]
+    #[inline(never)]
+    fn repeats_another_title(
+        &self,
+        earlier: Earlier<'_>,
+        believed: &BelievedIds,
+        handles: &crate::seqid::relation::RecordHandles,
+        first: usize,
+    ) -> bool {
+        use crate::seqid::mask_handle::AccessionForm;
+        let Some((earlier, untitled)) =
+            earlier.and_then(|earlier| Some((earlier, earlier.untitled.as_deref()?)))
+        else {
+            return false;
+        };
+        // The batch's own records are not noted yet.
+        if first < self.first && !UntitledQueries::holds(&untitled.of_several_ids, first) {
+            return false;
+        }
+        let best = believed.ids.iter().position(|id| *id == believed.best);
+        let own = best.and_then(|at| AccessionForm::of(handles.get(at)?));
+        let Some(own) = own.filter(|own| !own.is_named()) else {
+            return false;
+        };
+        let is_of = |held: &[u8]| {
+            AccessionForm::of(held)
+                .is_some_and(|held| held.is_named() && held.reverse_matches(&own))
+        };
+        let keys = crate::seqid::relation::OwnKeys::of(&believed.best);
+        let mut of_key =
+            (keys.keys().iter()).filter_map(|&key| earlier_holder(Some(earlier), self.first, key));
+        of_key.any(|held| untitled.is_titled(held) && earlier.handles.first_holds_like(held, is_of))
+            || (earlier.handles.others_like(is_of)).any(|held| untitled.is_titled(held))
     }
 
     /// The first of `meetings`.

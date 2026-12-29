@@ -1044,7 +1044,7 @@ impl<R: Read> FastaReader<R> {
         };
         // The defline made the only handle of the ids.
         if let Some(ids) = self.believed.as_mut().and_then(std::sync::Arc::get_mut) {
-            ids.untitled = ids.is_untitled(&self.title);
+            ids.marks = ids.marks.with_untitled(ids.is_untitled(&self.title));
         }
         Ok((
             FastaRecord {
@@ -1107,7 +1107,7 @@ impl<R: Read> FastaReader<R> {
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {
             ids.shared = shared;
-            ids.found = collision != Collision::None;
+            ids.marks = ids.marks.with_found(collision != Collision::None);
         }
     }
 

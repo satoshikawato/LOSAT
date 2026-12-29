@@ -34,6 +34,42 @@ use crate::seqid::rank::{best_rank_score, find_best, text_score};
 use crate::writedb::fasta_source::defline_ids::{parse_range, post_seq_id_warning_of, process_ids};
 use crate::writedb::fasta_source::reader::ReaderWarning;
 
+/// What a reader notes of a record beside its Seq-ids, in one byte (`BelievedIds::marks`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReadMarks(u8);
+
+impl ReadMarks {
+    const UNTITLED: u8 = 1;
+    const FOUND: u8 = 2;
+
+    fn with(self, mark: u8, holds: bool) -> Self {
+        Self(match holds {
+            true => self.0 | mark,
+            false => self.0 & !mark,
+        })
+    }
+
+    /// Whether NCBI makes the title of the record from the source of its Bioseq
+    /// ([`BelievedIds::is_untitled`]), as it does where the defline has none.
+    pub(crate) fn untitled(self) -> bool {
+        self.0 & Self::UNTITLED != 0
+    }
+
+    pub(crate) fn with_untitled(self, untitled: bool) -> Self {
+        self.with(Self::UNTITLED, untitled)
+    }
+
+    /// Whether NCBI's scope finds a record that a reader of the other role read before it for the ids,
+    /// the same one (`BelievedIds::shared`) or not (`crate::seqid::id_scope::Collision`).
+    pub(crate) fn found(self) -> bool {
+        self.0 & Self::FOUND != 0
+    }
+
+    pub(crate) fn with_found(self, found: bool) -> Self {
+        self.with(Self::FOUND, found)
+    }
+}
+
 /// The Seq-ids of a record that `-parse_deflines` read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BelievedIds {
@@ -54,10 +90,6 @@ pub struct BelievedIds {
     /// Whether the record is one that a reader of the other role read before it
     /// (`crate::seqid::id_scope::IdScope::add_record`).
     pub shared: Option<SharedRecord>,
-    /// Whether NCBI's scope finds a record that a reader of the other role read before it for these
-    /// ids, the same one (`shared`) or not (`crate::seqid::id_scope::Collision`). Fits in the
-    /// trailing padding, as `written_ids`.
-    pub found: bool,
     /// Whether the reports show these ids as `-parse_deflines` shows a record's ids: false for the
     /// ids of a Bioseq that the reports show as a record without them, which only the record's
     /// Seq-id takes (`FastaRecord::keeping_bioseq_ids`, `RecordNames::seq_id`).
@@ -83,10 +115,9 @@ pub struct BelievedIds {
     /// Bioseq for it, which NCBI's scope finds for the id. Fits in the trailing padding, as
     /// `written_ids`.
     pub hist: bool,
-    /// Whether NCBI makes the title of the record that the reader read with these ids from the source
-    /// of its Bioseq ([`BelievedIds::is_untitled`]), as it does where the defline has none. Fits in
-    /// the trailing padding, as `written_ids`.
-    pub untitled: bool,
+    /// What the reader noted of the record ([`ReadMarks`]). Fits in the trailing padding, as
+    /// `written_ids`.
+    pub(crate) marks: ReadMarks,
 }
 
 impl BelievedIds {
@@ -145,12 +176,11 @@ impl BelievedIds {
             local,
             strand,
             shared: None,
-            found: false,
             shown: true,
             named_molecule: None,
             written_ids: false,
             hist: false,
-            untitled: false,
+            marks: ReadMarks::default(),
         }
     }
 

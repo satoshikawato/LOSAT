@@ -949,6 +949,18 @@ fn a_query_past_the_end_of_the_record_that_it_is_is_searched_where_nothing_shows
     }
 }
 
+/// LOSAT's refusal of `queries`, one a batch, in a program that tells no report (BLASTP), in outfmt
+/// `outfmts`.
+fn untold_refusal(outfmts: &[i32], queries: &[Case]) -> Option<String> {
+    let (queries, _, _) = inputs(queries, &[titled("lcl|s", 70, &[])], Some(false));
+    let outfmts = outfmts.iter().map(|outfmt| outfmt.to_string());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+        .with_untitled_queries(outfmts, (true, false));
+    let mut added = (queries.iter().enumerate())
+        .map(|(at, query)| scopes.add_batch(std::slice::from_ref(query), &[false], at));
+    added.find_map(|added| Some(added.err()?.to_string()))
+}
+
 /// The first queries as which a program that tells no report (BLASTP) reads `queries`, one a batch,
 /// in outfmt `outfmts` with the `-subject` records `subjects`; `iterative`: psiblast's reports.
 fn read_untold(
@@ -1027,6 +1039,28 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
     let queries = two(named(), named_other());
     for record in [named_other(), of_name("gb|KCW99999.1|KCNB")] {
         assert_eq!(read_untold(&[5], false, &queries, &[record]), [0, 0]);
+    }
+    // An accession that a query holds beside its Seq-loc id is bound by the title of a query with a name
+    // as well: the later query of it is refused, but for one that a query's Seq-loc id is.
+    let beside = || titled("gi|6|gb|KCW99999.1|", 60, &[]);
+    let of_gi = || untitled("gi|5|gb|KCW99999.1|KCNA", 60, &[]);
+    let bare = |length| titled("gb|KCW99999.1|", length, &[]);
+    let with_name = || titled("gb|KCW99999.1|KCNB", 60, &[]);
+    for queries in [
+        [beside(), of_gi(), other(), bare(50)],
+        [of_gi(), beside(), other(), bare(50)],
+        [with_name(), of_gi(), beside(), bare(50)],
+    ] {
+        assert!(untold_refusal(&[5], &queries).is_some(), "{queries:?}");
+        assert!(untold_refusal(&[6], &queries).is_none(), "{queries:?}");
+    }
+    let has_title = || titled("gi|5|gb|KCW99999.1|KCNA", 60, &[]);
+    for queries in [
+        [beside(), has_title(), other(), bare(50)],
+        [bare(60), of_gi(), other(), bare(50)],
+        [beside(), other(), bare(50), of_gi()],
+    ] {
+        assert!(untold_refusal(&[5], &queries).is_none(), "{queries:?}");
     }
     // The first repeats a query with a title: that one's is written.
     let first = titled("gb|KCW99999.1|KCNA", 60, &[]);

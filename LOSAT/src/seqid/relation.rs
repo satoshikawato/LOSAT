@@ -3281,6 +3281,17 @@ impl QueryHandles {
             .flatten()
     }
 
+    /// The records of the table of other handles whose handle has a form that `is_like` tells.
+    pub(crate) fn others_like<'s>(
+        &'s self,
+        is_like: impl Fn(&[u8]) -> bool + 's,
+    ) -> impl Iterator<Item = usize> + 's {
+        let forms = &self.other_forms;
+        (self.other_records.iter())
+            .filter(move |other| is_like(&forms[other.start..other.end]))
+            .map(|other| other.record)
+    }
+
     /// The records of the table of other handles, in order, one of several such handles more than
     /// once.
     pub(crate) fn past_another_records(&self) -> impl Iterator<Item = usize> + '_ {

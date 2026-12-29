@@ -1788,7 +1788,7 @@ pub(crate) enum RefusedFormats {
 
 impl RefusedFormats {
     /// Whether the format of `writer` makes the refusal.
-    fn holds(self, writer: &crate::report::query_bioseq::FoundWriter<'_>) -> bool {
+    fn made_by(self, writer: &crate::report::query_bioseq::FoundWriter<'_>) -> bool {
         use crate::report::query_bioseq::FoundWriter;
         let archive = matches!(writer, FoundWriter::SubjectArchive);
         match self {
@@ -4228,7 +4228,7 @@ impl QueryBatches {
         };
         let call = &writers.writers;
         let others_go_on =
-            |refused: &RefusedFind| !call.iter().all(|writer| refused.formats.holds(writer));
+            |refused: &RefusedFind| !call.iter().all(|writer| refused.formats.made_by(writer));
         // A walk of the formats `writers`: the finds and the later batch's stop where it refuses
         // a find at a later batch; `Err` where it refuses one of the first batch, or where other
         // formats of the call go on (not of the walk of no writer, which asks for the run's own

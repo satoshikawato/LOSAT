@@ -4,7 +4,7 @@
 //! standard error to standard output (`tie_standard_output`).
 
 use crate::cli::{NcbiBuffer, NcbiStdio, Written, NCBI_BUFSIZ};
-use crate::report::left_out::{LeavingOut, WrittenBytes};
+use crate::report::left_out::{Journal, JournaledDevice, Journaling};
 use crate::report::serial::out_buffer::{BufferPiece, FailedWindow, PassSink};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:116-119
@@ -367,7 +367,7 @@ pub struct ReportStream(std::sync::Arc<std::sync::Mutex<Core>>);
 
 /// What `ReportStream` holds.
 struct Core {
-    device: Box<dyn std::io::Write + Send>,
+    device: JournaledDevice,
     /// The bytes inserted that NCBI's buffer holds (its count of them, `model`). After a failed
     /// write, what NCBI's buffer kept: nothing on standard output (C's `stdout` drops what its
     /// buffer held at a failed write), the bytes it held in the `-out` file's buffer (the C++ file
@@ -427,22 +427,16 @@ struct Core {
     /// write fault, or `Close`'s failed flush, after which NCBI's run goes on): a run that ends
     /// well or silently ends as a failed write (`end`).
     side_failed: bool,
-    /// What the device was given of the report since `ReportHandle::written_mark` (`note_written`;
-    /// the buffer holds the rest), where a mark was taken.
-    written: Option<WrittenBytes>,
-    /// The bytes of the insertions from here on that the stream took already and leaves out
-    /// (`ReportHandle::leave_out`): while there are any, `room` is 0, so that every insertion takes
-    /// `insert_slow`. It stays where they are not the bytes taken before: every later insertion
-    /// fails.
-    leaving: Option<LeavingOut>,
 }
 
 // No NCBI counterpart: BLASTP's block search that ends in a refusal of LOSAT hands the run to the
 // search of all queries (`algorithm::blastp` `x_hand_over`), which writes the report from its start.
-/// Where a report stream is (`ReportHandle::written_mark`): the bytes that it has inserted.
-#[derive(Clone, Copy, Debug, Default)]
+/// A report stream before a report that may be written again (`ReportHandle::written_mark`).
 pub(crate) struct WrittenMark {
-    inserted: u64,
+    /// The stream's state, without its device and its posts' writer.
+    start: Core,
+    /// `badbit` of the `cerr` that takes NCBI's posts (`Core::cerr`).
+    cerr_bad: bool,
 }
 
 /// Where the object whose write failed started (`Core::undecided`): NCBI's buffer and the
@@ -733,6 +727,18 @@ fn fill_of(before: NcbiBuffer, written: usize) -> usize {
 }
 
 impl Core {
+    /// The stream's state (`WrittenMark`).
+    fn state(&self) -> Core {
+        Core {
+            device: JournaledDevice::new(Box::new(std::io::sink())),
+            diagnostics: None,
+            held: self.held.clone(),
+            failure: self.failure.clone(),
+            thrown_close: self.thrown_close.clone(),
+            ..*self
+        }
+    }
+
     /// One insertion (`NcbiBuffer::sputn`). One that NCBI's buffer takes without a write is held
     /// here; the others take `insert_slow`.
     #[inline]
@@ -761,40 +767,6 @@ impl Core {
         self.insert_slow(buf, true)
     }
 
-    /// NCBI's write of the bytes `held` and `extra`, one of the writes that the stream may leave out
-    /// (`written`).
-    #[inline]
-    fn note_written(written: &mut Option<WrittenBytes>, held: &[u8], extra: &[u8]) {
-        if let Some(written) = written {
-            written.add(held);
-            written.add(extra);
-        }
-    }
-
-    /// The insertion `buf` (or a `put` of one byte) while bytes are left out (`leaving`): the
-    /// first of its bytes that the stream took already go nowhere, the rest is inserted.
-    #[cold]
-    #[inline(never)]
-    fn leave_out(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        let Some(leaving) = &mut self.leaving else {
-            return self.insert(buf);
-        };
-        let rest = leaving.take(buf)?;
-        if !leaving.drops_next() {
-            self.end_leaving_out();
-        }
-        match rest {
-            [] => Ok(()),
-            rest => self.insert(rest),
-        }
-    }
-
-    /// The insertions from here on are the stream's again (`leave_out`).
-    fn end_leaving_out(&mut self) {
-        self.leaving = None;
-        self.update_room();
-    }
-
     /// NCBI's buffer as the bytes it holds make it.
     fn model(&mut self) -> Option<NcbiBuffer> {
         let held = self.held.len();
@@ -807,7 +779,7 @@ impl Core {
     /// `room` after a change of NCBI's buffer or of the stream's state.
     fn update_room(&mut self) {
         self.room = match self.model() {
-            Some(buffer) if !self.bad && self.leaving.is_none() => buffer.room(),
+            Some(buffer) if !self.bad => buffer.room(),
             _ => 0,
         };
     }
@@ -824,9 +796,6 @@ impl Core {
         // An empty write is no insertion of NCBI's (a part of a report that NCBI does not write).
         if buf.is_empty() {
             return Ok(());
-        }
-        if self.leaving.is_some() {
-            return self.leave_out(buf);
         }
         if self.bad {
             return self.insert_bad();
@@ -1274,11 +1243,9 @@ impl Core {
             device,
             landed,
             held,
-            written: noted,
             ..
         } = self;
-        Self::note_written(noted, &held[..written.held], &insertion[..written.inserted]);
-        match write_written(&mut **device, landed, held, insertion, written, false)
+        match write_written(device, landed, held, insertion, written, false)
             .and_then(|()| device.flush())
         {
             Ok(()) => Ok(()),
@@ -1293,14 +1260,12 @@ impl Core {
             device,
             landed,
             held,
-            written,
             ..
         } = self;
-        Self::note_written(written, held, extra);
         let result = if gathered {
-            write_device_gathered(&mut **device, landed, held, extra)
+            write_device_gathered(device, landed, held, extra)
         } else {
-            write_device2(&mut **device, landed, held, extra)
+            write_device2(device, landed, held, extra)
         }
         .and_then(|()| device.flush());
         match result {
@@ -1408,10 +1373,6 @@ impl Core {
     /// object streams, NCBI's pieces decide where NCBI's writes failed (`resolve_object`): the
     /// flush's failure is undecided too.
     fn flush_buffer(&mut self, tie: Tie) -> std::io::Result<()> {
-        // The flush was made when the bytes before it were written (`leave_out`).
-        if self.leaving.is_some() {
-            return Ok(());
-        }
         // NCBI's buffer as the bytes held make it (`model`: insertions held within `room` are
         // counted only here), then emptied: a buffer that was made stays made (macOS's file
         // buffer keeps its put area after `sync`, `NcbiBuffer::flush`).
@@ -1460,9 +1421,9 @@ impl Core {
             let fits = after.held() == self.held.len() + bytes.len();
             let written = if fits {
                 self.held.extend_from_slice(bytes);
-                write_device2(&mut *self.device, &mut landed, &self.held, &[])
+                write_device2(&mut self.device, &mut landed, &self.held, &[])
             } else {
-                write_device_gathered(&mut *self.device, &mut landed, &self.held, bytes)
+                write_device_gathered(&mut self.device, &mut landed, &self.held, bytes)
             }
             .and_then(|()| self.device.flush())
             .is_ok();
@@ -1481,7 +1442,7 @@ impl Core {
             .into_iter()
             .filter(|part| !part.is_empty())
             .all(|part| {
-                write_device(&mut *self.device, &mut landed, part)
+                write_device(&mut self.device, &mut landed, part)
                     .and_then(|()| self.device.flush())
                     .is_ok()
             })
@@ -1762,8 +1723,7 @@ impl Core {
     fn change_site(&mut self, site: Site) {
         self.region_posted = false;
         self.site = site;
-        // The object's place in the report, also where its first bytes are left out.
-        let inserted = self.inserted - self.leaving.as_ref().map_or(0, LeavingOut::left);
+        let inserted = self.inserted;
         self.object_start = if site.object() {
             self.model().map(|buffer| (buffer, inserted))
         } else {
@@ -1938,7 +1898,7 @@ impl ReportStream {
         };
         let room = buffer.map_or(0, |buffer| buffer.room());
         ReportStream(std::sync::Arc::new(std::sync::Mutex::new(Core {
-            device,
+            device: JournaledDevice::new(device),
             held,
             buffer,
             room,
@@ -1960,8 +1920,6 @@ impl ReportStream {
             closed: false,
             untied_posts: false,
             side_failed: false,
-            written: None,
-            leaving: None,
         })))
     }
 
@@ -2290,57 +2248,55 @@ impl ReportStream {
 }
 
 impl ReportHandle {
-    /// Where the stream is before a report that may be written again (`leave_out`): what the device
-    /// is given from here on is hashed, until `end_mark`.
+    /// The stream before a report that may be written again (`restart`): what its device, and the
+    /// `cerr` of its posts, do from here on is journaled, until `end_mark`.
     pub(crate) fn written_mark(&self) -> WrittenMark {
         let mut core = lock(&self.0);
-        core.written = Some(WrittenBytes::after(core.held.len()));
+        core.device.journal = Some(Journal::default());
         WrittenMark {
-            inserted: core.inserted,
+            start: core.state(),
+            cerr_bad: core.cerr().mark(),
         }
     }
 
-    /// Whether a write of the stream, or of a side file of its run, failed.
-    pub(crate) fn failed(&self) -> bool {
-        let core = lock(&self.0);
-        core.bad || core.side_failed
+    /// Whether the posts go to the process's standard error, as the run's other messages do
+    /// (`CliStderr`): its journal (`written_mark`) has both.
+    pub(crate) fn posts_to_process(&self) -> bool {
+        lock(&self.0).diagnostics.is_none()
     }
 
-    /// The report is written again from `mark` (the last `written_mark`): the bytes that it has
-    /// inserted since are left out of the insertions from here on, until `end_leaving_out`. The
-    /// objects of other streams among them (the requests of `-export_search_strategy -`) are
-    /// inserted again too. Where the bytes left out are not those inserted before, the insertion
-    /// that ends them and every later one fail (`left_out::DIFFERS`), and the stream writes nothing
-    /// after them.
-    pub(crate) fn leave_out(&self, mark: WrittenMark) {
+    /// The report is written again from `mark` (the last `written_mark`): the stream is as it was
+    /// there. The writes and the posts made since are made again without the device and `cerr`,
+    /// and end as they did (`left_out::Journal`); where they are others, they fail
+    /// (`left_out::DIFFERS`), and the stream writes nothing after them.
+    pub(crate) fn restart(&self, mark: WrittenMark) {
         let mut core = lock(&self.0);
-        let mut written = core.written.take().unwrap_or_default();
-        written.add(&core.held);
-        debug_assert_eq!(
-            written.len(),
-            core.inserted - mark.inserted,
-            "the bytes written since the mark"
-        );
-        core.leaving = (written.len() > 0).then(|| LeavingOut::new(written));
+        let mut start = mark.start;
+        std::mem::swap(&mut start.device, &mut core.device);
+        std::mem::swap(&mut start.diagnostics, &mut core.diagnostics);
+        *core = start;
+        if let Some(journal) = &mut core.device.journal {
+            journal.restart();
+        }
+        core.cerr().restart(mark.cerr_bad);
+    }
+
+    /// The end of the report since the mark: the writes from here on are the device's again. Returns
+    /// what was not made again (`Journal::left`); the device took the first of the bytes held then.
+    pub(crate) fn end_mark(&self) -> std::io::Result<u64> {
+        let mut core = lock(&self.0);
+        let posts = core.cerr().end_mark();
+        let left = core.device.journal.as_ref().map_or(Ok(0), Journal::left);
+        let Ok(left) = left else {
+            // The stream takes nothing more, and the run's end is this error.
+            core.failure = None;
+            return left;
+        };
+        core.device.journal = None;
+        let taken = core.held.len().min(left as usize);
+        core.held.drain(..taken);
         core.update_room();
-    }
-
-    /// The end of the report that is written again: the insertions from here on are the stream's
-    /// again. Returns the bytes that were still to be left out, none after a whole report; an error
-    /// where those left out are not the ones inserted before.
-    pub(crate) fn end_leaving_out(&self) -> std::io::Result<u64> {
-        let mut core = lock(&self.0);
-        let left = core.leaving.as_ref().map_or(0, LeavingOut::left);
-        if core.leaving.as_ref().is_some_and(LeavingOut::differs) {
-            return Err(std::io::Error::other(crate::report::left_out::DIFFERS));
-        }
-        core.end_leaving_out();
-        Ok(left)
-    }
-
-    /// The report ended without being written again (`written_mark`).
-    pub(crate) fn end_mark(&self) {
-        lock(&self.0).written = None;
+        Ok(left + posts?)
     }
 }
 
@@ -4582,7 +4538,7 @@ pub(crate) fn emit_strategy_posts(
 /// (`CBlastFormat` sets the mask of the `-out` stream only), and `cerr`'s tie, by which a post
 /// makes `cout` write what it holds first.
 pub struct StrategyStream {
-    device: Box<dyn std::io::Write + Send>,
+    device: JournaledDevice,
     bad: bool,
     program: &'static str,
     /// NCBI's buffer of the stream, which every request's `Close` flushes (standard output's is
@@ -4591,6 +4547,9 @@ pub struct StrategyStream {
     /// The stream is `cout`, to which `cerr` is tied.
     tied: bool,
 }
+
+/// `StrategyStream::mark`: whether the stream was bad, and its buffer.
+pub(crate) struct StrategyStreamMark(bool, NcbiBuffer);
 
 impl StrategyStream {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:781-797
@@ -4601,7 +4560,7 @@ impl StrategyStream {
         program: &'static str,
     ) -> Self {
         Self {
-            device,
+            device: JournaledDevice::new(device),
             bad: false,
             program,
             buffer: NcbiBuffer::new(stdio),
@@ -4615,7 +4574,7 @@ impl StrategyStream {
     /// output (`-out`): `cout` of the process (`standard_output_device`), apart from the report.
     pub(crate) fn cout(program: &'static str) -> Self {
         Self {
-            device: standard_output_device(),
+            device: JournaledDevice::new(standard_output_device()),
             bad: false,
             program,
             buffer: NcbiBuffer::new(NcbiStdio::cout()),
@@ -4629,6 +4588,26 @@ impl StrategyStream {
         self.bad
     }
 
+    /// The stream before requests that may be made again (`restart`; `ReportHandle::written_mark`).
+    pub(crate) fn mark(&mut self) -> StrategyStreamMark {
+        self.device.journal = Some(Journal::default());
+        StrategyStreamMark(self.bad, self.buffer)
+    }
+
+    /// The requests are made again from `mark` (`ReportHandle::restart`): the last ones may come
+    /// after the search (`strategy::end_run`).
+    pub(crate) fn restart(&mut self, mark: StrategyStreamMark) {
+        StrategyStreamMark(self.bad, self.buffer) = mark;
+        if let Some(journal) = &mut self.device.journal {
+            journal.restart();
+        }
+    }
+
+    /// The requests since the mark are not made again.
+    pub(crate) fn end_mark(&mut self) {
+        self.device.journal = None;
+    }
+
     /// `cerr`'s tie before a post (`tied`): `cout` writes what it holds (`held`). A failed write
     /// makes the stream bad without an exception (no mask), and its next piece is a write fault; a
     /// failed write of standard output leaves nothing held (`Core::thrown`'s note, line RG T6 D3).
@@ -4637,7 +4616,7 @@ impl StrategyStream {
             return;
         }
         let mut landed = 0u64;
-        if write_device(&mut *self.device, &mut landed, held)
+        if write_device(&mut self.device, &mut landed, held)
             .and_then(|()| self.device.flush())
             .is_err()
         {
@@ -4714,7 +4693,7 @@ impl StrategyStream {
         // `Close`'s flush: the buffer holds nothing after it.
         self.buffer.flush();
         if !held.is_empty() && !self.bad {
-            let flushed = write_device(&mut *self.device, &mut landed, &held)
+            let flushed = write_device(&mut self.device, &mut landed, &held)
                 .and_then(|()| self.device.flush());
             if flushed.is_err() {
                 self.bad = true;
@@ -4784,7 +4763,7 @@ impl StrategyStream {
         // (none for Linux's file buffer; standard output's keeps what passes its last block), or,
         // macOS's file buffer after a flush, a block of what it held, keeping the rest and the
         // piece (`NcbiBuffer::written`).
-        let failed = write_written(&mut *self.device, landed, held, chunk, written, false)
+        let failed = write_written(&mut self.device, landed, held, chunk, written, false)
             .and_then(|()| self.device.flush())
             .is_err();
         if failed {
@@ -4851,7 +4830,7 @@ impl StrategyStream {
         self.buffer.flush();
         if !self.bad
             && !held.is_empty()
-            && write_device(&mut *self.device, &mut landed, &held)
+            && write_device(&mut self.device, &mut landed, &held)
                 .and_then(|()| self.device.flush())
                 .is_err()
         {
@@ -4918,9 +4897,12 @@ impl CoutStrategy {
         }
     }
 
-    /// Whether the requests go into the report's stream.
-    pub(crate) fn in_report(&self) -> bool {
-        matches!(self.object, CoutObject::Report(_))
+    /// `cout` of its own.
+    pub(crate) fn stream(&mut self) -> Option<&mut StrategyStream> {
+        match &mut self.object {
+            CoutObject::Own(stream) => Some(stream),
+            CoutObject::Unattached | CoutObject::Report(_) => None,
+        }
     }
 
     /// `cout` of its own where no report stream is attached (`attach`). Every command line run
@@ -5178,29 +5160,61 @@ pub fn before_read(from_cin: bool) -> std::io::Result<bool> {
 /// writes its report; line WQA's D11 round 2, 2026-11-20); the run notes it, and a run that ends
 /// without an error then ends as a failed write, exit status 6 where NCBI's is 0
 /// (`ncbi_environment::note_log_write_failed`; line RG's RGCUT-1, line RG-T item W2i).
-pub(crate) struct Cerr(std::sync::atomic::AtomicBool);
+pub(crate) struct Cerr {
+    bad: std::sync::atomic::AtomicBool,
+    /// Its writes since `ReportHandle::written_mark`.
+    journal: std::sync::Mutex<Option<Journal>>,
+}
 
 /// The command line's `cerr`: the process's standard error.
 static PROCESS_CERR: Cerr = Cerr::new();
 
 impl Cerr {
     const fn new() -> Self {
-        Cerr(std::sync::atomic::AtomicBool::new(false))
+        Cerr {
+            bad: std::sync::atomic::AtomicBool::new(false),
+            journal: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// `ReportHandle::written_mark`: whether a write failed before.
+    fn mark(&self) -> bool {
+        *lock(&self.journal) = Some(Journal::default());
+        self.failed()
+    }
+
+    /// `ReportHandle::restart`: `bad`, what `mark` gave.
+    fn restart(&self, bad: bool) {
+        self.bad.store(bad, std::sync::atomic::Ordering::Relaxed);
+        if let Some(journal) = &mut *lock(&self.journal) {
+            journal.restart();
+        }
+    }
+
+    /// `ReportHandle::end_mark`.
+    fn end_mark(&self) -> std::io::Result<u64> {
+        (lock(&self.journal).take()).map_or(Ok(0), |journal| journal.left())
+    }
+
+    /// Writes `text` to `device`.
+    fn write_whole(&self, device: &mut dyn std::io::Write, text: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut journal = lock(&self.journal);
+        let journal = journal.as_mut();
+        let mut device = Journaling { device, journal };
+        device.write_all(text)?;
+        device.flush()
     }
 
     /// Whether a write failed (`badbit`).
     fn failed(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.bad.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Writes `text` to `device`; a failed write makes the stream bad.
     fn write(&self, device: &mut dyn std::io::Write, text: &[u8]) {
-        if device
-            .write_all(text)
-            .and_then(|()| device.flush())
-            .is_err()
-        {
-            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        if self.write_whole(device, text).is_err() {
+            self.bad.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -5209,13 +5223,7 @@ impl Cerr {
     /// (`ncbi_environment::note_log_write_failed`; line RG-T item W2i).
     fn write_process(&self, text: &[u8]) {
         if crate::blastinput::ncbi_environment::terminal_stderr().is_some() {
-            use std::io::Write;
-            let mut stderr = std::io::stderr();
-            if stderr
-                .write_all(text)
-                .and_then(|()| stderr.flush())
-                .is_err()
-            {
+            if self.write_whole(&mut std::io::stderr(), text).is_err() {
                 crate::blastinput::ncbi_environment::note_log_write_failed();
             }
             return;

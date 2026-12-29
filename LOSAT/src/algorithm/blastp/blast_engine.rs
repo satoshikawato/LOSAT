@@ -8562,7 +8562,7 @@ fn search_after_formatter(
         // The run's state here and what the blocks write from here on: a block that LOSAT refuses
         // hands the run over to the search of all queries.
         let run_start = x_hand_over::XRunStart::of_run(&args, database, outputs);
-        let written = x_hand_over::XRunWritten::default();
+        let written = x_hand_over::XRunWritten::of_run(run_start.as_ref());
         let reader_warnings = &batches.warnings;
         let ReportOutputs {
             other_outfmts,
@@ -8681,11 +8681,13 @@ fn search_after_formatter(
                 let mut diagnostics = x_hand_over::XCounted {
                     inner: &mut **diagnostics,
                     written: &written.diagnostics,
+                    archive: args.archive.as_ref(),
                 };
                 let mut html_posts =
                     (html_posts.as_deref_mut()).map(|posts| x_hand_over::XCounted {
                         inner: posts,
                         written: &written.html_posts,
+                        archive: None,
                     });
                 let mut writers = XBlockWriters {
                     other_outfmts,
@@ -8854,11 +8856,7 @@ fn search_after_formatter(
                 let Some(start) = run_start else {
                     return Err(error);
                 };
-                if x_hand_over::XRunStart::ends_as_failed_write(&error, &args, outputs) {
-                    start.done();
-                    return Ok(());
-                }
-                if !start.hands_over(&error, &written, &args, outputs) {
+                if !start.hands_over(&error, &written, outputs) {
                     return Err(error);
                 }
                 // The blocks' state goes before the search of all queries.
@@ -8871,7 +8869,7 @@ fn search_after_formatter(
             Ok(searched) => searched,
         };
         if let Some(start) = run_start {
-            start.done();
+            start.done(&args)?;
         }
         if searched_in_blocks {
             // EXPERIMENT (LOSAT_X_BPQBLOCK): the hit records of all queries, once.

@@ -35,16 +35,80 @@ fn the_hash_is_that_of_the_bytes_however_they_are_cut() {
     }
 }
 
-#[test]
-fn the_bytes_held_before_are_not_of_the_output() {
-    let mut written = WrittenBytes::after(5);
-    for part in [&b"pro"[..], b"logque", b"ry"] {
-        written.add(part);
+/// A device of `size` bytes whose writes past them fail.
+struct Full(Vec<u8>, usize);
+
+impl Write for Full {
+    fn write(&mut self, buf: &[u8]) -> Result<usize> {
+        let taken = buf.len().min(self.1 - self.0.len());
+        if taken == 0 && !buf.is_empty() {
+            return Err(Error::from_raw_os_error(27));
+        }
+        self.0.extend_from_slice(&buf[..taken]);
+        Ok(taken)
     }
-    assert_eq!(written.len(), 6);
-    let mut leaving = LeavingOut::new(written);
-    assert_eq!(leaving.take(b"gque").unwrap(), b"");
-    assert!(leaving.drops_next());
-    assert_eq!(leaving.take(b"ry 2").unwrap(), b" 2");
-    assert!(!leaving.drops_next());
+
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// The writes `writes` to `device` with the journal `journal`, as a device's writes are made
+/// (`write_all`), and what each ended as.
+fn made(device: &mut Full, journal: &mut Journal, writes: &[&[u8]]) -> Vec<Option<i32>> {
+    let journal = Some(journal);
+    let mut writer = Journaling { device, journal };
+    let made = writes.iter().map(|write| writer.write_all(write));
+    made.map(|made| made.err().and_then(|error| error.raw_os_error()))
+        .collect()
+}
+
+// The writes made again end as before, the failed ones at the same byte though the device would
+// take them now, and the device gets only those after them.
+#[test]
+fn the_writes_made_again_end_as_before() {
+    let writes: [&[u8]; 5] = [b"query 1\n", b"query 2\n", b"", b"query 3\n", b"query 4\n"];
+    for size in [0, 3, 8, 11, 24, 40] {
+        for before in 0..=writes.len() {
+            let mut device = Full(Vec::new(), size);
+            let mut journal = Journal::default();
+            let first = made(&mut device, &mut journal, &writes[..before]);
+            let taken = device.0.clone();
+            assert_eq!(journal.failed(), first.contains(&Some(27)));
+            journal.restart();
+            device.1 = 100;
+            let again = made(&mut device, &mut journal, &writes[..before]);
+            assert_eq!(again, first, "{size} bytes, {before} writes");
+            assert_eq!((&device.0, journal.left().unwrap()), (&taken, 0));
+            made(&mut device, &mut journal, &writes[before..]);
+            assert_eq!(device.0, [&taken[..], &writes[before..].concat()].concat());
+        }
+    }
+}
+
+// Where the writes made again have another byte, they fail from the end of the journal's part on,
+// and the device takes nothing more; a journal not made again whole says what is left.
+#[test]
+fn other_bytes_made_again_end_the_output() {
+    let blocks = b"query 1\nquery 2\n";
+    let again = b"query 1\nquery 3\nquery 4\n";
+    for size in [1, 5, 16, 24] {
+        let mut device = Full(Vec::new(), 100);
+        let mut journal = Journal::default();
+        made(&mut device, &mut journal, &[blocks]);
+        journal.restart();
+        assert_eq!(journal.left().unwrap(), 16);
+        for (at, part) in again.chunks(size).enumerate() {
+            let journal = Some(&mut journal);
+            let device = &mut device;
+            let failed = Journaling { device, journal }.write_all(part).is_err();
+            assert_eq!(
+                failed,
+                at >= (blocks.len() - 1) / size,
+                "write {at} of {size}"
+            );
+        }
+        assert_eq!(journal.left().unwrap_err().to_string(), DIFFERS);
+        assert_eq!(device.0, blocks, "writes of {size} bytes");
+    }
 }

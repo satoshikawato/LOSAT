@@ -1,9 +1,12 @@
-//! The bytes of an output that a second search writes again: BLASTP's block search that ends in a
+//! The writes of an output that a second search makes again: BLASTP's block search that ends in a
 //! refusal of LOSAT hands the run to the search of all queries (`algorithm::blastp`
-//! `x_hand_over`), which writes the output from its start. The bytes that the blocks wrote
-//! (`WrittenBytes`) are left out of it (`LeavingOut`), and are compared with those written again: by
-//! a hash in every build, so that an output is never joined from two reports that differ.
+//! `x_hand_over`), which writes the output from its start. A `Journal` of what the blocks wrote
+//! stands for the device meanwhile. It compares the bytes made again by a hash, so that an output
+//! is never joined from two reports that differ.
 //! No NCBI counterpart.
+
+use std::collections::VecDeque;
+use std::io::{Error, ErrorKind, IoSlice, Result, Write};
 
 /// A hash of a stream of bytes, whatever the writes that it comes in. Each word of eight bytes is
 /// one step, which maps the words, and the states before it, one to one: a stream with one other
@@ -50,103 +53,227 @@ impl ByteHash {
     }
 }
 
-/// The bytes written to an output that may be written again.
+/// The writes of a device since a mark, as the device made them: the bytes that it took, by their
+/// count and hash, and its failures. After `restart` the run makes them again, and the device is
+/// given nothing: each ends as it did before, a failed one at the same byte, whatever the device
+/// would do now. The writes after them are the device's. No byte is kept.
 #[derive(Default)]
-pub(crate) struct WrittenBytes {
-    /// The bytes to come that are not of them: those that a buffer held before.
-    before: usize,
-    hash: ByteHash,
-    /// The bytes, which name the place of a difference.
-    #[cfg(debug_assertions)]
-    kept: Vec<u8>,
+pub(crate) struct Journal {
+    /// The parts of the journal; made again, those still to come.
+    parts: VecDeque<Part>,
+    again: bool,
 }
 
-impl WrittenBytes {
-    /// None yet; the next `before` bytes given to `add` are not of them.
-    pub(crate) fn after(before: usize) -> Self {
-        Self {
-            before,
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn add(&mut self, bytes: &[u8]) {
-        let before = self.before.min(bytes.len());
-        self.before -= before;
-        let bytes = &bytes[before..];
-        self.hash.add(bytes);
-        #[cfg(debug_assertions)]
-        self.kept.extend_from_slice(bytes);
-    }
-
-    pub(crate) fn len(&self) -> u64 {
-        self.hash.len
-    }
-}
-
-/// An output that is written again, without the bytes written before.
-pub(crate) struct LeavingOut {
-    written: WrittenBytes,
+/// The bytes that the device took up to a failure (of a flush: `true`, or of a write), or to the
+/// journal's end.
+#[derive(Default)]
+struct Part {
+    before: ByteHash,
     again: ByteHash,
+    failed: Option<(bool, Error)>,
 }
 
-impl LeavingOut {
-    pub(crate) fn new(written: WrittenBytes) -> Self {
-        Self {
-            written,
-            again: ByteHash::default(),
+impl Part {
+    fn left(&self) -> u64 {
+        self.before.len - self.again.len
+    }
+
+    /// Whether all its bytes were written again and are others.
+    fn differs(&self) -> bool {
+        self.left() == 0 && self.again != self.before
+    }
+}
+
+impl Journal {
+    /// The writes from here on are those of the journal.
+    pub(crate) fn restart(&mut self) {
+        self.again = true;
+        self.end_part();
+    }
+
+    /// Whether the next write is one of the journal's.
+    pub(crate) fn makes_again(&self) -> bool {
+        self.again && !self.parts.is_empty()
+    }
+
+    /// Whether a write or a flush failed.
+    pub(crate) fn failed(&self) -> bool {
+        self.parts.iter().any(|part| part.failed.is_some())
+    }
+
+    /// The end of the journal: the bytes and the failures not made again, none where the writes
+    /// were not made again; an error (`DIFFERS`) where those made again were others.
+    pub(crate) fn left(&self) -> Result<u64> {
+        let parts = self.parts.iter().filter(|_| self.again);
+        parts.map(Part::left_or_differs).sum()
+    }
+
+    /// Drops the first part where it is made again whole.
+    fn end_part(&mut self) {
+        let part = self.parts.front();
+        if part.is_some_and(|part| part.again == part.before && part.failed.is_none()) {
+            self.parts.pop_front();
         }
     }
 
-    /// The hash alone finds a difference, as in a release build.
-    #[cfg(test)]
-    pub(crate) fn drop_kept(&mut self) {
-        #[cfg(debug_assertions)]
-        self.written.kept.clear();
+    /// The part that the device's writes go into.
+    fn open_part(&mut self) -> &mut Part {
+        if self.parts.back().is_none_or(|part| part.failed.is_some()) {
+            self.parts.push_back(Part::default());
+        }
+        self.parts.back_mut().expect("the part made")
     }
 
-    /// The bytes still to be left out.
-    pub(crate) fn left(&self) -> u64 {
-        self.written.hash.len - self.again.len
-    }
-
-    /// Whether all bytes were left out and are not those written before.
-    pub(crate) fn differs(&self) -> bool {
-        self.left() == 0 && self.again != self.written.hash
-    }
-
-    /// Whether the output's next bytes go nowhere: some are to be left out, or those left out
-    /// differ.
-    pub(crate) fn drops_next(&self) -> bool {
-        self.left() > 0 || self.differs()
-    }
-
-    /// Leaves out the first of the bytes `buf`; returns the others, which the output takes. An
-    /// error where the bytes left out are not those written before, then and from there on: the
-    /// output takes nothing more.
-    pub(crate) fn take<'b>(&mut self, buf: &'b [u8]) -> std::io::Result<&'b [u8]> {
-        let out = buf
-            .len()
-            .min(usize::try_from(self.left()).unwrap_or(usize::MAX));
-        #[cfg(debug_assertions)]
-        if let Some(kept) = self.written.kept.get(self.again.len as usize..) {
-            if let Some(kept) = kept.get(..out) {
-                assert_eq!(
-                    String::from_utf8_lossy(kept),
-                    String::from_utf8_lossy(&buf[..out]),
-                    "the search of all queries writes what the blocks wrote"
-                );
+    /// The device's `result` of a write or a `flush`.
+    fn note<T>(&mut self, flush: bool, result: Result<T>) -> Result<T> {
+        if let Err(error) = &result {
+            if !self.again && error.kind() != ErrorKind::Interrupted {
+                self.open_part().failed = Some((flush, same_error(error)));
             }
         }
-        self.again.add(&buf[..out]);
-        if self.differs() {
-            return Err(std::io::Error::other(DIFFERS));
+        result
+    }
+
+    /// The failure that comes next in the writes made again: before a write any, else a flush's.
+    fn fail_again(&mut self, write: bool) -> Result<()> {
+        let part = (self.parts.front_mut()).filter(|part| part.again == part.before);
+        let failed = part.and_then(|part| part.failed.take_if(|(flush, _)| *flush || write));
+        match failed {
+            Some((_, error)) => {
+                self.end_part();
+                Err(error)
+            }
+            None => Ok(()),
         }
-        Ok(&buf[out..])
+    }
+
+    /// Takes the first bytes of `buf`, those of the part being made again; returns their count. An
+    /// error where the part's bytes are others, then and from there on.
+    fn take(&mut self, buf: &[u8]) -> Result<usize> {
+        let Some(part) = self.parts.front_mut() else {
+            return Ok(0);
+        };
+        let taken = buf
+            .len()
+            .min(usize::try_from(part.left()).unwrap_or(usize::MAX));
+        part.again.add(&buf[..taken]);
+        part.left_or_differs()?;
+        Ok(taken)
     }
 }
 
-/// The end of a run whose second search writes other bytes than those left out.
+impl Part {
+    fn left_or_differs(&self) -> Result<u64> {
+        if self.differs() {
+            return Err(Error::other(DIFFERS));
+        }
+        Ok(self.left() + u64::from(self.failed.is_some()))
+    }
+}
+
+/// A copy of a device's `error`.
+fn same_error(error: &Error) -> Error {
+    match error.raw_os_error() {
+        Some(code) => Error::from_raw_os_error(code),
+        None => Error::new(error.kind(), error.to_string()),
+    }
+}
+
+/// A device's writes with its journal, where one is kept.
+pub(crate) struct Journaling<'a> {
+    pub(crate) device: &'a mut dyn Write,
+    pub(crate) journal: Option<&'a mut Journal>,
+}
+
+impl Write for Journaling<'_> {
+    fn write(&mut self, buf: &[u8]) -> Result<usize> {
+        self.write_vectored(&[IoSlice::new(buf)])
+    }
+
+    fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> Result<usize> {
+        if let Some(journal) = self
+            .journal
+            .as_mut()
+            .filter(|journal| journal.makes_again())
+        {
+            journal.fail_again(true)?;
+            let mut taken = 0;
+            for buf in bufs {
+                taken += journal.take(buf)?;
+            }
+            journal.end_part();
+            return Ok(taken);
+        }
+        let result = match bufs {
+            [buf] => self.device.write(buf),
+            bufs => self.device.write_vectored(bufs),
+        };
+        let Some(journal) = &mut self.journal else {
+            return result;
+        };
+        let written = match result {
+            Ok(0) if bufs.iter().any(|buf| !buf.is_empty()) => Err(ErrorKind::WriteZero.into()),
+            result => result,
+        };
+        let written = journal.note(false, written)?;
+        if !journal.again {
+            let mut left = written;
+            for buf in bufs {
+                let of_buf = left.min(buf.len());
+                journal.open_part().before.add(&buf[..of_buf]);
+                left -= of_buf;
+            }
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        match &mut self.journal {
+            None => self.device.flush(),
+            Some(journal) if journal.makes_again() => journal.fail_again(false),
+            Some(journal) => {
+                let flushed = self.device.flush();
+                journal.note(true, flushed)
+            }
+        }
+    }
+}
+
+/// A device of the run and, from a mark on, its journal.
+pub(crate) struct JournaledDevice {
+    pub(crate) device: Box<dyn Write + Send>,
+    pub(crate) journal: Option<Journal>,
+}
+
+impl JournaledDevice {
+    pub(crate) fn new(device: Box<dyn Write + Send>) -> Self {
+        let journal = None;
+        Self { device, journal }
+    }
+
+    fn journaling(&mut self) -> Journaling<'_> {
+        Journaling {
+            device: &mut *self.device,
+            journal: self.journal.as_mut(),
+        }
+    }
+}
+
+impl Write for JournaledDevice {
+    fn write(&mut self, buf: &[u8]) -> Result<usize> {
+        self.journaling().write(buf)
+    }
+
+    fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> Result<usize> {
+        self.journaling().write_vectored(bufs)
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        self.journaling().flush()
+    }
+}
+
+/// The end of a run whose second search makes other writes than the blocks did.
 pub(crate) const DIFFERS: &str = "LOSAT internal error: the search of all queries does not write \
                                   what its query blocks wrote";
 

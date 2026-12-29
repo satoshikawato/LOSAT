@@ -605,7 +605,7 @@ pub(crate) enum XBlockSink<'a> {
 
 impl<'a> XBlockSink<'a> {
     // No NCBI counterpart: the destination of `OutputSink::open`, kept open across the blocks.
-    /// `written` counts what the blocks write where the sink has no report stream.
+    /// `written` journals what the blocks write where the sink has no report stream.
     pub(super) fn new(sink: &'a mut OutputSink<'_>, written: &'a XWritten) -> Self {
         match sink {
             OutputSink::Stdout => Self::Stdout(BufWriter::new(io::stdout()), written),
@@ -647,20 +647,16 @@ impl<'a> XBlockSink<'a> {
 
 impl Write for XBlockSink<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let (writer, count) = self.writer();
-        let written = writer.write(buf);
-        match count {
-            Some(count) => count.count(buf, written),
-            None => written,
+        match self.writer() {
+            (writer, Some(written)) => written.over(writer, |writer| writer.write(buf)),
+            (writer, None) => writer.write(buf),
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        let (writer, count) = self.writer();
-        let flushed = writer.flush();
-        match count {
-            Some(count) => count.note(flushed),
-            None => flushed,
+        match self.writer() {
+            (writer, Some(written)) => written.over(writer, |writer| writer.flush()),
+            (writer, None) => writer.flush(),
         }
     }
 }

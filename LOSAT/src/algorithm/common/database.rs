@@ -7204,6 +7204,32 @@ impl<'d> ShownHolders<'d> {
         // text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
         // warning 803.10 where the title of that sequence is a UTF8String; open).
         let own = holder.ordinal() == ordinal;
+        if line == crate::report::db_subject::NO_BIOSEQ as usize {
+            // The loader holds that sequence's blob for the id, but no Bioseq that the scope finds
+            // by it: nothing of the holder is written, so nothing of it is checked.
+            if finds.generated || queries.finds(holder.ordinal()) {
+                return Err(refuse(HOLDER_FOUND_BY_QUERY));
+            }
+            let length = match (subject.given_length(), subject.load_reads_other()) {
+                (Some(length), _) => Some(length),
+                (None, _) if !subject.lookup_gives_sequence() => None,
+                (None, other) => {
+                    let looked_up = other.map_or(ordinal, |(other, _)| other.ordinal());
+                    crate::report::query_bioseq::found_length(self.db, looked_up)
+                }
+            };
+            let Some(length) = length else {
+                return Err(refuse(
+                    "whose Bioseq NCBI BLAST+'s scope does not get for that id, where the lookup of that id gives no length",
+                ));
+            };
+            let own = self.db.sequence(ordinal);
+            return Ok(Some(crate::report::shown_bioseq::ShownBioseq::empty(
+                subject,
+                own,
+                (holder, length),
+            )));
+        }
         let record = self.holder_record(holder)?;
         let bioseq = crate::report::shown_bioseq::ShownBioseq::new(&record, holder, line, subject)
             .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
@@ -16493,6 +16519,8 @@ fn prefetch_gets_no_bioseq(
         // answers (whether `m_Ids` still holds a handle, an order), a lookup that gives a Bioseq
         // too makes it a handle either way (review 1 of line DBID hr-3, L1).
         return Ok(match (shown.holder(), shown.by()) {
+            // The loader holds a blob for the id whose Bioseq the scope does not find by it.
+            _ if shown.no_bioseq() => Ok(true),
             (Some(_), ShownBy::Holder | ShownBy::Weak) => Ok(false),
             _ if read()?.letters().is_some() => Ok(false),
             _ => Err(format!(

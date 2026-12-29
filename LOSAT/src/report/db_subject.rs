@@ -27,7 +27,7 @@ use crate::seqid::defline_set::{
 use crate::seqid::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
-use crate::seqid::relation::{weak_match_ends_of, HandleRank};
+use crate::seqid::relation::{loaded_find, weak_match_ends_of, HandleRank, LoadedFind};
 use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
 
 use super::blast_xml::HitTaxonomy;
@@ -798,7 +798,8 @@ pub struct BlobKeys {
     /// exactly one handle (the common case, where handle `i` belongs to line `i`).
     handle_lines: Box<[u32]>,
     /// The entries of `handles` (by their index, ascending) by which a load makes the Bioseq of
-    /// another line than the one that holds the handle, with that line ([`NO_LINE`]: the load
+    /// another line than the one that holds the handle, with that line ([`NO_BIOSEQ`]: the scope
+    /// does not find the id in its Bioseq; [`NO_LINE`]: LOSAT does not know, or the load
     /// makes none), [`BlobKeys::line_of`]; empty for nearly every sequence.
     other_lines: Box<[(u32, u32)]>,
     /// The end of each line's ids (as an offset into this slice), then each line's ids as
@@ -867,9 +868,19 @@ impl BlobKeys {
                 if handle_key(id).is_none() {
                     continue;
                 }
-                let line = bioseq_lines.of(&loader_seq_id(id));
+                let id = loader_seq_id(id);
+                let line = bioseq_lines.of(&id);
                 if line != Some(line_idx) {
-                    other_lines.push((at, line.map_or(NO_LINE, line_number)));
+                    let found = line.map(|line| {
+                        let registered = || deflines.iter().flat_map(|held| &held.ids);
+                        let unknown = crate::seqid::relation::NameBlockers::Unknown;
+                        match loaded_find(&deflines[line].ids, registered, &id, unknown) {
+                            LoadedFind::Found => line_number(line),
+                            LoadedFind::NotFound => NO_BIOSEQ,
+                            LoadedFind::Unsure => NO_LINE,
+                        }
+                    });
+                    other_lines.push((at, found.unwrap_or(NO_LINE)));
                 }
                 at += 1;
             }
@@ -903,8 +914,11 @@ impl BlobKeys {
     /// The line of the Bioseq that a load by the handle `handle` makes: the first that holds the
     /// Seq-id of that handle (`GetBioseq` with it as its target, `DeflineSet::bioseq_defline`),
     /// which can come before the line of the id that has the handle (`gb|X.1|NAME` is found on a
-    /// line `gb||NAME`). `None` where no line of this sequence has the handle, or the load makes
-    /// no Bioseq.
+    /// line `gb||NAME`). [`NO_BIOSEQ`] where the scope does not find the id in that line's Bioseq
+    /// (`gb|X.2|` in that of `gb|X|`: `seqid::relation::loaded_find`, the rule of
+    /// [`GivenBuild::Null`] for the lookup's sequence). `None` where no line of this sequence has
+    /// the handle, the load makes no Bioseq, or the run's other handles decide the find
+    /// ([`GivenBuild::Unsure`]).
     fn line_of(&self, handle: HandleKey) -> Option<usize> {
         let pos = self.handles.iter().position(|&h| h == handle)?;
         let other = self
@@ -1602,6 +1616,14 @@ pub enum DescribedTitle {
 /// definition line the holder's blob was loaded (its keys are not held).
 pub const NO_LINE: u32 = u32::MAX;
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1489
+/// In place of a definition line: the load made the blob, whose lines it registers, but the line
+/// that `GetBioseq` builds the Bioseq from does not hold the requested id as the scope finds it
+/// ([`BlobKeys::line_of`]), so the scope gets no Bioseq and the handle is empty
+/// ([`ParsedSubject::emptied_by`]). No sequence has that line: its blob adds no id to a scope.
+pub const NO_BIOSEQ: u32 = u32::MAX - 1;
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
 /// What a report's refusal adds of a holder without its line ([`NO_LINE`],
 /// `ParsedSubject::fetched_with_scope`): `GetBioseq` throws where none of its lines is the
@@ -1664,6 +1686,12 @@ impl ShownInstead {
         Self::new(holder, by, NO_LINE)
     }
 
+    /// Whether the load gave that sequence's blob but no Bioseq ([`NO_BIOSEQ`]): the handle is
+    /// empty ([`ParsedSubject::emptied_by`]).
+    pub fn no_bioseq(self) -> bool {
+        self.line == NO_BIOSEQ
+    }
+
     /// The other sequence (`None` where LOSAT does not name it).
     pub fn holder(self) -> Option<DbSequence> {
         match self.holder {
@@ -1715,7 +1743,8 @@ impl ShownInstead {
     /// index, the loader's `m_Ids`, the prefetch's order or the lookup gives (`ShownBy::Holder`,
     /// `ShownBy::Weak`); `None` where LOSAT does not name the holder or its line, or does not know
     /// the order (`Order`, `Calls`), and for the description table's second lookup (`Display`,
-    /// a pairwise title).
+    /// a pairwise title). With [`NO_BIOSEQ`] for the line, the record of the empty handle
+    /// ([`ParsedSubject::emptied_by`]).
     pub fn written(self) -> Option<(DbSequence, usize)> {
         match self.by() {
             ShownBy::Holder | ShownBy::Weak if self.line != NO_LINE => {
@@ -1762,16 +1791,20 @@ enum RowBioseq {
 impl AnchoredRow {
     /// The row of an alignment whose load of `subject` gave `shown`: another sequence's, or the
     /// subject's own ([`ScopeWalk::answer`], where its lookup alone would leave the handle empty),
-    /// whose record the writers write by the line of that load.
-    fn of_shown(shown: ShownInstead, subject: &ParsedSubject) -> Self {
-        match shown.written() {
+    /// whose record the writers write by the line of that load. `None` where the handle is empty
+    /// ([`NO_BIOSEQ`]): no Bioseq, no row.
+    fn of_shown(shown: ShownInstead, subject: &ParsedSubject) -> Option<Self> {
+        if shown.no_bioseq() {
+            return None;
+        }
+        Some(match shown.written() {
             Some((sequence, line)) if subject.sequence == Some(sequence) => Self::Own {
                 sequence: Some(sequence),
                 line: line as u32,
                 target: line as u32,
             },
             written => Self::Shown(written),
-        }
+        })
     }
 }
 
@@ -4459,7 +4492,7 @@ impl ScopeWalk {
         let Resolved::Blob(sequence, ShownBy::Holder | ShownBy::Weak, line) = resolved else {
             return DisplayFound::Unknown;
         };
-        if line == NO_LINE {
+        if line == NO_LINE || line == NO_BIOSEQ {
             return DisplayFound::Unknown;
         }
         if !held {
@@ -4479,7 +4512,7 @@ impl ScopeWalk {
     fn display_held_one(&mut self, keys: &IdKeys, holder: DbSequence) -> Option<u32> {
         match self.display_place(keys)?.0 {
             Resolved::Blob(sequence, ShownBy::Holder | ShownBy::Weak, line)
-                if sequence == holder && line != NO_LINE =>
+                if sequence == holder && line != NO_LINE && line != NO_BIOSEQ =>
             {
                 Some(line)
             }
@@ -4986,6 +5019,11 @@ impl ScopeWalk {
         if let Some(keys) = subject.lookup_holder_keys(sequence) {
             let line = keys.target;
             return Some((keys, line));
+        }
+        if subject.scope_finds_none_of_other() && subject.resolution.gives == Some(sequence) {
+            // `m_Ids` gives the sequence that the lookup gives: the same blob, the same find.
+            let keys = subject.resolution.gives_keys.clone()?;
+            return Some((keys, NO_BIOSEQ as usize));
         }
         let keys = self.blob_of(sequence)?;
         let line = keys.line_of(handle)?;
@@ -6498,6 +6536,33 @@ impl ParsedSubject {
             resolution: ScopeResolution::default(),
             ..self.clone()
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319, 379-396
+    /// This subject where the data loader holds the sequence `holder` for its Seq-align id from an
+    /// earlier load, and the scope does not find the id in the Bioseq of that blob
+    /// ([`NO_BIOSEQ`]): the record of an empty handle ([`Self::empty_handle`]), as where the
+    /// lookup itself gives such a sequence. `length`: that of the sequence that the lookup gives,
+    /// which `GetSequenceLength` asks (it does not read `m_Ids`).
+    pub fn emptied_by(&self, holder: DbSequence, length: usize) -> Self {
+        Self {
+            resolution: ScopeResolution {
+                found: Some(FoundInstead::Sequence(holder)),
+                gives: Some(holder),
+                gives_build: GivenBuild::Null(length),
+                ..ScopeResolution::default()
+            },
+            ..self.clone()
+        }
+    }
+
+    /// Whether the lookup of the Seq-align id gives a sequence (this one, a copy of it or another
+    /// one), whose length `GetSequenceLength` reads.
+    pub fn lookup_gives_sequence(&self) -> bool {
+        !matches!(
+            self.resolution.found,
+            Some(FoundInstead::Nothing | FoundInstead::Failed(_) | FoundInstead::ThrowsOnId(_))
+        )
     }
 
     /// LOSAT's words for why the handle is empty (`empty_handle`), after the Seq-align id in a
@@ -12962,7 +13027,9 @@ impl HitLoads {
                             served.chain(shown_keys.iter().filter_map(|&key| {
                                 let subject = parsed(key)?;
                                 let row = match answers.get(&key)? {
-                                    HitLoad::Shown(shown) => AnchoredRow::of_shown(*shown, subject),
+                                    HitLoad::Shown(shown) => {
+                                        AnchoredRow::of_shown(*shown, subject)?
+                                    }
                                     // Its handle is empty: no Bioseq, no row (`note_rows`).
                                     _ if subject.empty_handle() => return None,
                                     HitLoad::Loaded | HitLoad::Placed => AnchoredRow::Own {
@@ -14245,7 +14312,7 @@ impl HitLoads {
                     let key = subjects[load]?;
                     let subject = parsed(key)?;
                     let row = match state[load]? {
-                        Read::Shown(shown) => AnchoredRow::of_shown(shown, subject),
+                        Read::Shown(shown) => AnchoredRow::of_shown(shown, subject)?,
                         // Its handle is empty: no Bioseq of the section, no row (`note_rows`).
                         Read::Loads(_) if subject.empty_handle() => return None,
                         Read::Loads(_) => AnchoredRow::Own {
@@ -15679,6 +15746,10 @@ fn described_line<'p>(
     ),
 ) -> Option<Option<u32>> {
     let (holder, line) = shown.written()?;
+    if shown.no_bioseq() {
+        // The writer's `catch`: the Seq-align id and `Unknown`, without a second lookup.
+        return None;
+    }
     let display = |set: &crate::seqid::DeflineSet| {
         (line < set.deflines.len()).then(|| display_keys_of(set, &subject.alignment_id))
     };

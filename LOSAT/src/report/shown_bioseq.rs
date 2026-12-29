@@ -258,6 +258,20 @@ impl ShownBioseq {
         })
     }
 
+    /// The record of the empty handle of `subject` (the sequence `sequence`), for whose Seq-align
+    /// id the loader holds the blob of `holder` ([`ParsedSubject::emptied_by`]; `length`: of the
+    /// lookup's sequence).
+    pub fn empty(
+        subject: &ParsedSubject,
+        sequence: DbSequence,
+        (holder, length): (DbSequence, usize),
+    ) -> Self {
+        Self {
+            record: Arc::new(subject.emptied_by(holder, length)),
+            source: sequence,
+        }
+    }
+
     /// This Bioseq whose description line (outfmt 0 to 4) writes the title of the holder's line
     /// `line` ([`ParsedSubject::described_by`]). `Err` as that function's.
     pub fn described_by(self, line: usize) -> Result<Self, String> {

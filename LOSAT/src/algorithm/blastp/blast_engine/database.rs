@@ -6494,6 +6494,10 @@ impl ListedTitles<'_> {
                     }
                 }
                 match (shown.holder(), shown.by()) {
+                    // The scope finds no Bioseq for the id in the blob that the loader holds.
+                    _ if shown.no_bioseq() => {
+                        held.insert((*query, rank), None);
+                    }
                     (Some(holder), ShownBy::Holder | ShownBy::Weak) => {
                         held.insert(
                             (*query, rank),

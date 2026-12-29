@@ -68,10 +68,10 @@
 //!   so that a refusal in a later block comes after the reports of the blocks before (decision
 //!   X-98-1: the form the Owner chose for every refusal, Q-F1-REFUSAL = A). A `-db` block that
 //!   LOSAT refuses does not end the run (X-166-1, X-168-1): the blocks end, the run goes back to
-//!   its start and the search of all queries writes the output, without the bytes that the blocks
-//!   wrote (`blast_engine/x_hand_over.rs`), so that only what that search refuses is refused. The
-//!   bytes left out must be those written, or the run ends there as a LOSAT internal error, and a
-//!   refusal after a failed write ends the run as that write (X-170-1). The other refusals
+//!   its start and the search of all queries writes the output, whose first writes the blocks made
+//!   (`blast_engine/x_hand_over.rs`), so that only what that search refuses is refused. The bytes
+//!   made again must be those written, or the run ends there as a LOSAT internal error, and a
+//!   failed write fails again at the same byte (X-170-1, X-171-3). The other refusals
 //!   are those of outfmt 6 above. One refusal of a query's record is made per block in the same
 //!   way, in the call of the block that holds the query, before that block's first byte and after
 //!   the reports of the blocks before (`run_call`): outfmt 1 to 4's refusal of the section of a
@@ -605,7 +605,7 @@ pub(crate) enum XBlockSink<'a> {
 
 impl<'a> XBlockSink<'a> {
     // No NCBI counterpart: the destination of `OutputSink::open`, kept open across the blocks.
-    /// `written` counts what the blocks write where the sink has no report stream.
+    /// `written` journals what the blocks write where the sink has no report stream.
     pub(super) fn new(sink: &'a mut OutputSink<'_>, written: &'a XWritten) -> Self {
         match sink {
             OutputSink::Stdout => Self::Stdout(BufWriter::new(io::stdout()), written),
@@ -647,20 +647,16 @@ impl<'a> XBlockSink<'a> {
 
 impl Write for XBlockSink<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let (writer, count) = self.writer();
-        let written = writer.write(buf);
-        match count {
-            Some(count) => count.count(buf, written),
-            None => written,
+        match self.writer() {
+            (writer, Some(written)) => written.over(writer, |writer| writer.write(buf)),
+            (writer, None) => writer.write(buf),
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        let (writer, count) = self.writer();
-        let flushed = writer.flush();
-        match count {
-            Some(count) => count.note(flushed),
-            None => flushed,
+        match self.writer() {
+            (writer, Some(written)) => written.over(writer, |writer| writer.flush()),
+            (writer, None) => writer.flush(),
         }
     }
 }

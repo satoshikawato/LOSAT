@@ -798,6 +798,7 @@ fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record(
         .unwrap_or_default();
     assert!(several.contains("several queries"));
     let query = crate::report::query_bioseq::QueryRecordRef {
+        own: None,
         believed: None,
         local_id: "Query_1",
         title: b"query one",

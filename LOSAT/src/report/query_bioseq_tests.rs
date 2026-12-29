@@ -37,6 +37,7 @@ fn records<'a>(
         records
             .get(h)
             .map(|(believed, title, length)| QueryRecordRef {
+                own: None,
                 believed: Some(believed),
                 local_id: "",
                 title,
@@ -269,6 +270,7 @@ fn scope_skipped_walks_only_a_scope_with_skipped_records() {
     let record = |_: usize| {
         asked.set(asked.get() + 1);
         Some(QueryRecordRef {
+            own: None,
             believed: None,
             local_id: "",
             title: &[],
@@ -339,6 +341,7 @@ fn the_holders_read_a_callers_skipped_records_once() {
                 number: n,
                 after: searched(n),
                 record: QueryRecordRef {
+                    own: None,
                     believed: Some(believed),
                     local_id: "",
                     title,
@@ -543,6 +546,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
                 number: n + 1,
                 after: 1,
                 record: QueryRecordRef {
+                    own: None,
                     believed: Some(believed),
                     local_id: "",
                     title,
@@ -650,6 +654,7 @@ fn a_repeated_id_names_the_first_record_of_the_input_skipped_or_searched() {
         let believed: Vec<_> = input.iter().map(|(id, _, _)| believed(id)).collect();
         let at = |n: usize| {
             Some(QueryRecordRef {
+                own: None,
                 believed: Some(believed.get(n)?),
                 local_id: "",
                 title: b"title",
@@ -714,6 +719,7 @@ fn a_span_of_the_batches_before_holds_no_skipped_record_of_the_next() {
     let ids = ["lcl|q1", "lcl|k1", "lcl|q2"].map(believed);
     let at = |n: usize| {
         Some(QueryRecordRef {
+            own: None,
             believed: Some(ids.get(n)?),
             local_id: "",
             title: b"title",
@@ -1460,6 +1466,7 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
     let make = || index_of_generated_ids(["Query_1"]);
     let records = |item: usize| {
         (item == 0).then_some(QueryRecordRef {
+            own: None,
             believed: None,
             local_id: "Query_1",
             title: b"q",
@@ -2924,6 +2931,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     let titled = [("Query_1", &b"pq some protein"[..]), ("Query_2", &b""[..])];
     let records = |item: usize| {
         titled.get(item).map(|&(local_id, title)| QueryRecordRef {
+            own: None,
             believed: None,
             local_id,
             title,
@@ -3021,6 +3029,7 @@ fn a_split_call_notes_each_scope_apart_and_outfmt_5_reads_the_runs() {
     use crate::blastinput::app::Program;
     use crate::blastinput::query_batch::QueryScopeSpan;
     let record = |local_id: &'static str, letters: &'static [u8]| QueryRecordRef {
+        own: None,
         believed: None,
         local_id,
         title: b"",
@@ -3119,6 +3128,7 @@ fn the_check_of_a_generated_find() {
     let make = || index_of_generated_ids(["Query_1"]);
     let record = |item: usize| {
         (item == 0).then_some(QueryRecordRef {
+            own: None,
             believed: None,
             local_id: "Query_1",
             title: b"pq",
@@ -3231,6 +3241,7 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
     let record = |item: usize| {
         (item == 0).then_some(
             QueryRecordRef {
+                own: None,
                 believed: None,
                 local_id: "myprot",
                 title: b"pq",
@@ -3329,6 +3340,7 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
     let record = |h: usize| {
         (h == 0).then_some(
             QueryRecordRef {
+                own: None,
                 believed: Some(&ids),
                 local_id: "",
                 title: b"one",
@@ -3419,6 +3431,7 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
     let generated_record = |item: usize| {
         (item == 0).then_some(
             QueryRecordRef {
+                own: None,
                 believed: None,
                 local_id: "myprot",
                 title: b"pq",
@@ -3448,6 +3461,7 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
     let own_record = |h: usize| {
         (h == 0).then_some(
             QueryRecordRef {
+                own: None,
                 believed: Some(&ids),
                 local_id: "",
                 title: b"one",
@@ -4730,6 +4744,7 @@ fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
     // The rule itself: no run's notes, or the same letters in both (of other queries too), or
     // none in both, take no other letters.
     let generated = |local_id: &'static str, letters: &'static [u8]| QueryRecordRef {
+        own: None,
         believed: None,
         local_id,
         title: b"",
@@ -9212,6 +9227,28 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
         "{reads:?}"
     );
     assert_eq!(first_reports.displays.unwrap().read_picks.len(), 1);
+}
+
+// Line RG-XT item qloc-ownid, review RVI I2: NCBI looks a query up by the best of its own ids, also one that
+// repeats a query with a gi, whose ids its record shows (NCBI BLAST+ 2.17.0, rows
+// `db.qlo.{ps,dl}.sub.sevd.gibefore.f0.reject`, `db.qlo.bn.sub.sam.gibefore.f17.reject`).
+#[test]
+fn a_repeated_query_is_looked_up_by_its_own_best_id() {
+    use crate::blastinput::query_batch::RepeatQuery;
+    let read = parsed_queries(b">gi|5|gb|KCW91004.1| x\nACGT\n>gb|KCW91004.1| x\nACGT\n");
+    let mut repeated = read[1].clone();
+    let repeat = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 4,
+    };
+    repeat.set_up_view(&mut repeated, &read[0], true);
+    let accession = id("gb|KCW91004.1|");
+    let looked_up = |record| QueryRecordRef::of(record).is_looked_up_by(&accession);
+    assert_eq!(QueryRecordRef::of(&repeated).bioseq_ids().len(), 2);
+    assert!(!looked_up(&read[0]));
+    assert!(looked_up(&read[1]));
+    assert!(looked_up(&repeated));
 }
 
 // Line RG-XT item qloc-ownid, review RVQP P2: nothing that a report of a found record keeps or reads grows

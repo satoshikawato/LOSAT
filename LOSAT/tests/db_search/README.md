@@ -4865,7 +4865,10 @@ reported sequence found as a query by its own or weak id shows that query's whol
   residues, `gb|KCW91004| first` and `gb|KCW91004| second` (70 and 75); each then `gb|ZZZ10010.1|KCNA named` and
   `gb|ZZZ10010.1| not named` (80 and 70) (rows `db.qlo.bp.sub.{twin,ownlater}.pair.f5.reject`); `qpp_sevd_gibefore.faa`: `rep` (all of
   `sp_sevd.fa`), then `gi|5|gb|KCW91004| with a gi` and `gb|KCW91004| with a gi`, both its residues 1-60 (row
-  `db.qlo.ps.sub.sevd.gibefore.f0.reject`).
+  `db.qlo.{ps,dl}.sub.sevd.gibefore.f0.reject`); `qnn_sevd_gibefore.fna`: `rep` (bases 1-300 of `sn_sevd.fa`), then
+  `gi|5|gb|AAQ00004| with a gi` and `gb|AAQ00004| with a gi` of 120 random bases (row `db.qlo.bn.sub.sam.gibefore.f17.reject`);
+  `qpp_listagain.faa`: `gb|KCW99999.1|`, then `gb|KCW99999|` twice, the one record of `sp_listagain.fa` (random residues, as
+  #2244's `ppn/qp_listagain.faa`) (row `db.qlo.bp.sub.twin.listagain.f11`).
   `q{pp,nn}_disp_notitle.{faa,fna}`: `ref|KCW91004.1|` (8 residues; `AAQ00004`, 20 bases), which `-query_loc` skips, `gb|KCW91004.2|`
   (90; 200), both without a title and random, and `rep` (residues 1-100; bases 1-300) (rows `db.qlo.{bp,bn}.sub.disp.notitle.f0`).
   `qpp_disp_rounds.faa`: `gb|KCW91004.1| first`, `rep` (all of `sp_sevd.fa`), `gb|ZZZ10010.1|KCNA named`, `gb|ZZZ10010.1| not named`

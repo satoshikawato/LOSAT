@@ -537,6 +537,7 @@ fn each_hsp_of_a_joined_hit_reads_its_own_subject() {
         }
         let mut seen = FoundShown::default();
         let query = QueryRecordRef {
+            own: None,
             believed: None,
             local_id: "Query_1",
             title: b"query",

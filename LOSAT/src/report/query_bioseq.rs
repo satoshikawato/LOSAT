@@ -48,6 +48,10 @@ use crate::report::shown_bioseq::FoundBioseq;
 #[derive(Clone, Copy, Debug)]
 pub struct QueryRecordRef<'r> {
     pub believed: Option<&'r BelievedIds>,
+    /// The ids of the query's own record, of which `believed` may hold an earlier one's, of a query that
+    /// repeats it (`FastaRecord::seq_loc_believed`); `None`: those of `believed`
+    /// ([`QueryRecordRef::seq_loc_id`]).
+    pub own: Option<&'r BelievedIds>,
     pub local_id: &'r str,
     pub title: &'r [u8],
     pub length: usize,
@@ -82,6 +86,7 @@ impl<'r> QueryRecordRef<'r> {
         let apart = believed.is_some_and(|own| own.apart != Apart::No) && record.range_cut();
         QueryRecordRef {
             believed,
+            own: record.seq_loc_believed(),
             local_id: &record.local_id,
             title: &record.title,
             length: (apart.then(own_length).flatten()).unwrap_or(letters.len()),
@@ -93,6 +98,20 @@ impl<'r> QueryRecordRef<'r> {
     /// The ids of the record's Bioseq (none without `-parse_deflines`).
     pub(crate) fn bioseq_ids(self) -> &'r [crate::seqid::model::ParsedSeqId] {
         self.believed.map_or(&[], |believed| &believed.ids)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+    /// The id of the query's Seq-loc, by which NCBI looks the query up (none without `-parse_deflines`):
+    /// the best of the ids of its own record, not of an earlier one's that it repeats and shows. The one
+    /// producer of it for every reader of a found query's checks.
+    pub(crate) fn seq_loc_id(self) -> Option<&'r crate::seqid::model::ParsedSeqId> {
+        self.own.or(self.believed).map(|own| &own.best)
+    }
+
+    /// Whether NCBI looks the query up by the id `id`: the handle of [`Self::seq_loc_id`].
+    pub(crate) fn is_looked_up_by(self, id: &crate::seqid::model::ParsedSeqId) -> bool {
+        self.seq_loc_id()
+            .is_some_and(|own| has_handle_of(std::slice::from_ref(own), id))
     }
 
     /// Whether this is a repeated query that NCBI's scope holds as a Bioseq of its own, whose title
@@ -586,20 +605,20 @@ impl DustedQueries {
     /// with a name, `gb|X.1|NAME` after `gb|X.1|` or `gb|X.1|OTHER`, which the synonyms hold where NCBI had
     /// read it by then: with the batch of the two, or of a `-subject` record.
     fn takes_id_of(&self, found: QueryRecordRef<'_>, query: usize) -> bool {
-        let Some(own) = found.believed else {
+        let Some(own) = found.seq_loc_id() else {
             return false;
         };
         let unnamed =
             |text: &crate::seqid::model::TextseqId| text.name.is_none() && text.release.is_none();
-        let Some(text) = own.best.textseq() else {
+        let Some(text) = own.textseq() else {
             return false;
         };
-        self.holders(&own.best, query).is_some_and(|held| {
+        self.holders(own, query).is_some_and(|held| {
             let batch = self.batches.partition_point(|&batch| batch <= query);
             let known = |handle| (self.records.as_ref()).is_some_and(|held| held.contains(&handle));
             unnamed(text)
                 || (batch.checked_sub(1)).is_some_and(|at| held.first >= self.batches[at])
-                || crate::seqid::relation::exact_handle_key(&own.best).is_some_and(known)
+                || crate::seqid::relation::exact_handle_key(own).is_some_and(known)
         })
     }
 
@@ -1559,22 +1578,17 @@ impl FoundShown {
         let (holder, made) = made?;
         // Bound to an earlier query, the id is that query's in the query's own Seq-loc too, and by
         // DUST every id of its accession and version.
-        let binds_own = |own: &BelievedIds| {
+        let binds_own = |own: QueryRecordRef<'_>| {
             if by_dust {
-                of(holder).is_some_and(|bound| dust_binds(bound.bioseq_ids(), &own.best))
+                let own = own.seq_loc_id();
+                own.zip(of(holder))
+                    .is_some_and(|(own, bound)| dust_binds(bound.bioseq_ids(), own))
             } else {
-                has_handle_of(std::slice::from_ref(&own.best), reported)
+                own.is_looked_up_by(reported)
             }
         };
         let own_by_repeat = match repeat {
-            Some(_)
-                if bound_before
-                    && record(query)
-                        .and_then(|own| own.believed)
-                        .is_some_and(binds_own) =>
-            {
-                holder != query
-            }
+            Some(_) if bound_before && record(query).is_some_and(binds_own) => holder != query,
             Some(scope) if holder != query => {
                 self.own_id_holder(query, scope, known, (&record, skipped))? == holder
             }
@@ -1721,8 +1735,11 @@ impl FoundShown {
             Option<SkippedOf<'_, 'r>>,
         ),
     ) -> bool {
-        let own = (held.0)(query).and_then(|query| query.believed);
-        let Some(own) = own.filter(|own| own.apart != Apart::No) else {
+        let query_record = (held.0)(query);
+        let seq_loc_id = query_record.and_then(QueryRecordRef::seq_loc_id);
+        let own = query_record.and_then(|query| query.believed);
+        let own = own.filter(|own| own.apart != Apart::No);
+        let Some((own, seq_loc_id)) = own.zip(seq_loc_id) else {
             return false;
         };
         let hidden = self.hidden;
@@ -1747,7 +1764,7 @@ impl FoundShown {
         let earlier = holders.holders.iter().filter(|&&holder| holder < query);
         let bound = earlier
             .filter_map(|&holder| (held.0)(holder))
-            .find(|earlier| has_handle_of(earlier.bioseq_ids(), &own.best));
+            .find(|earlier| has_handle_of(earlier.bioseq_ids(), seq_loc_id));
         other(bound.map_or(own, |bound| bound.believed.unwrap_or(own)))
     }
 
@@ -1806,10 +1823,10 @@ impl FoundShown {
         ),
     ) -> Result<usize, NotNoted> {
         let own = record(query)
-            .and_then(|query| query.believed)
+            .and_then(QueryRecordRef::seq_loc_id)
             .ok_or(NotNoted::NoHolder)?;
         self.span_holders(span, known, (record, skipped))?
-            .first_added(&own.best, (record, skipped))
+            .first_added(own, (record, skipped))
             .ok_or(NotNoted::NoHolder)
     }
 
@@ -2280,12 +2297,7 @@ impl FoundShown {
                 && !repeat
                 && scopes.holds_later_batches(query)
                 && scopes.later_searched_holds(query, &keys.display)
-                && is_looked_up_from(
-                    (scopes, scopes.read_span_of(first.possible).end),
-                    display,
-                    run,
-                    None,
-                )
+                && is_looked_up_from(scopes.read_span_of(first.possible).end, display, run, None)
         {
             return Err(NotNoted::NoHolder);
         }
@@ -5949,9 +5961,9 @@ pub(crate) fn check(
     // sequence for the query `dropped`, by more than the handle by which LOSAT does.
     let after_drop = scopes.reports_after_drop();
     let takes_query = |dropped: Option<QueryRecordRef<'_>>| {
-        let own = dropped.and_then(|own| own.believed);
+        let own = dropped.and_then(QueryRecordRef::seq_loc_id);
         let ids = subject.deflines().iter().flat_map(|line| &line.ids);
-        own.is_some_and(|own| takes_dropped_query(ids, &own.best))
+        own.is_some_and(|own| takes_dropped_query(ids, own))
     };
     let ranged_scope = scopes.ids_under_range();
     let ranged_key = || {
@@ -6255,9 +6267,9 @@ fn check_display_find(
         Some(_) => {
             // The remap to the record's own numbers leaves this pair out where the query's id names it: a
             // record that this query repeats (`Named::Twin`).
-            let own = (run.record)(query).and_then(|query| query.believed);
+            let own = (run.record)(query).and_then(QueryRecordRef::seq_loc_id);
             let kept = own.is_some_and(|own| {
-                crate::seqid::relation::subject_remap_kept(&own.best, subject.alignment_id())
+                crate::seqid::relation::subject_remap_kept(own, subject.alignment_id())
             });
             let placement = (run.placements)(ordinal).map(|placement| RecordPlacement {
                 offset: if kept { 0 } else { placement.offset },
@@ -6489,7 +6501,7 @@ fn repeats_alone(
 /// `gb|X.1|`), but in SAM, which names a query that has rows (`has_rows`; `None`: not known) by its
 /// accession and looks it up by that. `true` where the caller holds no query.
 fn is_looked_up_from(
-    (scopes, from): (&crate::blastinput::query_batch::QueryScopes, usize),
+    from: usize,
     id: &crate::seqid::model::ParsedSeqId,
     run: &SeenRun<'_, '_>,
     has_rows: Option<&dyn Fn(usize) -> bool>,
@@ -6506,7 +6518,7 @@ fn is_looked_up_from(
         || later.any(|(query, record)| {
             match sam && has_rows.is_none_or(|has_rows| has_rows(query)) {
                 true => has_handle_of(record.bioseq_ids(), id),
-                false => scopes.is_looked_up_by(query, record, id),
+                false => record.is_looked_up_by(id),
             }
         })
 }
@@ -6519,7 +6531,7 @@ fn is_looked_up_from(
 /// BLAST+ 2.17.0, probe `bxl.py` of h/lead150/QLX).
 #[cold]
 fn unread_in_place(
-    (scopes, start): (&crate::blastinput::query_batch::QueryScopes, usize),
+    start: usize,
     records: &[(Named<'_>, &ParsedSubject)],
     run: &SeenRun<'_, '_>,
     (has_rows, has_letters): (&dyn Fn(usize) -> bool, &dyn Fn(usize) -> bool),
@@ -6528,7 +6540,7 @@ fn unread_in_place(
     let batch = start.max(run.known.start)..run.known.end;
     for (query, record) in batch.map_while(|query| Some((query, (run.record)(query)?))) {
         let in_place = |(_, subject): &(Named<'_>, &ParsedSubject)| {
-            scopes.is_looked_up_by(query, record, subject.alignment_id())
+            record.is_looked_up_by(subject.alignment_id())
         };
         if !records.iter().any(in_place) {
             another |= has_letters(query);
@@ -6573,8 +6585,7 @@ pub(crate) fn check_replaced_queries<'s>(
     }
     let records: Vec<_> = records.into_iter().collect();
     let unread = other_molecule.is_some_and(|has_letters| {
-        writers.shows_rows_alone()
-            && unread_in_place((scopes, start), &records, run, (has_rows, has_letters))
+        writers.shows_rows_alone() && unread_in_place(start, &records, run, (has_rows, has_letters))
     });
     for (named, subject) in records {
         let keys = subject.reported_keys();
@@ -6586,7 +6597,7 @@ pub(crate) fn check_replaced_queries<'s>(
             first < start
                 && scopes.later_searched_holds(start, own)
                 && scopes.taken_at(first, own, weak).unwrap_or(!twin)
-                && is_looked_up_from((scopes, start), id, run, Some(has_rows))
+                && is_looked_up_from(start, id, run, Some(has_rows))
         };
         let own = || {
             let id = subject.alignment_id();

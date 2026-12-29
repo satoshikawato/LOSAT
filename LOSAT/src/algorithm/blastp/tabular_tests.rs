@@ -1460,6 +1460,7 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
     );
     let mut seen = FoundShown::default();
     let query = QueryRecordRef {
+        own: None,
         believed: None,
         local_id: "Query_1",
         title: b"query title",

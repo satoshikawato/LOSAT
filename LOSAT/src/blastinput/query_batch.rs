@@ -1567,11 +1567,18 @@ impl SubjectFinds {
                             _ => None,
                         };
                         // The archive looks every record up at the run's first batch: it finds the
-                        // other query there where that batch does not hold the repeat too.
+                        // other query there where that batch does not hold the repeat too, of several
+                        // the first.
+                        let itself = |&first: &usize| {
+                            let first = record(first).and_then(|record| record.believed);
+                            first.is_some_and(|first| first.ids == ids)
+                        };
+                        let first_repeat =
+                            repeat.or_else(|| queries.first_holder(&keys.own).filter(itself));
                         let archived_as_other = archive
                             && weak.own
                             && other < read.start
-                            && repeat.is_none_or(|item| item >= read.start);
+                            && first_repeat.is_none_or(|item| item >= read.start);
                         if archived_as_other {
                             refusal.get_or_insert((None, named));
                             continue;
@@ -1975,10 +1982,6 @@ pub(crate) struct QueryScopes {
     /// The searched queries of the batches added that repeat an earlier record's ids in a batch
     /// that NCBI searches (`RepeatQuery`), ascending; empty in a run without them.
     repeats: Vec<(usize, RepeatQuery)>,
-    /// Of the searched queries of `repeats`, in a run that notes its ids (`shown`), the handle
-    /// (`relation::exact_handle_key`) of the own best id, by which NCBI looks the query up; a record
-    /// that shows the earlier one's ids does not hold it.
-    repeat_handles: Vec<(usize, Option<u64>)>,
     /// The queries that the resolutions of the run's finds (`SubjectFinds::resolve`) have read for
     /// the finds of several queries; empty in a run without such a find.
     holders: std::sync::Mutex<QueryHolders>,
@@ -3224,7 +3227,6 @@ impl QueryScopes {
             first_end: 0,
             after_calls: false,
             repeats: Vec::new(),
-            repeat_handles: Vec::new(),
             holders: Default::default(),
             shown: None,
             contents: Vec::new(),
@@ -3695,10 +3697,6 @@ impl QueryScopes {
                     repeats: matches!(read_meets, Meets::Repeat { .. }),
                 };
                 notes.note(believed, read, &keys);
-                if is_searched && read.repeats {
-                    let own = crate::seqid::relation::exact_handle_key(&believed.best);
-                    self.repeat_handles.push((first_searched + searched, own));
-                }
             }
             self.numbered &= is_searched && !matches!(meets, None | Some(Meets::Repeat { .. }));
             self.skips |= !is_searched;
@@ -3890,25 +3888,6 @@ impl QueryScopes {
         self.shown
             .as_deref()
             .is_some_and(|shown| shown.has_read(family))
-    }
-
-    /// Whether NCBI looks the searched query `query`, whose record is `record`, up by the id `id`: the
-    /// handle of its Seq-loc's id, the best of its own ids.
-    pub(crate) fn is_looked_up_by(
-        &self,
-        query: usize,
-        record: crate::report::query_bioseq::QueryRecordRef<'_>,
-        id: &crate::seqid::ParsedSeqId,
-    ) -> bool {
-        let repeats = &self.repeat_handles;
-        match repeats.binary_search_by_key(&query, |&(repeat, _)| repeat) {
-            Ok(at) => repeats[at]
-                .1
-                .is_some_and(|own| crate::seqid::relation::exact_handle_key(id) == Some(own)),
-            Err(_) => record.believed.is_some_and(|own| {
-                crate::report::query_bioseq::has_handle_of(std::slice::from_ref(&own.best), id)
-            }),
-        }
     }
 
     /// Whether NCBI makes reports of the run after it drops their query from its scope

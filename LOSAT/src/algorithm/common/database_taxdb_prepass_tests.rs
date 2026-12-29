@@ -4414,6 +4414,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
         holders
             .get(h)
             .map(|believed| crate::report::query_bioseq::QueryRecordRef {
+                own: None,
                 believed: Some(believed),
                 local_id: "",
                 title: b"q",

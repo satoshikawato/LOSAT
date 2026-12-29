@@ -4514,6 +4514,7 @@ fn a_blastx_subject_found_as_a_nucleotide_query_is_refused_before_the_report() {
     let ids = BelievedIds::new(generated_ids("Query_2"), SeqLocStrand::Unknown);
     let records = [((0, 0), Arc::new(ParsedSubject::of_record(&ids, b"q2")))];
     let record = QueryRecordRef {
+        own: None,
         believed: None,
         local_id: "Query_2",
         title: b"q2",

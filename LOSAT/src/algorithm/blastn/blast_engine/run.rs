@@ -10352,6 +10352,7 @@ fn check_batch_subject_finds(
                 }
                 Some(Before::Unrelated) => {
                     return Some(crate::report::query_bioseq::QueryRecordRef {
+                        own: None,
                         believed: None,
                         local_id: "",
                         title: &[],

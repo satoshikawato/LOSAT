@@ -7922,7 +7922,11 @@ fn a_carried_hit_that_the_kept_scope_finds_is_not_loaded() {
             ..CallReads::default()
         };
         // A holder noted for B before: B's load in the prediction writes it no more.
-        let mut loads = HitLoads::default();
+        // One place for each `Hit` of `held_in`, as a call's walk starts.
+        let mut loads = HitLoads {
+            carried_joined: vec![Vec::new()],
+            ..HitLoads::default()
+        };
         loads.note_shown(1, ShownInstead::new(Some(h), ShownBy::Holder, 1), &none);
         let mut pending = vec![
             (HeldKey::Carried(0), Vec::new()),

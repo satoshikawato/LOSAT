@@ -1391,10 +1391,8 @@ pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3467-3481 (the PDB tree's key;
 // `CSeq_id_PDB_Info::Normalize` upper-cases the molecule after its first letter and sets
 // `chain_id` from `chain`, then the tree compares the normalized ids, `Equals`)
-// No NCBI counterpart: LOSAT's sets of `CSeq_id_Handle` (psiblast's inclusion sets and the rows
-// of its PSSM, `algorithm::psiblast::rounds::SetKey`) take two ids for one where they are equal
-// (`ParsedSeqId`'s `Eq`, which the handle of each id follows, but for a `giim` id, which those
-// sets refuse) and refuse two other ids that share this key, where the handles can be one or two.
+// No NCBI counterpart: a coarser key than the handle's own (`seqid::mask_handle::mask_handle_key`),
+// which `blast_formatter::tabular` takes for local ids (a number and the string of its digits as one).
 /// Adds to `out` the key of `id` that every id which NCBI's `CSeq_id_Handle` takes for the same
 /// sequence shares: a text Seq-id's accession and name in upper case, its version and release,
 /// with GenBank, EMBL and DDBJ as one alternative (their tree; an accession that packs is one

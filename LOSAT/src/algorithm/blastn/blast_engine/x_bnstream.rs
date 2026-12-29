@@ -22,10 +22,12 @@
 //! the thread took a job of an item's nested stage would run above that unfinished job.
 //!
 //! EXPERIMENT (LOSAT_X_BNHANDANY, a switch of the strict set: on unless it is `0`): no thread is
-//! the owner. The thread that stores the result at the start of the window hands it over, and the
+//! the owner. A thread that has stored a result hands over the one at the start of the window and the
 //! results after it while they are there (`Window::hand_over_ready`; one thread at a time holds the
 //! hand-over, `handing`, and looks again after it lets go, so that a result stored meanwhile by a
-//! thread that found it held is not left behind). Every thread runs the loop of the helpers
+//! thread that found it held is not left behind). The hand-over stays with the thread that held it
+//! last until half a window waits or a thread has no item to claim (`Window::hands_over`): with
+//! 336,000 short subjects the hit lists went from core to core for every one of them. Every thread runs the loop of the helpers
 //! (`Window::participant`): a thread with no item to claim runs a pending job of the pool whatever
 //! `assist` says, else sleeps until the window moves (`Window::sleep`: the thread that hands
 //! items over wakes it, once for a run of results that are there, `Window::wake_for_items`, and the
@@ -90,6 +92,9 @@ struct Window<'a, R> {
     failed: AtomicBool,
     /// LOSAT_X_BNHANDANY: a thread holds the hand-over (`hand_over_ready`).
     handing: Padded<AtomicBool>,
+    /// LOSAT_X_BNHANDANY: the thread of the pass that held the hand-over last (its index in the
+    /// pool; `NO_HOLDER` before the first), with which it stays (`hands_over`).
+    holder: Padded<AtomicUsize>,
     /// LOSAT_X_BNHANDANY: advances whenever a sleeping thread may find something new (an item to
     /// claim or none left, `wake_for_items`, or a failed search).
     wakes: Padded<AtomicUsize>,
@@ -105,6 +110,9 @@ struct Window<'a, R> {
     /// (`XUnits::pass_source`), on a pool with the registry (`drive`).
     source: Option<super::x_bnunits::XSource<'a>>,
 }
+
+/// No NCBI counterpart: `Window::holder` before the first hand-over.
+const NO_HOLDER: usize = usize::MAX;
 
 /// No NCBI counterpart: what a claim found.
 enum Claim {
@@ -170,6 +178,7 @@ impl<'a, R> Window<'a, R> {
             ready: (0..window).map(|_| AtomicBool::new(false)).collect(),
             failed: AtomicBool::new(false),
             handing: Padded(AtomicBool::new(false)),
+            holder: Padded(AtomicUsize::new(NO_HOLDER)),
             wakes: Padded(AtomicUsize::new(0)),
             sleepers: Padded(AtomicUsize::new(0)),
             parked: Mutex::new(Vec::new()),
@@ -183,7 +192,7 @@ impl<'a, R> Window<'a, R> {
         next < handed + self.window
             && !self.bound.as_ref().is_some_and(|bound| {
                 next >= handed + bound.floor
-                    && bound.waiting_bytes.load(Ordering::Relaxed) > bound.max_bytes
+                    && bound.waiting_bytes.load(Ordering::SeqCst) > bound.max_bytes
             })
     }
 
@@ -205,6 +214,17 @@ impl<'a, R> Window<'a, R> {
             if claimable() == on {
                 return;
             }
+        }
+    }
+
+    /// The window moved (`handed`, or the waiting bytes went down): a source that is off may have an
+    /// item now. One that is on stays on without a look at `next`, which every claim writes. No
+    /// source is left off so: a thread that turns it off looks again after that (`note_source`), and
+    /// where this read still found it on, the move came before that second look in the single order
+    /// of the sequentially consistent operations (`handed`, the bytes, `on`).
+    fn note_moved(&self) {
+        if self.source.as_ref().is_some_and(|source| !source.is_on()) {
+            self.note_source();
         }
     }
 
@@ -295,12 +315,29 @@ impl<'a, R> Window<'a, R> {
         handed < self.n && self.ready[handed % self.window].load(Ordering::SeqCst)
     }
 
-    /// LOSAT_X_BNHANDANY: called by a thread that has just stored a result. While the result at
+    /// LOSAT_X_BNHANDANY: whether thread `me` of the pass, which has just stored a result, looks for
+    /// results to hand over now: the hand-over stays with the thread that held it last, as it did
+    /// with the owner, so that what `hand_over` keeps (the hit lists, and the freed lists of the
+    /// other threads) stays in one core's cache; another thread takes it when half a window is
+    /// claimed past the last item handed over (the holder searches a long item, or has left), and
+    /// any thread that finds no item to claim does before it waits or leaves (`participant`), so
+    /// that no result waits for the holder where a thread is free.
+    fn hands_over(&self, me: usize) -> bool {
+        let holder = self.holder.0.load(Ordering::Relaxed);
+        holder == me
+            || holder == NO_HOLDER
+            || self.next.0.load(Ordering::SeqCst)
+                >= self.handed.0.load(Ordering::SeqCst) + (self.window / 2).max(1)
+    }
+
+    /// LOSAT_X_BNHANDANY: called by thread `me` of the pass after it stored a result
+    /// (`hands_over`) or found no item to claim. While the result at
     /// the start of the window is there, it takes the hand-over (if another thread holds it, that
     /// thread hands this result over) and hands over the results in item order while they are
-    /// there, as the owner did, and looks again after letting go.
+    /// there, as the owner did, and looks again after letting go. Whether it handed one over.
     ///
-    /// No result is left behind: a thread stores its result (`ready`), then a sequentially
+    /// No result is left behind: a thread calls this after the last result it stored, at the latest
+    /// when it finds no item left; it stores its result (`ready`), then a sequentially
     /// consistent fence, then reads `handed` and `ready` and tries `handing` (a sequentially
     /// consistent swap); the holder lets go of `handing` (a sequentially consistent store), then
     /// reads `handed` and `ready` again. If the storing thread found `handing` held and the holder
@@ -308,8 +345,13 @@ impl<'a, R> Window<'a, R> {
     /// failed swap, the swap the holder's letting go, and that the holder's read, in the single
     /// order of sequentially consistent operations: a cycle. The same holds for a thread that read
     /// `handed` before the holder moved it to the stored item.
-    fn hand_over_ready(&self, hand_over: &Mutex<&mut (dyn FnMut(usize, R) + Send)>) {
+    fn hand_over_ready(
+        &self,
+        me: usize,
+        hand_over: &Mutex<&mut (dyn FnMut(usize, R) + Send)>,
+    ) -> bool {
         fence(Ordering::SeqCst);
+        let mut handed_any = false;
         while self.head_is_ready() {
             if self
                 .handing
@@ -317,8 +359,9 @@ impl<'a, R> Window<'a, R> {
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                 .is_err()
             {
-                return;
+                return handed_any;
             }
+            self.holder.0.store(me, Ordering::Relaxed);
             let mut guard = Handing {
                 window: self,
                 done: false,
@@ -343,12 +386,13 @@ impl<'a, R> Window<'a, R> {
                         .expect("search_in_order: a ready slot holds its result");
                     self.ready[slot].store(false, Ordering::SeqCst);
                     self.handed.0.store(handed + 1, Ordering::SeqCst);
-                    self.note_source();
+                    self.note_moved();
                     self.wake_for_items(&mut woken);
                     (*hand_over)(handed, result);
+                    handed_any = true;
                     if self.bound.is_some() {
                         // the hand-over may have lowered the waiting bytes
-                        self.note_source();
+                        self.note_moved();
                         self.wake_for_items(&mut woken);
                     }
                 }
@@ -356,6 +400,7 @@ impl<'a, R> Window<'a, R> {
             guard.done = true;
             self.handing.0.store(false, Ordering::SeqCst);
         }
+        handed_any
     }
 
     /// LOSAT_X_BNHANDANY: wakes the threads in `sleep`.
@@ -413,6 +458,7 @@ impl<'a, R> Window<'a, R> {
     /// started (`XUnits::claims_open`), and sleeps on the registry's wakeup.
     fn participant<S>(
         &self,
+        me: usize,
         init: &impl Fn() -> S,
         search: &impl Fn(&mut S, usize) -> R,
         hand_over: &Mutex<&mut (dyn FnMut(usize, R) + Send)>,
@@ -455,12 +501,20 @@ impl<'a, R> Window<'a, R> {
                     }
                     let state = state.get_or_insert_with(init);
                     self.search(i, state, search);
-                    self.hand_over_ready(hand_over);
+                    if self.hands_over(me) {
+                        self.hand_over_ready(me, hand_over);
+                    }
                 }
                 // (a claimant of a subject's chunks is a job of the pool: a thread that left the
                 // pass takes it as a free worker)
-                Claim::Done => return,
+                Claim::Done => {
+                    self.hand_over_ready(me, hand_over);
+                    return;
+                }
                 Claim::Full => {
+                    if self.hand_over_ready(me, hand_over) {
+                        continue;
+                    }
                     busy = None;
                     if run_pending_job() {
                         idle = 0;
@@ -552,12 +606,12 @@ impl<'a, R> Window<'a, R> {
                     .take()
                     .expect("search_in_order: a ready slot holds its result");
                 self.ready[slot].store(false, Ordering::Relaxed);
-                self.handed.0.store(handed + 1, Ordering::Release);
-                self.note_source();
+                self.handed.0.store(handed + 1, Ordering::SeqCst);
+                self.note_moved();
                 hand_over(handed, result);
                 if self.bound.is_some() {
                     // the hand-over may have lowered the waiting bytes
-                    self.note_source();
+                    self.note_moved();
                 }
                 handed += 1;
                 idle = 0;
@@ -742,7 +796,7 @@ fn drive<S, R: Send>(
             let hand_over = Mutex::new(hand_over);
             rayon::broadcast(|ctx| {
                 wait_for_every_loop(&started, ctx.num_threads());
-                shared.participant(init, search, &hand_over);
+                shared.participant(ctx.index(), init, search, &hand_over);
             });
             // A result left behind would drop a subject's hits without a word.
             assert_eq!(
@@ -765,7 +819,7 @@ fn drive<S, R: Send>(
         return;
     }
     if hand_any {
-        shared.participant(init, search, &Mutex::new(hand_over));
+        shared.participant(0, init, search, &Mutex::new(hand_over));
         assert_eq!(
             shared.handed.0.load(Ordering::SeqCst),
             n,

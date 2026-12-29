@@ -296,7 +296,7 @@ where
     let mut hand_over = |_: usize, found: Result<(Vec<(u32, R)>, bool)>| {
         if first_error.is_some() || stopped_early {
             if let Ok((kept, _)) = found {
-                waiting_bytes.fetch_sub(kept_bytes(&kept), Ordering::Relaxed);
+                waiting_bytes.fetch_sub(kept_bytes(&kept), Ordering::SeqCst);
             }
             return;
         }
@@ -306,7 +306,7 @@ where
                 for (ordinal, result) in kept {
                     merge(ordinal, result);
                 }
-                waiting_bytes.fetch_sub(bytes, Ordering::Relaxed);
+                waiting_bytes.fetch_sub(bytes, Ordering::SeqCst);
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
                 if stopped {
                     stop.store(true, Ordering::Relaxed);

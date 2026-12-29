@@ -1406,6 +1406,10 @@ fn open_search_database(
                 args.app(),
                 opened,
             )?
+            .reading_tax_names(
+                crate::algorithm::common::database::TaxNameReads::NONE
+                    .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
@@ -3630,6 +3634,10 @@ fn write_tblastx_outputs(
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
         format.refusal.check(written)?;
+        // The archive after a first format that stopped alone has the posts of every query.
+        if let (true, Some(warnings)) = (format.refusal.refused(), warnings.as_mut()) {
+            warnings.hold_unreached()?;
+        }
     }
     if let Some(formats) = search_formats {
         formats.end();

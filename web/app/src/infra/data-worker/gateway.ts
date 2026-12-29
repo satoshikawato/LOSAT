@@ -41,7 +41,8 @@ export function startDataWorker(onEnd?: (error: Error) => void): DataWorkerApi {
   };
   const locks = webLocks();
   if (locks !== undefined) {
-    data.lifeLock().then(
+    // Asked again if the answer was lost (rpc.ts): without the name the page never learns that the worker ended.
+    data.lifeLock().catch(() => data.lifeLock()).then(
       (name) => {
         if (name !== undefined) watchLife(locks, name, undefined, () => end(new UnavailableError(DATA_ENDED)));
       },

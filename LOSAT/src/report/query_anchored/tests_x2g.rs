@@ -260,7 +260,7 @@ fn a_group_whose_read_throws_writes_its_heading_alone() {
     };
     let sequences = Unread {
         probe: &probe,
-        ends: &[(2, GroupEnd::Prepare), (3, GroupEnd::Block(0))],
+        ends: &[(2, GroupEnd::Prepare(1)), (3, GroupEnd::Block(0))],
     };
     let mut out = Vec::new();
     write_section(&mut out, view, 60, &hsps(&probe, rows), &sequences).expect("the section");
@@ -348,14 +348,14 @@ fn group_ends_lists_the_groups_whose_read_throws() {
     let ends = group_ends(&hsps, false, |_| {
         asked += 1;
         Ok::<_, ()>(match asked {
-            2 => Some(GroupEnd::Prepare),
+            2 => Some(GroupEnd::Prepare(1)),
             3 => Some(GroupEnd::Block(1)),
             _ => None,
         })
     });
     assert_eq!(
         ends,
-        Ok(vec![(2, GroupEnd::Prepare), (3, GroupEnd::Block(1))])
+        Ok(vec![(2, GroupEnd::Prepare(1)), (3, GroupEnd::Block(1))])
     );
     assert_eq!(asked, 5);
     assert_eq!(

@@ -1234,6 +1234,40 @@ fn a_self_search_gives_one_hsp_with_its_rows_and_sections() {
     assert!(outcome.reports[0].subject_headings[0].is_none());
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+// Line WQA item D63-sh1, L4 of review R-2271g: an alignment whose heading throws leaves NCBI's
+// `previousId`, so the next one whose id `Match`es that of the one shown before it has no heading:
+// its range is that of the heading above it, not the empty one of the subject that threw (as it
+// was).
+#[test]
+fn an_hsp_without_a_heading_after_one_not_shown_has_the_range_of_the_heading_above_it() {
+    let subject = |id: &[u8], title: &[u8], length: usize| {
+        [b">", id, b" ", title, b"\n", &PROTEIN[..length], b"\n"].concat()
+    };
+    let query = [b">q\n", PROTEIN, b"\n"].concat();
+    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let subjects = [
+        subject(b"pdb|1ABC|A", b"one", 66),
+        subject(b"gb|AB999998.1|", b"Bad \x81 name", 58),
+        subject(b"pdb|1ABC|", b"three", 50),
+    ]
+    .concat();
+    let (queries, subjects) = crate::api::read_inputs(&search, &query, &subjects).unwrap();
+    let outcome = run_collect(&search, Inputs::new(&queries, &subjects), &["0"]).unwrap();
+    let shown: Vec<usize> = outcome.hsps.iter().map(|hsp| hsp.s_idx).collect();
+    assert_eq!(shown, [0, 1, 2]);
+    let report = &outcome.reports[0];
+    let skipped = report.spans[1].clone().unwrap();
+    assert!(report.bytes[skipped].ends_with(b"...alignment skipped\n"));
+    assert!(report.subject_headings[1].clone().unwrap().is_empty());
+    for hsp in [0, 2] {
+        assert!(report.bytes[report.spans[hsp].clone().unwrap()].starts_with(b" Score ="));
+    }
+    let heading = report.subject_headings[0].clone().unwrap();
+    assert_eq!(&report.bytes[heading], b">1ABC_A one\nLength=66\n\n");
+    assert_eq!(report.subject_headings[2], report.subject_headings[0]);
+}
+
 #[test]
 fn two_searches_give_each_format_its_own_report_and_records_from_the_first() {
     let (query, subject) = one_protein();
@@ -1809,7 +1843,7 @@ fn one_search_refusing(
     let mut diagnostics: Vec<u8> = Vec::new();
     let mut reports: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut refused = Vec::new();
-    let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
+    let mut start = CallStart::new(search, inputs, formats, &mut diagnostics)?;
     let mut log = start.take_log();
     let (_, threads, _, queries) = searches(
         search,

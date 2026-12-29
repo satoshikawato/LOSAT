@@ -111,8 +111,8 @@ pub(crate) struct ShownVerdict {
     found: bool,
     found_lines: bool,
     /// Whether an id shows another way in NCBI's reports, in the formats of [`NamesIn`] alone, and in the
-    /// description lines: not a type, nor a name beside an accession, which they do not write, nor of
-    /// two queries of one title and one sequence.
+    /// description lines: not a type, nor the letters of a name beside an accession, which they do not
+    /// write, nor of two queries of one title and one sequence.
     misread: bool,
     names: NamesIn,
     lines: bool,
@@ -165,10 +165,12 @@ struct Noted {
 /// A query that the scope holds.
 #[derive(Clone, Copy, Debug)]
 struct QueryRead {
-    /// The hashes of the query's best id as it is written, and of its name in SAM ([`name_hash`]).
+    /// The hashes of the query's best id as it is written, of that id's handle, and of its name in SAM
+    /// ([`name_hash`]).
     best: u64,
+    best_handle: Option<u64>,
     name: u64,
-    /// [`ReadAs::contents`].
+    /// [`ReadAs::contents`]; in `firsts` 0 where another query with the id has other contents.
     contents: u64,
     /// How many ids it has.
     ids: u32,
@@ -218,22 +220,28 @@ impl Noted {
         for query in self.unread.drain(..) {
             // The first query that has one of its ids, whether another one has another of them, whether
             // one of its ids is new, whether each that is not has the first one's handle, and whether
-            // the queries that have them have its title and its letters.
+            // the queries that have it are one sequence in the description lines: two queries of one handle
+            // are to NCBI too, and it may read a later one as either of two others, a skipped one too.
             let mut first: Option<QueryRead> = None;
             let (mut one, mut new, mut same) = (true, false, true);
-            let mut alike = query.contents != 0;
+            let mut alike = true;
             for id in ids.by_ref().take(query.ids as usize) {
                 match self.firsts.entry(id.key) {
                     Entry::Vacant(place) => {
                         place.insert((id.handle, query));
                         new = true;
                     }
-                    Entry::Occupied(held) => {
-                        let &(handle, held) = held.get();
-                        one &= first.is_none_or(|first| first.is_as(&held));
-                        same &= handle == id.handle && handle != 0;
-                        alike &= held.contents == query.contents;
-                        first.get_or_insert(held);
+                    Entry::Occupied(mut held) => {
+                        let (handle, held) = held.get_mut();
+                        if held.contents != query.contents {
+                            held.contents = 0;
+                        }
+                        let one_handle = *handle == id.handle && *handle != 0;
+                        one &= first.is_none_or(|first| first.is_as(held));
+                        same &= one_handle;
+                        alike &= one_handle && held.best_handle == query.best_handle
+                            || held.contents != 0;
+                        first.get_or_insert(*held);
                     }
                 }
             }
@@ -351,6 +359,7 @@ impl QueryNotes<'_> {
         let name = name_hash(query, &mut noted.name);
         noted.unread.push(QueryRead {
             best: FxBuildHasher.hash_one(&query.best),
+            best_handle: exact_handle_key(&query.best),
             name,
             contents: read.contents,
             ids,

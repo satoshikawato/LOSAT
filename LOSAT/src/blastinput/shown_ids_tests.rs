@@ -289,22 +289,29 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
             assert_eq!(refuses(&shown, true), lines, "{of:?} {id}");
             assert_eq!(refuses(&shown, false), other, "{of:?} {id}");
         }
-        for (second, lines) in [("MKV", other), ("MKW", true)] {
+        // The second after a record that the range skips, of the letters `skipped`.
+        for (skipped, second, lines) in [
+            ("MKV", "MKV", other),
+            ("MKV", "MKW", true),
+            ("MKW", "MKV", true),
+        ] {
             let shown = ShownIds::default();
             assert!(!shown.refuses_find(of, NamesIn::default()));
-            for (id, letters, repeats) in [
-                ("gb|KCW91010.1|KCNA", "MKV", false),
-                ("gb|KCW91010.1|", second, true),
+            for (id, letters, searched, repeats) in [
+                ("gb|KCW91010.1|KCNA", "MKV", true, false),
+                ("gb|KCW91010.1|", skipped, false, true),
+                ("gb|KCW91010.1|", second, true, true),
             ] {
                 let read = ReadAs {
                     contents: contents_of(b"title", letters.as_bytes()),
-                    searched: true,
+                    searched,
                     met: repeats,
                     repeats,
                 };
                 note(&shown, id, read);
             }
-            assert_eq!(refuses(&shown, true), lines, "{of:?} {second}");
+            let refused = refuses(&shown, true);
+            assert_eq!(refused, lines, "{of:?} {skipped} {second}");
         }
     }
 }

@@ -3325,6 +3325,9 @@ BLASTN's outfmt 1 to 4 write its rows as the query's Bioseq. `pdbchain/q_pdb1ab6
 `of1/bself81_q.fa`'s letters: with `-task blastn -parse_deflines` the found record is both a query and a subject and
 NCBI aborts in outfmt 1 to 4 (exit 134; outfmt 0 exit 0), PD-LOSAT-NCBI-DEFECTS 1.23. All four are written by
 `make_pdbchain.py` (`pdbnnorm pdbnnself` as its arguments).
+`x72c/q_bb_ab.faa` (row `db.fqb.o3l.dl.dom.g2.bbab.15`) is written by hand: `gb|BB000001.1|` with the letters of `x72c/g2dom`'s
+sequence 1, then `lcl|AB000001` with the 20 letters of `lcl|AB000001` in `x72c/f1d_dq2.faa`.
+
 `pdbchain/pdbtwo` (line RG-KB item 12, review 2; rows `db.pdbchain.two.*`) holds two records of two definition lines
 each: the first `pdb 1AB1` or `1AB2` chain 321 without a chain-id (the Seq-align id; untitled for `1AB1`, `t0` for
 `1AB2`), the second `pdb|1AB<n>|A` titled `t1`, which holds the Seq-id of the handle (taxids 100001 and 100002; the
@@ -3347,6 +3350,32 @@ second's prefetch stops; `q_dual.fna` and `q_dual2.fna` are the nucleotide queri
 domain database of one profile, `pdb|1AB1|A` `dom ok`, 240 letters that hit no query, whose load does not throw. With
 `-db pdbdual -show_domain_hits` NCBI's scope asks the domain database's loader first, so the dual record's `Hit` is `dom ok`
 and nothing throws; without it (or with `pdbdualdom`, whose record of the id throws too) the dual record's load throws.
+`pdbchain/pdbdualmh` and `pdbchain/pdbdomkh` (line PS, PS-FQB-O3-L, 2026-12-26; rows `db.fqb.o3l.dl.mh.*` and
+`db.fqb.o3l.dl.domkh.*`; `make_pdbchain.py`) are, as `pdbchain/pdbdualdomh` (rows `db.fqb.o3l.dl.domh.*`), databases whose
+third record holds `pdb|1AB1|A` in a second definition line: NCBI's data loader gives that record for the id once the run
+has loaded it, in place of a load that throws. `pdbdualmh` is such a `-db` (`pdbdual` with another third record), and
+`pdbdomkh` such a domain database, `pdbdualdomh` with the dual record's Seq-ids of `pdbdualdom`, whose load throws.
+Queries: `q_domh_dn.faa` (the third record's letters, then `pdbdualdomn`'s dual record's), `q_dnhdual.faa` and
+`q_hdual.faa` (one query of parts of the records; row `db.fqb.o3l.dl.domh.only.hdual.pf0.6s` searches it in `pdbonly`), and for the rows `db.fqb.o3l.dl.own.*` `q_n_own.faa`, whose second query is
+`pdbdualnorm`'s own record of the id. Row `db.fqb.o3l.dl.domn.okmh.hdn.it1.6st` searches the sequences of `pdbdualdomok` and
+`pdbdualmh` together as `-db`: the lookup of `pdb|1AB1|A` gives `dom ok` (240 letters), and NCBI writes `main holder` (220)
+for the domain hit of the id once the first query's report has loaded that record.
+`pdbchain/pdbtitles`, `pdbtitlea`, `pdbtitlek` and `pdbtitleg` (line PS, PS-FQB-O3-L, 2026-12-28; rows
+`db.fqb.o3l.dl.ttl.*`; `make_pdbchain.py`) are version 4 protein databases of one record as makeblastdb writes it, for the
+title of the description line that NCBI looks up by the id that the line shows: `pdb|1AB1|A loaded` with two more
+definition lines, `gb|AB800001.1| second` and `gb|AB700001.1| third`; `gb|AB700001.1| own`, letters that hit no query;
+`gb|AB700001.1||pdb|1AB1|A loaded`; and `gi|78|gb|AB600003.1| mine`. All but `pdbtitlea` hold the letters of
+`pdbdualdomn`'s dual record and 12 more. `pdbtitlea` is searched together with another one, before which its name sorts,
+so that the lookup of `gb|AB700001.1|` gives it. `pdbchain/pdbdualdomt` is `pdbdualdomok` with a second definition line,
+`pdb|1AC1|A dom second`. `pdbtitlem` (`gi|78|gb|AB700001.1| mine`, the query's letters without the last 40) and `pdbtitlen`
+(`gi|77|gb|AB800001.1| sfirst`, then `gi|78|gb|AB600003.1| sholder`, the letters of `pdbtitleg`) are searched together:
+the lookup of `gi|78` gives `pdbtitlem`'s record, and the load of the other one, which scores higher, registers `gi|78`
+for that one. `q_dn_own.faa` holds `q_dn.faa`'s query, then `pdbtitlea`'s record as a query.
+`pdbchain/pdbtitlev` (rows `db.fqb.o3l.dl.line.*`, searched with `q_dn.faa`) holds three records: a filler, `gb|AB700001| own`
+(the query's letters and 12 `C`) and `pdb|1AB1|A loaded` with a second definition line, `gb|AB700001.3| second` (letters that
+hit no query). That line is not the Bioseq's own, so its version does not join `gb|AB700001|` in the JSON report and a
+table, and NCBI writes `own`. With the prefetch off `-outfmt 0` lists the sequence by that line's id and loads it by the id,
+as the archive of two rounds does with default settings: NCBI then takes the loaded one, and LOSAT refuses the run.
 `pdbchain/pdbdualu` and `pdbchain/pdbdualdomnu` (line PS, PS-FQB-O3, 2026-12-27; rows `db.fqb.o3.dl.u8.*`;
 `make_pdbchain.py`) are copies of `pdbdual` and of the domain database `pdbdualdomn` with one title stored as a UTF8String
 (`first`; `dom notkept`, the record that the domain lookup of `pdb|1AB1|A` gives and its loader does not keep): NCBI

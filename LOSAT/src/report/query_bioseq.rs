@@ -5674,7 +5674,12 @@ pub(crate) fn check(
                 (held(holder).zip(held(scopes.holder_of(first).number())))
                     .is_some_and(|(held, first)| shown.within(held.own_like(first)))
             };
+            // A `-subject` record's lookup before the batch that brings the query found the record.
+            let is_later = matches!(named, Named::Record(_))
+                && !scopes.read_span_of(query).contains(&holder)
+                && matches!(HolderRecord::of(holder), HolderRecord::Searched(_));
             match repeat {
+                _ if is_later => Err(NotNoted::NoHolder),
                 Some(repeat) if !alike(repeat.first_input) => Err(NotNoted::NoHolder),
                 _ => Ok(holder),
             }

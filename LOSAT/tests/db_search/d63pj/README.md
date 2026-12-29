@@ -51,8 +51,7 @@ rounds with `PRE_FETCH_SEQS_LIMIT=0`, so that the Hits of round 2 are kept until
 
 ## dual/: a query found in the database, and the joined subjects of its report (D63-pj)
 
-Rows `db.d63pj.psiblast.qjoin.*`. The alignments given as `-in_msa` are `mblank.faa` (query `pdb|1AB1| query`), run on `a` above,
-and `mA.faa` (query `pdb|1AB1|A query`), run on `b`, so that the database finds the query's id. The rows run
+Rows `db.d63pj.psiblast.qjoin.*`. The alignment given as `-in_msa` is `mA.faa` (query `pdb|1AB1|A query`), run on `b` above, so that the database finds the query's id. The rows run
 with `-parse_deflines`, two rounds and `PRE_FETCH_SEQS_LIMIT=0`, at outfmt 15.
 
 ## dual/: FASTA queries (`-query`) of the joined subjects (D63-pj)

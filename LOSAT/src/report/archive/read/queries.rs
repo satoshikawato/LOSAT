@@ -28,7 +28,7 @@ use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
 use crate::seqid::label::{bioseq_fasta, fasta};
-use crate::seqid::mask_handle::{handle_fasta_is_own, mask_handle_key};
+use crate::seqid::mask_handle::{handle_fasta_is_own, handle_tree, mask_handle_key};
 use crate::seqid::model::ParsedSeqId;
 use crate::sequence::FastaLines;
 
@@ -565,7 +565,7 @@ fn entry_bioseqs<'a>(
                 if let Some(id) = bioseq_set_id(set) {
                     if let Err(repeated) = set_ids.attach(id) {
                         // The Bioseqs attached before the set.
-                        check_entry_ids(&queries, role)?;
+                        check_entry_ids(queries.iter().map(|query| query.bioseq), role)?;
                         return Err(RenderError::Exception(repeated));
                     }
                 }
@@ -575,7 +575,7 @@ fn entry_bioseqs<'a>(
         }
         Ok(())
     })?;
-    check_entry_ids(&queries, role)?;
+    check_entry_ids(queries.iter().map(|query| query.bioseq), role)?;
     Ok((queries, rule))
 }
 
@@ -598,16 +598,19 @@ const DUPLICATE_BIOSEQ_ID: ThrowSite = ThrowSite {
     function: Some("ncbi::objects::CTSE_Info::x_SetBioseqIds"),
 };
 
-/// `AddTopLevelSeqEntry` of the entry's Bioseqs `queries` (all of them, or those attached before a
+/// `AddTopLevelSeqEntry` of the entry's Bioseqs `bioseqs` (all of them, or those attached before a
 /// Bioseq-set id that throws, [`entry_bioseqs`]): their ids are indexed in order by their handles,
 /// and an id already indexed throws, its message spelling each id as its handle's `AsString()`. That is
 /// the id's own FASTA text where [`handle_fasta_is_own`] says so (`d_set_dup`: `lcl|query_2` after
 /// `lcl|Query_2`); elsewhere it can come from an id of another entry: refused. The ids are read
-/// from the entry's `queries` as they are checked. The refusals name the `role` of the Bioseqs.
-fn check_entry_ids(queries: &[QueryBioseq<'_>], role: &str) -> Result<(), RenderError> {
+/// from the entry's Bioseqs as they are checked. The refusals name the `role` of the Bioseqs.
+fn check_entry_ids<'a>(
+    bioseqs: impl Iterator<Item = Bioseq<'a>> + Clone,
+    role: &str,
+) -> Result<(), RenderError> {
     let mut seen: HashMap<Vec<u8>, usize> = HashMap::new();
-    for (index, query) in queries.iter().enumerate() {
-        for id in query.bioseq.ids() {
+    for (index, bioseq) in bioseqs.clone().enumerate() {
+        for id in bioseq.ids() {
             let Some(key) = handle_key(id, role)? else {
                 continue;
             };
@@ -615,12 +618,8 @@ fn check_entry_ids(queries: &[QueryBioseq<'_>], role: &str) -> Result<(), Render
                 seen.insert(key, index);
                 continue;
             };
-            let first = queries[first].bioseq;
-            if !first
-                .ids()
-                .chain(query.bioseq.ids())
-                .all(handle_fasta_is_own)
-            {
+            let first = (bioseqs.clone().nth(first)).expect("a Bioseq read before");
+            if !first.ids().chain(bioseq.ids()).all(handle_fasta_is_own) {
                 return Err(RenderError::Unsupported(
                     "the same Seq-id twice in one entry of the queries, spelled by another entry's id"
                         .into(),
@@ -634,12 +633,30 @@ fn check_entry_ids(queries: &[QueryBioseq<'_>], role: &str) -> Result<(), Render
                     "duplicate Bioseq id {} present in\n  seq1: {}\n  seq2: {}",
                     String::from_utf8_lossy(&text),
                     id_string(first.ids()),
-                    id_string(query.bioseq.ids())
+                    id_string(bioseq.ids())
                 ),
             )));
         }
     }
     Ok(())
+}
+
+/// [`check_entry_ids`] of a Bioseq that is an entry of its own (a `role` Bioseq of an archive's
+/// request): NCBI's exception where two of its ids have one handle. A `giim` id, whose handle
+/// depends on the ids made before it, leaves it unchecked.
+pub(crate) fn check_bioseq_ids(bioseq: Bioseq<'_>, role: &str) -> Result<(), RenderError> {
+    // Ids of different trees never have one handle.
+    let mut trees = 0u32;
+    let tree_repeats = bioseq.ids().any(|id| {
+        let tree = 1 << handle_tree(id);
+        let held = trees & tree != 0;
+        trees |= tree;
+        held
+    });
+    if !tree_repeats || !bioseq.ids().all(|id| mask_handle_key(id).is_ok()) {
+        return Ok(());
+    }
+    check_entry_ids(std::iter::once(bioseq), role)
 }
 
 /// `CBioseq_Info::IdString` of ids whose handles spell them as they are.
@@ -958,43 +975,57 @@ impl LetterSink for Lines<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:732-797
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:867-916
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:502-521
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1162-1207
 /// The read of a subject Bioseq by the search setup of NCBI's formatter in its scan mode
-/// (`SetupSubjects_OMF`: `GetBlastSequence` of the whole Bioseq, its vector's size from its
-/// sequence map, `seq_vector::SeqMap`, then each letter from the first, in NCBI4na for a search
-/// of nucleotide subjects, in NCBIstdaa for one of proteins, `protein`): the map's throws, a
-/// Bioseq of 0 letters (`SubjectSetup::Empty`, the setup's warning), the exceptions of the read
-/// of all its letters (`letters_in`: its fills, from the first letter, are the setup's:
-/// `of6_slen_short` of agent E3, 2026-11-27, `reference out of range of Seq-inst data: 1024`; a
-/// coding that does not convert, `of6_c_*`: `Incompatible sequence codings: 8 -> 4`), then for a
-/// protein the residues past NCBIstdaa's 28 codes (`invalid_residues`, `of6_s_*`).
+/// (`SetupSubjects_OMF`: `GetBlastSequence` of the location of the subject `asker`, as many
+/// letters as it declares, in the Bioseq `found` that its scope finds for the location's Seq-id:
+/// `asker` itself, or an earlier one of the same Seq-id; the letters from the first, in NCBI4na
+/// for a search of nucleotide subjects, in NCBIstdaa for one of proteins, `protein`): the throws
+/// of the found one's sequence map (`seq_vector::SeqMap`), a location of 0 letters
+/// (`SubjectSetup::Empty`, the setup's warning; the found one's map is not made for it unless it
+/// has 0 letters too), the exceptions of the read of the location's letters (`letters_in`: where
+/// the found one ends before them, `cannot locate segment at <its length>`; its fills, from the
+/// first letter, are the setup's: `of6_slen_short` of agent E3, 2026-11-27, `reference out of
+/// range of Seq-inst data: 1024`; a coding that does not convert, `of6_c_*`: `Incompatible
+/// sequence codings: 8 -> 4`), then for a protein the residues past NCBIstdaa's 28 codes
+/// (`invalid_residues`, `of6_s_*`).
 pub(crate) fn check_setup_letters(
-    bioseq: Bioseq<'_>,
+    asker: Bioseq<'_>,
+    found: Bioseq<'_>,
     protein: bool,
 ) -> Result<SubjectSetup, RenderError> {
-    let length = seq_vector::SeqMap::of(bioseq)?.length()?;
+    let asked = asker.length();
+    if asked == Some(0) && found.length() != asked {
+        return Ok(SubjectSetup::Empty);
+    }
+    let map = seq_vector::SeqMap::of(found)?;
+    // A location of `kInvalidSeqPos` letters is as long as the Bioseq that it is read from.
+    let length = match asked.map(seq_length).transpose()? {
+        Some(length) if length != INVALID_SEQ_POS => length,
+        _ => map.length()?,
+    };
     if length == 0 {
         return Ok(SubjectSetup::Empty);
     }
-    let inst = bioseq.value().field(member::bioseq::INST);
     letters_in(
-        inst,
+        map.pieces(),
         length,
         if protein { NCBISTDAA } else { NCBI4NA },
         &mut Checks,
     )?;
     if protein {
-        invalid_residues(inst, length)?;
+        invalid_residues(map.pieces(), length)?;
     }
     Ok(SubjectSetup::Read)
 }
 
-/// What the setup of NCBI's formatter does with a subject Bioseq that it reads
+/// What the setup of NCBI's formatter does with a subject's location that it reads
 /// (`check_setup_letters`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SubjectSetup {
     /// Its letters, for the search.
     Read,
-    /// None: a Bioseq of 0 letters (`size() == 0`, `CBlastException::eInvalidArgument`), which
+    /// None: a location of 0 letters (`size() == 0`, `CBlastException::eInvalidArgument`), which
     /// the setup skips with its warning `Subject sequence contains no data`.
     Empty,
 }
@@ -1008,23 +1039,23 @@ const INVALID_RESIDUES: ThrowSite = ThrowSite {
     function: Some("BLAST::ncbi::blast::GetSequenceProtein"),
 };
 
-/// `GetSequenceProtein`'s check of the letters of a protein's map up to `length` (which read in
-/// NCBIstdaa, `check_setup_letters`): a letter whose code is past NCBIstdaa's 28 (an ncbieaa
+/// `GetSequenceProtein`'s check of the letters of a protein's map `pieces` up to `length` (which
+/// read in NCBIstdaa, `check_setup_letters`): a letter whose code is past NCBIstdaa's 28 (an ncbieaa
 /// letter other than `A`-`Z`, `-` and `*`, an IUPACaa letter other than `A`-`Z`, an NCBIstdaa
 /// code past 27; probes `of6_s_*` of agent E3, 2026-11-27) throws `Invalid residues found at
 /// positions` with the first 20 positions (`,... (only first 20 shown)` past them). Gaps read as
 /// code 0 (`-`), a residue.
-fn invalid_residues(inst: V<'_>, length: u32) -> Result<(), RenderError> {
+fn invalid_residues(pieces: &[Piece<'_>], length: u32) -> Result<(), RenderError> {
     const SHOWN: usize = 20;
     let mut positions: Vec<u64> = Vec::new();
     let mut more = false;
     let mut position = 0u64;
-    for piece in sequence_map(inst, length)? {
+    for piece in pieces {
         if position >= u64::from(length) {
             break;
         }
         let needed = (position + u64::from(piece.length())).min(u64::from(length)) - position;
-        if let Piece::Data(data, _) = piece {
+        if let Piece::Data(data, _) = *piece {
             let (bytes, _) = data_bytes(data);
             let source = coding(data.choice().0);
             let valid = |code: u8| match source {
@@ -1140,21 +1171,25 @@ fn append_letters(
     protein: bool,
     out: &mut impl LetterSink,
 ) -> Result<(), RenderError> {
-    letters_in(inst, length, if protein { NCBIEAA } else { IUPACNA }, out)
+    letters_in(
+        &sequence_map(inst, length)?,
+        length,
+        if protein { NCBIEAA } else { IUPACNA },
+        out,
+    )
 }
 
-/// [`append_letters`] in the coding `target`: ncbieaa or NCBIstdaa for a protein (whose letters
-/// are written as ncbieaa), IUPACna or NCBI4na for a nucleotide (written as IUPACna); the coding
-/// sets the number of the throw of a coding that does not convert.
+/// [`append_letters`] of the sequence map `pieces` in the coding `target`: ncbieaa or NCBIstdaa
+/// for a protein (whose letters are written as ncbieaa), IUPACna or NCBI4na for a nucleotide
+/// (written as IUPACna); the coding sets the number of the throw of a coding that does not convert.
 fn letters_in(
-    inst: V<'_>,
+    pieces: &[Piece<'_>],
     length: u32,
     target: u32,
     out: &mut impl LetterSink,
 ) -> Result<(), RenderError> {
     let protein = matches!(target, NCBIEAA | NCBISTDAA);
-    let pieces = sequence_map(inst, length)?;
-    out.reserve(written_letters(&pieces, length));
+    out.reserve(written_letters(pieces, length));
     let mut position = 0u32;
     for piece in pieces {
         if position >= length {
@@ -1172,7 +1207,7 @@ fn letters_in(
             ));
         };
         let needed = end.min(length) - position;
-        match piece {
+        match *piece {
             Piece::Gap(_) if out.checks_only() => {}
             Piece::Gap(_) => {
                 let gap =

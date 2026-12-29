@@ -35,6 +35,7 @@ import type { CountsStore } from '../../src/ports/counts';
 import { isInputTooLarge } from '../../src/ports/data';
 import type { ExampleStore } from '../../src/ports/example';
 import { NodeInflater } from './support/node-inflater';
+import { servedBlockDigests } from './support/hashing';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -167,6 +168,7 @@ function connect(
       checker: new FakeInputChecker(),
       letters: new FakeLetterReader(),
       digest: sha256Hex,
+      blockDigests: servedBlockDigests,
       newToken: () => `token-${++token}`,
     },
     { examples: async () => stores.examples ?? NO_EXAMPLES, counts: async () => stores.counts ?? NO_COUNTS },

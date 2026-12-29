@@ -11,6 +11,7 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { REFUSED_REASON } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
+import { servedBlockDigests } from './support/hashing';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -33,6 +34,7 @@ function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStor
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
+    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
     ...deps,
   });
@@ -83,7 +85,7 @@ describe('DataService sources and record tables', () => {
   it('reads many records with long deflines without a digest per record, keeps the kind of each, and tells how much it has read', async () => {
     const digested: number[] = [];
     const chunk = 64 * 1024;
-    const { data } = service({ readChunkBytes: chunk, digest: async (bytes) => (digested.push(bytes.length), sha256Hex(bytes)) });
+    const { data } = service({ readChunkBytes: chunk, blockDigests: async (bytes, blockBytes) => (digested.push(bytes.length), servedBlockDigests(bytes, blockBytes)) });
     const count = 20_000;
     const long = Array.from({ length: 6_000 }, (_, i) => `pdb|${1000 + i}|A Chain A, Protein`).join('\x01');
     const sequence = (i: number) => (i % 1000 === 1 ? 'ACGTACGTAC' : i === 3 ? '**' : 'MKVLAAGIVG');

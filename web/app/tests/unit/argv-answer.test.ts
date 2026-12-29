@@ -12,6 +12,7 @@ import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { until } from './support/wait';
+import { servedBlockDigests } from './support/hashing';
 
 function makeData() {
   let token = 0;
@@ -22,6 +23,7 @@ function makeData() {
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
+    blockDigests: servedBlockDigests,
     newToken: () => `t-${++token}`,
   });
 }

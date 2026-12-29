@@ -29,7 +29,7 @@ import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
 import { beginDataSession, type SessionLocks } from '../data/session';
-import { workerHashing } from './hashing';
+import { workerBlockDigests, workerHashing } from './hashing';
 import type { EngineDownloadPost } from './methods';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
@@ -103,7 +103,7 @@ if (ENGINE_ASSETS === null) {
 // session has reached the storage, before the check of its own directory (session-parts.ts, saved-store.ts).
 const parts = sessionParts(
   beginDataSession({ token, locks, opfs: opfsAccess }),
-  { scanner, inflater, checker, letters, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
+  { scanner, inflater, checker, letters, digest: sha256Hex, blockDigests: workerBlockDigests, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
   {
     examples: () => opfsExampleStore(heldLocks()),
     counts: (kept) => opfsCountsStore(heldLocks(), kept, workerHashing, estimateStorage),

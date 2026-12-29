@@ -24,6 +24,7 @@ import SearchPanel from '../../src/ui/SearchPanel.vue';
 import { runEnd } from './support/run-end';
 import { NodeInflater } from './support/node-inflater';
 import { inputValue, renderHtml } from './support/ssr';
+import { servedBlockDigests } from './support/hashing';
 
 function makeHarness() {
   const store = new MemoryBlockStore();
@@ -35,6 +36,7 @@ function makeHarness() {
     letters: new FakeLetterReader(),
     inflater: new NodeInflater(),
     digest: sha256Hex,
+    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const engine = new FakeEngine();

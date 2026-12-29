@@ -52,6 +52,7 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import type { DatabaseMemory, DatabaseSlot, RememberedDatabase } from '../../src/ports/db-memory';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
+import { servedBlockDigests } from './support/hashing';
 
 const TEST_MTIME = 1_764_100_000_000;
 
@@ -774,6 +775,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       checker: new FakeInputChecker(),
       letters: new FakeLetterReader(),
       digest: sha256Hex,
+      blockDigests: servedBlockDigests,
       newToken: () => `token-${++token}`,
     });
     const coordinator = new Coordinator({

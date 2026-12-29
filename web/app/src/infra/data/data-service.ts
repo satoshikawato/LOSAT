@@ -80,7 +80,7 @@ import { concatBytes } from '../bytes';
 import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
 import { inflateAndScan, inflateHead, InflatedTooLargeError, inflateToWriter, type Settled } from './inflate';
 import { pageMemory, withinMemory } from './input-memory';
-import { SourceFile } from './source-file';
+import { SourceFile, type BlockDigests } from './source-file';
 import { hasEntryBytes } from './zip-entries';
 
 /** The storage of the working session (session.ts, startDataSession). */
@@ -111,6 +111,8 @@ export interface DataServiceDeps {
   readonly letters: RecordLetterReader;
   /** Lower-case hex SHA-256. */
   readonly digest: (bytes: Uint8Array) => Promise<string>;
+  /** The digests of the blocks of the chosen files. */
+  readonly blockDigests: BlockDigests;
   /** A new random token; tokens name blocks, so they never contain input names. */
   readonly newToken: () => string;
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
@@ -327,7 +329,7 @@ export class DataService implements DataGateway {
     const file = first?.file ?? given;
     if (file.size > this.maxInputBytes) throw new InputTooLargeError();
     const sourceId = this.deps.newToken();
-    this.sources.set(sourceId, new SourceFile(file, this.chunkBytes, this.deps.digest, file === given));
+    this.sources.set(sourceId, new SourceFile(file, this.chunkBytes, this.deps.blockDigests, file === given));
     if (reader !== undefined && first?.scanned !== undefined) this.firstScans.set(sourceId, { reader, scanned: first.scanned });
     return { sourceId, name: file.name, size: file.size, ...(first === undefined ? {} : { inflatedFrom: given.name }) };
   }

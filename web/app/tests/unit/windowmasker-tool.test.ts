@@ -50,7 +50,7 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.json';
 import { windowMaskerFormModel } from '../../src/ui/form-model';
-import { servedHashing } from './support/hashing';
+import { servedHashing, servedBlockDigests } from './support/hashing';
 import { NodeInflater } from './support/node-inflater';
 import { renderHtml, shownField } from './support/ssr';
 import { told } from '../../src/ui/announcer';
@@ -98,6 +98,7 @@ function makeData(store = new MemoryBlockStore()) {
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
+    blockDigests: servedBlockDigests,
     newToken: () => `t-${++tok}`,
   });
   return { data, store };

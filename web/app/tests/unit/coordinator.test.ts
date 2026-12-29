@@ -68,7 +68,7 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
-import { servedHashing } from './support/hashing';
+import { servedHashing, servedBlockDigests } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 import { renderHtml } from './support/ssr';
@@ -105,6 +105,7 @@ function setup(
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
+    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const saved: Array<{ fileName: string; text: string; type: string }> = [];

@@ -18,6 +18,7 @@ import { makeDatabaseWaiting } from '../../src/ui/run-phase';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
 import { until } from './support/wait';
+import { servedBlockDigests } from './support/hashing';
 
 const PROTEIN = '>p1 first\nMKVLAAGIVGLLLAAACSSQ\n>p2 second\nMSTNPKPQRKTKRNTNRRPQ\n>p3 third\nMADEEKLPPGWEKRMSRSSG\n';
 const NUCLEOTIDE = '>n1\nACGTACGTACGTACGTACGTACGT\n>n2\nGGGCCCAAATTTGGGCCCAAATTT\n';
@@ -56,6 +57,7 @@ function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, ch
     checker,
     letters: new FakeLetterReader(),
     digest: sha256Hex,
+    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
     ...(maxInputBytes === undefined ? {} : { maxInputBytes }),
   });

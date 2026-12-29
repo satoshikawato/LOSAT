@@ -6,17 +6,20 @@ import { ChangedFileError } from '../../domain/chosen-file';
 import { InputMemoryError } from '../../ports/data';
 import { pageMemory } from './input-memory';
 
-/** How many blocks of one reading are digested at a time; each digest holds a copy of its block. */
-const DIGESTS_AT_A_TIME = 4;
+/** The digest of each block of `blockBytes` of `bytes` (the last may be shorter), in order. Takes the buffer of `bytes`. */
+export type BlockDigests = (bytes: Uint8Array<ArrayBuffer>, blockBytes: number) => Promise<readonly string[]>;
+
+/** The most blocks of a file read whole that are copied at a time for their digests. */
+const COPIED_BLOCKS = 4;
 
 export class SourceFile {
   /** The digest of each block of `blockBytes`, from its first reading; none are kept of a file in memory (`onDisk` false). */
-  private readonly digests: Array<Promise<string> | undefined> = [];
+  private readonly digests: Array<string | undefined> = [];
 
   constructor(
     readonly file: File,
     private readonly blockBytes: number,
-    private readonly digest: (bytes: Uint8Array) => Promise<string>,
+    private readonly blockDigests: BlockDigests,
     /** Whether the file is the user's own, not one that LOSAT inflated: only that one can change. */
     private readonly onDisk: boolean,
   ) {}
@@ -41,8 +44,12 @@ export class SourceFile {
 
   /** The bytes of the whole file, read at once. */
   async whole(): Promise<Uint8Array> {
-    const { bytes, same } = await this.read(0, this.blockCount);
-    await same;
+    const bytes = await this.read(0, this.blockCount);
+    const most = COPIED_BLOCKS * this.blockBytes;
+    // The bytes are the reader's to keep: the digests take copies.
+    for (let from = 0; this.onDisk && from < bytes.length; from += most) {
+      await this.same(from / this.blockBytes, await pageMemory(async () => bytes.slice(from, from + most)));
+    }
     return bytes;
   }
 
@@ -60,40 +67,47 @@ export class SourceFile {
   /**
    * The bytes of `ranges`, in order, in pieces that are each read when they are asked for: whole blocks, as many as `pieceBytes`
    * holds (one at least) and no more than the range needs. Ranges in the file's order that lie in the blocks read last are given
-   * from them. The digests are made while the reader uses a piece and the next one is read: where the bytes are not those of the
-   * first reading, the piece after it, or the end, is the ChangedFileError.
+   * from them. A piece is the reader's until it asks for the next one: its buffer then goes to the digests, which are made while
+   * the next piece is read and used. Where the bytes are not those of the first reading, a later piece, or the end, is the
+   * ChangedFileError.
    */
   async *pieces(ranges: ReadonlyArray<readonly [number, number]>, pieceBytes: number): AsyncGenerator<Uint8Array> {
     const { blockBytes } = this;
     const most = Math.max(1, Math.floor(pieceBytes / blockBytes));
-    let held: { readonly bytes: Uint8Array; readonly same: Promise<void> } | undefined;
-    /** Where `held` is in the file. */
+    /** The blocks read last, and where they are in the file. */
+    let held: Uint8Array<ArrayBuffer> | undefined;
     let heldFrom = 0;
     let heldTo = 0;
+    let same: Promise<void> | undefined;
+    /** Gives the blocks read last to the digests, once those of the blocks before are made. */
+    const release = async () => {
+      const bytes = held;
+      held = undefined;
+      await same;
+      if (bytes === undefined) return;
+      same = this.same(heldFrom / blockBytes, bytes);
+      // It is awaited after the next piece was used.
+      same.catch(() => undefined);
+    };
     try {
       for (const [start, end] of ranges) {
         for (let from = start; from < end; ) {
           if (held === undefined || from < heldFrom || from >= heldTo) {
-            const same = held?.same;
+            await release();
             const first = Math.floor(from / blockBytes);
-            const last = Math.min(first + most, Math.ceil(end / blockBytes));
-            held = undefined;
-            const next = this.read(first, last);
-            next.catch(() => undefined);
-            // Its error comes before that of `next`.
-            await same;
-            held = await next;
+            held = await this.read(first, Math.min(first + most, Math.ceil(end / blockBytes)));
             heldFrom = first * blockBytes;
-            heldTo = heldFrom + held.bytes.length;
+            heldTo = heldFrom + held.length;
           }
           const to = Math.min(end, heldTo);
-          yield held.bytes.subarray(from - heldFrom, to - heldFrom);
+          yield held.subarray(from - heldFrom, to - heldFrom);
           from = to;
         }
       }
     } finally {
       // Also where the reader takes no piece after this one (it stopped at an error of the file).
-      await held?.same;
+      await release();
+      await same;
     }
   }
 
@@ -107,17 +121,16 @@ export class SourceFile {
   }
 
   /**
-   * The blocks from `first` to before `last`, read at once, and `same`, which settles once their bytes are known to be those of
-   * the blocks' first readings. All blocks are read as the file itself: a browser that reads the file as it is now gives the
+   * The blocks from `first` to before `last`, read at once. All blocks are read as the file itself: a browser that reads the file as it is now gives the
    * bytes after the size that the file had too, so a longer file is told apart by its length. Blocks that were never read keep
    * the browser's reason (a folder, no permission), and any an InputMemoryError: the page had no memory for the bytes,
    * which says nothing of the file.
    */
-  private async read(first: number, last: number): Promise<{ readonly bytes: Uint8Array; readonly same: Promise<void> }> {
+  private async read(first: number, last: number): Promise<Uint8Array<ArrayBuffer>> {
     const start = first * this.blockBytes;
     const end = Math.min(this.size, last * this.blockBytes);
     const part = start === 0 && end === this.size ? this.file : this.file.slice(start, end);
-    let bytes: Uint8Array;
+    let bytes: Uint8Array<ArrayBuffer>;
     try {
       bytes = await pageMemory(async () => new Uint8Array(await part.arrayBuffer()));
     } catch (error) {
@@ -126,10 +139,7 @@ export class SourceFile {
       throw error;
     }
     if (bytes.length !== end - start) throw this.changed();
-    const same = this.same(first, bytes);
-    // The caller awaits it after it has used the bytes; a caller that failed before then does not.
-    same.catch(() => undefined);
-    return { bytes, same };
+    return bytes;
   }
 
   /**
@@ -147,24 +157,14 @@ export class SourceFile {
     }
   }
 
-  /** Rejects unless `bytes`, from block `first` on, are those of the blocks' first readings, whose digests it keeps. */
-  private async same(first: number, bytes: Uint8Array): Promise<void> {
+  /**
+   * Rejects unless `bytes`, from block `first` on, are those of the blocks' first readings, whose digests it keeps. Takes their
+   * buffer. Digests that could not be made (no memory) are of no reading: the next reading of the blocks is their first.
+   */
+  private async same(first: number, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
     if (!this.onDisk) return;
-    const { blockBytes } = this;
-    for (let start = 0; start < bytes.length; start += DIGESTS_AT_A_TIME * blockBytes) {
-      const checks: Promise<boolean>[] = [];
-      for (let from = start; from < Math.min(bytes.length, start + DIGESTS_AT_A_TIME * blockBytes); from += blockBytes) {
-        const index = first + from / blockBytes;
-        const digest = pageMemory(() => this.digest(bytes.subarray(from, from + blockBytes)));
-        const known = (this.digests[index] ??= digest);
-        // A digest that could not be made (no memory) is of no reading: the next reading of the block is its first.
-        digest.catch(() => {
-          if (this.digests[index] === digest) this.digests[index] = undefined;
-        });
-        checks.push(Promise.all([digest, known]).then(([now, before]) => now === before));
-      }
-      if (!(await Promise.all(checks)).every(Boolean)) throw this.changed();
-    }
+    const digests = await pageMemory(() => this.blockDigests(bytes, this.blockBytes));
+    if (!digests.every((digest, i) => (this.digests[first + i] ??= digest) === digest)) throw this.changed();
   }
 
   private changed(cause?: unknown): ChangedFileError {

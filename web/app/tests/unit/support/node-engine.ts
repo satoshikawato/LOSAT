@@ -16,6 +16,7 @@ import { MemoryBlockStore } from '../../../src/infra/data/memory-block-store';
 import { memoryDownloader, type SavedFile } from './memory-downloader';
 import { NodeInflater } from './node-inflater';
 import { until } from './wait';
+import { servedBlockDigests } from './hashing';
 
 /** A Blob that holds its bytes, so that they can be read without waiting (a slice of it holds its part). */
 class HeldBlob extends Blob {
@@ -129,6 +130,7 @@ export function engineSession(bytes: Uint8Array) {
     checker: new ReactorInputChecker(instantiate),
     letters: new ReactorLetterReader(reactor),
     digest: sha256Hex,
+    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const coordinator = new Coordinator({

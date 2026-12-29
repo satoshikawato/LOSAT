@@ -21,6 +21,7 @@ import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import type { DownloadProgress, DownloadResult, ExampleDeletions, ExampleStore, FileDownloader } from '../../src/ports/example';
 import { NodeInflater } from './support/node-inflater';
+import { servedBlockDigests } from './support/hashing';
 
 const SIXTEEN_S = exampleById('refseq-16s-bacteria');
 const UNIPROT = exampleById('uniprot-ecoli-k12');
@@ -62,6 +63,7 @@ function setup(
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
+    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const fake = new FakeEngine();

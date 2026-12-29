@@ -47,6 +47,19 @@ one). The package carries each module compressed with gzip, and the URLs are
 production build, for one, copies both files and the three worker modules of the host into its output.
 `loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and
 Edge 80, Firefox 113 and Safari 16.4 or later) and checks the module's SHA-256 before it runs it.
+When the download gives no data for 30 seconds, or its connection breaks or ends before the end of the file,
+`loadReactor` asks for the rest of the file (with a `Range` request; the whole file where the server has no
+ranges), until three requests in a row have brought nothing new. After the first such request the next one
+starts no earlier than 2 seconds after its start, and after the second no earlier than 8 seconds. Then it
+fails with an `UnavailableError` that names the file. After an HTTP error status it asks once more, past the
+browser's HTTP cache, which may have kept the error, and fails when that is refused too.
+
+While a download takes longer than a second, `loadReactor(asset, { onProgress })` says how many bytes came
+(`bytes`, also 0), how many the file has where the server says so (`total`), and
+`askedAgain` while the file was asked again and nothing came since. A run that waits for the download says
+the same to the `onDownload` of `engine.run` (its fourth argument) and of `engine.runTool` (an option). The
+`onDownload(module, progress)` option of `WasmEngine` says it for each module, whatever waits for it, and
+gives `undefined` once the module is loaded or could not be.
 
 Serve the files as stored: with any type (`application/gzip` or `application/octet-stream`, for
 example) and without `Content-Encoding`.
@@ -150,7 +163,7 @@ arrived holds the warnings that the command line writes to its standard error be
 Linux reads it in a working directory holding the run's files (the run directory's files, plus a
 search's `-query`, `-subject`, `-conffile` and `-window_masker_db` names): a name in a folder that
 is missing (`logs/run.log` without `logs`) or naming a folder gives no file and keeps its messages
-on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, the taxonomy files that the run looks for along its search path, the working directory first (`taxdb.bti` for a search of a database, a tool's `-infmt blastdb` database, a `blast_formatter` report of a database archive that reads its subjects (every report but `-outfmt` 8, 9, 11 and 12, and 17 of an archive that is not `blastn`'s) and a `-subject` search or archive whose `-outfmt` looks every taxid up (plural names, 18), with the `taxdb.btd` beside it where the run looks names up (not for those plural names, nor for `-filtering_db` without `-db`); `taxonomy4blast.sqlite3` for a widened taxonomy filter), an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
+on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, the taxonomy files that the shown command looks for along its search path, the working directory first (`taxdb.bti` for a search of a database (at `-outfmt` 8, 9, 11 and 12 of the shown command only where `psiblast` makes a PSSM of the subjects or `psiblast -phi_pattern` writes its `-outfmt` 11 report; a Web run always writes 0, 6 and 7 too, so the engine itself looks for the file in every `-db` search; the log is kept apart from the run's files, so nothing reads it), a tool's `-infmt blastdb` database, a `blast_formatter` report of a database archive that reads its subjects (every report but `-outfmt` 8, 9, 11 and 12, and 17 of an archive that is not `blastn`'s) and a `-subject` search or archive whose `-outfmt` looks every taxid up (plural names, 18), with the `taxdb.btd` beside it where the shown command looks names up (not for those plural names; `-filtering_db` looks for neither); `taxonomy4blast.sqlite3` for a widened taxonomy filter), an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
 made, its name is the command line's file name (`run.log` for ` run.log` and `./run.log`, `logs` for
 `logs/`, `sub/run.log` when `sub` is a folder of the run, `/tmp/run.log` outside the working
 directory, and `/dev/stdout` for a search's `/dev/stdout`); show and save it as a name, not as a

@@ -1075,6 +1075,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 small_na_word: false,
                 diagnostics: false,
                 helpers: None,
+                ranges_can_step_back: false,
                 timing: None,
                 from: ScanPoint::START,
             };

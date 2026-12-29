@@ -953,11 +953,12 @@ Same values, faster computation:
   `[X_STATS] DPNTSO calls= declined=`: the calls it ran, and the calls it handed to `xdrop_align`
   after it began (none in a search). A call whose X-drop, gap costs or reward the 8-bit lanes cannot
   hold is refused before by a test of a few instructions and not counted. `LOSAT_X_DPNO8=1` turns
-  it off and `LOSAT_X_DPNOAVX=1` keeps it on SSE4.1, as they do for the shared kernels;
+  it off and, on x86-64, `LOSAT_X_DPNOAVX=1` keeps it on SSE4.1, as they do for the shared kernels;
   `LOSAT_X_DPCAPTURE` records its calls only with `LOSAT_X_DPNTSO=0`. aarch64 runs the AVX2 instance's
   blocks with 32 lanes in two registers (`utils/x_xdrop_ntso_lanes.rs` holds the lane operations of both
   targets) and has no 16-lane instance. Tried on Neoverse-N2 and V3 and not taken (wall against dev, blastn AP027131 x
-  AP027133, where the form taken gives x0.92-0.93): 16-lane blocks only x1.01, blocks that start on multiples
+  AP027133, where the form taken gives x0.92-0.93): 16-lane blocks only x1.01 (N2; on V3 x1.01
+  for Sakai x EDL933), blocks that start on multiples
   of 32 lanes (each row loads what the last one stored) x1.01-1.03, the row gap in the form of
   the DPW128 kernels (a carry of two operations) no change. The last two on x86-64 with AVX2 against the
   kernel as it is: x1.06 (blocked store forwards x0.20, more blocks per row) and x1.00.
@@ -1050,9 +1051,11 @@ Same values, faster computation:
   `utils/x_xdrop_w128.rs`; the kernel bodies are the ones x86_64 and wasm32 run). They always run
   on aarch64; there is no switch back to the scalar port, which stays for the calls the kernels
   decline. Platform checks no longer have the mode `noneon`; they hash the default (NEON) and, on
-  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the DPW128 NEON kernels).
+  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the DPW128 NEON kernels; blastn's
+  score-only calls run DPNTSO in both modes).
 - `LOSAT_X_DPNEON2=1` (aarch64 only, speed; in the strict set since 2026-10-24: on unless
-  `LOSAT_X_DPNEON2=0`, which runs the DPW128 NEON kernels)
+  `LOSAT_X_DPNEON2=0`, which runs the DPW128 NEON kernels; blastn's score-only calls that DPNTSO takes come to
+  neither)
   the X-drop DP kernels of the 256-bit AVX2 kernels on NEON, each
   256-bit vector in two registers (32 x i8 or 16 x i16 lanes per block, the same band steps, the
   row gap in the form of the DPW128 kernels): the same values and result as the 128-bit kernels; a

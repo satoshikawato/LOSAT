@@ -28,9 +28,10 @@
 //!    inclusive prefix maximum, `F[i] = sat(max(pw[i-1], carry) - i*g)` (`pw[-1]` = 0) and the next
 //!    carry `sat(max(carry, pw[L-1]) - L*g)`. That item shows these are the values of the C loop
 //!    (the AVX2 file's form differs only in how the same maxima are grouped).
-//! 3. Lane masks. The any-lane test is `umaxp` over the two registers, then a test of 64 bits; lane positions (the cell of
-//!    a new best, the first and last survivor) come from a mask with 4 bits per lane (`shrn #4`),
-//!    the 16-bit lanes first narrowed to one byte each (`uzp1`).
+//! 3. Lane masks. The any-lane test ORs the two registers and tests the low 64 bits of the result's
+//!    `umaxp` with itself; lane positions (the cell of a new best, the first and last survivor)
+//!    come from a mask with 4 bits per lane (`shrn #4`), the 16-bit lanes first narrowed to one
+//!    byte each (`uzp1`).
 //! 4. Column residues and row tables: the 128-bit NEON `fill_cols` and `build_row` of
 //!    `x_xdrop_w128.rs` (16 columns at a time; the same bytes as the AVX2 file's 32 at a time).
 //!

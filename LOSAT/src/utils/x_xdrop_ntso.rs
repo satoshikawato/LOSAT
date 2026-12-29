@@ -75,7 +75,8 @@ static RAMP: [[u8; 32]; 9] = {
 /// No NCBI counterpart: whether this kernel runs (`LOSAT_X_DPNTSO`, strict set, on unless `=0`,
 /// and aarch64 or a CPU with SSSE3 and SSE4.1), read once. 2: 32-lane blocks (x86_64: the AVX
 /// encoding); 1: SSE4.1; 0: off. The timing aids of the shared kernels hold here too:
-/// `LOSAT_X_DPNO8` (no 8-bit kernel) turns it off and `LOSAT_X_DPNOAVX` keeps it on SSE4.1.
+/// `LOSAT_X_DPNO8` (no 8-bit kernel) turns it off and, on x86_64, `LOSAT_X_DPNOAVX` keeps it on
+/// SSE4.1.
 pub(crate) fn level() -> u8 {
     use std::sync::OnceLock;
     static LEVEL: OnceLock<u8> = OnceLock::new();
@@ -507,7 +508,7 @@ unsafe fn body<const REV: bool, const W32: bool>(
     // input of the next are loaded there
     let reach = num_extra + 96;
 
-    // The constants. 32 lanes in the AVX instance, their low half for the 16-lane blocks.
+    // The constants. 32 lanes in the 32-lane instance, their low half for the 16-lane blocks.
     // NCBI's `score_gap_row` over 32 lanes needs `v + 31 * gap_extend` to fit a byte, so a call
     // with `gap_extend > 4` runs 16-lane blocks only (as `align8` hands such a call to the 128-bit
     // kernel).

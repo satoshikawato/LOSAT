@@ -1,12 +1,13 @@
 //! No NCBI counterpart: the lane operations of `x_xdrop_ntso.rs` that the 128-bit layer of
-//! `xdrop_simd.rs` (`arch`) does not have, once per target under the same names: the unsigned 8-bit
-//! ones, the 32-lane vector `W` and the lane masks. x86_64: `W` is an AVX2 register, for the 32-lane
-//! instance only. aarch64: `W` is two NEON registers, the ones of `x_xdrop_neon2.rs`. A mask register
-//! holds 0 or 255 in every lane.
+//! `xdrop_simd.rs` (`arch`) does not have on both targets, once per target under the same names:
+//! the unsigned 8-bit ones, the 32-lane vector `W` and the lane masks. x86_64: `W` is an AVX2
+//! register, for the 32-lane instance only. aarch64: `W` is two NEON registers, the ones of
+//! `x_xdrop_neon2.rs`. A mask register holds 0 or 255 in every lane.
 
 #[cfg(target_arch = "x86_64")]
 mod imp {
     use crate::utils::xdrop_simd::arch::V;
+    pub(in crate::utils) use crate::utils::xdrop_simd::arch::{any_set as any, mask8 as mask};
     use core::arch::x86_64::*;
 
     pub type W = __m256i;
@@ -26,10 +27,6 @@ mod imp {
     pub unsafe fn eq8(a: V, b: V) -> V {
         _mm_cmpeq_epi8(a, b)
     }
-    #[inline(always)]
-    pub unsafe fn any(v: V) -> bool {
-        _mm_testz_si128(v, v) == 0
-    }
     /// Lane 15.
     #[inline(always)]
     pub unsafe fn last(v: V) -> i32 {
@@ -47,10 +44,6 @@ mod imp {
         let p = _mm_max_epu8(p, _mm_bslli_si128::<2>(p));
         let p = _mm_max_epu8(p, _mm_bslli_si128::<4>(p));
         _mm_max_epu8(p, _mm_bslli_si128::<8>(p))
-    }
-    #[inline(always)]
-    pub unsafe fn mask(v: V) -> Mask {
-        _mm_movemask_epi8(v) as u32
     }
     /// 16 values of 32 bits from `p` on, each clamped to [-128, 127].
     #[inline(always)]

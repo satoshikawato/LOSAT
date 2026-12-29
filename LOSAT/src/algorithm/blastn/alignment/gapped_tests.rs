@@ -2626,7 +2626,8 @@ fn x_drops_near_2_31_keep_ncbis_values_until_a_sum_leaves_int4() {
 }
 
 // No NCBI counterpart: the score-only kernel of `utils/x_xdrop_ntso.rs` (LOSAT_X_DPNTSO) against
-// the scalar port of `s_BlastAlignPackedNucl`, on both instances the CPU runs (SSE4.1, AVX),
+// the scalar port of `s_BlastAlignPackedNucl`, on every instance the CPU runs (SSE4.1 and
+// AVX2, or NEON),
 // both directions, related and unrelated sequences, ambiguity codes and the gap letter in the
 // query, several scores, gap costs and X-drops (some past what the 8-bit lanes hold: the kernel
 // declines them), queries of nearly one letter (many equal best scores: NCBI keeps the first

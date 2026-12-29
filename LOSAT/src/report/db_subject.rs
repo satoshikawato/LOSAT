@@ -8614,10 +8614,10 @@ pub fn rank_own_bioseq_in_hit(
     shown: usize,
     own: usize,
 ) -> bool {
-    let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
-    if subject(own).is_some_and(|own| own.record.is_some()) {
+    if rank_is_record(parsed, own) {
         return true;
     }
+    let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
     match (subject(shown), subject(own)) {
         (Some(shown), Some(own)) => match (shown.hit, own.hit) {
             (None, None) => shown.alignment_id != own.alignment_id || !joins_as_copy(shown, own),
@@ -8657,16 +8657,13 @@ pub fn records_joined_in_hit() -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
     records
 }
 
-/// Whether subject `index` of `parsed` (the subjects with parsed Seq-ids), shown in another
-/// subject's hit, is a Bioseq of its own for NCBI's scope: a `-subject` record
-/// (`ParsedSubject::of_record`), or a subject of blast_formatter's hits
-/// ([`ParsedSubject::in_hit`]), which gives each Bioseq found, a database sequence too, one
-/// subject. Any other is a copy of the hit's database record (`joins_as_copy`).
-pub fn rank_is_own_bioseq(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {
+/// Whether subject `index` of `parsed` (the subjects with parsed Seq-ids) is a `-subject` record
+/// (`ParsedSubject::of_record`).
+pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {
     parsed
         .get(index)
         .and_then(Option::as_deref)
-        .is_some_and(|subject| subject.record.is_some() || subject.hit.is_some())
+        .is_some_and(|subject| subject.record.is_some())
 }
 
 /// Where NCBI's scope looks the `-subject` records up by their ids one by one, which

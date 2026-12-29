@@ -2295,6 +2295,11 @@ pub(super) fn print_object(
         let hits = runs.len();
         let (held_in_hits, refusal) =
             hits_of_one_subject((&runs, &joined), &subjects.sources, view, || {
+                // Where LOSAT does not follow the order of NCBI's lookups without the prefetch,
+                // which Bioseq a later id finds depends on every hit.
+                if !prefetched && scope.answered_by_ids() {
+                    return vec![true; runs.len()];
+                }
                 displayed_hits(runs.len(), sort_inputs, formatting.counts.num_alignments)
             });
         let table_hits = num_descriptions * usize::from(sorted_table || table_steps);

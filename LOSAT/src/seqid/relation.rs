@@ -1023,6 +1023,11 @@ impl ScopeIndex {
         self.entries().any(|(_, held)| held & 1 == 1)
     }
 
+    /// Whether two Bioseqs added have an own key of `id` ([`OwnKeys`]).
+    pub(crate) fn shares_own_key(&self, id: &ParsedSeqId) -> bool {
+        (OwnKeys::of(id).keys().iter()).any(|&key| self.get(key).is_some_and(|held| held & 1 == 1))
+    }
+
     /// Whether a Bioseq other than `item` has a key of `id` ([`met_keys`]).
     pub(crate) fn related_beyond(&self, id: &ParsedSeqId, item: Option<usize>) -> bool {
         let mut beyond = false;

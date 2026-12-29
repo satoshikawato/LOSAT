@@ -2559,25 +2559,24 @@ fn a_title_that_binds_another_bioseqs_id_is_refused() {
     let binds = |own: (&str, &str), other: &str, lookups: &[&str]| {
         judged(own, (other, "two"), lookups).0 == Some(UNTITLED_BINDS)
     };
-    for title in ["", " .;"] {
-        let own = (versioned, title);
-        assert!(binds(own, bare, &[first, second]));
-        assert!(binds(own, bare, &[second, first]));
-        assert!(binds(own, named, &[first, "gb|ABCDE7|NAMEX"]));
-        assert!(!binds(own, bare, &[first]));
-        // Without the prefetch.
-        for (lookups, why) in [
-            ([first, second], None),
-            ([second, first], Some(UNTITLED_BINDS)),
-        ] {
-            assert_eq!(judge_of(false, own, (bare, "two"), &lookups).0, why);
-        }
-    }
     let own = (versioned, "");
+    assert!(binds(own, bare, &[first, second]));
+    assert!(binds(own, bare, &[second, first]));
+    assert!(binds(own, named, &[first, "gb|ABCDE7|NAMEX"]));
+    assert!(!binds(own, bare, &[first]));
+    // Without the prefetch.
+    for (lookups, why) in [
+        ([first, second], None),
+        ([second, first], Some(UNTITLED_BINDS)),
+    ] {
+        assert_eq!(judge_of(false, own, (bare, "two"), &lookups).0, why);
+    }
     // The title of a PDB id is made of the id.
     let pdb = format!("{versioned}, pdb {{ mol \"1ABC\", chain 65 }}");
     assert!(!binds((&pdb, ""), bare, &[first, second]));
-    // A title of its own, another version, accession or tree, and a name alone.
+    // A title of its own (one of marks alone too), another version, accession or tree, and a name
+    // alone.
+    assert!(!binds((versioned, " .;"), bare, &[first, second]));
     assert!(!binds((versioned, "one"), bare, &[first, second]));
     let packed = |version: &str| format!("genbank {{ accession \"AB000007\"{version} }}");
     let one = packed(", version 1");
@@ -2887,11 +2886,11 @@ fn bioseqs_of_one_id_in_two_forms_can_be_alike() {
     assert_eq!(possible(&bare, &versioned), [true; 2]);
     assert_eq!(possible(&versioned, &bare), [true; 2]);
     assert_eq!(possible(&bare, &gb("\"ABCDE8\", version 1")), [false; 2]);
-    // Two versions do not match, but share a key of one index: the pre-check may say too much.
-    assert_eq!(
-        possible(&versioned, &gb("\"ABCDE7\", version 2")),
-        [true, false]
-    );
+    let second = "accession \"ABCDE7\", version 2 }";
+    let of_type = |kind: &str| format!("{kind} {{ {second}");
+    assert_eq!(possible(&versioned, &of_type("genbank")), [false; 2]);
+    assert_eq!(possible(&versioned, &of_type("embl")), [true, false]);
+    assert_eq!(possible(&versioned, &versioned), [true, false]);
     let pdb = |chain: &str| format!("pdb {{ mol \"1ABC\"{chain} }}");
     let (whole, chain) = (pdb(""), pdb(", chain-id \"A\""));
     assert_eq!(possible(&whole, &chain), [true; 2]);

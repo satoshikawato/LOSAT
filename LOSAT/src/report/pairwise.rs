@@ -4355,10 +4355,9 @@ struct BlastpSections<'a> {
 /// `num_alignments`. Each HSP is in the row of its own subject's Bioseq (`CAlnMix` tells its
 /// sequences apart by Bioseq handle; `HitRows`): the subjects shown in one hit (`joins`, and the
 /// reread after a sort, `rejoins`) share the hit's row where they are copies of one record (one
-/// Bioseq for NCBI's scope), but a `-subject` record and a subject of blast_formatter's hits are
-/// each their own (`db_subject::rank_is_own_bioseq`), and so is a database sequence whose record
-/// or loads give a Bioseq of its own (a Seq-align id of its own handle,
-/// `db_subject::rank_own_bioseq_in_hit`, `loads`); a subject whose
+/// Bioseq for NCBI's scope), but a `-subject` record is its own (`db_subject::joins_in_hit`), and
+/// so is a database sequence whose record or loads give a Bioseq of its own (a Seq-align id of
+/// its own handle, `db_subject::rank_own_bioseq_in_hit`, `loads`); a subject whose
 /// load gives the Bioseq that another subject loads as its own (`HitLoads::anchored_row`) puts
 /// its HSPs in that subject's row. `found`: the records that the report of the section's query
 /// writes in its subjects' places (`FoundRecords`, as `section_hsps_of` reads them): a subject
@@ -4434,15 +4433,12 @@ fn section_hsps_of(
     // The row of the query row's subject (blast_formatter's query of a subject's Bioseq), kept
     // for the HSPs after it.
     let mut query_row: Option<(u32, u32)> = None;
-    // The one row of the subjects that are the query's own Bioseq: the first of them.
-    let mut query_bioseq_row: Option<u32> = None;
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
     // The first aligned subject of each query Bioseq that NCBI's scope finds in subjects' places
     // (by its Seq-ids, `ParsedSubject::record_bioseq_ids`): `x_IdentifyAlnMixSeq` keys a row's
-    // `CAlnMixSeq` by its Bioseq handle, so every subject found as one query, a joined one too,
-    // is that one sequence, its `m_SeqId` the first's (line RG-KB item X7-3 PR-D review D6b
-    // MEDIUM-1). Empty, and asked one test per subject, where the scope finds none
-    // (`FoundRecords::record`).
+    // `CAlnMixSeq` by its Bioseq handle, so every subject found as one query is that one
+    // sequence, its `m_SeqId` the first's (line RG-KB item X7-3 PR-D review D6b MEDIUM-1). Empty,
+    // and asked one test per subject, where the scope finds none (`FoundRecords::record`).
     let mut found_rows: rustc_hash::FxHashMap<&[crate::seqid::ParsedSeqId], u32> =
         rustc_hash::FxHashMap::default();
     let is_found = |s_idx: u32| found.query_ids(q_idx, s_idx).is_some();
@@ -4468,7 +4464,7 @@ fn section_hsps_of(
                 Some((before, row)) if before == own => row,
                 _ => {
                     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
-                    let mut row = (!finds_no_bioseq(&shown, own)).then(|| {
+                    let row = (!finds_no_bioseq(&shown, own)).then(|| {
                         debug_assert!(
                             rows.loads.is_none_or(|(loads, query)| {
                                 loads.anchored_row_in(query, own as usize) != Some(None)
@@ -4486,12 +4482,9 @@ fn section_hsps_of(
                         }
                     });
                     // The query's own Bioseq is one sequence too, whichever subjects are found as
-                    // it, in whichever hit: the row of the first of them (rows `wkfl3_dbself_1`
-                    // and `wkfl3_subself_1`: a hit that names another sequence, then the query's
-                    // by a matching id).
-                    if let Some(row) = row.as_mut().filter(|_| is_query(own)) {
-                        *row = *query_bioseq_row.get_or_insert(*row);
-                        hsps.set_query_bioseq(*row);
+                    // it, in whichever hit.
+                    if let Some(row) = row.filter(|_| is_query(own)) {
+                        hsps.set_query_bioseq(row);
                     }
                     last = Some((own, row));
                     row
@@ -4536,8 +4529,7 @@ fn section_hsps_of(
 struct HitRows<'g, 'h> {
     group: &'g super::x_pairwise_par::QueryGroup<'h>,
     aligned: &'g [HitKey],
-    /// The subjects' own records (`db_subject::rank_is_own_bioseq`, `rank_own_bioseq_in_hit`), by
-    /// subject.
+    /// The subjects' own records (`db_subject::rank_own_bioseq_in_hit`), by subject.
     parsed: &'g [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     /// The loads of the writer's call with the section's query (`HitLoads::anchored_row_in` in
     /// the scope of that query's batch, line DBID hlb).
@@ -4550,18 +4542,18 @@ struct HitRows<'g, 'h> {
 impl HitRows<'_, '_> {
     /// The Bioseq of the HSPs of the subject `own` shown in the hit whose first subject that the
     /// scope loads is `head` (`own` itself for that one), as the subject whose row holds them: a
-    /// `-subject` record, or a subject of blast_formatter's hits, shown in another's hit is its own
-    /// Bioseq for NCBI's scope (`db_subject::rank_is_own_bioseq`; whether a subject is one is its
-    /// own record's: a found query's record in a database subject's place,
-    /// `ParsedSubject::of_record`, stands for the one Bioseq that its copies' Seq-align id gives,
-    /// and a holder's is a database sequence's); else
+    /// `-subject` record shown in another record's hit is its own Bioseq for NCBI's scope
+    /// (`db_subject::joins_in_hit`; whether a subject is one is its own record's: a found query's
+    /// record in a database subject's place, `ParsedSubject::of_record`, stands for the one
+    /// Bioseq that its copies' Seq-align id gives, and a holder's is a database sequence's); else
     /// the one whose row its loads note (`HitLoads::anchored_row_in`: every subject of an aligned
     /// hit loads by its own Seq-align id, so a copy of one handle has one); else its own where its
     /// record is another Bioseq than `head`'s (`db_subject::rank_own_bioseq_in_hit`: a database
     /// sequence that is no copy of it or has another Seq-align id, which a load of its own
-    /// handle gives); else that of `head`, whose copies are one.
+    /// handle gives, or a Bioseq that blast_formatter finds by a Seq-align's own id); else that of
+    /// `head`, whose copies are one.
     fn bioseq(&self, head: u32, own: u32) -> u32 {
-        if own != head && crate::report::db_subject::rank_is_own_bioseq(self.parsed, own as usize) {
+        if own != head && crate::report::db_subject::rank_is_record(self.parsed, own as usize) {
             return own;
         }
         let noted = |subject: u32| {

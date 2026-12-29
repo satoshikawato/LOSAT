@@ -2908,7 +2908,8 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
 
     /// Whether [`Self::finds_alike`] can hold for the plan `plan`, told by the ids alone, without
     /// the lookups. It cannot where each Bioseq of the request has one id, no two share a key
-    /// (`ScopeIndex::shares_key`) or match in two forms ([`match_form`]: an accession with and
+    /// (`ScopeIndex::shares_key`) but as versions of one accession and type, of which an id without
+    /// a version finds the highest (`relation::weak_ends`), or match in two forms ([`match_form`]: an accession with and
     /// without a version, a PDB molecule with and without a chain), none is held by a name alone,
     /// no Seq-id with a name finds a Bioseq by its accession and another by its name,
     /// and, where the report joins hits that do not follow each other, no two runs of Seq-aligns share a key.
@@ -2921,13 +2922,29 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             (self.subjects.iter().copied())
                 .chain(self.queries.iter().filter_map(|query| query.bioseq()))
         };
-        let mut forms = 0;
-        if (indexes.iter()).any(|index| index.holds_name_alone() || index.shares_key())
+        let (mut forms, mut types) = (0, 0u32);
+        // Whether every Bioseq has one accession with a version and nothing else.
+        let mut versions = true;
+        if (indexes.iter()).any(|index| index.holds_name_alone())
             || bioseqs().any(|bioseq| {
                 let mut ids = bioseq.ids();
-                forms |= ids.next().map_or(0, match_form);
+                if let Some(id) = ids.next() {
+                    forms |= match_form(id);
+                    types |= 1 << id.alternative();
+                    versions &= is_acc_ver(id)
+                        && (id.textseq())
+                            .is_some_and(|text| text.name.is_none() && text.release.is_none());
+                }
                 ids.next().is_some()
             })
+        {
+            return true;
+        }
+        if (indexes.iter()).any(|index| index.shares_key())
+            && !(versions
+                && types.is_power_of_two()
+                && (bioseqs().filter_map(|bioseq| bioseq.ids().next()))
+                    .all(|id| !indexes.iter().any(|index| index.shares_own_key(id))))
         {
             return true;
         }
@@ -3163,6 +3180,14 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         };
         self.title_risk.set(now);
         now.why.filter(|_| now.alike)
+    }
+
+    /// Whether the object's lookups after the prefetch are answered by the ids alone, without the
+    /// order in which NCBI makes them ([`SubjectScope::answer_by_ids`]).
+    pub(super) fn answered_by_ids(&self) -> bool {
+        (self.subject_scope())
+            .and_then(|scope| scope.risk.as_ref())
+            .is_some_and(|risk| risk.why.is_some())
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
@@ -7653,11 +7678,12 @@ pub(crate) fn bioseq_titles(
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1264, 1407-1410, 3928
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1815-1859, 3994-4008
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3950-3957
 /// Whether `GenerateDefline` makes the title of `bioseq` of its annotations: it has no title
-/// descriptor, or one of no more than the marks that NCBI strips from its end, and no PDB or
-/// patent id, which gives the title without them.
+/// descriptor or an empty one (one of marks alone stays, as NCBI strips marks only after another
+/// character), and no PDB or patent id, which gives the title without them.
 fn untitled(bioseq: Bioseq<'_>) -> bool {
-    (bioseq.title()).is_none_or(|title| title.iter().all(|byte| b".,;~ ".contains(byte)))
+    (bioseq.title()).is_none_or(|title| title.is_empty())
         && !(bioseq.ids()).any(|id| matches!(id, ParsedSeqId::Pdb(_) | ParsedSeqId::Patent(_)))
 }
 

@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { navigate } from './support/navigate';
 import { chooseRun, commandPattern, madeName, openSearch, paste, program, waitStatus } from './support/search';
 
@@ -10,7 +11,9 @@ test('the page is cross-origin isolated, so the threaded engine can use shared m
   expect(await page.evaluate(() => typeof SharedArrayBuffer)).toBe('function');
 });
 
-test(`paste, run, view and export with ${BUILD_HAS_ENGINE ? 'the engine' : 'the fake engine'}`, async ({ page }) => {
+// CI runs it on both builds: the FakeEngine's banner is checked nowhere else there.
+const build = BUILD_HAS_ENGINE ? {} : fakeEngineOnly('the banner and the marked output of the FakeEngine');
+test(`paste, run, view and export with ${BUILD_HAS_ENGINE ? 'the engine' : 'the fake engine'}`, build, async ({ page }) => {
   // With the engine, more than the default 30 s, as in the other specs that search with it: on
   // CI, WebKit took 10-23 s of the 30 s to open the page alone, and the run was still preparing
   // when the test ended (losat-baselines/web-flaky-20261103/runs).
@@ -28,6 +31,9 @@ test(`paste, run, view and export with ${BUILD_HAS_ENGINE ? 'the engine' : 'the 
   // "Run LOSAT" opens the results page of the run: its status, then its results and, in the
   // Outputs view, the outputs as written.
   await expect(page.getByTestId('tab-results')).toHaveAttribute('aria-selected', 'true');
+  // The page's first search loads and compiles the engine: on a busy CI machine Firefox still showed "Preparing" after
+  // the 5 s that a check has by default, so the run's end has its own wait.
+  await waitStatus(page, 1, 'completed');
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '1');
   await page.getByTestId('results-view-outputs').click();
   // The run's own format (0) first, then another that the run stored.

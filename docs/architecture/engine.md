@@ -206,6 +206,14 @@ blastp↔rps_search. Once they are cut, psiblast and pssm_search join the layer 
 (`algorithm/mod.rs`, `LOSAT/tests/check_program_edges.py`); neither file places rps_search and
 rpsblast yet.
 
+The top-level modules (`lib.rs`) have no layer order. On 2026-12-26, 35 of the 40 formed one cycle.
+`LOSAT/tests/module_edges.tsv` lists every edge between two of them (but not what a module
+that `lib.rs` declares under `#[cfg(test)]` or `#[cfg(losat_fuzz)]` names, nor a test's use of it), and
+`LOSAT/tests/check_module_edges.py` (CI job `rust lint`) fails on an edge the list lacks, on a row
+whose edge is gone and, in a pull request, on a row added between two modules that dev has. A new
+module, or one that takes over a removed one, may bring edges. The check's last line
+gives the size of the largest cycle.
+
 ### Shared code and its owner
 
 | Piece | Owner |
@@ -219,7 +227,7 @@ rpsblast yet.
 | `-max_hsps`, `-qcov_hsp_perc`, `-culling_limit` | `core::blast_hits`, `core::hspfilter_culling` |
 | the preliminary hit list size, and its trim with `ADAPTIVE_CBS` (`BlastHSPCBSStreamClose`) | `blastn::hsp::get_prelim_hitlist_size`, `core::blast_hspstream` |
 | SEG, DUST, window masking, genetic codes | `utils::seg`, `utils::dust`, `utils::winmask`, `utils::genetic_code` |
-| X-drop SIMD kernels | `utils::xdrop_simd` (AVX2, 128-bit, NEON) |
+| X-drop SIMD kernels | `utils::xdrop_simd` (AVX2, 128-bit, NEON), `utils::x_xdrop_ntso` (blastn, score only, x86-64) |
 | threads | `utils::threading` |
 | speed-up switches | `utils::xswitch`, `utils::xreach` |
 | `-db` glue | `algorithm::common::database`, `algorithm::common::x_db_stream` |
@@ -464,7 +472,7 @@ single-threaded run inserts results into the hit lists. The patterns, each with 
 | state fixed to the one-thread order before the parallel work | blastp's diagonal offsets per block (`diag_offset_after`) |
 | a result slot per index, merged in index order | blastp `-subject` runs (`x_subject_runs.rs`), tblastx units (`x_pair_par.rs`) |
 | a collector that holds early results until their OID is next | tblastx `HitCollector` (`hit_collector.rs`) |
-| a bounded window whose owner merges in OID order | blastn `x_bnstream.rs`, tblastn `x_oid_flow.rs`, blastp `database/x_db_keep.rs` |
+| a bounded window whose owner merges in OID order | blastn `x_bnstream.rs`, tblastn `x_oid_flow.rs`, blastp `database/x_db_window.rs` |
 | an owner loop in NCBI's order with look-ahead helpers that compute values ahead | `utils/xahead.rs` (`with_helpers`) |
 | a writer that writes batches in reading order | blastx `native.rs` (`LOSAT_X_BXFLOW`) |
 

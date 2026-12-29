@@ -7,6 +7,8 @@ name: Platform checks
 #    the exit codes 0 (LOSAT/tests/platform_checks.py);
 #    on Linux arm64 the release binary also passes the floating-point contract check
 #    (LOSAT/tests/check_fp_contract.py binary; ci.yml checks the Linux x64 binary);
+#    on Windows x64 losat.exe may need no DLL of the Visual C++ Redistributable or the Universal C
+#    Runtime (LOSAT/tests/check_binary_requirements.py);
 #    on the two arm64 platforms one more mode, LOSAT_X_DPNEON2=0 (the 128-bit NEON kernels instead
 #    of the register pairs), must give the same outputs as well;
 #  - compare: the hashes of the platforms of the run must equal each other (no expected hash is
@@ -182,14 +184,10 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.outputs_matrix) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # On macos-15-intel the job took 73 minutes on 2026-12-25 (run 51804576034): the release build 62,
+    # the cases 9. A slow runner takes longer (python-wheels.yml, job `wheel`, has the times).
+    timeout-minutes: 150
     steps:
-      # Fixtures are compared byte for byte; keep Git for Windows from turning them into CRLF.
-      - name: Check out without line-ending conversion
-        if: runner.os == 'Windows'
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -207,6 +205,11 @@ jobs:
       - name: Floating-point contract (release binary)
         if: matrix.id == 'linux-arm64'
         run: mkdir -p platform-check && python3 LOSAT/tests/check_fp_contract.py binary --losat LOSAT/target/release/losat --out platform-check/fp-contract.txt
+      # No NCBI counterpart: losat.exe holds the C runtime (LOSAT/.cargo/config.toml), so that it
+      # starts on a Windows where the Visual C++ Redistributable was never installed.
+      - name: System requirements (release binary)
+        if: runner.os == 'Windows'
+        run: ${{ matrix.python }} LOSAT/tests/check_binary_requirements.py LOSAT/target/release/losat.exe
       - name: Outputs, platform_check_cases.json, 1 and 4 threads
         run: ${{ matrix.python }} LOSAT/tests/platform_checks.py run --losat LOSAT/target/release/losat --out platform-check ${{ matrix.extra }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -248,7 +251,7 @@ jobs:
   # Built in one job (until 2026-12), the rustc of the unit tests and the library's ran together:
   # the build of v0.2.0's candidate C5 (e6bb70549e, run 48352324961 on 2026-12-09) took 145 min
   # on macOS arm64 (3 CPUs, 7 GB; 29 min in run 45409026507 on 2026-11-24) and 102 min on macOS
-  # x64 (4 CPUs, 14 GB; 47.5 min), and both jobs hit the limit below. C5 built with the test
+  # x64 (4 CPUs, 14 GB; 47.5 min), and both jobs hit the limit of 150 minutes. C5 built with the test
   # profile at -j 3 on the development host (Linux x64, 2026-12-10): the one build took 1,412 s
   # with its rustc processes at 15.1 GB at most together; `lib` takes 933 s and 13.6 GB, `rest`
   # 847 s and 7.1 GB. 256 codegen units instead of 16 left the unit tests' rustc at 12.7 GB for
@@ -262,10 +265,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.tests_matrix) }}
     runs-on: ${{ matrix.runner }}
-    # Until 2026-10 the job also ran the tests with every switch off; then (2026-10-18, two cargo
-    # test runs) it took 82-130 min and hit this limit on macOS x64. The limit stays until two full
-    # runs show the time of one run.
-    timeout-minutes: 150
+    # The unit tests (`lib`) on macOS x64 took 137 minutes on 2026-12-27, 108 of them the build
+    # (run 52180194253, limit 150).
+    timeout-minutes: 240
     env:
       # Optimized test code; the test profile keeps the dev profile's debug assertions and
       # overflow checks (as in ci.yml). Set for the job, so that rust-cache's key keeps the
@@ -273,11 +275,6 @@ jobs:
       CARGO_PROFILE_TEST_OPT_LEVEL: '3'
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
-      - name: Check out without line-ending conversion
-        if: runner.os == 'Windows'
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -291,7 +288,7 @@ jobs:
           save-if: ${{ matrix.part == 'rest' }}
       # cargo-nextest runs the tests of all test binaries together (cargo test runs one binary at
       # a time), as in ci.yml.
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-nextest@0.9.148
       # Each part builds its test binaries in steps of their own and then runs them (the run

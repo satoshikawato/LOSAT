@@ -1,0 +1,77 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: d
+           2 sequences; 40 total letters
+
+
+
+Query= lcl|zzq other query
+
+Length=3000
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+AAA00001.1 line one                                                   42.0     121    2%     2e-10  100%      
+
+
+>AAA00001.1 line one
+Length=20
+
+ Score = 42.0 bits (97),  Expect = 2e-10, Method: Compositional matrix adjust.
+ Identities = 19/19 (100%), Positives = 19/19 (100%), Gaps = 0/19 (0%)
+
+Query  25  KTPAIRLLDKAKIPYELHK  43
+           KTPAIRLLDKAKIPYELHK
+Sbjct  1   KTPAIRLLDKAKIPYELHK  19
+
+
+Sequence with id AAA00001 no longer exists in database...alignment skipped
+>AAA00001.2 line two
+Length=20
+
+ Score = 39.3 bits (90),  Expect = 1e-09, Method: Compositional matrix adjust.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H
+   0.321    0.140    0.491 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 960
+
+
+  Database: d
+    Posted date:  Dec 27, 2026  1:24 AM
+  Number of letters in database: 40
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

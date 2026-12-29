@@ -7,8 +7,8 @@ writes `LOSAT engine error:` and the other prefixes where NCBI writes `BLAST eng
 that compares LOSAT's output or standard error with a freeze compares it with
 `losat_output_bytes(freeze)` (`losat_bytes` for a message). The constants are read from
 `wording.rs`, LOSAT's version from `LOSAT/Cargo.toml` and NCBI's from `LOSAT/src/lib.rs`; the rules
-below are `wording.rs`'s, step for step; `LOSAT/tests/fixtures/wording/samples.tsv` holds the samples
-that both check (`check_samples`, run on import).
+below are `wording.rs`'s, step for step, tried only where one can apply (`_rule_starts`);
+`LOSAT/tests/fixtures/wording/samples.tsv` holds the samples that both check (`check_samples`, run on import).
 
 On the command line (ad-hoc probes): `python3 -I LOSAT/tests/losat_wording.py map-output <file>`
 writes LOSAT's bytes of NCBI's output file to standard output (`map-message` for a message).
@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,7 +39,7 @@ def _versions() -> tuple[str, str]:
     return cargo.group(1), release.group(1)
 
 
-_PREFIX_NAMES = ("QUERY_OPTIONS", "ENGINE", "DATABASE", "DATABASE_CREATION", "OPTIONS", "QUERY")
+_PREFIX_NAMES = ("QUERY_OPTIONS", "ENGINE", "DATABASE", "DATABASE_CREATION", "OPTIONS", "QUERY", "INDEXED_DATABASE")
 
 
 def _constants() -> dict[str, str]:
@@ -251,7 +252,6 @@ def _after_program_name(out: bytearray) -> bool:
     return any(65 <= b <= 90 for b in word) and not any(97 <= b <= 122 for b in word)
 
 
-_XMLHELP_PROGRAM = b'<program type="'  # `wording::XMLHELP_PROGRAM`
 _XMLHELP_VERSION = re.compile(rb"<version>([0-9.]+)</version>")
 
 
@@ -415,104 +415,125 @@ def _version_line_head(out: bytearray) -> bool:
     return bool(line) and all(byte in _VERSION_LINE_NAME for byte in line)
 
 
+# The texts that a rule of `losat_bytes` replaces or reads first, and the starts of the rules that read a pattern:
+# the getter of a serial class, a place (`_place`) and a tag (`_tag`). `_rule_starts` looks for them.
+_RULE_TEXTS = (NCBI_VERSION, *(ncbi for ncbi, _ in ERROR_PREFIXES), _NCBI_RPSBPROC_BANNER, b"<version>",
+               NCBI_USER_MANUAL_FOOTER, _HEADER, _NCBI_POSITION, _BAD_CHAR_START, *_GAP_MODIFIER_POSTS)
+_RULE_PATTERNS = ((b"::Get", re.compile(rb"C(?=[A-Za-z0-9_]*(?:::C_[A-Za-z0-9_]*)*::Get)")),
+                  (b'", line ', re.compile(rb'T(?=[0-9]+ ")')),
+                  (b"::", re.compile(rb"\((?=[A-Za-z0-9_]+::)")))
+
+
+def _rule_starts(text: bytes, names: dict[int, tuple[bytes, bytes]]) -> list[int]:
+    """Every position of `text` where a rule of `losat_bytes` can apply, in order; no rule applies at any other
+    (`test_db_search_fixtures.py` `LosatWordsTests` compares the mapping with that of every position)."""
+    starts = set(names)
+    for needle in _RULE_TEXTS:
+        at = text.find(needle)
+        while at >= 0:
+            starts.add(at)
+            at = text.find(needle, at + 1)
+    for needle, pattern in _RULE_PATTERNS:
+        if needle in text:
+            starts.update(m.start() for m in pattern.finditer(text))
+    return sorted(starts)
+
+
 def losat_bytes(text: bytes) -> bytes:
     """LOSAT's text of NCBI's `text` (`wording::losat_bytes`)."""
-    needles = (NCBI_USER_MANUAL_FOOTER, _HEADER, _NCBI_POSITION, b"::", NCBI_VERSION, b" error:", _RPSBPROC_TITLE,
-               _XMLHELP_PROGRAM)
     names = _internal_name_starts(text)
-    if not names and not any(needle in text for needle in needles):
-        return text
+    starts = _rule_starts(text, names)
+    return _mapped_at(text, names, starts) if starts else text
+
+
+def _mapped_at(text: bytes, names: dict[int, tuple[bytes, bytes]], starts: Iterable[int]) -> bytes:
+    """`losat_bytes` with the rules tried at `starts` alone (in order), the bytes between copied as they are."""
     out = bytearray()
     i = 0
-    while i < len(text):
-        # The piece that a byte's post or a gap line's warning quotes (the input's bytes) is copied as it is.
-        end = _kept_piece(text, i, out[-1:])
-        if end is not None:
-            out += text[i:end]
-            i = end
+    for start in starts:
+        if start < i:
             continue
-        name = names.get(i)
-        if name is not None:
-            out += name[1]
-            i += len(name[0])
-            continue
-        getter = _serial_getter(text, i) if text.startswith(b"C", i) else None
-        if getter is not None:
-            out += getter[1]
-            i = getter[0]
-            continue
-        if text.startswith(NCBI_VERSION, i) and out.endswith(bytes([_BER_VISIBLE_STRING, len(NCBI_VERSION)])):
-            out[-1] = len(LOSAT_VERSION)
-            out += LOSAT_VERSION
-            i += len(NCBI_VERSION)
-            continue
-        # The first line of `-version`: NCBI's version stays, LOSAT's words follow it; a line that has them
-        # already is LOSAT's.
-        if text.startswith(NCBI_VERSION, i) and _version_line_head(out):
-            after = i + len(NCBI_VERSION)
-            if text.startswith(VERSION_LINE_SUFFIX, after):
-                out += text[i : after + len(VERSION_LINE_SUFFIX)]
-                i = after + len(VERSION_LINE_SUFFIX)
-                continue
-            if after == len(text) or text[after] in b" \t\n\x0c\r":
-                out += NCBI_VERSION + VERSION_LINE_SUFFIX
-                i = after
-                continue
-        if text.startswith(NCBI_VERSION, i) and (not out or out[-1:] in (b"\n", b"\t", b'"', b">", b":", b" ")):
-            out += REPORT_VERSION if _after_program_name(out) else LOSAT_VERSION
-            i += len(NCBI_VERSION)
-            continue
-        prefix = next((pair for pair in ERROR_PREFIXES if text.startswith(pair[0], i)), None)
-        if prefix is not None:
-            out += prefix[1]
-            i += len(prefix[0])
-            continue
-        if text.startswith(_NCBI_RPSBPROC_BANNER, i):
-            out += _RPSBPROC_TITLE + b" " + REPORT_VERSION
-            i += len(_NCBI_RPSBPROC_BANNER)
-            continue
-        if text.startswith(b"<", i):
-            end = _xmlhelp_version(out, text, i)
-            if end is not None:
-                out += b"<version>" + VERSION_NUMBER + b"</version>"
-                i = end
-                continue
-        if text.startswith(NCBI_USER_MANUAL_FOOTER, i):
-            out += USER_MANUAL_FOOTER
-            i += len(NCBI_USER_MANUAL_FOOTER)
-            continue
-        if text.startswith(_HEADER, i):
-            j = i + len(_HEADER)
-            while j < len(text) and text[j] in b" \n":
-                j += 1
-            if j > i + len(_HEADER):
-                found = _place(text, j) if text.startswith(b"T", j) else None
-                if found is not None:
-                    end, code = found
-                    if out and out[-1:] not in (b" ", b"\n", b":"):
-                        _glue(out)
-                    i = _keep_code_if_empty(out, text, end, code)
-                    continue
-        if text.startswith(b"T", i) and out.endswith(b" "):
-            found = _place(text, i)
-            if found is not None:
-                end, code = found
-                i = _keep_code_if_empty(out, text, end, code)
-                continue
-        if text.startswith(b"(", i):
-            found = _tag(text, i)
-            if found is not None:
-                end, code = found
-                _glue(out)
-                i = _keep_code_if_empty(out, text, end, code)
-                continue
-        if text.startswith(_NCBI_POSITION, i):
-            out += _POSITION
-            i += len(_NCBI_POSITION)
-            continue
-        out.append(text[i])
-        i += 1
+        out += text[i:start]
+        i = _apply_rule(out, text, start, names)
+    out += text[i:]
     return bytes(out)
+
+
+def _apply_rule(out: bytearray, text: bytes, i: int, names: dict[int, tuple[bytes, bytes]]) -> int:
+    """One step of `wording::losat_bytes` at `i`: writes to `out` what the first rule that applies gives, or the
+    byte at `i` where none does, and returns the index after what it read."""
+    # The piece that a byte's post or a gap line's warning quotes (the input's bytes) is copied as it is.
+    end = _kept_piece(text, i, out[-1:])
+    if end is not None:
+        out += text[i:end]
+        return end
+    name = names.get(i)
+    if name is not None:
+        out += name[1]
+        return i + len(name[0])
+    getter = _serial_getter(text, i) if text.startswith(b"C", i) else None
+    if getter is not None:
+        out += getter[1]
+        return getter[0]
+    if text.startswith(NCBI_VERSION, i) and out.endswith(bytes([_BER_VISIBLE_STRING, len(NCBI_VERSION)])):
+        out[-1] = len(LOSAT_VERSION)
+        out += LOSAT_VERSION
+        return i + len(NCBI_VERSION)
+    # The first line of `-version`: NCBI's version stays, LOSAT's words follow it; a line that has them
+    # already is LOSAT's.
+    if text.startswith(NCBI_VERSION, i) and _version_line_head(out):
+        after = i + len(NCBI_VERSION)
+        if text.startswith(VERSION_LINE_SUFFIX, after):
+            out += text[i : after + len(VERSION_LINE_SUFFIX)]
+            return after + len(VERSION_LINE_SUFFIX)
+        if after == len(text) or text[after] in b" \t\n\x0c\r":
+            out += NCBI_VERSION + VERSION_LINE_SUFFIX
+            return after
+    if text.startswith(NCBI_VERSION, i) and (not out or out[-1:] in (b"\n", b"\t", b'"', b">", b":", b" ")):
+        out += REPORT_VERSION if _after_program_name(out) else LOSAT_VERSION
+        return i + len(NCBI_VERSION)
+    prefix = next((pair for pair in ERROR_PREFIXES if text.startswith(pair[0], i)), None)
+    if prefix is not None:
+        out += prefix[1]
+        return i + len(prefix[0])
+    if text.startswith(_NCBI_RPSBPROC_BANNER, i):
+        out += _RPSBPROC_TITLE + b" " + REPORT_VERSION
+        return i + len(_NCBI_RPSBPROC_BANNER)
+    if text.startswith(b"<", i):
+        end = _xmlhelp_version(out, text, i)
+        if end is not None:
+            out += b"<version>" + VERSION_NUMBER + b"</version>"
+            return end
+    if text.startswith(NCBI_USER_MANUAL_FOOTER, i):
+        out += USER_MANUAL_FOOTER
+        return i + len(NCBI_USER_MANUAL_FOOTER)
+    if text.startswith(_HEADER, i):
+        j = i + len(_HEADER)
+        while j < len(text) and text[j] in b" \n":
+            j += 1
+        if j > i + len(_HEADER):
+            found = _place(text, j) if text.startswith(b"T", j) else None
+            if found is not None:
+                end, code = found
+                if out and out[-1:] not in (b" ", b"\n", b":"):
+                    _glue(out)
+                return _keep_code_if_empty(out, text, end, code)
+    if text.startswith(b"T", i) and out.endswith(b" "):
+        found = _place(text, i)
+        if found is not None:
+            end, code = found
+            return _keep_code_if_empty(out, text, end, code)
+    if text.startswith(b"(", i):
+        found = _tag(text, i)
+        if found is not None:
+            end, code = found
+            _glue(out)
+            return _keep_code_if_empty(out, text, end, code)
+    if text.startswith(_NCBI_POSITION, i):
+        out += _POSITION
+        return i + len(_NCBI_POSITION)
+    out.append(text[i])
+    return i + 1
 
 
 _ASN_TEXT_RS = ROOT / "LOSAT" / "src" / "report" / "serial" / "asn_text.rs"
@@ -1016,8 +1037,10 @@ check_output_samples()
 def _main(argv: list[str]) -> int:
     usage = ("usage: losat_wording.py map-output|map-message <ncbi-file>|-  (LOSAT's bytes of NCBI's, to standard output)\n"
              "       losat_wording.py hash-form <losat-file>|-  (LOSAT's output read back in NCBI's words, `ncbi_hash_form`;\n"
-             "       exit 1, with nothing written, when it still writes NCBI's words, `names_ncbi`)")
-    if len(argv) != 2 or argv[0] not in ("map-output", "map-message", "hash-form"):
+             "       exit 1, with nothing written, when it still writes NCBI's words, `names_ncbi`)\n"
+             "       losat_wording.py hash-forms <file>|-  (`ncbi_words_sha256` of each LOSAT output of the file, one line\n"
+             "       each; an output follows a line that holds its length in bytes)")
+    if len(argv) != 2 or argv[0] not in ("map-output", "map-message", "hash-form", "hash-forms"):
         print(usage, file=sys.stderr)
         return 2
     data = sys.stdin.buffer.read() if argv[1] == "-" else Path(argv[1]).read_bytes()
@@ -1027,6 +1050,15 @@ def _main(argv: list[str]) -> int:
             print(f"the output still writes NCBI's {found.decode()!r}", file=sys.stderr)
             return 1
         sys.stdout.buffer.write(ncbi_hash_form(data))
+        return 0
+    if argv[0] == "hash-forms":
+        i = 0
+        while i < len(data):
+            start = data.index(b"\n", i) + 1
+            i = start + int(data[i : start - 1])
+            if i > len(data):
+                raise ValueError(f"an output of {i - start} bytes ends after the input")
+            print(ncbi_words_sha256(data[start:i]).replace("\n", "\\n"))
         return 0
     mapped = losat_output_bytes(data) if argv[0] == "map-output" else losat_bytes(data)
     sys.stdout.buffer.write(mapped)

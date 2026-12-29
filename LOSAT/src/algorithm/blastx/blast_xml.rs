@@ -1793,9 +1793,14 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         }
                         ShownSubjects::Fasta { .. } => None,
                     };
-                    slot.insert(HitNames::of(loads, list.oid, parsed, || {
-                        subject_names(shown, &subjects[list.oid], list.oid, options.app.name())
-                    })?);
+                    slot.insert(HitNames::of(
+                        loads,
+                        list.oid,
+                        parsed,
+                        None,
+                        options.app.name(),
+                        || subject_names(shown, &subjects[list.oid], list.oid, options.app.name()),
+                    )?);
                 }
             }
         }
@@ -1888,10 +1893,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 let hits = hit_ranges(
                     lists,
                     |list| reported(list, options.gapped).then_some(list.oid),
-                    |previous, oid| {
+                    |first, oid| {
                         crate::report::db_subject::rank_joins_in_hit(
                             shown.parsed_subjects(),
-                            previous,
+                            first,
                             oid,
                         )
                     },

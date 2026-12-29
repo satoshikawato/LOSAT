@@ -17,12 +17,14 @@ use super::tabular::{
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
 use crate::core::subject_pos::{SubjectLengths, SubjectPos};
-use crate::report::archive::read::request::{Bioseq, Queries, Request};
+use crate::ncbi_exception::NcbiException;
+use crate::report::archive::read::request::{Bioseq, Request};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::sam::{
-    SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
+    in_start_order, SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores,
+    SamSequence, SamSpec,
 };
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
@@ -49,6 +51,43 @@ fn read_stop(stop: ReadStop) -> anyhow::Error {
             refused("a Seq-align on which NCBI BLAST+'s SAM formatter throws an exception")
         }
         ReadStop::Unsupported(what) => refused(what),
+    }
+}
+
+/// The exception that the scope's `GetBioseqHandle` of a subject throws
+/// (`SubjectSource::load_throws`), which ends the object at the subject's first record in the
+/// formatter's order (`ArchiveLetters::handle_throws`, `SamDocument::query_aligns`).
+#[derive(Debug)]
+struct HandleThrows(NcbiException);
+
+impl std::fmt::Display for HandleThrows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the lookup of a subject's Seq-id in the database throws")
+    }
+}
+
+impl std::error::Error for HandleThrows {}
+
+impl HandleThrows {
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-142, 179-211
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:554-611
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
+    /// The post and the end of the run at the subject's record: `AdjustSeqIdType` asks the
+    /// subject's accession first (`sequence::GetId`, which catches the exception and posts it),
+    /// then `AddRow` asks its Bioseq handle, whose exception leaves the formatter
+    /// (`archive::stop_error`: a serial exception ends the run as an invalid archive). NCBI
+    /// BLAST+ 2.17.0, rows pigs_* of `cases.d/pig-bf-throws.tsv`.
+    fn end(self) -> (Vec<u8>, anyhow::Error) {
+        let post = crate::ncbi_exception::error_post_line(
+            None,
+            None,
+            &[
+                b"sequence::GetId(): exception: ".as_slice(),
+                &self.0.ncbi_what(),
+            ]
+            .concat(),
+        );
+        (post, super::archive::stop_error(Stop::Exception(self.0)))
     }
 }
 
@@ -103,11 +142,10 @@ pub(super) fn print_object(
     // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
     let queries = object_queries(inputs, &request.queries, &subject_bioseqs, SAM_FORMAT)?;
-    let located = matches!(request.queries, Queries::SeqLocList(_));
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
+    let scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
@@ -129,6 +167,8 @@ pub(super) fn print_object(
     let mut local_slots: Vec<usize> = Vec::new();
     // The error of NCBI's formatter in a query (its exception), after the queries before it.
     let mut ended: Option<anyhow::Error> = None;
+    // The post of that exception where a subject's Bioseq handle throws it (`HandleThrows`).
+    let mut handle_post: Option<Vec<u8>> = None;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
     // Each query's sequence is the one that NCBI's scope gives for its result set's Seq-id
     // (`QueryLookups::block_query`, after the loads before it), as in the other formats.
@@ -142,6 +182,7 @@ pub(super) fn print_object(
         if set.is_empty() {
             continue;
         }
+        subjects.begin_query();
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
         // A location of a local or SRA Seq-id that no place holds: NCBI's formatter reads the
         // null Bioseq handle that its scope gives (`CCoreException::eNullPtr`, a trace of the
@@ -183,7 +224,7 @@ pub(super) fn print_object(
                     let block_sequence = lookups
                         .entry(&queries, row)
                         .is_sequence_of(lookups.entry(&queries, block));
-                    if located && !block_sequence {
+                    if inputs.seq_loc_list && !block_sequence {
                         return Err(refused(
                             "a query id that names another query Bioseq of the request, or \
                              none, or several",
@@ -264,6 +305,16 @@ pub(super) fn print_object(
                 sort_evalue: record.sort_evalue,
             })
             .collect();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-65
+        // The default mode sorts the Seq-aligns before it reads a subject; the lookups above are
+        // in the archive's order.
+        if !spec.subject_as_reference {
+            let read = records.iter().map(|record| slots.sources[record.slot]);
+            let refusal = subjects.refuse_registered_later(read, true, SAM_FORMAT);
+            if refusal.is_err() && !in_start_order(&aligns) {
+                return refusal;
+            }
+        }
         let mut letters = ArchiveLetters {
             scope: &scope,
             lookups: &lookups,
@@ -286,12 +337,32 @@ pub(super) fn print_object(
             }
             Err(error) if error.downcast_ref::<Refusal>().is_some() => return Err(error),
             // NCBI's exception at a record: the records before it in the document, then the
-            // exception.
+            // exception, which a subject's Bioseq handle posts first.
             Err(error) => {
-                ended = Some(error);
+                ended = Some(match error.downcast::<HandleThrows>() {
+                    Ok(thrown) => {
+                        let (post, end) = thrown.end();
+                        handle_post = Some(post);
+                        end
+                    }
+                    Err(error) => error,
+                });
                 break;
             }
         }
+    }
+
+    // Where a subject's Bioseq handle throws, NCBI's formatter has loaded the subjects of the
+    // records before it in its sorted order and loads none after it: which of the subjects that
+    // the prefetch did not load wrote their texts is not `load_texts_of`'s. (A prefetch that
+    // throws refuses such texts itself, `tabular::Subjects::prefetch`.)
+    if handle_post.is_some()
+        && db.is_some_and(|db| inputs.taxdb.subject_reads_can_post(db))
+        && subjects.sources[prefetched_subjects..]
+            .iter()
+            .any(|source| matches!(source, SubjectSource::Database { .. }))
+    {
+        return Err(refused(HANDLE_THROW_TEXTS));
     }
 
     // The texts of the loads of the database subjects: the prefetch's (then its warning), then
@@ -311,6 +382,7 @@ pub(super) fn print_object(
         &subjects.sources[prefetched_subjects..],
         LoadsAt::Reads,
     )?);
+    load_texts.extend(handle_post.unwrap_or_default());
     sink.post(&load_texts);
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:313-316
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
@@ -324,6 +396,12 @@ pub(super) fn print_object(
         None => Ok(()),
     }
 }
+
+/// The refusal of the texts of the loads around a subject whose Bioseq handle throws
+/// (`HandleThrows`), where the prefetch did not load the subjects.
+const HANDLE_THROW_TEXTS: &str = "database sequences that NCBI BLAST+'s SAM formatter loads \
+     before or after a subject whose lookup in the database throws, where that order shows in the \
+     texts of the loads";
 
 /// The refusal of a Bioseq of the request declaring 4294967295 letters, whose length NCBI takes
 /// from its sequence map where its scope made one (`tabular::read_bioseq_map`).
@@ -387,7 +465,8 @@ impl<'a> Slots<'a> {
                 }
                 ReportedHeader::Stored(_) => id.clone(),
             },
-            // No Bioseq (length 0: the record has no clip after its alignment).
+            // No Bioseq (length 0: the record has no clip after its alignment; no record at all
+            // where its handle throws, `HandleThrows`).
             SubjectSource::NoBioseq(_) => id.clone(),
             SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
             SubjectSource::Query(at) => {
@@ -550,6 +629,11 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
                 SubjectSource::NoBioseq(_) => Ok(()),
             },
         }
+    }
+
+    fn handle_throws(&mut self, index: usize) -> Option<anyhow::Error> {
+        let thrown = self.sources[index].load_throws()?;
+        Some(HandleThrows(thrown.clone()).into())
     }
 }
 

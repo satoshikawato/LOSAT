@@ -24,7 +24,7 @@ mod taxonomy;
 
 pub(crate) use list::list_outfmt_opens;
 pub(crate) use retrieve::{
-    bare_number_misses_gis, entry_batch_kinds, entry_kinds, EntryKinds, OutputReads,
+    bare_number_misses_gis, entry_batch_lookups, entry_lookups, EntryLookups, OutputReads,
 };
 
 use std::ffi::OsString;

@@ -22,7 +22,7 @@ vi.mock('../../../packages/losat/src/infra/engine-worker/runtime', () => ({
     }
     run(request: { readonly runId: string }, output?: { postMessage(message: unknown, transfer: Transferable[]): void }): Promise<unknown> {
       done.push(`search ${request.runId}`);
-      output?.postMessage({ type: 'end', chunks: 0, bytes: 0 }, []);
+      output?.postMessage({ type: 'end', chunks: 0, bytes: 0, discards: 0 }, []);
       return Promise.resolve({ path: 'serial', threads: 1, engineBuild: 'serial', memory: {}, subjectRetained: false });
     }
     prepare(): Promise<void> {
@@ -62,11 +62,12 @@ function run(runId: string): WorkerRun {
 /** Starts the worker's module with `locks` as its Web Locks; returns how to post a command to it. */
 async function startWorker(
   locks: LifeLocks | undefined,
-): Promise<{ post: (command: EngineCommand) => void; events: EngineEvent[]; transfers: Array<Transferable[] | undefined> }> {
+): Promise<{ post: (command: EngineCommand) => void; unreadable: () => void; events: EngineEvent[]; transfers: Array<Transferable[] | undefined> }> {
   const events: EngineEvent[] = [];
   const transfers: Array<Transferable[] | undefined> = [];
   const scope = {
     onmessage: null as ((event: MessageEvent<EngineCommand>) => void) | null,
+    onmessageerror: null as (() => void) | null,
     postMessage(event: EngineEvent, transfer?: Transferable[]) {
       events.push(event);
       transfers.push(transfer);
@@ -77,7 +78,12 @@ async function startWorker(
   vi.stubGlobal('navigator', { locks });
   vi.resetModules();
   await import('../../../packages/losat/src/infra/engine-worker/engine-worker');
-  return { post: (command) => scope.onmessage?.({ data: command } as MessageEvent<EngineCommand>), events, transfers };
+  return {
+    post: (command) => scope.onmessage?.({ data: command } as MessageEvent<EngineCommand>),
+    unreadable: () => scope.onmessageerror?.(),
+    events,
+    transfers,
+  };
 }
 
 /** Lets every promise and timer that is due settle. */
@@ -99,6 +105,19 @@ beforeAll(async () => {
 }, 60_000);
 
 describe('Engine worker', () => {
+  it('loads its module again after a load that failed, and once for the calls that wait', async () => {
+    const { post } = await startWorker(undefined);
+    const fetched = vi.fn(() => Promise.resolve(new Response('gone', { status: 404 })));
+    vi.stubGlobal('fetch', fetched);
+    post({ ...INIT, serial: { asset: { url: 'http://localhost/engine/serial.wasm', sha256: '' } } } as unknown as EngineInit);
+    const { serial } = made.options as { serial: () => Promise<unknown> };
+    await Promise.all([expect(serial()).rejects.toThrow(), expect(serial()).rejects.toThrow()]);
+    // A load asks twice for a file that the site refuses: once more past the browser's HTTP cache (download.ts).
+    expect(fetched).toHaveBeenCalledTimes(2);
+    await expect(serial()).rejects.toThrow();
+    expect(fetched).toHaveBeenCalledTimes(4);
+  });
+
   it('says at once that it started, and starts no search before it holds its lock and has said so', async () => {
     const locks = new LateLocks();
     const { post, events } = await startWorker(locks);
@@ -134,6 +153,15 @@ describe('Engine worker', () => {
     expect(events.find((event) => event.type === 'life')).toEqual({ type: 'life', generation: 1, held: false });
   });
 
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): a search whose command the worker could not read waited for good.
+  it('tells the page of a command that it cannot read, also of its first', async () => {
+    const { post, unreadable, events } = await startWorker(undefined);
+    unreadable();
+    // Chromium gives it as a message without data.
+    post(null as unknown as EngineCommand);
+    expect(events).toEqual([{ type: 'unread' }, { type: 'unread' }]);
+  });
+
   it('posts run output messages with generation and runId and transfers chunk buffers', async () => {
     const { post, events, transfers } = await startWorker(undefined);
     post({ ...INIT, generation: 3 });
@@ -141,7 +169,7 @@ describe('Engine worker', () => {
     await settle();
     const outIdx = events.findIndex((event) => event.type === 'output');
     expect(outIdx).toBeGreaterThanOrEqual(0);
-    expect(events[outIdx]).toEqual({ type: 'output', generation: 3, runId: 'r-out', message: { type: 'end', chunks: 0, bytes: 0 } });
+    expect(events[outIdx]).toEqual({ type: 'output', generation: 3, runId: 'r-out', message: { type: 'end', chunks: 0, bytes: 0, discards: 0 } });
     expect(transfers[outIdx]).toEqual([]);
   });
 

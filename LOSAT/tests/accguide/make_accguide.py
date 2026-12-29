@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
-"""Writes LOSAT's copy of NCBI's built-in accession guide (`kBuiltInGuide`).
+"""Writes the tables of LOSAT's accession guide from NCBI's built-in one (`kBuiltInGuide`).
 
 Input: NCBI BLAST+ 2.17.0 source (598d8ae6), c++/src/objects/seqloc/accguide2.inc (the C array
 `kBuiltInGuide` that `SAccGuide::SAccGuide` feeds line by line to `AddRule`, Seq_id.cpp:1462-1471).
-Output, under LOSAT/src/seqid/accguide/ (read by seqid::accguide at first use):
+The script loads it as SAccGuide's constructor does (AddRule, x_AddSpecial, x_SplitSpecial and the
+cleanup, Seq_id.cpp:1030-1053,1054-1131,1133-1247,1292-1323,1443-1498,1513-1594,1596-1625), with the
+values of the type names in acc_info_tests.rs of the output directory, and refuses what it does not model:
+an unknown type name (NCBI's fallbacks), a version other than 2 and a `special2` block without it, a
+line that AddRule ignores with a warning, a `gnl` rule (it would replace x_InitGeneral's databases), a
+mask with `*`, `[` or a backslash, a range of more digits
+than x_SplitSpecial reads for the bit, and a special whose prefix rule does not say that it has some.
 
-  rules.txt   every line of the guide that AddRule does not ignore, its comment (from '#') removed
-              and its tokens joined by one space, except the ':' continuation lines of `special2`
-              ranges: each run of them is one line ':'.
-  ranges.bin  the tokens of those continuation lines, packed two per byte, high nibble first:
-              0-9 digit, 10 '-', 11 next token, 12 end of line, 13 end of run, 15 padding.
+Output, under LOSAT/src/seqid/accguide/ (read in place by seqid::accguide, which builds nothing):
 
-AddRule strips the comment and splits at blanks with merged delimiters (Seq_id.cpp:1037-1042), so
-the dropped bytes do not change the guide; only `count` (its line counter, used in diagnostics only)
-differs. The script prints the FNV-1a 64 hash of the compacted lines (continuation lines included,
-as ': <tokens>'), which seqid::accguide's test recomputes from the two files.
+  guide_tables.rs  the loaded guide: the formats (<letters>+<digits>), each with the places of its
+                   rows in the tables of prefixes, wildcards, small specials and big specials.
+  ranges.bin       the bits of the small specials: blocks of 32 bytes, those of one small special
+                   one after the other. A block holds whole ranges in increasing order: the first
+                   bit of the first range (32 bits, little-endian), then numbers of 3 bits a nibble
+                   (lowest first, high nibble of a byte first, bit 3 set on all but the last nibble
+                   of a number): the size of the range less 1, the bits not set up to the next range
+                   (0: no more ranges in this block), the size of that range less 1, and so on. The
+                   rest of a block is 0.
 
-Every range of a `special2` block must be <digits>[-<digits>] with at most as many digits a side
-as x_SplitSpecial reads for the bit (Seq_id.cpp:1599-1605), and each block must follow its
-`special2` line: seqid::accguide reads that form only, and the script refuses any other.
-
-The script also loads the guide as SAccGuide's constructor does (AddRule, x_AddSpecial,
-x_SplitSpecial and the cleanup, Seq_id.cpp:1030-1053,1054-1131,1133-1247,1292-1323,1443-1498,
-1513-1594,1596-1625), with the values of the type names in acc_info.rs of the output directory,
-and prints the fingerprint of the loaded guide that seqid::accguide's test compares
-(GUIDE_FINGERPRINT): FNV-1a 64 of every format, prefix, wildcard, big special and small special
-with its options and ranges, each list after its length.
+It prints the fingerprint of the loaded guide that seqid::accguide's test compares with the one of
+the tables (GUIDE_FINGERPRINT): FNV-1a 64 of every format, prefix, wildcard, big special and small
+special with its options and ranges, each list after its length.
 
 Usage: python3 -I make_accguide.py <ncbi c++ dir> <LOSAT/src/seqid/accguide>
 """
@@ -59,11 +59,12 @@ def to_uint(text):
     return int(text) if text.isdigit() and text.isascii() else 0
 
 
-def acc_info_values(path):
-    """The value of each type name of acc_info.rs (ACC_INFO_NAMES), its constants evaluated
-    with `|`, `<<` and acc(a, b, c) = a | b | c."""
-    text = open(path, encoding="utf-8").read()
-    consts = dict(re.findall(r"pub(?:\(super\))? const (\w+): u32 = ([^;]+);", text))
+def acc_info_values(out_dir):
+    """The value of each type name of acc_info_tests.rs (ACC_INFO_NAMES), its constants and those of
+    acc_info.rs evaluated with `|`, `<<` and acc(a, b, c) = a | b | c."""
+    text = "".join(open(os.path.join(out_dir, name), encoding="utf-8").read()
+                   for name in ("acc_info.rs", "acc_info_tests.rs"))
+    consts = dict(re.findall(r"\bconst (\w+): u32 = ([^;]+);", text))
     values = {}
 
     def evaluate(expr):
@@ -110,7 +111,7 @@ def acc_info_values(path):
         assert pos == len(tokens), expr
         return result
 
-    table = text[text.index("ACC_INFO_NAMES"):]
+    table = text[text.index("const ACC_INFO_NAMES"):]
     table = table[table.index("= [") + 3:table.index("\n];")]
     names, depth, item = {}, 0, ""
     for c in table:
@@ -164,9 +165,11 @@ class Bits:
         ends[first:last] = [k[1] for k in kept]
 
 
-def guide_fingerprint(compact, names, f_specials, f_fallback):
-    """The fingerprint of the guide that AddRule makes of the compacted lines."""
-    rules, hints = {}, {"submap": None, "small": None, "special2": None}
+def load_guide(compact, names, f_specials, f_fallback):
+    """The guide that AddRule makes of the compacted lines: for each format, its prefixes and
+    wildcards (a value has f_specials when the rule says that there are specials), its big specials
+    by their last accession, and its small specials by their key, each with its options."""
+    rules, hints = {}, {"submap": None, "small": None, "special2": None, "version": 1}
 
     def known(name):
         value = names.get(name.lower())
@@ -226,7 +229,10 @@ def guide_fingerprint(compact, names, f_specials, f_fallback):
     for tokens in compact:
         first = tokens[0]
         if len(tokens) == 2 and first.lower() == "version":
-            hints["special2"] = None
+            # AddRule posts a warning for a version above 2 (Seq_id.cpp:1049-1053).
+            if tokens[1] != "2":
+                sys.exit("not a guide of version 2: %r" % tokens)
+            hints["special2"], hints["version"] = None, 2
         elif "+" in first and (len(tokens) == 3 or (len(tokens) == 4 and tokens[3] == "*")):
             hints["special2"] = None
             letters, digits = first.split("+", 1)
@@ -257,6 +263,8 @@ def guide_fingerprint(compact, names, f_specials, f_fallback):
             find_sub_map(fmt)
             add_special(fmt, accs[:end], accs if dash < 0 else accs[dash + 1:], value)
         elif len(tokens) >= 3 and first.lower() == "special2":
+            if hints["version"] < 2:
+                sys.exit("a special2 block before the line of version 2: %r" % tokens)
             letters, _, digits = tokens[1].partition("+")
             fmt = (len(letters) & 0xFFFF) << 16 | (to_uint(digits) & 0xFFFF)
             find_sub_map(fmt)
@@ -270,11 +278,42 @@ def guide_fingerprint(compact, names, f_specials, f_fallback):
                 if high:
                     acc[len(acc) - len(high):] = high
                 add_special(fmt, start, "".join(acc), value)
-        elif len(tokens) == 3 and first.lower() in ("gnl", "fallback"):
+        elif len(tokens) == 3 and first.lower() == "fallback":
+            # The default fallbacks serve unknown type names only (Seq_id.cpp:1348-1363).
             hints["special2"] = None
+        elif len(tokens) == 3 and first.lower() == "gnl":
+            sys.exit("a gnl rule, which replaces x_InitGeneral's databases: %r" % tokens)
         else:
             sys.exit("a line that AddRule ignores with a warning: %r" % tokens)
 
+    for fmt, (prefixes, wildcards, big, small) in rules.items():
+        # The cleanup of the constructor (Seq_id.cpp:1472-1481).
+        for key in list(small):
+            small[key] = [option for option in small[key] if option[0].starts]
+            if not small[key]:
+                del small[key]
+        letters, size = fmt >> 16, (fmt >> 16) + (fmt & 0xFFFF)
+        # The tables' keys: seqid::accguide compares so many characters.
+        assert all(len(key) == letters for key in [*prefixes, *(w[0] for w in wildcards), *small])
+        assert all(len(first) == len(last) == size for last, (first, _) in big.items())
+        for acc in [*small, *big]:
+            letters_of = acc[:letters]
+            value = prefixes.get(letters_of)
+            if value is None:
+                value = next((v for m, v in wildcards if mask_matches(letters_of, m)), 0)
+            if not value & f_specials:
+                sys.exit("no lookup reads the specials of %r" % acc)
+    return dict(sorted(rules.items()))
+
+
+def mask_matches(letters, mask):
+    """Whether a mask of letters, `_` and `?` matches (NStr::MatchesMask, and Find's rule that `?`
+    is a letter or a digit)."""
+    return all(m == c or (m == "?" and c.isalnum()) for c, m in zip(letters, mask))
+
+
+def fingerprint(rules):
+    """The fingerprint of a loaded guide."""
     out = bytearray()
 
     def put(data):
@@ -285,8 +324,7 @@ def guide_fingerprint(compact, names, f_specials, f_fallback):
         return struct.pack("<I", number & 0xFFFFFFFF)
 
     put(u32(len(rules)))
-    for fmt in sorted(rules):
-        prefixes, wildcards, big, small = rules[fmt]
+    for fmt, (prefixes, wildcards, big, small) in rules.items():
         put(u32(fmt))
         for items in (sorted(prefixes.items(), key=lambda kv: kv[0].encode()), wildcards):
             put(u32(len(items)))
@@ -299,22 +337,129 @@ def guide_fingerprint(compact, names, f_specials, f_fallback):
             put(last.encode())
             put(first.encode())
             put(u32(value))
-        kept = {}
-        for key, options in small.items():
-            options = [option for option in options if option[0].starts]
-            if options:
-                kept[key] = options
-        put(u32(len(kept)))
-        for key in sorted(kept, key=str.encode):
+        put(u32(len(small)))
+        for key in sorted(small, key=str.encode):
             put(key.encode())
-            put(u32(len(kept[key])))
-            for bits, value in kept[key]:
+            put(u32(len(small[key])))
+            for bits, value in small[key]:
                 put(u32(value))
                 put(u32(len(bits.starts)))
                 for left, right in zip(bits.starts, bits.ends):
                     put(u32(left))
                     put(u32(right))
     return fnv1a64(out)
+
+
+BLOCK_SIZE = 32
+
+
+def range_blocks(bits):
+    """The blocks of ranges.bin that hold the ranges of one small special."""
+    capacity = 2 * (BLOCK_SIZE - 4)
+    blocks = []
+
+    def nibbles_of(number):
+        nibbles = [number & 7]
+        while number > 7:
+            number >>= 3
+            nibbles[-1] |= 8
+            nibbles.append(number & 7)
+        return nibbles
+
+    previous = None
+    for start, end in zip(bits.starts, bits.ends):
+        size = nibbles_of(end - start)
+        if previous is not None:
+            more = nibbles_of(start - previous - 1) + size
+        if previous is not None and len(blocks[-1][1]) + len(more) <= capacity:
+            blocks[-1][1].extend(more)
+        else:
+            assert len(size) <= capacity
+            blocks.append((start, size))
+        previous = end
+    out = []
+    for start, nibbles in blocks:
+        nibbles += [0] * (capacity - len(nibbles))
+        pairs = zip(nibbles[::2], nibbles[1::2])
+        out.append(struct.pack("<I", start) + bytes(high << 4 | low for high, low in pairs))
+    return out
+
+
+HEADER = """\
+//! NCBI's built-in accession guide as `SAccGuide` holds it once loaded: written by
+//! `LOSAT/tests/accguide/make_accguide.py` from `accguide2.inc` of 2.17.0 (598d8ae6). Do not edit.
+//!
+//! A key shorter than its column ends in NUL characters; it has as many characters as its format
+//! has letters (a big special: letters and digits). A value is a `CSeq_id::EAccessionInfo`.
+
+use super::{AccInfo, Format};
+use std::ops::Range;
+"""
+
+
+def write_tables(rules, out_dir):
+    """guide_tables.rs, laid out as rustfmt does, and ranges.bin."""
+    formats, prefix_rows, wildcard_rows, small_rows, big_rows, blocks = [], [], [], [], [], []
+
+    def value(number):
+        return "0x%04x_%04x" % (number >> 16, number & 0xFFFF)
+
+    def rows(table, new):
+        start = len(table)
+        table.extend(new)
+        return "%d..%d" % (start, len(table))
+
+    def width(keys):
+        return max(map(len, keys))
+
+    def key(text, size):
+        return '*b"%s"' % (text + "\\0" * (size - len(text)))
+
+    prefix_width = width(p for prefixes, _, _, _ in rules.values() for p in prefixes)
+    wildcard_width = width(w[0] for _, wildcards, _, _ in rules.values() for w in wildcards)
+    small_width = width(k for _, _, _, small in rules.values() for k in small)
+    big_width = width(k for _, _, big, _ in rules.values() for k in big)
+    for fmt, (prefixes, wildcards, big, small) in rules.items():
+        places = [
+            ("prefixes", rows(prefix_rows, (
+                "(%s, %s)" % (key(p, prefix_width), value(prefixes[p]))
+                for p in sorted(prefixes, key=str.encode)))),
+            ("wildcards", rows(wildcard_rows, (
+                "(%s, %s)" % (key(mask, wildcard_width), value(v)) for mask, v in wildcards))),
+            ("small_specials", rows(small_rows, (
+                "(%s, %s, %s)" % (key(k, small_width), value(v), rows(blocks, range_blocks(bits)))
+                for k in sorted(small, key=str.encode) for bits, v in small[k]))),
+            ("big_specials", rows(big_rows, (
+                "(%s, %s, %s)" % (key(last, big_width), key(big[last][0], big_width),
+                                  value(big[last][1]))
+                for last in sorted(big, key=str.encode)))),
+        ]
+        formats.append("Format {\n        fmt: %s,\n%s    }" % (
+            value(fmt), "".join("        %s: %s,\n" % place for place in places)))
+    tables = [
+        ("The formats, by their key (`SAccGuide::s_Key`).", "FORMATS", "Format", formats),
+        ("The prefixes of each format, in order.", "PREFIXES",
+         "([u8; %d], AccInfo)" % prefix_width, prefix_rows),
+        ("The wildcards of each format, in the order of the guide's lines.", "WILDCARDS",
+         "([u8; %d], AccInfo)" % wildcard_width, wildcard_rows),
+        ("The small specials of each format, in the order of their keys, each option of a key in\n"
+         "/// the order that a lookup reads them: the key, the value and the blocks of `ranges.bin`.",
+         "SMALL_SPECIALS", "([u8; %d], AccInfo, Range<u16>)" % small_width, small_rows),
+        ("The big specials of each format, in the order of their last accession, which is the key:\n"
+         "/// the last accession, the first one and the value.",
+         "BIG_SPECIALS", "([u8; %d], [u8; %d], AccInfo)" % (big_width, big_width), big_rows),
+    ]
+    with open(os.path.join(out_dir, "guide_tables.rs"), "w", encoding="ascii", newline="\n") as f:
+        f.write(HEADER)
+        for doc, name, row, items in tables:
+            f.write("\n/// %s\npub(super) static %s: [%s; %d] = [\n" % (doc, name, row, len(items)))
+            f.writelines("    %s,\n" % item for item in items)
+            f.write("];\n")
+    assert len(blocks) <= 0xFFFF
+    with open(os.path.join(out_dir, "ranges.bin"), "wb") as f:
+        f.write(b"".join(blocks))
+    print("formats", len(formats), "prefixes", len(prefix_rows), "wildcards", len(wildcard_rows),
+          "small specials", len(small_rows), "big specials", len(big_rows), "blocks", len(blocks))
 
 
 def main():
@@ -331,8 +476,6 @@ def main():
         tokens = line.split("#", 1)[0].split()
         if tokens:
             compact.append(tokens)
-    rules, nibbles = [], []
-    in_run = False
     block_bits = None
     for tokens in compact:
         if tokens[0] == ":":
@@ -341,39 +484,18 @@ def main():
             side = r"\d{1,%d}" % block_bits if block_bits else r"(?!)"
             if not all(re.fullmatch(r"%s(-%s)?" % (side, side), t) for t in tokens[1:]):
                 sys.exit("a range of more digits than the bit has, or not digits: %r" % tokens)
-            if not in_run:
-                rules.append(":")
-                in_run = True
-            for i, token in enumerate(tokens[1:]):
-                if i:
-                    nibbles.append(11)
-                nibbles.extend(10 if c == "-" else int(c) for c in token)
-            nibbles.append(12)
         else:
-            if any(c in t for t in tokens for c in "\\["):
+            if any(c in t for t in tokens[1:3] for c in "\\[*"):
                 sys.exit("unexpected mask character: %r" % tokens)
-            if in_run:
-                nibbles.append(13)
-                in_run = False
             block_bits = None
             if len(tokens) >= 3 and tokens[0].lower() == "special2":
                 block_bits = bit_digits(to_uint(tokens[1].partition("+")[2]))
-            rules.append(" ".join(tokens))
-    if in_run:
-        nibbles.append(13)
-    if len(nibbles) % 2:
-        nibbles.append(15)
-    packed = bytes((nibbles[i] << 4) | nibbles[i + 1] for i in range(0, len(nibbles), 2))
-    with open(os.path.join(out_dir, "rules.txt"), "w", encoding="ascii", newline="\n") as f:
-        f.write("\n".join(rules) + "\n")
-    with open(os.path.join(out_dir, "ranges.bin"), "wb") as f:
-        f.write(packed)
     canonical = "".join(" ".join(t) + "\n" for t in compact).encode("ascii")
-    print("lines", len(compact), "rules.txt lines", len(rules), "ranges.bin bytes", len(packed))
-    print("tokens", sum(len(t) - 1 for t in compact if t[0] == ":"))
-    print("canonical bytes", len(canonical), "fnv1a64 0x%016x" % fnv1a64(canonical))
-    names, f_specials, f_fallback = acc_info_values(os.path.join(out_dir, "acc_info.rs"))
-    print("guide fingerprint 0x%016x" % guide_fingerprint(compact, names, f_specials, f_fallback))
+    print("lines", len(compact), "bytes", len(canonical), "fnv1a64 0x%016x" % fnv1a64(canonical))
+    names, f_specials, f_fallback = acc_info_values(out_dir)
+    rules = load_guide(compact, names, f_specials, f_fallback)
+    write_tables(rules, out_dir)
+    print("guide fingerprint 0x%016x" % fingerprint(rules))
 
 
 if __name__ == "__main__":

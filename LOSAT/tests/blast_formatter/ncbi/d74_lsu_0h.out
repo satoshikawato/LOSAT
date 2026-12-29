@@ -1,0 +1,151 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: d74l
+           2 sequences; 560 total letters
+
+
+
+<b>Query=</b> Q1 one
+
+Length=500
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB000002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000002.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB000002.1 </a>second title                                               <a href=#AB000002.1>291</a>     4e-83
+
+
+><a title="Show report for AB000001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000001.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB000001.1</a><a name=AB000001.1></a> first title
+ <a title="Show report for AB000002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000002.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB000002.1</a><a name=AB000002.1></a> second title
+ <a title="Show report for AB000003.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000003.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB000003.1</a><a name=AB000003.1></a> third title
+Length=360
+
+ Score = 291 bits (151),  Expect = 4e-83
+ Identities = 151/151 (100%), Gaps = 0/151 (0%)
+ Strand=Plus/Plus
+
+Query  1    GGATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GGATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTT  60
+
+Query  61   CAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCC  120
+
+Query  121  CTACTGCATGCTCTTGTGGTTCATCTGCATC  151
+            |||||||||||||||||||||||||||||||
+Sbjct  121  CTACTGCATGCTCTTGTGGTTCATCTGCATC  151
+
+
+ Score = 289 bits (150),  Expect = 2e-82
+ Identities = 150/150 (100%), Gaps = 0/150 (0%)
+ Strand=Plus/Plus
+
+Query  351  GGAGAGGGTGGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTC  410
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  211  GGAGAGGGTGGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTC  270
+
+Query  411  ATTGTACCGAGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGG  470
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  271  ATTGTACCGAGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGG  330
+
+Query  471  TGCTAATCGACTATGCTACTGCGGTTAACG  500
+            ||||||||||||||||||||||||||||||
+Sbjct  331  TGCTAATCGACTATGCTACTGCGGTTAACG  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 171500
+
+
+<b>Query=</b> Q2 two
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB000002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000002.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB000002.1 </a>second title                                               <a href=#AB000002.1>289</a>     5e-83
+
+
+><a title="Show report for AB000002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000002.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB000002.1</a><a name=AB000002.1></a> second title
+Length=360
+
+ Score = 289 bits (150),  Expect = 5e-83
+ Identities = 150/150 (100%), Gaps = 0/150 (0%)
+ Strand=Plus/Plus
+
+Query  1    GGAGAGGGTGGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  211  GGAGAGGGTGGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTC  270
+
+Query  61   ATTGTACCGAGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  271  ATTGTACCGAGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGG  330
+
+Query  121  TGCTAATCGACTATGCTACTGCGGTTAACG  150
+            ||||||||||||||||||||||||||||||
+Sbjct  331  TGCTAATCGACTATGCTACTGCGGTTAACG  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 171500
+
+
+<b>Query=</b> Q3 three
+
+Length=200
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 171500
+
+
+  Database: d74l
+    Posted date:  Dec 26, 2026  9:30 AM
+  Number of letters in database: 560
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+</PRE>
+</BODY>
+</HTML>

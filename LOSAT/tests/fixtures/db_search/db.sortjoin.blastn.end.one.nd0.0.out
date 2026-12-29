@@ -1,0 +1,19 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: multidb nnp; ndupe_at (two databases, parsed Seq-ids); nsort_m2
+           14 sequences; 10,865 total letters
+
+
+
+Query= ndq_nsq1 one query
+
+Length=1620
+
+

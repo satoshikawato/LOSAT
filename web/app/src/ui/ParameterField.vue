@@ -6,6 +6,7 @@
 // NCBI's form shows its values. A field whose value is written to the argv differs from the
 // default, and is marked as NCBI marks it (yellow and "♦"), with words for screen readers.
 import { computed, nextTick, ref, watchEffect } from 'vue';
+import { WINDOW_MASKER_FLAG } from 'losat/domain';
 import { parseTaxid } from '../domain/counts';
 import { geneticCodeLabel } from '../domain/genetic-codes';
 import { effectiveValue, fieldChoices, normalizeBooleanDefault, writtenValue } from '../domain/parameters';
@@ -393,8 +394,9 @@ function onList(next: string): void {
                 {{ field.file?.label }}: {{ chosenFile.name }} ({{ formatBytes(chosenFile.size) }})
               </span>
               <span v-else class="file-missing" role="status" :data-testid="`${id}-missing`">{{ field.file?.missing }}</span>
+              <!-- The Tools make WindowMasker counts, and no other file of an option. -->
               <button
-                v-if="model.onMakeCounts"
+                v-if="model.onMakeCounts && field.flag === WINDOW_MASKER_FLAG"
                 type="button"
                 class="link"
                 :data-testid="`${id}-make-counts`"

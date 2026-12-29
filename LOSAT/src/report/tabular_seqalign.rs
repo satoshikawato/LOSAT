@@ -510,7 +510,10 @@ impl RowPlan {
     /// table does not have (`GetTransTable`), or whose letters past its sequence's end (the
     /// query's and the subject's lengths) leave a segment without whole codons
     /// (`TranslateNAToAA`). Read before any byte (the driver's pre-pass, row 0 then row 1, each
-    /// after its Bioseq's letters), on the rows' lengths alone.
+    /// after its Bioseq's letters), on the rows' lengths alone. (Inlined: read twice per row of a
+    /// table that reads letters, most of which have no row of width 3; the translation itself is
+    /// `risky_translation_stop`'s.)
+    #[inline(always)]
     pub(crate) fn translation_stop(
         &self,
         ctx: &RowContext<'_>,
@@ -534,20 +537,46 @@ impl RowPlan {
         if !risky {
             return Ok(None);
         }
-        let denseg = pair_denseg(ds);
-        let mut buffers = MapBuffers::default();
-        let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
-        let mut codes = [None; 2];
-        codes[row] = code.flatten();
-        let counted = LengthsOnly {
-            sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
-            codes,
-        };
-        match aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default()) {
-            Ok(_) => Ok(None),
-            Err(error) => translation_exception(&error, row, ctx).map(Some),
-        }
+        risky_translation_stop(ds, ctx, row, code.flatten())
     }
+}
+
+/// [`RowPlan::translation_stop`] of the row `row` of `ds` of the genetic code `code` (`None`: not
+/// in NCBI's table) where its translation may throw: NCBI's exception, `None` where it does not.
+/// Out of line: no row that translates whole codons of a known code comes here.
+#[cold]
+#[inline(never)]
+fn risky_translation_stop(
+    ds: &PairDenseg,
+    ctx: &RowContext<'_>,
+    row: usize,
+    code: Option<DisplayCode>,
+) -> Result<Option<NcbiException>, ReadStop> {
+    let lengths = [ctx.query_length, ctx.subject_length];
+    let denseg = pair_denseg(ds);
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
+    let mut codes = [None; 2];
+    codes[row] = code;
+    let sizes = lengths.map(|length| u64::try_from(length).unwrap_or(0));
+    translation_error(&aln, row, sizes, codes)
+        .map(|error| translation_exception(&error, row, ctx))
+        .transpose()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+/// The error of the translation of the row `row` (of width 3) of `aln` in the genetic codes
+/// `codes`, `None` where it translates: asked on the lengths `sizes` of the rows' sequences alone,
+/// without a read of their letters (`LengthsOnly`).
+pub(crate) fn translation_error(
+    aln: &AlnMap<'_>,
+    row: usize,
+    sizes: [u64; 2],
+    codes: RowCodes,
+) -> Option<std::io::Error> {
+    let counted = LengthsOnly { sizes, codes };
+    aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default())
+        .err()
 }
 
 /// The first and the last position (plus strand) of `row`'s letters in `ds`: from the first to
@@ -602,7 +631,7 @@ pub(crate) fn translation_failure(
 
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
 /// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
-/// without its letters (`RowPlan::translation_stop`).
+/// without its letters (`translation_error`).
 struct LengthsOnly {
     sizes: [u64; 2],
     codes: RowCodes,
@@ -1045,16 +1074,18 @@ fn query_row_range(align: &ReadAlign<'_>) -> Result<(u32, u32), ReadStop> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2993
-/// `GetMasterCoverage`: the length of the union of the Seq-aligns' query ranges.
+/// `GetMasterCoverage` of the Seq-aligns `group` in their order: their query ranges as the
+/// pairwise query cover reads them (`hit_sort::master_range`: a range that ends at 2^32 - 1 and the
+/// empty range are of length 0) merged as it merges them (`hit_sort::master_covered_length`).
 fn master_coverage(group: &[ReadAlign<'_>]) -> Result<u64, ReadStop> {
+    use crate::report::hit_sort::{master_covered_length, master_range};
     let mut ranges = Vec::with_capacity(group.len());
     for align in group {
         // The query's `TSeqPos` positions (`query_row_range`).
         let (from, to) = query_row_range(align)?;
-        let (from, to) = if from > to { (to, from) } else { (from, to) };
-        ranges.push((u64::from(from), u64::from(to)));
+        ranges.push(master_range((u64::from(from), u64::from(to))));
     }
-    Ok(crate::report::tabular::union_length(&mut ranges) as u64)
+    Ok(master_covered_length(&mut ranges))
 }
 
 /// The refusal of qcovus over Std-seg Seq-aligns whose subject ranges overlap in part

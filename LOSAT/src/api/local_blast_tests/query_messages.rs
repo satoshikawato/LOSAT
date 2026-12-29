@@ -4,9 +4,9 @@
 //! statistics (`FormatObserver::query_stats`) number it.
 
 use super::blastp::drawn_protein;
-use super::lib_child_support;
 use super::support::{fixture_sequence, search_called, TempFasta};
 use crate::api::local_blast::{FormatObserver, HspIndex};
+use crate::lib_child_support;
 use crate::report::blast_xml::XmlStats;
 use crate::report::query_warnings::{MessageSeverity, SearchMessage};
 

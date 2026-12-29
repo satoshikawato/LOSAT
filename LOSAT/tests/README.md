@@ -186,7 +186,10 @@ artifact, and LOSAT Web's build guards its threaded reactor (`web/app/build/reac
 `prepare_release_candidate_v020.py wasm` takes the threaded artifact with
 `--unguarded-binary`, refuses it unless it is the guard's output of that module,
 and records both hashes in the sidecar; `verify_release_archive_v020.py` and
-`aggregate` refuse a threaded archive without a guard.
+`aggregate` refuse a threaded archive without a guard. The archive holds the guarded
+module without its function names (`scripts/strip_release_binary.py`, as every archive):
+`shared_memory_guard.sha256` is the archived file's hash, and
+`binary.names_removed.input_sha256` the guarded module's.
 The command line is
 `node wasi_shared_memory.js guard <input.wasm> <output.wasm>` and
 `node wasi_shared_memory.js verify <file.wasm>`; both print a JSON record. A
@@ -292,6 +295,7 @@ python check_wasm_threading.py --native ../target/release/losat \
   --output-dir ../../.tmp/threading-gates
 ```
 
+`--kind serial-reactor` (repeat for more kinds) builds only that artifact.
 For compatibility checks, add `--include-serial` to the builder and pass
 `--serial` and `--serial-reactor` with those explicit artifacts to the checker.
 To also check native without parallel support, build it using
@@ -457,7 +461,7 @@ and `NAME=VALUE` (its README.md), which `freeze` and `check` run alike and `chec
 the Web's checks above take only the rows of outfmt 0, 6 and 7, so they never reach those formats. The
 library's own tests (`src/api/run_tests.rs`) compare each `-html` format of a call of several formats with
 that format alone, and the Web's end-to-end test (`web/app/tests/e2e/results.spec.ts`) runs one search
-with `-html -outfmt 1` (line RG T4b). The fixture directories carry a `.gitattributes` with `-text` for the binary `.out` files. `--jobs` overlaps independent
+with `-html -outfmt 1` (line RG T4b). The `.gitattributes` at the repository root keeps the committed bytes of every file in every checkout (`* -text`). `--jobs` overlaps independent
 comparison processes; it does not change a search's requested thread count.
 The frozen runner uses a 3600-second per-search deadline, configurable with a
 positive `--timeout-seconds`; long genome cases can exceed a 900-second limit.
@@ -581,6 +585,15 @@ there and 7 since Git 2.48), and for a number outside C's int a result that C do
 (with glibc, `4294967306` is 10). Values that both read alike, such as `10`, `abc` or `0`, do
 not fail.
 
+## Review record of a change of `.github/`
+
+`check_review_record.py --repo <owner/name> --pr <number>` (tested by `test_check_review_record.py`)
+fails the job `review record` of `ci.yml`, and with it `rust`, when a pull request changes `.github/`
+and its description has no line
+`Review record: <full SHA of the reviewed commit>, 0 open findings`, or when its change of `.github/`
+is no longer the one at that commit. It reads GitHub through `gh api`, not the working tree; its
+docstring has the rules and the exceptions.
+
 ## Python tool tests
 
 The `test_*.py` files here test the Python tools beside them (regression drivers, certification
@@ -601,3 +614,11 @@ followed by a comment that reads as text cut from it: any comment after a plain 
 value, and after another plain value a comment whose `#` is glued to text (`#1459`) or that follows
 a double quote, a `${{` or (in `if:`) a single quote left open. CI installs PyYAML from
 `requirements-github-yaml.txt`, by version and wheel hash.
+
+`check_function_size.py --base <commit>` (tested by `test_check_function_size.py`) fails `rust lint`
+on a pull request into dev that lengthens a function of `LOSAT/src` to less than 20 lines below its
+bound (1,000 lines, or its cap), or adds one there; a function that is moved or renamed may stay as
+long as it is, but one that takes the name of a shorter function that goes away in its file is
+compared with that one. It compiles `function_size_limit.rs`, which measures the functions and holds
+the bounds and the margin, as a program of its own and runs its tests on the working tree and on
+`LOSAT/src` of the base commit. `cargo test` holds the bounds without the margin.

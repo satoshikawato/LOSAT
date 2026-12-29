@@ -23,9 +23,8 @@ from pathlib import Path
 from typing import Sequence
 
 
-def _load_v010():
-    path = Path(__file__).with_name("prepare_release_candidate_v010.py")
-    spec = importlib.util.spec_from_file_location("_losat_rc_v010_helpers", path)
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
@@ -33,7 +32,10 @@ def _load_v010():
     return module
 
 
-_v010 = _load_v010()
+_v010 = _load("_losat_rc_v010_helpers", Path(__file__).with_name("prepare_release_candidate_v010.py"))
+_strip = _load(
+    "_losat_strip_release_binary", Path(__file__).resolve().parents[2] / "scripts/strip_release_binary.py"
+)
 
 # v0.1.0 helpers that do not name the release.
 ReleaseFailure = _v010.ReleaseFailure
@@ -469,7 +471,8 @@ def threaded_guard_record(node: str, repo_root: Path, binary: Path) -> dict[str,
 
 
 # The contract's build command writes the unguarded module. The artifact must be the guard's
-# output of that module, and the sidecar names both, so that the bytes trace back to the command.
+# output of that module, and the sidecar names both (the guard's output as `names_removed.input_sha256`),
+# so that the bytes trace back to the command.
 def threaded_guard_lineage(
     node: str, repo_root: Path, binary: Path, unguarded: Path | None
 ) -> dict[str, object]:
@@ -500,7 +503,20 @@ def threaded_guard_lineage(
     return {**record, "unguarded_sha256": guard["input_sha256"], "guard_sha256": guard["guard_sha256"]}
 
 
+def without_names(built: Path, binary: Path) -> dict[str, object]:
+    """Write the built file without its function names to `binary` (scripts/strip_release_binary.py)."""
+    try:
+        return _strip.strip(built, binary)
+    except _strip.StripFailure as error:
+        raise ReleaseFailure(f"cannot take the function names out of {built}: {error}") from error
+
+
 def assemble_binary(args: argparse.Namespace, kind: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="losat-rc-binary-") as folder:
+        assemble_binary_in(args, kind, Path(folder))
+
+
+def assemble_binary_in(args: argparse.Namespace, kind: str, folder: Path) -> None:
     repo_root = args.repo_root.resolve()
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -510,9 +526,12 @@ def assemble_binary(args: argparse.Namespace, kind: str) -> None:
         repo_root, args.candidate_sha, contract, allow_unfilled_lineage=allow_unfilled
     )
     spec = artifact_spec(contract, kind, args.target)
-    binary = args.binary.resolve()
-    if not binary.is_file():
-        raise ReleaseFailure(f"built artifact is missing: {binary}")
+    built = args.binary.resolve()
+    if not built.is_file():
+        raise ReleaseFailure(f"built artifact is missing: {built}")
+    # Everything below reads the file that is shipped: the built one without its function names.
+    binary = folder / str(spec["binary_name"])
+    names_removed = without_names(built, binary)
     toolchain = capture_toolchain(
         repo_root,
         args.target,
@@ -561,9 +580,12 @@ def assemble_binary(args: argparse.Namespace, kind: str) -> None:
             )
         wasm_identity = json.loads(inspection.stdout)
         if args.target == "wasm32-wasip1-threads":
-            guard_record = threaded_guard_lineage(
-                args.node, repo_root, binary, getattr(args, "unguarded_binary", None)
-            )
+            guard_record = {
+                **threaded_guard_lineage(
+                    args.node, repo_root, built, getattr(args, "unguarded_binary", None)
+                ),
+                **threaded_guard_record(args.node, repo_root, binary),
+            }
         observed_architecture = "wasm32"
         command_prefix = wasm_command_prefix(args.node, runner, binary)
 
@@ -594,10 +616,11 @@ def assemble_binary(args: argparse.Namespace, kind: str) -> None:
             "size": binary.stat().st_size,
             "architecture": observed_architecture,
             "version": observed_version,
+            "names_removed": names_removed,
         },
         "certification_binary_reference": {
             "sha256": historical_binary_sha256,
-            "same_bytes_in_this_build": binary_sha256 == historical_binary_sha256,
+            "same_bytes_in_this_build": names_removed["input_sha256"] == historical_binary_sha256,
             "role": "historical certification provenance; not a cross-runner equality gate",
         },
         "binary_hash_policy": contract["binary_hash_policy"],

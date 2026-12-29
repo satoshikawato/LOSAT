@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pig_zzz",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pig_zzz",
+  "number-of-letters": 40,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-24T07:41:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49550,
+  "bytes-to-cache": 147,
+  "files": [
+    "pig_zzz.pdb",
+    "pig_zzz.phr",
+    "pig_zzz.pin",
+    "pig_zzz.pog",
+    "pig_zzz.pos",
+    "pig_zzz.pot",
+    "pig_zzz.psq",
+    "pig_zzz.ptf",
+    "pig_zzz.pto"
+  ]
+}

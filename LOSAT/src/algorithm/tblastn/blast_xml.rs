@@ -374,6 +374,8 @@ pub(super) fn prepare<'a>(
             loads,
             s_idx,
             shown.parsed_subject(s_idx),
+            None,
+            PROGRAM,
             || match shown.oid(s_idx) {
                 None => match record.believed() {
                     Some(ids) => SubjectNames::of_believed(ids, record.title(), false),
@@ -694,8 +696,8 @@ impl PreparedXml<'_> {
                 let hits = hit_ranges(
                     lists,
                     |list| (!list.hsps.hsps.is_empty()).then_some(list.oid as usize),
-                    |previous, rank| {
-                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, previous, rank)
+                    |first, rank| {
+                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, first, rank)
                     },
                 );
                 for range in hits {

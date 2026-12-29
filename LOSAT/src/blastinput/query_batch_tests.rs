@@ -2355,13 +2355,13 @@ fn a_call_has_both_spans_where_outfmt_5_is_beside_another_format() {
     }
 }
 
-// Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope keeps
-// each batch's first searched query and first record (`with_batch_starts`), and `batch_of_find`
-// says of which batch a record that the scope finds is (its number in the scope, which counts the
-// records that a `-query_loc` range skips): the searched query's, one before or one after it,
-// where the scope's records or the run's (`with_whole_run_of`) hold it; of several records it
-// tells none. `batch_span_of` is the searched query's batch in the run's scope too. A run's scope
-// without the starts and a scope of one batch keep none: every find is of the batch that reports.
+// Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope tells
+// its batches apart (`with_batch_starts`): `batch_of_find` says of which batch a record that the
+// scope finds is (its number in the scope, which counts the records that a `-query_loc` range
+// skips): the searched query's, one before or one after it, where the scope's records or the run's
+// (`with_whole_run_of`) hold it; of several records it tells none. `batch_span_of` is the searched
+// query's batch in the run's scope too. A run's scope without them and a scope of one batch tell no
+// batches apart: every find is of the batch that reports.
 #[test]
 fn a_runs_scope_with_batch_starts_knows_the_batch_of_a_find() {
     use super::BatchOfFind::{self, Earlier, Later, Reporting, Untold};
@@ -2497,6 +2497,95 @@ fn a_runs_scope_with_batch_starts_knows_the_batch_of_a_find() {
             let several = scopes.batch_of_find(query, Found::Several { weak: false });
             assert_eq!(several, Reporting, "{name} {query}");
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
+// `common::database::stop_lookup_unsure`)
+// The queries that NCBI's scope holds at a batch's prefetch (`at_prefetch`): with the run's span
+// those of the batch and of the batches before it, whichever later batch has the same id; not
+// those of a later batch alone. A weak find is one that is not sure, and a record that a
+// `-query_loc` range skips counts.
+#[test]
+fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
+    use super::{BatchScope, QueryScopeSpan, QueryScopes};
+    // Records a, b | c | d, and in the last batch a and c again (b of the id `pir||KCPIR7`).
+    let batches: [&[u8]; 3] = [
+        b">a x\nAC\n>pir||KCPIR7 x\nAC\n",
+        b">c x\nAC\n",
+        b">d x\nAC\n>a x\nAC\n>c x\nAC\n",
+    ];
+    let scopes_of = |span, skip_first: bool| {
+        let mut scopes = QueryScopes::new(span, "BLASTX");
+        let mut first = 0;
+        for (batch, fasta) in batches.iter().enumerate() {
+            let records = parsed_records(fasta);
+            let mut skipped = vec![false; records.len()];
+            skipped[0] = skip_first && batch == 0;
+            // The records of a batch with a repeated id join the scope, refused or not.
+            let _ = scopes.add_batch(&records, &skipped, first);
+            first += skipped.iter().filter(|&&skipped| !skipped).count();
+        }
+        scopes
+    };
+    // What the prefetch of the batch of `query` surely finds of a, c and d, and whether it finds
+    // b, by an id that matches it weakly.
+    let found = |scopes: &QueryScopes, query: usize| {
+        let finds = scopes.at_prefetch(query).unwrap();
+        let sure = ["a", "c", "d"].map(|id| {
+            let keys = local_keys(id);
+            assert_eq!(
+                finds.surely_finds(&keys),
+                finds.finds(&keys),
+                "{query} {id}"
+            );
+            finds.surely_finds(&keys)
+        });
+        assert!(!finds.surely_finds(&weak_pir_keys()), "{query}");
+        (sure, finds.finds(&weak_pir_keys()))
+    };
+    let run = scopes_of(QueryScopeSpan::Run, false);
+    for (query, want) in [
+        (0, ([true, false, false], true)),
+        (1, ([true, false, false], true)),
+        (2, ([true, true, false], true)),
+        (3, ([true, true, true], true)),
+        (5, ([true, true, true], true)),
+    ] {
+        assert_eq!(found(&run, query), want, "run {query}");
+    }
+    // The scope of one batch, which the formatter empties after its reports.
+    let one_batch = scopes_of(QueryScopeSpan::Batch, false);
+    for (query, want) in [
+        (0, ([true, false, false], true)),
+        (2, ([false, true, false], false)),
+        (3, ([true, true, true], false)),
+    ] {
+        assert_eq!(found(&one_batch, query), want, "batch {query}");
+    }
+    // a skipped: b is query 0 and c query 1.
+    let skipping = scopes_of(QueryScopeSpan::Run, true);
+    assert_eq!(found(&skipping, 0), ([true, false, false], true));
+    assert_eq!(found(&skipping, 1), ([true, true, false], true));
+    // The call's queries from 2 on (`numbered_from`).
+    let from_2 = run.numbered_from(2).at_prefetch().unwrap();
+    assert!(from_2.surely_finds(&local_keys("c")));
+    assert!(!from_2.finds(&local_keys("d")));
+    // No batch added, and a library call whose records hold the views of repeats already: the
+    // scopes hold no ids of the batch.
+    let none = QueryScopes::new(QueryScopeSpan::Run, "BLASTX");
+    assert!(none.at_prefetch(0).is_none());
+    let repeat = super::RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 2,
+    };
+    for span in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
+        let mut views = QueryScopes::new(span, "BLASTX")
+            .with_batch_scope(Some(BatchScope::Repeats(vec![(0, repeat)])));
+        let records = parsed_records(batches[1]);
+        views.add_batch(&records, &[false], 0).unwrap();
+        assert!(views.at_prefetch(0).is_none(), "{span:?}");
     }
 }
 
@@ -2914,6 +3003,60 @@ fn a_repeats_view_keeps_its_own_lower_case_runs_beside_the_earlier_records_lette
     assert_eq!(view.seq(), b"mkVLamk");
     let source = view.source.as_deref().unwrap();
     assert!(source.uncut_letters().is_none() && source.own_runs().is_none());
+}
+
+// NCBI BLAST+ 2.17.0 `blastn -db <db> -query <file> -parse_deflines -outfmt 11` of `>rq:10-40 t`
+// and a later `>lcl|Query_1 x` (probe U11J of line RG-XT unit U11, 2026-12-24; row
+// `db.pd.blastn.range.rep.11`): the archive's Bioseq of the second query is the first's, with the
+// Seq-hist alignment that the first's range gave it. A repeat's view takes the earlier record's
+// mark of that alignment with its ids (`BelievedIds::hist`), and keeps it once cut (`-query_loc`)
+// or split (`RecordSource::without_uncut`); a reader that keeps no deflines marks neither record.
+#[test]
+fn a_repeats_view_takes_the_seq_hist_mark_of_its_earlier_record() {
+    use super::RepeatQuery;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::report::archive::requests::RequestRecord;
+    use crate::report::serial::encoder::Encoder;
+    let repeat = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 8,
+    };
+    for keep_defline in [true, false] {
+        let config = ReaderConfig::query("BLASTN", false, false)
+            .with_parse_deflines(true)
+            .with_defline(keep_defline);
+        let fasta: &[u8] = b">rq:10-40 t\nACGTACGT\n>lcl|Query_1 x\nACGTACGT\n";
+        let mut records = read_all(
+            &mut FastaInputSource::from_bytes(fasta, config),
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        let mut view = records.pop().unwrap();
+        let first = records.pop().unwrap();
+        assert_eq!(first.archive_hist(), keep_defline);
+        assert!(!view.archive_hist());
+        repeat.set_up_view(&mut view, &first, true);
+        assert_eq!(view.title, b"t");
+        assert_eq!(view.archive_hist(), keep_defline, "{keep_defline}");
+        if !keep_defline {
+            continue;
+        }
+        assert_eq!(view.archive_defline(), Some(&b">rq:10-40 t"[..]));
+        let mut buf = Vec::new();
+        let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
+        crate::report::archive::bioseq::write_bioseq(&mut enc, &view.bioseq(false));
+        assert_eq!(enc.error(), None);
+        let written: String = String::from_utf8(buf).unwrap().split_whitespace().collect();
+        assert!(
+            written.contains(
+                r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Query_1",localstr"rq"},starts{0,9},lens{31}}}}}"#
+            ),
+            "{written}"
+        );
+        assert!(view.cut(1, 4).archive_hist());
+        assert!(view.source.as_deref().unwrap().without_uncut().hist());
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463

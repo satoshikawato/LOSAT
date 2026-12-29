@@ -809,6 +809,21 @@ fn a_subject_found_as_a_query_joins_the_hit_of_a_matching_one() {
 // has the id of the one past the cut, which the prefetch then does not load.
 #[test]
 fn a_sequence_past_the_cut_that_holds_the_id_of_the_shown_one_is_written_for_it() {
+    // What outfmt 0's run gives its batches: its reading, and that it writes what a load gives.
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        joining_sorts: [None; 2],
+        shown: crate::report::db_subject::Shown {
+            descriptions: 1,
+            alignments: 1,
+        },
+    };
+    let throw = crate::report::db_subject::FormatThrow::of(
+        crate::blastinput::app::ReportFormat::Pairwise,
+        None,
+        crate::blastinput::app::Program::Blastx,
+        false,
+    );
     let shown_title = |volumes: [&str; 2], (shown, past): (usize, usize), found: bool| {
         let name = volumes.map(|volume| fixture(&format!("../../db_search/multidb/{volume}")));
         let database =
@@ -855,7 +870,7 @@ fn a_sequence_past_the_cut_that_holds_the_id_of_the_shown_one_is_written_for_it(
                 prefetch_fails: false,
             },
             cut,
-            (crate::report::db_subject::FormatThrow::Unread, None),
+            (throw, Some(reading)),
             shared::HolderTables::default(),
             (shared::PrefetchQueries::new(0, Some(0), &scope), &finds),
         )

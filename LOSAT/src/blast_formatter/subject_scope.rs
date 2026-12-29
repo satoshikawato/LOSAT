@@ -307,6 +307,18 @@ fn own_lines(bioseq: Bioseq<'_>) -> Option<DeflinesField<'_>> {
     crate::writedb::deflines::request_deflines_field(bioseq.value().value)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2249-2255, 2266-2275
+/// Whether the heading of an alignment of `bioseq` makes its title: it has no definition lines of
+/// its own, or one of them has no title.
+fn heading_asks_title(bioseq: Bioseq<'_>) -> bool {
+    let lines = own_lines(bioseq)
+        .and_then(|field| (field.and_then(crate::writedb::deflines::decode_request_deflines)).ok());
+    lines.is_none_or(|set| {
+        let untitled = |title: &Option<Vec<u8>>| title.as_ref().is_none_or(Vec::is_empty);
+        set.deflines.is_empty() || set.deflines.iter().any(|line| untitled(&line.title))
+    })
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4008
 /// Whether NCBI makes the title of `bioseq` of its annotations: it has none, or an empty one, and
 /// no PDB or patent id, which gives a title without them.
@@ -911,9 +923,8 @@ impl SubjectScope {
             if !heads {
                 continue;
             }
-            // Definition lines of its own give the heading its title.
             let shown = self.found_bioseq(request, id, Some(found));
-            if let Some((source, _)) = shown.filter(|&(_, bioseq)| own_lines(bioseq).is_none()) {
+            if let Some((source, _)) = shown.filter(|&(_, bioseq)| heading_asks_title(bioseq)) {
                 self.title(request, source);
             }
         }

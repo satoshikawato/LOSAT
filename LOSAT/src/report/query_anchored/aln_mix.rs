@@ -35,6 +35,19 @@
 //! (`CAlnException`, which `DisplaySeqalign` does not catch) is `MixError::NcbiThrows`, with NCBI's
 //! exception (`X_MERGE_START_ITERATOR`, `BUILD_INFINITE_LOOP`).
 //!
+//! Such a TBLASTX merge can also take a segment length below zero (`MixError::NcbiWrapsLength`,
+//! line WQA item D63-sh1, #2271). The query's row holds the starts of one frame, the group's: every
+//! match is placed on it at its query start, the cuts step by whole letters, and the walk of the
+//! record's subject positions on it, of any frame, either meets a start that is there or throws
+//! (`X_MERGE_START_ITERATOR`). But where that walk meets a start it puts the HSP's segment in the
+//! place of the one there (alnmerger.cpp:753-771), whose length may differ, so the row can hold a
+//! segment that reaches past the row's next start. A later match that walks over it finds that
+//! start behind its own position, by whole letters: a distance `d` that 3 divides. NCBI's length
+//! there is (2^32 - `d`) / 3, rounded down, which takes the walk to 1 position before that start
+//! (2^32 leaves 1), and each later turn makes a segment of 1 / 3 = 0 letters at that place
+//! (alnmerger.cpp:656-686): NCBI never ends. (Only `d` with the remainder 1 would land on the start
+//! and go on, which takes a row with starts of two frames.) So the report is refused.
+//!
 //! A query whose Bioseq is not a protein (line PS, PS15b-2 fix 1): the PSSM query of the molecule
 //! `other` of psiblast, whose Dense-segs are those of a protein query and protein subjects, is a
 //! nucleotide sequence to the mix (`m_IsAA` is `IsProtein`), so its rows have the width 3 and the
@@ -282,10 +295,12 @@ pub(crate) enum MixError {
     /// `start_i` by the wrap's remainder: where that is not `start_i`'s own start, each later turn
     /// of the walk stores a segment of length 0 there and never moves (NCBI runs forever), else it
     /// goes on with lengths near 2^32. Neither is a checkable result, so it is an NCBI failure
-    /// (found by the random HSP sets of `super::tests_ps15b2`; no search of the corpora met it).
-    /// Only a section that mixes the widths gets there (module doc);
-    /// `super::write_unreadable_section`, `super::refuse_other_row_merge` and, for a found
-    /// subject, `super::merge_stop` refuse the report there.
+    /// (found by the random HSP sets of `super::tests_ps15b2`). Two kinds of sections get there
+    /// (module doc): one that mixes the widths, and TBLASTX's with the query's own Bioseq, where
+    /// the distance is of whole letters and NCBI runs forever (fixture row
+    /// `db.sh1ids.tblastx.own.s4.f1.reject`). `super::write_unreadable_section`,
+    /// `super::refuse_other_row_merge` and, for a found subject or the query's own Bioseq,
+    /// `super::merge_stop` refuse the report there.
     NcbiWrapsLength,
     /// NCBI's walk of a match over the starts of its first row (`Mix::place`, a new segment before
     /// `start_i`) never ends: `start_i` lies 1 or 2 positions after the walk's position on a row
@@ -486,6 +501,9 @@ struct Mix {
     /// gives the sequences (`m_Width`) before `x_Merge` (`Mix::merge`).
     query_width: u32,
     subject_width: u32,
+    /// Whether the HSPs are TBLASTX's (`super::Hsps::translate_nuc_to_nuc`), whose Dense-segs
+    /// have no widths until `x_ExtendDSWithWidths` sets them (`Mix::add`).
+    translate_nuc_to_nuc: bool,
     /// `m_ContainsAA` and `m_ContainsNA`: whether a sequence that `Mix::identify` added is a
     /// protein, and whether one is not.
     contains_aa: bool,
@@ -784,9 +802,28 @@ impl Mix {
     /// `CAlnMixSeq` (`x_IdentifyAlnMixSeq` finds the one Bioseq handle): its `m_DsCnt` counts both
     /// rows, and the strand check reads its one strand score for both rows before either is added
     /// to it.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:132-143
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:176-225
+    /// A TBLASTX Dense-seg has no widths, so `CAlnMix::Add` first extends it
+    /// (`x_ExtendDSWithWidths`), which identifies both rows' sequences. Where one Bioseq is a
+    /// protein and the other is not (`blast_formatter`'s input) it throws before `m_DsCnt` counts
+    /// the Dense-seg, and the HSP is left out as above. Two proteins keep the Dense-seg's lengths,
+    /// which count nucleotides: three for each residue of LOSAT's `segments`.
     fn add(&mut self, hsp: super::Hsp<'_>, flags: AddFlags) -> Result<bool, MixError> {
         let segments = hsp.segments;
         let preserve_rows = flags == AddFlags::PreserveRows;
+        let mut len_unit = 1;
+        if self.translate_nuc_to_nuc {
+            if hsp.query_protein != hsp.subject_protein {
+                self.identify(hsp.query, hsp.query_protein);
+                self.identify(SeqKey::Subject(hsp.subject), hsp.subject_protein);
+                return Ok(false);
+            }
+            if hsp.query_protein {
+                len_unit = 3;
+            }
+        }
         self.ds_cnt += 1;
         self.add_flags = flags;
         let mut ds_seq = [0; 2];
@@ -831,7 +868,7 @@ impl Mix {
         // is NCBI's `TSeqPos`, a subject row's its value (an escaped one from the HSP's side list,
         // `Hsp::subject_abs`).
         for (seg_offset, segment) in segments.iter().enumerate() {
-            let len = segment.len;
+            let len = segment.len * len_unit;
             let index = self.matches.len();
             match (segment.query, segment.subject) {
                 (Some(start1), Some(start2)) => {
@@ -1921,9 +1958,10 @@ impl Mix {
             .map(|&row| self.seqs[self.rows[row]].positive_strand)
             .collect();
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:1230-1238
-        // (A query whose Bioseq is not a protein with nucleotide subjects, TBLASTN's of the
-        // molecule `other`, has no widths in NCBI's Dense-seg, which holds nucleotides only: its
-        // section reads nothing of the merged Dense-seg, `super::write_unreadable_section`.)
+        // (A TBLASTN query whose Bioseq is not a protein, with nucleotide subjects, has no widths
+        // in NCBI's Dense-seg, which holds nucleotides only: every row is shown at width 1, its
+        // letters untranslated. The section of a PSSM query that the display cannot read reads
+        // nothing of the merged Dense-seg, `super::write_unreadable_section`.)
         let widths: Vec<u32> = if self.sets_widths() {
             keep.iter()
                 .map(|&row| self.seqs[self.rows[row]].width)
@@ -1975,6 +2013,7 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
         segments: Vec::new(),
         query_width: hsps.query_width,
         subject_width: hsps.subject_width,
+        translate_nuc_to_nuc: hsps.translate_nuc_to_nuc,
         contains_aa: false,
         contains_na: false,
         add_flags: AddFlags::PreserveRows,

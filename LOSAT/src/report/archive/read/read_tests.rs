@@ -151,9 +151,10 @@ const EDITED: [&str; 37] = [
 /// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F), and a first score
 /// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real), and
 /// database and `-subject` archives each followed by one whose message points to
-/// `:Blast-def-line` (the prefetch and `bl2_*_bdl_def_line` rows: read before any run has built
-/// that class, the second object is refused).
-const BROKEN: [&str; 28] = [
+/// `:Blast-def-line` (the prefetch, `bl2_*_bdl_def_line`, `bl2_0d_o1*_def_line`, `d63r3_*`,
+/// `d63r5_*` and `d63mid_x1xy*` rows: read before any run has built that class, that object is
+/// refused; `pigl_dl_*` too).
+const BROKEN: [&str; 48] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -182,6 +183,26 @@ const BROKEN: [&str; 28] = [
     "blast_formatter/in/tx_self_hit_lcl_gnl_def_line.asn",
     "blast_formatter/in/bx_minus_self_hit_def_line.asn",
     "blast_formatter/in/bx_plus_self_hit_def_line.asn",
+    "blast_formatter/in/bl2_o1a_bits_def_line.asn",
+    "blast_formatter/in/bl2_o1a_noid_def_line.asn",
+    "blast_formatter/in/bl2_o1a_ok_def_line.asn",
+    "blast_formatter/in/bl2_o1b_ok_def_line.asn",
+    "blast_formatter/in/bl2_o1b_def_line.asn",
+    "blast_formatter/in/bl2_o1c_ok_def_line.asn",
+    "blast_formatter/in/bl2_o1c_def_line.asn",
+    "blast_formatter/in/bl2_o1c_nb_def_line.asn",
+    "blast_formatter/in/bl2_o1c_nbs_def_line.asn",
+    "blast_formatter/in/d63r3_b_oth.asn",
+    "blast_formatter/in/d63r3_c_s2.asn",
+    "blast_formatter/in/d63r3_u_tn.asn",
+    "blast_formatter/in/d63r3_q_cut.asn",
+    "blast_formatter/in/d63r3_sc_aa.asn",
+    "blast_formatter/in/d63r5_d_past.asn",
+    "blast_formatter/in/d63r5_d_pasts.asn",
+    "blast_formatter/in/d63r5_d_ins.asn",
+    "blast_formatter/in/pig_bn2_def_line.asn",
+    "blast_formatter/in/d63mid_x1xy_def_line.asn",
+    "blast_formatter/in/d63mid_x1xy_ok_def_line.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes
@@ -2723,6 +2744,30 @@ fn an_xml_std_seg_interval_is_read_as_its_text_is() {
     }
     let (edited, _) = edit(&xml, "to", 126, P32 - 1);
     assert!(read(&edited).is_ok(), "query to 2^32 - 1");
+}
+
+/// A Bioseq's titles are its `title` descriptors, told by the variant: `title` is the first,
+/// `titles` every one in order; descriptors of other variants (a comment, a user object, `name`
+/// of the same string type) are passed over.
+#[test]
+fn the_titles_are_the_title_descriptors_in_order() {
+    use super::request::Bioseq;
+    use crate::report::serial::asn_types::M;
+    let desc = |m: M, text: &[u8]| Value::Choice(m.at, Box::new(Value::Str(text.to_vec())));
+    let bioseq = Value::Sequence(vec![(
+        member::bioseq::DESCR.at,
+        Value::List(vec![
+            desc(member::seqdesc::NAME, b"n"),
+            desc(member::seqdesc::TITLE, b"t1"),
+            desc(member::seqdesc::COMMENT, b"c"),
+            desc(member::seqdesc::TITLE, b"t2"),
+        ]),
+    )]);
+    let bioseq = Bioseq::of(V::new(named::BIOSEQ, &bioseq));
+    assert_eq!(bioseq.title(), Some(&b"t1"[..]));
+    assert_eq!(bioseq.titles().collect::<Vec<_>>(), [&b"t1"[..], b"t2"]);
+    let bare = Value::Sequence(Vec::new());
+    assert_eq!(Bioseq::of(V::new(named::BIOSEQ, &bare)).title(), None);
 }
 
 /// Line RG-KB item 12i-d2: each search keeps what the reader saw of its object's Seq-ids

@@ -84,6 +84,15 @@ test('a completed search: its views, filters and downloads', async ({ page, net 
   await page.getByTestId('filter-apply').click();
   await expect(page.getByTestId('filter-problem')).toBeVisible();
   await page.getByTestId('filter-clear').click();
+
+  // The Download of the hit sequences, in both of its places.
+  await page.getByTestId('subject-mark-all').check();
+  for (const place of ['subject-download', 'alignments-download']) {
+    for (const item of ['complete', 'aligned']) {
+      await page.getByTestId(place).click();
+      expect(await downloaded(page, page.getByTestId(`${place}-${item}`)), `${place}-${item}`).toContain(`>${MARKER.word}_s`);
+    }
+  }
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-argv')).toContainText(MARKER.word);
   expect(net.take()).toEqual([]);

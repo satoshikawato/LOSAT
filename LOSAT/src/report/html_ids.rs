@@ -43,6 +43,34 @@ impl HtmlLinks {
             HtmlPost::InitConfig => std::borrow::Cow::Owned(self.registry.call_posts(report)),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:484-494
+    /// Whether the link of a description row of the Bioseq ids `ids` with the display id
+    /// `display` is another one with the taxid `taxid` than with 0: only a local id's, where
+    /// the registry's `[LOCAL_ID] TOOL_URL` takes a taxid.
+    pub(crate) fn description_link_takes_taxid(
+        &self,
+        ids: &[ParsedSeqId],
+        display: &ParsedSeqId,
+        taxid: i32,
+    ) -> bool {
+        if taxid == 0 {
+            return false;
+        }
+        let mut accession = Vec::new();
+        description_accession(display, &mut accession);
+        let link = |taxid| {
+            let info = SeqUrlInfo {
+                accession: &accession,
+                rank: 1,
+                nucleotide: self.nucleotide,
+                place: LinkPlace::Description,
+                taxid,
+            };
+            id_url(ids, &info, self, &mut Vec::new()).ok()
+        };
+        link(taxid) != link(0)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:4086 (cited at `QueryWarnings`)
@@ -133,7 +161,7 @@ impl HtmlReport {
             // An empty Bioseq handle leaves the row without links.
             Some(subject) if subject.empty_handle() => return Ok((Vec::new(), Vec::new())),
             Some(subject) if caught => {
-                let id = subject.alignment_id();
+                let id = subject.described_id();
                 (subject.bioseq_ids(), id, id.gi().unwrap_or(0), 0)
             }
             Some(subject) => match subject.description_ids() {
@@ -192,7 +220,7 @@ impl HtmlReport {
 
 /// The `-html` data of one subject's alignment heading (`x_PrintDefLine`): the report's
 /// (`HtmlReport`), the subject's index `s_idx` and the heading's rank `rank` (NCBI's `m_cur_align`,
-/// from 1: `QueryGroup::heading`), the `blast_rank` of its links; and the reads of the
+/// from 1: `AlignmentDisplay::rank`), the `blast_rank` of its links; and the reads of the
 /// registries that the heading's links make (`posts`, `HtmlPost`), which its writer takes
 /// (`take_posts`) and writes before the heading's lines.
 #[derive(Clone, Copy, Debug)]
@@ -200,8 +228,11 @@ pub(crate) struct HtmlHeading<'a> {
     pub(crate) report: &'a HtmlReport,
     pub(crate) s_idx: u32,
     pub(crate) rank: usize,
-    pub(crate) posts: &'a std::cell::RefCell<Vec<HtmlPost>>,
+    pub(crate) posts: &'a HeadingPosts,
 }
+
+/// Where the reads of the registries that a heading's links make are kept (`HtmlHeading::posts`).
+pub(crate) type HeadingPosts = std::cell::RefCell<Vec<HtmlPost>>;
 
 impl HtmlHeading<'_> {
     /// The reads of the registries that the heading's links made since the last take

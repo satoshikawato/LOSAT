@@ -12,7 +12,6 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::file::DbFile;
@@ -157,7 +156,7 @@ impl OidFilter {
     /// The list of the OIDs whose bits are set in `words` (bits at `num_oids` and above
     /// are cleared), with the iteration range of every OID.
     #[cfg(test)]
-    pub(super) fn new(words: Vec<u64>, num_oids: u32) -> Self {
+    pub(crate) fn new(words: Vec<u64>, num_oids: u32) -> Self {
         Self::new_with_bitset_end(words, num_oids, num_oids)
     }
 
@@ -230,7 +229,10 @@ impl OidFilter {
         self.listed_below(oid.clamp(self.begin, self.end)) - self.below
     }
 
-    /// The OID of ordinal id `ordinal` (below `count`).
+    /// The OID of ordinal id `ordinal`: an included one (below `count`), or one past every OID
+    /// that the list holds, which names an OID the list leaves out (`outside_ordinal`), found
+    /// where the walk over the listed OIDs ends (`select_outside`): the included ones' path has
+    /// no compare of its own.
     pub(crate) fn select(&self, ordinal: u32) -> u32 {
         let ordinal = self.below + ordinal;
         let block = self.supers.partition_point(|&rank| rank <= ordinal) - 1;
@@ -247,7 +249,44 @@ impl OidFilter {
             }
             rest -= ones;
         }
-        unreachable!("ordinal id {ordinal} of a filter of {} OIDs", self.count)
+        self.select_outside(ordinal)
+    }
+
+    /// `select` past every OID that the list holds (`listed`: the listed OIDs below the range and
+    /// the ordinal id), out of line: the OID left out that the ordinal id names (`outside_oid`,
+    /// the inverse of `outside_ordinal`).
+    #[cold]
+    #[inline(never)]
+    fn select_outside(&self, listed: u32) -> u32 {
+        let ordinal = listed - self.below;
+        match self.outside_oid(ordinal) {
+            Some(oid) => oid,
+            None => unreachable!("ordinal id {ordinal} of a filter of {} OIDs", self.count),
+        }
+    }
+
+    // No NCBI counterpart: indexing only. NCBI's RPS-BLAST names every profile of its results by
+    // its OID (its Seq-aligns read the header by OID, `SeqDb::read_header_of_oid`), whatever the
+    // list includes; LOSAT's reports name their sequences by ordinal id, so a profile that the
+    // list leaves out gets one past the included ones (`SeqDb::outside_ordinal`).
+    /// The ordinal id of `oid` where the list leaves it out: `total - below + oid`, past every
+    /// OID that the list holds from the range's start on, so past the included ones too, where
+    /// `select` finds it after its walk (`outside_oid` is its inverse); `None` for an included
+    /// OID, one past the OIDs, or a sum past `u32` (none where a volume of 2^31 sequences or
+    /// more refuses the filter, `NEGATIVE_OID_LIST_REFUSAL`).
+    pub(crate) fn outside_ordinal(&self, oid: u32) -> Option<u32> {
+        if oid >= self.num_oids || self.contains(oid) {
+            return None;
+        }
+        // `select` adds `below` back: `total + oid` must fit.
+        Some(self.total.checked_add(oid)? - self.below)
+    }
+
+    /// The OID that the ordinal id `ordinal` names past the included ones (`outside_ordinal`):
+    /// `None` for an included ordinal id or one that names no OID the list leaves out.
+    pub(crate) fn outside_oid(&self, ordinal: u32) -> Option<u32> {
+        let oid = self.below.checked_add(ordinal)?.checked_sub(self.total)?;
+        (oid < self.num_oids && !self.contains(oid)).then_some(oid)
     }
 
     /// The first OID from `oid` on that is not included, `limit` when every OID of
@@ -1718,14 +1757,21 @@ impl std::fmt::Display for Oid {
 #[derive(Clone, Copy, Debug)]
 pub struct OidMap<'a>(Option<&'a OidFilter>);
 
-impl OidMap<'_> {
+impl<'a> OidMap<'a> {
+    /// The OIDs of a test's database that `filter` restricts.
+    #[cfg(test)]
+    pub(crate) fn restricted(filter: &'a OidFilter) -> Self {
+        OidMap(Some(filter))
+    }
+
     /// The OIDs of a test's database that is not restricted: each ordinal id's own.
     #[cfg(test)]
     pub(crate) fn unrestricted() -> Self {
         OidMap(None)
     }
 
-    /// The OID of ordinal id `ordinal`.
+    /// The OID of ordinal id `ordinal`: also of one past the included ones that names an OID the
+    /// list leaves out (`OidFilter::select`, `SeqDb::outside_ordinal`).
     pub(crate) fn oid(self, ordinal: u32) -> Oid {
         Oid(match self.0 {
             Some(filter) => filter.select(ordinal),
@@ -1837,11 +1883,36 @@ impl SeqDb {
         if let Some(failure) = &self.oid_list_error {
             return Err(failure.to_error());
         }
-        let set_up = self.oid_list_set_up.load(Ordering::Relaxed);
-        if !set_up {
-            self.oid_list_set_up.store(true, Ordering::Relaxed);
+        if self.oid_list_set_up.is_built() {
+            return Ok(true);
         }
-        Ok(set_up)
+        self.oid_list_set_up.build();
+        Ok(self.header_read_failed())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+    // A search's first request of OIDs (`GetNextOIDChunk`) builds the OID list (`x_GetOidList`)
+    // before the search's first read of a sequence: where that read fails (a sequence file that
+    // cannot be opened), the lines of the alias files' id lists come before the error (NCBI
+    // 2.17.0, probes of line DBID dlz-alias-sl: blastp, psiblast, deltablast and tblastn on a
+    // first-use alias file over a volume without its sequence file).
+    /// NCBI's build of the OID list at a search's first request of OIDs: marks the list built
+    /// (`oid_list_set_up`, which [`SeqDb::take_failed_search_cerr`] reads), unless an alias
+    /// file's OID list file fails (`oid_list_error`: NCBI's build throws there, and the search's
+    /// reads meet that failure, [`SeqDb::fail_search_reads_with_oid_list`]). The one mark of a search that starts
+    /// ([`SeqDb::start_search_scan`]) and of the stop of one that NCBI meets after its request.
+    pub fn set_up_search_oid_list(&self) {
+        if self.oid_list_error.is_none() {
+            self.oid_list_set_up.search();
+        }
+    }
+
+    /// The start of a search's scan of the database: NCBI's first request of OIDs
+    /// ([`SeqDb::set_up_search_oid_list`]), then the errors of its multithreaded scan of a list
+    /// that includes no OID ([`SeqDb::mt_check_scan_without_blocks`]).
+    pub fn start_search_scan(&self) -> Result<(), SeqDbError> {
+        self.set_up_search_oid_list();
+        self.mt_check_scan_without_blocks()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
@@ -2834,7 +2905,7 @@ impl SeqDb {
                 .shortest
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         };
-        self.oid_list_set_up.store(true, Ordering::Relaxed);
+        self.oid_list_set_up.search();
         // The scan is that of `included_length` when it visited every included OID.
         self.set_included_length((scan.count == filter.count()).then_some(scan.searchable_total));
         self.filter = Some(Box::new(filter));

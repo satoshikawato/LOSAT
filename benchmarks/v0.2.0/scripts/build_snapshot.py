@@ -13,7 +13,10 @@ from <ext-dir>/bp_db_parity.tsv, and the exact LOSAT build commit of every data 
 - <dt-dir>/<tag>_sha.txt for single-thread published tools;
 - --uniref50-losat-commit for the UniRef50 LOSAT vs NCBI/DIAMOND/MMseqs2 comparison;
 - --silva-losat-commit for the SILVA 144 LOSAT vs NCBI/vsearch comparison;
-- webassembly CSV `commit` (with wasm_derived / wasm_derived_from unless --wasm-paired or --tier1-only).
+- webassembly CSV `commit` (with wasm_derived / wasm_derived_from unless --wasm-paired or --tier1-only);
+- the --memory-limit LABEL for memory_limit.tsv (searches under a hard memory limit) and the --tool-memory-limit LABEL
+  for whole_tool_memory_limit.tsv (published tools under one); --only TABLE rewrites one of the two and its
+  metadata.json entries alone.
 """
 
 from __future__ import annotations
@@ -946,7 +949,7 @@ SCOP_TOOL_ORDER = ("NCBI BLAST+", "LOSAT", "DIAMOND", "MMseqs2")
 # Every Spec v2.2 table this script can write; a build removes the ones it does not write from --out (stale tables).
 V22_TABLE_NAMES = (
     "search_cases", "identity_sweep", "db_subsets", "named_dbs", "query_volume", "thread_scaling", "whole_tool",
-    "scop_auc1",
+    "scop_auc1", "memory_limit", "whole_tool_memory_limit",
 )
 SCOP_SHA256 = "85ec793791a78c0d6ffc2dbfcfbbed46962f1c37b540be1e2588d52f2fd2b820"
 
@@ -1778,6 +1781,307 @@ def _scop_days(r: dict[str, str], rows: list[dict[str, str]], path: Path) -> set
     if not days or not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in days):
         sys.exit(f"SCOPe row {r['tool']} {r['mode']} {r['query_set']} has no start day ({sorted(days)}) in {path}")
     return days
+
+
+# ---------------------------------------------------------------------------
+# memory_limit.tsv (--memory-limit): searches under a hard memory limit. The runner (memlimit.py) runs each search in
+# its own cgroup v2 scope (memory.max = the limit, swap 0; the database's pages dropped from the page cache first) and
+# writes one JSON line per run to <round dir>/<job>.jsonl. Round 1 tries 16 threads, then fewer while a run is stopped;
+# later rounds repeat the settings that finished in round 1.
+# ---------------------------------------------------------------------------
+# case -> (mode, program, MANIFEST database asset, label); the table (and Figure 7) follow this order
+MEMORY_LIMIT_CASES: dict[str, tuple[str, str, str, str]] = {
+    "mb_reads1e6_16S": ("megablast", "blastn", "db_16s_all", "megablast: 1M short reads vs 16S rRNA"),
+    "mb_reads1e7_16S": ("megablast", "blastn", "db_16s_all", "megablast: 10M short reads vs 16S rRNA"),
+    "mb_draft_rpr": ("megablast", "blastn", "db_ref_prok_rep_genomes", "megablast: 210 draft contigs vs ref_prok"),
+    "mb_draft_core_nt": ("megablast", "blastn", "db_core_nt", "megablast: 210 draft contigs vs core_nt"),
+    "tbn_p20_zebrafish": ("tblastn", "tblastn", "db_drer_dna", "tblastn: 20 human proteins vs zebrafish genome"),
+    "tbn_p20_grch38": ("tblastn", "tblastn", "db_hsap_dna", "tblastn: 20 human proteins vs GRCh38"),
+    "bpf_sp4_swissprot": ("blastp-fast", "blastp", "db_swissprot", "blastp-fast: 23,879 proteins vs Swiss-Prot"),
+}
+MEMORY_LIMIT_FIELDS = [
+    "case", "case_label", "mode", "program", "db_name", "arm", "limit_gib", "status", "threads", "form", "wall_s",
+    "n_runs", "failed_repeats", "cg_anon_mib", "rss_anon_mib", "peak_rss_mib", "cg_file_mib", "cg_pagetables_mib",
+    "time_cap_s", "tried", "failed_repeat_runs", "same_output", "reference", "source", "build",
+]
+# "<case>/split<N>": the same search with the query file in N parts, searched one after the other (BLAST+'s usual way
+# around a memory limit); a form of <case> at the same limit, not a case of its own.
+_ML_SPLIT_RE = re.compile(r"(\w+)/split(\d+)")
+_ML_RUN_KEYS = ("case", "arm", "threads", "limit_gib", "at", "rc", "wall_s", "timed_out", "oom_kill", "memory_max",
+                "swap_max")
+# record field -> column, medians over the chosen setting's finished runs. RssAnon and VmHWM are of the process the
+# runner started, for a split query the bash loop: empty there (False); the cgroup's fields include the searches.
+_ML_MEDIANS = (("cg_anon_mib", "cg_anon_mib", True), ("RssAnon_mib", "rss_anon_mib", False),
+               ("VmHWM_mib", "peak_rss_mib", False), ("cg_file_mib", "cg_file_mib", True),
+               ("cg_pagetables_mib", "cg_pagetables_mib", True))
+ML_SEC_DP, ML_MIB_DP = 4, 2  # the runner writes 3 and 1 decimals; a median of two runs needs one more
+MlRun = dict[str, object]
+
+
+def parse_label_dir(spec: str, opt: str) -> tuple[str, Path]:
+    label, sep, path = spec.partition("=")
+    if not sep or not label.strip() or not path.strip():
+        sys.exit(f"{opt} expects LABEL=DIR, got {spec!r}")
+    d = Path(path.strip())
+    if not any(d.glob("*.jsonl")):
+        sys.exit(f"{opt}: no *.jsonl in {d}")
+    return label.strip(), d
+
+
+def _ml_key(r: MlRun) -> tuple[object, ...]:
+    return r.get("case"), r.get("arm"), r.get("threads"), r.get("limit_gib")
+
+
+def _ml_limit(lim: object) -> str:
+    return "none" if lim is None else f"{float(lim):g}"
+
+
+def _ml_result(r: MlRun, parts: int) -> str:
+    """ok; killed: ended by the OOM killer, not at the time cap (rc -9, or 137 from the bash loop of a split query, which
+    passes on its child's 128 + signal); timeout_<N>s: stopped at the time cap after N s; otherwise failed_rc<N>."""
+    if r["rc"] == 0:
+        return "ok"
+    if r["timed_out"]:
+        return f"timeout_{int(float(r['wall_s']))}s"
+    if int(r["oom_kill"]) > 0 and r["rc"] == (137 if parts else -9):
+        return "killed"
+    return f"failed_rc{r['rc']}"
+
+
+def load_memory_limit_rounds(specs: list[tuple[str, Path]]) -> tuple[str, list[list[MlRun]], list[Path]]:
+    """--memory-limit LABEL=DIR, round 1 first: the runs of every DIR/*.jsonl with their job (the file's stem), base
+    case, parts (0 = whole query), result and round. A line without rc (a harness error) is dropped when a later line of
+    its file has the same run (the runner repeats it on restart). Stops on one that stays, two results of a run in one
+    round, an unknown case or arm, and a limit the cgroup did not have. Returns the build label, runs per round, files."""
+    labels = sorted({label for label, _d in specs})
+    if len(labels) != 1:
+        sys.exit(f"--memory-limit: one build per table, got labels {labels}")
+    rounds: list[list[MlRun]] = []
+    files: list[Path] = []
+    for n, (_label, d) in enumerate(specs, 1):
+        runs: dict[tuple[object, ...], MlRun] = {}
+        for p in sorted(d.glob("*.jsonl")):
+            files.append(p)
+            try:
+                lines = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+            except ValueError as exc:
+                sys.exit(f"{p}: not JSON lines: {exc}")
+            for i, r in enumerate(lines, 1):
+                ctx = f"{p}:{i}"
+                if "rc" not in r:
+                    if any("rc" in x and _ml_key(x) == _ml_key(r) for x in lines[i:]):
+                        continue
+                    sys.exit(f"{ctx}: run without a result: {short_note(str(r.get('harness_error', r)))}")
+                if miss := [k for k in _ML_RUN_KEYS if k not in r] + (["sha256"] if r["rc"] == 0 and "sha256" not in r else []):
+                    sys.exit(f"{ctx}: missing {', '.join(miss)}")
+                m = _ML_SPLIT_RE.fullmatch(str(r["case"]))
+                base, parts = (m.group(1), int(m.group(2))) if m else (str(r["case"]), 0)
+                if base not in MEMORY_LIMIT_CASES or r["arm"] not in ARMS:
+                    sys.exit(f"{ctx}: unknown case {r['case']!r} or arm {r['arm']!r} (MEMORY_LIMIT_CASES, ARMS)")
+                lim = r["limit_gib"]
+                if (r["memory_max"], r["swap_max"]) != ("max" if lim is None else str(int(float(lim) * (1 << 30))), "0"):
+                    sys.exit(f"{ctx}: limit {lim} GiB, but the cgroup had memory.max {r['memory_max']}, swap {r['swap_max']}")
+                if _ml_key(r) in runs:
+                    sys.exit(f"{ctx}: second result of {_ml_key(r)} in round {n} ({d})")
+                runs[_ml_key(r)] = {**r, "job": p.stem, "base": base, "parts": parts, "result": _ml_result(r, parts),
+                                    "round": n}
+        rounds.append(list(runs.values()))
+    return labels[0], rounds, files
+
+
+def _ml_tokens(items: list[tuple[int, int, str]]) -> str:
+    """(parts, threads, text) in order -> '16:killed 8:ok; 10 parts 16:ok' (the whole query first)."""
+    return "; ".join(("" if p == 0 else f"{p} parts ") + " ".join(f"{t}:{s}" for q, t, s in items if q == p)
+                     for p in sorted({p for p, _t, _s in items}))
+
+
+def _ml_reference(runs: list[MlRun], case: str) -> tuple[str, str]:
+    """The output a case's runs are compared with, and its name: BLAST+ without a limit; without such a run, BLAST+
+    under a limit, then LOSAT without a limit (whole query, every round). Those runs must all have one output."""
+    ok = [r for r in runs if r["base"] == case and r["result"] == "ok" and r["parts"] == 0]
+    for arm, limited, name in (("ncbi", False, "BLAST+ without a limit"), ("ncbi", True, "BLAST+ under a limit ({} GiB)"),
+                               ("losat", False, "LOSAT without a limit")):
+        ref = [r for r in ok if r["arm"] == arm and (r["limit_gib"] is not None) == limited]
+        if ref:
+            shas = sorted({str(r["sha256"]) for r in ref})
+            if len(shas) != 1:
+                sys.exit(f"memory_limit {case}: the reference runs ({name.format('')}) differ in output: {shas}")
+            return shas[0], name.format(", ".join(sorted({_ml_limit(r["limit_gib"]) for r in ref}, key=float)) if limited else "")
+    return "", ""
+
+
+def build_memory_limit(rounds: list[list[MlRun]], label: str) -> list[dict[str, object]]:
+    """One row per case x program x limit tried in round 1 (limit_gib "none": no limit). Setting = (threads, form). The
+    chosen setting: the shortest median wall time over the finished runs of every round, among the settings that
+    finished in round 1; wall_s, n_runs and the memory columns are its medians. status ok: a setting finished; killed:
+    none did, the OOM killer ended every try; timeout: none did and a try reached the time cap (time_cap_s, threads and
+    form: the longest such try). tried: round 1's tries in order. failed_repeats / failed_repeat_runs: later-round runs (of any setting)
+    that did not finish. same_output: every finished run of the row has the reference's output (_ml_reference)."""
+    finished = {_ml_key(r) for r in rounds[0] if r["result"] == "ok"}
+    if stray := sorted(str(_ml_key(r)) for rnd in rounds[1:] for r in rnd if _ml_key(r) not in finished):
+        sys.exit("--memory-limit: later rounds have runs that did not finish in round 1: " + "; ".join(stray))
+    runs = [r for rnd in rounds for r in rnd]
+    out: list[dict[str, object]] = []
+    for case, (mode, program, db_name, case_label) in MEMORY_LIMIT_CASES.items():
+        ref_sha, ref_name = _ml_reference(runs, case)
+        for arm in ARMS:
+            limits = {r["limit_gib"] for r in rounds[0] if r["base"] == case and r["arm"] == arm}
+            for lim in sorted(limits, key=lambda x: (x is None, x or 0)):
+                ctx = f"memory_limit {case} {arm} {_ml_limit(lim)}"
+                row = [r for r in runs if (r["base"], r["arm"], r["limit_gib"]) == (case, arm, lim)]
+                tries = sorted((r for r in row if r["round"] == 1), key=lambda r: str(r["at"]))
+                fails = [r for r in row if r["round"] > 1 and r["result"] != "ok"]
+                done: dict[tuple[int, int], list[MlRun]] = {}
+                for r in row:
+                    if _ml_key(r) in finished and r["result"] == "ok":
+                        done.setdefault((int(r["parts"]), int(r["threads"])), []).append(r)
+                rec: dict[str, object] = dict.fromkeys(MEMORY_LIMIT_FIELDS, "")
+                rec.update(case=case, case_label=case_label, mode=mode, program=program, db_name=db_name, arm=arm,
+                           limit_gib=_ml_limit(lim), failed_repeats=len(fails),
+                           tried=_ml_tokens([(int(r["parts"]), int(r["threads"]), str(r["result"])) for r in tries]),
+                           failed_repeat_runs=_ml_tokens([(int(r["parts"]), int(r["threads"]),
+                                                           f"{r['result']}@r{r['round']}") for r in fails]),
+                           source=",".join(sorted({str(r["job"]) for r in tries})), build=label)
+                if done:
+                    med = {s: statistics.median(float(r["wall_s"]) for r in rs) for s, rs in done.items()}
+                    best = min(done, key=lambda s: (med[s], s))
+                    if not ref_sha:
+                        sys.exit(f"{ctx}: no reference output (_ml_reference)")
+                    rec.update(status="ok", threads=best[1], form="whole" if best[0] == 0 else f"{best[0]} parts",
+                               wall_s=_fmt(med[best], ML_SEC_DP), n_runs=len(done[best]),
+                               same_output="yes" if all(r["sha256"] == ref_sha for rs in done.values() for r in rs) else "no",
+                               reference=ref_name)
+                    for key, col, split_ok in _ML_MEDIANS:
+                        if best[0] == 0 or split_ok:
+                            if any(key not in r for r in done[best]):
+                                sys.exit(f"{ctx}: a finished run has no {key}")
+                            rec[col] = _fmt(statistics.median(float(r[key]) for r in done[best]), ML_MIB_DP)
+                elif caps := [r for r in tries if str(r["result"]).startswith("timeout_")]:
+                    last = max(caps, key=lambda r: float(r["wall_s"]))
+                    rec.update(status="timeout", time_cap_s=int(float(last["wall_s"])), threads=last["threads"],
+                               form=f"{last['parts']} parts" if last["parts"] else "whole")
+                elif all(r["result"] == "killed" for r in tries):
+                    rec["status"] = "killed"
+                else:
+                    sys.exit(f"{ctx}: no setting finished, and not every try was killed or timed out ({rec['tried']})")
+                out.append(rec)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# whole_tool_memory_limit.tsv (--tool-memory-limit): the smallest memory limit under which each run of whole_tool.tsv
+# finishes. The runner (pipe_memlimit.py) puts the whole tool run, all its processes, in one cgroup v2 scope as above and
+# goes up and down a ladder of limits (LADDER_GIB), one run per limit, writing one JSON line per run to <dir>/<case>.jsonl.
+# ---------------------------------------------------------------------------
+LADDER_GIB = (0.25, 0.375, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32)
+# the runner's verdict -> the table's word. A run counts as finished only with exit status 0, the final output of the
+# published run and no process killed: a tool can end normally with another result after one of its processes was killed.
+TOOL_LIMIT_RESULTS = {
+    "pass": "ok", "oom": "killed", "same_after_oom": "killed_same_output", "differs_after_oom": "killed_other_output",
+    "nooutput_after_oom": "killed_no_output", "timeout_after_oom": "killed_timeout", "timeout_at_limit": "timeout",
+    "fail_rc_at_limit": "error", "nooutput_at_limit": "no_output", "differs_at_limit": "other_output",
+    "oomd_at_limit": "stalled",  # stopped by systemd-oomd: every task waited for memory over half the time for 20 s
+}
+WHOLE_TOOL_LIMIT_FIELDS = [
+    "case", "tool", "threads", "ncbi_smallest_ok_gib", "losat_smallest_ok_gib", "ncbi_largest_failed_gib",
+    "losat_largest_failed_gib", "ncbi_failed_how", "losat_failed_how", "ncbi_cg_anon_mib", "losat_cg_anon_mib",
+    "ncbi_tried", "losat_tried", "source", "build",
+]
+
+
+def build_whole_tool_memory_limit(d: Path, label: str, whole_tool: list[dict[str, object]]) -> list[dict[str, object]]:
+    """One row per case of whole_tool.tsv. smallest_ok: the smallest limit of the ladder at which the run finished;
+    largest_failed: the step below it, empty where the lowest step finished; failed_how: how that run failed; cg_anon:
+    peak anonymous memory of the cgroup in the finished run with the largest limit; tried: every limit tried, ascending.
+    cg_anon counts a page that forked processes share once (*_tree_anon_mib of whole_tool.tsv: once per process). It
+    includes the runner itself, about 9 MiB, and is sampled every 20 ms (the tree sum: up to 0.2 s apart), so it is the
+    higher of the two where little is shared. Stops on a case without a finished ladder in both arms, a run that failed
+    for another reason than its limit, a limit the cgroup did not have, and a finished run without the published output."""
+    if extra := sorted({p.stem for p in d.glob("*.jsonl")} - {str(w["case"]) for w in whole_tool}):
+        sys.exit(f"--tool-memory-limit: {d} has cases that whole_tool.tsv does not: {', '.join(extra)}")
+    out: list[dict[str, object]] = []
+    for w in whole_tool:
+        case, path = str(w["case"]), d / f"{w['case']}.jsonl"
+        if not path.is_file():
+            sys.exit(f"--tool-memory-limit: no {path}")
+        rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        rec: dict[str, object] = {"case": case, "tool": w["tool"], "threads": w["threads"], "source": path.stem, "build": label}
+        for arm in ARMS:
+            ctx = f"{path} {arm}"
+            if not any(r["kind"] == "arm_end" and r["arm"] == arm for r in rows):
+                sys.exit(f"{ctx}: the ladder did not end")
+            last = {float(r["limit_gib"]): r for r in rows if r["kind"] == "try" and r["arm"] == arm}
+            tried: dict[float, str] = {}
+            for lim, r in sorted(last.items()):
+                if r["verdict"] not in TOOL_LIMIT_RESULTS:
+                    sys.exit(f"{ctx} {lim:g} GiB: {r['verdict']} is no result of the limit")
+                if str(r["threads"]) != str(w["threads"]):
+                    sys.exit(f"{ctx} {lim:g} GiB: {r['threads']} threads, whole_tool.tsv has {w['threads']}")
+                if r["limit_bytes"] != int(lim * (1 << 30)) or (
+                        r["verdict"] != "oomd_at_limit" and (r["memory_max"], r["swap_max"]) != (str(r["limit_bytes"]), "0")):
+                    sys.exit(f"{ctx} {lim:g} GiB: the cgroup had memory.max {r.get('memory_max')}, swap {r.get('swap_max')}")
+                if r["verdict"] == "pass" and (r["rc"] != 0 or r["oom_kill"] or r["output_sha16"] != r["published_sha16"]):
+                    sys.exit(f"{ctx} {lim:g} GiB: finished without the published output or with a killed process")
+                tried[lim] = TOOL_LIMIT_RESULTS[r["verdict"]]
+            ok = min((g for g, v in tried.items() if v == "ok"), default=None)
+            if ok is None:
+                sys.exit(f"{ctx}: finished at no limit ({tried})")
+            below = LADDER_GIB[LADDER_GIB.index(ok) - 1] if ok != LADDER_GIB[0] else None
+            if below is not None and below not in tried:
+                sys.exit(f"{ctx}: finished at {ok:g} GiB, but {below:g} GiB was not tried")
+            rec[f"{arm}_smallest_ok_gib"] = f"{ok:g}"
+            rec[f"{arm}_largest_failed_gib"] = "" if below is None else f"{below:g}"
+            rec[f"{arm}_failed_how"] = "" if below is None else tried[below]
+            top = max(g for g, v in tried.items() if v == "ok")
+            rec[f"{arm}_cg_anon_mib"] = f"{float(last[top]['cg_anon_peak_mib']):.1f}"
+            rec[f"{arm}_tried"] = " ".join(f"{g:g}:{v}" for g, v in tried.items())
+        out.append(rec)
+    return out
+
+
+def write_only(ap: argparse.ArgumentParser, args: argparse.Namespace, base: Path) -> int:
+    """--only memory_limit / whole_tool_memory_limit: that table and its metadata.json entries (v22_sources,
+    input_checksums) in --out, as a full build with the same input option writes them; every other table and metadata
+    value stays as it is. whole_tool_memory_limit takes its cases from --out's whole_tool.tsv."""
+    table = args.only
+    dest = "tool_memory_limit" if table == "whole_tool_memory_limit" else table
+    opt = f"--{dest.replace('_', '-')}"
+    if given := sorted(f"--{k.replace('_', '-')}" for k, v in vars(args).items()
+                       if k not in ("only", "out", dest) and v != ap.get_default(k)):
+        sys.exit(f"--only {table} writes no other table; drop {', '.join(given)}")
+    if not getattr(args, dest):
+        sys.exit(f"--only {table} needs {opt}")
+    meta_path = args.out / "metadata.json"
+    if not meta_path.is_file():
+        sys.exit(f"--only {table} updates {meta_path}, which does not exist (run a full build first)")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if table == "memory_limit":
+        fields = MEMORY_LIMIT_FIELDS
+        label, rounds, files = load_memory_limit_rounds([parse_label_dir(s, opt) for s in args.memory_limit])
+        rows = build_memory_limit(rounds, label)
+    else:
+        fields = WHOLE_TOOL_LIMIT_FIELDS
+        label, d = parse_label_dir(args.tool_memory_limit, opt)
+        files = sorted(d.glob("*.jsonl"))
+        rows = build_whole_tool_memory_limit(d, label, [dict(r) for r in read_tsv(args.out / "whole_tool.tsv")])
+    name = f"{table}.tsv"
+    sources = meta.setdefault("v22_sources", {})
+    others = {s["input"] for t, srcs in sources.items() if t != name for s in srcs}
+    checksums = meta["input_checksums"]
+    for s in sources.get(name, []):
+        if s["input"] not in others:
+            checksums.pop(s["input"], None)
+    checksums.update(collect_input_checksums(files, base))
+    sources[name] = [{"input": sanitize_input_key(p, base), "build": label} for p in files]
+    for t in ("memory_limit.tsv", "whole_tool_memory_limit.tsv"):  # a full build has these two last, in this order
+        if t in sources:
+            sources[t] = sources.pop(t)
+            for s in sources[t]:
+                checksums[s["input"]] = checksums.pop(s["input"])
+    write_tsv(args.out / name, fields, rows)
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {args.out / name} ({len(rows)} rows) and its metadata.json entries")
+    return 0
 
 
 # Spec v2.2 Suite F2 / F4 rows (run_tier1_bench.py suite_f2 / suite_f4, passed with --tier1) -> the two heuristics
@@ -2621,12 +2925,25 @@ def main() -> int:
     ap.add_argument("--scop-tsv", type=Path, help="SCOPe40 F1_scop_blastp.tsv for scop_auc1.tsv")
     ap.add_argument("--scop-sha256", default=SCOP_SHA256, help="expected sha256 of --scop-tsv")
     ap.add_argument("--provisional-label", help="written to metadata.json provisional_label (pilot builds)")
+    ap.add_argument("--memory-limit", action="append", default=[], metavar="LABEL=DIR",
+                    help="memory-limit runs (memlimit.py DIR/*.jsonl, LABEL = build label) for memory_limit.tsv; "
+                         "repeatable: round 1 first, then the repeat rounds")
+    ap.add_argument("--tool-memory-limit", metavar="LABEL=DIR",
+                    help="published tools under a memory limit (pipe_memlimit.py DIR/*.jsonl, LABEL = build label) for "
+                         "whole_tool_memory_limit.tsv; needs --suite-e")
+    ap.add_argument("--only", choices=["memory_limit", "whole_tool_memory_limit"],
+                    help="write only this table and its metadata.json entries into --out, leaving the rest as it is")
     ap.add_argument("--tier1-only", action="store_true",
                     help="build every table from this run set's files only (--tier1, --suite-e, --subset-builds, "
                          "--scop-tsv, --manifest), never from J2 / ext / wasm CSV / toolmt / drop-in / 2026-10-14 "
                          "UniRef50 / 2026-10-31 SILVA rows; every planned Tier 1 (case, threads, arm) needs counted "
                          "rows and every row must carry the --losat-commit build")
     args = ap.parse_args()
+    if args.only:
+        return write_only(ap, args, base)
+    ml_specs = [parse_label_dir(s, "--memory-limit") for s in args.memory_limit]
+    tl_label, tl_dir = parse_label_dir(args.tool_memory_limit, "--tool-memory-limit") if args.tool_memory_limit else ("", None)
+    tl_files = sorted(tl_dir.glob("*.jsonl")) if tl_dir is not None else []
 
     if args.tier1_only:
         refused = [f"--{o.replace('_', '-')}" for o in TIER1_ONLY_REFUSED if getattr(args, o) != ap.get_default(o)]
@@ -2664,6 +2981,13 @@ def main() -> int:
         scop_sha = sha256_file(args.scop_tsv)
         if scop_sha != args.scop_sha256:
             sys.exit(f"sha256 of {args.scop_tsv} is {scop_sha}, expected {args.scop_sha256}")
+    ml_label, ml_rounds, ml_files = load_memory_limit_rounds(ml_specs) if ml_specs else ("", [], [])
+    if ml_specs and args.tier1_only and not is_commit_prefix(ml_label, args.losat_commit):
+        sys.exit(f"--tier1-only: --memory-limit label {ml_label!r} is not a prefix of --losat-commit {args.losat_commit!r}")
+    if tl_dir is not None and not suite_e_specs:
+        sys.exit("--tool-memory-limit needs --suite-e")
+    if tl_dir is not None and args.tier1_only and not is_commit_prefix(tl_label, args.losat_commit):
+        sys.exit(f"--tier1-only: --tool-memory-limit label {tl_label!r} is not a prefix of --losat-commit {args.losat_commit!r}")
     tier1: Tier1Keyed = {}
     heur_v22: dict[str, Tier1Keyed] = {s: {} for s in HEURISTIC_SUITE_ARMS}
     skipped_suites: dict[str, int] = {}
@@ -2716,7 +3040,7 @@ def main() -> int:
     input_files = [
         *([j_n16_path, *j_n1_paths, j_inputs_path, ext_n0_path, ext_n1_path, ext_inputs_path, ext_bp_path]
           if old_inputs else []),
-        *wasm_csv_paths, *dt_source_paths, *dt_sha_paths, *heur_paths, *v22_paths,
+        *wasm_csv_paths, *dt_source_paths, *dt_sha_paths, *heur_paths, *v22_paths, *ml_files, *tl_files,
     ]
     input_checksums = collect_input_checksums(input_files, base)
 
@@ -2982,6 +3306,13 @@ def main() -> int:
         scop_rows = build_scop_auc1(args.scop_tsv, core_label if args.tier1_only else None)
         v22_tables["scop_auc1"] = (SCOP_FIELDS + ["run_days"] if args.tier1_only else SCOP_FIELDS, scop_rows)
         v22_sources["scop_auc1.tsv"] = [{"input": sanitize_input_key(args.scop_tsv, base), "build": str(scop_rows[0]["build"])}]
+    if ml_specs:
+        v22_tables["memory_limit"] = (MEMORY_LIMIT_FIELDS, build_memory_limit(ml_rounds, ml_label))
+        v22_sources["memory_limit.tsv"] = _src(ml_files, ml_label)
+    if tl_dir is not None:
+        v22_tables["whole_tool_memory_limit"] = (
+            WHOLE_TOOL_LIMIT_FIELDS, build_whole_tool_memory_limit(tl_dir, tl_label, v22_tables["whole_tool"][1]))
+        v22_sources["whole_tool_memory_limit.tsv"] = _src(tl_files, tl_label)
     for name, (_fields, rows) in v22_tables.items():
         v22_counts.append(f"{name}={len(rows)}")
 

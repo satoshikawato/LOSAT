@@ -318,6 +318,9 @@ pub(super) fn open_database(
         &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive),
         program,
     )?
+    .reading_tax_names(
+        crate::algorithm::common::database::TaxNameReads::NONE.of_formats([outfmt_bytes]),
+    )
     .showing_gis(args.show_gis)
     .after_calls(args.first_query_ordinal > 0)
     .keeping_scope(
@@ -453,7 +456,9 @@ impl ArchiveBatch<'_> {
                         // The archive reads no title besides the Seq-aligns' (no prefetch;
                         // RPSTBLASTN still stays `Reports`).
                         ReportedAsks::of_archive(options),
-                        (&mut *diagnostics, Some(handle)),
+                        (&mut *diagnostics, Some(handle), &mut |read, diagnostics| {
+                            read.write(diagnostics, Some(handle))
+                        }),
                     )? {
                         None => ReportedSubjects::default(),
                         Some(titles) => ReportedSubjects::for_batch(
@@ -467,7 +472,7 @@ impl ArchiveBatch<'_> {
                             false,
                             false,
                             false,
-                            false,
+                            crate::algorithm::common::database::JoinedHits::default(),
                             false,
                             crate::report::tabular::PrintedIds::default(),
                             false,
@@ -476,11 +481,15 @@ impl ArchiveBatch<'_> {
                                 batch: Some(queries_before),
                                 prefetch_fails: false,
                             },
-                            usize::MAX,
+                            (usize::MAX, false),
                             (crate::report::db_subject::FormatThrow::Unread, None),
                             // The archive writes no table.
                             crate::algorithm::common::database::HolderTables::default(),
-                            &crate::seqid::relation::QueryIndex::default,
+                            &crate::algorithm::common::database::PrefetchQueries::new(
+                                0,
+                                Some(queries_before),
+                                &crate::seqid::relation::QueryIndex::default,
+                            ),
                         )
                         .map_err(reported_error)?,
                     };
@@ -488,6 +497,8 @@ impl ArchiveBatch<'_> {
                         reported.refuse_ids_of_queries(
                             results,
                             options.gapped,
+                            // NCBI cuts no list of the archive.
+                            (usize::MAX, true),
                             (
                                 queries_before,
                                 &crate::blastinput::query_batch::BatchQueries::Shown(scopes),

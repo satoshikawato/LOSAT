@@ -125,12 +125,15 @@ pub use crate::report::log_inputs::SearchDatabases;
 /// BLASTN's `-filtering_db` and a strategy's repeat filter database with the reads of their
 /// sequences alone, `DbUse::REPEATS`: the repeat search looks up no Seq-id nor name of its hits;
 /// `report::log_inputs::db_use`), and the taxonomy files that the search looks for along the
-/// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` for a search of a database or one whose
-/// report looks every taxid up, the `taxdb.btd` beside it where it looks names up,
-/// `seqdb::TaxonomyRead`, and `taxonomy4blast.sqlite3` for a
-/// taxonomy filter that is widened), as the command line's refusal of `-logfile` reads them (lines
-/// WQA D19b, D26, D35). The databases of an imported strategy are opened as the type of its
-/// program's subjects (line RG-F item F2f).
+/// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` for a search that loads the subjects of
+/// a database or whose report looks every taxid up, the `taxdb.btd` beside it where it looks names
+/// up, `seqdb::TaxonomyRead`, and `taxonomy4blast.sqlite3` for a taxonomy filter that is widened),
+/// as the command line's refusal of `-logfile` reads them (lines WQA D19b, D26, D35). The answer is
+/// for the `-outfmt` of `arguments`, as for the shown command: a run of LOSAT Web writes its
+/// program's own formats (0, 6 and 7) beside it, so its engine looks for the name database at 8, 9,
+/// 11 and 12 too. That is safe: its log goes to a stream of the run's, never into the run's
+/// directory, where the engine would find it. The databases of an imported strategy are opened as
+/// the type of its program's subjects (line RG-F item F2f).
 pub fn search_database_read_files(
     program: crate::api::Program,
     arguments: &[&str],
@@ -978,22 +981,32 @@ pub fn report_counts_of(
     crate::api::report_counts_of(command, outfmt)
 }
 
-// psiblast's archive that shares a search of rounds with other formats, through the one owner of a
-// format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
+// psiblast's archive that shares a search that makes a PSSM with other formats, through the one
+// owner of a format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
 // how it ended (`joined_ends`) and its run alone (`rerun_archives`), which `web/adapter` runs for
-// LOSAT Web's archive as `api::run` does for a joined archive.
-pub use crate::api::alone::{joined_archives_of, joined_ends, rerun_archives};
+// LOSAT Web's archive as `api::run` does for a joined archive; and the command of the run alone of
+// a format that a search cannot serve (`alone_command`, for `ReportOutputs::search_formats_alone`,
+// which LOSAT Web's searches run as `api::run`'s).
+pub use crate::api::alone::{alone_command, joined_archives_of, joined_ends, rerun_archives};
+
+/// The error of a format's run alone whose command LOSAT Web's adapter could not make again (its
+/// argv parsed again for that run, `alone_command`): the text `text`, as the engine's own errors of
+/// a text come (`anyhow::Error::msg`), for the run alone's result and the format's refusal, whose
+/// error type `web/adapter` does not name.
+pub fn alone_command_error(text: String) -> anyhow::Error {
+    anyhow::Error::msg(text)
+}
 
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command
 // line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the
 // pool that the searches of one argv share, and the routing of their outputs (`api/local_blast.rs`).
 pub use crate::api::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+    common_lines, run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink, PhiOccurrence,
-    ReportOutputs, ReportedSubject,
+    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool, AlonePosts,
+    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, LaterPosts, OutputSink,
+    PhiOccurrence, ReportOutputs, ReportedSubject,
 };
 pub use crate::report::blast_xml2::SideFileSink;
 pub use crate::report::subject_scores::{SubjectScores, TableRow};

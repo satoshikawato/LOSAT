@@ -97,8 +97,7 @@ fn a_number_of_index_volumes_that_the_text_read_cuts_is_refused() {
 /// RL4 item mbidx-later-volume-unopenable, probe case `old.v2` with NCBI BLAST+ 2.17.0: exit
 /// status 2) ends the volumes there: the index loads with the volumes before it and keeps
 /// `CIndexedDb_Old::PreSearch`'s exception, which `CATCH_ALL` reports as an indexed database error
-/// with exit status 2. A new-style index keeps LOSAT's refusal here (in a run such a volume is
-/// refused before, at its OID count, which NCBI reads undefined).
+/// with exit status 2. A new-style index does not read its volumes here.
 #[cfg(unix)]
 #[test]
 fn an_old_style_index_volume_that_does_not_open_fails_as_ncbis_presearch() {
@@ -153,16 +152,11 @@ fn an_old_style_index_volume_that_does_not_open_fails_as_ncbis_presearch() {
         ]
         .concat()
     );
-    let refusal = loaded(false)
+    let index = loaded(false)
         .into_index()
-        .expect_err("a new-style index volume that does not open is refused");
-    assert!(
-        refusal.starts_with(&format!(
-            "a MegaBLAST index volume that LOSAT does not read ({}: ",
-            second.display()
-        )),
-        "{refusal}"
-    );
+        .expect("a new-style index volume is read where the search reaches it");
+    assert_eq!(index.volumes.len(), 2);
+    assert!(index.load_failure.is_none());
     std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 

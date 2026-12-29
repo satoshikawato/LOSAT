@@ -7,6 +7,7 @@ import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
 import { Availability } from './application/availability';
 import { BlastFormatterDraft } from './application/blast-formatter-draft';
+import { Candidates } from './application/candidates';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
 import { CountsLoader } from './application/counts';
@@ -16,6 +17,8 @@ import { MaskingDraft } from './application/masking-draft';
 import { ReleaseUpdates } from './application/release';
 import { ResultsBrowser } from './application/results';
 import { SelfTest } from './application/self-test';
+import { isToolRun } from './application/run-kept';
+import { SequenceFiles } from './application/sequence-files';
 import { SessionFiles } from './application/session-files';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
@@ -52,6 +55,10 @@ export interface App {
   readonly subjectDatabase: SubjectDatabase;
   /** What the results screen shows (application/results.ts). */
   readonly results: ResultsBrowser;
+  /** The FASTA files of HSPs: "Download" in the Descriptions and the Alignments, and the candidates' (application/sequence-files.ts). */
+  readonly sequenceFiles: SequenceFiles;
+  /** HSPs collected from the results of completed runs (application/candidates.ts). */
+  readonly candidates: Candidates;
   /** Wake lock, the warning before leaving, and the check after the page was hidden. */
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
@@ -97,10 +104,11 @@ export function createApp(options: AppOptions = {}): App {
     ENGINE_ASSETS === null
       ? { path: 'fake' as const, engineBuild: 'fake-engine' }
       : { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS.serial) };
+  const downloader = options.downloader ?? browserDownloader;
   const coordinator = new Coordinator({
     engine,
     data,
-    downloader: options.downloader ?? browserDownloader,
+    downloader,
     now: () => Date.now(),
     newRunId: () => crypto.randomUUID(),
     digest: sha256Hex,
@@ -191,13 +199,32 @@ export function createApp(options: AppOptions = {}): App {
     describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,
   });
+  const sequenceFiles = new SequenceFiles({
+    runs: coordinator.state,
+    residues: {
+      run: (runId) => {
+        const run = coordinator.state.get().runs.find((each) => each.snapshot.runId === runId);
+        return run === undefined || isToolRun(run) ? undefined : run;
+      },
+      lettersTurn: (runId, until) => coordinator.lettersTurn(runId, until),
+      data,
+    },
+    data,
+    downloader,
+  });
+  const candidates = new Candidates({ runs: coordinator.state, files: sequenceFiles, now: () => Date.now() });
   const attention = new Attention({
     page: browserPage,
     runs: coordinator.state,
     draft: draft.state,
     tools,
+    candidates: candidates.state,
     probe: () => data.storageInfo(),
-    checkStored: () => data.checkStoredResults(),
+    checkStored: async () => {
+      const check = await data.checkStoredResults();
+      candidates.resultsLost(check);
+      return check;
+    },
     now: () => Date.now(),
   });
   // What the self-test runs loads when the user starts it, with the records and the table of the expected outputs.
@@ -236,6 +263,8 @@ export function createApp(options: AppOptions = {}): App {
     counts,
     subjectDatabase,
     results,
+    sequenceFiles,
+    candidates,
     attention,
     availability,
     selfTest,

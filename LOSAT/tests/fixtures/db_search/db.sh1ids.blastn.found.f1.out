@@ -1,0 +1,125 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: s
+           6 sequences; 4,500 total letters
+
+
+
+Query= AAA00001 badÅtitle
+
+Length=330
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 rec0                                                       610     2e-178
+fill0 filler0                                                         527     2e-153
+AAA00001 Unknown                                                      444     2e-128
+fill1 filler1                                                         322     1e-91 
+AAA00001.2 rec2                                                       250     6e-70 
+fill2 filler2                                                         233     6e-65 
+
+
+
+AAA00001    1    CGTGTTCGTCGTACCTGGCACGGTACCTCTTACGGTGAACGTCTGTTCGACGTTTGCTAC  60
+AAA00001.1  1    ............................................................  60
+fill0       1    ........................GA....GTT...........................  60
+AAA00001    1    ............................................................  60
+fill1       430           .........GTT............CAC.............-.TG.....CT  480
+                                                                         \   
+                                                                         |   
+                                                                         A
+AAA00001.2  421  ..........AG............TA....CGT.......AG...CCG............  480
+fill2       22                        .....................--........AC...CCG  60
+                                                                \\           
+                                                                ||           
+                                                                G|
+                                                                 |           
+                                                                 T
+
+AAA00001    61   CCGCGTTACGGTTACGCTACCGACTGCTGCCACATTTACGCTCGTATGCGTTGGCACACC  120
+AAA00001.1  61   ............................................................  120
+fill0       61   ............................................................  120
+AAA00001    61   ...-CG.T....................................................  120
+                         \                                                   
+                         |                                                   
+                         A
+fill1       481  ..................TT.TGG........................GC..........  540
+AAA00001.2  481  ............G.A...-.GT.T............CCG.....................  540
+                                        \                                    
+                                        |                                    
+                                        T
+fill2       61   .........AAA.G.AAC....GT......A..CAC...............C.T......  120
+
+AAA00001    121  ATTCTGTCTGCTGACCGTAAACAGGTTGACAAAATGATTACCCTGGCTGACTGGGAACCG  180
+AAA00001.1  121  ............................................................  180
+fill0       121  ............TG...................G.T........................  180
+AAA00001    121  ............................................................  180
+fill1       541  ......GT...................CCG.........CAG..-..C.C.GACC.T...  600
+                                                                         \   
+                                                                         |   
+                                                                         T
+AAA00001.2  541  CCG...C.G...A..GT...........................-C.G...AAA...G.T  600
+                                                           \                 
+                                                           |                 
+                                                           T
+fill2       121  ...T.C...T........C.CA.A....CT......G.......................  180
+
+AAA00001    181  GAACTGCCGGACGCTGCTCACCACTGCTCTCCGCCGCAGGACTGGCACAAAATGGACCTG  240
+AAA00001.1  181  ............................................................  240
+fill0       181  ...............AAA......CA.....T............................  240
+AAA00001    181  ............................................................  240
+fill1       601  ......TTC......AAC..........................................  660
+AAA00001.2  601  ................AA...A..ATT......AT..............CC...T..-..  659
+fill2       181  -...-...C............T.........A.GTT........................  240
+                        \\                                                   
+                        ||                                                   
+                        T|
+                         |                                                   
+                         A
+
+AAA00001    241  ATGGCTCAGGAATTCATTGAAGCTTGCCGTTCTGGTGTTCACCGTACCCACTTCCAGCCG  300
+AAA00001.1  241  ............................................................  300
+fill0       241  ............................................................  300
+AAA00001    241  ............................................................  300
+fill1       661  .............A....................AA...............A.T......  720
+AAA00001.2  661  .CC....T...........................................C.G......  720
+                 \                                                           
+                 |                                                           
+                 C
+fill2       241  .......GT......TAC......AAA.........AAA......CA.............  300
+
+AAA00001    301  GAACCGCAGCACGCTAAATGGCTGGCTCAC  330
+AAA00001.1  301  ..............................  330
+fill0       301  ..............................  330
+AAA00001    301  ........................        324
+fill1       721  ........................        744
+AAA00001.2  721  .CT.......TG...C.C......        744
+fill2       301  ............C.G...G.T.........  330
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1401774
+
+
+  Database: s
+    Posted date:  Dec 28, 2026  12:55 AM
+  Number of letters in database: 4,500
+  Number of sequences in database:  6
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

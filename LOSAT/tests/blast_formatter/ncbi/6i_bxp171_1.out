@@ -1,0 +1,78 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: p.fa
+           3 sequences; 481 total letters
+
+
+
+Query= XP_000001.1 protein record of the query id
+
+Length=171
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+m1 minus frame protein                                                291     2e-107
+f1 plus protein                                                       179     5e-63 
+XP_000001.1 protein record of the query id                            57.4    3e-16 
+
+
+
+For reading frame +1 of query sequence:
+
+XP_000001.1  170  RPRYITHDCKRLTALRHNFPKSWANLWGVPTLHNIMMWYTKVRKASVQLFSMMWMILGQF  111
+m1           1    .E.QVWCRRVPS.SNWAPLSSTDNTRRISCLAQGNNTASDFANCR.QGIXLDAGGPDAND  60
+
+XP_000001.1  110  CQPSPVDGQPYHEEDRNTMERCFPTCTNGNTCPQKSIWYPCMDCGIWVKKINPPKPIEFQ  51
+m1           61   NRS.RRIXLGSXQNNXEDKRHGRRMPYR.GPYERNXGVLVFRIEVTSPTIRSGCNVAP.S  120
+
+XP_000001.1  50   LLKGGWEFFIYHLERKRHFMWMCWWCDVYG  21
+m1           121  CETCSGAC.QGAVGPQSFNEPEECCQGTAM  150
+
+For reading frame +2 of query sequence:
+
+XP_000001.1  95   RDEEHYPQGDVPSPQCFQGLIMWMMSFLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNH  154
+f1           29   MWMF.RKRELHYIFFEWG.KLLQFEIPKPPNIAHMVHPDWAFVAHGACIPNCFAMNQAKC  88
+XP_000001.1  29   MWMF.RKRELHYIFFEWG.KLLQFEIPKPPN                               59
+
+XP_000001.1  155  RLATLRKCDHTIYRPRR-------------------------------------------  214
+f1           89   DEWNDYHLHQAHRC.T.YDGYGNWASQKRYYEPERGMRSDGY                    130
+
+XP_000001.1  215  ------------------------------------------------------------  274
+
+XP_000001.1  275  ------------------------------------------------------------  334
+
+XP_000001.1  335  ------------------------------------------------------------  394
+
+XP_000001.1  395  --------------------------------------------------------  450
+m1           90                                                GPYERNXGVLV  100
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 43043
+
+
+  Database: p.fa
+    Posted date:  Dec 23, 2026  3:48 PM
+  Number of letters in database: 481
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

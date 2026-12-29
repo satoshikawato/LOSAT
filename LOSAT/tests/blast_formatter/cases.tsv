@@ -2353,18 +2353,16 @@ of6_d43n_hspnum_int_only	-archive in/d43n_hspnum_int_only.asn -outfmt 6
 of7_d43n_hspnum_int_only	-archive in/d43n_hspnum_int_only.asn -outfmt 7
 pw0_d43n_int_nd0	-archive in/d43n_int.asn -num_descriptions 0
 qa1_d43n_int_nd0	-archive in/d43n_int.asn -outfmt 1 -num_descriptions 0
-# Rows from pw0_l2_apart_nd0 on (line WQA item D63 review r1 L2, ad-WQA-55, 2026-12-08): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py (two runs identical). Inputs by web-qa-20261119/fix-d63/l2/mk_l2.py from in/bx_subj.asn (its Seq-aligns a0 and a1 of Subject_1, a2 and a3 of Subject_2, a4 and a5 of Subject_3): in/l2_apart.asn = a0, a2, a3, a1, a4, a5 (a later run of Subject_1 after that of Subject_2); in/l2_apart_int.asn = l2_apart.asn with the two bit_scores of Subject_2 integers (NCBI reads a bit_score as a real; only the alignment display reads them: its "alignment skipped" lines); in/l2_apart_hspnum_int.asn = l2_apart_int.asn with seq_hspnum 1 on the first Seq-align of Subject_2 (the description table takes its row from the seq_ scores); in/l2_s3split.asn = a4, a0, a1, a2, a3, a5. NCBI's alignment display writes the heading of a Seq-align only where its subject id does not Match that of the alignment it showed last (previousId, set after each alignment it shows, kept over those it skips): the later run of Subject_1 after the two skipped alignments of Subject_2 gets no heading (and no -html anchor, rank or links); after a shown Subject_2 (pw0_l2_apart_nd0) it gets its heading again. With -sorthits 1 the two runs of Subject_3 come next to each other: one heading (with the description table NCBI also merges the two runs into one row and one subject of -num_alignments, which these rows do not cover). Exit status 0 in each.
+# Rows from pw0_l2_apart_nd0 on (line WQA item D63 review r1 L2, ad-WQA-55, 2026-12-08): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py (two runs identical). Inputs by web-qa-20261119/fix-d63/l2/mk_l2.py from in/bx_subj.asn (its Seq-aligns a0 and a1 of Subject_1, a2 and a3 of Subject_2, a4 and a5 of Subject_3): in/l2_apart.asn = a0, a2, a3, a1, a4, a5 (a later run of Subject_1 after that of Subject_2); in/l2_apart_int.asn = l2_apart.asn with the two bit_scores of Subject_2 integers (NCBI reads a bit_score as a real; only the alignment display reads them: its "alignment skipped" lines); in/l2_apart_hspnum_int.asn = l2_apart_int.asn with seq_hspnum 1 on the first Seq-align of Subject_2 (the description table takes its row from the seq_ scores); in/l2_s3split.asn = a4, a0, a1, a2, a3, a5. NCBI's alignment display writes the heading of a Seq-align only where its subject id does not Match that of the alignment it showed last (previousId, set after each alignment it shows, kept over those it skips): the later run of Subject_1 after the two skipped alignments of Subject_2 gets no heading (and no -html anchor, rank or links); after a shown Subject_2 (pw0_l2_apart_nd0) it gets its heading again. With -sorthits 1 the two runs of Subject_3 come next to each other: one heading (with the description table NCBI also merges the two runs into one row and one subject of -num_alignments: the rows from pw0_l2_s3split_sh1 on). Exit status 0 in each.
 pw0_l2_apart_nd0	-archive in/l2_apart.asn -num_descriptions 0
 pw0_l2_apart_int_nd0	-archive in/l2_apart_int.asn -num_descriptions 0
 pw0_l2_apart_int_nd0_html	-archive in/l2_apart_int.asn -num_descriptions 0 -html
 pw0_l2_apart_hspnum_int	-archive in/l2_apart_hspnum_int.asn
 pw0_l2_apart_hspnum_int_html	-archive in/l2_apart_hspnum_int.asn -html
 pw0_l2_apart_hspnum_int_na3	-archive in/l2_apart_hspnum_int.asn -num_alignments 3
-# Refused since dev #1936 (one subject Bioseq in two hits under a sort of -sorthits or -sorthsps; refused/pw0_l2_s3split_sh1_nd0.err, REFUSED_ROWS); NCBI's bytes in ncbi/ stay as the record; D63-sh1 lifts the refusal with NCBI's join (WQA DECISIONS 204).
 pw0_l2_s3split_sh1_nd0	-archive in/l2_s3split.asn -sorthits 1 -num_descriptions 0
 # Rows from pw0_l4_reg_apart_int_nd0_html on (line WQA item D63 review r3 L1, L2, L3, ad-WQA-55, 2026-12-08): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d63/l4/probe_l4.py (two runs identical; a row's leading NAME=value words are the run's variables). pw0_l4_reg_*: FMTCFG names conf/malformed.ini, whose read throws, so with -html every heading's id link throws and NCBI writes each alignment's "alignment skipped" line: no alignment is written, so none continues another (in/l2_apart_int.asn, in/l2_s3split.asn of the rows above). Inputs by web-qa-20261119/fix-d63/l4/mk_l4.py from in/bx_subj.asn: in/l4_gb_int.asn = bx_subj.asn with GenBank ids AAA00001.1 to AAA00003.1 (links with blast_rank) and the two bit_scores of Subject_2 integers: the heading of AAA00003.1 after the skipped alignments of AAA00002.1 has blast_rank 2 (NCBI's display counts only the headings it writes). in/l4_y_a.asn, l4_y_b.asn, l4_y_rev.asn: Subject_1's Bioseq holds the ids AAA00001.1 and AAA00001.2, its Seq-aligns have the ids X = AAA00001 (no version), X.1 or X.2 (X matches X.1 and X.2, which do not match each other), Subject_2's bit_scores are integers: a = X, X.1, Subject_2, Subject_2, X.2, Subject_3 (the heading of X.2 again: X.2 does not match X.1, the id of the alignment written last), b = X.1, Subject_2, Subject_2, X (bit_score an integer, skipped), X.2, Subject_3 (again a heading), rev = X.1, X, Subject_2, Subject_2, X.2, Subject_3 (no heading for X.2: it matches X). Exit status 0 in each.
 pw0_l4_reg_apart_int_nd0_html	FMTCFG=conf/malformed.ini -archive in/l2_apart_int.asn -num_descriptions 0 -html
-# Refused since dev #1936 (one subject Bioseq in two hits under a sort of -sorthits or -sorthsps; refused/pw0_l4_reg_s3split_sh1_nd0_html.err, REFUSED_ROWS); NCBI's bytes in ncbi/ stay as the record; D63-sh1 lifts the refusal with NCBI's join (WQA DECISIONS 204).
 pw0_l4_reg_s3split_sh1_nd0_html	FMTCFG=conf/malformed.ini -archive in/l2_s3split.asn -sorthits 1 -num_descriptions 0 -html
 pw0_l4_gb_int_nd0_html	-archive in/l4_gb_int.asn -num_descriptions 0 -html
 pw0_l4_y_a_nd0	-archive in/l4_y_a.asn -num_descriptions 0
@@ -2373,7 +2371,6 @@ pw0_l4_y_b_nd0	-archive in/l4_y_b.asn -num_descriptions 0
 pw0_l4_y_rev_nd0	-archive in/l4_y_rev.asn -num_descriptions 0
 # Rows from pw0_r4_skip_nd0 on (line WQA item D63 review r4a L1, ad-WQA-56, 2026-12-08): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d63/l4/probe_l4.py (two runs identical). Inputs by web-qa-20261119/fix-d63/r4/mk_r4.py from in/bx_subj.asn: Subject_1's Bioseq id is gb|AAA00001.1|NAME, its Seq-aligns carry N = gb||NAME (a name only), XN = gb|AAA00001.1|NAME or X1 = gb|AAA00001.1 (N matches XN by the name, XN matches X1 by the accession, N does not match X1). in/r4_skip.asn = X1, XN, X1 (bit_score an integer, skipped), Subject_2, Subject_2 (both skipped), N, Subject_3: no heading for N, which matches XN, the alignment written last (inside the run of X1). in/r4_hsp.asn = N, XN, N, Subject_2, Subject_2, X1, Subject_3: -sorthits 1 -sorthsps 1 show the first run as N, N, XN and the run of X1 after it, without a heading (X1 matches XN). Exit status 0 in each.
 pw0_r4_skip_nd0	-archive in/r4_skip.asn -num_descriptions 0
-# Refused since dev #1936 (one subject Bioseq in two hits under a sort of -sorthits or -sorthsps; refused/pw0_r4_hsp_sh1_hs1_nd0.err, REFUSED_ROWS); NCBI's bytes in ncbi/ stay as the record; D63-sh1 lifts the refusal with NCBI's join (WQA DECISIONS 204).
 pw0_r4_hsp_sh1_hs1_nd0	-archive in/r4_hsp.asn -sorthits 1 -sorthsps 1 -num_descriptions 0
 # Rows from pw0_r5_bits_nd0 on (line WQA item D63 review r5m L1, ad-WQA-57, 2026-12-08): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws was down), by web-qa-20261119/fix-d63/l1m/probe_l1.py (two runs identical). Inputs by web-qa-20261119/fix-d63/l1m/mk_r5.py from in/r_bn_subjlcl.asn (blastn, -db in/db/s3gb; its second Seq-align's subject is the local id nowhere, which neither the request nor the database holds): in/r5_bits.asn gives that Seq-align an integer bit_score (NCBI reads a real), in/r5_noid.asn one more score without an id; in/r5_bits1.asn and in/r5_noid1.asn hold that Seq-align alone. Where only the alignment display would read those scores (-num_descriptions 0, without a sort or under -sorthits 1 with one hit), NCBI skips the alignment at the subject's sequence before it reads them ('Sequence with id nowhere no longer exists in database...alignment skipped', exit status 0); where the description table or the sort reads them (the default -num_descriptions; -sorthits 1 with three hits), the report ends after the query's preamble with an invalid archive (exit status 1). LOSAT refuses refused_r5_noid1_sh1 (a Seq-align whose seq_ scores do not read, under a sort where the table runs).
 pw0_r5_bits_nd0	-archive in/r5_bits.asn -num_descriptions 0
@@ -3569,7 +3566,6 @@ r_bn_subjlcl_gis3	-archive in/r_bn_subjlcl.asn -outfmt 3 -show_gis
 6hd_db_ctl_0	-archive in/6hd_db_ctl.asn -outfmt 0
 6hd_db_ctl_0h	-archive in/6hd_db_ctl.asn -outfmt 0 -html
 6hd_subj_ctl_0	-archive in/6hd_subj_ctl.asn -outfmt 0
-# Refused since dev #1936 (one subject Bioseq in two hits under a sort of -sorthits or -sorthsps; refused/6hd_subj_ctl_sp1.err, REFUSED_ROWS); NCBI's bytes in ncbi/ stay as the record; D63-sh1 lifts the refusal with NCBI's join (WQA DECISIONS 204).
 6hd_subj_ctl_sp1	-archive in/6hd_subj_ctl.asn -outfmt 0 -sorthsps 1
 6hd_tf_0	-archive in/6hd_tf.asn -outfmt 0
 6hd_three_0	-archive in/6hd_three.asn -outfmt 0
@@ -3578,7 +3574,6 @@ r_bn_subjlcl_gis3	-archive in/r_bn_subjlcl.asn -outfmt 3 -show_gis
 6hd_bl_0	-archive in/6hd_bl.asn -outfmt 0
 # Rows of review 1 of #1995 (item 6h-D, agents 6HD-5/6HD-5b of ad-RG-F3-71, 2026-12-08): NCBI compares each Seq-align's own id with the last shown alignment's (one sequence of database s3gi2 is both gb|AB000011.1 and gi|900011: two headings); a subject whose heading cannot be made for any alignment (database t81, an empty title and a taxonomy name with byte 0x81) is not shown, so the last shown id stays. NCBI bytes of NCBI BLAST+ 2.17.0.
 6hd_gi_a_0	-archive in/6hd_gi_a.asn -outfmt 0
-# Refused since dev #1936 (one subject Bioseq in two hits under a sort of -sorthits or -sorthsps; refused/6hd_gi_s_sh1.err, REFUSED_ROWS); NCBI's bytes in ncbi/ stay as the record; D63-sh1 lifts the refusal with NCBI's join (WQA DECISIONS 204).
 6hd_gi_s_sh1	-archive in/6hd_gi_s.asn -outfmt 0 -sorthits 1
 6hd_c2_aba_0	BLASTDB=in/6hd_tax81 -archive in/6hd_c2_aba.asn -outfmt 0
 6hd_c2_aba_0h	BLASTDB=in/6hd_tax81 -archive in/6hd_c2_aba.asn -outfmt 0 -html
@@ -3586,7 +3581,6 @@ r_bn_subjlcl_gis3	-archive in/r_bn_subjlcl.asn -outfmt 3 -show_gis
 6hd_reg_bp_aba_0h	FMTCFG=conf/6hd_noeq.rc -archive in/6hd_bp_aba.asn -outfmt 0 -html -num_descriptions 0
 # Row of agent 6HD-13d of ad-RG-F3-79 (2026-12-13): the same report unsorted, NCBI BLAST+ 2.17.0 on the local machine (two runs identical): the line in place of the alignment of gi|900011 names 900011, its Seq-align's own id, not the parsed subject's AB000011.
 6hd_reg_gi_s_0	FMTCFG=conf/6hd_noeq.rc -archive in/6hd_gi_s.asn -outfmt 0 -html -num_descriptions 0
-# Refused since dev #1936 (one subject Bioseq in two hits under a sort of -sorthits or -sorthsps; refused/6hd_reg_gi_s_sh1.err, REFUSED_ROWS); NCBI's bytes in ncbi/ stay as the record; D63-sh1 lifts the refusal with NCBI's join (WQA DECISIONS 204).
 6hd_reg_gi_s_sh1	FMTCFG=conf/6hd_noeq.rc -archive in/6hd_gi_s.asn -outfmt 0 -sorthits 1 -html -num_descriptions 0
 # Row of review 4 of #1995 (item 6h-D, agents 6HD-14/6HD-14b of ad-RG-F3-80, 2026-12-14): database in/db/l81 holds the untitled lcl|ab (makeblastdb -parse_seqids -taxid 9606); in/6hd_l81.asn has three Seq-aligns of one run whose subject ids are lcl|ab, lcl|AB, lcl|ab (one subject: they Match). NCBI BLAST+ 2.17.0 shows one description line 'ab Unknown' and cannot make its heading (an empty title and a taxonomy name with byte 0x81, as database t81 of the 6hd_c2_aba rows): each line in place of an alignment names its own Seq-align's id, ab, AB, ab. NCBI's blast_formatter (the official release build on the local machine) ran twice with identical bytes and rc 0 (unshare -rn, NCBI_CONFIG_PATH = this directory, BLAST_USAGE_REPORT=false).
 6hd_l81_0	BLASTDB=in/6hd_tax81 -archive in/6hd_l81.asn -outfmt 0
@@ -3846,7 +3840,7 @@ a11v_n_v4_5	-archive in/a11v_n_v4.asn -outfmt 5
 a11v_n_v4_15	-archive in/a11v_n_v4.asn -outfmt 15
 a11v_n_v4_6	-archive in/a11v_n_v4.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs sallseqid salltitles"
 a11v_n_v4_17	-archive in/a11v_n_v4.asn -outfmt 17
-# Rows from a11_x9_0 on (line DBID item s7wk-a11 fix 3, review 3 S1, 2026-12-05): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on NCBI's own archive in/a11_x9.asn (blastp -query ql (local query) -subject of the records gb||LOCN, emb|XY000002.2|LOCN and gb|AB000001.1|LOCN -parse_deflines -outfmt 11, blastdb-ids-20261021/R/ad72/a11rv2/work/p/x/x9.t1.n.asn): its Seq-aligns of gb|AB000001.1|LOCN follow those of emb|XY000002.2|LOCN, ids that do not match of the one Bioseq that the formatter finds for both (record 0), so NCBI lists `LOCN record 0` twice. a11_x9_1 and a11_x9_0s4 are refused by name (REFUSED_ROWS in masker_fixtures.rs).
+# Rows from a11_x9_0 on (line DBID item s7wk-a11 fix 3, review 3 S1, 2026-12-05): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on NCBI's own archive in/a11_x9.asn (blastp -query ql (local query) -subject of the records gb||LOCN, emb|XY000002.2|LOCN and gb|AB000001.1|LOCN -parse_deflines -outfmt 11, blastdb-ids-20261021/R/ad72/a11rv2/work/p/x/x9.t1.n.asn): its Seq-aligns of gb|AB000001.1|LOCN follow those of emb|XY000002.2|LOCN, ids that do not match of the one Bioseq that the formatter finds for both (record 0), so NCBI lists `LOCN record 0` twice. a11_x9_1 is refused by name (REFUSED_ROWS in masker_fixtures.rs); a11_x9_0s4 has NCBI's bytes since line WQA D63-sh1 (after the sort the writer joins the Seq-aligns of matching ids that follow each other), refused by name before.
 a11_x9_0	-archive in/a11_x9.asn
 a11_x9_0h	-archive in/a11_x9.asn -html
 a11_x9_0d1	-archive in/a11_x9.asn -num_descriptions 1
@@ -3854,7 +3848,7 @@ a11_x9_0a1	-archive in/a11_x9.asn -num_alignments 1
 a11_x9_0m1	-archive in/a11_x9.asn -max_target_seqs 1
 a11_x9_1	-archive in/a11_x9.asn -outfmt 1
 a11_x9_0s4	-archive in/a11_x9.asn -sorthits 4
-# Rows from nb_aba_subj_3 on (line DBID #1936 fix 15, review 15 B1, ad-DBID-95, 2026-12-08): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on archives that review 15 made of NCBI's own Seq-aligns (blastdb-ids-20261021/R/ad94/rv15/work/probe/scripts/mk.py): in/nb_aba_subj.asn (the Seq-align of in/bn.asn three times, its subject Subject_1 renamed to the local id nowhere in the first and third), in/nb_aba_db.asn (the Seq-aligns of in/r_bn_subjlcl.asn in the order AB000011, nowhere, AB000013, nowhere) and in/nb_aba_db_ctl.asn (AB000011, AB000013, nowhere, AB000013). A subject that no sequence holds (local id nowhere) makes no query-anchored rows in NCBI's CAlnMix and does not count, so its two hits stay as LOSAT shows them; -sorthits 1 puts the two hits of nowhere next to each other, which NCBI then joins in one hit: nb_aba_db_sh1 is refused by name (REFUSED_ROWS in masker_fixtures.rs).
+# Rows from nb_aba_subj_3 on (line DBID #1936 fix 15, review 15 B1, ad-DBID-95, 2026-12-08): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on archives that review 15 made of NCBI's own Seq-aligns (blastdb-ids-20261021/R/ad94/rv15/work/probe/scripts/mk.py): in/nb_aba_subj.asn (the Seq-align of in/bn.asn three times, its subject Subject_1 renamed to the local id nowhere in the first and third), in/nb_aba_db.asn (the Seq-aligns of in/r_bn_subjlcl.asn in the order AB000011, nowhere, AB000013, nowhere) and in/nb_aba_db_ctl.asn (AB000011, AB000013, nowhere, AB000013). A subject that no sequence holds (local id nowhere) makes no query-anchored rows in NCBI's CAlnMix and does not count, so its two hits stay as LOSAT shows them; -sorthits 1 puts the two hits of nowhere next to each other, which NCBI then joins in one hit, as LOSAT does since line WQA D63-sh1 (nb_aba_db_sh1, refused by name before).
 nb_aba_subj_3	-archive in/nb_aba_subj.asn -outfmt 3
 nb_aba_db_1	-archive in/nb_aba_db.asn -outfmt 1
 nb_aba_db_sh1	-archive in/nb_aba_db.asn -outfmt 0 -sorthits 1
@@ -4684,7 +4678,7 @@ kbd4c_tn_n2_1	-archive in/kbd4c_tn_n2.asn -outfmt 1
 kbd4c_tn_n2_2	-archive in/kbd4c_tn_n2.asn -outfmt 2
 kbd4c_tn_n2_3	-archive in/kbd4c_tn_n2.asn -outfmt 3
 kbd4c_tn_n2_4	-archive in/kbd4c_tn_n2.asn -outfmt 4
-# Rows e6_bx_x_0 on (line RG-KB item X7-3 PR-D f1b, review D3 L3, 2026-12-07): the BLASTX twin of the kbd4c_tn rows, from the NCBI BLAST+ 2.17.0 probe of remaining-gaps-20261112/K/kb/ix73/t6a/probe/bx (in/e6_bx_x.asn of agent 6E10's probe: the query is the location 0 to 399 of AB000011.1, whose Seq-id the protein database in/db/e6bxq (133 letters) holds). NCBI writes the report (exit status 0, ncbi/e6_bx_x_*); LOSAT refuses it (refused/e6_bx_x_*.err): the Seq-align's query row of a translated search reaches past the end of the query's sequence there, a known difference for made-up input (RGCUT-1), refused in src/blast_formatter/pairwise.rs. -outfmt 0 (with and without PRE_FETCH_SEQS_LIMIT=0), 1 and 3.
+# Rows e6_bx_x_0 on (line RG-KB item X7-3 PR-D f1b, review D3 L3, 2026-12-07): the BLASTX twin of the kbd4c_tn rows, from the NCBI BLAST+ 2.17.0 probe of remaining-gaps-20261112/K/kb/ix73/t6a/probe/bx (in/e6_bx_x.asn of agent 6E10's probe: the query is the location 0 to 399 of AB000011.1, whose Seq-id the protein database in/db/e6bxq (133 letters) holds). NCBI writes the report (exit status 0, ncbi/e6_bx_x_*), though the Seq-align's query row of a translated search reaches past the end of the query's sequence there; LOSAT writes the same bytes since PR #2300 (item 6i, as the rows 6i_bxp_*), which lifted its refusal. -outfmt 0 (with and without PRE_FETCH_SEQS_LIMIT=0), 1 and 3.
 e6_bx_x_0	-archive in/e6_bx_x.asn -outfmt 0
 e6_bx_x_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_bx_x.asn -outfmt 0
 e6_bx_x_1	-archive in/e6_bx_x.asn -outfmt 1
@@ -5181,3 +5175,66 @@ bfsh_vsolo_sorthits4h	-archive in/bfsh_vsolo.asn -sorthits 4 -html
 bfsh_vsolo_1sorthits4	-archive in/bfsh_vsolo.asn -outfmt 1 -sorthits 4
 bfsh_vsolo_sorthsps2	-archive in/bfsh_vsolo.asn -sorthsps 2
 bfsh_vsolo_sorthsps4	-archive in/bfsh_vsolo.asn -sorthsps 4
+# Rows of item 6i (agent 6I-4 of ad-RG-F3-71, 2026-12-08; remaining-gaps-20261112/F/f3/impl_6i.md): tblastn and tblastx archives whose database was rebuilt so that an OID now holds a shorter sequence than the one the search aligned. The archives in/6i_{tn150,tn151,tnc,tnd,tng,txg,tx150}.asn are NCBI BLAST+ 2.17.0's own searches (tblastn, tblastx; -outfmt 11, twice, identical, rc 0) with the database name of the search (db/n) renamed to the rebuilt database in/db/6i_{t150,t151,c400,d150,g396} (its only edit); each database was made by NCBI's makeblastdb (6i_d150 with -parse_seqids) from the search's FASTA with the hit subject of OID 2 cut to 150, 151, 400 and 396 nt (6i_t150, 6i_t151, 6i_c400, 6i_g396), and for 6i_d150 every 500-nt hit subject (OIDs 1-4: subjA, nowhere, SRA:srahit, AB000012.1) cut to 150 nt, the filler fill1 left at its 400 nt (remaining-gaps-20261112/F/f3/tmp/6i1/tools/gen6i.py and tmp/6i4/tools/mk6i.py). NCBI's blast_formatter (the official release build on the local machine, under unshare -rn) ran twice on each row with identical bytes and rc 0, and the bytes equal those of the same cells of the investigation (tmp/6i1/ncbi) but for the database's posted date: a translated row read past the current end shows '-' for the letters it does not reach, its frame from the current length (no Frame line for frame 0); a row whose read ends inside a codon is the 'Sequence with id ... no longer exists in database...alignment skipped' line at -outfmt 0 and drops its reading-frame group at -outfmt 1 to 4.
+6i_tn150_0	-archive in/6i_tn150.asn -outfmt 0
+6i_tn150_0h	-archive in/6i_tn150.asn -outfmt 0 -html
+6i_tn150_1	-archive in/6i_tn150.asn -outfmt 1
+6i_tn151_0	-archive in/6i_tn151.asn -outfmt 0
+6i_tn151_1	-archive in/6i_tn151.asn -outfmt 1
+6i_tnc_0	-archive in/6i_tnc.asn -outfmt 0
+6i_tnc_0s2	-archive in/6i_tnc.asn -outfmt 0 -sorthsps 2
+6i_tnd_0	-archive in/6i_tnd.asn -outfmt 0
+6i_tng_0	-archive in/6i_tng.asn -outfmt 0
+6i_txg_0	-archive in/6i_txg.asn -outfmt 0
+6i_txg_1	-archive in/6i_txg.asn -outfmt 1
+6i_tx150_0	-archive in/6i_tx150.asn -outfmt 0
+6i_tx150_1	-archive in/6i_tx150.asn -outfmt 1
+# Rows from 6i_qx_1 on (item 6i, agent 6I-5b of ad-RG-F3-71, 2026-12-08; remaining-gaps-20261112/F/f3/impl_6i.md): in/6i_qx.asn is NCBI BLAST+ 2.17.0's own tblastx search (-outfmt 11, rc 0) whose -query is the accession AB000012.1 read from its database (the database of in/6i_tnd.asn's search, made with -parse_seqids; NCBI read it through a registry file naming that database as its data loader), so its query is a seq-loc-list of 0..499 on AB000012.1; the database name of the search (db/n) is renamed to in/db/6i_d150 (its only edit), where the query's record, as the subject's, now holds 150 nt (remaining-gaps-20261112/F/f3/tmp/6i5/tools/mk6i5.py). NCBI's blast_formatter (the official release build on the local machine, under unshare -rn, no registry file) ran twice on each row with identical bytes and rc 0: a minus query row past the current end of the query shows '-' for the letters it does not reach and sits in the reading-frame group of its frame from the current length (-outfmt 1), and the query's masks keep their html colour over those '-' columns (-outfmt 0 -html); 6i_tnd_0h is the -html heading rank (blast_rank) of a subject after subjects whose every alignment is skipped.
+6i_qx_1	-archive in/6i_qx.asn -outfmt 1
+6i_qx_0h	-archive in/6i_qx.asn -outfmt 0 -html
+6i_tnd_0h	-archive in/6i_tnd.asn -outfmt 0 -html
+# Rows from 6i_tnd_B_0 on (item 6i, review R-6I-1b of PR #1997, 2026-12-08, and agent 6I-R2 of ad-RG-F3-93, 2026-12-23; remaining-gaps-20261112/F/f3/tmp/r6i1/REVIEW.md M2 and L1): in/6i_tnd_B.asn and in/6i_tnd_C.asn are in/6i_tnd.asn with its Seq-aligns reordered by hand (the review's r6i1/p5/tnd_B.asn and tnd_C.asn). 6i_tnd_B: the "nowhere" run is nowhere#2, nowhere#3, then nowhere#1 renamed lcl|NOWHERE, the HSP whose row ends inside a codon past the current end of the in/db/6i_d150 record: its skip line names that Seq-align's own id text (NOWHERE). 6i_tnd_C: the Seq-aligns nowhere#2, AB000012#1 (skipped), nowhere#3, AB000012#2, fill1: no subject heading after the skipped Seq-align (the subject before it stays the previous one), and the -html heading ranks count no subject whose every alignment is skipped. NCBI's blast_formatter (the official release build on the local machine, under unshare -rn) ran twice on each row with identical bytes and rc 0, on 2026-12-08 and again on 2026-12-23 with the same bytes.
+6i_tnd_B_0	-archive in/6i_tnd_B.asn -outfmt 0
+6i_tnd_B_0h	-archive in/6i_tnd_B.asn -outfmt 0 -html
+6i_tnd_C_0	-archive in/6i_tnd_C.asn -outfmt 0
+6i_tnd_C_0h	-archive in/6i_tnd_C.asn -outfmt 0 -html
+# Rows from 6i_bxp_0 on (item 6i, review R-6IR-1 H1 of PR #1997 and agent 6I-R4 of ad-RG-F3-94, 2026-12-23; remaining-gaps-20261112/F/f3/tmp/r6ir/REVIEW.md H1): in/6i_bxp.asn is NCBI BLAST+ 2.17.0's own blastx search (-outfmt 11, rc 0), blastx -query XP_000001.1 -db db/p -outfmt 11, whose query NCBI read through a registry file (.ncbirc DATA_LOADERS=blastdb, BLASTDB_NUCL_DATA_LOADER naming a -parse_seqids nucleotide database that holds the 500 nt of AB000012.1 as ref|XP_000001.1|), so that its query is a seq-loc-list 0..499 on XP_000001.1; its subject database name db/p edited by hand to in/db/6i_bxp. in/db/6i_bxp (makeblastdb -dbtype prot -parse_seqids -title p.fa from the review's r6ir/bxp/mk/p.fa) holds three records, all hits: the 60-residue protein ref|XP_000001.1| (also the query's Bioseq, its self hit) and m1, f1; blast_formatter reads only it (the archive's subject database), where NCBI's scope finds the query's Bioseq the 60-residue protein: a hand-made input, not normal use. NCBI's bytes: two runs on the local machine (offline, unshare -rn), identical, rc 0, empty stderr.
+6i_bxp_0	-archive in/6i_bxp.asn -outfmt 0
+6i_bxp_0h	-archive in/6i_bxp.asn -outfmt 0 -html
+6i_bxp_1	-archive in/6i_bxp.asn -outfmt 1
+6i_bxp_1h	-archive in/6i_bxp.asn -outfmt 1 -html
+6i_bxp_2	-archive in/6i_bxp.asn -outfmt 2
+6i_bxp_3	-archive in/6i_bxp.asn -outfmt 3
+6i_bxp_4	-archive in/6i_bxp.asn -outfmt 4
+# Rows from 6i_bxp171_1 on (item 6i, review R-6IR-2 L4 of PR #1997 and agent 6I-R5 of ad-RG-F3-94, 2026-12-23; remaining-gaps-20261112/F/f3/tmp/r6ir2/REVIEW.md L4): they guard decision D6IR4-2, a minus query row of a protein Bioseq read reversed without complement (no 6i_bxp row reads letters there: its minus rows 170..21 lie past the 60 residues). in/6i_bxp171.asn is in/6i_bxp.asn with its subject database name edited by hand to in/db/6i_bxp171 (its only edit). in/db/6i_bxp171 (makeblastdb -dbtype prot -parse_seqids -title p.fa from the review's r6ir2/bxp/v171/mk/p.fa) holds the same three records as in/db/6i_bxp but ref|XP_000001.1| lengthened to 171 residues, so that the query's minus rows read the protein's letters (-outfmt 1: XP_000001.1  50  LLKGGWEFFIYHLERKRHFMWMCWWCDVYG  21, residues 21-50 reversed): a hand-made input, not normal use. NCBI's bytes: two runs on the local machine (offline, unshare -rn), identical, rc 0, empty stderr.
+6i_bxp171_1	-archive in/6i_bxp171.asn -outfmt 1
+6i_bxp171_1h	-archive in/6i_bxp171.asn -outfmt 1 -html
+# Rows from 6i_qu_0 on (item 6i, review R-6IR-5 H1 of PR #2300 and agent 6I-R8 of ad-RG-F3-97, 2026-12-24; remaining-gaps-20261112/F/f3/tmp/s97/r6ir5/REVIEW.md H1): a translated query row of neither strand (its Std-segs' query strand `unknown`) is grouped at -outfmt 1 to 4 under the minus frame of its high end in the query's Bioseq, which past the Bioseq's end is -1, 0 or +1 (frame 0: in no group), and shown at -outfmt 0 in the plus frame of its low end. The archives are hand edits by remaining-gaps-20261112/F/f3/tmp/s97/r6ir5/probe/edit.py (`edit.py <in> <out> unknown <mode>`: the query strand of the Std-segs of every Seq-align, or with mode minus of those whose query strand is minus, set to `unknown`): in/6i_qu.asn = in/6i_qx.asn, mode minus (its 20 minus query rows; database in/db/6i_d150, where the query AB000012.1 now holds 150 nt); in/6i_qua.asn = in/6i_qx.asn, mode all; in/6i_bxu.asn = in/6i_bxp.asn, mode minus (its one minus query row, 20..469, past the 60 residues of the protein Bioseq that NCBI's scope finds); in/6i_bxua.asn = in/6i_bxp.asn, mode all (NCBI's frames +1, 0, 0, 0: three HSPs in no group); in/6i_qfu.asn = in/6i_qu.asn with its subject database name edited by hand to in/db/6i_qfu (its only other edit), the control with the row inside the record (grouped under -1 to -3 as before the change): in/db/6i_qfu is NCBI BLAST+ 2.17.0 makeblastdb -in n.fa -dbtype nucl -parse_seqids from remaining-gaps-20261112/F/f3/tmp/6i1/fa/d_orig/n.fa (AB000012.1 of 500 nt, as the search of in/6i_qx.asn read it). Hand-made inputs, not normal use. NCBI's bytes: the official release build on the local machine, two runs per row (offline, unshare -rn, 2026-12-24 07:27-07:28 JST), identical, rc 0, empty stderr.
+6i_qu_0	-archive in/6i_qu.asn -outfmt 0
+6i_qu_0h	-archive in/6i_qu.asn -outfmt 0 -html
+6i_qu_1	-archive in/6i_qu.asn -outfmt 1
+6i_qu_1h	-archive in/6i_qu.asn -outfmt 1 -html
+6i_qu_2	-archive in/6i_qu.asn -outfmt 2
+6i_qu_3	-archive in/6i_qu.asn -outfmt 3
+6i_qu_4	-archive in/6i_qu.asn -outfmt 4
+6i_qua_0	-archive in/6i_qua.asn -outfmt 0
+6i_qua_1	-archive in/6i_qua.asn -outfmt 1
+6i_qua_2	-archive in/6i_qua.asn -outfmt 2
+6i_qua_3	-archive in/6i_qua.asn -outfmt 3
+6i_qua_4	-archive in/6i_qua.asn -outfmt 4
+6i_bxu_0	-archive in/6i_bxu.asn -outfmt 0
+6i_bxu_0h	-archive in/6i_bxu.asn -outfmt 0 -html
+6i_bxu_1	-archive in/6i_bxu.asn -outfmt 1
+6i_bxu_1h	-archive in/6i_bxu.asn -outfmt 1 -html
+6i_bxu_2	-archive in/6i_bxu.asn -outfmt 2
+6i_bxu_3	-archive in/6i_bxu.asn -outfmt 3
+6i_bxu_4	-archive in/6i_bxu.asn -outfmt 4
+6i_bxua_0	-archive in/6i_bxua.asn -outfmt 0
+6i_bxua_1	-archive in/6i_bxua.asn -outfmt 1
+6i_bxua_1h	-archive in/6i_bxua.asn -outfmt 1 -html
+6i_bxua_2	-archive in/6i_bxua.asn -outfmt 2
+6i_bxua_3	-archive in/6i_bxua.asn -outfmt 3
+6i_bxua_4	-archive in/6i_bxua.asn -outfmt 4
+6i_qfu_0	-archive in/6i_qfu.asn -outfmt 0
+6i_qfu_1	-archive in/6i_qfu.asn -outfmt 1
+6i_qfu_2	-archive in/6i_qfu.asn -outfmt 2

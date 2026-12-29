@@ -1,5 +1,4 @@
 use super::*;
-use crate::report::hit_sort::ReportSort;
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
 // Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
@@ -219,8 +218,8 @@ fn the_reach_of_a_minus_frame_counts_from_the_subjects_end() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item s7sort, review 2 note a: TBLASTN's model joins two `-subject` records whose
-// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
-// (`joins_in_hit`), not only copies of one record: two hits otherwise.
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
+// the writer do: the ids alone decide (`db_subject::read_joins`), whether copies or not.
 #[test]
 fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     use super::super::stage_d_results::KappaHspPayload;
@@ -228,6 +227,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     let parsed = crate::report::db_subject::records_joined_in_hit();
     let pairwise = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
+        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,
@@ -264,7 +264,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
-        formats: RunPrefetch::at(&[], None, ReportSort::default()).with(&[]),
+        formats: RunPrefetch::at(&[], None).with(&[]),
         call: (&[], false),
         pairwise: None,
         gapped: true,
@@ -427,6 +427,39 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     let mut ranks: Vec<i32> = hitlists[0].lists().iter().map(|list| list.oid).collect();
     ranks.sort_unstable();
     assert_eq!(ranks, [0, 1]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+// `ParsedSubject::hidden_by_query`)
+// Line DBID hlb 2e-1 (review B2): the walk of the reports' loads leaves out the subject that the
+// scope of the reporting query's batch finds as a query, in that query's report alone: the
+// report's number is the query's, and the subject is named by its ordinal id.
+#[test]
+fn the_walk_leaves_out_a_found_subject_in_its_own_report_alone() {
+    use crate::report::query_bioseq::FoundShown;
+    // The three queries report the sequence of ordinal id 5; query 1's scope finds a query for
+    // it, and for one of ordinal id 7, which no query reports. The list without a Seq-align
+    // (sequence 6 of query 2) is no read of the report.
+    let mut hitlists = vec![
+        hitlist(&[(5, 40), (9, 30)]),
+        hitlist(&[(9, 40), (5, 30)]),
+        hitlist(&[(5, 40), (6, 30)]),
+    ];
+    let mut seen = FoundShown::default();
+    seen.note_generated((1, 5), None, true);
+    seen.note_generated((1, 7), None, true);
+    seen.note_generated((2, 6), None, true);
+    let empty = hitlists[2]
+        .lists_mut()
+        .iter_mut()
+        .find(|list| list.oid == 6)
+        .unwrap();
+    empty.hsps.hsps.clear();
+    assert_eq!(
+        found_keys(seen.numbered_from(0), &hitlists),
+        std::collections::HashSet::from([(1, 5)])
+    );
+    assert!(found_keys(FoundShown::default().numbered_from(0), &hitlists).is_empty());
 }
 
 /// A copy, in a directory of its own, of the one-sequence database `pf_big70k` of
@@ -597,7 +630,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             &mut hitlists,
             (SubjectLetters::Stream(&stream), letters),
             ReportReading {
-                formats: RunPrefetch::of(&formats, ReportSort::default()).with(&formats),
+                formats: RunPrefetch::of(&formats).with(&formats),
                 ..reading()
             },
             &[],
@@ -730,20 +763,20 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
 // `INT_MAX`, every batch then.
 #[test]
 fn the_run_prefetch_answers_at_its_own_limit() {
-    let unset = RunPrefetch::at(&[], None, ReportSort::default());
+    let unset = RunPrefetch::at(&[], None);
     assert!(!unset.off(0) && !unset.off(usize::MAX));
-    let two = RunPrefetch::at(&[], Some(2), ReportSort::default());
+    let two = RunPrefetch::at(&[], Some(2));
     assert!(!two.off(2) && two.off(3));
-    assert!(RunPrefetch::at(&[], Some(0), ReportSort::default()).off(0));
-    assert!(!RunPrefetch::at(&[], Some(i32::MAX), ReportSort::default()).off(usize::MAX));
+    assert!(RunPrefetch::at(&[], Some(0)).off(0));
+    assert!(!RunPrefetch::at(&[], Some(i32::MAX)).off(usize::MAX));
     for limit in [None, Some(0), Some(2), Some(i32::MAX)] {
         assert!(
-            RunPrefetch::at(&[], limit, ReportSort::default()).prefetches_subjects(),
+            RunPrefetch::at(&[], limit).prefetches_subjects(),
             "{limit:?}"
         );
         let seq_aligns = RunPrefetch {
             format: shared::PrefetchFormat::of(8, false),
-            ..RunPrefetch::at(&[], limit, ReportSort::default())
+            ..RunPrefetch::at(&[], limit)
         };
         let int_max = limit == Some(i32::MAX);
         assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");
@@ -810,4 +843,71 @@ fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
     );
     let refusal = call.take_title_posts(|_| true).unwrap_err();
     assert_eq!(refusal.to_string(), "failed batch 4");
+}
+
+// Line RG-XT X7-2h unit U1b, with U10's held refusals: the posts of the titles that the failed
+// batch's Seq-aligns read, and of its loads, are the failed batch's (`fail_titles`: written with
+// its messages before its error, `write_failed`), not a reported batch's (`take_title_posts`);
+// LOSAT's refusal of them is raised where the run reaches that batch. A batch whose prefetch
+// stopped holds its own there already (`stop_titles`): `fail_titles` of a batch without an entry
+// changes nothing, nor does that of a run without a failed batch (`None`).
+#[test]
+fn the_failed_batchs_title_posts_are_its_own_and_its_refusal_comes_where_the_run_reaches_it() {
+    let reads = |titled: Vec<(usize, Result<shared::TitlePosts>)>| CallReads {
+        database: None,
+        excluded: None,
+        notes: BTreeMap::new(),
+        utf8: shared::CallUtf8::default(),
+        titled: std::sync::Mutex::new(titled),
+        failed_titled: std::sync::Mutex::new(None),
+        title_prefetch: false,
+        title_loads: Default::default(),
+    };
+    let posts = || {
+        Ok(shared::TitlePosts {
+            seq_aligns: Default::default(),
+            loads: Ok(Default::default()),
+        })
+    };
+    let firsts = |kept: Vec<(usize, crate::report::diag_log::Posts)>| {
+        kept.into_iter().map(|(first, _)| first).collect::<Vec<_>>()
+    };
+    let failed = |call: &CallReads<'_>| {
+        (call.failed_titled.lock().unwrap().as_ref()).map(|(first, posts)| (*first, posts.is_ok()))
+    };
+    // The batch of query 2 failed after its Seq-aligns read their titles: its posts are its own.
+    let call = reads(vec![(0, posts()), (2, posts()), (4, posts())]);
+    call.fail_titles(Some(2));
+    assert_eq!(failed(&call), Some((2, true)));
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first <= 2).unwrap()),
+        [0]
+    );
+    assert_eq!(failed(&call), Some((2, true)));
+    // Its held refusal comes where the run reaches it, and not where a report's load ended the
+    // run in a batch before it.
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    call.fail_titles(Some(2));
+    let refusal = call.take_title_posts(|first| first <= 2).unwrap_err();
+    assert_eq!(refusal.to_string(), "batch 2");
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    call.fail_titles(Some(2));
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first < 2).unwrap()),
+        [0]
+    );
+    // The batch whose prefetch stopped (`stop_titles` took its entry): nothing changes.
+    let call = reads(vec![(0, posts())]);
+    *call.failed_titled.lock().unwrap() = Some((2, Ok(Default::default())));
+    call.fail_titles(Some(2));
+    assert_eq!(failed(&call), Some((2, true)));
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first <= 2).unwrap()),
+        [0]
+    );
+    // A run without a failed batch: nothing changes, every batch's posts are reported ones.
+    let call = reads(vec![(0, posts()), (2, posts())]);
+    call.fail_titles(None);
+    assert_eq!(failed(&call), None);
+    assert_eq!(firsts(call.take_title_posts(|_| true).unwrap()), [0, 2]);
 }

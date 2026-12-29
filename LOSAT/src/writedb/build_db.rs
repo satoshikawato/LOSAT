@@ -446,9 +446,10 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   the new files are written over or beside them (an old alias file then
 //   hides the new database), and makeblastdb ends with exit status 2 when it
 //   opens its result. LOSAT removes the whole existing database of that path
-//   and the build ends with status 0. A space typed in `-out` itself is
-//   refused at makeblastdb's option check, by NCBI and by LOSAT, before
-//   anything is removed: not a departure.
+//   (its own files, not another database that its alias file names:
+//   `OutputFolder::removal`) and the build ends with status 0. A space typed
+//   in `-out` itself is refused at makeblastdb's option check, by NCBI and by
+//   LOSAT, before anything is removed: not a departure.
 // * The volumes that an alias file names are those in the alias file's own
 //   directory. NCBI takes a volume of the same name in the current directory
 //   first, and so removes files of another database there, which do not
@@ -458,8 +459,10 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   database's files there (PD-LOSAT-NCBI-DEFECTS exception #2199-2), and the
 //   run's later look-ups (of the name, and makeblastdb's open of an input
 //   database) take them for absent, as NCBI's run finds them gone
-//   (`OutputFolder::removal`); a volume that is there only is NCBI's, found, so
-//   the alias file that names it and the volumes beside it are removed.
+//   (`OutputFolder::removal`; not the open of an input where NCBI's look-up
+//   splits the output's name, whose removal takes no volume); a volume that is
+//   there only is NCBI's, found, so the alias file that names it and the
+//   volumes beside it are removed.
 // * A volume that an alias file names and that is neither in the current
 //   directory nor beside the alias file NCBI's look-up restarts along the
 //   search path, and its removal unlinks what that finds, also another
@@ -475,10 +478,14 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   through that `.` but looks for its volume files as `/db.pin` and so on, and
 //   removes only the alias file and the LMDB files. The volume files that the
 //   new build does not write over stay (of an old database of one volume the
-//   `-parse_seqids` ID index files), and where nothing was removed (an old
-//   version 4 database of one volume) it writes no "Deleted existing" line.
-//   LOSAT removes the database whole (exception #2199-2, Q-DELDB-LONG=A,
-//   Q-DELDB-LONG1=A, Q-DELDB-LONG3=A and Q-DELDB-LONGCFG=A).
+//   ID index files of `-parse_seqids` and of makeprofiledb and the
+//   `-hash_index` files, and its `.phr`, `.pin` and `.psq` files where the new
+//   one has several volumes), and where nothing was removed (an old version 4
+//   database of one volume) it writes no "Deleted existing" line. LOSAT
+//   removes the database whole (exception #2199-2, Q-DELDB-LONG=A,
+//   Q-DELDB-LONG1=A, Q-DELDB-LONG3=A, Q-DELDB-LONGCFG=A and, for
+//   makeprofiledb, nucleotide databases and the `-hash_index` files,
+//   Q-DELDB-LONG3B=A; one volume built again as several, Q-DELDB-LONG4=A).
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
 // database through the same look-up, with its name as typed: the first point
@@ -489,8 +496,15 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 // makeblastdb removes the database it finds whole (`FoundOutside::Removed`):
 // its name is from the root (`create_absolute_path`), found by its spelling,
 // except in a working directory that NCBI cannot read, where the relative name
-// is found along `BLASTDB` and NCBI's removal takes that database
-// (tests/makeblastdb_long_cwd.rs).
+// is found along `BLASTDB` and NCBI's removal takes that database.
+//
+// Not a departure, for both programs: a volume outside the output's folder
+// whose index file the working directory holds too (that of a name without a
+// path separator, or one that an alias file names) is left, wherever the
+// database was found, as NCBI's look-up passes over it (seqdbalias.cpp:255-259,
+// :831-859; `OldDbFiles::passed_over`; tests/makeblastdb_kept_volumes.rs and
+// tests/makeblastdb_long_cwd.rs). A database outside the output's folder whose
+// name holds a double quote is kept too, as NCBI's look-up does not find it.
 /// `DeleteBlastDb`: removes the files of the database `dbpath` (and a directory
 /// of one of their names, with its contents), found along the search path that `search` makes
 /// (`find_volume_paths`), of one found outside the output's folder what the program's rule

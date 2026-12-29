@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "ya",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "ya",
+  "number-of-letters": 816,
+  "number-of-sequences": 4,
+  "last-updated": "2026-12-28T08:52:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50540,
+  "bytes-to-cache": 933,
+  "files": [
+    "ya.pdb",
+    "ya.phr",
+    "ya.pin",
+    "ya.pog",
+    "ya.pos",
+    "ya.pot",
+    "ya.psq",
+    "ya.ptf",
+    "ya.pto"
+  ]
+}

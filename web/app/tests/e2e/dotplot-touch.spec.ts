@@ -13,6 +13,7 @@ import { expect, type CDPSession, type Locator, type Page } from '@playwright/te
 import { test, withStepTime } from './support/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { RUN_END_TIMEOUT, chooseRun, openParameters, openSearch, paste, program, showDotPlot, submit, task, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
@@ -337,8 +338,7 @@ test.describe('a phone', () => {
     ...Object.keys(AIMED).flatMap((name) => CHANGES.map((one) => [name, one] as const)),
     ['the Graphic Summary', AT_TOP] as const,
   ]) {
-    test(`a click in ${what} chooses the row that the pointer rests on while the notice above changes (${change})`, async ({ page }) => {
-      test.skip(BUILD_HAS_ENGINE, "the engine build's outfmt 0 holds every subject of so small a run: no text is made from its archive");
+    test(`a click in ${what} chooses the row that the pointer rests on while the notice above changes (${change})`, fakeEngineOnly("the engine build's outfmt 0 holds every subject of so small a run: no text is made from its archive"), async ({ page }) => {
       // The third subject's text is made from the run's archive (the FakeEngine's outfmt 0 holds two). Its job and the reads
       // of what it made are held: the notice's Cancel leaves as the job ends, and its words say how the making ended once
       // the reads are made. One of the two comes while the pointer rests on the row.
@@ -441,6 +441,44 @@ test.describe('a phone', () => {
       }
     });
   }
+
+  test('a click in the Descriptions chooses the row that the pointer rests on as a FASTA file asked in the Alignments ends', async ({ page }) => {
+    // The reading of the file's letters is held: until it is released, the file's line with its Cancel stands above the rows too.
+    await page.evaluate(() => {
+      const w = window as unknown as { __reads: (() => void)[] | undefined };
+      w.__reads = [];
+      const post = Worker.prototype.postMessage as (this: Worker, message: unknown, transfer: Transferable[]) => void;
+      Worker.prototype.postMessage = function (this: Worker, message: unknown, transfer: Transferable[]) {
+        const send = () => post.call(this, message, transfer);
+        if (w.__reads !== undefined && (message as { method?: unknown } | null)?.method === 'openResidues') w.__reads.push(send);
+        else send();
+      } as typeof Worker.prototype.postMessage;
+    });
+    await program(page, 'blastn');
+    await paste(page, 'query', `>q1\n${dna(61, 240)}\n`);
+    await paste(page, 'subject', [62, 63, 64].map((seed) => `>s${seed}\n${dna(61, 240).slice(seed, seed + 100)}\n`).join(''));
+    await runAndOpen(page);
+    await page.getByTestId('alignments-download').click();
+    await page.getByTestId('alignments-download-complete').click();
+    const lines = page.getByTestId('fasta-progress');
+    await expect(lines).toHaveCount(2);
+    const { rows, at, chosen } = await AIMED['the Descriptions']!(page);
+    await chosen(false);
+    const box = await aimAt(rows);
+    await page.mouse.move(box.x + at.x, box.y + at.y);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __reads: unknown[] }).__reads.length)).toBeGreaterThan(0);
+    await page.evaluate(() => {
+      const w = window as unknown as { __reads: (() => void)[] | undefined };
+      const held = w.__reads!;
+      w.__reads = undefined;
+      for (const send of held) send();
+    });
+    await expect(page.getByTestId('fasta-saved')).toBeVisible();
+    await expect(lines).toHaveCount(0);
+    await page.mouse.down();
+    await page.mouse.up();
+    await chosen(true);
+  });
 
   for (const by of ['a click', 'Enter'] as const) {
     test(`${by} on a bar of the Graphic Summary whose alignment was read before goes to the alignment, and the page stays there`, async ({ page }) => {

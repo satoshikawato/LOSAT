@@ -73,6 +73,8 @@ pub(super) struct ContextStatistics {
     pub(super) search_karlin: Vec<ContextKarlin>,
     /// The effective search space of each context.
     pub(super) query_eff_searchsp: Vec<i64>,
+    /// The number of the index's `PreSearch` of the batch (`run::index_pre_search`), 0 without one.
+    pub(super) index_search_number: u32,
 }
 
 /// The Karlin-Altschul blocks, the validity and the effective search space of every context of the
@@ -108,7 +110,7 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
     // set-up of a chunk without a valid context throws nothing, so its `PreSearch` runs before the
     // OID 0 read and the validity, `SplitBatchSteps::before_read`). A split batch runs it in its
     // chunks.
-    if matches!(inputs.stage, BatchStage::ChunkPrelim { .. })
+    let index_search_number = if matches!(inputs.stage, BatchStage::ChunkPrelim { .. })
         || (any_valid_context && !inputs.split)
     {
         index_pre_search(
@@ -127,8 +129,10 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
                 inputs.intro,
                 inputs.shown,
             )
-        })?;
-    }
+        })?
+    } else {
+        0
+    };
     let (search_karlin, query_eff_searchsp) = effective_search_spaces::<UNGAPPED>(
         inputs,
         outputs,
@@ -143,6 +147,7 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
         any_valid_context,
         search_karlin,
         query_eff_searchsp,
+        index_search_number,
     })
 }
 
@@ -255,7 +260,7 @@ fn karlin_blocks_error(
     // written before the search).
     let (outputs, output_formats) = outputs.expect(FIRST_BATCH_OUTPUTS);
     for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
-        if prolog_with_report(output_format) {
+        if prolog_with_report(output_format) && !format.refusal.refused() {
             let posts = crate::report::query_warnings::html_posts_sink(
                 outputs.html_posts.as_deref_mut(),
                 &mut *outputs.diagnostics,
@@ -398,6 +403,21 @@ pub(super) fn split_read_fails(subjects: SubjectSource<'_>) -> Option<ReadFails>
     } else {
         None
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1420-1425
+/// `split_read_fails` for the search of the chunks: with a MegaBLAST database index, a sequence
+/// file that cannot be opened is left to the chunk's own search, because NCBI asks the index about
+/// a sequence before it reads it, and the index's exception may come first (`IndexSeeds::end`). A
+/// negative CHUNK_SIZE keeps the read error, which comes before the refusal of its gaps
+/// (`SplitBatchSteps::before_search`).
+pub(super) fn split_search_read_fails(
+    args: &BlastnArgs,
+    subjects: SubjectSource<'_>,
+    negative_chunk_size: bool,
+) -> Option<ReadFails> {
+    let left_to_search = args.megablast_index_loaded.is_some() && !negative_chunk_size;
+    split_read_fails(subjects).filter(|&fails| !(left_to_search && fails == ReadFails::Search))
 }
 
 /// The read error corresponding to `split_read_fails(subjects)` when `SplitBatchSteps::before_read`

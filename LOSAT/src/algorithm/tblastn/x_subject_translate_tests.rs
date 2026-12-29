@@ -582,8 +582,8 @@ fn x_packed_frames_read_from_the_bytes_are_the_frames_of_the_codes() {
     }
 }
 
-// No NCBI counterpart: test of LOSAT_X_TBNXLATE128's loops (wasm32 simd128, and the x86-64
-// SSSE3 / SSE4.1 build of the same code): for every phase of every length from 0 to 400 bases
+// No NCBI counterpart: test of LOSAT_X_TBNXLATE128's loops (wasm32 simd128, the x86-64
+// SSSE3 / SSE4.1 build of the same code, and aarch64's loops): for every phase of every length from 0 to 400 bases
 // and five long ones, and three genetic codes, the residues the 128-bit loops write are those
 // of the word loop (`simd` false): every codon below the count they return, and the `phase`
 // codons after it when the count is not 0 (their groups start at codon `phase`), and no
@@ -591,7 +591,8 @@ fn x_packed_frames_read_from_the_bytes_are_the_frames_of_the_codes() {
 #[test]
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_w128_loops_write_the_residues_of_the_word_loop() {
     use crate::sequence::packed_subject::PackedNucleotide;
@@ -677,16 +678,17 @@ fn x_w128_loops_write_the_residues_of_the_word_loop() {
     assert!(vector_codons > 90_000, "{vector_codons}");
 }
 
-// No NCBI counterpart: test of LOSAT_X_TBNXLATE128's loops with hand-made codons: 1,024
-// codons in which every codon index (0..64) stands at every one of the 16 places of a step,
+// No NCBI counterpart: test of LOSAT_X_TBNXLATE128's loops with hand-made codons: 4,096
+// codons in which every codon index (0..64) stands at every one of the 16 (aarch64: 64) places of a step,
 // rotated by 0 to 40 codons and followed by 40 to 80 more (the end of the groups), after 0,
 // 1 or 2 other bases (each phase within a byte), for every genetic code: codon `j` of the
 // plus strand is `forward[index]` at `1 + j`, of the minus strand `reverse[index]` at
-// `codons - j`, for every codon the loops count, and they count the 1,024.
+// `codons - j`, for every codon the loops count, and they count the 4,096.
 #[test]
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_w128_loops_read_every_codon_at_every_place() {
     use crate::sequence::packed_subject::PackedNucleotide;
@@ -696,9 +698,8 @@ fn x_w128_loops_read_every_codon_at_every_place() {
     {
         return;
     }
-    // block `r` of 64 codons holds the indexes `(k + r) % 64`: place `k % 16` of a step
-    // sees `L + 16 q + r` for every `q` and `r`
-    let indexes: Vec<usize> = (0..16)
+    // block `r` of 64 codons holds the indexes `(k + r) % 64`: place `k` of 64 sees all of them
+    let indexes: Vec<usize> = (0..64)
         .flat_map(|r| (0..64).map(move |k| (k + r) % 64))
         .collect();
     for db_gencode in genetic_codes() {

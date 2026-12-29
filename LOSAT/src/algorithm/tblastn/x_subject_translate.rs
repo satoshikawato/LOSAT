@@ -15,7 +15,8 @@
 //! bytes (`x_packed_frames_with`), 32 codons of a phase at a time with AVX2 (`LOSAT_X_TBNXLATESIMD`,
 //! in the strict set: on unless it is `0`), 16 at a time with 128 bits where AVX2 does not run
 //! (`LOSAT_X_TBNXLATE128`: wasm32 simd128, and x86-64 with SSSE3 and SSE4.1; written in the form
-//! V8 compiles to the fewest instructions, `XW128`), elsewhere eight at a time from one word.
+//! V8 compiles to the fewest instructions, `XW128`; on aarch64 64 at a time,
+//! `x_subject_translate_neon.rs`), elsewhere eight at a time from one word.
 //! With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNXLATESIMD codons_vector= codons_scalar=`
 //! at exit, when a packed subject was translated.
 //!
@@ -26,7 +27,7 @@
 //! only, and each (frame, chunk) unit translates the residues it reads into a buffer the threads
 //! of a query batch share (`x_unit_residues`; `search_gapped::XUnitResiduesPool`, freed at the
 //! end of the batch's preliminary stage), one strand of one phase from the packed bytes, by the
-//! same tables and loops (32 codons with AVX2, else eight from one word; counted in `[X_STATS]
+//! same tables and loops (the vector loop, else eight from one word; counted in `[X_STATS]
 //! TBNXLATESIMD`). With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNUNITXLATE plans= units=
 //! residues= buffers= freed=` when a plan without residues was made.
 
@@ -743,14 +744,18 @@ fn x_phase_residues(
         }
         XVectorLoop::Words => {}
     }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[cfg(any(
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
+    ))]
     if x_vector_loop(simd) == XVectorLoop::W128 {
-        // SAFETY: simd128 is part of the build; the bounds are checked inside.
+        // SAFETY: simd128 or NEON is part of the build; the bounds are checked inside.
         done = unsafe { x_phase_residues_w128(packed, phase, codons, tables, plus, minus) };
     }
     #[cfg(not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )))]
     let _ = simd;
     let vector = done;
@@ -814,12 +819,13 @@ fn x_avx2_available() -> bool {
 
 // No NCBI counterpart: reads LOSAT_X_TBNXLATE128 once; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNXLATE128): 0 = off, 1 = the 128-bit loop where the AVX2 loop does not
-/// run (wasm32 simd128; x86-64 with SSSE3 and SSE4.1 but without AVX2), 2 = the 128-bit loop on
+/// run (wasm32 simd128; aarch64; x86-64 with SSSE3 and SSE4.1 but without AVX2), 2 = the 128-bit loop on
 /// any x86-64 CPU with SSSE3 and SSE4.1, AVX2 or not (diagnostic: the tests run it end to end). A
 /// switch of the strict set, on unless it is `0`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_xlate128() -> usize {
     static ON: OnceLock<usize> = OnceLock::new();
@@ -830,14 +836,15 @@ fn x_xlate128() -> usize {
 /// before the word loop (`x_phase_words` and the tail).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum XVectorLoop {
     /// 32 codons a step (`x_phase_residues_avx2`, `x_phase_one_avx2`).
     #[cfg(target_arch = "x86_64")]
     Avx2,
-    /// 16 codons a step (`x_phase_residues_w128`, `x_phase_one_w128`).
+    /// 16 codons a step, 64 on aarch64 (`x_phase_residues_w128`, `x_phase_one_w128`).
     W128,
     /// None: the word loop from the first codon.
     Words,
@@ -846,10 +853,11 @@ enum XVectorLoop {
 // No NCBI counterpart: chooses LOSAT's loop; every loop gives the same residues.
 /// EXPERIMENT (LOSAT_X_TBNXLATE128): the vector loop for `simd` (LOSAT_X_TBNXLATESIMD) on this
 /// CPU: AVX2 where the CPU has it (unless LOSAT_X_TBNXLATE128 is `2`), else the 128-bit loop where
-/// LOSAT_X_TBNXLATE128 is on and the CPU has SSSE3 and SSE4.1 (always on wasm32 simd128).
+/// LOSAT_X_TBNXLATE128 is on and the CPU has SSSE3 and SSE4.1 (always on wasm32 simd128 and aarch64).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_vector_loop(simd: bool) -> XVectorLoop {
     if !simd {
@@ -1307,14 +1315,18 @@ fn x_phase_one<const MINUS: bool>(
         }
         XVectorLoop::Words => {}
     }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[cfg(any(
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
+    ))]
     if x_vector_loop(simd) == XVectorLoop::W128 {
-        // SAFETY: simd128 is part of the build; the bounds are checked inside.
+        // SAFETY: simd128 or NEON is part of the build; the bounds are checked inside.
         j = unsafe { x_phase_one_w128::<MINUS>(packed, phase, codons, tables, out) };
     }
     #[cfg(not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )))]
     let _ = simd;
     let vector = j;
@@ -1459,6 +1471,13 @@ unsafe fn x_phase_one_avx2<const MINUS: bool>(
 // makes a wasm32 vector constant again at every use, which V8 builds with three or four
 // instructions, and turns the multiplication by powers of two into shifts by lane, which wasm32
 // lacks (eight lane moves). Same reads, same tables as the scalar loop.
+
+// aarch64 has its own form of the two loops, under the same names.
+#[cfg(target_arch = "aarch64")]
+#[path = "x_subject_translate_neon.rs"]
+mod neon;
+#[cfg(target_arch = "aarch64")]
+use neon::{x_phase_one_w128, x_phase_residues_w128};
 
 /// EXPERIMENT (LOSAT_X_TBNXLATE128): the constants of the 128-bit loops, made once.
 #[cfg(any(

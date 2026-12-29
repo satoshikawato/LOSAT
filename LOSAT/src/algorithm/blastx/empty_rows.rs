@@ -385,7 +385,8 @@ pub(crate) fn subject_mapped_rows(
 
 /// The query's fields of a row that NCBI's formatter makes from the Seq-align's query id
 /// (`GetSeq_id` of row 0 of the alignment, after the query's Bioseq failed it): the record's local id (`Query_N`)
-/// without `-parse_deflines`, else the id of its Seq-aligns (`BelievedIds::best`), as
+/// without `-parse_deflines`, else the id of its Seq-loc and Seq-aligns (`FastaRecord::seq_loc_believed`: a
+/// repeated query's own, not that of the record that it repeats), as
 /// `s_GetSeqIdListString` shows a list of that one id.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:793-797
@@ -398,7 +399,7 @@ pub(crate) struct AlignQueryIds {
 
 impl AlignQueryIds {
     pub(crate) fn of(query: &super::input::FastaRecord) -> Self {
-        match query.believed() {
+        match query.seq_loc_believed() {
             Some(believed) => {
                 let best = std::slice::from_ref(&believed.best);
                 let field = |kind| {

@@ -9762,7 +9762,12 @@ fn add_batch_to_scopes<'a>(
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
-    let added = scopes.add_batch(batch.input(), skipped, searched.start);
+    let added = match queries {
+        x_query_stream::Queries::Records { input: records, .. } => {
+            scopes.add_batch_of(records, &query_input.skipped, input.clone(), searched.start)
+        }
+        _ => scopes.add_batch(batch.input(), skipped, searched.start),
+    };
     let (added, shown) = ShownRefusal::split(added);
     *shown_refusal = shown;
     if let Err(refusal) = added {

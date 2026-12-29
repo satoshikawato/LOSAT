@@ -10,7 +10,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::seqid::mask_handle::{packed_family, PackedFamily};
-use crate::seqid::model::ParsedSeqId;
+use crate::seqid::model::{ParsedSeqId, TextseqId};
 use crate::seqid::relation::{exact_handle_key, OwnKeys};
 
 /// The ids of a run that LOSAT shows another way than NCBI, with a find or without:
@@ -46,8 +46,9 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 /// ([`FindOf::refused_lines`]).
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
-/// `query_batch::QueryScopes::with_subject_ids`); the library's calls of one run share theirs
-/// (`query_batch::BatchScope`), as NCBI's one process does.
+/// `query_batch::QueryScopes::with_subject_ids`), and one that notes its ids keeps nothing of a query
+/// but of a name with a lower-case letter and of a scope with two queries of one id; the library's calls
+/// of one run share theirs (`query_batch::BatchScope`), as NCBI's one process does.
 #[derive(Debug, Default)]
 pub(crate) struct ShownIds {
     noted: Mutex<Noted>,
@@ -96,7 +97,8 @@ struct Noted {
     /// Whether a query of the scope has an id of an earlier one.
     met: bool,
     /// The queries' ids that `queries` does not hold yet: read where a report wrote a find, or at the
-    /// end of a scope in which a query met another, so that a run without either only lists them.
+    /// end of a scope in which a query met another. Those of a scope are listed only once one of its
+    /// queries meets another (`query_batch::QueryScopes::add_records`).
     unread: Vec<QueryId>,
     /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query of the
     /// scope with it: [`QueryId::written`], and the query as LOSAT shows a later one that repeats it.
@@ -111,8 +113,89 @@ struct Noted {
     /// asked, and of all where the run has several.
     last: Option<(PackedFamily, u8)>,
     types: FxHashMap<PackedFamily, u8>,
-    /// By its key, the first id read of another handle that does not give back what it is asked by.
+    /// The ids read of the other handles that do not give back what they are asked by.
+    named: NamedIds,
+}
+
+/// The ids of a run whose handle does not give back the letters that it is asked by: a text id with a
+/// name, and a patent's. Two text ids of one handle differ in the letter case of the name alone, so one of
+/// the two has a lower-case letter: of the queries, most of which no report names again, those alone are
+/// kept, and of the others a bit of the key.
+#[derive(Debug, Default)]
+struct NamedIds {
+    /// By its handle's key, the first id read of a sequence or record, or of a query with a lower-case
+    /// letter ([`may_be_first`]).
     first: FxHashMap<u64, ParsedSeqId>,
+    /// The scope's keys of the ids of `first`.
+    kept: KeyBits,
+    /// The scope's keys of the queries' ids that are not kept.
+    upper: KeyBits,
+}
+
+impl NamedIds {
+    /// Notes the id `id` of the scope's key `key`, of a query or not; whether NCBI shows it in the
+    /// letters of one read before, or LOSAT does not tell ([`KeyBits`]: only for one with a lower-case
+    /// letter).
+    fn note(&mut self, id: &ParsedSeqId, key: u64, of_query: bool) -> bool {
+        use std::collections::hash_map::Entry;
+        let lower = may_be_first(id);
+        if of_query && !lower {
+            self.upper.insert(key);
+            if !self.kept.holds(key) {
+                return false;
+            }
+            let first = exact_handle_key(id).and_then(|handle| self.first.get(&handle));
+            return first.is_some_and(|first| !handle_gives_back(id, first));
+        }
+        let Some(handle) = exact_handle_key(id) else {
+            return false;
+        };
+        match self.first.entry(handle) {
+            Entry::Vacant(place) => {
+                place.insert(id.clone());
+                self.kept.insert(key);
+                lower && self.upper.holds(key)
+            }
+            Entry::Occupied(first) => !handle_gives_back(id, first.get()),
+        }
+    }
+}
+
+/// A set of keys in 64 KiB, made with its first key: it holds every key inserted, and may hold
+/// others.
+#[derive(Debug, Default)]
+struct KeyBits(Box<[u64]>);
+
+impl KeyBits {
+    const WORDS: usize = 1 << 13;
+
+    /// The word and the bit of `key`.
+    fn place(key: u64) -> (usize, u64) {
+        let bit = key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 45;
+        ((bit >> 6) as usize, 1 << (bit & 63))
+    }
+
+    fn insert(&mut self, key: u64) {
+        if self.0.is_empty() {
+            self.0 = vec![0; Self::WORDS].into();
+        }
+        let (word, bit) = Self::place(key);
+        self.0[word] |= bit;
+    }
+
+    fn holds(&self, key: u64) -> bool {
+        let (word, bit) = Self::place(key);
+        self.0.get(word).is_some_and(|held| held & bit != 0)
+    }
+}
+
+/// Whether the id `id` is kept of a query too ([`NamedIds`]): a name with a lower-case letter, and every
+/// patent, whose handle does not tell its document type either.
+fn may_be_first(id: &ParsedSeqId) -> bool {
+    let name = |text: &TextseqId| text.name.as_deref();
+    let lower = |name: &[u8]| name.iter().any(u8::is_ascii_lowercase);
+    id.textseq()
+        .is_none_or(|text| name(text).is_some_and(lower))
 }
 
 /// An id of a query that the scope holds.
@@ -178,10 +261,11 @@ impl Noted {
         self.misread_lines |= misread && lines;
     }
 
-    /// Notes the id `id` as NCBI read it; `repeats`: of a query that repeats an earlier one, whose spelling
+    /// Notes the id `id` as NCBI read it, of a query with the scope's key `key` where it has one, or of a
+    /// sequence or record (`None`); `repeats`: of a query that repeats an earlier one, whose spelling
     /// the description lines of LOSAT show for it, as NCBI's do.
-    fn note_spelling(&mut self, id: &ParsedSeqId, repeats: bool) {
-        use std::collections::hash_map::Entry;
+    #[inline]
+    fn note_spelling(&mut self, id: &ParsedSeqId, query: Option<Option<u64>>, repeats: bool) {
         // Every other id's handle gives back what it is asked by, but a patent's.
         let named = match id.textseq() {
             Some(text) => text.name.is_some(),
@@ -193,18 +277,13 @@ impl Noted {
             }
             return;
         }
-        let Some(handle) = exact_handle_key(id) else {
+        let key = query.flatten();
+        let Some(key) = key.or_else(|| OwnKeys::of(id).keys().first().copied()) else {
             return;
         };
-        match self.first.entry(handle) {
-            Entry::Vacant(place) => {
-                place.insert(id.clone());
-            }
-            Entry::Occupied(first) => {
-                let misread = !handle_gives_back(id, first.get());
-                let lines = !repeats && id.textseq().is_none_or(|text| text.accession.is_none());
-                self.note_misread(misread, lines);
-            }
+        if self.named.note(id, key, query.is_some()) {
+            let lines = !repeats && id.textseq().is_none_or(|text| text.accession.is_none());
+            self.note_misread(true, lines);
         }
     }
 
@@ -249,9 +328,25 @@ pub(crate) struct ReadAs {
 pub(crate) struct QueryNotes<'s>(MutexGuard<'s, Noted>);
 
 impl QueryNotes<'_> {
-    /// Notes the ids of a query record that NCBI's reader adds to its scope. An id of a repeat that
-    /// the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`) is shown another way. `keys`:
-    /// the scope's keys of its ids, in their order.
+    /// Notes how the ids of a query record are spelled that NCBI's reader reads (`repeats`: that repeats
+    /// an earlier one). `keys`: the scope's keys of its ids, in their order.
+    pub(crate) fn note_spellings(&mut self, query: &BelievedIds, repeats: bool, keys: &[u64]) {
+        // Not every id has a key.
+        let each = keys.len() == query.ids.len();
+        for (at, id) in query.ids.iter().enumerate() {
+            let key = keys.get(at).filter(|_| each).copied();
+            self.0.note_spelling(id, Some(key), repeats);
+        }
+    }
+
+    /// Notes that LOSAT does not tell how the queries of the scope show.
+    pub(crate) fn note_untold(&mut self) {
+        self.0.note_misread(true, true);
+    }
+
+    /// Notes the ids of a query record that NCBI's reader adds to its scope, in the order read. An id of
+    /// a repeat that the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`) is shown another
+    /// way. `keys`: the scope's keys of its ids, in their order.
     pub(crate) fn note(&mut self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
         let noted = &mut *self.0;
         noted.met |= read.met;
@@ -292,8 +387,6 @@ impl QueryNotes<'_> {
                     .extend(key.map(|key| read_as(id, key, written)));
             }
         }
-        let ids = query.ids.iter();
-        ids.for_each(|id| noted.note_spelling(id, read.repeats));
         if noted.found || noted.found_lines {
             noted.read_ids();
         }
@@ -305,11 +398,9 @@ impl ShownIds {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The notes of a batch of `count` queries ([`QueryNotes::note`]).
-    pub(crate) fn of_queries(&self, count: usize) -> QueryNotes<'_> {
-        let mut noted = self.noted();
-        noted.unread.reserve(count);
-        QueryNotes(noted)
+    /// The notes of a batch of queries ([`QueryNotes::note`]).
+    pub(crate) fn of_queries(&self) -> QueryNotes<'_> {
+        QueryNotes(self.noted())
     }
 
     /// The scope of the queries noted ends (`query_batch::QueryScopeSpan::Batch`).
@@ -332,7 +423,8 @@ impl ShownIds {
     /// Notes the ids `ids` of a `-subject` record.
     pub(crate) fn note_record(&self, ids: &[ParsedSeqId]) {
         let mut noted = self.noted();
-        ids.iter().for_each(|id| noted.note_spelling(id, false));
+        ids.iter()
+            .for_each(|id| noted.note_spelling(id, None, false));
     }
 
     /// Notes the ids `ids` of a database sequence that a report shows, and with `takes_query` that
@@ -345,7 +437,7 @@ impl ShownIds {
     ) -> bool {
         let mut noted = self.noted();
         noted.note_misread(takes_query, true);
-        ids.for_each(|id| noted.note_spelling(id, false));
+        ids.for_each(|id| noted.note_spelling(id, None, false));
         noted.refused(true)
     }
 
@@ -369,6 +461,12 @@ impl ShownIds {
     /// Notes that an id shows another way in a report without description lines.
     pub(crate) fn note_otherwise(&self) {
         self.noted().note_misread(true, false);
+    }
+
+    /// The number of queries whose ids are listed.
+    #[cfg(test)]
+    pub(crate) fn listed(&self) -> usize {
+        self.noted().count
     }
 
     /// Whether the reports are refused at a batch whose queries are noted: `lines`, whether one of

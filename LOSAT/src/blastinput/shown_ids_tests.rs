@@ -13,7 +13,9 @@ fn note(shown: &ShownIds, ids: &str, read: ReadAs) {
     let query = query(ids);
     let own: Vec<OwnKeys> = query.ids.iter().map(OwnKeys::of).collect();
     let keys: Vec<u64> = own.iter().flat_map(OwnKeys::keys).copied().collect();
-    shown.of_queries(1).note(&query, read, &keys);
+    let mut notes = shown.of_queries();
+    notes.note_spellings(&query, read.repeats, &keys);
+    notes.note(&query, read, &keys);
 }
 
 /// Whether a run with a find is refused beside the queries `queries` (ids, in the order read; after
@@ -186,5 +188,56 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
                 "{of:?} {skipped} {second}"
             );
         }
+    }
+}
+
+// Of the queries' names those with a lower-case letter alone are kept, and of the others a bit of the key:
+// the letter case of a name is told whichever id comes first, of queries and of sequences.
+#[test]
+fn a_name_in_two_letter_cases_is_told_in_either_order() {
+    let (upper, lower) = ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|kcna");
+    let read = ReadAs {
+        contents: 0,
+        searched: true,
+        met: false,
+        repeats: false,
+    };
+    // `q`: a query of a scope of its own, `s`: a sequence.
+    for (first, second, wanted) in [
+        (('q', upper), ('q', lower), true),
+        (('q', lower), ('q', upper), true),
+        (('q', upper), ('s', lower), true),
+        (('q', lower), ('s', upper), true),
+        (('s', upper), ('q', lower), true),
+        (('s', lower), ('q', upper), true),
+        (('s', upper), ('s', lower), true),
+        (('q', upper), ('s', upper), false),
+        (('q', lower), ('s', lower), false),
+        (('s', upper), ('q', upper), false),
+        (('q', upper), ('q', upper), false),
+        // Another handle: no name, another version.
+        (('q', "gb|KCW91010.1|"), ('s', lower), false),
+        (('q', "gb|KCW91010.2|KCNA"), ('s', lower), false),
+        (('q', "pat|US|5|1"), ('s', "pat|us|5|1"), true),
+        (('q', "pat|US|5|1"), ('s', "pat|US|5|1"), false),
+    ] {
+        let shown = ShownIds::default();
+        for (of, id) in [first, second] {
+            if of == 'q' {
+                note(&shown, id, read);
+                shown.end_scope();
+            } else {
+                shown.refuses_sequence(query(id).ids.iter(), false);
+            }
+        }
+        assert_eq!(
+            shown.refuses_find(FindOf::Reports),
+            wanted,
+            "{first:?} {second:?}"
+        );
+        let kept = shown.noted().named.first.len();
+        let of_queries = [first, second].iter().filter(|(of, _)| *of == 'q');
+        let named = of_queries.filter(|(_, id)| id.contains("KCNA")).count();
+        assert!(kept <= 2 - named, "{first:?} {second:?}: {kept}");
     }
 }

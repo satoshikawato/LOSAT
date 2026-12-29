@@ -13,7 +13,8 @@
 //! - NCBI's diagonal tables of the query batches of a search of several (`query_batch_tables`)
 //! - The chunks of a translated subject frame and their scan ranges (`translated_chunks`)
 //! - The context of an offset of a concatenated query without the binary search (`x_context_table`)
-//! - The two-hit walks on keys of score and step, of blastp, BLASTX and TBLASTX (`x_key_walk`)
+//! - The two-hit word loop and walks on keys of score and step, of blastp, BLASTX and TBLASTX
+//!   (`x_key_walk`)
 
 pub(crate) mod database;
 pub(crate) mod db_mask_search;

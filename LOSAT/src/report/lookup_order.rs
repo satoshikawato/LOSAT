@@ -80,10 +80,11 @@ pub(crate) struct Lookups {
     shows_hitless: bool,
 }
 
+/// Of two that ask alike, whichever shows a query without a hit.
 impl PartialEq for Lookups {
     fn eq(&self, other: &Self) -> bool {
         let reads = |of: &Self| of.prefetch.reads_at(None);
-        let shown = |of: &Self| (of.order, of.sorted, of.shows_hitless);
+        let shown = |of: &Self| (of.order, of.sorted);
         (shown(self), reads(self)) == (shown(other), reads(other))
     }
 }
@@ -121,19 +122,21 @@ impl Lookups {
         }
     }
 
-    /// Those of the `-outfmt` values `outfmts` of one call, each once.
+    /// Those of the `-outfmt` values `outfmts` of one call, each once: one shows a query without a hit
+    /// where one of the values like it does.
     pub(crate) fn of_call<O: AsRef<[u8]>>(
         outfmts: impl IntoIterator<Item = O>,
         call: CallShape,
     ) -> Vec<Self> {
-        let mut orders = Vec::new();
+        let mut orders: Vec<Self> = Vec::new();
         for outfmt in outfmts {
             let Ok(choice) = crate::blastinput::app::parse_formatting_string(outfmt) else {
                 continue;
             };
             let order = Self::of(choice.number, call);
-            if !orders.contains(&order) {
-                orders.push(order);
+            match orders.iter_mut().find(|held| **held == order) {
+                Some(held) => held.shows_hitless |= order.shows_hitless,
+                None => orders.push(order),
             }
         }
         orders

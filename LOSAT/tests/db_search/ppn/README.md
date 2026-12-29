@@ -249,3 +249,11 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
 - Added 2026-12-29 (review RVS3 N3; random letters, Python `random.Random('ST3H moved')`): `submoved` (`qn_submoved.fna`)
   `gb|KCW91014.1|`, 240 bases, which is the one record of `sn_submoved.fna`, and `gb|KCW91014.1|KCNA`, those bases between 60
   others on either side; `qp_submoved.faa` and `sp_submoved.faa` the proteins that the bases translate to.
+- Added 2026-12-29 (review RVS6; random letters, Python `random.Random('ST3M')`): `pastown` and `pasthit` (`qn_pastown.fna`,
+  `qn_pasthit.fna`) are `pastrec` with other letters in the last query: those of `lcl|a` and 120 more, and 120 before those of the record
+  `lcl|o` of `sn_pastrec.fna`. `pasttwo` (`qn_pasttwo.fna`) `lcl|a`, 240 bases, and the last query of `pastrec` twice.
+  `sp_ntother.faa`, for the queries of `ntself`, `gb|KCW99999.1|KCNA` with the first 60 residues of that query and 30 others, and
+  `lcl|s`. `ntlate` (`qp_ntlate.faa`) `gb|KCW99999.1|` without a title, `lcl|m`, and `gb|KCW99999.1|KCNA`, for `lcl|s`, the first
+  query's letters, and `gb|KCW99999.1|KCNA`, others, of `sp_ntlate.faa` (`sn_ntlate.fna`: one codon a residue); in `sp_ntlatehit.faa` that record holds 40 residues of
+  the last query. `sp_ntoffself.faa`, for the queries of `ntoff`, the first of them and the first record of `s.faa`.
+  `movedlate` (`qn_movedlate.fna`) `lcl|a`, the record of `sn_submoved.fna` and 60 bases more, and the queries of `submoved`.

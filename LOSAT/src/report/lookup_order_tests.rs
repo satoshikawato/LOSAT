@@ -289,6 +289,10 @@ fn a_call_has_each_order_once() {
     let orders = |outfmts: &[&str]| Lookups::of_call(outfmts, CLI);
     assert_eq!(orders(&["6 qseqid", "7", "10"]).len(), 1);
     assert_eq!(orders(&["0", "1", "4"]).len(), 2);
+    // One that shows a query without a hit stands for the tables beside it.
+    let shows = |outfmts: &[&str]| orders(outfmts).iter().any(|order| order.shows_hitless());
+    assert!(shows(&["6", "7"]) && shows(&["7", "10"]) && shows(&["17", "0"]));
+    assert!(!shows(&["6", "10", "17"]));
     assert_eq!(orders(&["5", "15", "16", "6", "8", "x"]).len(), 4);
     let held = orders(&["15"])[0];
     assert_eq!(held.titles_queries(), Some(true));

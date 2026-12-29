@@ -118,6 +118,14 @@ struct Window<'a, R> {
     source: Option<super::x_bnunits::XSource<'a>>,
 }
 
+/// No NCBI counterpart (scheduling only): the turns for which a thread that finds the window full
+/// (`Window::participant`) looks again before it turns the window's source off (`XSource`) and takes
+/// a pending job, and those for which it looks after that before it sleeps. With many short items the
+/// window is full for a moment again and again; a source that went off each time came on again with
+/// the next hand-over and woke every thread that waited (336,000 short subjects at 16 threads: 0.6 %
+/// of the cycles).
+const X_FULL_TURNS: u32 = 64;
+
 /// No NCBI counterpart: what a claim found.
 enum Claim {
     Item(usize),
@@ -218,9 +226,10 @@ impl<'a, R> Window<'a, R> {
     }
 
     /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2d): counts the window as a source of items to claim, or
-    /// not, by what it holds now: called where a claim found none or took the pass's last item, and
-    /// where the window moved. It looks again after it set the source, so that of two threads that set it at once the later
-    /// one leaves it by what both see.
+    /// not, by what it holds now: called where a claim took the pass's last item or found none left,
+    /// where a thread has found the window full for a while (`participant`) and where the window
+    /// moved. It looks again after it set the source, so that of two threads that set it at once the
+    /// later one leaves it by what both see.
     fn note_source(&self) {
         let Some(source) = &self.source else {
             return;
@@ -253,25 +262,27 @@ impl<'a, R> Window<'a, R> {
         })
     }
 
-    /// A claim found no item, or took the last one: the source goes off, unless the window moved
-    /// meanwhile.
-    fn nothing_to_claim(&self, found: Claim) -> Claim {
+    /// A claim took the last item or found none left, or a thread finds the window full
+    /// (`participant`: for a while): the source goes off, unless the window moved meanwhile.
+    fn nothing_to_claim(&self) {
         if self.source.as_ref().is_some_and(|source| source.is_on()) {
             self.note_source();
         }
-        found
     }
 
     /// The next item, if it is fewer than `window` items past the `handed` items handed over
     /// (its slot is then empty: the thread that handed item `i - window` over emptied it first).
+    /// A full window stays a source here; the caller turns it off (`participant` after it has looked
+    /// again for `X_FULL_TURNS` turns).
     fn claim(&self, handed: usize) -> Claim {
         let mut next = self.next.0.load(Ordering::Relaxed);
         loop {
             if next >= self.n {
-                return self.nothing_to_claim(Claim::Done);
+                self.nothing_to_claim();
+                return Claim::Done;
             }
             if !self.has_room(next, handed) {
-                return self.nothing_to_claim(Claim::Full);
+                return Claim::Full;
             }
             match self.next.0.compare_exchange_weak(
                 next,
@@ -283,8 +294,12 @@ impl<'a, R> Window<'a, R> {
             ) {
                 // The source goes off before the search of the last item: its chunks may take the
                 // threads that are free, whether or not one of them has looked here again.
-                Ok(_) if next + 1 >= self.n => return self.nothing_to_claim(Claim::Item(next)),
-                Ok(_) => return Claim::Item(next),
+                Ok(_) => {
+                    if next + 1 >= self.n {
+                        self.nothing_to_claim();
+                    }
+                    return Claim::Item(next);
+                }
                 Err(now) => next = now,
             }
         }
@@ -491,9 +506,9 @@ impl<'a, R> Window<'a, R> {
     /// LOSAT_X_BNHANDANY: every thread of the pass (`me`: its index in the pool). It searches the
     /// items it claims and, where the hand-over is its own (`hands_over`), hands the results over
     /// while the one at the start of the window is there (`hand_over_ready`); with no item to claim
-    /// it does so whoever held the hand-over, then runs a pending job of the pool, else sleeps
-    /// until the window moves; it leaves when no item is left, or when a search or a hand-over
-    /// failed. EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry it also runs a
+    /// it does so whoever held the hand-over, looks again for `X_FULL_TURNS` turns where the window is
+    /// a source, then runs a pending job of the pool, else sleeps until the window moves; it leaves
+    /// when no item is left, or when a search or a hand-over failed. EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry it also runs a
     /// pending job before it claims an item while a subject's chunk claims have a claimant job
     /// spawned and not yet started (`XUnits::claims_open`), and sleeps on the registry's wakeup.
     fn participant<S>(
@@ -559,17 +574,24 @@ impl<'a, R> Window<'a, R> {
                     if self.hand_over_ready(me, hand_over) {
                         continue;
                     }
+                    idle = idle.saturating_add(1);
+                    if self.source.is_some() && idle < X_FULL_TURNS {
+                        std::hint::spin_loop();
+                        continue;
+                    }
+                    // (before the pending job, which may be a helper's: that one leaves at once
+                    // while there is an item to claim)
+                    self.nothing_to_claim();
                     busy = None;
                     // (counted before the turns below that spin, each of which reads `wakes` and
                     // looks for an item again before the first sleep: `wake_for_items`)
                     waiting.get_or_insert_with(|| Waiting::new(&self.waiting.0));
                     if run_pending_job() {
-                        idle = 0;
+                        idle = X_FULL_TURNS;
                         micros = 20;
                         continue;
                     }
-                    idle = idle.saturating_add(1);
-                    if idle < 128 {
+                    if idle < 2 * X_FULL_TURNS {
                         std::hint::spin_loop();
                     } else if let (Some(units), Some(units_seen)) = (self.units, units_seen) {
                         // until the registry or the window wakes it (`Window::wake` wakes the
@@ -611,6 +633,7 @@ impl<'a, R> Window<'a, R> {
                 }
                 Claim::Done => return,
                 Claim::Full => {
+                    self.nothing_to_claim();
                     busy = None;
                     // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry also
                     // without `assist` (a claimant of a subject's chunks is a pending job)
@@ -678,6 +701,7 @@ impl<'a, R> Window<'a, R> {
                     self.search(i, state, search);
                 }
                 Claim::Full | Claim::Done => {
+                    self.nothing_to_claim();
                     busy = None;
                     // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): as the helpers'
                     if (self.assist || self.units.is_some()) && run_pending_job() {

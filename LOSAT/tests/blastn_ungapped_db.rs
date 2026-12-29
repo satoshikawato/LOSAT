@@ -418,21 +418,22 @@ fn nothing_of_the_sequences_after_a_negative_length_reaches_a_multithreaded_sear
             files: database.bad_masks(),
             args: &["-ungapped", "-db_soft_mask", "11"],
             fails: true,
-            rows: "@N1-db_soft_mask-ungapped@",
+            rows: "ugq3\tu4\t343\t334\t9\t108\t450\t136\t478\t2.54e-169\t641\n\
+                   ugq3\tu4\t89\t87\t2\t1\t89\t29\t117\t3.86e-39\t168\n",
         },
         Damage {
             name: "soft masks",
             files: database.bad_masks(),
             args: &["-db_soft_mask", "11"],
             fails: true,
-            rows: "@N1-db_soft_mask@",
+            rows: "ugq3\tu4\t450\t421\t29\t1\t450\t29\t478\t0.0\t773\n",
         },
         Damage {
             name: "hard masks",
             files: database.bad_masks(),
             args: &["-db_hard_mask", "11"],
             fails: true,
-            rows: "@N1-db_hard_mask@",
+            rows: "ugq3\tu4\t450\t421\t29\t1\t450\t29\t478\t0.0\t773\n",
         },
     ];
     let run = |args: &[&str], threads: &str, rounds: bool| {
@@ -503,10 +504,9 @@ const LISTED: &str = "ugq3\tu4\t343\t334\t9\t108\t450\t136\t478\t2.53e-169\t641\
                       ugq3\tu4\t89\t87\t2\t1\t89\t29\t117\t3.85e-39\t168\n";
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-/// The initial hits of a query batch size the next one. The first of these 61 queries have hits in
-/// 150 sequences, one of them before the stop, and the last query is no FASTA, so the reports
-/// before its error show the batches: 13 with NCBI BLAST+ 2.17.0 at `-num_threads 4`, 12 where the
-/// hits after the stop count too.
+/// The initial hits of a query batch size the next one. The first three of these queries have hits
+/// after the stop alone, and the last query is no FASTA, so the reports before its error show the
+/// batches: 13 with NCBI BLAST+ 2.17.0 at `-num_threads 4`, 12 where the hits after the stop count.
 #[test]
 fn nothing_of_the_sequences_after_a_negative_length_sizes_the_next_query_batch() {
     if !runs_threads() {
@@ -515,8 +515,10 @@ fn nothing_of_the_sequences_after_a_negative_length_sizes_the_next_query_batch()
     let database = StoppedDatabase::new("batch");
     let dir = database.dir();
     let mut prng = Prng(20_261_229);
-    let mut queries = std::fs::read_to_string(dir.join("ugq.fna")).unwrap();
-    for n in 4..60 {
+    let queries = std::fs::read_to_string(dir.join("ugq.fna")).unwrap();
+    // Without the last query, whose copy is before the stop.
+    let mut queries = queries[..queries.find(">ugq3").unwrap()].to_string();
+    for n in 3..60 {
         let letters = String::from_utf8(prng.letters(450)).unwrap();
         writeln!(queries, ">r{n}\n{letters}").unwrap();
     }

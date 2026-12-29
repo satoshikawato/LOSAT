@@ -259,8 +259,9 @@ fn a_negative_length_ends_the_scan_and_its_count_in_every_driver() {
     let negative = volumes[2].end_ordinal() - 1;
     let nin = dir.join("nucl_mv.02.nin");
     let mut index = std::fs::read(&nin).unwrap();
-    let offsets = 4 * (volumes[2].len() + 1);
-    let place = 4 * (volumes[2].len() - 1);
+    let sequences = volumes[2].len() as usize;
+    let offsets = 4 * (sequences + 1);
+    let place = 4 * (sequences - 1);
     let letters = index.len() - 2 * offsets + place;
     let ambiguities = index.len() - offsets + place;
     index.copy_within(letters..letters + 4, ambiguities);

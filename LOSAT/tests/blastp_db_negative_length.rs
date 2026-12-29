@@ -211,8 +211,14 @@ fn nothing_of_the_masks_after_a_negative_length_reaches_a_multithreaded_blastp()
     std::fs::write(dir.join("pn.pab"), big).unwrap();
     std::fs::write(dir.join("pn.pac"), little).unwrap();
     for (option, rows) in [
-        ("-db_soft_mask", "@N3-db_soft_mask@"),
-        ("-db_hard_mask", "@N3-db_hard_mask@"),
+        (
+            "-db_soft_mask",
+            "pnq\tp4\t300\t258\t42\t1\t300\t41\t340\t0.0\t1340\n",
+        ),
+        (
+            "-db_hard_mask",
+            "pnq\tp4\t300\t258\t42\t1\t300\t41\t340\t1.10e-168\t1206\n",
+        ),
     ] {
         // One thread reads on past the negative length and meets the damage.
         let (success, _, messages) = search(&dir, "blastp", &[option, "11"], "1", false);
@@ -226,7 +232,9 @@ fn the_pattern_hits_after_a_negative_length_do_not_change_the_evalues_of_phi_bla
     let (_guard, dir) = stopped_database("pattern");
     let pattern = dir.join("pn.pat");
     let args = ["-phi_pattern", pattern.to_str().unwrap()];
-    assert_rows(&dir, "psiblast", &args, "@N4@");
+    let rows = "pnq\tp4\t300\t258\t42\t1\t300\t41\t340\t2.19e-166\t1443\n\
+                pnq\tp4\t300\t258\t42\t1\t300\t41\t340\t5.55e-165\t1431\n";
+    assert_rows(&dir, "psiblast", &args, rows);
     // One thread reads on past the negative length: more pattern hits, other e-values.
     let (success, rows, messages) = search(&dir, "psiblast", &args, "1", false);
     assert!(success, "{messages}");

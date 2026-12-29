@@ -33,6 +33,7 @@ use super::{
     SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
+use crate::algorithm::common::database::ScanEnd;
 use anyhow::Result;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1298
@@ -743,6 +744,20 @@ impl SubjectPasses<'_> {
                             })
                         })
                     }
+                };
+                // NCBI's search ends where the MegaBLAST database index throws: no read error of a
+                // sequence from there on is reported (`IndexSeeds::failure`).
+                let searched = match self.prelim_batch.mb_index {
+                    Some(index) if searched.is_err() && index.failure().is_some() => {
+                        match database::first_read_error(database, index.end()) {
+                            Some(error) => Err(error),
+                            None => Ok(ScanEnd {
+                                stopped_at: Some(index.end()),
+                                counted: 0,
+                            }),
+                        }
+                    }
+                    _ => searched,
                 };
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
                 // Where a negative length stopped the scan, only LOSAT's threads searched the

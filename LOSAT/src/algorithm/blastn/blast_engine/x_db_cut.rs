@@ -80,10 +80,7 @@ use anyhow::Result;
 use crate::seqdb::SeqDb;
 use crate::utils::threading::SearchPool;
 
-use super::{
-    block_subject, search_blocks_of, search_read_error, BlastnDatabase, BlastnSubjectRef,
-    PrelimBlock, BLOCK_BYTES,
-};
+use super::{search_blocks_of, BlastnDatabase, BlastnSubjectRef, BLOCK_BYTES};
 
 // No NCBI counterpart: reads the LOSAT_X_BNDBCUT switch once; it does not change any value NCBI
 // computes.
@@ -160,36 +157,11 @@ pub(super) fn x_db_cut_block_bytes(db: &SeqDb, pool: &SearchPool<'_>, parallel: 
     block_bytes
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-// The one-thread loop of `search_blocks_of` reads its blocks of `BLOCK_BYTES` in ordinal order and
-// stops at the first block that cannot be read or the first sequence whose length is rejected
-// (`block_subject`); the kernel itself returns no error. The parallel rounds of the same blocks
-// return the same error (the round's first in ordinal order).
-/// The error that the search of `database` with blocks of `BLOCK_BYTES` returns, found by reading
-/// those blocks in order and each sequence's length; `error` (the cut's) when every block and
-/// length reads (an error that does not come back on a second read).
+/// The error that the search of `database` with blocks of `BLOCK_BYTES` returns
+/// (`first_read_error`); `error` (the cut's) when every block and length reads (an error that does
+/// not come back on a second read).
 pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error) -> anyhow::Error {
-    let (db, program) = (&database.db, database.program);
-    let mut next_ordinal = 0u32;
-    while let Some(range) = db.next_block(next_ordinal, BLOCK_BYTES) {
-        let sequences = match db.read_nucleotide_search_block(range) {
-            Ok(sequences) => sequences,
-            Err(first) => return search_read_error(first, program),
-        };
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = sequences.stopped_at_negative();
-        let block = PrelimBlock::new(range, sequences);
-        for i in 0..block.sequences.len() {
-            if let Err(first) = block_subject(&block, i) {
-                return search_read_error(first, program);
-            }
-        }
-        if stopped {
-            break;
-        }
-        next_ordinal = range.end_ordinal();
-    }
-    error
+    super::first_read_error(database, u32::MAX).unwrap_or(error)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1413

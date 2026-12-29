@@ -1664,22 +1664,11 @@ pub(super) fn prefetch_reported_subjects(
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
     }
-    // A domain section's `-db`, whose loader the scope asks after the domain database's.
-    let scope_next = reports
-        .domain_results
-        .and_then(|results| results.scope_next);
     // deltablast's `-show_domain_hits` with a domain database of its own: the subjects whose
     // Seq-align id NCBI's scope finds in the domain database (`ListedTitles::domain_shown`),
     // which the walk leaves out of `-db`'s loads as the found ones (one test per call otherwise).
-    let domain = call_domain_records(
-        args,
-        listed_titles,
-        reported_lists,
-        (pssm_made, pssm_reads),
-        (database, scope_next),
-        (batch_prefetch, reports.made_after_drop(ranges)),
-        &mut call_reads,
-    )?;
+    let (domain, section_caught) =
+        call_domain_records(prep, (listed_titles, reported_lists), &mut call_reads)?;
     let domain_records = domain
         .as_ref()
         .map_or(&[][..], |domain| domain.records.as_slice());
@@ -1706,13 +1695,18 @@ pub(super) fn prefetch_reported_subjects(
         Some(other) => (&other.reads, other.reported_lists),
         None => (&call_reads, reported_lists),
     };
-    let (walks, mut walk_ids): (Vec<_>, Vec<_>) = call_hit_loads(
+    let (mut walks, mut walk_ids): (Vec<_>, Vec<_>) = call_hit_loads(
         prep,
         (&answers, &reads_of),
         (pairwise_reading, found_before),
     )
     .into_iter()
     .unzip();
+    // A domain section's subjects whose `-db` load throws (`ListedTitles::section_shown`): in every
+    // format of the call a table's rows write NCBI's `catch` of it (`HitLoads::section_thrown`).
+    for walk in &mut walks {
+        walk.note_section_throws(&section_caught);
+    }
     // The run-wide reads take the first format's answer's walk (the posts and texts of the first
     // format's own).
     let hit_loads = &walks[crate::report::db_subject::FormatAnswers::FIRST];
@@ -2062,7 +2056,13 @@ pub(super) fn prefetch_reported_subjects(
         prep,
         (&|by_other| reads_of(by_other).1, title_reads),
         (&answers, &walks, &stop_error_of),
-        (domain.as_ref(), scope_next.map(|(main, _)| main)),
+        (
+            domain.as_ref(),
+            reports
+                .domain_results
+                .and_then(|results| results.scope_next)
+                .map(|(main, _)| main),
+        ),
         psiblast_pssms,
         refusals,
     )?;
@@ -4737,25 +4737,41 @@ pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
 }
 
 /// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in
-/// it, and a domain section's subjects that the scope asks `-db`'s loader for; `last_report`,
-/// whether the call's report is in the batch's last report, made after NCBI drops the batch (a
-/// query of the batch's trailing joined run, `BlastpReports::made_after_drop`).
+/// it, and a domain section's subjects that the scope asks `-db`'s loader for (asked with whether
+/// the call's report is in the batch's last report, made after NCBI drops the batch, a query of
+/// the batch's trailing joined run, `BlastpReports::made_after_drop`, and with the query records
+/// of the batch's scope at its prefetch, `ListedTitles::section_shown`). The domain loader's loads
+/// of both go to the run's record (`DroppedQueries::note_domain_loads`), which the end of a run's
+/// one batch checks its dropped queries against. With them, the ranks of a domain section's
+/// subjects whose `-db` load throws and after which NCBI's run of each format of the call alone
+/// goes on (`database::SectionShown`).
 fn call_domain_records(
-    args: &ResolvedBlastpArgs,
-    listed_titles: &Option<database::ListedTitles<'_>>,
-    reported_lists: &[Option<BlastpHitList>],
-    (pssm_made, pssm_reads): (bool, &database::PssmReads),
-    (database, scope_next): (
-        Option<&database::BlastpDatabase>,
-        Option<(
-            &database::BlastpDatabase,
-            &std::sync::Mutex<database::LoaderAnswers>,
-        )>,
+    prep: &ReportPrep<'_, '_>,
+    (listed_titles, reported_lists): (
+        &Option<database::ListedTitles<'_>>,
+        &[Option<BlastpHitList>],
     ),
-    (batch_prefetch, last_report): (&BatchPrefetch, bool),
     call_reads: &mut crate::report::db_subject::CallReads,
-) -> Result<Option<DomainRecords>> {
-    Ok(
+) -> Result<(Option<DomainRecords>, Vec<usize>)> {
+    let (args, reports) = (prep.args, prep.reports);
+    let (database, batch_prefetch) = (prep.database, prep.batch_prefetch);
+    let last_report = reports.made_after_drop(prep.ranges);
+    // A domain section's `-db`, whose loader the scope asks after the domain database's.
+    let scope_next = reports
+        .domain_results
+        .and_then(|results| results.scope_next);
+    // A section is one query's, of the round's batch, whose scope the call's reports give
+    // (`BlastpReports::scope_records`).
+    let section_scope = || {
+        let span = (prep.batch_ranges.iter())
+            .find(|span| span.contains(&0))
+            .cloned()
+            .unwrap_or(0..1);
+        prep.batch_scope(&span, false)
+    };
+    let mut caught = Vec::new();
+    // The domain records, then the caught ranks that the match gives (`caught`).
+    Ok((
         match (
             args.delta
                 .as_deref()
@@ -4765,21 +4781,33 @@ fn call_domain_records(
             (Some(side), Some(titles)) => {
                 // The PSSMs' reads, also of the subjects without parsed Seq-ids that the walk does
                 // not take (`PssmReads::domain_reads`).
-                let after = if pssm_made {
-                    pssm_reads.domain_reads(reported_lists.len())
+                let after = if prep.pssm_making.made {
+                    prep.pssm_reads.domain_reads(reported_lists.len())
                 } else {
                     Vec::new()
                 };
-                let shown = titles.domain_shown(
+                let mut loads = Vec::new();
+                let mut shown = titles.domain_shown(
                     reported_lists,
                     (&call_reads.prefetched, &after),
                     (
                         side.database(),
                         database.expect("listed titles are a database's"),
                     ),
+                    &mut loads,
                     (side.answers(), batch_prefetch),
                     last_report,
                 )?;
+                titles.describe_shown(
+                    (&mut shown.0, false),
+                    reported_lists,
+                    (
+                        side.database(),
+                        database.expect("listed titles are a database's"),
+                    ),
+                    side.answers(),
+                )?;
+                args.dropped_queries.note_domain_loads(loads);
                 (!shown.0.is_empty() || !shown.1.is_empty())
                     .then(|| DomainRecords::of(side, shown, reported_lists, call_reads))
             }
@@ -4788,12 +4816,22 @@ fn call_domain_records(
             // section's own loads is the domain database's as before.
             (None, Some(titles)) => match scope_next {
                 Some((main, answers)) => {
-                    let records = titles.section_shown(
+                    let mut loads = Vec::new();
+                    let (mut records, section_caught) = titles.section_shown(
                         reported_lists,
                         (database.expect("listed titles are a database's"), main),
+                        &mut loads,
                         (answers, batch_prefetch),
-                        last_report,
+                        (last_report, &section_scope),
                     )?;
+                    titles.describe_shown(
+                        (&mut records, true),
+                        reported_lists,
+                        (database.expect("listed titles are a database's"), main),
+                        answers,
+                    )?;
+                    args.dropped_queries.note_domain_loads(loads);
+                    caught = section_caught;
                     (!records.is_empty()).then_some(DomainRecords {
                         side: None,
                         records,
@@ -4804,7 +4842,8 @@ fn call_domain_records(
             },
             _ => None,
         },
-    )
+        caught,
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at

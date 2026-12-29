@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "pdbtitlea",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pdbtitlea",
+  "number-of-letters": 207,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-28T02:52:00",
+  "number-of-volumes": 1,
+  "bytes-total": 473,
+  "bytes-to-cache": 289,
+  "files": [
+    "pdbtitlea.phr",
+    "pdbtitlea.pin",
+    "pdbtitlea.pog",
+    "pdbtitlea.psd",
+    "pdbtitlea.psi",
+    "pdbtitlea.psq"
+  ]
+}

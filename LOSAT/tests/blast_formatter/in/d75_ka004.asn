@@ -34,7 +34,11 @@ Blast4-archive ::= {
       },
       subject sequences {
         {
-          id { genbank { name "LOCN" } },
+          id {
+            genbank {
+              name "LOCN"
+            }
+          },
           descr {
             title "t2"
           },
@@ -46,10 +50,16 @@ Blast4-archive ::= {
 2F64BEACFB5890D6735F1B611ADDB9514CC7B0E213E8FE5243BC26594FDC88FCAFA2BAEB6187BA
 F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           }
-        }
-,
+        },
         {
-          id { local str "b0", genbank { name "LOCN", accession "AB000013", version 2 } },
+          id {
+            local str "b0",
+            genbank {
+              name "LOCN",
+              accession "AB000013",
+              version 2
+            }
+          },
           descr {
             title "t0"
           },
@@ -61,10 +71,15 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
 2F64BEACFB5890D6735F1B611ADDB9514CC7B0E213E8FE5243BC26594FDC88FCAFA2BAEB6187BA
 F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           }
-        }
-,
+        },
         {
-          id { local str "b1", other { accession "AB000013", version 3 } },
+          id {
+            local str "b1",
+            other {
+              accession "AB000013",
+              version 3
+            }
+          },
           descr {
             title "t1"
           },
@@ -78,7 +93,12 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           }
         },
         {
-          id { genbank { accession "AB000078", version 1 } },
+          id {
+            genbank {
+              accession "AB000078",
+              version 1
+            }
+          },
           descr {
             title "other2"
           },
@@ -90,10 +110,14 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
 2F64BEACFB5890D6735F1B611ADDB9514CC7B0E213E8FE5243BC26594FDC88FCAFA2BAEB6187BA
 F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           }
-        }
-,
+        },
         {
-          id { genbank { accession "AB000077", version 1 } },
+          id {
+            genbank {
+              accession "AB000077",
+              version 1
+            }
+          },
           descr {
             title "other"
           },
@@ -106,7 +130,6 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
 F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           }
         }
-
       },
       algorithm-options {
         {
@@ -152,7 +175,7 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           },
           {
             id str "bit_score",
-            value real { 210, 10, 0 }
+            value real { 21, 10, 1 }
           },
           {
             id str "num_ident",
@@ -166,7 +189,12 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", genbank { name "LOCN" } },
+          ids {
+            local str "q1",
+            genbank {
+              name "LOCN"
+            }
+          },
           starts {
             0,
             100
@@ -212,7 +240,13 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", other { accession "AB000013", version 3 } },
+          ids {
+            local str "q1",
+            other {
+              accession "AB000013",
+              version 3
+            }
+          },
           starts {
             0,
             100
@@ -258,7 +292,14 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", genbank { name "LOCN", accession "AB000013", version 2 } },
+          ids {
+            local str "q1",
+            genbank {
+              name "LOCN",
+              accession "AB000013",
+              version 2
+            }
+          },
           starts {
             0,
             100
@@ -304,7 +345,10 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", local str "b0" },
+          ids {
+            local str "q1",
+            local str "b0"
+          },
           starts {
             0,
             100
@@ -350,7 +394,13 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         segs denseg {
           dim 2,
           numseg 1,
-          ids { local str "q1", genbank { accession "AB000077", version 1 } },
+          ids {
+            local str "q1",
+            genbank {
+              accession "AB000077",
+              version 1
+            }
+          },
           starts {
             0,
             100

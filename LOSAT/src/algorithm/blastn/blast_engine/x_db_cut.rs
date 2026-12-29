@@ -186,7 +186,7 @@ pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<super::ScanEnd>
 where
     R: Send + super::KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,

@@ -16,6 +16,7 @@ fn window(sink: &mut NoSink, width: usize, floor: usize, max: usize) -> XWindow<
         waiting_bytes: 0,
         max_waiting_bytes: max,
         sink,
+        end: ScanEnd::default(),
         error: None,
         stopped: false,
     }
@@ -70,6 +71,9 @@ fn the_bytes_of_a_block_count_its_vectors() {
     result.x_compact_hsp_lists.push((0, list));
     let block = vec![result];
     let blocks = block.capacity() * size_of::<BlastpSubjectResult>();
-    assert_eq!(x_kept_bytes(&Ok((block, false))), hsps + lists + blocks);
+    assert_eq!(
+        x_kept_bytes(&Ok((block, ScanEnd::default()))),
+        hsps + lists + blocks
+    );
     assert_eq!(x_kept_bytes(&Err(anyhow::anyhow!("failed"))), 0);
 }

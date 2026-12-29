@@ -11,7 +11,7 @@ use crate::seqdb::find::{find_blast_dbs, FoundDb};
 use crate::seqdb::index::HeaderField;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
 
-use super::{refusal, Diag};
+use super::Diag;
 
 /// `CBlastDbFormatter`: the format with `%%` made `%`, and the place and letter of each
 /// replacement.
@@ -271,16 +271,11 @@ fn write_line(
                 SeqType::Protein => b"Protein".to_vec(),
                 SeqType::Nucleotide => b"Nucleotide".to_vec(),
             },
-            b'd' => {
-                let date = open(opened, db, path, uses)?.date().to_string();
-                if date.contains('\u{fffd}') {
-                    return Err(ListStop::Refused(refusal(&format!(
-                        "{}: the date of the database is not UTF-8 text",
-                        String::from_utf8_lossy(&db.file_name())
-                    ))));
-                }
-                date.into_bytes()
-            }
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_formatter.cpp:84-87,146-148
+            b'd' => open(opened, db, path, uses)?
+                .date()
+                .map_err(SeqDbError::Ncbi)?
+                .to_vec(),
             b'U' => {
                 let version5 = open(opened, db, path, uses)?.is_version5();
                 disk_usage(db, version5, path)?.to_string().into_bytes()

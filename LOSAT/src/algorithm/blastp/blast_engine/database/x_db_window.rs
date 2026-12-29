@@ -41,6 +41,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 
+use crate::algorithm::common::database::ScanEnd;
 use crate::seqdb::{BlockRange, SeqDb};
 use crate::utils::threading::SearchPool;
 
@@ -122,13 +123,13 @@ fn x_search_block<K>(
     first_diag_offset: i32,
     kit: &mut XKit,
     process_subject: &K,
-) -> Result<(Vec<BlastpSubjectResult>, bool)>
+) -> Result<(Vec<BlastpSubjectResult>, ScanEnd)>
 where
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
 {
     let block = x_read_search_block_into(db, range, &mut kit.bytes, program)?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-    let stopped = block.stopped_at_negative();
+    let (read, stopped) = (block.len(), block.stopped_at_negative());
     kit.scratch.prepare_independent_subject(first_diag_offset);
     let mut with_hits = Vec::new();
     let mut subject_result = BlastpSubjectResult::new(0);
@@ -148,11 +149,12 @@ where
         }
     }
     block.x_into_kept(&mut kit.bytes);
-    Ok((with_hits, stopped))
+    let counted = std::mem::take(&mut kit.scratch.counted);
+    Ok((with_hits, ScanEnd::of_block(range, read, stopped, counted)))
 }
 
 /// No NCBI counterpart (scheduling only): the heap bytes of a block's results while they wait.
-fn x_kept_bytes(found: &Result<(Vec<BlastpSubjectResult>, bool)>) -> usize {
+fn x_kept_bytes(found: &Result<(Vec<BlastpSubjectResult>, ScanEnd)>) -> usize {
     use std::mem::size_of;
     let Ok((results, _)) = found else {
         return 0;
@@ -186,7 +188,7 @@ struct XWindow<'a, P> {
     merged: usize,
     /// The results of the blocks taken and not merged and their heap bytes, block j in slot j mod
     /// the window.
-    slots: Vec<Option<(Result<(Vec<BlastpSubjectResult>, bool)>, usize)>>,
+    slots: Vec<Option<(Result<(Vec<BlastpSubjectResult>, ScanEnd)>, usize)>>,
     /// The blocks within this many of the oldest not merged are taken whatever the bytes.
     floor: usize,
     /// The heap bytes of the results in `slots`, and the most of them above which only the blocks
@@ -194,9 +196,11 @@ struct XWindow<'a, P> {
     waiting_bytes: usize,
     max_waiting_bytes: usize,
     sink: &'a mut P,
+    /// The scan of the blocks merged.
+    end: ScanEnd,
     /// The first error in ordinal order, once the merge has reached it.
     error: Option<anyhow::Error>,
-    /// The search stopped: an error merged, or a worker panicked.
+    /// The search stopped: an error merged, the scan's stop merged (`end`), or a worker panicked.
     stopped: bool,
 }
 
@@ -298,12 +302,12 @@ fn x_window_worker<S, K, P>(
             merge.merged += 1;
             merge.waiting_bytes -= bytes;
             match found {
-                Ok((block_results, stopped)) => {
+                Ok((block_results, block_end)) => {
                     for mut subject_result in block_results {
                         merge.sink.add(&mut subject_result);
                     }
                     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                    if stopped {
+                    if merge.end.extend(block_end) {
                         merge.stopped = true;
                         break;
                     }
@@ -333,7 +337,7 @@ pub(super) fn x_search_window<S, K, P>(
     new_scratch: &S,
     process_subject: &K,
     sink: &mut P,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
@@ -353,6 +357,7 @@ where
             waiting_bytes: 0,
             max_waiting_bytes: size.max_waiting_bytes,
             sink,
+            end: ScanEnd::default(),
             error: None,
             stopped: false,
         }),
@@ -392,7 +397,7 @@ where
             "every block merged gave back its bytes"
         );
     }
-    Ok(())
+    Ok(state.end)
 }
 
 // No NCBI counterpart: scheduling of the preliminary loop (NCBI's loop is cited above
@@ -409,7 +414,7 @@ pub(super) fn x_search_blocks_windowed<S, K, P>(
     new_scratch: &S,
     process_subject: &K,
     sink: &mut P,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,

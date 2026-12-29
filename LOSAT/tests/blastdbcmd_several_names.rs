@@ -48,6 +48,11 @@ impl Drop for TestDir {
 /// No `BLASTDB`, no registry file (`NCBI_CONFIG_PATH` names `config` alone), no LOSAT variable,
 /// nothing on the standard input.
 fn blastdbcmd(words: &[&str], config: &Path) -> (Vec<u8>, Vec<u8>, i32) {
+    losat("blastdbcmd", words, config)
+}
+
+/// [`blastdbcmd`] of the program `program`.
+fn losat(program: &str, words: &[&str], config: &Path) -> (Vec<u8>, Vec<u8>, i32) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -59,7 +64,7 @@ fn blastdbcmd(words: &[&str], config: &Path) -> (Vec<u8>, Vec<u8>, i32) {
         .env("NCBI_CONFIG_PATH", config)
         .stdin(std::process::Stdio::null())
         .current_dir(run_dir())
-        .arg("blastdbcmd")
+        .arg(program)
         .args(words)
         .output()
         .unwrap();
@@ -188,4 +193,123 @@ fn what_ncbi_does_not_answer_on_a_list_is_refused() {
             "{id} {words:?}: {stderr}"
         );
     }
+}
+
+/// `text` with each `from` replaced by `to`.
+fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.windows(from.len()).position(|window| window == from) {
+        out.extend_from_slice(&rest[..at]);
+        out.extend_from_slice(to);
+        rest = &rest[at + from.len()..];
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
+/// A damaged date in an index file, not UTF-8 text: the programs write its bytes, and a search of
+/// two names whose dates differ reads both, as NCBI BLAST+ 2.17.0 does (line SW15's probe of item
+/// db-date-bytes: the output of an intact database but for the date). NCBI's blastdbcmd ends a
+/// request that did not fail on such a list with an exception that names its source files; LOSAT
+/// refuses the list.
+#[test]
+fn a_date_that_is_not_utf_8_is_written_as_it_is() {
+    let dir = TestDir::new("dates");
+    let source = run_dir().parent().unwrap().join("seqdb");
+    let info_date = |stdout: &[u8]| -> Vec<u8> {
+        let at = stdout.windows(6).position(|w| w == b"Date: ").unwrap() + 6;
+        let end = stdout[at..].iter().position(|&byte| byte == b'\t').unwrap();
+        stdout[at..at + end].to_vec()
+    };
+    let name = |stem: &str| dir.0.join(stem).to_str().unwrap().to_string();
+    let (good, same, bad, both) = (name("good"), name("same"), name("bad"), name("both"));
+    for stem in [&good, &same, &bad] {
+        for ext in ["pin", "phr", "psq"] {
+            let from = source.join("db").join(format!("prot_v4.{ext}"));
+            fs::write(format!("{stem}.{ext}"), fs::read(from).unwrap()).unwrap();
+        }
+    }
+    let run = |program: &str, words: &[&str]| losat(program, words, &dir.0);
+    let ok = |program: &str, words: &[&str]| {
+        let (stdout, stderr, code) = run(program, words);
+        let stderr = String::from_utf8_lossy(&stderr);
+        assert_eq!((code, &*stderr), (0, ""), "{program} {words:?}");
+        stdout
+    };
+    let intact = ok("blastdbcmd", &["-db", &good, "-info"]);
+    let date = info_date(&intact);
+    let mut damaged = date.clone();
+    damaged[..2].copy_from_slice(b"\xff\xc3");
+    *damaged.last_mut().unwrap() = b'\xe9';
+    let index = fs::read(format!("{bad}.pin")).unwrap();
+    fs::write(format!("{bad}.pin"), replaced(&index, &date, &damaged)).unwrap();
+
+    let info = ok("blastdbcmd", &["-db", &bad, "-info"]);
+    assert_eq!(info_date(&info), damaged);
+    assert_eq!(
+        replaced(
+            &replaced(&info, &damaged, &date),
+            bad.as_bytes(),
+            good.as_bytes()
+        ),
+        intact
+    );
+    let directory = dir.0.to_str().unwrap();
+    let list = ok("blastdbcmd", &["-list", directory, "-list_outfmt", "%d"]);
+    let mut lines: Vec<&[u8]> = list
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.sort();
+    assert_eq!(lines, [&date[..], &date[..], &damaged[..]]);
+
+    // One record: others of the file hold letters that blastp warns of.
+    let records = fs::read_to_string(source.join("prot.faa")).unwrap();
+    let query = name("query.faa");
+    fs::write(&query, &records[..records.find("\n>").unwrap() + 1]).unwrap();
+    let query = query.as_str();
+    let blastp =
+        |db: &str, format: &str| ok("blastp", &["-db", db, "-query", query, "-outfmt", format]);
+    let report = blastp(&bad, "0");
+    let posted = [b"    Posted date:  ", &damaged[..], b"\n"].concat();
+    assert_ne!(replaced(&report, &posted, b""), report);
+    assert_eq!(replaced(&report, &damaged, &date), blastp(&good, "0"));
+    let (intact, damaged_list) = (format!("{good} {same}"), format!("{good} {bad}"));
+    let rows = blastp(&damaged_list, "6");
+    assert!(!rows.is_empty());
+    assert_eq!(rows, blastp(&intact, "6"));
+
+    fs::write(format!("{both}.pal"), "TITLE both\nDBLIST good bad\n").unwrap();
+    for words in [
+        &["-info"][..],
+        &["-metadata"],
+        &["-entry", "all"],
+        &["-tax_info"],
+    ] {
+        for db in [&damaged_list, &both] {
+            let words = [&["-db", db.as_str(), "-dbtype", "prot"], words].concat();
+            let (stdout, stderr, code) = blastdbcmd(&words, &dir.0);
+            let stderr = String::from_utf8_lossy(&stderr);
+            assert_eq!(
+                (stdout.as_slice(), code),
+                (&b""[..], 1),
+                "{words:?}: {stderr}"
+            );
+            assert!(
+                stderr.contains("does not read the date of the database")
+                    && stderr.ends_with("is not supported by LOSAT's BLASTDBCMD\n")
+                    && stderr.lines().count() == 1,
+                "{words:?}: {stderr}"
+            );
+        }
+    }
+    // `-list` asks the date of each database alone, and ends at the one of both volumes.
+    let (_, stderr, code) = blastdbcmd(&["-list", directory, "-list_outfmt", "%d"], &dir.0);
+    assert_eq!(code, 255);
+    assert_ne!(replaced(&stderr, &damaged, b""), stderr);
+    // One name of both volumes: NCBI's formatter asks its date, and the search ends there.
+    let (stdout, stderr, code) = run("blastp", &["-db", &both, "-query", query, "-outfmt", "6"]);
+    assert_eq!((stdout.as_slice(), code), (&b""[..], 255));
+    assert_ne!(replaced(&stderr, &damaged, b""), stderr);
 }

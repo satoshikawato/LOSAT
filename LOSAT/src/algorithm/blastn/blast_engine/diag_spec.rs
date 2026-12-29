@@ -983,11 +983,17 @@ impl OrdinalCheck {
     }
 }
 
-/// Takes `counts`, of a search whose results do not stand, out of the batch's counters.
-/// (LOSAT_TIMING's times keep every search: each took its time.)
-pub(super) fn take_back(counts: ChunkCounts, batch: &super::prelim_subject::PrelimBatch<'_>) {
+/// Takes `counts`, of a search whose results do not stand, out of `good_init_extends`, where the
+/// search counted its saved hits or where that count is added in the end, and out of the batch's
+/// LOSAT_TIMING counters. (LOSAT_TIMING's times keep every search: each took its time.) A count that
+/// is added later leaves `good_init_extends` below 0 until then: atomic arithmetic wraps.
+pub(super) fn take_back(
+    counts: ChunkCounts,
+    good_init_extends: &std::sync::atomic::AtomicU64,
+    batch: &super::prelim_subject::PrelimBatch<'_>,
+) {
     use std::sync::atomic::Ordering::Relaxed;
-    batch.good_init_extends.fetch_sub(counts.saved, Relaxed);
+    good_init_extends.fetch_sub(counts.saved, Relaxed);
     if let Some(timing) = batch.timing_ref {
         timing.ungapped_calls.fetch_sub(counts.extended, Relaxed);
         timing.scan_calls.fetch_sub(counts.scans, Relaxed);
@@ -1294,7 +1300,7 @@ impl DiagHashTable {
 
     /// The end of a chunk that never reads the table and is never searched again (one that a
     /// megablast index covers, `mb_index_seeds.rs`), on a table searched without the history: what
-    /// it noted (`note_saved`, `note_gapped`) belongs to no chunk of `Searched`. Nothing on any
+    /// it noted (`note_gapped`) belongs to no chunk of `Searched`. Nothing on any
     /// other table.
     #[inline]
     pub(super) fn drop_counts(&mut self) {

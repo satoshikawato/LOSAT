@@ -67,7 +67,8 @@ pub(crate) use super::diagnostics::{
     diagnostics_enabled, print_summary as print_diagnostics_summary, DiagnosticCounters,
 };
 pub(crate) use super::extension::{
-    convert_coords, extend_hit_two_hit_fitting, extend_hit_two_hit_with, QueryBatch,
+    convert_coords, extend_hit_two_hit_fitting, extend_hit_two_hit_with, x_two_hit_from,
+    QueryBatch, XSentFrame,
 };
 // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): extension/x_two_hit_fast.rs.
 pub(crate) use super::extension::{x_tbx_sent_contexts, x_tbx_sent_frame, x_tbx_sent_subject};
@@ -189,6 +190,9 @@ pub(crate) struct WorkerState<S> {
     pub offset_pairs: Vec<OffsetPair>,
     pub diag_array: Vec<DiagStruct>,
     pub diag_offset: i32,
+    // No NCBI counterpart: the unit path's form of the two arrays above (x_pair_par.rs).
+    /// What the unit path keeps from one subject of this worker to the next (`XScratch`).
+    pub x_taker: crate::algorithm::tblastx::x_work_board::XTaker,
     /// The scores of the search's matrix (`scoring.rs`), which the subject's closures take as an
     /// argument.
     pub sc: S,

@@ -53,8 +53,9 @@
 //!   the results of every block before it are merged (as a round returns the first error of the
 //!   round after merging the blocks before it), and blocks that are not claimed yet are not
 //!   searched. The caller maps the error as before (`x_one_thread_error` when the blocks are cut);
-//! - the count of good initial extensions (the next query batch's size) adds up over every block
-//!   searched once, as in the rounds; a failed search ends the run.
+//! - the count of good initial extensions (the next query batch's size) adds up over the blocks
+//!   handed over, each once, as in the rounds: the owner adds none of a block after a sequence of
+//!   negative length, at which NCBI's scan ends (`ScanEnd`); a failed search ends the run.
 //!
 //! The window's width and the bytes decide only when a block is claimed, so they change none of
 //! the above.
@@ -85,8 +86,8 @@ use crate::utils::threading::SearchPool;
 
 use super::super::x_bnstream::{search_in_order_bounded, WaitingBound};
 use super::{
-    keep_end_of_block, search_block, BlastnDatabase, BlastnSubjectRef, KeptResult, ScratchUse,
-    XWaitingBytes, XWorker, BLOCK_BYTES,
+    keep_end_of_block, search_block, BlastnDatabase, BlastnSubjectRef, KeptResult, ScanEnd,
+    ScratchUse, XWaitingBytes, XWorker, BLOCK_BYTES,
 };
 
 /// No NCBI counterpart (scheduling only): whether LOSAT_X_BNDBSTREAM is on (a strict-set switch:
@@ -175,22 +176,23 @@ fn stream_blocks<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
+    let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     loop {
         let blocks = blocks_of(&database.db, next_ordinal, block_bytes, segment.max(1));
         let Some(last) = blocks.last() else {
-            return Ok(());
+            return Ok(end);
         };
         next_ordinal = last.end_ordinal();
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        if search_window(
+        let segment_end = search_window(
             database,
             pool,
             &blocks,
@@ -198,8 +200,9 @@ where
             new_scratch,
             search,
             merge,
-        )? {
-            return Ok(());
+        )?;
+        if end.extend(segment_end) {
+            return Ok(end);
         }
     }
 }
@@ -214,7 +217,7 @@ pub(super) fn x_search_blocks_stream<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
@@ -235,7 +238,7 @@ where
 // No NCBI counterpart (scheduling only): the window (module documentation).
 /// The window over `blocks` of `database`: claimed by the threads of `pool` in order, and each
 /// block's results handed to `merge` in ordinal order by the owner; the first error in ordinal
-/// order is returned after the blocks before it are merged.
+/// order is returned after the blocks before it are merged. Returns what `search_blocks` returns.
 fn search_window<T, R, I, K, M>(
     database: &BlastnDatabase,
     pool: &SearchPool<'_>,
@@ -244,7 +247,7 @@ fn search_window<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<bool>
+) -> Result<ScanEnd>
 where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
@@ -253,14 +256,14 @@ where
 {
     let stop = AtomicBool::new(false);
     let waiting_bytes = AtomicUsize::new(0);
-    let search_claimed = |worker: &mut XWorker<T>, i: usize| -> Result<(Vec<(u32, R)>, bool)> {
+    let search_claimed = |worker: &mut XWorker<T>, i: usize| -> Result<(Vec<(u32, R)>, ScanEnd)> {
         if stop.load(Ordering::Relaxed) {
-            return Ok((Vec::new(), false));
+            return Ok((Vec::new(), ScanEnd::default()));
         }
         let range = blocks[i];
         let XWorker { scratch, bytes } = worker;
         let mut kept = Vec::new();
-        let stopped = search_block(
+        let block_end = search_block(
             database,
             range,
             bytes,
@@ -272,7 +275,7 @@ where
         )?;
         keep_end_of_block(&mut kept, scratch, &range);
         waiting_bytes.fetch_add(kept_bytes(&kept), Ordering::Relaxed);
-        Ok((kept, stopped))
+        Ok((kept, block_end))
     };
     let threads = pool.threads().max(1);
     let floor = threads.saturating_mul(X_BNDBSTREAM_BLOCKS_PER_THREAD);
@@ -292,25 +295,24 @@ where
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBWIDE", blocks.len() > floor);
     }
     let mut first_error: Option<anyhow::Error> = None;
-    let mut stopped_early = false;
-    let mut hand_over = |_: usize, found: Result<(Vec<(u32, R)>, bool)>| {
-        if first_error.is_some() || stopped_early {
+    let mut end = ScanEnd::default();
+    let mut hand_over = |_: usize, found: Result<(Vec<(u32, R)>, ScanEnd)>| {
+        if first_error.is_some() || end.stopped_at.is_some() {
             if let Ok((kept, _)) = found {
                 waiting_bytes.fetch_sub(kept_bytes(&kept), Ordering::Relaxed);
             }
             return;
         }
         match found {
-            Ok((kept, stopped)) => {
+            Ok((kept, block_end)) => {
                 let bytes = kept_bytes(&kept);
                 for (ordinal, result) in kept {
                     merge(ordinal, result);
                 }
                 waiting_bytes.fetch_sub(bytes, Ordering::Relaxed);
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                if stopped {
+                if end.extend(block_end) {
                     stop.store(true, Ordering::Relaxed);
-                    stopped_early = true;
                 }
             }
             Err(error) => {
@@ -337,7 +339,7 @@ where
             // Every block was handed over: a count that does not return to 0 would pin the window
             // at its floor, or lift the bound, without changing a report.
             debug_assert_eq!(waiting_bytes.load(Ordering::Relaxed), 0);
-            Ok(stopped_early)
+            Ok(end)
         }
     }
 }

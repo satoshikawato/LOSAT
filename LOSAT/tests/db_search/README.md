@@ -4559,6 +4559,19 @@ The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_sea
   thr2_p.fa -dbtype prot -blastdb_version 5 -parse_seqids -title thr2_p -out thr2_p`, and `thr2_n` alike with `-dbtype nucl`.
 - `rps/rps_pig.*.gz` (rpstblastn; rows `db.x73.rtbn.thr.*` and `thr_rev.*` with `t5/thr_nqy.fna` and `t5/thr_nqyr.fna`): one
   profile `gnl|PIG|x001` of 120 columns, made from the protein of `kbx73/thr_qy.faa` by `rps/build.sh NCBI_BIN OUT_DIR pig`.
+- `rps/r_{gy_past,s_past,yx_past,f2v1,f2v2w,f2v2p}.*.gz` (rpstblastn; rows `db.x73.rtbn.past.*` with `kbx73/past_q{Y,f2W1,f2PB}.fna`):
+  profile databases of two volumes, a holder profile and a shown subject, searched with `-max_target_seqs 1`. Made with NCBI BLAST+
+  2.17.0 (2026-12-29) from protein letters of 120 residues: B (random), B with 16 and 34 residues changed (L1, L2), random B2, R and F
+  (110 residues); TAIL is `MKTAYIAKQRQISFVKSHFSRQLEERLGLI`. Each profile's PSSM is `psiblast -query SEQ.faa -db DB -num_iterations 2
+  -out_pssm SEQ.raw -save_pssm_after_last_round` (`local str "Query_1"` renamed to the record's name, the `finalData` block removed).
+  A volume is `makeprofiledb -in list.txt -out r_NAME -title NAME -dbtype rps -blastdb_version 5` over those PSSMs, then `makeblastdb
+  -in p_NAME.fa -dbtype prot -parse_seqids -out r_NAME -title NAME` over the same records; the files keep that name (`r_NAME.EXT.gz`,
+  without `.pjs`), by which the `.pin` finds its `.pdb`. With `X` = `gb|HAA00001.1|`, `Y` = `gb|HBB00001.1|` and `^A` the separator of definition lines: `gy_past` =
+  `Y hold own^Agi|9001|X hold gi` (L2+TAIL) and `lcl|fill filler` (F); `yx_past` = `Y hold own^AX hold shared` (L2+TAIL) and the
+  filler; `s_past` = `X subj own` (L0) and `lcl|tt third` (L1); `f2v1` = `lcl|tt third` (B) and `X subj own` (B2); `f2v2w` and
+  `f2v2p` = `ID hold own^AX hold shared` (L1+TAIL, ID = `sp|P0C000|NAMEA_HUMAN` or `pir|AB12|`). The queries are one codon per
+  residue: `past_qY.fna` is B as `Y the find`; `past_qf2W1.fna` is `gb||NAMEA_HUMAN plain` (B), then `lcl|qz the find` (B2);
+  `past_qf2PB.fna` is `pir|ABXY| blocker` (R), `pir||AB12 plain` (B) and `lcl|qz the find` (B2).
 
 ## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
 

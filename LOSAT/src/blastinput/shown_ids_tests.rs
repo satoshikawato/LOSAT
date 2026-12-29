@@ -237,6 +237,8 @@ fn a_record_noted_after_the_queries_shows_in_the_letters_of_the_first() {
         ("gb||NAM5", "gb||NAM5 gb||nam5 gb||NAM5 gb||Nam5", IN_ALIGNS),
         ("gb||NAM5", "gb||NAM5", NONE),
         ("gb||nam5", "gb||nam5 gb||nam5", NONE),
+        // The second query is listed, since its first one is: the record is the first one's again.
+        ("gb||nam5", "gb||nam5 gb||NAM5", IN_ALIGNS),
         ("gb||nam5", "gb||NAM5 gb||nam5", ALL),
         ("gb||NAM5", "gb||nam5", ALL),
     ] {

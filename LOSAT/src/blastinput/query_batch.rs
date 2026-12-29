@@ -4535,7 +4535,7 @@ impl QueryScopes {
     }
 
     /// Notes that the description lines write a find that LOSAT refused with #2498 (not `written`) or
-    /// before it; whether they are refused there (`ShownIds::refuses_find`; where it notes no ids, LOSAT
+    /// before it; whether they are refused there (`ShownIds::note_find`; where it notes no ids, LOSAT
     /// does not tell).
     pub(crate) fn refuses_shown_line(&self, written: bool) -> bool {
         let of = match written {

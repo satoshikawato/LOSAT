@@ -233,11 +233,9 @@ impl NamedIds {
     fn note(&mut self, id: &ParsedSeqId, key: u64, of_query: bool, repeats: bool) {
         if !of_query || may_be_first(id) {
             self.kept.insert(key);
-        } else {
+        } else if !self.kept.has(key) {
             self.upper.insert(key);
-            if !self.kept.has(key) {
-                return;
-            }
+            return;
         }
         let Some(mut named) = NamedId::of(id, key, &mut self.long) else {
             return;

@@ -2058,7 +2058,7 @@ impl FoundShown {
         (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
         run: &SeenRun<'_, '_>,
     ) -> Option<usize> {
-        if refused_before(find, (scopes, query)) {
+        if refused_before(find, (scopes, query), false) {
             return None;
         }
         let told = self.line_written.is_some();
@@ -2069,7 +2069,7 @@ impl FoundShown {
         (told || kept == now).then_some(kept)
     }
 
-    /// Whether LOSAT wrote the report of the searched query `query` before too, with #2498 and before it,
+    /// Whether LOSAT wrote the report of the searched query `query` before too, by `[with #2498, before it]`,
     /// whose lines look the display id `display` up, with the title that they give (`line`: that of the
     /// query that the lines' first lookup takes, at the report of the query `first`; `None` in it: no
     /// query, or LOSAT does not tell which). Without a line (`line` `None`) no title shows. `found`: what
@@ -2080,35 +2080,30 @@ impl FoundShown {
         (line, first): (Option<Option<usize>>, usize),
         (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
         run: &SeenRun<'_, '_>,
-    ) -> bool {
+    ) -> [bool; 2] {
         use crate::seqid::relation::Found;
         let (display, _, found) = find;
         let read = scopes.read_records_of(query);
         match (found, line) {
-            (_, Some(None)) => return false,
+            (_, Some(None)) => return [false; 2],
             // No other query is looked at where the scope finds one weakly alone.
             (Found::Query { item, weak: true }, _)
                 if scopes.numbers_queries()
                     && item < read
                     && line.is_none_or(|taken| taken == Some(item)) =>
             {
-                return true;
+                return [true; 2];
             }
             _ => {}
         }
-        let Some(before) = self.shown_before(find, first, (scopes, query), run) else {
-            return false;
-        };
+        let before = self.shown_before(find, first, (scopes, query), run);
         let searched = self.before_at(find, query, (scopes, query), run);
-        let Some(searched) = searched.and_then(|before| before.searched) else {
-            return false;
-        };
-        let Some(taken) = line.flatten() else {
-            return true;
-        };
+        let searched = searched
+            .filter(|_| before.is_some())
+            .and_then(|before| before.searched);
         let (start, held) = (scopes.read_span_of(query).start, (&run.record, run.skipped));
         let record = |holder| holder_record(holder, start, held.0, held.1);
-        [before, searched].into_iter().all(|before| {
+        let shows = |before: usize, taken: usize| {
             if before == taken {
                 return true;
             }
@@ -2123,7 +2118,16 @@ impl FoundShown {
                     && has_handle_of(before.bioseq_ids(), id)
             };
             before.title == shown.title || found.any(repeats)
-        })
+        };
+        let mut wrote = [before, searched].map(|before| match (before, line.flatten()) {
+            (Some(before), Some(taken)) => shows(before, taken),
+            (one, _) => one.is_some(),
+        });
+        // #2498 looked at no query where the program knew that it writes no line.
+        wrote[0] |= line.is_none()
+            && self.line_written == Some(false)
+            && !refused_before(find, (scopes, query), true);
+        wrote
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
@@ -2162,12 +2166,11 @@ impl FoundShown {
         // that the id matches.
         let refused = |seen: &mut Self, shown: Option<Option<usize>>| {
             let (of, first) = ((scopes, query), first.possible.min(query));
-            let wrote = !line
-                || match twin {
-                    true => !hidden_before(keys, of),
-                    false => seen.wrote_before(find, (shown, first), of, run),
-                };
-            !wrote && scopes.refuses_shown_line()
+            let wrote = match twin || !line {
+                true => [!line || !hidden_before(keys, of); 2],
+                false => seen.wrote_before(find, (shown, first), of, run),
+            };
+            wrote != [true; 2] && scopes.refuses_shown_line(wrote[0])
         };
         if first.possible > query || line && self.line_written == Some(false) {
             // No line looks the id up, or this report's does not.
@@ -6343,16 +6346,19 @@ fn check_twin(
 /// Whether LOSAT refused, before the first lookups of the display ids were followed, a run in which a
 /// `-subject` record's display id finds `found` in the run's scope (of the searched query `query`): one
 /// query of a later batch than the run's first, several of such batches, or one with the id itself after
-/// another query of an earlier batch ([`hidden_before`]).
+/// another query of an earlier batch ([`hidden_before`]). `unwritten`: a report without a description
+/// line of the record looked at no several that the id matches weakly.
 fn refused_before(
     (_, keys, found): DisplayFind<'_>,
     of: (&crate::blastinput::query_batch::QueryScopes, usize),
+    unwritten: bool,
 ) -> bool {
-    use crate::seqid::relation::RecordFound;
+    use crate::seqid::relation::{Found, RecordFound};
     let (scopes, query) = of;
     let find = RecordFound { found, own: false };
     let first = scopes.of_query(query).first_holder(keys.of_find(find));
-    first.is_some_and(|first| scopes.is_of_later_batch(first)) || hidden_before(keys, of)
+    let asked = !(unwritten && matches!(found, Found::Several { weak: true }));
+    asked && first.is_some_and(|first| scopes.is_of_later_batch(first)) || hidden_before(keys, of)
 }
 
 /// Whether a query with the display id of a `-subject` record itself is of a later batch than another

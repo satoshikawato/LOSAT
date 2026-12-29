@@ -74,8 +74,8 @@ struct Noted {
     found: bool,
     found_lines: bool,
     /// Whether an id shows another way in NCBI's reports, and whether in those with description lines:
-    /// not a type, nor a name beside an accession, which they do not write, nor of two queries of one
-    /// title and one sequence.
+    /// not a type, nor the letters of a name beside an accession, which they do not write, nor of two
+    /// queries of one title and one sequence.
     misread: bool,
     misread_lines: bool,
     /// Whether the `-subject` records are noted.
@@ -86,8 +86,8 @@ struct Noted {
     /// end of a scope in which a query met another, so that a run without either only lists them.
     unread: Vec<QueryId>,
     /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query of the
-    /// scope with it: [`QueryId::written`] and [`QueryId::contents`].
-    queries: FxHashMap<u64, (u64, u64)>,
+    /// scope with it: [`QueryId::written`], [`QueryId::handle`] and [`QueryId::contents`].
+    queries: FxHashMap<u64, [u64; 3]>,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
     /// The type (`ParsedSeqId::alternative`) first read of the packed accessions of one tree, prefix,
     /// digit count and version, which keep one (GenBank, EMBL and DDBJ share a tree): of the family last
@@ -105,6 +105,8 @@ struct QueryId {
     key: u64,
     /// The hash of the id and of the query's best one, as they are written.
     written: u64,
+    /// So of their handles: two queries of one handle are one sequence to NCBI too.
+    handle: u64,
     /// [`ReadAs::contents`].
     contents: u64,
     searched: bool,
@@ -120,16 +122,17 @@ impl Noted {
         for id in self.unread.drain(..) {
             let (misread, unlike) = match self.queries.entry(id.key) {
                 Entry::Vacant(place) => {
-                    place.insert((id.written, id.contents));
+                    place.insert([id.written, id.handle, id.contents]);
                     (id.repeats, true)
                 }
                 Entry::Occupied(mut first) => {
-                    let (written, contents) = first.get_mut();
+                    let [written, handle, contents] = first.get_mut();
                     // NCBI may read a later one as either of two unlike ones, a skipped one too.
                     if *contents != id.contents {
                         *contents = 0;
                     }
-                    (*written != id.written, *contents == 0)
+                    let unlike = *handle != id.handle && *contents == 0;
+                    (*written != id.written, unlike)
                 }
             };
             any |= id.searched && misread;
@@ -222,15 +225,17 @@ impl QueryNotes<'_> {
         let noted = &mut *self.0;
         noted.met |= read.met;
         let written = FxBuildHasher.hash_one(&query.best);
-        let read_as = |key: u64, written: u64| QueryId {
+        let handle = exact_handle_key(&query.best);
+        let read_as = |id: &ParsedSeqId, key: u64, written: u64| QueryId {
             key,
             written,
+            handle: FxBuildHasher.hash_one((handle, exact_handle_key(id))),
             contents: read.contents,
             searched: read.searched,
             repeats: read.repeats,
         };
-        if let ([_], &[key]) = (query.ids.as_slice(), keys) {
-            noted.unread.push(read_as(key, written));
+        if let ([id], &[key]) = (query.ids.as_slice(), keys) {
+            noted.unread.push(read_as(id, key, written));
         } else {
             // Not every id has a key.
             let each = keys.len() == query.ids.len();
@@ -244,7 +249,9 @@ impl QueryNotes<'_> {
                     true => written,
                     false => FxBuildHasher.hash_one((written, id)),
                 };
-                noted.unread.extend(key.map(|key| read_as(key, written)));
+                noted
+                    .unread
+                    .extend(key.map(|key| read_as(id, key, written)));
             }
         }
         query.ids.iter().for_each(|id| noted.note_spelling(id));

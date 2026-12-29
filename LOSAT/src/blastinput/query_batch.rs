@@ -3799,10 +3799,18 @@ impl QueryScopes {
         (self.shown.as_deref()).filter(|_| self.reading.query_range.is_some())
     }
 
-    /// Notes that the description lines write a find that LOSAT refused before in every run; whether
-    /// they are refused there (`ShownIds::refuses_find`; where it notes no ids, LOSAT does not tell).
-    pub(crate) fn refuses_shown_line(&self) -> bool {
-        (self.shown.as_deref()).is_none_or(|shown| shown.refuses_find(FindOf::Lines))
+    /// Notes that the description lines write a find that LOSAT refused with #2498 (not `written`) or
+    /// before it; whether they are refused there (`ShownIds::refuses_find`; where it notes no ids, LOSAT
+    /// does not tell). Under a range DELTABLAST's reports show the types of the queries too: NCBI writes
+    /// other statistics for `emb|X.1|` after `gb|Y.1|` of one series (NCBI BLAST+ 2.17.0, 2026-12-29), so
+    /// what #2498 refused stays so beside them.
+    pub(crate) fn refuses_shown_line(&self, written: bool) -> bool {
+        let types = self.program == "DELTABLAST" && self.reading.query_range.is_some();
+        let of = match types && !written {
+            true => FindOf::Reports,
+            false => FindOf::Lines,
+        };
+        (self.shown.as_deref()).is_none_or(|shown| shown.refuses_find(of))
     }
 
     /// Notes that BLASTN's archive or SAM shows an id another way than NCBI's, or that LOSAT does not

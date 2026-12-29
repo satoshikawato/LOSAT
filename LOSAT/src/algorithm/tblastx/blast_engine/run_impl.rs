@@ -2160,7 +2160,9 @@ fn search_after_formatter(
         observer.queries_begin();
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173
-    write_pairwise_prologs(outputs, &args, &run_subjects.shown)?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_pairwise_prologs(outputs, &args, &run_subjects.shown)
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-275
     // The loop's batch sizes: the running application's fixed size, or BLASTN's application's,
     // read here, after the prolog and before any query is read, where a value of its environment
@@ -2239,6 +2241,7 @@ fn search_after_formatter(
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
     crate::utils::threading::with_search_pool(args.num_threads, "tblastx", |pool| {
+        let _letters = crate::algorithm::tblastx::translation::XWindowLettersOfRun;
         run_in_pool(
             args,
             &QueryRuns {
@@ -2610,7 +2613,8 @@ fn write_pairwise_prologs(
     args: &TblastxArgs,
     subjects: &ShownSubjects<'_>,
 ) -> Result<()> {
-    for format in outputs.formats.iter_mut() {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    for (index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -2622,7 +2626,11 @@ fn write_pairwise_prologs(
                 args.tabular_taxdb.unwrap_or(false),
                 args.app().ncbi_name(),
                 &mut format.sink,
-                &mut *outputs.diagnostics,
+                &mut crate::api::local_blast::run_part_stderr(
+                    (&mut outputs.later_warnings, index, later_search),
+                    Some(index) == first,
+                    &mut *outputs.diagnostics,
+                ),
             )?;
         } else if report::output_format(format.outfmt).is_pairwise() {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
@@ -3103,8 +3111,8 @@ fn write_tblastx_outputs(
     let unsearched: Vec<bool> = run.searched.iter().map(|&searched| !searched).collect();
     // The warnings of each query are written before its report, once, with the first format
     // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the format's
-    // standard error (the diagnostics, or a later format's receiver where the caller gives one)
-    // at every format.
+    // standard error (the diagnostics, or a later format's receiver, or nowhere where the caller
+    // gives none) at every format.
     // A format whose batches prefetch by the other answer than the call's first format's (the
     // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
     // neither the prefetch's (`lead_posts`) nor those of the reads one by one
@@ -3174,7 +3182,7 @@ fn write_tblastx_outputs(
         // its receiver's copy leaves out (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
-        let (mut stderr, later_lines) = receivers.stderr(
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
             (
                 output_format == report::TblastxOutputFormat::Archive,
@@ -3210,7 +3218,8 @@ fn write_tblastx_outputs(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(run.title_decodes));
             let of = (first.is_some(), by_other[format_index]);
@@ -7305,7 +7314,7 @@ fn search_query_batch<S: TbxScore>(
             s_frames,
             s_frames_preliminary_owned,
             x_db_mask,
-        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize) {
+        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize, parallel_pool) {
             Ok(Some(made)) => made,
             Ok(None) => {
                 subject_emit.emit(st, s_idx);
@@ -7613,7 +7622,7 @@ fn search_query_batch<S: TbxScore>(
             x_letter_frames = if prelinked_ungapped_hits.is_empty() {
                 Vec::new()
             } else {
-                match subjects.x_letter_frames(s_idx, &db_code, x_kept.take()) {
+                match subjects.x_letter_frames(s_idx, &db_code, x_kept.take(), parallel_pool) {
                     Ok(frames) => frames,
                     Err(error) => {
                         x_read_failure.fail(s_idx, error);

@@ -1294,7 +1294,7 @@ fn write_delta_batch_archive(
         // search of a call its first format's posts go there apart from the diagnostics.
         // The archive writes none of the search's posts here (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
-        let (mut stderr, _) = format
+        let (mut stderr, ..) = format
             .later_receivers(
                 &mut outputs.later_warnings,
                 format_index,
@@ -4292,7 +4292,7 @@ fn write_round_epilogs(
             continue;
         }
         let shared_posts = std::cell::Cell::new(false);
-        let (mut stderr, _) = format
+        let (mut stderr, ..) = format
             .later_receivers(
                 &mut outputs.later_warnings,
                 format_index,

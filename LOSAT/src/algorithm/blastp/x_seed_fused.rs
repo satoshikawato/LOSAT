@@ -4032,10 +4032,10 @@ unsafe fn x_scan_cells_w128<const BRANCH_FREE: bool, K: XCell, F>(
 /// EXPERIMENT (LOSAT_X_BPCELL128): the hits of one cell (subject offset `s`) by the 128-bit kernel's
 /// test of eight lanes ([`x_batch_lanes`] with [`XCrossW128`], every lane at `s`: the lane formulas
 /// of [`x_batch_avx2`]), in a form chosen by their number only. Returns the number of candidates.
-/// - One or two: one after the other, with `bf` ([`XHitBf::test`], then [`x_test_hit`] for a flag-1
+/// - One to three: one after the other, with `bf` ([`XHitBf::test`], then [`x_test_hit`] for a flag-1
 ///   entry or a candidate) or without it ([`x_test_hit`]).
-/// - Three to seven: one batch whose missing lanes repeat the first hit; they read and store what
-///   lane 0 does, and their candidate bits are dropped.
+/// - Four to seven: one batch of the first four hits and the last four; every load comes before
+///   every store, so a hit in two lanes has one outcome and stores it twice.
 /// - Eight or more: batches of eight, the last of which ends at the cell's last hit and so overlaps
 ///   the one before it. The candidates are called in the cell's order ([`x_call_candidates`]), each
 ///   batch's before the next batch, but the last full batch's after the overlapping one.
@@ -4073,7 +4073,7 @@ where
     use crate::utils::xdrop_simd::arch::splat_i32;
     let n = hits.len();
     let mut candidates = 0u32;
-    if n <= 2 {
+    if n <= 3 {
         match bf {
             Some(bf) => {
                 let here = bf.here(s);
@@ -4117,14 +4117,21 @@ where
     if n >= X_DIAG_LANES {
         let last = n - X_DIAG_LANES;
         let mut at = 0usize;
-        while at < last {
-            // SAFETY: base <= at < n.
-            let from_base = unsafe { hits.get_unchecked(base..) };
-            candidates += held.count_ones();
-            x_call_candidates(held, from_base, s, table, test, candidate);
+        while at + X_DIAG_LANES < last {
             let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| coord(at + i));
             debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
             // SAFETY: this function's contract (the coordinates are masked).
+            let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
+            candidates += lanes.count_ones();
+            // SAFETY: at < n.
+            let from_at = unsafe { hits.get_unchecked(at..) };
+            x_call_candidates(lanes, from_at, s, table, test, candidate);
+            at += X_DIAG_LANES;
+        }
+        if at < last {
+            let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| coord(at + i));
+            debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
+            // SAFETY: as above.
             held = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
             base = at;
             at += X_DIAG_LANES;
@@ -4136,15 +4143,11 @@ where
         // The lanes below at - last (at most 7) were in the batch before.
         held |= (lanes & (0xff << (at - last))) << (last - base);
     } else {
-        let first = coord(0);
         let lane_coords: [u32; X_DIAG_LANES] =
-            std::array::from_fn(|i| if i < n { coord(i) } else { first });
-        debug_assert!(x_batch_coords_distinct(
-            &lane_coords.map(|c| c as usize)[..n]
-        ));
+            std::array::from_fn(|i| coord(if i < 4 { i } else { n + i - 8 }));
         // SAFETY: as above.
         let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
-        held = lanes & ((1u32 << n) - 1);
+        held = (lanes & 15) | ((lanes >> 4) << (n - 4));
     }
     // SAFETY: base < n.
     let from_base = unsafe { hits.get_unchecked(base..) };

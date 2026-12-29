@@ -11,9 +11,11 @@
   lookup of one fails or finds nothing, such a call now searches once for each format
   (line DBID hlb-mix5-scope).
 - blastn, blastx, tblastn and tblastx library and LOSAT Web calls of outfmt 0 to 4 beside another
-  format, with `-db`: where two reported sequences share an id by which NCBI BLAST+ looks the title
-  of a description line up, outfmt 0 to 4 now ends with the error of its own run (LOSAT does not
-  support that case), and the other format is written. Before, the description line could have another
-  title than NCBI BLAST+ writes, without a message. Such a call searches once for each format.
-  Command lines, which have one output format, are not affected by these changes (line DBID
-  hlb-mix5-scope).
+  format, with `-db`: where NCBI BLAST+ looks the title of a description line up by an id that
+  another reported sequence also has, and finds that sequence, outfmt 0 to 4 now fails as its own
+  run does (LOSAT does not support that case). A library call then fails with that error, as does a
+  LOSAT Web run whose own `-outfmt` is 0 to 4 or that gives none; another LOSAT Web run shows the
+  error for that format and writes the others. Before, the description line could have another title
+  than NCBI BLAST+ writes, without a message. Where two reported sequences share such an id, the
+  call searches once for each format. Command lines, which have one output format, are not affected
+  by these changes (line DBID hlb-mix5-scope).

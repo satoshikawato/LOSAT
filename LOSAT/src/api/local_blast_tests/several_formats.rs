@@ -236,8 +236,9 @@ fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
 /// Outfmt 0 looks the sequence of a description line up a second time, by the id that it shows:
-/// where that finds another sequence, LOSAT refuses the format alone (rows `db.hr1.bp.disp.*` of
-/// BLASTP), and so beside another format, which it writes.
+/// where that finds another sequence, LOSAT refuses the format alone (rows `db.hr1.bp.disp.0` and
+/// `db.hr1.bp.disp.pf.0` of BLASTP), and so beside another format, which is written where the
+/// formats fail alone (LOSAT Web); a library call fails with outfmt 0's error.
 #[test]
 fn a_description_line_whose_title_another_sequence_gives_is_refused_as_alone() {
     let protein = read_records("tests/db_search/multidb/pq_U.faa".as_ref());

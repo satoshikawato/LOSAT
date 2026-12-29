@@ -129,13 +129,19 @@ impl NamedIds {
         let Some(handle) = exact_handle_key(id) else {
             return false;
         };
+        let spelling = spelling_of(id);
         match self.first.entry(handle) {
             Entry::Vacant(place) => {
-                place.insert(spelling_of(id));
                 self.kept.insert(key);
-                lower && self.upper.has(key)
+                // The query of a bit was the first, of a name without a lower-case letter: a record in
+                // those letters, noted after the queries, shows as itself.
+                let first = Some(())
+                    .filter(|()| lower && id.textseq().is_some() && self.upper.has(key))
+                    .map(|()| spelling_of(&with_upper_name(id)));
+                let &mut first = place.insert(first.unwrap_or(spelling));
+                first != spelling
             }
-            Entry::Occupied(first) => *first.get() != spelling_of(id),
+            Entry::Occupied(first) => *first.get() != spelling,
         }
     }
 }
@@ -166,6 +172,15 @@ impl KeyBits {
         let (word, bit) = Self::place(key);
         self.0.get(word).is_some_and(|held| held & bit != 0)
     }
+}
+
+/// The id `id` with the letters of its name in upper case.
+fn with_upper_name(id: &ParsedSeqId) -> ParsedSeqId {
+    let mut id = id.clone();
+    let name = id.textseq_mut().and_then(|text| text.name.as_mut());
+    name.into_iter()
+        .for_each(|name| name.make_ascii_uppercase());
+    id
 }
 
 /// Whether the id `id` is kept of a query too ([`NamedIds`]): a name with a lower-case letter, and every

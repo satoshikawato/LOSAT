@@ -85,6 +85,46 @@ fn a_find_is_refused_beside_ids_that_ncbi_shows_otherwise() {
     }
 }
 
+// A run notes its `-subject` records after the queries of its first batch (`SubjectFinds::resolve`), though
+// NCBI reads them first (NCBI BLAST+ 2.17.0, blastp -outfmt 6, cells of `rvi2.py` of h/lead156/RVI).
+#[test]
+fn a_record_noted_after_the_queries_shows_in_the_letters_of_the_first() {
+    for (record, queries, wanted) in [
+        // (Refused in every format, in the description lines.)
+        ("gb||NAM5", "gb||NAM5 =gb||nam5", (true, false)),
+        (
+            "gb||NAM5",
+            "gb||NAM5 =gb||nam5 =gb||NAM5 =gb||Nam5",
+            (true, false),
+        ),
+        ("gb||NAM5", "gb||NAM5", (false, false)),
+        ("gb||nam5", "gb||nam5 =gb||nam5", (false, false)),
+        ("gb||nam5", "gb||NAM5 =gb||nam5", (true, true)),
+        ("gb||NAM5", "gb||nam5", (true, true)),
+    ] {
+        let refused = |of| {
+            let shown = ShownIds::default();
+            for text in queries.split_whitespace() {
+                let repeats = text.starts_with('=');
+                let read = ReadAs {
+                    contents: 1,
+                    searched: true,
+                    met: repeats,
+                    repeats,
+                };
+                note(&shown, text.trim_start_matches('='), read);
+            }
+            shown.note_record(&query(record).ids);
+            shown.refuses_find(of)
+        };
+        let refused = (
+            refused(RefusedFormats::Every),
+            refused(RefusedFormats::Lines),
+        );
+        assert_eq!(refused, wanted, "{queries}; {record}");
+    }
+}
+
 // The find may come first: the batch or the sequence that brings the id is refused then.
 #[test]
 fn an_id_after_the_find_is_refused_where_it_comes() {

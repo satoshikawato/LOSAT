@@ -1765,21 +1765,23 @@ pub(crate) struct QueryScopes {
 /// A searched query whose ids repeat those of an earlier record of its scope (`Meets::Repeat`)
 /// in a batch that NCBI searches. NCBI's scope finds the query's Bioseq by its id: the earlier
 /// record (`first_input`), whose title, Seq-ids and length every report of the query shows
-/// (`Query= q1 a`, outfmt 0's `Length=`, the XML family's definition, the id of its warnings,
-/// the archive's Bioseq), and whose letters `SetupQueries_OMF` reads in the query's own interval
-/// (`CBlastSeqVectorOM`). Where the interval passes that record's end (`past_end`,
-/// `SetUpRead::PastFirst`) the read fails: NCBI posts `CSeqVector_CI: cannot locate segment at
-/// <pos>` (`message`) as the query's warning, invalidates its contexts (which keep the length of
-/// the interval) and goes on, so the batch's other queries are searched and this one reports no
-/// hits; within that record's letters (`SetUpRead::InFirst`) the query is searched in them. NCBI
-/// BLAST+ 2.17.0 (probe 1 of line RG-KB item 7b, probe 4 of item 7d): `>q1` of 30 letters then
+/// (`Query= q1 a`, outfmt 0's `Length=`, the XML family's definition, the title of its warnings
+/// (their id is the query's own, `RecordNames::warning_id`), the archive's Bioseq), and whose
+/// letters `SetupQueries_OMF` reads in the query's own interval (`CBlastSeqVectorOM`). Where the
+/// interval passes that record's end (`past_end`, `SetUpRead::PastFirst`) the read fails: NCBI
+/// posts `CSeqVector_CI: cannot locate segment at <pos>` (`message`) as the query's warning,
+/// invalidates its contexts (which keep the length of the interval) and goes on, so the batch's
+/// other queries are searched and this one reports no hits; within that record's letters
+/// (`SetUpRead::InFirst`) the query is searched in them; an interval without letters
+/// (`SetUpRead::Empty`) gets `Sequence contains no data`. NCBI BLAST+ 2.17.0 (probe 1 of line RG-KB item 7b, probe 4 of item 7d): `>q1` of 30 letters then
 /// `>q1` of 80 in one batch, exit 0, `Warning: [blastp] q1 a: CSeqVector_CI: cannot locate
 /// segment at 30`; `>q1` of 80 letters then `>q1` of 30 other letters, the second searched in
 /// the first's first 30 and shown as `Query= q1 a`, `Length=80`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RepeatQuery {
     /// Where the read stops in the interval of a query read past its earlier record's end
-    /// (`SetUpRead::PastFirst`); `None` for a query read within that record's letters.
+    /// (`SetUpRead::PastFirst`); `None` for a query read within that record's letters, or whose
+    /// interval has none (`SetUpRead::Empty`).
     pub(crate) past_end: Option<usize>,
     /// The earlier record: its input record, numbered as the records were added to the scopes
     /// from the first (`QueryScopes::add_batch`: the run's input records, skipped ones too), and
@@ -2155,8 +2157,9 @@ enum SetUpRead {
     Skipped,
     /// A searched record whose interval has 0 letters (an empty record, or `-query_loc` starting
     /// at the record's length): `SetupQueries_OMF` posts `Sequence contains no data` and
-    /// invalidates its contexts.
-    Empty,
+    /// invalidates its contexts. `first`: where its ids find one earlier record (`Meets::Repeat`),
+    /// that record (its number in the scope) and its length, whose title the reports show.
+    Empty { first: Option<(usize, usize)> },
     /// A searched record first in the scope with its ids: its own letters (`has_context`: its
     /// interval length is at least one initial context, 3 bases in translated-query programs).
     Own { has_context: bool },
@@ -2232,7 +2235,12 @@ impl SetUpReading {
         };
         let has_context = end.saturating_sub(from) >= self.min_context_len;
         match meets {
-            _ if end <= from => Some(SetUpRead::Empty),
+            _ if end <= from => Some(SetUpRead::Empty {
+                first: match meets {
+                    Meets::Repeat { first } => first,
+                    Meets::New | Meets::Other => None,
+                },
+            }),
             Meets::New => Some(SetUpRead::Own { has_context }),
             Meets::Repeat { first: Some(first) } if end <= first.1 => {
                 Some(SetUpRead::InFirst { has_context, first })
@@ -2354,7 +2362,7 @@ fn setup_queries_failure(
         let mut messages = Vec::new();
         for &read in searched() {
             match read {
-                SetUpRead::Empty => push_search_message(
+                SetUpRead::Empty { .. } => push_search_message(
                     &mut messages,
                     Severity::Warning,
                     NO_DATA_MESSAGE.as_bytes(),
@@ -2508,8 +2516,8 @@ fn follows_repeats(program: &str, repeats: &[(usize, RepeatQuery)]) -> bool {
 
 /// The searched queries of a batch read as `reads` (by record of the batch; the first searched is
 /// the run's `first_searched`, the scope's first record the input record `scope_input`) whose ids
-/// repeat an earlier record's (`RepeatQuery`: read past that record's end or within its letters);
-/// `None` where there is none.
+/// repeat an earlier record's (`RepeatQuery`: read past that record's end or within its letters, or
+/// without letters to read); `None` where there is none.
 #[cold]
 #[inline(never)]
 fn repeat_queries(
@@ -2524,7 +2532,9 @@ fn repeat_queries(
         .filter_map(|(searched, &read)| {
             let (past_end, (record, letters)) = match read {
                 SetUpRead::PastFirst { pos, first } => (Some(pos), first),
-                SetUpRead::InFirst { first, .. } => (None, first),
+                SetUpRead::InFirst { first, .. } | SetUpRead::Empty { first: Some(first) } => {
+                    (None, first)
+                }
                 _ => return None,
             };
             Some((

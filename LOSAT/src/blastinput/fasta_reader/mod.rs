@@ -639,9 +639,13 @@ impl<'a> RecordNames<'a> {
         query_id_of(self.local_id.as_bytes(), self.believed)
     }
 
-    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:533
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:285-295
+    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`): the
+    /// id of its Seq-loc (`seq_loc`), so a repeated query's own, where the title is that of the
+    /// earlier record its id finds (`Q1 a` of `>q1 a` and `>Q1 b`).
     pub fn warning_id(self) -> &'a [u8] {
-        match self.believed {
+        match self.seq_loc {
             Some(ids) => &ids.warning_id,
             None => self.local_id.as_bytes(),
         }
@@ -746,7 +750,7 @@ impl InputRecord for FastaRecord {
     }
 
     fn believed_warning_id(&self) -> Option<&[u8]> {
-        self.believed().map(|ids| ids.warning_id.as_slice())
+        self.seq_loc_believed().map(|ids| ids.warning_id.as_slice())
     }
 }
 

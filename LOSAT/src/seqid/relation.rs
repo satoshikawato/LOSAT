@@ -1594,19 +1594,6 @@ impl AddedHandles {
         }
     }
 
-    /// [`AddedHandles::finds`] of a lookup that does not know the unpacked accessions of the run's
-    /// handles (`NameBlockers::Unknown`): `Several` where they decide.
-    pub(crate) fn finds_now<'i, I>(
-        &self,
-        id: &ParsedSeqId,
-        ids_of: impl Fn(usize) -> I,
-    ) -> Option<Finds>
-    where
-        I: IntoIterator<Item = &'i ParsedSeqId>,
-    {
-        self.finds(id, NameBlockers::Unknown, ids_of)
-    }
-
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
     /// `mask_handle_key` bytes) under the key `key` (`HandleKeys::add`): where neither `item` nor a
     /// Bioseq whose ids hold the handle is under the key (the key is new, or another handle has it).
@@ -1676,6 +1663,21 @@ impl AddedHandles {
     where
         I: IntoIterator<Item = &'i ParsedSeqId>,
     {
+        let found = self.finds_if_any(id, blockers, ids_of);
+        found.or(id.textseq().map(|_| Finds::Several))
+    }
+
+    /// [`AddedHandles::finds`] of an id that no key was asked for before: `None` also for a text id
+    /// that matches none of the handles.
+    pub(crate) fn finds_if_any<'i, I>(
+        &self,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<Finds>
+    where
+        I: IntoIterator<Item = &'i ParsedSeqId>,
+    {
         let holder = |handle: &[u8]| self.holder(hash_handle_bytes(handle), handle, &ids_of);
         if let Some(item) = with_handle_key(id, holder).flatten() {
             return Some(Finds::One(item));
@@ -1717,6 +1719,9 @@ impl AddedHandles {
                     });
                 }
             }
+        }
+        if handles.is_empty() {
+            return None;
         }
         // NCBI's walk of its set of these handles ([`weak_match_choice_of`]): a handle that may
         // match (`sure` false) is walked where the set holds it, and the choice is left open

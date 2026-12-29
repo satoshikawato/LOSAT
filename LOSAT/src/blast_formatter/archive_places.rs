@@ -9,36 +9,41 @@ use super::refusals::ARCHIVE_FORMATS;
 use super::tabular::refused_in;
 use crate::report::archive::read::request::Bioseq;
 use crate::seqid::mask_handle::mask_handle_key;
-use crate::seqid::relation::{AddedHandles, Finds};
+use crate::seqid::relation::{AddedHandles, Finds, NameBlockers};
 use crate::seqid::ParsedSeqId;
 
-/// What LOSAT refuses where NCBI's choice of a Bioseq follows memory addresses or the order of
-/// lookups that LOSAT does not make.
+/// What LOSAT refuses where NCBI's choice of a Bioseq follows memory addresses.
 const UNEQUAL_COPIES: &str = "-subject sequences that are not equal and share a Seq-id, or have \
-     Seq-ids that match, in a later search of the archive or with queries given as locations";
+     Seq-ids that match, in a later search of the archive";
+
+/// What LOSAT refuses where NCBI's scope finds a Bioseq only by an id made before its own, else
+/// ends the run.
+const GIIMPORT_ID: &str = "a sequence whose shown Seq-id is a Giimport-id";
 
 /// What LOSAT refuses where the walk of the matching handles ends at two Bioseqs.
 const SEVERAL_FOUND: &str = "a Seq-id that matches the Seq-ids of several sequences of the request";
 
-/// The ids of a request's Bioseqs that another of its Bioseqs may have or match.
+/// The ids of a request's Bioseqs, where one may find another Bioseq than its own.
 pub(super) struct SharedIds {
     /// The keys of `CSeq_id::Match` of the ids, each with its Bioseq (the queries first), sorted.
     keys: Vec<(u64, u32)>,
 }
 
 impl SharedIds {
-    /// Those of `queries` and `subjects`, `None` where no two Bioseqs have a key alike: every id
-    /// then finds its own Bioseq (an ordinary archive).
+    /// Those of `queries` and `subjects`, `None` where no two Bioseqs have a key alike and none has
+    /// a `giim` id: every id then finds its own Bioseq (an ordinary archive).
     pub(super) fn of(queries: &[Bioseq<'_>], subjects: &[Bioseq<'_>]) -> Option<SharedIds> {
         let mut keys = Vec::with_capacity(2 * (queries.len() + subjects.len()));
+        let mut giim = false;
         for (at, bioseq) in queries.iter().chain(subjects).enumerate() {
             for id in bioseq.ids() {
+                giim |= matches!(id, ParsedSeqId::Giim(_));
                 super::archive::alike_key(id, |key| keys.push((key, at as u32)));
             }
         }
         keys.sort_unstable();
         keys.dedup();
-        let shared = keys.windows(2).any(|two| two[0].0 == two[1].0);
+        let shared = giim || keys.windows(2).any(|two| two[0].0 == two[1].0);
         shared.then_some(SharedIds { keys })
     }
 
@@ -79,22 +84,29 @@ struct Places<'b, 'a> {
 }
 
 impl Places<'_, '_> {
-    /// The Bioseq that the scope finds for `id`; `own`, the place's, for an id without a handle.
-    fn find(&mut self, id: &ParsedSeqId, own: usize) -> anyhow::Result<usize> {
-        let Ok(Some(handle)) = mask_handle_key(id) else {
-            return Ok(own);
+    /// The Bioseq that the scope finds for `id`, `None` for one that it finds none for.
+    fn find(&mut self, id: &ParsedSeqId) -> anyhow::Result<Option<usize>> {
+        let handle = match mask_handle_key(id) {
+            Ok(Some(handle)) => handle,
+            Ok(None) => return Ok(None),
+            Err(_) => return Err(refused_in(ARCHIVE_FORMATS, GIIMPORT_ID)),
         };
         if let Some(&bound) = self.bound.get(&handle) {
-            return Ok(bound);
+            return Ok(Some(bound));
         }
         let bioseqs = self.bioseqs;
         for source in &mut self.sources {
             let order = &source.order;
-            let before = source.found.finds_now(id, |at| bioseqs[order[at]].ids());
+            let before = source
+                .found
+                .finds_if_any(id, NameBlockers::Unknown, |at| bioseqs[order[at]].ids());
             let found = match before {
                 Some(Finds::One(at)) => order[at],
                 Some(Finds::Several) => return Err(refused_in(ARCHIVE_FORMATS, SEVERAL_FOUND)),
-                None => match source.all.finds_now(id, |at| bioseqs[at].ids()) {
+                None => match source
+                    .all
+                    .finds_if_any(id, NameBlockers::Unknown, |at| bioseqs[at].ids())
+                {
                     Some(Finds::One(at)) => {
                         source.order.push(at);
                         let (order, place) = (&source.order, source.order.len() - 1);
@@ -107,30 +119,31 @@ impl Places<'_, '_> {
                 },
             };
             self.bound.insert(handle, found);
-            return Ok(found);
+            return Ok(Some(found));
         }
-        Ok(own)
+        Ok(None)
     }
 }
 
-/// The Bioseqs that NCBI writes in the places of the request's query Bioseqs `queries` (none for
-/// query locations) and `-subject` Bioseqs `subjects`, whose ids are `shared`. Each query's place
-/// is found by its first id (`x_QueryBioseqToSSeqLoc`), each subject's by its best id
-/// (`FindBestChoice` by `BestRank`). `ordered`: the archive's first search, of query Bioseqs. In a
-/// later one NCBI adds unequal `-subject` copies of an id in the order of their addresses, and with
-/// query locations its other lookups come before: refused where that can decide
-/// (`SharedIds::unequal_from`). Of unequal copies the first added is written
-/// (`PD-LOSAT-NCBI-DEFECTS` exception #2182: NCBI writes a later one where it lies lower in memory).
+/// The Bioseqs that NCBI writes in the places of the request's query Bioseqs `queries` and
+/// `-subject` Bioseqs `subjects`, whose ids are `shared`. Each query's place is found by its first
+/// id (`x_QueryBioseqToSSeqLoc`), each subject's by its best id (`FindBestChoice` by `BestRank`).
+/// With query locations (`queries` empty) their ids `located` are looked up first. In a search
+/// after the archive's `first` NCBI adds unequal `-subject` copies of an id in the order of their
+/// addresses: refused (`SharedIds::unequal_from`). Of unequal copies in the first one the first
+/// added is written (`PD-LOSAT-NCBI-DEFECTS`, the Owner's Q-2182-HEAP=A: NCBI writes a later one
+/// where it lies lower in memory).
 pub(super) fn found_in_places<'a>(
     shared: &SharedIds,
     queries: Vec<Bioseq<'a>>,
     subjects: Vec<Bioseq<'a>>,
-    ordered: bool,
+    located: &[&ParsedSeqId],
+    first: bool,
 ) -> anyhow::Result<(Vec<Bioseq<'a>>, Vec<Bioseq<'a>>)> {
     let split = queries.len();
     let mut bioseqs = queries;
     bioseqs.extend(subjects);
-    if !ordered && shared.unequal_from(&bioseqs, split) {
+    if !first && shared.unequal_from(&bioseqs, split) {
         return Err(refused_in(ARCHIVE_FORMATS, UNEQUAL_COPIES));
     }
     let ids_of = |at: usize| bioseqs[at].ids();
@@ -146,6 +159,9 @@ pub(super) fn found_in_places<'a>(
         sources: [source(0..split), source(split..bioseqs.len())],
         bound: FxHashMap::default(),
     };
+    for id in located {
+        places.find(id)?;
+    }
     let mut written = Vec::with_capacity(bioseqs.len());
     for (at, bioseq) in bioseqs.iter().enumerate() {
         let id = if at < split {
@@ -153,9 +169,13 @@ pub(super) fn found_in_places<'a>(
         } else {
             bioseq.best_id()
         };
-        let found = id.map_or(Ok(at), |id| places.find(id, at))?;
-        written.push(bioseqs[found]);
+        let found = id.map_or(Ok(None), |id| places.find(id))?;
+        written.push(bioseqs[found.unwrap_or(at)]);
     }
     let subjects = written.split_off(split);
     Ok((written, subjects))
 }
+
+#[cfg(test)]
+#[path = "archive_places_tests.rs"]
+mod archive_places_tests;

@@ -568,7 +568,9 @@ fn build_request_endpoints<'a>(
     let (queries, required, load_texts) = match &search.request.queries {
         Queries::SeqLocList(_) => {
             if let Some(shared) = shared {
-                (_, subjects) = found_in_places(shared, Vec::new(), subjects, false)?;
+                let locs = search.request.queries.seq_locs();
+                let ids: Vec<&ParsedSeqId> = locs.map(location_id).collect();
+                (_, subjects) = found_in_places(shared, Vec::new(), subjects, &ids, first_object)?;
             }
             located_endpoint(search, located)?
         }
@@ -582,7 +584,7 @@ fn build_request_endpoints<'a>(
             let bioseqs = match shared {
                 Some(shared) => {
                     let (queries, found) =
-                        found_in_places(shared, bioseqs, subjects, first_object)?;
+                        found_in_places(shared, bioseqs, subjects, &[], first_object)?;
                     subjects = found;
                     queries
                 }
@@ -614,6 +616,14 @@ fn build_request_endpoints<'a>(
         required,
         load_texts,
     })
+}
+
+/// The Seq-id of a query location, a `whole` or an interval.
+fn location_id(loc: V<'_>) -> &ParsedSeqId {
+    match loc.choice() {
+        ("whole", id) => id.seq_id(),
+        (_, int) => int.field(member::seq_interval::ID).seq_id(),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:197-209
@@ -664,13 +674,7 @@ fn located_endpoint<'a>(
         }
         _ => None,
     };
-    let local = locs.iter().any(|loc| {
-        let id = match loc.choice() {
-            ("whole", id) => id,
-            (_, int) => int.field(member::seq_interval::ID),
-        };
-        is_local_id(id.seq_id())
-    });
+    let local = locs.iter().any(|&loc| is_local_id(location_id(loc)));
     if !local {
         return Ok((EmitQueries::Locations(locs), required, load_texts));
     }

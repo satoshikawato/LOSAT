@@ -89,9 +89,11 @@ fn encode_tblastn_lookup_query_with(
     if frame.aa_seq_nomask.is_none() {
         frame.aa_seq_nomask = Some(frame.aa_seq.clone());
     }
+    let mut letters = frame.aa_seq.to_vec();
     for &(left, right) in &frame.seg_masks {
-        frame.aa_seq[1 + left..1 + right].fill(ncbistdaa::X);
+        letters[1 + left..1 + right].fill(ncbistdaa::X);
     }
+    frame.aa_seq = letters.into();
     frame
 }
 

@@ -14,7 +14,7 @@ fn on_pools(f: impl Fn(&SearchPool<'_>) + Sync) {
     .unwrap();
 }
 
-fn assert_same(got: &[QueryFrame], expected: &[QueryFrame], what: &str) {
+fn assert_same(got: &[OwnedFrame], expected: &[OwnedFrame], what: &str) {
     assert_eq!(got.len(), expected.len(), "{what}");
     for (g, e) in got.iter().zip(expected) {
         assert_eq!(

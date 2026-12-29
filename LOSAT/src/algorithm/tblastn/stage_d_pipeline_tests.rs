@@ -3799,7 +3799,7 @@ fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
 
 /// The redo reads each query's letters in its working frame, not in a copy.
 #[test]
-fn redo_query_infos_borrow_the_working_frames_letters() {
+fn redo_query_infos_share_the_working_frames_letters() {
     let frames = [b"MKVLAWUX".as_slice(), b"ACDEFG"].map(|query| {
         vec![super::super::search_seed::encode_tblastn_lookup_query(
             query, None, false,

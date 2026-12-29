@@ -242,7 +242,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             assert!(!scope
                 .add(
                     None,
-                    &believed(held),
+                    (&believed(held), Meets::Other),
                     &made(one(held)),
                     (0, 2),
                     program,
@@ -287,7 +287,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                 assert!(!scope
                     .add(
                         None,
-                        &believed(id),
+                        (&believed(id), Meets::Other),
                         &made(one(id)),
                         (1, 2),
                         program,
@@ -2238,7 +2238,7 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
             scope
                 .add(
                     None,
-                    (believed(n), Meets::Other),
+                    (believed(n), super::Meets::Other),
                     &made(n),
                     (n, 3),
                     "BLASTP",
@@ -2255,7 +2255,7 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     assert!(!first
         .add(
             None,
-            (believed(2), Meets::Other),
+            (believed(2), super::Meets::Other),
             &made(2),
             (0, 3),
             "BLASTP",
@@ -2266,7 +2266,7 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     first
         .add(
             None,
-            (believed(0), Meets::Other),
+            (believed(0), super::Meets::Other),
             &made(0),
             (0, 3),
             "BLASTP",

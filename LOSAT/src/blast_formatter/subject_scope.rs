@@ -49,7 +49,9 @@ pub(super) fn ids_meet(
     let any = |pairs: &mut dyn Iterator<Item = (usize, usize)>| {
         index.holds_name_alone() || decides(pairs.filter_map(|pair| meet(&pair)).max())
     };
-    let meets = any(&mut index.pairs().iter().copied());
+    let ids =
+        (subjects.iter().enumerate()).flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
+    let meets = any(&mut index.pairs(ids).into_iter());
     debug_assert!(
         subjects.len() > 100
             || meets == {

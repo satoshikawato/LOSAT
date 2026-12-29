@@ -920,6 +920,8 @@ pub(crate) struct ScopeIndex {
     /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
     /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
     only_name_trees: u32,
+    /// The kinds of the accessions added: bit 0 without a version, bit 1 with one.
+    version_kinds: u8,
     /// The Bioseqs that have a key alike, each with the first that has it; `None` where nobody asks
     /// ([`Self::noting_pairs`]).
     pairs: Option<Vec<(usize, usize)>>,
@@ -1147,6 +1149,9 @@ impl ScopeIndex {
         for &key in own {
             self.insert(key, held);
         }
+        if let Some(text) = id.textseq().filter(|text| text.accession.is_some()) {
+            self.version_kinds |= 1 << u8::from(text.version.is_some());
+        }
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
         if name_kind & 1 != 0 {
@@ -1180,10 +1185,26 @@ impl ScopeIndex {
         }
     }
 
-    /// The Bioseqs that have a key alike, own or weak, each with the first that has the key; none
-    /// but of an index made by [`Self::noting_pairs`].
-    pub(crate) fn pairs(&self) -> &[(usize, usize)] {
-        self.pairs.as_deref().unwrap_or_default()
+    /// The Bioseqs that have a key alike, own or weak, each with the first that has the key, and
+    /// those that have an accession without a version, each with the first that has a version of
+    /// it, whose keys differ. An index made by [`Self::noting_pairs`], of the Bioseqs whose ids are
+    /// `ids`, each with its number.
+    pub(crate) fn pairs<'i>(
+        &self,
+        ids: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+    ) -> Vec<(usize, usize)> {
+        let mut pairs = self.pairs.clone().unwrap_or_default();
+        if self.version_kinds == 0b11 {
+            let unversioned = (ids.into_iter()).filter(|(_, id)| {
+                (id.textseq())
+                    .is_some_and(|text| text.accession.is_some() && text.version.is_none())
+            });
+            pairs.extend(unversioned.filter_map(|(item, id)| {
+                let versions = self.get(version_key(id, false)?)?;
+                Some(((versions >> 1) as usize, item))
+            }));
+        }
+        pairs
     }
 
     /// Whether a Bioseq with a name and no accession was added.

@@ -56,8 +56,10 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     assert!(!meet(&[GB_1, REF]));
     assert!(!meet(&[GB_1]));
     assert!(meet(&[GB_1, REF, GB_1]));
-    // Two versions of one accession, an accession with a name and without, a name alone.
+    // Two versions of one accession, one of them none, an accession with a name and without, a
+    // name alone.
     assert!(meet(&[GB_1, GB_2]));
+    assert!(meet(&[REF, GB_1, "embl { accession \"AB000001\" }"]));
     assert!(meet(&[GB_1, NAMED]));
     assert!(meet(&[NAME, REF]));
     assert!(!meet(&[NAMED, REF]));

@@ -14732,8 +14732,8 @@ impl HitLoads {
         !self.shown.contains_key(&key) && self.stops_report.contains(&key)
     }
 
-    /// The loads of a run in which the load of subject `key` throws `exception` (its one user is
-    /// `blastn/x_tab_par_tests.rs`, whose `cfg` this is).
+    /// The loads of a run in which the load of subject `key` throws `exception`.
+    /// Built with the tests of the search pool's tables, its only caller.
     #[cfg(all(
         test,
         feature = "parallel",

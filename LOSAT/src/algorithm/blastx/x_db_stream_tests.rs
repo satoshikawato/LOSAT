@@ -79,11 +79,6 @@ fn every_read_gives_the_bytes_and_lengths_of_the_files() {
                     }
                 }
             }
-            // The sink's order restarts at 0 for the next pass of a chunk.
-            let mut cursor = XCursor::new(&stream);
-            for oid in (0..n).chain(0..n) {
-                assert_eq!(cursor.length(oid).unwrap(), residues[oid].len(), "{oid}");
-            }
             let outside = XStream {
                 db: &stream,
                 block: None,

@@ -515,6 +515,7 @@ impl Masked<'_> {
             purged,
             containment,
             prepared_link,
+            hsps: Vec::new(),
         })
     }
 

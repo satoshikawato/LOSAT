@@ -5,56 +5,63 @@ use super::{
     parameters::ContextParameters,
     preliminary::PreliminaryHsp,
     query_setup::PreparedQueryBatch,
+    results::{query_extent, subject_besthit_preliminary, Hsp},
 };
+use crate::core::blast_hits::reap_by_query_coverage;
 use crate::core::link_hsps::{EvenGapLinkParams, LinkCutoffs};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::{
     config::{ProteinScoringSpec, ScoringMatrix},
-    stats::{karlin::evalue_from_raw_score, lookup_protein_params, spouge::blast_spouge_stoe},
+    stats::{
+        karlin::evalue_from_raw_score, lookup_protein_params, spouge::blast_spouge_stoe,
+        spouge::BlastGumbelBlk, KarlinParams,
+    },
 };
 use anyhow::{ensure, Result};
 
+/// The gapped Karlin block, its lambda divided by `scale`, and the Gumbel block that
+/// `evaluate_gapped` reads: the same for every subject of a search.
+pub(crate) struct GappedBlocks {
+    ka: KarlinParams,
+    gumbel: Option<BlastGumbelBlk>,
+}
+
+impl GappedBlocks {
+    pub(crate) fn new(options: &ResolvedOptions, db_length: i64, scale: f64) -> Self {
+        let mut ka = lookup_protein_params(&ProteinScoringSpec {
+            matrix: options.scoring,
+            gap_open: options.gap_open,
+            gap_extend: options.gap_extend,
+        });
+        ka.lambda /= scale;
+        Self {
+            ka,
+            gumbel: super::parameters::gumbel_block(options, db_length),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1811-1839
-pub fn evaluate_gapped(
+pub(crate) fn evaluate_gapped(
     input: &[PreliminaryHsp],
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
     options: &ResolvedOptions,
     subject_length: i32,
-    db_length: i64,
-    scale: f64,
+    blocks: &GappedBlocks,
 ) -> Result<LinkedHspList> {
     ensure!(
         options.gapped,
         "BLASTX's gapped statistics called for an ungapped search"
     );
-    // Speed (graduated 2026-10-27; the switch was `LOSAT_X_BXEVALEMPTY`): a subject without HSPs
-    // gets at once the list that both ways below give for no input (`link_uneven`'s first lines,
-    // and the loop below: no HSP, best e-value 0), without their tables; the sink evaluates every
-    // subject, and most subjects of a database have no HSP. No NCBI counterpart: it does not change
-    // any value NCBI computes.
-    if input.is_empty() {
-        return Ok(LinkedHspList {
-            hsps: Vec::new(),
-            best_evalue: 0.0,
-        });
-    }
-    let spec = ProteinScoringSpec {
-        matrix: options.scoring,
-        gap_open: options.gap_open,
-        gap_extend: options.gap_extend,
-    };
-    let mut ka = lookup_protein_params(&spec);
-    ka.lambda /= scale;
-    let gumbel = super::parameters::gumbel_block(options, db_length);
-    let query_lengths: Vec<_> = batch.contexts.iter().map(|c| c.length as i32).collect();
+    let GappedBlocks { ka, gumbel } = blocks;
     if let Some(link) = link_parameters(options) {
         return link_uneven(
             input,
-            &query_lengths,
+            &batch.contexts,
             parameters,
             subject_length,
-            &vec![ka; parameters.len()],
+            |_| *ka,
             gumbel.as_ref(),
             &link,
         );
@@ -66,17 +73,17 @@ pub fn evaluate_gapped(
         .map(|(source_index, h)| LinkedHsp {
             hsp: h.clone(),
             num: 0,
-            evalue: match &gumbel {
+            evalue: match gumbel {
                 Some(gumbel) => blast_spouge_stoe(
                     h.score,
-                    &ka,
+                    ka,
                     gumbel,
-                    query_lengths[h.context],
+                    batch.contexts[h.context].length as i32,
                     i64::from(subject_length),
                 ),
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1886-1891
                 None => {
-                    evalue_from_raw_score(h.score, &ka, parameters[h.context].search_space as f64)
+                    evalue_from_raw_score(h.score, ka, parameters[h.context].search_space as f64)
                 }
             },
             source_index,
@@ -112,17 +119,183 @@ pub fn prelim_evalue(options: &ResolvedOptions, per_subject: bool) -> f64 {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-669
 /// NCBI's preliminary reap of the HSPs whose e-value is greater than `cutoff`
 /// (`prelim_evalue`); an HSP of NaN, or of any e-value with a cutoff of NaN, stays.
-pub fn reap_preliminary(list: &mut LinkedHspList, cutoff: f64) -> Vec<LinkedHsp> {
-    let mut deleted = Vec::new();
-    list.hsps.retain(|h| {
-        if h.evalue > cutoff {
-            deleted.push(h.clone());
-            false
-        } else {
-            true
+fn reap_preliminary(list: &mut LinkedHspList, cutoff: f64) {
+    #[expect(
+        clippy::neg_cmp_op_on_partial_ord,
+        reason = "an e-value or a cutoff of NaN keeps the HSP, as NCBI's `evalue > cutoff` does"
+    )]
+    list.hsps.retain(|h| !(h.evalue > cutoff));
+}
+
+/// What the statistics of a subject's preliminary HSPs read besides the subject and its query
+/// chunk, made once for a search (`search::search_core`).
+pub(super) struct SubjectStatistics {
+    /// The blocks of a gapped search.
+    blocks: Option<GappedBlocks>,
+    /// Whether the search's sink reads the HSPs before these statistics too
+    /// (`PreliminarySink::x_wants_containment`).
+    pub(super) observed: bool,
+}
+
+impl SubjectStatistics {
+    /// `db_length`: the Gumbel block's length (`SubjectNumbers::gumbel_total`).
+    pub(super) fn new(options: &ResolvedOptions, db_length: i64, observed: bool) -> Self {
+        Self {
+            blocks: options
+                .gapped
+                .then(|| GappedBlocks::new(options, db_length, 1.0)),
+            observed,
         }
-    });
-    deleted
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:171-179
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-900,1480-1554
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:346-385
+    // Each of NCBI's threads runs the whole preliminary search of its subjects, these steps too;
+    // only `BlastHSPStreamWrite` after them holds the stream's lock.
+    /// The steps between the search of a subject and the HSP stream: `-subject_besthit`, the sum
+    /// statistics or e-values, the reap at the preliminary e-value and, for an ungapped search, the
+    /// identities, the second link and the query coverage. `hsps` are the subject's HSPs after the
+    /// purge of the ones with common endpoints, in score order; `params` the parameters the
+    /// subject was searched with; `prepared` its even-gap link cutoffs; `residues` its residues
+    /// (read by an ungapped search only). Returns the HSPs for the stream.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish<'r>(
+        &self,
+        mut hsps: Vec<PreliminaryHsp>,
+        batch: &PreparedQueryBatch,
+        params: &[ContextParameters],
+        options: &ResolvedOptions,
+        subject_length: i32,
+        prepared: Option<LinkCutoffs>,
+        residues: impl FnOnce() -> std::borrow::Cow<'r, [u8]>,
+    ) -> Result<Vec<Hsp>> {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2538-2588
+        if options.subject_besthit {
+            subject_besthit_preliminary(&mut hsps);
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
+        let reap_cutoff = prelim_evalue(options, batch.subject_option_spaces.is_some());
+        let Some(blocks) = &self.blocks else {
+            return finish_ungapped(
+                &hsps,
+                batch,
+                params,
+                options,
+                subject_length,
+                prepared,
+                reap_cutoff,
+                &residues(),
+            );
+        };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
+        let mut linked = evaluate_gapped(&hsps, batch, params, options, subject_length, blocks)?;
+        reap_preliminary(&mut linked, reap_cutoff);
+        Ok(linked
+            .hsps
+            .into_iter()
+            .map(|h| Hsp::preliminary(h.hsp, h.num, h.evalue))
+            .collect())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1490-1542
+/// `SubjectStatistics::finish` of an ungapped search, after `-subject_besthit`.
+#[allow(clippy::too_many_arguments)]
+fn finish_ungapped(
+    input: &[PreliminaryHsp],
+    batch: &PreparedQueryBatch,
+    params: &[ContextParameters],
+    options: &ResolvedOptions,
+    subject_length: i32,
+    prepared: Option<LinkCutoffs>,
+    reap_cutoff: f64,
+    encoded: &[u8],
+) -> Result<Vec<Hsp>> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
+    let mut linked = evaluate_ungapped(input, batch, params, options, subject_length, prepared)?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
+    reap_preliminary(&mut linked, reap_cutoff);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2736
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:776-790
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1448
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:74
+    // BLASTX has protein subjects: ambiguity rescoring is inactive. Every HSP's query and
+    // subject lengths are equal (`q_end - q_start`, NCBI's `Int4`), so its alignment length
+    // is that difference. BLASTX shows no `-perc_identity` (`CGenericSearchArgs`' default
+    // `show_perc_identity` false) and no minimal hit length (calloc's 0), so
+    // `Blast_HSPTest` (`core::blast_hits::hsp_test`) runs with both at 0: it deletes the
+    // HSPs of negative length that the one-hit word finder saves with `-window_size 0` and
+    // a low `-threshold` (aa_ungapped.c:1054,1083), whose identity loop does not run, here,
+    // after they took part in the first link and the reap above; it keeps those of length
+    // 0, which are linked again and reported.
+    let mut payloads: Vec<_> = linked
+        .hsps
+        .into_iter()
+        .filter_map(|h| {
+            let align_length = h.hsp.q_end - h.hsp.q_start;
+            let (identity, positive) = match u32::try_from(align_length) {
+                Ok(length) => identity_and_positive(
+                    &super::kappa::RedoneHsp {
+                        hsp: h.hsp.clone(),
+                        edit_script: vec![crate::common::GapEditOp::Sub(length)],
+                        composition_method: 0,
+                        identity_matrix: None,
+                    },
+                    batch,
+                    encoded,
+                    options.scoring,
+                ),
+                Err(_) => (0, 0),
+            };
+            if crate::core::blast_hits::hsp_test(identity as i64, i64::from(align_length), 0.0, 0) {
+                return None;
+            }
+            Some(Hsp {
+                hsp: h.hsp,
+                num: h.num,
+                evalue: h.evalue,
+                bit_score: 0.0,
+                identity,
+                positive,
+                edit_script: Vec::new(),
+                composition_method: 0,
+                query_left_out: 0,
+            })
+        })
+        .collect();
+    payloads.sort_by(|a, b| super::preliminary::compare_score(&a.hsp, &b.hsp));
+    let input: Vec<_> = payloads.iter().map(|h| h.hsp.clone()).collect();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
+    let mut linked = evaluate_ungapped(&input, batch, params, options, subject_length, prepared)?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
+    reap_preliminary(&mut linked, reap_cutoff);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1521-1538
+    // An ungapped search removes the HSPs below the query coverage before the hit list
+    // receives the subject (a subject left without HSPs never reaches it); the
+    // traceback's reap then removes nothing, because NCBI never splits the query of an
+    // ungapped search (split_query_cxx.cpp:60-61, "No split for ungapped mode"), so
+    // both reaps read the same context lengths.
+    if options.query_cov_hsp_perc > 0.0 {
+        reap_by_query_coverage(&mut linked.hsps, options.query_cov_hsp_perc, |h| {
+            query_extent(&h.hsp, &batch.contexts)
+        });
+    }
+    Ok(linked
+        .hsps
+        .into_iter()
+        .map(|h| {
+            let p = &params[h.hsp.context];
+            let mut payload = payloads[h.source_index].clone();
+            payload.bit_score = (h.hsp.score as f64 * p.ungapped.lambda - p.ungapped.k.glibc_ln())
+                / std::f64::consts::LN_2;
+            payload.hsp = h.hsp;
+            payload.num = h.num;
+            payload.evalue = h.evalue;
+            payload
+        })
+        .collect())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1976-2008
@@ -201,7 +374,7 @@ pub fn identity_and_positive(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4157-4171
-pub(crate) fn evaluate_ungapped(
+fn evaluate_ungapped(
     input: &[PreliminaryHsp],
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
@@ -230,14 +403,12 @@ pub(crate) fn evaluate_ungapped(
                 &EvenGapLinkParams::ungapped(prepared.expect("per-subject even-gap cutoffs"), true),
             ));
         }
-        let lengths: Vec<_> = batch.contexts.iter().map(|c| c.length as i32).collect();
-        let ka: Vec<_> = parameters.iter().map(|p| p.ungapped).collect();
         return link_uneven(
             input,
-            &lengths,
+            &batch.contexts,
             parameters,
             subject_length,
-            &ka,
+            |context| parameters[context].ungapped,
             None,
             &link,
         );

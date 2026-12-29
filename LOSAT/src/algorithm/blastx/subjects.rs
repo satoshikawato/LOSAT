@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use anyhow::{anyhow, Result};
 
 use super::input::FastaRecord;
-use super::x_db_stream::{XBlock, XCursor, XPass, XPastHead, XStream};
+use super::x_db_stream::{XBlock, XPass, XPastHead, XStream};
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_seqsrc.h:205
@@ -390,24 +390,6 @@ impl<'a> Subjects<'a> {
                 block: Some(block),
             }),
             (subjects, _) => subjects,
-        }
-    }
-
-    /// A pass of the `-ungapped` sink over the residues of the
-    /// subjects with HSPs, when the subjects are read in blocks.
-    pub(crate) fn x_residue_pass(&self) -> Option<XPass<'a>> {
-        match self {
-            Subjects::Stream(stream) => Some(XPass::new(stream.db)),
-            _ => None,
-        }
-    }
-
-    /// The lengths that the sink reads of the subjects in its
-    /// order, when they are read in blocks.
-    pub(crate) fn x_cursor(&self) -> Option<XCursor<'a>> {
-        match self {
-            Subjects::Stream(stream) => Some(XCursor::new(stream.db)),
-            _ => None,
         }
     }
 }

@@ -23,8 +23,8 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 //! NCBI scans the subjects one after another in this loop (with `-num_threads 1`). The flow keeps
-//! the loop's order for everything after `compute_subject` (the sink: linking, reaping, the HSP
-//! stream) and changes only which thread computes a subject and when.
+//! the loop's order for the sink (the HSP stream) and changes only which thread computes a subject,
+//! its links, e-values and reap with it (`statistics::SubjectStatistics::finish`), and when.
 
 use super::{compute_subject_any, SubjectComputation};
 use crate::algorithm::blastx::{
@@ -33,6 +33,7 @@ use crate::algorithm::blastx::{
     query_setup::PreparedQueryBatch,
     search::PreliminarySink,
     seed::{BxLookup, Diagonals},
+    statistics::SubjectStatistics,
     subjects::Subjects,
 };
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::XBuildBoard;
@@ -269,7 +270,7 @@ fn search_task(
     lookup: &BxLookup,
     diagonals: &mut Diagonals,
     xdrop: i32,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
 ) -> Task {
     let mut kept = Vec::new();
     let (first, end) = (range.start, range.end);
@@ -282,15 +283,7 @@ fn search_task(
     let subjects = subjects.x_with_block(x_block.as_ref());
     for oid in first..end {
         match compute_subject_any(
-            subjects,
-            batch,
-            params,
-            options,
-            lookup,
-            diagonals,
-            xdrop,
-            oid,
-            x_containment,
+            subjects, batch, params, options, lookup, diagonals, xdrop, oid, statistics,
         ) {
             Ok(computed) => {
                 if !computed.is_empty() {
@@ -336,7 +329,8 @@ fn x_shadow_check(kept: &[(usize, SubjectComputation)], failed_at: Option<usize>
                 && ca.raw == cb.raw
                 && ca.purged == cb.purged
                 && ca.containment == cb.containment
-                && ca.prepared_link == cb.prepared_link,
+                && ca.prepared_link == cb.prepared_link
+                && format!("{:?}", ca.hsps) == format!("{:?}", cb.hsps),
             "LOSAT_X_BXSUBJFLOWSHADOW: subject {oa} differs"
         );
     }
@@ -345,8 +339,7 @@ fn x_shadow_check(kept: &[(usize, SubjectComputation)], failed_at: Option<usize>
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 /// The subject loop of one query chunk: every subject of `subjects` in oid order, with the sink
-/// calls of the waves' replay loop (`subject_start`, `containment`, `preliminary_purge`,
-/// `subject`); `diagonals` is the owner's table, `helper_tables` one table per helper (its own, or
+/// calls of the waves' replay loop (`SubjectComputation::hand_to`); `diagonals` is the owner's table, `helper_tables` one table per helper (its own, or
 /// with `LOSAT_X_BXDIAGKEEP` the one its thread keeps, `x_bx_mem::XScratch`); `leaving` = the
 /// helpers leave once every task is claimed: the chunk's batch is one of the capped batch flow
 /// (`x_bx_mem::in_capped_batch`) or a reader batch searched whole
@@ -362,7 +355,7 @@ pub(super) fn run(
     diagonals: &mut Diagonals,
     helper_tables: Vec<super::x_bx_mem::XScratch<'_>>,
     xdrop: i32,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
     leaving: bool,
     sink: &mut impl PreliminarySink,
 ) -> Result<()> {
@@ -389,15 +382,7 @@ pub(super) fn run(
             Err(error) => return (Vec::new(), Some((range.start, error))),
         };
         search_task(
-            range,
-            subjects,
-            batch,
-            params,
-            options,
-            lookup,
-            table,
-            xdrop,
-            x_containment,
+            range, subjects, batch, params, options, lookup, table, xdrop, statistics,
         )
     };
     // Four tasks per thread ahead of the owner: a helper always finds one while the owner hands a
@@ -428,23 +413,10 @@ pub(super) fn run(
                     &compute(task, &mut own),
                 );
             }
-            let range = bounds.range(task);
-            let end = error.as_ref().map_or(range.end, |(oid, _)| *oid);
-            let mut kept = kept.into_iter().peekable();
-            for oid in range.start..end {
-                let computed = match kept.next_if(|(kept_oid, _)| *kept_oid == oid) {
-                    Some((_, computed)) => computed,
-                    None => SubjectComputation::empty(),
-                };
-                sink.subject_start(oid, batch, params, computed.prepared_link)?;
-                for (h, contained) in &computed.containment {
-                    sink.containment(h, *contained);
-                }
-                let SubjectComputation { raw, purged, .. } = computed;
-                if options.gapped && !raw.is_empty() {
-                    sink.preliminary_purge(oid, &raw, &purged)?;
-                }
-                sink.subject(oid, &purged, batch, params)?;
+            // `kept` has the task's subjects with something for the sink, all before the one
+            // with the error.
+            for (oid, computed) in kept {
+                computed.hand_to(oid, options, sink)?;
             }
             if let Some((_, error)) = error {
                 return Err(error);
@@ -681,7 +653,7 @@ pub(super) fn run_chunks(
     options: &ResolvedOptions,
     helpers: usize,
     keep: bool,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
     capped: bool,
     is_split: bool,
     sink: &mut impl PreliminarySink,
@@ -720,7 +692,7 @@ pub(super) fn run_chunks(
             &ready.lookup,
             table,
             ready.xdrop,
-            x_containment,
+            statistics,
         )
     };
     // Sixteen tasks per thread ahead of this thread (`run` keeps four): a task much slower than
@@ -772,23 +744,10 @@ pub(super) fn run_chunks(
                         &compute(index, &mut own),
                     );
                 }
-                let range = bounds.range(task);
-                let end = error.as_ref().map_or(range.end, |(oid, _)| *oid);
-                let mut kept = kept.into_iter().peekable();
-                for oid in range.start..end {
-                    let computed = match kept.next_if(|(kept_oid, _)| *kept_oid == oid) {
-                        Some((_, computed)) => computed,
-                        None => SubjectComputation::empty(),
-                    };
-                    sink.subject_start(oid, batch, params, computed.prepared_link)?;
-                    for (h, contained) in &computed.containment {
-                        sink.containment(h, *contained);
-                    }
-                    let SubjectComputation { raw, purged, .. } = computed;
-                    if options.gapped && !raw.is_empty() {
-                        sink.preliminary_purge(oid, &raw, &purged)?;
-                    }
-                    sink.subject(oid, &purged, batch, params)?;
+                // `kept` has the task's subjects with something for the sink, all before the one
+                // with the error.
+                for (oid, computed) in kept {
+                    computed.hand_to(oid, options, sink)?;
                 }
                 if let Some((_, error)) = error {
                     return Err(error);

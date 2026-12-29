@@ -612,22 +612,24 @@ fn multi_format_taxdb_child() {
         }
         "tm_cache151" => {
             // `tm_cache151` has 3 sequences: st1 (99990), st2 (151), st3 (99990) — no cache
-            // collision. Format 0's prefetch emits 1 volume-load error, format 1 shares primary
-            // `volume_lookups` (0 duplicate volume errors) and emits 2 Hit errors (st1, st3) = 3.
+            // collision. Outfmt 16 alone posts 3 errors: its prefetch's volume load and 2 of its
+            // `Hit`s (st1, st3). After another format those 2 are a later format's own lines, which
+            // the diagnostics of the call, its first format's, do not hold.
             let db = db_dir.join("tm_cache151");
             let single_16 = run_db_formats(Program::Blastp, &db, &prot_q, &["16"]).unwrap();
+            assert_eq!(text(&single_16.diagnostics).matches(offset_msg).count(), 3);
             for first in ["6", "5"] {
-                let (_, both) =
+                let (single_first, both) =
                     assert_pair_reports_match(Program::Blastp, &db, &prot_q, first, &single_16);
                 let diag = text(&both.diagnostics);
                 assert_eq!(
                     diag,
-                    text(&single_16.diagnostics),
-                    "blastp [{first}, 16] tm_cache151 diag vs single 16:\n{diag}"
+                    text(&single_first.diagnostics),
+                    "blastp [{first}, 16] tm_cache151 diag vs single {first}:\n{diag}"
                 );
                 assert_eq!(
                     diag.matches(offset_msg).count(),
-                    3,
+                    1,
                     "blastp [{first}, 16] tm_cache151 diag:\n{diag}"
                 );
             }
@@ -636,10 +638,10 @@ fn multi_format_taxdb_child() {
             // R1 (O4b2-9): non-colliding `nz_p` with `o4b2_9_r1_q.faa` (q0 `\x80` title posts
             // XML2's UTF-8 error, q1 hits `sN_nz_p` taxid 99990). Primary XML2 (`["16","6"]`)
             // emits the prefetch taxdb line BEFORE q0's UTF-8 error (matching single `["16"]`);
-            // secondary XML2 (`["6","16"]`) shares primary `TaxdbRun` open/volume state without
-            // repeating opening or volume-lookup texts. For `["16","5"]` and `["5","16"]`,
-            // BLAST XML outfmt 5 fails fatally on non-UTF-8 `query-def`, so verify shared
-            // open/volume state on the UTF-8 `q1` record alone.
+            // secondary XML2 (`["6","16"]`) shares primary `TaxdbRun` open/volume state, and its
+            // own lines are not in the diagnostics, which are the first format's run alone's. For
+            // `["16","5"]` and `["5","16"]`, BLAST XML outfmt 5 fails fatally on non-UTF-8
+            // `query-def`, so verify shared open/volume state on the UTF-8 `q1` record alone.
             let db = db_dir.join("nz_p");
             let r1_q = fs::read(db_dir.join("o4b2_9_r1_q.faa")).unwrap();
             let q1_start = r1_q
@@ -679,14 +681,15 @@ fn multi_format_taxdb_child() {
                 prim_6_diag.find(needle).unwrap() < prim_6_diag.find(utf8_err).unwrap(),
                 "{case} [16, 6] must place taxdb text before UTF-8 error:\n{prim_6_diag}"
             );
-            let (_, sec_6) =
+            let (first_6, sec_6) =
                 assert_pair_reports_match(Program::Blastp, &db, &r1_q, "6", &single_16);
             let sec_6_diag = text(&sec_6.diagnostics);
             assert_eq!(
-                sec_6_diag.matches(needle).count(),
-                expected_count,
-                "{case} [6, 16] must not duplicate opening/volume taxdb text:\n{sec_6_diag}"
+                sec_6_diag,
+                text(&first_6.diagnostics),
+                "{case} [6, 16] diag vs single 6:\n{sec_6_diag}"
             );
+            assert_eq!(sec_6_diag.matches(needle).count(), 1, "{case} [6, 16]");
 
             let single_16_q1 = run_db_formats(Program::Blastp, &db, q1_only, &["16"]).unwrap();
             let single_5_q1 = run_db_formats(Program::Blastp, &db, q1_only, &["5"]).unwrap();
@@ -699,14 +702,15 @@ fn multi_format_taxdb_child() {
                 "{case} [16, 5] diag:\n{}",
                 text(&prim_5.diagnostics)
             );
-            let (_, sec_5) =
+            let (first_5, sec_5) =
                 assert_pair_reports_match(Program::Blastp, &db, q1_only, "5", &single_16_q1);
+            let sec_5_diag = text(&sec_5.diagnostics);
             assert_eq!(
-                text(&sec_5.diagnostics).matches(needle).count(),
-                expected_count,
-                "{case} [5, 16] must not duplicate opening/volume taxdb text:\n{}",
-                text(&sec_5.diagnostics)
+                sec_5_diag,
+                text(&first_5.diagnostics),
+                "{case} [5, 16] diag vs single 5:\n{sec_5_diag}"
             );
+            assert_eq!(sec_5_diag.matches(needle).count(), 1, "{case} [5, 16]");
         }
         "collision_q1" => {
             // Cache-colliding volumes: the call's search refuses secondary XML2/JSON

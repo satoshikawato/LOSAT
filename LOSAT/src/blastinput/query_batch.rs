@@ -315,10 +315,17 @@ impl BatchCount {
         let meets = self
             .scope
             .meets_with_keys(&believed.ids, self.program, &mut self.keys);
+        let proto = ProtoQueries::asked(self.program);
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         {
             self.met |= meets != Meets::New;
         }
+        let meets = if proto {
+            let number = self.scope.records;
+            self.scope.proto.add(number, believed, length)
+        } else {
+            meets
+        };
         // A meeting that finds no one earlier record (of several, or by another kind of key)
         // counts in any batch after the first: which record NCBI's scope takes is not told here.
         // In the first batch no record is an earlier batch's.
@@ -339,7 +346,7 @@ impl BatchCount {
         };
         let record = (self.scope.records, length);
         self.scope.records += 1;
-        if believed.ids.len() == 1 {
+        if believed.ids.len() == 1 && !proto {
             self.scope
                 .add_single_with_keys(&believed.ids[0], &self.keys, record);
         } else {
@@ -548,6 +555,97 @@ pub(crate) struct QueryScope {
     /// `ScopeAdder::has_other_name_kind` skips hashing when no record of the opposite accession
     /// presence exists.
     name_kinds: u8,
+    /// Prototype of line RG-ID: the module's scope of the queries (`ProtoQueries`).
+    proto: ProtoQueries,
+}
+
+/// Prototype of line RG-ID (`LOSAT_PROTO_SCOPE`, blastp): NCBI's scope of a run's query records.
+/// Each is a Bioseq of its own (`CFastaBioseqSource`, c++/src/algo/blast/blastinput/
+/// blast_fasta_input.cpp:395), and the set-up reads the one that the scope finds by the record's
+/// best id (c++/src/algo/blast/api/blast_objmgr_tools.cpp:285-295, blast_setup_cxx.cpp:485-652).
+#[derive(Clone, Debug, Default)]
+struct ProtoQueries {
+    scopes: crate::scope::Scopes,
+    scope: Option<crate::scope::ScopeId>,
+}
+
+/// A scope without a loader asks no database.
+struct NoDatabase;
+
+impl crate::scope::Index for NoDatabase {
+    fn oid(
+        &self,
+        _: u8,
+        _: &crate::seqid::ParsedSeqId,
+    ) -> Result<Option<u32>, crate::scope::Throw> {
+        Ok(None)
+    }
+}
+
+impl crate::scope::Records for NoDatabase {
+    fn length(&self, _: u8, _: u32) -> u32 {
+        0
+    }
+
+    fn record(&self, _: u8, _: u32) -> Result<crate::scope::Record, crate::scope::Throw> {
+        unreachable!("no loader")
+    }
+
+    fn letters(&self, _: u8, _: u32) -> Result<(), crate::scope::Throw> {
+        Ok(())
+    }
+}
+
+impl ProtoQueries {
+    /// Whether the module answers for the queries of `program`.
+    fn asked(program: &str) -> bool {
+        static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        program == "BLASTP"
+            && *SET.get_or_init(|| {
+                matches!(
+                    std::env::var("LOSAT_PROTO_SCOPE").as_deref(),
+                    Ok("1" | "all")
+                )
+            })
+    }
+
+    /// The record `number` of `length` letters joins the scope; how the reader's length of its id
+    /// (`sequence::GetLength`, c++/src/algo/blast/blastinput/blast_input.cpp:138-170) finds it.
+    fn add(&mut self, number: usize, believed: &BelievedIds, length: usize) -> Meets {
+        let scopes = &mut self.scopes;
+        let scope = *self.scope.get_or_insert_with(|| scopes.add_scope(&[]));
+        let line = crate::seqid::defline_set::BlastDefline {
+            ids: believed.ids.clone(),
+            ..Default::default()
+        };
+        let record = crate::scope::Record {
+            lines: std::sync::Arc::new(crate::seqid::defline_set::DeflineSet {
+                deflines: vec![line],
+                ..Default::default()
+            }),
+            length: length as u32,
+        };
+        scopes.add_query(scope, number as u32, record);
+        let answer = scopes.peek_length(&NoDatabase, scope, &believed.best);
+        Self::meets(number, answer)
+    }
+
+    /// Which record the set-up reads for the record `number`, once its batch is in the scope.
+    fn set_up(&mut self, number: usize, believed: &BelievedIds) -> Meets {
+        let scope = self.scope.expect("the record was added");
+        let answer = self.scopes.resolve(&NoDatabase, scope, &believed.best);
+        Self::meets(number, answer)
+    }
+
+    fn meets(number: usize, answer: crate::scope::Answer) -> Meets {
+        match answer {
+            crate::scope::Answer::Found(found) if found.number as usize == number => Meets::New,
+            crate::scope::Answer::Found(found) => Meets::Repeat {
+                first: Some((found.number as usize, found.length as usize)),
+            },
+            _ => Meets::Other,
+        }
+    }
 }
 
 /// A query scope's key store as `believed::duplicate_id` adds the ids of the record `record` (its
@@ -3215,11 +3313,27 @@ impl QueryScopes {
         let letters = (before + records.size_hint().0).saturating_sub(scope.letters.len());
         scope.letters.reserve(letters);
         let mut keys = Vec::new();
+        // Prototype of line RG-ID: the batch's records join the scope, then its set-up asks it.
+        let proto: Option<Vec<Meets>> = ProtoQueries::asked(self.program).then(|| {
+            for (place, (believed, length, _)) in batch_records.clone().enumerate() {
+                if let Some(believed) = believed {
+                    scope.proto.add(before + place, believed, length);
+                }
+            }
+            let set_up = batch_records.clone().enumerate();
+            set_up
+                .map(|(place, (believed, _, is_searched))| match believed {
+                    Some(believed) if is_searched => scope.proto.set_up(before + place, believed),
+                    _ => Meets::New,
+                })
+                .collect()
+        });
         for (place, (believed, length, is_searched)) in records.enumerate() {
             records_read = place + 1;
             let meets = believed
                 .map(|believed| scope.meets_with_keys(&believed.ids, self.program, &mut keys));
-            let read_meets = meets.unwrap_or(Meets::New);
+            let proto = proto.as_ref().map(|proto| proto[place]);
+            let read_meets = proto.or(meets).unwrap_or(Meets::New);
             if let Some(batch_reads) = reads
                 .as_mut()
                 .filter(|batch_reads| read_meets != Meets::New || !batch_reads.is_empty())
@@ -3236,7 +3350,15 @@ impl QueryScopes {
             let mut other_form = false;
             if let Some(believed) = believed {
                 let record = (before + place, length);
-                other_form = if unexplained {
+                other_form = if let Some(proto) = proto {
+                    if proto != Meets::New {
+                        unexplained |= proto == Meets::Other;
+                        message.get_or_insert_with(|| {
+                            "the order of two query records of one Seq-id is not known".into()
+                        });
+                    }
+                    scope.add_after_refusal(&believed.ids, record)
+                } else if unexplained {
                     scope.add_after_refusal(&believed.ids, record)
                 } else if believed.ids.len() == 1 && meets == Some(Meets::New) {
                     scope.add_single_with_keys(&believed.ids[0], &keys, record)

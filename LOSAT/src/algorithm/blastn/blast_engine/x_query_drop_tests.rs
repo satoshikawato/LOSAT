@@ -2,7 +2,7 @@ use super::*;
 use crate::blastinput::fasta_reader::{read_queries, ReaderConfig};
 
 /// Nine records (three batches of three), every second one packed, as `search_cli` stores them.
-fn store() -> (Vec<FastaRecord>, Store) {
+fn store() -> (Vec<FastaRecord>, Store<'static>) {
     let records: Vec<FastaRecord> = (0..9)
         .map(|index| {
             // Mostly ACGT (packed), a run of N and a lower-case stretch (kept beside the

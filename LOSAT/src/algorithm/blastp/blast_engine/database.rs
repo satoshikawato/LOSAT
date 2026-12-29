@@ -5191,13 +5191,9 @@ impl ListedTitles<'_> {
     /// it diverges the format, whose run alone gives its own error, or writes
     /// (`ReportOutputs::search_formats_alone`).
     pub(super) fn stop_refusal(&self, ranks: Vec<usize>) -> anyhow::Error {
-        let (rank, words) = ranks
-            .into_iter()
-            .find_map(|rank| Some((rank, self.parsed_subject(rank)?.prefetch_stop_words()?)))
-            .unwrap_or_default();
-        shared::parsed_refusal(
-            self.oids.oid(self.listed.ordinals[rank]),
-            &format!("{words}, in a call whose first format reads no subject before its report"),
+        shared::later_stop_refusal(
+            (ranks.into_iter()).map(|rank| (self.listed.ordinals[rank], self.parsed_subject(rank))),
+            |ordinal| self.oids.oid(ordinal),
             self.program,
         )
     }

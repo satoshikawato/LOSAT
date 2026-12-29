@@ -1,1 +1,0 @@
-Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a sort of a hit whose Seq-aligns name two -subject Bioseqs, where a subject id of the report matches several -subject Bioseqs are not supported by LOSAT's BLAST_FORMATTER

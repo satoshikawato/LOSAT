@@ -4353,7 +4353,8 @@ fn hits_as_shown<'db>(
         });
     let described = refusal.and_then(|()| {
         let order_decides = scope.own_finds.at_reads || scope.own_finds.locations;
-        if order_decides {
+        // The loads of a database are `ScopeWalk`'s.
+        if order_decides && object.database.is_none() {
             let hits = (runs, run_ids, joined);
             let shown = (view, held_in_hits, (table_hits, num_alignments));
             refuse_reads_in_hits(hits, (subjects, object, scope), inputs, shown)?;
@@ -4389,10 +4390,7 @@ fn refuse_reads_in_hits<'db>(
 ) -> Result<()> {
     let elsewhere = || super::tabular::loaded_match_refusal(object.formats());
     let (anchored, sorts) = (view != PairwiseView::Pairwise, inputs.sort.sorts());
-    if held_in_hits
-        && (anchored || sorts)
-        && subjects.in_two_hits((runs, run_ids), joined.hit_sources())
-    {
+    if held_in_hits && (anchored || sorts) && subjects.in_two_hits(runs, joined.hit_sources()) {
         refuse_bioseq_in_hits(anchored)?;
         return Err(elsewhere());
     }

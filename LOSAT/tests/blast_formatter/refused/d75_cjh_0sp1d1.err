@@ -1,1 +1,0 @@
-Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with Seq-aligns whose subjects LOSAT's report would show in other hits than NCBI BLAST+, which joins the Seq-aligns of matching subject ids that follow each other are not supported by LOSAT's BLAST_FORMATTER

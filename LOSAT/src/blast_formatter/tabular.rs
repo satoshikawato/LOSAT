@@ -5759,17 +5759,14 @@ impl<'db> Subjects<'db> {
     }
 
     /// Whether one subject that a sequence holds is in two of a query's hits (`runs`, their first
-    /// sources, of the ids `run_ids`; `joined`, the hits and sources of the Bioseqs joined to
-    /// them), whatever the report shows of them. An id that another text of its handle answered
-    /// is not counted: its own text finds another subject, or none.
+    /// sources; `joined`, the hits and sources of the Bioseqs joined to them), whatever the report
+    /// shows of them.
     pub(super) fn in_two_hits(
         &self,
-        (runs, run_ids): (&[u32], &[&ParsedSeqId]),
+        runs: &[u32],
         joined: impl Iterator<Item = (usize, u32)>,
     ) -> bool {
-        let own = runs.iter().zip(run_ids).enumerate();
-        let own = own.filter(|&(_, (_, id))| !self.other_texts.contains(*id));
-        let hits = own.map(|(hit, (&source, _))| (hit, source)).chain(joined);
+        let hits = runs.iter().copied().enumerate().chain(joined);
         super::pairwise::bioseq_in_hits(hits.filter(|&(_, source)| {
             !matches!(self.sources[source as usize], SubjectSource::NoBioseq(_))
         }))

@@ -2354,34 +2354,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "and none holds that of another",
     },
-    // Two hits of matching ids of which one finds a Bioseq and one none, which `-sorthits 1` puts
-    // next to each other: NCBI joins them, shown by the table; LOSAT's report keeps them apart.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_azc_0sh1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "two hits of matching subject ids that the sort",
-    },
-    // As above, where the second hit scores better than the first (`-sorthsps 1` alone, one line in
-    // the table), and where the join brings in a hit that a sequence holds (`-outfmt 1`).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_cjh_0sp1d1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "would show in other hits than NCBI",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_nozno_1sh1d0a2",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "Examining 5 or more matches",
-        losat_err: "two hits of matching subject ids that the sort",
-    },
     // `lcl|AbC1` and `lcl|abc1` in two hits of one query, one Bioseq for NCBI's scope.
     RefusedRow {
         program: "blast_formatter",
@@ -2442,15 +2414,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Examining 5 or more matches",
         losat_err: "two hits of matching subject ids that the sort",
     },
-    // The same, held by the text that the query before read.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_uqh_1sh1d0a2_np",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "Examining 5 or more matches",
-        losat_err: "two hits of matching subject ids that the sort",
-    },
     // Without the prefetch, a further id of a hit that two of the sequences read match by name.
     RefusedRow {
         program: "blast_formatter",
@@ -2458,8 +2421,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "a subject id that two loaded database sequences match, by an id that is not \
-                    an accession without a version",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
     },
     // A subject that no sequence holds as the reference of the SAM records.
     RefusedRow {
@@ -3759,22 +3721,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     RefusedRow {
         program: "blast_formatter",
-        name: "d75_on_0sh1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a sort of a hit whose Seq-aligns name two -subject Bioseqs, where several -subject Bioseqs hold a subject id of the report",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_ta_0sh1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a sort of a hit whose Seq-aligns name two -subject Bioseqs, where a subject id of the report matches several -subject Bioseqs",
-    },
-    RefusedRow {
-        program: "blast_formatter",
         name: "d75_sbd_0sh1_np",
         kind: "NotCovered",
         ncbi_status: 0,
@@ -3789,17 +3735,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
     },
-    // Two hits in a row whose ids match, the second by a further id of its Bioseq: apart in NCBI's
-    // report without a sort (row d75_zb2_0). Under a sort without the prefetch NCBI shows for
-    // AB000013 the Bioseq AB000013.2 that is loaded before it.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "d75_zb4_0sh3_np",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "Seq-aligns whose subjects LOSAT's report would show in other hits than NCBI BLAST+",
-    },
     // The sort joins AB000013 to the hit of AB000013.2 before it: without the prefetch NCBI shows for
     // it the letters of the loaded Bioseq, which differ (row d75_zb5_0sh1 with the prefetch).
     RefusedRow {
@@ -3808,7 +3743,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "two hits of matching subject ids that the sort",
+        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
     },
     // The same beside a Seq-id that no Bioseq holds.
     RefusedRow {

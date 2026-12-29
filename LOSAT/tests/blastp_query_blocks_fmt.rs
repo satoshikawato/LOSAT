@@ -2554,8 +2554,9 @@ const QS4: &str =
 // before the first title that posts, which the model of the cache meets as the prefetch of any
 // batch (`seqdb::SeqDb::prefetch_blobs`): it is known to be held (`seqdb::BlobCache`), as in
 // the search of all queries, which ends well, as NCBI does. The blocks write its bytes: queries qs4
-// (OID 258) and qsu2 (OIDs 2 and 258) in blocks of one batch of 50 letters, outfmt 6, a custom
-// outfmt 6 of the titles and outfmt 0; and at the defaults (no variable: blocks of 50,000 letters,
+// (OID 258) and qsu2 (OIDs 2 and 258) in blocks of one batch of 50 letters, outfmt 5 (whose
+// formatter's scope holds every load to the run's end), outfmt 6, a custom outfmt 6 of the titles
+// and outfmt 0; and at the defaults (no variable: blocks of 50,000 letters,
 // batches of 10,000), 625 copies of qs4 (five batches, the first block) then qsu2, outfmt 6.
 #[test]
 fn a_subject_released_before_the_first_title_that_posts_is_known_to_the_blocks() {
@@ -2574,7 +2575,13 @@ fn a_subject_released_before_the_first_title_that_posts_is_known_to_the_blocks()
     ];
     let evalue = ["-evalue", "1e-10"].map(OsString::from);
     const BATCH_50: (&str, &str) = ("BATCH_SIZE", "50");
-    let cases: [(&Path, &str, &[(&str, &str)], &[(&str, &str)]); 4] = [
+    let cases: [(&Path, &str, &[(&str, &str)], &[(&str, &str)]); 5] = [
+        (
+            &small,
+            "5",
+            &[BATCH_50, ("LOSAT_X_BPQBLOCK", "1")],
+            &[BATCH_50, SWITCH_OFF],
+        ),
         (
             &small,
             "6",

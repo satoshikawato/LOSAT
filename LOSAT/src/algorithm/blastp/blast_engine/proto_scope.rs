@@ -12,6 +12,7 @@ use super::report_prep::{BatchScopes, ReportPrep};
 use super::{blastp_seq_aligns, ResolvedBlastpArgs};
 use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::blastp::blast_engine::BlastpHitList;
+use crate::algorithm::blastp::encoding::ncbistdaa_to_ascii;
 use crate::algorithm::common::database as shared;
 use crate::api::local_blast::FormatOutput;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -23,7 +24,7 @@ use crate::report::db_subject::{
 };
 use crate::report::query_bioseq::QueryRecordRef;
 use crate::scope::tables::{Batch, HitIn, QueryIn, Run};
-use crate::scope::{Answer, Index, Origin, Record, Records, Throw, ThrowKind};
+use crate::scope::{Answer, Found, Index, Origin, Record, Records, Throw, ThrowKind};
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqid::defline_set::{BlastDefline, DeflineSet};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
@@ -38,11 +39,42 @@ pub(super) fn gate() -> Option<bool> {
     })
 }
 
+/// A line for whoever counts (`LOSAT_PROTO_SCOPE_COUNT`).
+fn note(text: std::fmt::Arguments<'_>) {
+    if std::env::var_os("LOSAT_PROTO_SCOPE_COUNT").is_some() {
+        eprintln!("PROTO_SCOPE {text}");
+    }
+}
+
 /// The run's database as the module asks it.
 struct Db<'a> {
     database: &'a BlastpDatabase,
     listed: rustc_hash::FxHashMap<u32, &'a ParsedSubject>,
     lookup: OnceCell<SeqidLookup<'a>>,
+}
+
+impl Db<'_> {
+    /// The query `number`, whose id finds a sequence of the database that the reports before it
+    /// loaded (outfmt 5), reads as itself where that sequence has its letters and title.
+    fn as_own(&self, answer: &mut Answer, number: usize, query: &FastaRecord) {
+        let Answer::Found(found) = answer else {
+            return;
+        };
+        let db = self.database.seqdb();
+        let same = || {
+            let set = shared::bioseq_lines(db, found.number).ok()?;
+            let title = set.deflines.get(found.line as usize)?.title.clone();
+            let block = db.x_read_sequence_pooled(found.number).ok()?;
+            let letters = block.protein(0).iter();
+            let letters = letters.map(|&letter| ncbistdaa_to_ascii(letter) as u8);
+            let own = query.sequence.iter().map(u8::to_ascii_uppercase);
+            Some(title.unwrap_or_default() == query.title && letters.eq(own))
+        };
+        if matches!(found.origin, Origin::Loader(_)) && same() == Some(true) {
+            found.origin = Origin::Query;
+            found.number = number as u32;
+        }
+    }
 }
 
 impl Index for Db<'_> {
@@ -259,7 +291,7 @@ pub(super) fn play(
             let titles = titles.as_deref()?;
             Some(HitIn {
                 oid: titles.ordinals()[entry.rank],
-                subject: titles.parsed[entry.rank].clone()?,
+                subject: titles.parsed.get(entry.rank)?.clone()?,
             })
         };
         let listed: Vec<HitIn> = reports.iter().flatten().filter_map(hit).collect();
@@ -287,8 +319,19 @@ pub(super) fn play(
             listed: listed.iter().map(|hit| (hit.oid, &*hit.subject)).collect(),
             lookup: OnceCell::new(),
         };
-        let played = state.run.batch(&db, played, gate);
-        if let Some(played) = &played {
+        let mut played = state.run.batch(&db, played, gate);
+        if let Some(played) = &mut played {
+            for (number, length, set_up) in &mut played.queries {
+                for answer in [length, set_up] {
+                    db.as_own(answer, *number, &state.records[*number]);
+                    let own = |found: &Found| {
+                        found.origin == Origin::Query && found.number as usize == *number
+                    };
+                    if !matches!(answer, Answer::Found(found) if own(found)) {
+                        note(format_args!("query {number} reads {answer:?}"));
+                    }
+                }
+            }
             let mut reads = state
                 .reads
                 .lock()
@@ -330,7 +373,10 @@ fn load(database: &BlastpDatabase, subject: &ParsedSubject, answer: Answer) -> P
         }
         Answer::NotFound if subject.index_gives_nothing() => Ok(HitLoad::Loaded),
         Answer::Throws(_) => subject.lookup_throws().map_or(refused, Err),
-        Answer::Found(_) | Answer::NotFound | Answer::Undetermined(_) => refused,
+        Answer::Found(_) | Answer::NotFound | Answer::Undetermined(_) => {
+            note(format_args!("hit refused: {answer:?}"));
+            refused
+        }
     }
 }
 

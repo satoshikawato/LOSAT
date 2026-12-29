@@ -963,6 +963,7 @@ fn shown_sources<'a>(
     )?;
     // The lines of a request with query locations have their subjects' own titles.
     let finds = if inputs.seq_loc_list {
+        refuse_other_titles(planned, subjects, scope)?;
         None
     } else {
         DisplayFinds::of(scope, subjects, answers)
@@ -1435,13 +1436,7 @@ fn described_by_others(
                     }
                 }
                 (Some(own), Described::Unsure(holders)) => {
-                    if !holders.iter().all(|&other| same_title(own, other, scope)) {
-                        return Err(refused(
-                            "a subject whose printed Seq-id finds another Bioseq of the request, \
-                             where LOSAT does not know which of their titles NCBI BLAST+ writes \
-                             in the description table",
-                        ));
-                    }
+                    refuse_unlike_titles(own, &holders, scope)?;
                 }
                 _ => {}
             }
@@ -1462,6 +1457,45 @@ fn described_by_others(
         }
     }
     Ok(others)
+}
+
+/// Under query locations and without the prefetch, refuses the lines of a table after a sort whose
+/// printed Seq-id finds another Bioseq of the request that has another title: the order of the
+/// reads, which decides the one that NCBI's scope finds, is not modelled there.
+fn refuse_other_titles(
+    planned: &[PlannedQuery<'_>],
+    subjects: &Subjects<'_>,
+    scope: &ScopeBioseqs<'_, '_>,
+) -> Result<()> {
+    if !scope.own_finds.at_reads {
+        return Ok(());
+    }
+    for pq in planned.iter().filter(|pq| pq.sorted_table) {
+        for &at in &pq.runs[..pq.hits] {
+            let source = &subjects.sources[at as usize];
+            if let Some(own) = BioseqKey::of_subject(source) {
+                let others = DisplayFinds::display_others(scope, source).map_err(refused)?;
+                refuse_unlike_titles(own, &others, scope)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuses the line of the Bioseq `own` where one of `others`, which its printed Seq-id may find,
+/// has another title.
+fn refuse_unlike_titles(
+    own: BioseqKey,
+    others: &[BioseqKey],
+    scope: &ScopeBioseqs<'_, '_>,
+) -> Result<()> {
+    if others.iter().all(|&other| same_title(own, other, scope)) {
+        return Ok(());
+    }
+    Err(refused(
+        "a subject whose printed Seq-id finds another Bioseq of the request, where LOSAT does not \
+         know which of their titles NCBI BLAST+ writes in the description table",
+    ))
 }
 
 /// Whether NCBI makes one title of the Bioseqs `a` and `b` of the request.
@@ -1967,7 +2001,10 @@ pub(super) fn print_object(
         }
         // The block's query, once every earlier query's deferred description table has read
         // without a stop: NCBI reaches those first.
-        let block = match lookups.block_query(&scope, q, &scope_inputs, &mut subjects) {
+        let block = subjects
+            .refuse_location(PAIRWISE_FORMATS, &scope, q)
+            .and_then(|()| lookups.block_query(&scope, q, &scope_inputs, &mut subjects));
+        let block = match block {
             Ok(block) => block,
             Err(error) => {
                 catch_up_tables!(0);

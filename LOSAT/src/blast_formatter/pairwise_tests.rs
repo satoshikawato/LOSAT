@@ -3661,7 +3661,8 @@ fn a_sort_keeps_the_subjects_shown_one_bit_each() {
 /// hit's display id finds (rows `d75_two2_0`, `d75_abc_0`): without the prefetch the first one
 /// read, whose own line keeps its title. The lines of a table that a count cuts are read in their
 /// order (row `d75_tte_0d1_np`); the reads after it, and those under a sort, are not modelled:
-/// refused unless the titles are equal.
+/// refused unless the titles are equal, under query locations too (`refuse_other_titles`: review
+/// 26, M2, archive xl085).
 #[test]
 fn a_description_line_has_the_title_of_the_bioseq_that_its_display_id_finds() {
     use crate::seqid::{accguide::parse_flags, parse::seq_id_from_text};
@@ -3681,7 +3682,7 @@ fn a_description_line_has_the_title_of_the_bioseq_that_its_display_id_finds() {
         let queries = query_entries_of(&query, count);
         let index = scope_index(&subject_bioseqs, |_, _, _| {});
         let loaders = LoaderRun::default();
-        let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, index, &loaders, false);
+        let mut scope = ScopeBioseqs::new(&queries, &subject_bioseqs, index, &loaders, false);
         let mut subjects = Subjects::default();
         subjects.sources = vec![SubjectSource::Bioseq(0), SubjectSource::Bioseq(1)];
         let ids = ["lcl|s0", "lcl|s1"].map(|id| {
@@ -3692,12 +3693,18 @@ fn a_description_line_has_the_title_of_the_bioseq_that_its_display_id_finds() {
             .map(|_| {
                 let mut plan = plan_of(Vec::new(), vec![1, 0], 2, Vec::new());
                 plan.table_rows = 500;
+                plan.sorted_table = sorted;
                 PlannedQuery {
                     run_ids: vec![&ids[1], &ids[0]],
                     ..plan
                 }
             })
             .collect();
+        for at_reads in [true, false] {
+            scope.own_finds.at_reads = at_reads;
+            let refused = refuse_other_titles(&plans, &subjects, &scope).is_err();
+            assert_eq!(refused, at_reads && sorted && titles[0] != titles[1]);
+        }
         let finds = DisplayFinds::of(&scope, &subjects, Answers::NoneKept).expect("a shared id");
         let shape = (sorted, if cut { 1 } else { 250 });
         described_by_others(&plans, &subjects, &scope, finds, shape)

@@ -4152,7 +4152,8 @@ fn a_dropped_subject_tells_several_bioseqs_from_none() {
 /// Review 21 of PR #2182, M3 b: a query location without a version may find another `-subject`
 /// Bioseq than its own where the hits' Bioseqs, loaded before it, hold a match of it and not its
 /// own (archive la061), or where a hit that LOSAT gives the location's Bioseq has another match
-/// (archive lb004).
+/// (archive lb004). Without the prefetch its block may too, where an earlier query's hit loaded
+/// the match (`refuse_location`: review 26, M3, archive xl068).
 #[test]
 fn a_location_without_a_version_may_find_a_loaded_bioseq_that_it_matches() {
     let seqs = [
@@ -4169,22 +4170,30 @@ fn a_location_without_a_version_may_find_a_loaded_bioseq_that_it_matches() {
                 let id = seq_id(location);
                 let queries = [QueryEntry::new(bioseqs[own], false).at_location(&id)];
                 let ids = scope_index(bioseqs, |_, _, _| {});
-                let scope = ScopeBioseqs::new(&queries, bioseqs, ids, inputs.loaders, false);
+                let mut scope = ScopeBioseqs::new(&queries, bioseqs, ids, inputs.loaders, false);
                 let mut subjects = Subjects::default();
                 for hit in hits {
                     subjects.index_of(inputs, &scope, &seq_id(hit)).unwrap();
                 }
-                subjects.location_finds_other(&scope, prefetched)
+                let other = subjects.location_finds_other(&scope, prefetched);
+                scope.own_finds.at_reads = !prefetched;
+                let block = subjects.refuse_location(inputs.formats(), &scope, 0);
+                [other, block.is_err()]
             };
-            let bare = ("gb|AB000013|", 0);
-            assert!(finds(bare, &["lcl|b"], true));
-            assert!(!finds(bare, &["lcl|b"], false));
-            assert!(!finds(bare, &["lcl|b", "gb|AB000013|"], true));
-            assert!(!finds(bare, &["gb|AB000077.1|"], true));
-            assert!(finds(bare, &["gb|AB000013|LOCN"], true));
-            assert!(!finds(bare, &["gb|AB000013|LOCN"], false));
-            assert!(finds(bare, &["lcl|b", "gb|AB000013|LOCN"], false));
-            assert!(!finds(("gb|AB000013.2|", 1), &["gb|AB000013|"], true));
+            let (bare, none) = (("gb|AB000013|", 0), [false, false]);
+            assert_eq!(finds(bare, &["lcl|b"], true), [true, false]);
+            assert_eq!(finds(bare, &["lcl|b"], false), [false, true]);
+            assert_eq!(finds(bare, &["lcl|b", "gb|AB000013|"], true), none);
+            assert_eq!(finds(bare, &["lcl|b", "gb|AB000013|"], false), none);
+            assert_eq!(finds(bare, &["gb|AB000077.1|"], true), none);
+            assert_eq!(finds(bare, &["gb|AB000077.1|"], false), none);
+            assert_eq!(finds(bare, &["gb|AB000013|LOCN"], true), [true, false]);
+            assert_eq!(finds(bare, &["gb|AB000013|LOCN"], false), none);
+            let both = finds(bare, &["lcl|b", "gb|AB000013|LOCN"], false);
+            assert_eq!(both, [true, false]);
+            let version = ("gb|AB000013.2|", 1);
+            assert_eq!(finds(version, &["gb|AB000013|"], true), none);
+            assert_eq!(finds(version, &["gb|AB000013|"], false), none);
         });
     });
 }
@@ -4454,6 +4463,13 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             finds.read_further(scope, &seq_id(twin), &subjects, 1);
             let described = finds.described(scope, &subjects.sources[1]).unwrap();
             assert_eq!(described, Described::By(BioseqKey::Subject(3)));
+            // Its own too where the order of the lines is not known (review 26, archive xb256).
+            let mut finds = DisplayFinds::of(scope, &subjects, Answers::NoneKept).unwrap();
+            finds.set_unordered(scope, &subjects);
+            finds.read(scope, &seq_id(twin), &subjects.sources[1]);
+            let described = finds.described(scope, &subjects.sources[1]).unwrap();
+            let both = [2, 3].map(BioseqKey::Subject);
+            assert_eq!(described, Described::Unsure(both.to_vec()));
         });
     });
 }

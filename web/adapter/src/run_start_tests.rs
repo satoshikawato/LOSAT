@@ -3241,7 +3241,12 @@ fn a_later_query_of_a_weak_pair_fails_the_outputs_that_refuse_it() {
     let table = run(&unversioned, "6").unwrap();
     for stream in [6, 7] {
         let table = text(&table[&stream]);
-        assert!(table.contains("gb|AAA00001|"), "{stream}: {table}");
+        for row in [
+            "AAA00001\tAAA00001\t100.000\t55\t",
+            "AAA00001\tAAA00001.1\t100.000\t50\t",
+        ] {
+            assert!(table.contains(row), "{stream}: {table}");
+        }
     }
     assert!(table.get(&STREAM_ARCHIVE).is_none_or(Vec::is_empty));
     refused(&table, "gb|AAA00001|");

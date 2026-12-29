@@ -31,12 +31,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use rustc_hash::{FxHashMap, FxHasher};
 
 use super::defline_set::{
-    compare, general_id_match, local_str_match, object_id_number, object_str_match, scope_keys,
-    scope_keys_with, upper_part, Sic, KEY_PART,
+    compare, compare_ordered, general_id_match, local_str_match, object_id_number,
+    object_str_match, scope_keys, scope_keys_with, upper_part, Sic, KEY_PART,
 };
 use super::mask_handle::{
-    handle_tree, mask_handle_key, textseq_pack_prefix, with_handle_key, with_object_handle_key,
-    with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
+    handle_tree, mask_handle_key, one_handle, textseq_pack_prefix, with_handle_key,
+    with_object_handle_key, with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
 };
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
@@ -72,6 +72,23 @@ pub(crate) fn row_matches(a: SeqId<'_>, b: SeqId<'_>) -> bool {
             // An OID is below 2^31 (an `Int4` in NCBI, `report::seqid::SeqId::write`).
             general_id_match(BL_ORD_ID, oid.get() as i32, id)
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/align_format/showalign.hpp:598-601
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
+/// Whether the masks of the subject with the Seq-align id `subject` are those of a row whose Seq-id
+/// is `row` (`m_SubjectMasks`, a map by `CSeq_id::CompareOrdered`, `defline_set::compare_ordered`):
+/// one accession with one version in one alternative, whatever the names, or one id in any letter
+/// case; and, as the id of a mask is read from its handle (`mask_handle::one_handle`), one accession
+/// that packs in GenBank, EMBL and DDBJ. An id that matches the row's weakly alone (`gb|X|` and
+/// `gb|X.1|`, `gb|X.1|` and `tpg|X.1|`) is another.
+pub(crate) fn mask_id_is(row: SeqId<'_>, subject: SeqId<'_>) -> bool {
+    match (row, subject) {
+        (SeqId::Db(a), SeqId::Db(b)) => {
+            compare_ordered(a, b) == Some(std::cmp::Ordering::Equal) || one_handle(a, b)
+        }
+        _ => row_matches(row, subject),
     }
 }
 

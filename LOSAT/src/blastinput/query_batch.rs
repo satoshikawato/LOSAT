@@ -1406,10 +1406,10 @@ impl SubjectFinds {
     /// beside two subjects of one weak family either, whether a later query hides it or not: NCBI's
     /// scope holds the subjects by then and lists each as itself (other formats of the call refuse
     /// the find, `RefusedFormats::ButArchive`). But where the id of a query after the first batch
-    /// finds another subject that the archive lists as itself before the query's copy
-    /// (`ListedSubjects::finds_another_first`: a name with and without an accession, an accession
-    /// with a version before the one without), NCBI takes that subject for the query, whether a
-    /// record finds the query or not: the archive is refused at that query.
+    /// that is itself a subject finds another subject that the archive lists as itself before the
+    /// query's copy (`ListedSubjects::finds_another_first`: a name with and without an accession, an
+    /// accession with a version before the one without), NCBI takes that subject for the query,
+    /// whether a record finds the query or not: the archive is refused at that query.
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1655,12 +1655,14 @@ impl SubjectFinds {
                 resolved.archived.push((index, item));
             }
         }
-        // A query after the first batch for which NCBI's archive takes another record.
+        // A query after the first batch, itself a subject, for which NCBI's archive takes another
+        // record.
         if archive && !scope.finds_apart() {
             let before = (refusal.as_ref()).map_or(read.end, |&(query, ..)| query.unwrap_or(0));
             let taken = (read.start..read.end.min(before)).find_map(|item| {
-                let best = &record(item)?.believed?.best;
-                finds_another_first(best).then(|| (item, best.clone()))
+                let query = record(item)?.believed?;
+                scope.collision(&query.ids, "query").shared()?;
+                finds_another_first(&query.best).then(|| (item, query.best.clone()))
             });
             if let Some((item, best)) = taken {
                 refusal = Some((Some(item), best, RefusedFormats::Archive));

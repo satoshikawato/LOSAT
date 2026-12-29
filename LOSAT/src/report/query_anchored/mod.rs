@@ -1314,15 +1314,19 @@ impl Sequences for OfQuery<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1047-1053
     /// A subject's rows take the masks of its Seq-id. The subjects that are the query's own Bioseq
     /// are one sequence, whose Seq-id is that of its first Dense-seg row, the query's
-    /// (`CAlnMixSeq::m_SeqId`): its rows take the masks of the subject with that Seq-align id, and
-    /// none where each of them has another id.
+    /// (`CAlnMixSeq::m_SeqId`): its rows take the masks of the subject whose Seq-align id is that
+    /// id (`seqid::relation::mask_id_is`), and none where each of them has another.
     fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>) {
         match seq {
             SeqKey::Query => self.sequences.query_masks(self.q_idx, out),
             SeqKey::Subject(s_idx) if self.has_query_id(s_idx) => {
                 let query = self.sequences.query_seq_id(self.q_idx);
-                let named = (self.query_subjects.iter())
-                    .find(|&&subject| self.sequences.subject_seq_id(subject) == query);
+                let named = (self.query_subjects.iter()).find(|&&subject| {
+                    crate::seqid::relation::mask_id_is(
+                        query,
+                        self.sequences.subject_seq_id(subject),
+                    )
+                });
                 if let Some(&subject) = named {
                     self.sequences.subject_masks(self.q_idx, subject, out);
                 }

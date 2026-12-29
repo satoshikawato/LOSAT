@@ -270,7 +270,6 @@ fn whole_read(database: &BlastnDatabase) -> Vec<Seen> {
 }
 
 /// The block of the sequence `ordinal` (a block of its own).
-#[cfg(target_os = "linux")]
 fn block_of(db: &crate::seqdb::SeqDb, ordinal: u32) -> crate::seqdb::BlockRange {
     let mut next = 0;
     while let Some(range) = db.next_block(next, BLOCK_BYTES) {
@@ -378,15 +377,7 @@ fn a_window_holds_no_more_than_it_reads() {
     let (_dir, name) = copied("window");
     let database = open(&name);
     let db = &database.db;
-    let ordinal = long_ordinal(LONG.len() - 1);
-    let mut next = 0;
-    let range = loop {
-        let range = db.next_block(next, BLOCK_BYTES).expect("the block");
-        if range.first_ordinal == ordinal {
-            break range;
-        }
-        next = range.end_ordinal();
-    };
+    let range = block_of(db, long_ordinal(LONG.len() - 1));
     let whole = db.read_nucleotide_search_block(range).unwrap();
     let packed = whole.nucleotide_packed(0);
     let block = x_read_block(db, range, &mut Vec::new()).unwrap();

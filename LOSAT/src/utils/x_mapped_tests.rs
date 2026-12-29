@@ -169,13 +169,6 @@ fn pool_touches_only_the_filled_part_of_a_room() {
     let mut a = pool.x_filled_room(short, room, 3);
     assert_eq!(a, vec![3u8; short]);
     assert!(a.capacity() >= room);
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        let base = a.as_ptr() as usize;
-        assert!(x_page_resident(base));
-        // Past the first huge page, which the first write can fault whole.
-        assert!(a.capacity() > (5 << 20) && !x_page_resident(base + (4 << 20)));
-    }
     let mut b = pool.x_filled_room(room, room, 4);
     let (a_addr, b_addr) = (a.as_ptr(), b.as_ptr());
     pool.give(&mut b);

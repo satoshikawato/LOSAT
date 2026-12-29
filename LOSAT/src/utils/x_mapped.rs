@@ -294,7 +294,7 @@ impl<T: Copy> XPool<T> {
 
     /// `x_filled(len, fill)` of a buffer with room for `room` elements (`len` or more), of which
     /// only the first `len` are touched: a short read of a reader whose reads are up to `room` long
-    /// takes a buffer of the pool and adds no more resident pages than it reads.
+    /// takes a buffer of the pool and touches no more bytes than it reads.
     pub(crate) fn x_filled_room(&self, len: usize, room: usize, fill: T) -> Vec<T> {
         debug_assert!(len <= room);
         let mut v = Vec::new();

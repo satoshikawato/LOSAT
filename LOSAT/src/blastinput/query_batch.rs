@@ -3556,7 +3556,8 @@ impl QueryScopes {
     ) -> anyhow::Result<()> {
         // Where the run notes its ids: whether two queries that LOSAT shows as one are alike.
         if self.shown.is_some() && !self.read_ahead {
-            let contents = |record: &FastaRecord| contents_of(&record.title, record.seq());
+            let program = self.program;
+            let contents = |record: &FastaRecord| contents_of(program, &record.title, record.seq());
             self.contents = records.iter().map(contents).collect();
         }
         self.add_batch_records(

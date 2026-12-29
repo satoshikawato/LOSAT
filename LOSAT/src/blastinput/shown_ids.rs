@@ -178,8 +178,9 @@ impl Noted {
         self.misread_lines |= misread && lines;
     }
 
-    /// Notes the id `id` as NCBI read it.
-    fn note_spelling(&mut self, id: &ParsedSeqId) {
+    /// Notes the id `id` as NCBI read it; `repeats`: of a query that repeats an earlier one, whose spelling
+    /// the description lines of LOSAT show for it, as NCBI's do.
+    fn note_spelling(&mut self, id: &ParsedSeqId, repeats: bool) {
         use std::collections::hash_map::Entry;
         // Every other id's handle gives back what it is asked by, but a patent's.
         let named = match id.textseq() {
@@ -201,7 +202,7 @@ impl Noted {
             }
             Entry::Occupied(first) => {
                 let misread = !handle_gives_back(id, first.get());
-                let lines = id.textseq().is_none_or(|text| text.accession.is_none());
+                let lines = !repeats && id.textseq().is_none_or(|text| text.accession.is_none());
                 self.note_misread(misread, lines);
             }
         }
@@ -227,9 +228,14 @@ impl Noted {
     }
 }
 
-/// [`ReadAs::contents`] of a query of the title `title` and the letters `letters`.
-pub(crate) fn contents_of(title: &[u8], letters: &[u8]) -> u64 {
-    FxBuildHasher.hash_one((title, letters)).max(1)
+/// [`ReadAs::contents`] of a query of `program` of the title `title` and the letters `letters`. BLASTN's
+/// report of a query without a hit shows how many letters it has alone (the other programs' statistics
+/// follow them), so two of one title and one length are alike there; of one that has a hit, whose rows LOSAT
+/// searches in the first one's letters, it is written as with #2498.
+pub(crate) fn contents_of(program: &str, title: &[u8], letters: &[u8]) -> u64 {
+    let shown: &[u8] = if program == "BLASTN" { &[] } else { letters };
+    let hash = FxBuildHasher.hash_one((title, letters.len(), shown));
+    hash.max(1)
 }
 
 /// How a query record is read of which [`QueryNotes::note`] notes the ids.
@@ -291,7 +297,8 @@ impl QueryNotes<'_> {
                     .extend(key.map(|key| read_as(id, key, written)));
             }
         }
-        query.ids.iter().for_each(|id| noted.note_spelling(id));
+        let mut ids = query.ids.iter();
+        ids.for_each(|id| noted.note_spelling(id, read.repeats));
         if noted.found || noted.found_lines {
             noted.read_ids();
         }
@@ -330,7 +337,7 @@ impl ShownIds {
     /// Notes the ids `ids` of a `-subject` record.
     pub(crate) fn note_record(&self, ids: &[ParsedSeqId]) {
         let mut noted = self.noted();
-        ids.iter().for_each(|id| noted.note_spelling(id));
+        ids.iter().for_each(|id| noted.note_spelling(id, false));
     }
 
     /// Notes the ids `ids` of a database sequence that a report shows, and with `takes_query` that
@@ -343,7 +350,7 @@ impl ShownIds {
     ) -> bool {
         let mut noted = self.noted();
         noted.note_misread(takes_query, true);
-        ids.for_each(|id| noted.note_spelling(id));
+        ids.for_each(|id| noted.note_spelling(id, false));
         noted.refused(true)
     }
 

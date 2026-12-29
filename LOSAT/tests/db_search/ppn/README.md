@@ -266,3 +266,4 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
 - Added 2026-12-30 (random letters, Python `random.Random('ST3M cut')`): `cutlater` (`qp_cutlater.faa`) `lcl|a`, whose letters hold those of both
   records of `sp_cutlater.faa`, and `gnl|DBX|5` twice with other letters, for the records `gnl|DBX|5` and `lcl|r`. `verlater`
   (`qn_verlater.fna`) `lcl|m`, `gb|KCW99999.1|` and `gb|KCW99999|KCNB`, the one record of `sn_verlater.fna`.
+  `listagain` (`qp_listagain.faa`; `random.Random('ST3M again')`) `gb|KCW99999.1|` and `gb|KCW99999|` twice, the one record of `sp_listagain.faa`.

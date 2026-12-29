@@ -2716,10 +2716,13 @@ impl SubjectFinds {
                         // What the calls before looked up is not known. The archive looks every
                         // record up at the run's first batch: it finds the other query there where
                         // that batch does not hold the repeat too.
+                        let itself = |&first: &usize| ids_of(first).is_some_and(|of| of.ids == ids);
+                        let first_repeat =
+                            repeat.or_else(|| queries.first_holder(&keys.own).filter(itself));
                         let archived_as_other = archive
                             && weak.own
                             && other < read.start
-                            && repeat.is_none_or(|item| item >= read.start);
+                            && first_repeat.is_none_or(|item| item >= read.start);
                         if read.start == 0 || archived_as_other {
                             refusal.get_or_insert((None, named));
                             continue;

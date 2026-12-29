@@ -13,7 +13,7 @@ use super::error::Error;
 use super::program::Program;
 use super::search::Search;
 use crate::blastinput::fasta_reader::{
-    read_all, read_queries, FastaInputSource, FastaRecord, InputBytes, ParseErrorCode,
+    read_all, read_queries, BytesReader, FastaInputSource, FastaRecord, InputBytes, ParseErrorCode,
     QueryRecords, ReadError, ReaderConfig,
 };
 use crate::blastinput::input_files::{open_file_input, read_to_failure};
@@ -726,31 +726,86 @@ pub fn read_search_inputs<I: InputBytes + ?Sized>(
     query: &I,
     subject: &I,
 ) -> Result<InputRecords, InputError> {
-    // The records carry the options of this reading (`InputRecords::read_options`), from the
-    // values its reader takes.
-    let read_options = ReadOptions::of(program, command);
-    let parse_deflines = read_options.parse_deflines();
-    let scope = parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
-    let source = |role: Role, reader| {
-        let config =
-            reader_config(program, role, files, data_loaders).with_parse_deflines(parse_deflines);
-        let config = match strand_of(command) {
+    let reading = SearchReading::new(program, command, files, data_loaders);
+    let subject = reading.subject(subject)?;
+    let query = reading.query(query);
+    Ok(reading.records(query, subject))
+}
+
+/// The reading of [`read_search_inputs`] in its parts, for a caller that looks at the subject's
+/// before the query is read (LOSAT Web's `register_inputs`): the subject first.
+pub struct SearchReading<'c> {
+    program: Program,
+    command: &'c Commands,
+    files: Option<RecordFiles>,
+    data_loaders: bool,
+    /// The records carry the options of this reading (`InputRecords::read_options`), from the
+    /// values its reader takes.
+    read_options: ReadOptions,
+    scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+}
+
+impl<'c> SearchReading<'c> {
+    /// The arguments are those of [`read_search_inputs`].
+    pub fn new(
+        program: Program,
+        command: &'c Commands,
+        files: Option<RecordFiles>,
+        data_loaders: bool,
+    ) -> Self {
+        let read_options = ReadOptions::of(program, command);
+        let scope = read_options
+            .parse_deflines()
+            .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
+        Self {
+            program,
+            command,
+            files,
+            data_loaders,
+            read_options,
+            scope,
+        }
+    }
+
+    fn source<R: BytesReader>(&self, role: Role, reader: R) -> FastaInputSource<R> {
+        let config = reader_config(self.program, role, self.files, self.data_loaders)
+            .with_parse_deflines(self.read_options.parse_deflines());
+        let config = match strand_of(self.command) {
             Some(strand) if role == Role::Query => config.with_strand(strand),
             _ => config,
         };
         let mut source = FastaInputSource::from_reader(reader, config);
-        source.set_id_scope(scope.clone());
+        source.set_id_scope(self.scope.clone());
         source
-    };
-    let subject = read_source(source(Role::Subject, subject.reader()), Role::Subject)?;
-    let (query, query_end) = read_query_source(source(Role::Query, query.reader()), query);
-    Ok(InputRecords {
-        query,
-        query_end,
-        subject,
-        id_scope: scope,
-        read_options: Some(read_options),
-    })
+    }
+
+    /// The records of the subject, or the error that ends the command line.
+    pub fn subject<I: InputBytes + ?Sized>(
+        &self,
+        subject: &I,
+    ) -> Result<Vec<FastaRecord>, InputError> {
+        read_source(self.source(Role::Subject, subject.reader()), Role::Subject)
+    }
+
+    /// The records of the query before its reader's error, and the error.
+    pub fn query<I: InputBytes + ?Sized>(&self, query: &I) -> (Vec<FastaRecord>, QueryEnd) {
+        read_query_source(self.source(Role::Query, query.reader()), query)
+    }
+
+    /// The inputs that `query` and `subject` of this reading gave.
+    pub fn records(
+        self,
+        (query, query_end): (Vec<FastaRecord>, QueryEnd),
+        subject: Vec<FastaRecord>,
+    ) -> InputRecords {
+        InputRecords {
+            query,
+            query_end,
+            subject,
+            id_scope: self.scope,
+            read_options: Some(self.read_options),
+        }
+    }
 }
 
 // No NCBI counterpart: NCBI's reader reads the records of one file.

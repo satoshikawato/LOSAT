@@ -630,6 +630,9 @@ const LETTERS: [u8; 53] = *b"*ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 /// one before.
 pub(crate) struct Tally(Box<[[u64; 4]; 256]>);
 
+/// The most bytes that one call counts.
+const TALLY_BYTES: usize = 64 * 1024;
+
 impl Tally {
     pub fn new() -> Self {
         Self(Box::new([[0; 4]; 256]))
@@ -637,6 +640,14 @@ impl Tally {
 
     /// Counts `bytes`.
     pub fn add(&mut self, bytes: &[u8]) {
+        for stretch in bytes.chunks(TALLY_BYTES) {
+            self.add_stretch(stretch);
+        }
+    }
+
+    /// Not inlined: a browser runs a function that is new in slow code until it is called again.
+    #[inline(never)]
+    fn add_stretch(&mut self, bytes: &[u8]) {
         let counts = &mut *self.0;
         let mut fours = bytes.chunks_exact(4);
         for four in &mut fours {
@@ -1291,6 +1302,11 @@ impl<S: Sink> NcbiScanner<S> {
     /// The sink, while the input is read.
     pub fn sink(&self) -> &S {
         &self.records.sink
+    }
+
+    /// Whether the scan has refused the input.
+    pub fn refused(&self) -> bool {
+        self.records.error.is_some()
     }
 
     /// The message of the reader's refusal of the input or of its error, once it met one.

@@ -204,7 +204,9 @@ fn the_archive_gets_the_defline_that_the_reader_read() {
 fn a_kept_defline_is_held_once() {
     let text = b">a \nAC\n>b\nAC\n>?_c\td\nAC\n>\x01\nAC\n>e \nAC\n";
     let config = reader_config(Program::Blastn, ROLE_SUBJECT, true);
-    let (_, lines) = scan::scan_with_deflines(Input::from(text), config).unwrap();
+    let sink = WithDeflines::default();
+    let read = scan::read_scanned(Input::from(text), config, sink, |_| ());
+    let (WithDeflines { lines, .. }, ..) = read.unwrap().unwrap();
     let places = |lines: &DeflineLines| -> Vec<_> {
         let place = |(index, line): &(usize, Box<[u8]>)| (*index, line.as_ptr());
         lines.iter().map(place).collect()
@@ -285,11 +287,14 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
         on_host(&[text], window, None);
         let whole = register();
         let asked = reads();
-        // Two passes over every window, but for the Seq-id that the scan refuses at its line's end.
-        match text == id {
-            true => assert_eq!(asked, 5_usize.div_ceil(window)),
-            false => assert!(asked >= 2 * text.len().div_ceil(window), "{role} {asked}"),
-        }
+        // Every window once; but whether a query is blank is asked first, for which windows this
+        // short are read again, unless the scan refuses the query there (the Seq-id).
+        let readings = if role == ROLE_QUERY && text != id {
+            2
+        } else {
+            1
+        };
+        assert_eq!(asked, readings * text.len().div_ceil(window), "{role}");
         for answers in 0..asked {
             on_host(&[text], window, Some(answers));
             captured::take();
@@ -328,4 +333,37 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
         on_host(&[query, subject], window, None);
         assert_eq!(register(), whole, "the next call");
     }
+}
+
+// The host gives each window once: the scan takes the bytes that the reader reads.
+#[test]
+fn an_input_of_the_host_is_read_once() {
+    const WINDOW: usize = 4096;
+    let mut text = Vec::new();
+    for record in 0..3000 {
+        text.extend_from_slice(format!(">r{record} t\nACGTNACGTTGCA\nACGT\n").as_bytes());
+    }
+    let windows = text.len().div_ceil(WINDOW);
+    for role in [ROLE_QUERY, ROLE_SUBJECT] {
+        for ids in [false, true] {
+            on_host(&[&text], WINDOW, None);
+            let failed = Cell::new(false);
+            let input = HostInput::new(0, text.len(), &failed);
+            let (handle, _) = super::register("blastn", role, true, ids, &input).unwrap();
+            assert_eq!(kept(handle).unwrap().1.len(), 3000);
+            assert_eq!(reads(), windows, "{role} {ids}");
+        }
+    }
+    let words = ["blastn", "-query", "q", "-subject", "s", "-parse_deflines"];
+    for words in [&words[..], &words[..5]] {
+        on_host(&[&text, &text], WINDOW, None);
+        let failed = Cell::new(false);
+        let query = HostInput::new(0, text.len(), &failed);
+        let subject = HostInput::new(1, text.len(), &failed);
+        let (query, subject, _) = super::register_inputs(words, &query, &subject).unwrap();
+        assert_eq!(kept(query).unwrap().1.len(), 3000);
+        assert_eq!(kept(subject).unwrap().1.len(), 3000);
+        assert_eq!(reads(), 2 * windows, "{words:?}");
+    }
+    captured::take();
 }

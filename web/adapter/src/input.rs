@@ -112,11 +112,15 @@ impl<'a> From<&'a HostInput<'a>> for Input<'a> {
 }
 
 impl<'a> Input<'a> {
-    pub fn is_empty(&self) -> bool {
+    pub fn len(&self) -> usize {
         match self {
-            Input::Bytes(bytes) => bytes.is_empty(),
-            Input::Host { len, .. } => *len == 0,
+            Input::Bytes(bytes) => bytes.len(),
+            Input::Host { len, .. } => *len,
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// The first `len` bytes of the input.
@@ -130,14 +134,13 @@ impl<'a> Input<'a> {
         }
     }
 
-    /// Gives `take` the bytes in order, in pieces, until it returns false.
-    pub fn pieces(self, mut take: impl FnMut(&[u8]) -> bool) {
+    /// Gives `take` the bytes from `offset` on in order, in pieces, until it returns false.
+    pub fn pieces_from(self, mut offset: usize, mut take: impl FnMut(&[u8]) -> bool) {
         match self {
             Input::Bytes(bytes) => {
-                take(bytes);
+                take(&bytes[offset..]);
             }
             Input::Host { input, len } => {
-                let mut offset = 0;
                 while offset < len {
                     let piece = input.at(offset, |bytes| {
                         let bytes = &bytes[..bytes.len().min(len - offset)];

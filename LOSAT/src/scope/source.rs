@@ -16,11 +16,11 @@ pub(super) struct Source {
     pub(super) editable: bool,
     pub(super) held: Vec<BioseqId>,
     /// The held Bioseqs with each handle, in the order added.
-    index: FxHashMap<Handle, Holders>,
+    pub(super) index: FxHashMap<Handle, Holders>,
 }
 
 #[derive(Clone, Debug)]
-struct Holders {
+pub(super) struct Holders {
     first: BioseqId,
     more: Vec<BioseqId>,
 }

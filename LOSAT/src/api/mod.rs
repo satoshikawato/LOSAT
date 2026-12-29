@@ -119,8 +119,12 @@
 //!   and of the database come with every call, and `-logfile`'s file is appended to by the opening
 //!   and by each call. The registry files and the environment settings that the start reads
 //!   (`BLASTDB`) are those of the opening, as is the working directory in which a database's name is
-//!   looked up; the variables that a search reads (`BATCH_SIZE`, `LOSAT_X_*`) are read by each
-//!   call. A call that finds a file of the database changed on disk opens the database again. With
+//!   looked up; relative names, in `BLASTDB` too, follow the process's working directory where
+//!   their files are asked for. The variables that a search reads (`BATCH_SIZE`) are read by each
+//!   call; of the `LOSAT_X_*` switches some are, others once in a process. An option that only some
+//!   queries or formats refuse fails in the calls that refuse it, not in the opening. A call that
+//!   finds a file of the database changed on disk, or that follows one in which the system refused
+//!   a file, opens the database again. With
 //!   `-dryrun` no database is opened. The calls run one at a time, each with its own thread pool.
 //! - The environment variables that the command line reads (`LOSAT_X_*` performance switches,
 //!   which change no output; the diagnostic variables of `docs/agents/diagnostics.md`) are read

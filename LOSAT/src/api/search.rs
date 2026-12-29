@@ -182,9 +182,8 @@ impl Search {
         }
         let query = match inputs.query_file {
             Some(file @ QueryFile::Pssm(_)) => (PSSM, file.path().as_os_str()),
-            Some(file @ (QueryFile::Alignment(_) | QueryFile::LaterAlignment)) => {
-                (MSA, file.path().as_os_str())
-            }
+            Some(file @ QueryFile::Alignment(_)) => (MSA, file.path().as_os_str()),
+            None if inputs.opening && names_alignment(&self.argv) => some_alignment(),
             None => (QUERY, OsStr::new(inputs.query_name)),
         };
         let subject_flag = if inputs.database { DATABASE } else { SUBJECT };
@@ -211,10 +210,12 @@ impl Search {
     /// The inputs of the search that opens the database `name` for a session (`api::open_session`):
     /// no query, given as what the argv's options need, as `validate` checks an argv before its
     /// inputs are known (`parse_for_some_inputs`): query records, or for psiblast's
-    /// `-msa_master_idx` and `-ignore_msa_master` the alignment of a later call.
+    /// `-msa_master_idx` and `-ignore_msa_master` an alignment (`Search::words`), whose file no
+    /// opening reads. `Search::command` leaves out what only some calls refuse
+    /// (`leave_to_the_calls`).
     pub(super) fn opening<'a>(&self, name: &'a str) -> Inputs<'a> {
         Inputs {
-            query_file: names_alignment(&self.argv).then_some(QueryFile::LaterAlignment),
+            opening: true,
             ..Inputs::database(&[], name)
         }
     }
@@ -274,17 +275,13 @@ impl Search {
         if let Some(file) = inputs.query_file {
             let (programs, what) = match file {
                 QueryFile::Pssm(_) => ("psiblast and tblastn", "a PSSM query (Inputs::pssm)"),
-                QueryFile::Alignment(_) | QueryFile::LaterAlignment => {
-                    ("psiblast", "a query alignment (Inputs::msa)")
-                }
+                QueryFile::Alignment(_) => ("psiblast", "a query alignment (Inputs::msa)"),
             };
             let takes = match file {
                 QueryFile::Pssm(_) => {
                     matches!(self.program, Program::Psiblast | Program::Tblastn)
                 }
-                QueryFile::Alignment(_) | QueryFile::LaterAlignment => {
-                    self.program == Program::Psiblast
-                }
+                QueryFile::Alignment(_) => self.program == Program::Psiblast,
             };
             if !takes {
                 return Err(Error::Argv(
@@ -303,7 +300,7 @@ impl Search {
                         "Inputs::{} reads a file: `-` is the command line's standard input",
                         match file {
                             QueryFile::Pssm(_) => "pssm",
-                            QueryFile::Alignment(_) | QueryFile::LaterAlignment => "msa",
+                            QueryFile::Alignment(_) => "msa",
                         }
                     )
                     .into(),
@@ -326,12 +323,8 @@ impl Search {
         if let (Some(pattern), Commands::Psiblast(args)) = (inputs.phi_pattern, &mut commands) {
             args.phi_pattern_bytes = Some(pattern.into());
         }
-        // A session's opening reads no query: the parser took the options of the alignment, whose
-        // file each call names (`Search::opening`).
-        if let (Some(QueryFile::LaterAlignment), Commands::Psiblast(args)) =
-            (inputs.query_file, &mut commands)
-        {
-            args.in_msa = None;
+        if inputs.opening {
+            leave_to_the_calls(&mut commands);
         }
         Ok(commands)
     }
@@ -360,6 +353,63 @@ const DATABASE: &str = "-db";
 pub(crate) const IN_MEMORY: &[&str] =
     &["query", "subject", "phi_pattern", "import_search_strategy"];
 
+/// The options of the words of a session's opening (`Search::opening`) that name no file and no
+/// records: its queries are those of the calls.
+pub(crate) const OPENING_QUERIES: &[&str] = &["query", "in_msa"];
+
+/// The words with which `parse_for_some_inputs` and a session's opening parse the options of an
+/// alignment: a name, whose file nothing reads.
+fn some_alignment() -> (&'static str, &'static OsStr) {
+    (MSA, OsStr::new("alignment"))
+}
+
+// No NCBI counterpart: NCBI's application knows its query and its format before it opens its
+// database.
+/// Takes from the arguments `commands` of a session's opening (`Search::opening`) what only some
+/// calls refuse, so that the opening refuses what every call refuses and nothing else. Each call
+/// checks every option for its own queries and formats.
+///
+/// What the queries decide before the database is open:
+///
+/// - `-word_size`, `-threshold` and `-xdrop_ungap` of psiblast, which PHI-BLAST does not check
+///   (`Inputs::phi_pattern`; `protein_options_check::validate_protein_options`);
+/// - `-comp_based_stats` with `-ungapped` of tblastn, which PSI-TBLASTN takes in any mode
+///   (`Inputs::pssm`; `tblastn::args`). Its other checks refuse more than those of records;
+/// - the alignment of psiblast, whose options the opening parses with a name (`Search::words`).
+///
+/// What the formats decide there: `-html`, for which the formats up to 4 read the registry files
+/// of the formatter (`blastinput::app::html_links`), and the size of the hit list, of which the
+/// opening's `-outfmt 0` refuses the least (`report_counts::report_counts_from`: it is empty there
+/// only with `-num_descriptions 0 -num_alignments 0`, and then for every format).
+fn leave_to_the_calls(commands: &mut Commands) {
+    match commands {
+        Commands::Blastp(args) => args.html = false,
+        Commands::Blastn(args) => args.html = false,
+        Commands::Blastx(args) => args.html = false,
+        Commands::Tblastx(args) => args.html = false,
+        Commands::Tblastn(args) => {
+            args.html = false;
+            if args.ungapped {
+                args.comp_based_stats = "0".into();
+            }
+        }
+        Commands::Psiblast(args) => {
+            args.html = false;
+            args.word_size = None;
+            args.threshold = None;
+            args.xdrop_ungap = None;
+            args.in_msa = None;
+        }
+        Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => {
+            unreachable!("Program::parse admits the search programs only")
+        }
+    }
+}
+
 /// The key of an argv word: the option name, without a value joined by `=`.
 fn key(word: &str) -> &str {
     word.split('=').next().unwrap_or("")
@@ -385,7 +435,7 @@ fn names_alignment(argv: &[String]) -> bool {
 fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, Error> {
     let aligned = names_alignment(argv);
     let records = (QUERY, OsStr::new("query"));
-    let alignment = (MSA, OsStr::new("alignment"));
+    let alignment = some_alignment();
     let queries = match (program, aligned) {
         (Program::Psiblast, true) => vec![alignment, records],
         (Program::Psiblast, false) => vec![records, alignment],

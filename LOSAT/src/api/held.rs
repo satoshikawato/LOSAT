@@ -27,7 +27,7 @@
 //! The calls of a session (`api::open_session`) share them as the searches of one run do: the
 //! session's opening fills the slot of its program ([`HeldDatabases::set_only_opens`]), and a call
 //! that finds the database's files changed on disk empties the slots first
-//! (`HeldStart::close_changed_databases`).
+//! (`HeldStart::begin_call`).
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-170
@@ -68,5 +68,23 @@ impl HeldDatabases {
         blastx.set_only_opens(only);
         tblastn.set_only_opens(only);
         tblastx.set_only_opens(only);
+    }
+
+    /// Drops the error of an opening that no search of the call before took
+    /// (`common::held_database::HeldDatabase::drop_failed_opening`): a session's call starts
+    /// without it.
+    pub(super) fn drop_failed_openings(&mut self) {
+        let HeldDatabases {
+            blastp,
+            blastn,
+            blastx,
+            tblastn,
+            tblastx,
+        } = self;
+        blastp.drop_failed_opening();
+        blastn.drop_failed_opening();
+        blastx.drop_failed_opening();
+        tblastn.drop_failed_opening();
+        tblastx.drop_failed_opening();
     }
 }

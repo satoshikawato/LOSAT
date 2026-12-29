@@ -703,9 +703,15 @@ class Session:
     """A BLAST database that is open for the calls of one `Search` (`Search.open_session`).
 
     `run`, `run_to_file` and `batches` take the arguments of the `Search` methods of their names
-    without the subject, and return and raise the same; the database is not opened again. The
-    messages of the start about the configuration files come once, with the opening
-    (`diagnostics_bytes`), and not in the diagnostics of the calls.
+    without the subject, and return and raise the same. The calls read the open database; a call
+    that finds a file of it changed on disk opens it again, and gives what a search made at that
+    moment gives. The messages of the start about the configuration files come once, with the
+    opening (`diagnostics_bytes`), and not in the diagnostics of the calls.
+
+    The configuration files, `BLASTDB` and the working directory in which the name is looked up are
+    those of the opening: a later change of them does not lead the session to another database.
+    Relative names, in `BLASTDB` too, follow the working directory of the process, so after
+    `os.chdir` the calls may not find their files.
 
         with search.open_session(pylosat.Database("swissprot")) as session:
             for query in queries:

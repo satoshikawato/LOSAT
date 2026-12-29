@@ -539,8 +539,9 @@ fn follow_pieces(
                 link
             };
             let link = path_of_bytes(&link);
-            if let Ok(target) = std::fs::read_link(&link) {
-                crate::utils::files_read::note_link(&link, &target);
+            let target = std::fs::read_link(&link);
+            crate::utils::files_read::note_link(&link, &target);
+            if let Ok(target) = target {
                 let target = path_bytes(&target).into_owned();
                 if !target.is_empty() {
                     current = target;

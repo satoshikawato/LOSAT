@@ -15,10 +15,9 @@
 //! application start (the configuration files, the environment's settings), parses the argv, reads
 //! the lists of the database arguments, checks the options in the command line's order, and opens
 //! the database. It reads no query, makes no report and no PSSM file. An error of one of these steps
-//! is the opening's, with the text that `run` gives for it. It checks the options as for `-outfmt
-//! 0`, which refuses no option that another format takes (a hit list of
-//! `blastinput::report_counts::report_counts_from` that is empty with outfmt 0 is empty with every
-//! format); each call checks them again for its own formats and queries.
+//! is the opening's, with the text that `run` gives for it. The opening refuses what every call
+//! refuses and nothing else: what only some kinds of query or some formats refuse is left out of
+//! its arguments (`search::leave_to_the_calls`), and each call checks every option for its own.
 //!
 //! # Where each message and file goes
 //!
@@ -61,19 +60,30 @@
 //!
 //! # A call that fails
 //!
-//! An error leaves the session as it was, and the next call reads the open database. A call that
-//! panics drops the database that its search was reading (`HeldDatabase::open` took it out of its
-//! slot), and the next call opens it again.
+//! An error leaves the session usable, and the next call reads the open database, but where
+//!
+//! - the call failed between the opening of the database and the search: a format that refuses the
+//!   database (outfmt 8 of a database named `SRA`), a diagnostics writer that fails as the
+//!   opening's messages are written again;
+//! - the system refused to open or to read a file of the database (`utils::files_read`), whether or
+//!   not that failed the call: what the database holds of the failure goes with it.
+//!
+//! The next call then opens the database again. So it does after a call that panics, which drops
+//! the database that its search was reading (`HeldDatabase::open` took it out of its slot).
 //!
 //! # What is fixed at the opening
 //!
 //! The settings of the configuration files and of the environment variables that the application's
 //! start reads (`ApplicationSettings`), and the search path of the database: the working directory
 //! and `BLASTDB` as they were at the opening (`files_read::search_environment`), on which a call
-//! looks the names up again. The variables that a search reads where it
-//! needs them (`BATCH_SIZE`, `CHUNK_SIZE`, `OLD_FSC`, the `LOSAT_X_*` switches) are read by each
-//! call, as by each `run`.
+//! looks the names up again. A relative name (of a database, or of a directory in `BLASTDB`) is not
+//! made absolute: its files follow the process's working directory where they are asked for, so
+//! after a change of directory a call finds them changed or gone. The variables that a search
+//! reads where it needs them (`BATCH_SIZE`, `CHUNK_SIZE`, `OLD_FSC`) are read by each call, as by
+//! each `run`; of the `LOSAT_X_*` switches, which change no output, some are, and others are read
+//! once in a process.
 
+use std::fmt;
 use std::io::{self, Write};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
@@ -188,7 +198,10 @@ impl InputRecords {
 /// A call that finds the database changed on disk since it was opened (rebuilt, moved away, a volume
 /// or an alias file added, an id list edited) opens it again, so its result, or its error, is that
 /// of a search made at that moment. A file rewritten while a call reads it is not seen before the
-/// next call. A call that fails leaves the session usable.
+/// next call. A call that fails leaves the session usable; where the system refused to open or to
+/// read a file of the database, the next call opens the database again.
+///
+/// Relative names, of the database or in `BLASTDB`, follow the working directory of the process.
 ///
 /// The calls of a session run one at a time (`&mut self`), each with its own thread pool
 /// (`-num_threads`). A session can move to another thread, and several sessions can search at the
@@ -200,6 +213,16 @@ pub struct Session {
     /// The start and the open database of the calls. `AssertUnwindSafe`: as `CallStart`'s, a call
     /// that panics drops the database that its search read, and the slot stays empty.
     held: AssertUnwindSafe<HeldStart>,
+}
+
+/// The search and the name of the database.
+impl fmt::Debug for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Session")
+            .field("search", &self.search)
+            .field("database", &self.database)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A session moves to another thread (`Session`'s doc).
@@ -216,7 +239,8 @@ const _: fn() = || {
 ///
 /// The opening runs what comes before the first query of a search: the application start, the checks
 /// of the options and the opening of the database. An error there is this function's, with the
-/// message that [`run()`](super::run()) gives. `diagnostics` receives the messages of the start about
+/// message that [`run()`](super::run()) gives; an option that only some queries or formats refuse
+/// (psiblast's `-word_size 5`, which a PHI-BLAST pattern allows) fails in the calls that refuse it. `diagnostics` receives the messages of the start about
 /// the configuration files, and with an error what `run` writes before it; the messages of the
 /// options and of the database come with each call, as `run` writes them. With `-dryrun` no
 /// database is opened, and each call is a dry run.
@@ -270,7 +294,7 @@ impl Session {
     /// The start of every call: the search, the name of the database and the held start that the
     /// call reads, whose database is closed where its files have changed (module doc).
     fn call(&mut self) -> (&Search, &str, Opening<'_>) {
-        self.held.0.close_changed_databases();
+        self.held.0.begin_call();
         (&self.search, &self.database, Some(&mut self.held.0))
     }
 

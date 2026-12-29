@@ -81,10 +81,6 @@ pub(crate) enum QueryFile<'a> {
     Pssm(&'a std::path::Path),
     /// A multiple sequence alignment (`-in_msa` of psiblast), made into the query's PSSM.
     Alignment(&'a std::path::Path),
-    /// The alignment that a later call of a session names: the query of the session's opening
-    /// where the argv holds the options of an alignment (`Search::opening`). The parser takes it
-    /// as `-in_msa`, and no file is read (`Search::command`).
-    LaterAlignment,
 }
 
 impl<'a> QueryFile<'a> {
@@ -92,7 +88,6 @@ impl<'a> QueryFile<'a> {
     pub(crate) fn path(self) -> &'a std::path::Path {
         match self {
             QueryFile::Pssm(path) | QueryFile::Alignment(path) => path,
-            QueryFile::LaterAlignment => std::path::Path::new("alignment"),
         }
     }
 }
@@ -892,6 +887,9 @@ pub struct Inputs<'a> {
     /// The file whose sequence is the one query (`-in_pssm`, `-in_msa`), in place of query
     /// records.
     pub(crate) query_file: Option<QueryFile<'a>>,
+    /// Whether these are the inputs of a session's opening, whose queries later calls name
+    /// (`Search::opening`): no query, of any kind.
+    pub(crate) opening: bool,
     /// The search strategy whose queries and subject (or database) these are
     /// (`Inputs::strategy`).
     pub(crate) strategy: Option<&'a super::strategy::Strategy>,
@@ -926,10 +924,10 @@ impl<'a> Inputs<'a> {
     /// not the inputs': its start gives them (`CallStart::new`).
     pub(crate) fn supplied(&self) -> crate::report::log_inputs::Supplied<'a> {
         crate::report::log_inputs::Supplied {
-            in_memory: match self.query_file {
-                // No file is read of that name (`QueryFile::LaterAlignment`).
-                Some(QueryFile::LaterAlignment) => &["in_msa"],
-                _ => super::search::IN_MEMORY,
+            in_memory: if self.opening {
+                super::search::OPENING_QUERIES
+            } else {
+                super::search::IN_MEMORY
             },
             strategy: self.strategy.and_then(super::strategy::Strategy::reads),
             formats: &[],
@@ -955,6 +953,7 @@ impl<'a> Inputs<'a> {
             subject_name: "subject",
             database: false,
             query_file: None,
+            opening: false,
             strategy: None,
             query_end: None,
             phi_pattern: None,
@@ -980,6 +979,7 @@ impl<'a> Inputs<'a> {
             subject_name: name,
             database: true,
             query_file: None,
+            opening: false,
             strategy: None,
             query_end: None,
             phi_pattern: None,
@@ -1079,6 +1079,7 @@ impl<'a> Inputs<'a> {
             subject_name: strategy.database().unwrap_or("subject"),
             database: strategy.database().is_some(),
             query_file: None,
+            opening: false,
             strategy: Some(strategy),
             query_end: Some(strategy.query_end()),
             phi_pattern: None,

@@ -202,14 +202,18 @@ pub(super) struct HeldStart {
 
 impl HeldStart {
     // No NCBI counterpart (`utils::files_read`).
-    /// Closes the databases where a file that they were read from has changed on disk or is gone,
-    /// or a file is where the look-up of a name found none, so that the call that follows opens
-    /// them again as a call of its own does. Every slot is emptied: an opening that failed and the
-    /// total for the mixer's size are read from the files too.
-    pub(super) fn close_changed_databases(&mut self) {
-        if let Some(files) = self.files.as_ref().filter(|files| files.changed()) {
-            files.forget();
-            self.databases = Default::default();
+    /// Before a session's call: closes the databases where a file that they were read from has
+    /// changed on disk or is gone, a file is where the look-up of a name found none, or the system
+    /// refused a file ([`FilesRead::changed`]), so that the call opens them again as a call of its
+    /// own does. Every slot is emptied: the total for the mixer's size is read from the files too.
+    /// Else only an opening's error that the call before left is dropped.
+    pub(super) fn begin_call(&mut self) {
+        match self.files.as_ref().filter(|files| files.changed()) {
+            Some(files) => {
+                files.forget();
+                self.databases = Default::default();
+            }
+            None => self.databases.drop_failed_openings(),
         }
     }
 
@@ -353,7 +357,7 @@ impl<'a> CallStart<'a> {
     }
 
     /// Records the files that the call's databases are read from from here on, for the session
-    /// whose opening this call is ([`HeldStart::close_changed_databases`]).
+    /// whose opening this call is ([`HeldStart::begin_call`]).
     pub(super) fn record_files(&mut self) {
         self.held.get_mut().files = Some(Default::default());
     }

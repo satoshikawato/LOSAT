@@ -20,6 +20,17 @@
 //!
 //! A function that hands what it finds to the database by another road has to record it here.
 //!
+//! # A file that the system refuses
+//!
+//! An opening or a read of `DbFile` that fails (no descriptor left, an error of the disk, a file
+//! that another program locks) can leave its failure in what the session holds: a taxonomy database
+//! that did not open, a volume without its index of GIs. The file is the same when it can be read
+//! again, so nothing above tells of it: [`failed`] marks the record as changed, and the next call
+//! opens the database again, as a run of its own does. A file that stays unreadable costs each call
+//! an opening. A `stat` that fails needs no mark: every reader takes it as no file there, which is
+//! what the record keeps, and an answer of the next look is a change. A link that the system does
+//! not read is recorded so too.
+//!
 //! A thread records for the run that it works for ([`enter`]; the workers of its pool,
 //! `utils::threading::with_search_pool`). The command line and a library call without a session
 //! have no record: the functions above then read one thread-local flag and go on.
@@ -103,9 +114,10 @@ pub(crate) struct FilesRead {
 struct Seen {
     /// Each name of a file, with `None` where no regular file was.
     files: HashMap<PathBuf, Option<Stamp>>,
-    /// Each symbolic link followed, with its target.
-    links: HashMap<PathBuf, PathBuf>,
-    /// Whether a name has given two answers.
+    /// Each symbolic link followed, with its target; `None` for a name that the system did not
+    /// tell of.
+    links: HashMap<PathBuf, Option<PathBuf>>,
+    /// Whether a name has given two answers, or the system refused to open or read a file.
     changed: bool,
 }
 
@@ -134,7 +146,7 @@ impl FilesRead {
             || seen
                 .links
                 .iter()
-                .any(|(link, target)| std::fs::read_link(link).ok().as_ref() != Some(target))
+                .any(|(link, target)| std::fs::read_link(link).ok() != *target)
             || seen
                 .files
                 .iter()
@@ -221,13 +233,29 @@ fn recorded_metadata(
     metadata
 }
 
-/// Records that the symbolic link `link` was followed to `target`.
+/// Records `answer`, what the system gave for the target of the symbolic link `link`; nothing for a
+/// name that is no link.
 #[inline]
-pub(crate) fn note_link(link: &Path, target: &Path) {
+pub(crate) fn note_link(link: &Path, answer: &io::Result<PathBuf>) {
+    use io::ErrorKind::{InvalidInput, NotADirectory, NotFound};
     with_current(|files| {
+        let target = match answer {
+            Ok(target) => Some(target.clone()),
+            Err(error) if matches!(error.kind(), InvalidInput | NotADirectory | NotFound) => return,
+            Err(_) => None,
+        };
         let seen = &mut *files.seen();
-        seen.changed |= differs(&mut seen.links, link, target.to_path_buf());
+        seen.changed |= differs(&mut seen.links, link, target);
     });
+}
+
+/// `error`, with which the system refused to open or to read a file of the database: the run's
+/// record counts as changed from here on (module doc).
+#[cold]
+#[inline(never)]
+pub(crate) fn failed(error: io::Error) -> io::Error {
+    with_current(|files| files.seen().changed = true);
+    error
 }
 
 /// The working directory and `BLASTDB` of this thread's run: what `read` gives, in a session what

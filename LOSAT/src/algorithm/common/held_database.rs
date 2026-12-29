@@ -85,7 +85,7 @@ pub(crate) struct HeldDatabase<D> {
     sized: Option<OpenedDatabase>,
     /// The total length of the mixer's first size ([`HeldDatabase::total_length`]), once read: the
     /// name records' sum (`names_total_length`: each name opened alone, without the list), the
-    /// same for every search of the run.
+    /// same for every search of the run. The 0 of an opening that failed is not kept.
     total: Option<i64>,
     /// Whether the search only opens the database ([`HeldDatabase::set_only_opens`]).
     only_opens: bool,
@@ -239,12 +239,13 @@ impl<D: SearchDatabase> HeldDatabase<D> {
             (Some(database), _) => names_total_length(database.db(), name, masks),
             // An opening handed to the next search: its total, as `open_for_total` reads it of its
             // own opening (0 where it failed).
-            (None, Some(opened)) => opened
-                .as_ref()
-                .map_or(0, |db| names_total_length(db, name, masks)),
+            (None, Some(Ok(db))) => names_total_length(db, name, masks),
+            (None, Some(Err(_))) => return 0,
             (None, None) => {
                 let (total, opened) = open_for_total(name, D::SEQTYPE, settings, masks);
-                self.sized = Some(opened);
+                if self.sized.insert(opened).is_err() {
+                    return total;
+                }
                 total
             }
         };
@@ -266,6 +267,14 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         self.hold_for(name);
         debug_assert!(!self.holds_database(), "a held database opened again");
         self.sized = Some(opened);
+    }
+
+    // No NCBI counterpart: a run of NCBI's application ends with the error of its opening.
+    /// Drops the error of an opening made for a search that did not take it (the batches of
+    /// `api::run_batches` dropped before their first), which belongs to the run that made it: the
+    /// next call of a library session is a run of its own (`api::open_session`).
+    pub(crate) fn drop_failed_opening(&mut self) {
+        self.sized.take_if(|opened| opened.is_err());
     }
 
     /// The database that the next search reads, where a search opened it and gave it back.

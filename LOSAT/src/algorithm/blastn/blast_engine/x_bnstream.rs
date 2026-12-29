@@ -33,9 +33,10 @@
 //! thread that hands items over wakes it, once for a run of results that are there, and nobody
 //! while no thread waits, `Window::wake_for_items`; the sleep ends after 20 us, doubling up to
 //! 1 ms, without a wakeup; the same wait in native builds and in the threaded Wasm module, `nap`),
-//! and a thread that finds no item left leaves the pass (a free worker of the pool). The items, the window, the order of
-//! the hand-over and the values handed over are those of the owner's loop; only the thread that
-//! calls `hand_over` changes, which was already whichever thread started its broadcast job first.
+//! and a thread that finds no item left leaves the pass (a free worker of the pool). The items,
+//! the window, the order of the hand-over and the values handed over are those of the owner's loop;
+//! only the thread that calls `hand_over` changes, which was already whichever thread started its
+//! broadcast job first.
 //! With `=0` the owner hands over and waits for the next result by spinning and yielding
 //! (`Window::owner`), as before.
 //!
@@ -78,9 +79,9 @@ pub(super) struct WaitingBound<'a> {
 /// pass has handed over, and a ring of `window` slots for the results waiting to be handed over
 /// (item `i` in slot `i % window`). `next` and `handed` are written for every item (and, with
 /// LOSAT_X_BNHANDANY, `handing`; `wakes`, `waiting` and `sleepers` while a thread waits), and
-/// every thread reads `n`, `window` and the addresses of the slots for every item: the counters have cache lines of their own, so that a
-/// write does not take those fields from the threads' caches, wherever the window lies on the
-/// stack.
+/// every thread reads `n`, `window` and the addresses of the slots for every item: the counters
+/// have cache lines of their own, so that a write does not take those fields from the threads'
+/// caches, wherever the window lies on the stack.
 struct Window<'a, R> {
     n: usize,
     window: usize,

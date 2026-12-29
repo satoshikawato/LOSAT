@@ -172,35 +172,32 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
         form
     };
-    if ext_first {
-        extend_pairs_in::<true, N>(
-            scan,
-            x,
-            state,
-            offset_pairs,
-            offset_pairs_len,
-            scan_pause_ns,
-            track_scan_pause,
-        );
-    } else {
-        extend_pairs_in::<false, N>(
-            scan,
-            x,
-            state,
-            offset_pairs,
-            offset_pairs_len,
-            scan_pause_ns,
-            track_scan_pause,
-        );
-    }
+    // No NCBI counterpart: whether the table has the one-thread history (`diag_spec.rs`), asked once
+    // per batch: with it no hit asks.
+    let extend = match (ext_first, !state.diag_hash.is_spec()) {
+        (true, true) => extend_pairs_in::<true, true, N>,
+        (true, false) => extend_pairs_in::<true, false, N>,
+        (false, true) => extend_pairs_in::<false, true, N>,
+        (false, false) => extend_pairs_in::<false, false, N>,
+    };
+    extend(
+        scan,
+        x,
+        state,
+        offset_pairs,
+        offset_pairs_len,
+        scan_pause_ns,
+        track_scan_pause,
+    );
 }
 
 /// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
 /// `#[inline(never)]`: in one function the two forms shared one register allocation, and a change
 /// of one form's loop put values of the other's on the stack (callgrind, `-task blastn`: +1.1 %
 /// of the loop from a change of the trace's block alone); the call is one per batch.
+/// `HISTORY`: the table has the one-thread history, as every table at one thread (`diag_spec.rs`).
 #[inline(never)]
-fn extend_pairs_in<const EXT_FIRST: bool, N>(
+fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
     state: &mut PairExtendState<'_, N>,
@@ -288,8 +285,12 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
     let dbg_ungapped_low = &mut *state.dbg_ungapped_low;
     let dbg_gapped_attempted = &mut *state.dbg_gapped_attempted;
     // No NCBI counterpart: the second scan of a sequence looks at the pairs of some buckets only
-    // (`diag_spec.rs`; one test per batch of pairs on every other table).
-    let in_question = diag_hash.pairs_in_question(&offset_pairs[..*offset_pairs_len]);
+    // (`diag_spec.rs`; at most one test per batch of pairs on every other table).
+    let in_question = if HISTORY {
+        None
+    } else {
+        diag_hash.pairs_in_question(&offset_pairs[..*offset_pairs_len])
+    };
     let verify = in_question.is_some();
     let (offset_pairs, hitsfound) = in_question
         .as_ref()
@@ -494,8 +495,8 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             }
             .unwrap_or((0, 0, false));
             // No NCBI counterpart: on a table searched without the one-thread history the hit is
-            // noted for the check in ordinal order (`diag_spec.rs`; one test when off).
-            let level = diag_hash.decided::<false>(
+            // noted for the check in ordinal order (`diag_spec.rs`; no test with `HISTORY`).
+            let level = diag_hash.decided::<HISTORY>(
                 verify,
                 diag as i32,
                 (s_ext_start + diag_offset as usize) as i32,
@@ -724,7 +725,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                     hit_len_array[diag_idx] = (s_end_pos - s_off_pos) as u8;
                 }
             } else if !use_array_indexing {
-                diag_hash.insert_plain(
+                diag_hash.insert_of::<HISTORY>(
                     diag as i32,
                     s_end_pos as i32,
                     (s_end_pos - s_off_pos) as i32,
@@ -874,7 +875,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                     };
                 }
             } else if !use_array_indexing {
-                diag_hash.insert_plain(
+                diag_hash.insert_of::<HISTORY>(
                     diag as i32,
                     s_end_pos as i32,
                     if hit_ready {
@@ -925,7 +926,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 hit_len_array[diag_idx] = 0;
             }
         } else if !use_array_indexing {
-            diag_hash.insert_plain(
+            diag_hash.insert_of::<HISTORY>(
                 diag as i32,
                 ungapped_s_end_pos as i32,
                 0,

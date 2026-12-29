@@ -1,0 +1,65 @@
+//! One buffer for all the arrays of plain numbers that a piece of work needs, cut into them.
+//!
+//! No NCBI counterpart: it chooses only where LOSAT's arrays lie and when their memory is freed; no
+//! value NCBI computes changes.
+
+use super::x_mapped::x_mapped_capacity;
+
+/// No NCBI counterpart: one buffer for all the arrays of plain numbers that a piece of work needs
+/// (TBLASTX's linking of one group of HSPs), so that they are allocated and freed as one block: from
+/// `x_mapped::X_MAPPED_FROM` bytes on it is mapped and goes back to the system when the work is done, whichever
+/// thread did it, and no freed array raises glibc's threshold (`x_mapped`'s module documentation).
+pub(crate) struct XBlock(Vec<u128>);
+
+impl XBlock {
+    /// A block with room for arrays of `words` words in all (`x_words`).
+    pub(crate) fn new(words: usize) -> Self {
+        Self(Vec::with_capacity(x_mapped_capacity(
+            words,
+            std::mem::size_of::<u128>(),
+        )))
+    }
+
+    /// The block's room, to be cut into arrays.
+    pub(crate) fn room(&mut self) -> XRoom<'_> {
+        XRoom(self.0.spare_capacity_mut())
+    }
+}
+
+/// No NCBI counterpart: the words of an `XBlock` that an array of `n` elements takes.
+pub(crate) const fn x_words<T>(n: usize) -> usize {
+    (n * std::mem::size_of::<T>()).div_ceil(std::mem::size_of::<u128>())
+}
+
+/// No NCBI counterpart: the part of an `XBlock` that no array holds yet.
+pub(crate) struct XRoom<'a>(&'a mut [std::mem::MaybeUninit<u128>]);
+
+impl<'a> XRoom<'a> {
+    /// The next `n` elements of the room, set to `value(0)`, `value(1)`, ... (a panic when the room
+    /// is too small).
+    #[inline]
+    pub(crate) fn array<T: Copy>(
+        &mut self,
+        n: usize,
+        mut value: impl FnMut(usize) -> T,
+    ) -> &'a mut [T] {
+        const { assert!(std::mem::align_of::<T>() <= std::mem::align_of::<u128>()) };
+        let (words, rest) = std::mem::take(&mut self.0).split_at_mut(x_words::<T>(n));
+        self.0 = rest;
+        let base = words.as_mut_ptr().cast::<std::mem::MaybeUninit<T>>();
+        // SAFETY: `words` is at least `n * size_of::<T>()` bytes (`x_words`), aligned for `u128` and
+        // so for `T`, borrowed for `'a` by this array alone (`split_at_mut`); a `MaybeUninit` element
+        // needs no initialized bytes.
+        let array = unsafe { std::slice::from_raw_parts_mut(base, n) };
+        for (i, element) in array.iter_mut().enumerate() {
+            element.write(value(i));
+        }
+        // SAFETY: the loop above wrote every element, and `MaybeUninit<T>` has `T`'s layout.
+        unsafe { &mut *(std::ptr::from_mut(array) as *mut [T]) }
+    }
+
+    /// The same room for arrays that are done before the next array is cut from it.
+    pub(crate) fn scratch(&mut self) -> XRoom<'_> {
+        XRoom(&mut *self.0)
+    }
+}

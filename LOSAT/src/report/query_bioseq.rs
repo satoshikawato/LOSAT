@@ -1980,8 +1980,15 @@ impl FoundShown {
         run: &SeenRun<'_, '_>,
     ) -> bool {
         use crate::seqid::relation::Found;
-        if scopes.numbers_queries() && matches!(found, Found::Query { item, .. } if item == taken) {
-            return true;
+        // Where the scope holds the queries read by then alone, its find of several tells it.
+        match found {
+            Found::Query { item, .. } if item == taken && scopes.numbers_queries() => return true,
+            Found::Several { .. }
+                if !scopes.skips_records() && !scopes.holds_later_batches(query) =>
+            {
+                return false;
+            }
+            _ => {}
         }
         let span = scopes.read_span_of(query);
         let start = span.start;

@@ -7172,7 +7172,12 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         let mut source = FastaInputSource::from_bytes(fasta, config);
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    // A record of several ids: the run notes its queries' ids (`ShownIds`), of which none is shown
+    // another way here.
+    let noted = crate::seqid::id_scope::IdScope::new();
+    noted.add_record(subject("gi|91008|lcl|kcd8").bioseq_ids(), None, "subject");
+    let mut scopes =
+        QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_subject_ids(Some(&noted));
     scopes.add_batch(&input, &[false; 5], 0).unwrap();
     let queries = [
         (believed("lcl|kcd8"), &b"first display query"[..], 3),

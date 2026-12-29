@@ -1798,6 +1798,8 @@ pub(crate) struct QueryScopes {
     /// the ids that the scope holds for it (`numbers_queries`): no record read is skipped, has no
     /// ids or repeats an earlier one's (whose view gives the earlier one's).
     numbered: bool,
+    /// Whether a record read is one that the range skips (`skips_records`).
+    skips: bool,
     /// With `QueryScopeSpan::Run` under `-query_loc`: the own keys (`defline_set::scope_keys`)
     /// that only records that the range skips have (`later_searched_holds`).
     only_skipped: rustc_hash::FxHashSet<u64>,
@@ -3046,6 +3048,7 @@ impl QueryScopes {
             batch_starts: Vec::new(),
             tells_batches: false,
             numbered: true,
+            skips: false,
             only_skipped: Default::default(),
             whole_run: None,
             read_ahead: false,
@@ -3516,6 +3519,7 @@ impl QueryScopes {
                 notes.note(believed, read, &keys);
             }
             self.numbered &= is_searched && !matches!(meets, None | Some(Meets::Repeat { .. }));
+            self.skips |= !is_searched;
             if let Some(batch_reads) = reads
                 .as_mut()
                 .filter(|batch_reads| read_meets != Meets::New || !batch_reads.is_empty())
@@ -3959,6 +3963,11 @@ impl QueryScopes {
     /// its record gives (`numbered`): a reader of the found query then reads no other record.
     pub(crate) fn numbers_queries(&self) -> bool {
         self.numbered && self.whole_run.is_none()
+    }
+
+    /// Whether the `-query_loc` range skips a record of the batches added.
+    pub(crate) fn skips_records(&self) -> bool {
+        self.skips
     }
 
     /// Whether the run's scope holds a batch after that of the searched query `query`: in a program

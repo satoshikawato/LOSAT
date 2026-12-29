@@ -3856,7 +3856,7 @@ pub(crate) fn check(
     let scopes = match queries {
         BatchQueries::Shown(scopes) => scopes,
         BatchQueries::Generated(generated) => {
-            let Some(untitled) =
+            let Some(note) =
                 note_generated_titled(seen, subject, (query, ordinal), generated, titles_read, to)
             else {
                 return Ok(());
@@ -3880,7 +3880,7 @@ pub(crate) fn check(
             {
                 return Ok(());
             }
-            if let Some(reason) = untitled {
+            if let Some(reason) = note.unmade.filter(|_| !note.noted) {
                 return Err(named.generated_refusal(subject, program, &untitled_effect(reason)));
             }
             // Whether the found query spells the id so, and how its record compares with the
@@ -3923,14 +3923,9 @@ pub(crate) fn check(
             }
             // The reports' own notes (`note_generated_find`) hold no query whose titles LOSAT does
             // not make, also where these do: such a report writes the sequence's record.
-            let noted = seen.notes_at(to).of(query, ordinal).is_some()
-                && generated
-                    .found(subject)
-                    .and_then(|found| generated.found_record(found))
-                    .is_some_and(|(record, _)| !record.titles_read(true).reads_unmade_titles());
             let effect = writers
                 .generated_effect_beside(
-                    (subject, noted),
+                    (subject, note.noted && note.unmade.is_none()),
                     hsps.num_ident,
                     (run.taxdb, spelled(), hsps.minus),
                     &found,
@@ -6727,11 +6722,9 @@ pub(crate) fn note_generated_find(
 /// [`note_generated_find`] into the notes that `to` names (`check`, [`NoteTo`]), in a run whose
 /// reports write the title of the found query's whole Bioseq where `titles_read`
 /// ([`FoundWriters::reads_found_title`]; else the record is noted with the titles of its title,
-/// [`QueryRecordRef::titles_read`]): `None` where the scope finds no query for `subject`; else
-/// LOSAT's reason, after "a PSSM query", where `seen` does not note the found query's Bioseq
-/// because LOSAT does not make the titles that a report of the run reads
-/// ([`QuerySource::titles`] `Err`): the reports would write the sequence's own record in the
-/// place of the query that NCBI writes.
+/// [`QueryRecordRef::titles_read`]): `None` where the scope finds no query for `subject`. A query
+/// that is not noted because LOSAT does not make its titles is refused: the reports would write
+/// the sequence's own record in the place of the query that NCBI writes.
 fn note_generated_titled(
     seen: &mut FoundShown,
     subject: &ParsedSubject,
@@ -6739,10 +6732,10 @@ fn note_generated_titled(
     generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
     titles_read: impl FnOnce() -> bool,
     to: NoteTo,
-) -> Option<Option<&'static str>> {
+) -> Option<GeneratedNote> {
     let found = generated.found(subject)?;
     if !generated.held_at_prefetch(subject) {
-        return Some(None);
+        return Some(GeneratedNote::default());
     }
     let record = generated.found_record(found);
     let record = record.map(|(record, protein)| (record.titles_read(titles_read()), protein));
@@ -6753,7 +6746,20 @@ fn note_generated_titled(
         record.is_some_and(|(_, protein)| protein),
     );
     let source = record.and_then(|(record, _)| record.source);
-    Some(QuerySource::titles_refusal(source.map(|read| read.source)).filter(|_| !noted))
+    Some(GeneratedNote {
+        noted,
+        unmade: QuerySource::titles_refusal(source.map(|read| read.source)),
+    })
+}
+
+/// What [`note_generated_titled`] noted of a query that the scope finds.
+#[derive(Default)]
+struct GeneratedNote {
+    /// The notes hold the found query's Bioseq.
+    noted: bool,
+    /// LOSAT's reason, after "a PSSM query", where it does not make the titles of that whole
+    /// Bioseq ([`QuerySource::titles`] `Err`).
+    unmade: Option<&'static str>,
 }
 
 /// What the refusals of a sequence found by a generated id call that id: the local id that LOSAT

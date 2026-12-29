@@ -39,14 +39,19 @@ impl Source {
             self.index
                 .entry(handle)
                 .and_modify(|own| own.more.push(bioseq))
-                .or_insert(Holders { first: bioseq, more: Vec::new() });
+                .or_insert(Holders {
+                    first: bioseq,
+                    more: Vec::new(),
+                });
         }
         self.held.push(bioseq);
         process.hold(bioseq);
     }
 
     pub(super) fn clear(&mut self, process: &mut Process) {
-        self.held.drain(..).for_each(|bioseq| process.release(bioseq));
+        self.held
+            .drain(..)
+            .for_each(|bioseq| process.release(bioseq));
         super::scope::empty(&mut self.index);
     }
 
@@ -55,11 +60,16 @@ impl Source {
     fn holding(&self, process: &Process, handle: Handle) -> Option<BioseqId> {
         let own = self.index.get(&handle)?;
         let mut all = std::iter::once(own.first).chain(own.more.iter().copied());
-        all.find(|&bioseq| !own.more.is_empty() && process.bioseq(bioseq).resolved).or(Some(own.first))
+        all.find(|&bioseq| !own.more.is_empty() && process.bioseq(bioseq).resolved)
+            .or(Some(own.first))
     }
 
     /// The exact handle, else the walk of the matching ones (OM/scope_info.cpp:865-882).
-    pub(super) fn pick(&self, process: &Process, asked: Handle) -> Result<Option<BioseqId>, Reason> {
+    pub(super) fn pick(
+        &self,
+        process: &Process,
+        asked: Handle,
+    ) -> Result<Option<BioseqId>, Reason> {
         if self.index.is_empty() {
             return Ok(None);
         }
@@ -79,7 +89,10 @@ impl Source {
         if holders.iter().all(|&bioseq| bioseq == first) {
             return Ok(Some(first));
         }
-        let mut ends = weak_match_ends_of(&ranks, |_| true).into_iter().flatten().map(|at| holders[at]);
+        let mut ends = weak_match_ends_of(&ranks, |_| true)
+            .into_iter()
+            .flatten()
+            .map(|at| holders[at]);
         let end = ends.next();
         match ends.all(|other| Some(other) == end) {
             true => Ok(end),
@@ -89,7 +102,13 @@ impl Source {
 
     /// A single lookup: what is held, then the loader (OM/scope_info.cpp:832-853,
     /// OM/data_source.cpp:1439-1492).
-    pub(super) fn resolve(&mut self, process: &mut Process, db: &dyn Database, asked: Handle, id: &ParsedSeqId) -> Result<Option<BioseqId>, Stop> {
+    pub(super) fn resolve(
+        &mut self,
+        process: &mut Process,
+        db: &dyn Database,
+        asked: Handle,
+        id: &ParsedSeqId,
+    ) -> Result<Option<BioseqId>, Stop> {
         if let Some(bioseq) = self.pick(process, asked).map_err(Stop::Undetermined)? {
             return Ok(Some(bioseq));
         }
@@ -100,7 +119,12 @@ impl Source {
         Ok(self.take_answer(process, asked, loaded))
     }
 
-    fn take_answer(&mut self, process: &mut Process, asked: Handle, loaded: Option<BioseqId>) -> Option<BioseqId> {
+    fn take_answer(
+        &mut self,
+        process: &mut Process,
+        asked: Handle,
+        loaded: Option<BioseqId>,
+    ) -> Option<BioseqId> {
         let bioseq = loaded.filter(|&bioseq| process.answers(bioseq, asked))?;
         self.take(process, bioseq);
         Some(bioseq)
@@ -109,12 +133,23 @@ impl Source {
     /// The bulk lookup of a piece: a loader loads every id, whatever is held
     /// (OM/scope_info.cpp:974-999, OM/data_source.cpp:2005-2067). The answers are in the order that
     /// `piece` has afterwards.
-    pub(super) fn bulk(&mut self, process: &mut Process, db: &dyn Database, piece: &mut [(Handle, &ParsedSeqId)]) -> Result<Vec<Result<Option<BioseqId>, Reason>>, Stop> {
+    pub(super) fn bulk(
+        &mut self,
+        process: &mut Process,
+        db: &dyn Database,
+        piece: &mut [(Handle, &ParsedSeqId)],
+    ) -> Result<Vec<Result<Option<BioseqId>, Reason>>, Stop> {
         let Some(loader) = self.loader else {
-            return Ok(piece.iter().map(|&(handle, _)| self.pick(process, handle)).collect());
+            return Ok(piece
+                .iter()
+                .map(|&(handle, _)| self.pick(process, handle))
+                .collect());
         };
         let loaded = process.load_piece(db, loader, piece)?;
-        let answers = piece.iter().zip(loaded).map(|(&(handle, _), got)| Ok(self.take_answer(process, handle, got?)));
+        let answers = piece
+            .iter()
+            .zip(loaded)
+            .map(|(&(handle, _), got)| Ok(self.take_answer(process, handle, got?)));
         Ok(answers.collect())
     }
 

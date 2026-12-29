@@ -28,7 +28,9 @@ fn unquote(text: &str) -> Vec<u8> {
 }
 
 fn tag(text: &[u8]) -> ObjectId {
-    let number = std::str::from_utf8(text).ok().and_then(|text| text.parse::<i32>().ok());
+    let number = std::str::from_utf8(text)
+        .ok()
+        .and_then(|text| text.parse::<i32>().ok());
     match number.filter(|number| *number >= 0 && number.to_string().as_bytes() == text) {
         Some(number) => ObjectId::Id(number),
         None => ObjectId::Str(text.to_vec()),
@@ -36,9 +38,21 @@ fn tag(text: &[u8]) -> ObjectId {
 }
 
 fn id(text: &str) -> ParsedSeqId {
-    let parts: Vec<Option<Vec<u8>>> = text.split('~').skip(1).map(|part| (part != "-").then(|| unquote(part))).collect();
-    let number = |part: &Option<Vec<u8>>| part.as_ref().map(|text| std::str::from_utf8(text).unwrap().parse::<i32>().unwrap());
-    let own = || TextseqId { accession: parts[0].clone(), version: number(&parts[1]), name: parts[2].clone(), release: parts[3].clone() };
+    let parts: Vec<Option<Vec<u8>>> = text
+        .split('~')
+        .skip(1)
+        .map(|part| (part != "-").then(|| unquote(part)))
+        .collect();
+    let number = |part: &Option<Vec<u8>>| {
+        part.as_ref()
+            .map(|text| std::str::from_utf8(text).unwrap().parse::<i32>().unwrap())
+    };
+    let own = || TextseqId {
+        accession: parts[0].clone(),
+        version: number(&parts[1]),
+        name: parts[2].clone(),
+        release: parts[3].clone(),
+    };
     let whole = || parts[0].clone().unwrap_or_default();
     match text.split('~').next().unwrap() {
         "pdb" => {
@@ -47,14 +61,25 @@ fn id(text: &str) -> ParsedSeqId {
                 Some([letter]) => Some(i32::from(*letter)),
                 _ => None,
             });
-            ParsedSeqId::Pdb(PdbSeqId { mol, chain, rel: None, chain_id })
+            ParsedSeqId::Pdb(PdbSeqId {
+                mol,
+                chain,
+                rel: None,
+                chain_id,
+            })
         }
         "gi" => ParsedSeqId::Gi(std::str::from_utf8(&whole()).unwrap().parse().unwrap()),
         "lcl" => ParsedSeqId::Local(tag(&whole())),
         "gnl" => {
             let whole = whole();
-            let at = whole.iter().position(|&byte| byte == b'|').unwrap_or(whole.len());
-            ParsedSeqId::General(Dbtag { db: whole[..at].to_vec(), tag: tag(whole.get(at + 1..).unwrap_or_default()) })
+            let at = whole
+                .iter()
+                .position(|&byte| byte == b'|')
+                .unwrap_or(whole.len());
+            ParsedSeqId::General(Dbtag {
+                db: whole[..at].to_vec(),
+                tag: tag(whole.get(at + 1..).unwrap_or_default()),
+            })
         }
         "gb" => ParsedSeqId::Genbank(own()),
         "emb" => ParsedSeqId::Embl(own()),
@@ -69,19 +94,42 @@ fn id(text: &str) -> ParsedSeqId {
         "nat" => ParsedSeqId::NamedAnnotTrack(own()),
         "sp" | "tr" => ParsedSeqId::Swissprot(own()),
         // Patent, gibbmt, giim: one word as the model has it.
-        other => ParsedSeqId::General(Dbtag { db: format!("\u{1}{other}").into_bytes(), tag: ObjectId::Str(whole()) }),
+        other => ParsedSeqId::General(Dbtag {
+            db: format!("\u{1}{other}").into_bytes(),
+            tag: ObjectId::Str(whole()),
+        }),
     }
 }
 
 fn record(length: &str, lines: &str) -> Record {
-    let line = |ids: &str| BlastDefline { ids: ids.split(',').filter(|text| !text.is_empty()).map(id).collect(), ..BlastDefline::default() };
+    let line = |ids: &str| BlastDefline {
+        ids: ids
+            .split(',')
+            .filter(|text| !text.is_empty())
+            .map(id)
+            .collect(),
+        ..BlastDefline::default()
+    };
     let deflines = lines.split(';').map(line).collect();
-    Record { lines: Arc::new(DeflineSet { deflines, ..DeflineSet::default() }), length: length.parse().unwrap() }
+    Record {
+        lines: Arc::new(DeflineSet {
+            deflines,
+            ..DeflineSet::default()
+        }),
+        length: length.parse().unwrap(),
+    }
 }
 
 fn throw(text: &str) -> Throw {
-    let kind = if text == "!serial" { ThrowKind::Serial } else { ThrowKind::Database };
-    Throw { kind, text: text.into() }
+    let kind = if text == "!serial" {
+        ThrowKind::Serial
+    } else {
+        ThrowKind::Database
+    };
+    Throw {
+        kind,
+        text: text.into(),
+    }
 }
 
 #[derive(Default)]
@@ -96,7 +144,10 @@ impl Index for Case {
             Some("-") => Ok(None),
             Some(text) if text.starts_with('!') => Err(throw(text)),
             Some(oid) => Ok(Some(oid.parse().unwrap())),
-            None => Err(Throw { kind: ThrowKind::Serial, text: format!("not asked by the model: {id:?}").into() }),
+            None => Err(Throw {
+                kind: ThrowKind::Serial,
+                text: format!("not asked by the model: {id:?}").into(),
+            }),
         }
     }
 }
@@ -107,10 +158,18 @@ impl Records for Case {
     }
     fn record(&self, loader: u8, oid: u32) -> Result<Record, Throw> {
         let (record, damage) = &self.records[&(loader, oid)];
-        if damage == "header%20cut" { Err(throw("!serial")) } else { Ok(record.clone()) }
+        if damage == "header%20cut" {
+            Err(throw("!serial"))
+        } else {
+            Ok(record.clone())
+        }
     }
     fn letters(&self, loader: u8, oid: u32) -> Result<(), Throw> {
-        if self.records[&(loader, oid)].1 == "-" { Ok(()) } else { Err(throw("!database")) }
+        if self.records[&(loader, oid)].1 == "-" {
+            Ok(())
+        } else {
+            Err(throw("!database"))
+        }
     }
 }
 
@@ -125,8 +184,19 @@ impl Play {
     fn text(&mut self, answer: &Answer, asked: &ParsedSeqId, wanted: &str) -> String {
         let found = match answer {
             Answer::NotFound => return "-".into(),
-            Answer::Throws(throw) if throw.text.starts_with("not asked") => return throw.text.to_string(),
-            Answer::Throws(throw) => return format!("!{}", if throw.kind == ThrowKind::Serial { "serial" } else { "database" }),
+            Answer::Throws(throw) if throw.text.starts_with("not asked") => {
+                return throw.text.to_string()
+            }
+            Answer::Throws(throw) => {
+                return format!(
+                    "!{}",
+                    if throw.kind == ThrowKind::Serial {
+                        "serial"
+                    } else {
+                        "database"
+                    }
+                )
+            }
             Answer::Undetermined(why) => return format!("?{why:?}"),
             Answer::Found(found) => found,
         };
@@ -141,20 +211,35 @@ impl Play {
         };
         let serial = wanted.rsplit(':').next().unwrap();
         let same = *self.serials.entry(serial.into()).or_insert(bioseq) == bioseq;
-        let serial = if same { serial.into() } else { format!("bioseq {bioseq}") };
-        format!("{origin}:{}:{}:{}:{}:{serial}", found.number, found.length, found.line, self.state.line_shown(bioseq, asked))
+        let serial = if same {
+            serial.into()
+        } else {
+            format!("bioseq {bioseq}")
+        };
+        format!(
+            "{origin}:{}:{}:{}:{}:{serial}",
+            found.number,
+            found.length,
+            found.line,
+            self.state.line_shown(bioseq, asked)
+        )
     }
 }
 
 /// Whether the two texts are one answer: a rule of the model stands for a [`super::Reason`].
 fn same(wanted: &str, got: &str) -> bool {
-    wanted == got || wanted.starts_with("?1.15") && got == "?HandleOrder" || wanted.starts_with("?5.9") && got == "?LoadOrder"
+    wanted == got
+        || wanted.starts_with("?1.15") && got == "?HandleOrder"
+        || wanted.starts_with("?5.9") && got == "?LoadOrder"
 }
 
 #[test]
 #[ignore = "needs the file of dump.py in LOSAT_SCOPE_REPLAY"]
 fn replays_the_model() {
-    let text = format!("\n{}", std::fs::read_to_string(std::env::var("LOSAT_SCOPE_REPLAY").unwrap()).unwrap());
+    let text = format!(
+        "\n{}",
+        std::fs::read_to_string(std::env::var("LOSAT_SCOPE_REPLAY").unwrap()).unwrap()
+    );
     // Per program: operations, equal ones, cases, cases with a difference.
     let mut sums: BTreeMap<String, [usize; 4]> = BTreeMap::new();
     let mut report = String::new();
@@ -164,7 +249,10 @@ fn replays_the_model() {
         let sum = sums.entry(head[1].into()).or_default();
         sum[2] += 1;
         let mut db = Case::default();
-        let mut play = Play { state: Scopes::default(), serials: HashMap::new() };
+        let mut play = Play {
+            state: Scopes::default(),
+            serials: HashMap::new(),
+        };
         let mut loaders = 0;
         let mut subjects: Vec<Vec<&str>> = Vec::new();
         let mut differs = false;
@@ -172,7 +260,9 @@ fn replays_the_model() {
             let f: Vec<&str> = line.split('\t').collect();
             if f[0] != "U" && !subjects.is_empty() {
                 let records: Vec<Record> = subjects.iter().map(|f| record(f[3], f[5])).collect();
-                let added = play.state.add_subjects(subjects[0][1].parse().unwrap(), 10, records);
+                let added = play
+                    .state
+                    .add_subjects(subjects[0][1].parse().unwrap(), 10, records);
                 for (f, bioseq) in subjects.drain(..).zip(added) {
                     play.serials.insert(f[4].into(), bioseq);
                 }
@@ -181,7 +271,10 @@ fn replays_the_model() {
             // (wanted, got) of each answer of the operation.
             let mut answers: Vec<(String, String)> = Vec::new();
             match f[0] {
-                "X" => drop(db.index.insert((f[1].parse().unwrap(), id(f[2])), f[3].into())),
+                "X" => drop(
+                    db.index
+                        .insert((f[1].parse().unwrap(), id(f[2])), f[3].into()),
+                ),
                 "D" => {
                     let key = (f[1].parse().unwrap(), f[2].parse().unwrap());
                     let mut own = record(f[3], f[5]);
@@ -191,7 +284,11 @@ fn replays_the_model() {
                     db.records.insert(key, (own, f[4].into()));
                 }
                 "S" => {
-                    let own: Vec<(i32, u8)> = f[2].split(',').filter_map(|part| part.split_once(':')).map(|(p, l)| (p.parse().unwrap(), l.parse().unwrap())).collect();
+                    let own: Vec<(i32, u8)> = f[2]
+                        .split(',')
+                        .filter_map(|part| part.split_once(':'))
+                        .map(|(p, l)| (p.parse().unwrap(), l.parse().unwrap()))
+                        .collect();
                     while own.iter().any(|&(_, loader)| loader >= loaders) {
                         loaders = play.state.add_loader() + 1;
                     }
@@ -200,7 +297,9 @@ fn replays_the_model() {
                 "U" => subjects.push(f),
                 "N" => play.state.end_queries(scope()),
                 "Q" => {
-                    let bioseq = play.state.add_query(scope(), f[2].parse().unwrap(), record(f[3], f[5]));
+                    let bioseq =
+                        play.state
+                            .add_query(scope(), f[2].parse().unwrap(), record(f[3], f[5]));
                     play.serials.insert(f[4].into(), bioseq);
                 }
                 "R" | "P" => {
@@ -213,20 +312,36 @@ fn replays_the_model() {
                     answers.push((f[3].into(), play.text(&got, &asked, f[3])));
                 }
                 "K" => {
-                    let ids: Vec<ParsedSeqId> = f[2].split(',').filter(|text| !text.is_empty()).map(id).collect();
-                    let got = play.state.bulk(&db, scope(), &ids.iter().collect::<Vec<_>>());
-                    let outcome = got.map_or_else(|throw| play.text(&Answer::Throws(throw), &ids[0], ""), |()| "ok".into());
+                    let ids: Vec<ParsedSeqId> = f[2]
+                        .split(',')
+                        .filter(|text| !text.is_empty())
+                        .map(id)
+                        .collect();
+                    let got = play
+                        .state
+                        .bulk(&db, scope(), &ids.iter().collect::<Vec<_>>());
+                    let outcome = got.map_or_else(
+                        |throw| play.text(&Answer::Throws(throw), &ids[0], ""),
+                        |()| "ok".into(),
+                    );
                     if f[3].starts_with('?') {
-                        let unsure = ids.iter().find_map(|id| match play.state.resolved(scope(), id) {
-                            Some(answer @ Answer::Undetermined(_)) => Some(play.text(&answer, id, "")),
-                            _ => None,
-                        });
+                        let unsure =
+                            ids.iter()
+                                .find_map(|id| match play.state.resolved(scope(), id) {
+                                    Some(answer @ Answer::Undetermined(_)) => {
+                                        Some(play.text(&answer, id, ""))
+                                    }
+                                    _ => None,
+                                });
                         answers.push((f[3].into(), unsure.unwrap_or(outcome)));
                     } else {
                         answers.push((f[3].into(), outcome));
                         for (asked, wanted) in ids.iter().zip(f[4].split(',')) {
                             let got = play.state.resolved(scope(), asked);
-                            answers.push((wanted.into(), got.map_or("=".into(), |got| play.text(&got, asked, wanted))));
+                            answers.push((
+                                wanted.into(),
+                                got.map_or("=".into(), |got| play.text(&got, asked, wanted)),
+                            ));
                         }
                     }
                 }
@@ -236,13 +351,22 @@ fn replays_the_model() {
                         .iter()
                         .map(|bound| {
                             let own = bound.id.textseq().cloned().unwrap_or_default();
-                            let upper = |part: Option<Vec<u8>>| String::from_utf8(part.unwrap_or_default().to_ascii_uppercase()).unwrap();
-                            let version = own.version.map_or(String::new(), |version| format!(".{version}"));
+                            let upper = |part: Option<Vec<u8>>| {
+                                String::from_utf8(part.unwrap_or_default().to_ascii_uppercase())
+                                    .unwrap()
+                            };
+                            let version = own
+                                .version
+                                .map_or(String::new(), |version| format!(".{version}"));
                             format!("{}{version}|{}", upper(own.accession), upper(own.name))
                         })
                         .collect();
                     got.sort();
-                    let mut wanted: Vec<String> = f[3].split(',').filter(|text| !text.is_empty()).map(|text| String::from_utf8(unquote(text)).unwrap()).collect();
+                    let mut wanted: Vec<String> = f[3]
+                        .split(',')
+                        .filter(|text| !text.is_empty())
+                        .map(|text| String::from_utf8(unquote(text)).unwrap())
+                        .collect();
                     wanted.sort();
                     answers.push((wanted.join(","), got.join(",")));
                 }
@@ -265,9 +389,17 @@ fn replays_the_model() {
                 sum[0] += 1;
                 sum[1] += usize::from(equal);
                 if !equal && !std::mem::replace(&mut differs, true) {
-                    let (wanted, got) = answers.iter().find(|(wanted, got)| !same(wanted, got)).unwrap();
+                    let (wanted, got) = answers
+                        .iter()
+                        .find(|(wanted, got)| !same(wanted, got))
+                        .unwrap();
                     let line: String = line.chars().take(150).collect();
-                    writeln!(report, "DIFF {} {} {} #{at} {line} | model {wanted} | rust {got}", head[1], head[2], head[0]).unwrap();
+                    writeln!(
+                        report,
+                        "DIFF {} {} {} #{at} {line} | model {wanted} | rust {got}",
+                        head[1], head[2], head[0]
+                    )
+                    .unwrap();
                 }
             }
         }
@@ -288,10 +420,19 @@ impl Made {
     fn id(&self, oid: u32) -> ParsedSeqId {
         let accession = Some(format!("AB{oid:06}").into_bytes());
         match self.packed {
-            true => ParsedSeqId::Genbank(TextseqId { accession, version: Some(1), ..TextseqId::default() }),
+            true => ParsedSeqId::Genbank(TextseqId {
+                accession,
+                version: Some(1),
+                ..TextseqId::default()
+            }),
             false => {
                 let name = Some(format!("N{oid}_HUMAN").into_bytes());
-                ParsedSeqId::Swissprot(TextseqId { accession, name, release: Some(b"reviewed".to_vec()), version: Some(1) })
+                ParsedSeqId::Swissprot(TextseqId {
+                    accession,
+                    name,
+                    release: Some(b"reviewed".to_vec()),
+                    version: Some(1),
+                })
             }
         }
     }
@@ -309,8 +450,17 @@ impl Records for Made {
         100
     }
     fn record(&self, _: u8, oid: u32) -> Result<Record, Throw> {
-        let deflines = vec![BlastDefline { ids: vec![self.id(oid)], ..BlastDefline::default() }];
-        Ok(Record { lines: Arc::new(DeflineSet { deflines, ..DeflineSet::default() }), length: 100 })
+        let deflines = vec![BlastDefline {
+            ids: vec![self.id(oid)],
+            ..BlastDefline::default()
+        }];
+        Ok(Record {
+            lines: Arc::new(DeflineSet {
+                deflines,
+                ..DeflineSet::default()
+            }),
+            length: 100,
+        })
     }
     fn letters(&self, _: u8, _: u32) -> Result<(), Throw> {
         Ok(())
@@ -326,7 +476,11 @@ fn measures_an_operation() {
             // The caller's own work: the ids and records that the traits make.
             let start = Instant::now();
             for oid in 0..batches * hits {
-                std::hint::black_box((db.id(oid % 900_000), db.record(0, oid % 900_000).is_ok(), db.record(0, oid % 900_000).is_ok()));
+                std::hint::black_box((
+                    db.id(oid % 900_000),
+                    db.record(0, oid % 900_000).is_ok(),
+                    db.record(0, oid % 900_000).is_ok(),
+                ));
             }
             let caller = start.elapsed();
             let mut state = Scopes::default();
@@ -340,8 +494,12 @@ fn measures_an_operation() {
                 state.add_query(scope, batch, query);
                 state.peek_length(&db, scope, &own);
                 state.resolve(&db, scope, &own);
-                let ids: Vec<ParsedSeqId> = (0..hits).map(|hit| db.id((batch * hits + hit) % 900_000)).collect();
-                state.bulk(&db, scope, &ids.iter().collect::<Vec<_>>()).unwrap();
+                let ids: Vec<ParsedSeqId> = (0..hits)
+                    .map(|hit| db.id((batch * hits + hit) % 900_000))
+                    .collect();
+                state
+                    .bulk(&db, scope, &ids.iter().collect::<Vec<_>>())
+                    .unwrap();
                 state.resolve(&db, scope, &own);
                 for id in &ids {
                     assert!(matches!(state.resolve(&db, scope, id), Answer::Found(_)));
@@ -350,7 +508,10 @@ fn measures_an_operation() {
                     full = state.bytes();
                     let start = Instant::now();
                     std::hint::black_box(state.clone());
-                    println!("COPY packed {packed} hits {hits}: {:.1} us", start.elapsed().as_secs_f64() * 1e6);
+                    println!(
+                        "COPY packed {packed} hits {hits}: {:.1} us",
+                        start.elapsed().as_secs_f64() * 1e6
+                    );
                 }
                 state.reset(scope);
                 operations += 5 + 2 * u64::from(hits);

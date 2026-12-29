@@ -72,8 +72,23 @@ impl Scope {
         (entry.found != Ok(None) || entry.stamp == self.stamp).then_some(entry.found)
     }
 
-    fn keep(&mut self, process: &mut Process, handle: Handle, found: Result<Option<BioseqId>, Reason>) {
-        if self.map.insert(handle, Entry { found, stamp: self.stamp }).is_none() {
+    fn keep(
+        &mut self,
+        process: &mut Process,
+        handle: Handle,
+        found: Result<Option<BioseqId>, Reason>,
+    ) {
+        if self
+            .map
+            .insert(
+                handle,
+                Entry {
+                    found,
+                    stamp: self.stamp,
+                },
+            )
+            .is_none()
+        {
             process.ids.hold(handle);
         }
         if let Ok(Some(bioseq)) = found {
@@ -83,7 +98,13 @@ impl Scope {
 
     /// `GetBioseqHandle`: every source of one priority is asked, a lower one only where they find
     /// nothing; of two answers the one editable entry wins (OM/scope_impl.cpp:2117-2157).
-    fn choose(&mut self, process: &mut Process, db: &dyn Database, handle: Handle, id: &ParsedSeqId) -> Result<Option<BioseqId>, Stop> {
+    fn choose(
+        &mut self,
+        process: &mut Process,
+        db: &dyn Database,
+        handle: Handle,
+        id: &ParsedSeqId,
+    ) -> Result<Option<BioseqId>, Stop> {
         for group in self.sources.chunk_by_mut(|a, b| a.0 == b.0) {
             let mut found = Vec::new();
             for (_, source) in group {
@@ -116,7 +137,14 @@ impl Scopes {
         self.scopes.push(Scope::default());
         let scope = self.scopes.len() - 1;
         for &(priority, loader) in loaders {
-            self.add_source(scope, priority, Source { loader: Some(loader), ..Source::default() });
+            self.add_source(
+                scope,
+                priority,
+                Source {
+                    loader: Some(loader),
+                    ..Source::default()
+                },
+            );
         }
         scope
     }
@@ -129,7 +157,12 @@ impl Scopes {
     }
 
     /// The `-subject` records as one source (c++/include/algo/blast/blastinput/blast_args.hpp:951-958).
-    pub(crate) fn add_subjects(&mut self, scope: ScopeId, priority: i32, records: impl IntoIterator<Item = Record>) -> Vec<BioseqId> {
+    pub(crate) fn add_subjects(
+        &mut self,
+        scope: ScopeId,
+        priority: i32,
+        records: impl IntoIterator<Item = Record>,
+    ) -> Vec<BioseqId> {
         let at = self.add_source(scope, priority, Source::default());
         let source = &mut self.scopes[scope].sources[at].1;
         let process = &mut self.process;
@@ -146,18 +179,32 @@ impl Scopes {
     /// unresolved id; a later one re-opens its own ids (OM/scope_impl.cpp:984-1057, 1115-1126).
     pub(crate) fn add_query(&mut self, scope: ScopeId, number: u32, record: Record) -> BioseqId {
         if !self.scopes[scope].queries_open {
-            self.add_source(scope, QUERIES, Source { editable: true, ..Source::default() });
+            self.add_source(
+                scope,
+                QUERIES,
+                Source {
+                    editable: true,
+                    ..Source::default()
+                },
+            );
             self.scopes[scope].queries_open = true;
             self.scopes[scope].stamp += 1;
         }
         let (own, process) = (&mut self.scopes[scope], &mut self.process);
         let bioseq = process.add_bioseq(Origin::Query, number, record, 0);
-        let last = own.sources.partition_point(|&(priority, _)| priority <= QUERIES) - 1;
+        let last = own
+            .sources
+            .partition_point(|&(priority, _)| priority <= QUERIES)
+            - 1;
         own.sources[last].1.take(process, bioseq);
         process.release(bioseq);
         for at in 0..process.bioseq(bioseq).handles.len() {
             let handle = process.bioseq(bioseq).handles[at];
-            if own.map.get(&handle).is_some_and(|entry| entry.found == Ok(None)) {
+            if own
+                .map
+                .get(&handle)
+                .is_some_and(|entry| entry.found == Ok(None))
+            {
                 own.map.remove(&handle);
                 process.ids.release(handle);
             }
@@ -178,13 +225,24 @@ impl Scopes {
             Ok(Some(id)) => {
                 let bioseq = self.process.bioseq(id);
                 let (origin, number, line) = (bioseq.origin, bioseq.number, bioseq.line);
-                Answer::Found(Found { bioseq: Some(id), origin, number, length: bioseq.record.length, line })
+                Answer::Found(Found {
+                    bioseq: Some(id),
+                    origin,
+                    number,
+                    length: bioseq.record.length,
+                    line,
+                })
             }
         }
     }
 
     /// `GetBioseqHandle`: the map keeps the answer, but not a throw.
-    pub(crate) fn resolve(&mut self, db: &dyn Database, scope: ScopeId, id: &ParsedSeqId) -> Answer {
+    pub(crate) fn resolve(
+        &mut self,
+        db: &dyn Database,
+        scope: ScopeId,
+        id: &ParsedSeqId,
+    ) -> Answer {
         let (own, process) = (&mut self.scopes[scope], &mut self.process);
         let handle = process.ids.intern(id);
         let got = match own.known(handle) {
@@ -217,14 +275,29 @@ impl Scopes {
 
     /// `GetSequenceLength`: as [`Self::peek`], but a loader reads its index alone
     /// (BDB/bdbloader.cpp:292-343).
-    pub(crate) fn peek_length(&mut self, db: &dyn Database, scope: ScopeId, id: &ParsedSeqId) -> Answer {
+    pub(crate) fn peek_length(
+        &mut self,
+        db: &dyn Database,
+        scope: ScopeId,
+        id: &ParsedSeqId,
+    ) -> Answer {
         self.peek_as(db, scope, id, true)
     }
 
-    fn peek_as(&mut self, db: &dyn Database, scope: ScopeId, id: &ParsedSeqId, length: bool) -> Answer {
+    fn peek_as(
+        &mut self,
+        db: &dyn Database,
+        scope: ScopeId,
+        id: &ParsedSeqId,
+        length: bool,
+    ) -> Answer {
         let (own, process) = (&self.scopes[scope], &mut self.process);
         let handle = process.ids.intern(id);
-        let mut got = own.map.get(&handle).map_or(Ok(None), |entry| entry.found).map_err(Stop::Undetermined);
+        let mut got = own
+            .map
+            .get(&handle)
+            .map_or(Ok(None), |entry| entry.found)
+            .map_err(Stop::Undetermined);
         for (_, source) in &own.sources {
             if !matches!(got, Ok(None)) {
                 break;
@@ -238,7 +311,13 @@ impl Scopes {
                     Ok(Some(oid)) => {
                         process.ids.release(handle);
                         let (origin, length) = (Origin::Loader(loader), db.length(loader, oid));
-                        return Answer::Found(Found { bioseq: None, origin, number: oid, length, line: 0 });
+                        return Answer::Found(Found {
+                            bioseq: None,
+                            origin,
+                            number: oid,
+                            length,
+                            line: 0,
+                        });
                     }
                 },
             };
@@ -250,7 +329,12 @@ impl Scopes {
 
     /// `GetBioseqHandles` of the prefetch: the first source that has an id wins; a throw leaves the
     /// ids of its piece out of the map (OM/scope_impl.cpp:3286-3366).
-    pub(crate) fn bulk(&mut self, db: &dyn Database, scope: ScopeId, ids: &[&ParsedSeqId]) -> Result<(), Throw> {
+    pub(crate) fn bulk(
+        &mut self,
+        db: &dyn Database,
+        scope: ScopeId,
+        ids: &[&ParsedSeqId],
+    ) -> Result<(), Throw> {
         let sorted;
         let mut rest = ids;
         if ids.len() > ONE_PIECE {
@@ -263,7 +347,11 @@ impl Scopes {
         }
         let whole = rest.len() <= ONE_PIECE;
         while !rest.is_empty() {
-            let size = if whole || rest.len() <= LAST_PIECE { rest.len() } else { PIECE };
+            let size = if whole || rest.len() <= LAST_PIECE {
+                rest.len()
+            } else {
+                PIECE
+            };
             let (piece, after) = rest.split_at(size);
             rest = after;
             self.bulk_piece(db, scope, piece)?;
@@ -271,13 +359,21 @@ impl Scopes {
         Ok(())
     }
 
-    fn bulk_piece(&mut self, db: &dyn Database, scope: ScopeId, ids: &[&ParsedSeqId]) -> Result<(), Throw> {
+    fn bulk_piece(
+        &mut self,
+        db: &dyn Database,
+        scope: ScopeId,
+        ids: &[&ParsedSeqId],
+    ) -> Result<(), Throw> {
         let (own, process) = (&mut self.scopes[scope], &mut self.process);
         let mut answers: FxHashMap<Handle, Result<Option<BioseqId>, Reason>> = FxHashMap::default();
         let mut asked: Vec<(Handle, &ParsedSeqId)> = Vec::with_capacity(ids.len());
         for &id in ids {
             let handle = process.ids.intern(id);
-            let found = own.map.get(&handle).is_some_and(|entry| entry.found != Ok(None));
+            let found = own
+                .map
+                .get(&handle)
+                .is_some_and(|entry| entry.found != Ok(None));
             if found || answers.insert(handle, Ok(None)).is_some() {
                 process.ids.release(handle);
             } else {
@@ -342,7 +438,9 @@ impl Scopes {
     /// stay in their places, the loaders keep their remembered ids and ten blobs.
     pub(crate) fn reset(&mut self, scope: ScopeId) {
         let (own, process) = (&mut self.scopes[scope], &mut self.process);
-        own.map.keys().for_each(|&handle| process.ids.release(handle));
+        own.map
+            .keys()
+            .for_each(|&handle| process.ids.release(handle));
         empty(&mut own.map);
         for (_, source) in &mut own.sources {
             source.clear(process);
@@ -362,7 +460,11 @@ impl Scopes {
     pub(crate) fn line_shown(&self, bioseq: BioseqId, id: &ParsedSeqId) -> usize {
         let lines = &self.record(bioseq).lines.deflines;
         let one_database = |held: &ParsedSeqId| matches!((held, id), (ParsedSeqId::General(a), ParsedSeqId::General(b)) if a.db.eq_ignore_ascii_case(&b.db));
-        let shown = lines.iter().position(|line| line.ids.iter().any(|held| matches(held, id) || one_database(held)));
+        let shown = lines.iter().position(|line| {
+            line.ids
+                .iter()
+                .any(|held| matches(held, id) || one_database(held))
+        });
         shown.unwrap_or(lines.len().saturating_sub(1))
     }
 
@@ -379,7 +481,17 @@ impl Scopes {
 
     #[cfg(test)]
     pub(super) fn bytes(&self) -> (usize, usize) {
-        let scopes = self.scopes.iter().map(|own| own.map.capacity() * 21 + own.sources.iter().map(|(_, source)| source.bytes()).sum::<usize>());
-        (self.process.bytes() + scopes.sum::<usize>(), self.process.ids.len())
+        let scopes = self.scopes.iter().map(|own| {
+            own.map.capacity() * 21
+                + own
+                    .sources
+                    .iter()
+                    .map(|(_, source)| source.bytes())
+                    .sum::<usize>()
+        });
+        (
+            self.process.bytes() + scopes.sum::<usize>(),
+            self.process.ids.len(),
+        )
     }
 }

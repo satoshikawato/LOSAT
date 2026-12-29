@@ -48,7 +48,10 @@ fn key_of(id: &ParsedSeqId) -> Option<Vec<u8>> {
 }
 
 fn info_key(id: &ParsedSeqId) -> Vec<u8> {
-    mask_info_key(id).ok().flatten().expect("a packed Seq-id has an info")
+    mask_info_key(id)
+        .ok()
+        .flatten()
+        .expect("a packed Seq-id has an info")
 }
 
 fn packs(id: &ParsedSeqId) -> bool {
@@ -57,17 +60,22 @@ fn packs(id: &ParsedSeqId) -> bool {
 
 impl Handles {
     fn entry(&self, handle: Handle) -> &Entry {
-        self.entries[handle as usize].as_ref().expect("a held handle")
+        self.entries[handle as usize]
+            .as_ref()
+            .expect("a held handle")
     }
 
     fn under(&self, key: u64) -> impl Iterator<Item = Handle> + '_ {
-        self.keys.range((key, 0)..=(key, Handle::MAX)).map(|&(_, handle)| handle)
+        self.keys
+            .range((key, 0)..=(key, Handle::MAX))
+            .map(|&(_, handle)| handle)
     }
 
     fn find_key(&self, key: &[u8]) -> Option<Handle> {
         self.under(hash_handle_bytes(key)).find(|&handle| {
             let id = &self.entry(handle).id;
-            has_handle(id, key) || matches!(**id, ParsedSeqId::Giim(_)) && key_of(id).as_deref() == Some(key)
+            has_handle(id, key)
+                || matches!(**id, ParsedSeqId::Giim(_)) && key_of(id).as_deref() == Some(key)
         })
     }
 
@@ -85,14 +93,28 @@ impl Handles {
         let (id, packed) = (Arc::new(id.clone()), packs(id));
         if packed {
             // The info keeps the id that made it (SEQ/seq_id_tree.cpp:1176-1178).
-            let info = self.infos.entry(info_key(&id)).or_insert_with(|| Info { first: id.clone(), handles: 0 });
+            let info = self.infos.entry(info_key(&id)).or_insert_with(|| Info {
+                first: id.clone(),
+                handles: 0,
+            });
             info.handles += 1;
         }
         let handle = self.free.pop().unwrap_or(self.entries.len() as Handle);
         // An id with neither accession nor name gets a new handle at every call.
-        self.keys.extend(key.iter().map(|key| (hash_handle_bytes(key), handle)));
-        self.keys.extend(id.textseq().into_iter().flat_map(class_keys).map(|key| (key, handle)));
-        let entry = Some(Entry { rank: HandleRank::of(&id), id, packed, holders: 1 });
+        self.keys
+            .extend(key.iter().map(|key| (hash_handle_bytes(key), handle)));
+        self.keys.extend(
+            id.textseq()
+                .into_iter()
+                .flat_map(class_keys)
+                .map(|key| (key, handle)),
+        );
+        let entry = Some(Entry {
+            rank: HandleRank::of(&id),
+            id,
+            packed,
+            holders: 1,
+        });
         match self.entries.get_mut(handle as usize) {
             Some(slot) => *slot = entry,
             None => self.entries.push(entry),
@@ -101,7 +123,10 @@ impl Handles {
     }
 
     pub(super) fn hold(&mut self, handle: Handle) {
-        self.entries[handle as usize].as_mut().expect("a held handle").holders += 1;
+        self.entries[handle as usize]
+            .as_mut()
+            .expect("a held handle")
+            .holders += 1;
     }
 
     /// The last holder's release ends the handle, and the last handle's its info
@@ -115,12 +140,19 @@ impl Handles {
         }
         let Entry { id, packed, .. } = slot.take().expect("a held handle");
         self.free.push(handle);
-        for key in key_of(&id).iter().map(|key| hash_handle_bytes(key)).chain(id.textseq().into_iter().flat_map(class_keys)) {
+        for key in key_of(&id)
+            .iter()
+            .map(|key| hash_handle_bytes(key))
+            .chain(id.textseq().into_iter().flat_map(class_keys))
+        {
             self.keys.remove(&(key, handle));
         }
         if packed {
             let key = info_key(&id);
-            let info = self.infos.get_mut(&key).expect("a packed handle has an info");
+            let info = self
+                .infos
+                .get_mut(&key)
+                .expect("a packed handle has an info");
             info.handles -= 1;
             if info.handles == 0 {
                 self.infos.remove(&key);
@@ -151,15 +183,26 @@ impl Handles {
     pub(super) fn matching(&self, asked: Handle) -> Vec<Handle> {
         let id = &self.entry(asked).id;
         let Some(text) = id.textseq() else {
-            return matching_ids(id).iter().filter_map(|other| self.find(other)).collect();
+            return matching_ids(id)
+                .iter()
+                .filter_map(|other| self.find(other))
+                .collect();
         };
         // A tree with an unpacked accession of the prefix skips the name of a `pir` or `prf`
         // accession (SEQ/seq_id_tree.cpp:1438-1460).
-        let by_name = matches!(**id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_)) && textseq_pack_prefix(text).is_some();
+        let by_name = matches!(**id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
+            && textseq_pack_prefix(text).is_some();
         let unpacked = by_name.then(|| {
-            UnpackedAccessions::of(self.entries.iter().flatten().filter_map(|entry| unpacked_accession(&entry.id)))
+            UnpackedAccessions::of(
+                self.entries
+                    .iter()
+                    .flatten()
+                    .filter_map(|entry| unpacked_accession(&entry.id)),
+            )
         });
-        let blockers = unpacked.as_ref().map_or(NameBlockers::Unknown, |held| NameBlockers::Known(held, held.now()));
+        let blockers = unpacked.as_ref().map_or(NameBlockers::Unknown, |held| {
+            NameBlockers::Known(held, held.now())
+        });
         let mut found: Vec<Handle> = class_keys(text)
             .flat_map(|key| self.under(key))
             .filter(|&held| held != asked && weak_match_holds_with(id, self.id(held), blockers))
@@ -174,7 +217,10 @@ impl Handles {
     /// OM/scope_impl.cpp:3160-3198).
     pub(super) fn reverse_matching(&mut self, handle: Handle) -> Vec<Handle> {
         let id = self.id(handle).clone();
-        let Some((text, accession)) = id.textseq().and_then(|text| Some((text, text.accession.as_ref()?))) else {
+        let Some((text, accession)) = id
+            .textseq()
+            .and_then(|text| Some((text, text.accession.as_ref()?)))
+        else {
             return Vec::new();
         };
         let plain = |version: Option<i32>| {
@@ -184,7 +230,10 @@ impl Handles {
             plain
         };
         let mut found = Vec::new();
-        for version in [text.version, None].into_iter().take(1 + usize::from(text.version.is_some())) {
+        for version in [text.version, None]
+            .into_iter()
+            .take(1 + usize::from(text.version.is_some()))
+        {
             let plain = plain(version);
             // A packed handle exists as soon as its info does (SEQ/seq_id_tree.cpp:1593-1603).
             if packs(&plain) && self.infos.contains_key(&info_key(&plain)) {
@@ -199,7 +248,10 @@ impl Handles {
                 let other = entry.id.textseq().expect("a class holds Textseq-ids");
                 !entry.packed
                     && entry.rank.tree == tree
-                    && other.accession.as_ref().is_some_and(|other| other.eq_ignore_ascii_case(accession))
+                    && other
+                        .accession
+                        .as_ref()
+                        .is_some_and(|other| other.eq_ignore_ascii_case(accession))
                     && (other.version.is_none() || other.version == text.version)
             })
             .collect();
@@ -224,11 +276,23 @@ impl Handles {
 
     #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
-        let text = |part: &Option<Vec<u8>>| part.as_ref().map_or(0, |part| part.capacity().max(16) + 8);
-        let ids: usize = self.entries.iter().flatten().map(|entry| {
-            24 + size_of::<ParsedSeqId>() + entry.id.textseq().map_or(32, |own| text(&own.accession) + text(&own.name) + text(&own.release))
-        }).sum();
-        self.entries.capacity() * size_of::<Option<Entry>>() + ids + self.keys.len() * 24 + self.infos.len() * 120
+        let text =
+            |part: &Option<Vec<u8>>| part.as_ref().map_or(0, |part| part.capacity().max(16) + 8);
+        let ids: usize = self
+            .entries
+            .iter()
+            .flatten()
+            .map(|entry| {
+                24 + size_of::<ParsedSeqId>()
+                    + entry.id.textseq().map_or(32, |own| {
+                        text(&own.accession) + text(&own.name) + text(&own.release)
+                    })
+            })
+            .sum();
+        self.entries.capacity() * size_of::<Option<Entry>>()
+            + ids
+            + self.keys.len() * 24
+            + self.infos.len() * 120
     }
 
     #[cfg(test)]

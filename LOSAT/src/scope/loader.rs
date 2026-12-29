@@ -90,7 +90,12 @@ impl RememberedIds {
             return;
         }
         ids.hold(handle);
-        let slot = Slot { handle, oid, older: NONE, newer: NONE };
+        let slot = Slot {
+            handle,
+            oid,
+            older: NONE,
+            newer: NONE,
+        };
         let at = match self.slots.len() < REMEMBERED_IDS {
             true => {
                 self.slots.push(slot);
@@ -129,8 +134,17 @@ pub(super) struct Process {
 
 impl Process {
     pub(super) fn add_loader(&mut self) -> u8 {
-        let remembered = RememberedIds { slots: Vec::new(), at: FxHashMap::default(), oldest: NONE, newest: NONE };
-        self.loaders.push(Loader { remembered, blobs: FxHashMap::default(), uses: 0 });
+        let remembered = RememberedIds {
+            slots: Vec::new(),
+            at: FxHashMap::default(),
+            oldest: NONE,
+            newest: NONE,
+        };
+        self.loaders.push(Loader {
+            remembered,
+            blobs: FxHashMap::default(),
+            uses: 0,
+        });
         self.loaders.len() as u8 - 1
     }
 
@@ -143,9 +157,28 @@ impl Process {
     }
 
     /// The Bioseq of `record` with the ids of its line `line`; the caller holds it once.
-    pub(super) fn add_bioseq(&mut self, origin: Origin, number: u32, record: Record, line: u32) -> BioseqId {
-        let handles = record.lines.deflines[line as usize].ids.iter().map(|id| self.ids.intern(id)).collect();
-        let bioseq = Bioseq { origin, number, record, line, handles, resolved: false, synonyms: false, holders: 1 };
+    pub(super) fn add_bioseq(
+        &mut self,
+        origin: Origin,
+        number: u32,
+        record: Record,
+        line: u32,
+    ) -> BioseqId {
+        let handles = record.lines.deflines[line as usize]
+            .ids
+            .iter()
+            .map(|id| self.ids.intern(id))
+            .collect();
+        let bioseq = Bioseq {
+            origin,
+            number,
+            record,
+            line,
+            handles,
+            resolved: false,
+            synonyms: false,
+            holders: 1,
+        };
         let id = self.free.pop().unwrap_or(self.bioseqs.len() as BioseqId);
         match self.bioseqs.get_mut(id as usize) {
             Some(slot) => *slot = Some(bioseq),
@@ -164,19 +197,33 @@ impl Process {
         if bioseq.holders == 0 {
             let bioseq = self.bioseqs[id as usize].take().expect("a held Bioseq");
             self.free.push(id);
-            bioseq.handles.iter().for_each(|&handle| self.ids.release(handle));
+            bioseq
+                .handles
+                .iter()
+                .for_each(|&handle| self.ids.release(handle));
         }
     }
 
     /// Whether a lookup of `asked` finds the Bioseq when it is asked alone.
     pub(super) fn answers(&self, bioseq: BioseqId, asked: Handle) -> bool {
         let handles = &self.bioseq(bioseq).handles;
-        handles.contains(&asked) || self.ids.matching(asked).iter().any(|other| handles.contains(other))
+        handles.contains(&asked)
+            || self
+                .ids
+                .matching(asked)
+                .iter()
+                .any(|other| handles.contains(other))
     }
 
     /// `x_GetOid` (BDB/bdbloader.cpp:379-424): a remembered OID is not checked, a found one is by
     /// the header, a failure is not remembered.
-    fn oid(&mut self, db: &dyn Database, loader: u8, id: &ParsedSeqId, asked: Handle) -> Result<Option<u32>, Stop> {
+    fn oid(
+        &mut self,
+        db: &dyn Database,
+        loader: u8,
+        id: &ParsedSeqId,
+        asked: Handle,
+    ) -> Result<Option<u32>, Stop> {
         let remembered = &mut self.loaders[loader as usize].remembered;
         match remembered.get(asked) {
             Some(UNSURE) => return Err(Stop::Undetermined(Reason::LoadOrder)),
@@ -184,14 +231,21 @@ impl Process {
             None => {}
         }
         // From 127 on a chain number without a chain-id finds no record (rule 2.19: NCBI's runs).
-        if matches!(id, ParsedSeqId::Pdb(pdb) if pdb.chain_id.is_none() && pdb.chain.is_some_and(|chain| !(1..127).contains(&chain))) {
+        if matches!(id, ParsedSeqId::Pdb(pdb) if pdb.chain_id.is_none() && pdb.chain.is_some_and(|chain| !(1..127).contains(&chain)))
+        {
             return Ok(None);
         }
         let Some(oid) = db.oid(loader, id)? else {
             return Ok(None);
         };
         let record = db.record(loader, oid)?;
-        if !record.lines.deflines.iter().flat_map(|line| &line.ids).any(|held| matches(id, held)) {
+        if !record
+            .lines
+            .deflines
+            .iter()
+            .flat_map(|line| &line.ids)
+            .any(|held| matches(id, held))
+        {
             return Ok(None);
         }
         remembered.put(asked, oid, &mut self.ids);
@@ -200,7 +254,13 @@ impl Process {
 
     /// `GetRecords` (BDB/bdbloader.cpp:230-290, 441-462): the blob of `asked`, which the loader's
     /// cache holds.
-    pub(super) fn load(&mut self, db: &dyn Database, loader: u8, asked: Handle, id: &ParsedSeqId) -> Result<Option<BioseqId>, Stop> {
+    pub(super) fn load(
+        &mut self,
+        db: &dyn Database,
+        loader: u8,
+        asked: Handle,
+        id: &ParsedSeqId,
+    ) -> Result<Option<BioseqId>, Stop> {
         // The loader gets the handle's id (SEQ/seq_id_tree.cpp:3293-3310).
         let id = &self.ids.written(id);
         let Some(oid) = self.oid(db, loader, id, asked)? else {
@@ -217,30 +277,45 @@ impl Process {
         // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1332-1357
         let Some(line) = record.lines.bioseq_defline(id) else {
             let text = "Error: oid headers do not contain target gi/seq_id.".into();
-            return Err(Throw { kind: ThrowKind::Database, text }.into());
+            return Err(Throw {
+                kind: ThrowKind::Database,
+                text,
+            }
+            .into());
         };
         // Every id of every line, before the letters (BDB/cached_sequence.cpp:46-110).
         for held in record.lines.deflines.iter().flat_map(|line| &line.ids) {
             let handle = self.ids.intern(held);
-            self.loaders[loader as usize].remembered.put(handle, oid, &mut self.ids);
+            self.loaders[loader as usize]
+                .remembered
+                .put(handle, oid, &mut self.ids);
             self.ids.release(handle);
         }
         db.letters(loader, oid)?;
         let bioseq = self.add_bioseq(Origin::Loader(loader), oid, record, line as u32);
         self.ids.hold(asked);
-        self.loaders[loader as usize].blobs.insert((oid, asked), (bioseq, used));
+        self.loaders[loader as usize]
+            .blobs
+            .insert((oid, asked), (bioseq, used));
         Ok(Some(bioseq))
     }
 
     /// The loads of a piece in the order of `CSeq_id_Handle::operator<`
     /// (OM/data_source.cpp:2005-2060, c++/include/objects/seq/seq_id_handle.hpp:201-207).
-    pub(super) fn load_piece(&mut self, db: &dyn Database, loader: u8, piece: &mut [(Handle, &ParsedSeqId)]) -> Result<Vec<Result<Option<BioseqId>, Reason>>, Stop> {
+    pub(super) fn load_piece(
+        &mut self,
+        db: &dyn Database,
+        loader: u8,
+        piece: &mut [(Handle, &ParsedSeqId)],
+    ) -> Result<Vec<Result<Option<BioseqId>, Reason>>, Stop> {
         piece.sort_by_key(|&(handle, _)| self.ids.rank(handle).order);
         let mut loaded = Vec::with_capacity(piece.len());
         let mut rest = &piece[..];
         while let Some(&(first, _)) = rest.first() {
             let order = self.ids.rank(first).order;
-            let (tied, after) = rest.split_at(rest.partition_point(|&(handle, _)| self.ids.rank(handle).order <= order));
+            let (tied, after) = rest.split_at(
+                rest.partition_point(|&(handle, _)| self.ids.rank(handle).order <= order),
+            );
             rest = after;
             let unsure = self.order_decides(db, loader, tied);
             for &(handle, id) in tied {
@@ -248,10 +323,16 @@ impl Process {
                     Err(Stop::Undetermined(why)) => Err(why),
                     got => Ok(got?),
                 };
-                loaded.push(if unsure.contains(&handle) { Err(Reason::LoadOrder) } else { got });
+                loaded.push(if unsure.contains(&handle) {
+                    Err(Reason::LoadOrder)
+                } else {
+                    got
+                });
             }
             for handle in unsure {
-                self.loaders[loader as usize].remembered.put(handle, UNSURE, &mut self.ids);
+                self.loaders[loader as usize]
+                    .remembered
+                    .put(handle, UNSURE, &mut self.ids);
             }
         }
         Ok(loaded)
@@ -259,7 +340,12 @@ impl Process {
 
     /// The handles of `tied`, loaded in the order of addresses, whose record that order decides:
     /// another load of `tied` registers them with its own OID.
-    fn order_decides(&self, db: &dyn Database, loader: u8, tied: &[(Handle, &ParsedSeqId)]) -> FxHashSet<Handle> {
+    fn order_decides(
+        &self,
+        db: &dyn Database,
+        loader: u8,
+        tied: &[(Handle, &ParsedSeqId)],
+    ) -> FxHashSet<Handle> {
         let mut unsure = FxHashSet::default();
         if tied.len() < 2 {
             return unsure;
@@ -267,14 +353,31 @@ impl Process {
         let remembered = &self.loaders[loader as usize].remembered;
         let oids: FxHashMap<Handle, Option<u32>> = tied
             .iter()
-            .map(|&(handle, id)| (handle, remembered.peek(handle).or_else(|| db.oid(loader, id).ok().flatten())))
+            .map(|&(handle, id)| {
+                (
+                    handle,
+                    remembered
+                        .peek(handle)
+                        .or_else(|| db.oid(loader, id).ok().flatten()),
+                )
+            })
             .collect();
         for (&handle, &oid) in &oids {
-            let Some(record) = oid.filter(|&oid| oid != UNSURE).and_then(|oid| db.record(loader, oid).ok()) else {
+            let Some(record) = oid
+                .filter(|&oid| oid != UNSURE)
+                .and_then(|oid| db.record(loader, oid).ok())
+            else {
                 continue;
             };
-            let held = record.lines.deflines.iter().flat_map(|line| &line.ids).filter_map(|id| self.ids.find(id));
-            unsure.extend(held.filter(|other| *other != handle && oids.get(other).is_some_and(|&own| own != oid)));
+            let held = record
+                .lines
+                .deflines
+                .iter()
+                .flat_map(|line| &line.ids)
+                .filter_map(|id| self.ids.find(id));
+            unsure.extend(held.filter(|other| {
+                *other != handle && oids.get(other).is_some_and(|&own| own != oid)
+            }));
         }
         unsure
     }
@@ -310,8 +413,21 @@ impl Process {
 
     #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
-        let handles: usize = self.bioseqs.iter().flatten().map(|bioseq| bioseq.handles.len() * 4 + 16).sum();
-        let loaders: usize = self.loaders.iter().map(|own| own.remembered.slots.capacity() * 16 + own.remembered.at.capacity() * 10 + own.blobs.capacity() * 27).sum();
+        let handles: usize = self
+            .bioseqs
+            .iter()
+            .flatten()
+            .map(|bioseq| bioseq.handles.len() * 4 + 16)
+            .sum();
+        let loaders: usize = self
+            .loaders
+            .iter()
+            .map(|own| {
+                own.remembered.slots.capacity() * 16
+                    + own.remembered.at.capacity() * 10
+                    + own.blobs.capacity() * 27
+            })
+            .sum();
         self.ids.bytes() + self.bioseqs.capacity() * size_of::<Option<Bioseq>>() + handles + loaders
     }
 }

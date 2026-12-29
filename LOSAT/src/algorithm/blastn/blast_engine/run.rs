@@ -10086,7 +10086,7 @@ type ParsedSubjectRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubj
 /// run's records before them where the search read them before it (`x_query_stream::Queries`),
 /// or where the loop took them out of a store, those that it kept (`earlier`, `kept_before`: a
 /// record that it read as one without ids is not one of a find).
-/// Called only where a read met such a record (`IdScope::differs`); a refusal stops the run at the
+/// Called only where the reads give it something to judge (`IdScope::resolves`); a refusal stops the run at the
 /// batch, as the read's refusal of such a record did (line RG-XT item X7-6).
 #[cold]
 #[inline(never)]
@@ -10466,8 +10466,8 @@ fn kept_before<'r>(
 
 impl SubjectFindRun {
     /// Resolves the finds of the batch from its first searched query `start` once its queries are
-    /// in the scope (`resolve_subject_finds`), where the read of the `-subject` records `source`
-    /// met a record that the scope finds as a query with other contents (`IdScope::differs`). A
+    /// in the scope (`resolve_subject_finds`), where the reads give it something to judge of the
+    /// `-subject` records `source` (`IdScope::resolves`). A
     /// refusal stops the run where the read's refusal of such a record did. The records of the
     /// batches before are those that the loop kept (`kept_before`: `kept`, or `taken`).
     #[inline]

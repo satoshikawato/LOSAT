@@ -26,7 +26,7 @@ use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
 use crate::seqid::defline_set::{scope_keys, scope_keys_with, tabular_id, TabularId};
 use crate::seqid::id_scope::{
-    kind_keys, name_kind_bit, name_other_kind_keys, version_keys, SharedRecord,
+    kind_keys, name_kind_bit, name_other_kind_keys, version_keys, weak_keys, SharedRecord,
 };
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
@@ -519,7 +519,9 @@ pub(crate) struct SubjectPairs {
 
 impl SubjectPairs {
     /// The pairs among `subjects`: the ids of each record and whether it has a title.
-    pub(crate) fn of<'a>(subjects: impl Iterator<Item = (&'a [ParsedSeqId], bool)> + Clone) -> Self {
+    pub(crate) fn of<'a>(
+        subjects: impl Iterator<Item = (&'a [ParsedSeqId], bool)> + Clone,
+    ) -> Self {
         let mut pairs = Self::default();
         let (mut all, mut untitled) = (SeenIdSet::default(), SeenIdSet::default());
         for (ids, titled) in subjects.clone() {
@@ -562,7 +564,11 @@ impl SubjectPairs {
 
     /// LOSAT's refusal of the untitled query of the ids `ids`, where one is weakly or exactly one
     /// with an id of a record of a pair.
-    pub(crate) fn query_refusal(&self, ids: &[ParsedSeqId], program: &str) -> Option<anyhow::Error> {
+    pub(crate) fn query_refusal(
+        &self,
+        ids: &[ParsedSeqId],
+        program: &str,
+    ) -> Option<anyhow::Error> {
         let mut keys = Vec::new();
         let id = ids.iter().find(|&id| {
             keys.clear();

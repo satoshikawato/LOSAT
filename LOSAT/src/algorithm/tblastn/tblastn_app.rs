@@ -2078,8 +2078,8 @@ impl SubjectFound {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 /// The `-subject` records `subjects` of a run under `-parse_deflines` that NCBI's scope finds as a
 /// query of the run's input records `input` with other contents
-/// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where no read
-/// met such a record (`IdScope::differs`, an ordinary run), no batch is searched or no record is
+/// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where the
+/// reads give it nothing to judge (`IdScope::resolves`, an ordinary run), no batch is searched or no record is
 /// found. The `-subject` scope is the run's (`QueryScopeSpan::Run`), and the run reads its queries
 /// before it searches: a refused find stops the run at the batch of its found query
 /// (`QueryBatches::resolve_run_finds`).

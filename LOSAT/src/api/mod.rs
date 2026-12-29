@@ -132,8 +132,9 @@
 //!   the command line makes `-out`). A subject's reader error fails the reading, as the command
 //!   line reads every subject before the first query. Subject records of
 //!   one weak id family (an accession with and without a version, a name with and without an
-//!   accession) and records of a first word with a range are read and searched for every format,
-//!   as NCBI's reader reads them.
+//!   accession) and records of a first word with a range are read, as NCBI's reader reads them,
+//!   and searched for every format, except that a format whose report makes a title for a record
+//!   without one (outfmt 0 to 5, 13 to 16 and 18) refuses such a pair with an untitled record.
 //! - Outfmt 13 and 14 write side files next to their report, so they come through
 //!   [`run_to_file`] only; a report in memory has no place for them (the in-memory search under
 //!   the API, `local_blast`, takes a receiver of them, `OutputSink::Files`, which LOSAT Web gives).

@@ -236,8 +236,9 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// keeps the query records read before that error, and the error, which a search of them meets
 /// where the command line meets it: after the reports of the query batches before.
 ///
-/// The records here are plain vectors without the options of their reading: a search takes them
-/// as read with its own options. The search's check of those options covers the records of
+/// The records here are plain vectors without the options and the ids of their reading: a search
+/// takes them as read with its own options, and looks for two subject records of one weak family
+/// itself (`subject_pair_scope`). The search's check of those options covers the records of
 /// [`read_input_records`] ([`InputRecords`]), which carry them.
 pub fn read_inputs(
     search: &Search,

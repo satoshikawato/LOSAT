@@ -327,7 +327,7 @@ fn an_accession_with_and_without_a_version_is_refused_by_blastn_only() {
 // .bn.v4.f11, .bp.nv.f11, .bp.nr.f11) and s7v (its tables: rows db.x7.s7.v.*, such as
 // db.x7.s7.v.bp.sn3.f7 and .tn.sn3.f6): two subjects of one accession with and without a
 // version, or of one name with and without an accession (either order), are read, BLASTN's too:
-// every report shows each as NCBI's scope reads it.
+// every report shows each as NCBI's scope reads it, or refuses the pair (`SubjectPairs`).
 #[test]
 fn subjects_of_a_weak_family_are_left_to_the_report() {
     for fasta in [
@@ -341,8 +341,19 @@ fn subjects_of_a_weak_family_are_left_to_the_report() {
                 .with_parse_deflines(true);
             let mut source = FastaInputSource::from_bytes(fasta, config);
             assert_eq!(read_all(&mut source, &mut |_| Ok(())).unwrap().len(), 2);
+            // Noted in the search's scope for its resolution.
+            let scope = std::sync::Arc::new(IdScope::default());
+            read_in(&scope, "subject", program, program == "BLASTP", fasta).unwrap();
+            assert!(scope.resolves() && !scope.differs());
         }
     }
+    // Two versions, or two queries of one family, are no pair.
+    let scope = std::sync::Arc::new(IdScope::default());
+    let versions = b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV.2| b\nACGT\n";
+    read_in(&scope, "subject", "BLASTP", true, versions).unwrap();
+    let queries = b">gb|LOCUSW.1| a\nACGT\n>gb|LOCUSW| b\nACGT\n";
+    read_in(&scope, "query", "BLASTP", true, queries).unwrap();
+    assert!(!scope.resolves());
 }
 
 // fasta.cpp:1005, 2117-2125: the message names the molecule that the accession named.

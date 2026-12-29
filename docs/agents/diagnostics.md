@@ -3404,8 +3404,8 @@ Rebuilding less:
   error, after the rows of the blocks before (decision X-98-1, the form of Q-F1-REFUSAL = A). The report's stream,
   the strategy file's and standard error keep a journal of what they took since the run's start, as a count and a
   running hash, and of their failed writes (`report/left_out.rs`). The writes that `=0` makes again go to the
-  journals and end as they did, a failed one at the same byte, so messages, files and exit status are those of `=0`
-  also after a failed write (decision X-171-3); where the bytes differ the output takes nothing more and the run
+  journals and end as they did, a failed one at the same byte, so messages, files and exit status of a run that `=0`
+  writes are those of `=0` also after a failed write (decision X-171-3); where the bytes differ the output takes nothing more and the run
   ends with a LOSAT internal error. NCBI's failure of a batch after the
   reports of the batches before (a definition line that does not read, a search space past `Int8`, a setup count
   LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo and unified P-values refused for

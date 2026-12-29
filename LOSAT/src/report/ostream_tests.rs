@@ -3226,7 +3226,7 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
         stream.write_all(b" held").unwrap();
         handle.restart(mark);
         stream.write_all(b"twelve").unwrap();
-        assert_eq!(handle.end_mark().unwrap(), 15);
+        assert_eq!(handle.end_mark().unwrap(), 6);
         assert!(!stream.failed());
         assert!(stream.end(Ok(())).is_ok());
         assert!(
@@ -3237,8 +3237,8 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
 }
 
 // Where the report written again has another byte than the one before among those that the device
-// took, the write that ends them fails and so does every later insertion, and the device is given
-// nothing after those bytes.
+// took, the write that ends them (or the report's end, where the stream still holds them) fails and
+// so does every later insertion, and the device is given nothing after those bytes.
 #[test]
 fn a_report_written_again_with_another_byte_writes_nothing_after_it() {
     use std::io::Write;
@@ -3267,7 +3267,8 @@ fn a_report_written_again_with_another_byte_writes_nothing_after_it() {
             let mut again = whole.clone();
             again[other] ^= 1;
             let results = again.chunks(700).map(|part| stream.write_all(part));
-            assert!(results.collect::<Vec<_>>().last().unwrap().is_err());
+            // The stream writes whole blocks: the last ones of 18,000 bytes are held to the end.
+            assert_eq!(results.last().unwrap().is_err(), before < 18_000);
             let error = handle.end_mark().unwrap_err();
             assert_eq!(error.to_string(), crate::report::left_out::DIFFERS);
             assert!(stream.write_all(b"more").is_err());

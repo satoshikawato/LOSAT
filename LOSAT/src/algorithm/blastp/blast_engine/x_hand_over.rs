@@ -13,7 +13,8 @@
 //! run's start on: the count and a hash of the bytes that it took, and its failures. The search of
 //! all queries makes them again: its first writes go to the journals, which end each as it ended,
 //! a failed one at the same byte, so that messages, files and exit status are that search's own
-//! also after a failed write; the writes after them go to the devices. Where a journal finds other
+//! also after a failed write; the writes after them go to the devices. Where that search refuses the
+//! run too, what the blocks wrote stays before its error (X-98-1). Where a journal finds other
 //! bytes, its output takes nothing more and the run ends as a LOSAT internal error (X-170-1).
 //!
 //! Such a run has one output and neither hit records nor an observer (`x_query_block_plan`). Not

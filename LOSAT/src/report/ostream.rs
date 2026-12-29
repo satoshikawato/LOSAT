@@ -2284,21 +2284,25 @@ impl ReportHandle {
     }
 
     /// The end of the report since the mark: the writes from here on are the device's again. Returns
-    /// what was not made again (`Journal::left`); the device took the first of the bytes held then.
+    /// what was not made again (`Journal::left`); the device took the first of the bytes held
+    /// before.
     pub(crate) fn end_mark(&self) -> std::io::Result<u64> {
         let mut core = lock(&self.0);
         let posts = core.cerr().end_mark();
-        let left = core.device.journal.as_ref().map_or(Ok(0), Journal::left);
-        let Ok(left) = left else {
-            // The stream takes nothing more, and the run's end is this error.
-            core.failure = None;
-            return left;
-        };
-        core.device.journal = None;
-        let taken = core.held.len().min(left as usize);
-        core.held.drain(..taken);
+        let mut journal = core.device.journal.take().unwrap_or_default();
+        let ended = journal
+            .take(&core.held)
+            .and_then(|taken| Ok((taken, journal.left()?)));
+        match ended {
+            Ok((taken, _)) => drop(core.held.drain(..taken)),
+            Err(_) => {
+                // The stream takes nothing more, and the run's end is this error.
+                core.bad = true;
+                core.failure = None;
+            }
+        }
         core.update_room();
-        Ok(left + posts?)
+        Ok(ended?.1 + posts?)
     }
 }
 

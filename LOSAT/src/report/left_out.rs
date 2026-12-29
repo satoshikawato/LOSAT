@@ -149,8 +149,8 @@ impl Journal {
 
     /// Takes the first bytes of `buf`, those of the part being made again; returns their count. An
     /// error where the part's bytes are others, then and from there on.
-    fn take(&mut self, buf: &[u8]) -> Result<usize> {
-        let Some(part) = self.parts.front_mut() else {
+    pub(crate) fn take(&mut self, buf: &[u8]) -> Result<usize> {
+        let Some(part) = self.parts.front_mut().filter(|_| self.again) else {
             return Ok(0);
         };
         let taken = buf

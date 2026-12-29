@@ -370,6 +370,40 @@ fn a_block_holds_a_sequence_whole_up_to_one_jobs_bytes() {
     }
 }
 
+/// A window's buffer (`StageWindow`) has room for one job's bytes and holds only those of its longest
+/// read: a short last chunk, searched as a job of its own, touches no more. A longer read after it
+/// gives the bytes of the file too.
+#[test]
+fn a_window_holds_no_more_than_it_reads() {
+    let (_dir, name) = copied("window");
+    let database = open(&name);
+    let db = &database.db;
+    let ordinal = long_ordinal(LONG.len() - 1);
+    let mut next = 0;
+    let range = loop {
+        let range = db.next_block(next, BLOCK_BYTES).expect("the block");
+        if range.first_ordinal == ordinal {
+            break range;
+        }
+        next = range.end_ordinal();
+    };
+    let whole = db.read_nucleotide_search_block(range).unwrap();
+    let packed = whole.nucleotide_packed(0);
+    let block = x_read_block(db, range, &mut Vec::new()).unwrap();
+    let mut window = block.x_window();
+    let (stored, job) = (packed.len(), JOB_BYTES as usize);
+    for (from, to, read) in [
+        (stored - 1_000, stored - 10, 1_000),
+        (0, 10, job),
+        (stored - 2_000, stored, job),
+    ] {
+        let letters = window.x_held(from, to).unwrap();
+        assert_eq!(letters.packed, &packed[from..stored.min(from + job)]);
+        assert_eq!(window.bytes.len(), read, "{from}..{to}");
+        assert!(window.bytes.capacity() >= job);
+    }
+}
+
 /// The letters of an `-ungapped` search's re-evaluation (`BlastnDatabase::with_blastna`) are those
 /// of the whole read of the sequence, with its ambiguity codes: of a sequence that its block holds,
 /// of one whose stored bytes the block holds without the ambiguity data (5,000,000 to 5,000,003

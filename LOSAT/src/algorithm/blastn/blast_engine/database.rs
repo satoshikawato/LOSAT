@@ -325,10 +325,12 @@ pub(super) struct StageLetters<'s> {
 /// of the bytes of a deferred sequence, for a loop over its chunks
 /// (`prelim_subject::collect_subject_prelim`): one job's bytes (`JOB_BYTES`) at hand at a time, in a
 /// buffer of `utils::x_mapped::X_BYTES` that goes back when the loop is done, so that the next loop
-/// takes it with its pages resident and nothing in it is zeroed again.
+/// takes it with its pages resident. It has room for one job's bytes, but only those read are
+/// touched: the last chunk of a sequence, a job of its own with threads, is often short (a tenth of
+/// a job for a genome of 5.5 million letters).
 pub(super) struct StageWindow<'s> {
     block: &'s StageBlock<'s>,
-    /// Empty until the first read; then `JOB_BYTES` long or more.
+    /// Empty until the first read; then as long as the longest read, with room for `JOB_BYTES`.
     bytes: Vec<u8>,
     /// The sequence's stored bytes `[from, to)` are at the start of `bytes`.
     from: usize,
@@ -385,7 +387,11 @@ impl StageWindow<'_> {
         (self.from, self.to) = (0, 0);
         if self.bytes.len() < len {
             self.x_give_back();
-            self.bytes = crate::utils::x_mapped::X_BYTES.x_filled(len.max(JOB_BYTES as usize), 0u8);
+            self.bytes = crate::utils::x_mapped::X_BYTES.x_filled_room(
+                len,
+                len.max(JOB_BYTES as usize),
+                0u8,
+            );
             x_count_buffer(true);
         }
         x_count_read();

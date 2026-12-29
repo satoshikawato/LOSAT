@@ -8,9 +8,11 @@
 //! (`LOSAT_X_BXBUILDPAR`), and the fused loop's context table made once per lookup table
 //! (`LOSAT_X_BXCTXONCE`; `src/algorithm/blastx/x_bx_mem.rs`, `src/algorithm/tblastx/lookup/x_lut_direct.rs`,
 //! `src/algorithm/blastx/x_seed_diag.rs`), a batch end making no more composition-redo workers
-//! than it has matches (`LOSAT_X_BXKAPPAFIT`, `src/algorithm/blastx/runtime.rs`), and the redo's
+//! than it has matches (`LOSAT_X_BXKAPPAFIT`, `src/algorithm/blastx/runtime.rs`), the redo's
 //! matches made ahead as a flow instead of in fork-join batches (`LOSAT_X_BXREDOFLOW`,
-//! `src/algorithm/blastx/runtime/kappa_batch.rs`).
+//! `src/algorithm/blastx/runtime/kappa_batch.rs`), and the tree and DP memory of the gapped stage
+//! kept from subject to subject and handed from one capped task to the next (`LOSAT_X_BXGAPKEEP`,
+//! `src/algorithm/blastx/preliminary.rs`).
 //!
 //! They are in the strict set (on unless `=0`). They change which
 //! thread computes what, and the vectors the tables are built on, not what is computed, so the
@@ -167,6 +169,22 @@ fn blastx_wide_pool(
     threads: u32,
     env: &[(&str, &str)],
 ) -> (Vec<u8>, [u64; 5]) {
+    let (report, stderr) = blastx_stats(query, args, threads, env);
+    let counts = stats_counts(
+        &stderr,
+        "WIDEPOOL",
+        ["pooled", "own", "lent", "kept", "reused"],
+    );
+    (report, counts)
+}
+
+/// `blastx` with `LOSAT_X_STATS`: standard output and standard error.
+fn blastx_stats(
+    query: &Path,
+    args: &[&str],
+    threads: u32,
+    env: &[(&str, &str)],
+) -> (Vec<u8>, String) {
     let output = losat()
         .arg("blastx")
         .arg("-query")
@@ -177,22 +195,41 @@ fn blastx_wide_pool(
         .envs(env.iter().copied())
         .output()
         .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(output.status.success(), "{args:?} {env:?}: {stderr}");
+    (output.stdout, stderr)
+}
+
+/// The numbers of the one `[X_STATS] line` line's `fields`.
+fn stats_counts<const N: usize>(stderr: &str, line: &str, fields: [&str; N]) -> [u64; N] {
+    let prefix = format!("[X_STATS] {line} ");
     let lines: Vec<&str> = stderr
         .lines()
-        .filter(|line| line.starts_with("[X_STATS] WIDEPOOL "))
+        .filter(|line| line.starts_with(&prefix))
         .collect();
-    assert_eq!(lines.len(), 1, "{env:?}: one WIDEPOOL line:\n{stderr}");
-    let counts = ["pooled", "own", "lent", "kept", "reused"].map(|field| {
+    assert_eq!(lines.len(), 1, "one {line} line:\n{stderr}");
+    fields.map(|field| {
         lines[0]
             .split_whitespace()
             .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
             .unwrap_or_else(|| panic!("no {field} in {}", lines[0]))
             .parse()
             .expect("a number")
-    });
-    (output.stdout, counts)
+    })
+}
+
+/// `blastx` with `LOSAT_X_STATS`: the report and `[started, made]` of the `[X_STATS] BXGAPKEEP`
+/// line (`src/algorithm/blastx/preliminary.rs`: the gapped stages started and the scratches made
+/// for them).
+fn blastx_gap_keep(
+    query: &Path,
+    args: &[&str],
+    threads: u32,
+    env: &[(&str, &str)],
+) -> (Vec<u8>, [u64; 2]) {
+    let (report, stderr) = blastx_stats(query, args, threads, env);
+    let counts = stats_counts(&stderr, "BXGAPKEEP", ["started", "made"]);
+    (report, counts)
 }
 
 /// The sides of `LOSAT_X_BXUNITCAP` one search reached (`LOSAT_X_REACH`): (own path, reference).
@@ -234,6 +271,7 @@ const ALL_OFF: &[(&str, &str)] = &[
     ("LOSAT_X_BXCAPFILL", "0"),
     ("LOSAT_X_BXCTXONCE", "0"),
     ("LOSAT_X_BXDIAGKEEP", "0"),
+    ("LOSAT_X_BXGAPKEEP", "0"),
     ("LOSAT_X_BXKAPPAFIT", "0"),
     ("LOSAT_X_BXPOOLN1", "0"),
     ("LOSAT_X_BXREDOFLOW", "0"),
@@ -380,6 +418,15 @@ fn a_split_query_gives_the_report_without_the_switches() {
     assert_eq!(
         cap_sides(&dir, &query, &args, &[("LOSAT_X_BXUNITCAP", "2")]),
         (true, false)
+    );
+    // The chunks' tasks hand the tree and DP memory of the gapped stage on (LOSAT_X_BXGAPKEEP): at
+    // most one scratch per thread for the whole query, whose chunks have about 38 tasks each.
+    let (report, [started, made]) =
+        blastx_gap_keep(&query, &args, 4, &[("LOSAT_X_BXUNITCAP", "2")]);
+    assert!(report == reference);
+    assert!(
+        started > 4 && (1..=4).contains(&made),
+        "{made} scratches for {started} starts"
     );
     // A database: the chunks' subject tasks read their subjects as blocks.
     let db = database(&dir, &set);

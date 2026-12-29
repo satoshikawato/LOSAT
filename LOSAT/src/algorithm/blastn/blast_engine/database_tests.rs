@@ -647,7 +647,7 @@ fn database_numbers_come_from_the_index_files() {
     assert_eq!(database.metadata().db_len_total, 850);
     let shown = database.pairwise_database();
     assert_eq!(shown.definition, b"nucleotide in volumes");
-    assert_eq!(shown.databases[0].date, "Oct 12, 2026  4:12 PM");
+    assert_eq!(shown.databases[0].date, b"Oct 12, 2026  4:12 PM");
     assert_eq!((shown.num_sequences, shown.total_letters), (12, 850));
     assert_eq!(database.name(), fixture("nucl_mv").as_bytes());
 }
@@ -976,8 +976,10 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
 }
 
 // No NCBI counterpart (scheduling only, LOSAT_X_BNQGANY): a listed sequence's per-query jobs run
-// inside the parallel iterator's tasks, where a thread waiting for them may trace another listed
-// sequence: the results are the serial loop's, in listed order, at 2 to 8 and 16 threads.
+// inside the parallel iterator's tasks, where a thread waiting for them traces no other listed
+// sequence: the results are the serial loop's, in listed order, at 2 to 8 and 16 threads, with at
+// most one scratch per thread. A wait that runs the pool's jobs starts a sequence on top of the
+// one it holds, with a scratch of its own, and can make more.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -985,6 +987,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
 )]
 fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
     use super::super::x_qgroup_par::{run, Stage};
+    use std::sync::atomic::{AtomicU64, Ordering};
     let database = open("nucl_mv");
     // Each sequence 20 times, in ascending ordinal order, numbered in `kept`; one entry holds
     // most of the work.
@@ -1000,7 +1003,8 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
         })
     };
     let trace = |threads: usize| {
-        crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+        let scratches = AtomicU64::new(0);
+        let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
                 true,
@@ -1008,9 +1012,11 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
                 pool,
                 threads > 1,
                 &listed,
-                &|| u32::MAX,
+                &|| {
+                    scratches.fetch_add(1, Ordering::Relaxed);
+                    u32::MAX
+                },
                 &|scratch: &mut u32, ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| {
-                    // The sequences that a wait in `run` traces on this thread take other scratches.
                     *scratch = *kept;
                     let queries = 1 + *kept % 9;
                     let order: Vec<u32> = (0..queries).rev().collect();
@@ -1029,7 +1035,13 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
                 &|kept: &u32| vec![*kept],
             )
         })
-        .unwrap()
+        .unwrap();
+        let made = scratches.load(Ordering::Relaxed);
+        assert!(
+            (1..=threads as u64).contains(&made),
+            "{threads} threads: {made} scratches"
+        );
+        found
     };
     let serial = trace(1);
     assert_eq!(serial.len(), listed.len() - 2 * 20);

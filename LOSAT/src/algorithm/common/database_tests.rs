@@ -96,7 +96,7 @@ use super::*;
 fn report_sums_past_ncbis_types_are_refused_for_the_formats_that_sum_them() {
     let info = |num_sequences: i32, total_letters: i64| DatabaseInfo {
         definition: b"t".to_vec(),
-        date: String::new(),
+        date: Vec::new(),
         num_sequences,
         total_letters,
         filt_algorithm_name: String::new(),
@@ -159,7 +159,7 @@ fn the_report_sums_of_each_format_go_to_its_refusal() {
     use crate::api::local_blast::FormatRefusal;
     let info = |total_letters: i64| DatabaseInfo {
         definition: b"t".to_vec(),
-        date: String::new(),
+        date: Vec::new(),
         num_sequences: 23,
         total_letters,
         filt_algorithm_name: String::new(),

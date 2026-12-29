@@ -586,6 +586,7 @@ pub(super) fn rps_search(
                             },
                         }],
                         batch_kbp,
+                        segs: &[],
                     },
                 )
                 .collect(),

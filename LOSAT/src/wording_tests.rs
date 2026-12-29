@@ -739,14 +739,12 @@ const NCBI_MESSAGE_CALLS: [&str; 3] = [".get_msg()", ".ncbi_message()", ".ncbi_r
 /// (`from_utf8_lossy` of a call of [`NCBI_MESSAGE_CALLS`]), with the number of such calls: the
 /// messages that LOSAT drops or writes where NCBI's program writes them (blastdbcmd's number
 /// texts) and the `Display` texts of errors, which a refusal that formats one maps where it
-/// takes it (`seqdb::date::DateError` in the refusal of volumes of different dates); none holds
-/// a text of the table (review R-TAGD-2 L1, 2026-12-05).
+/// takes it; none holds a text of the table (review R-TAGD-2 L1, 2026-12-05).
 const RAW_NCBI_MESSAGE_QUOTES: &[(&str, usize)] = &[
     ("LOSAT/src/blastdbcmd/args.rs", 1),
     ("LOSAT/src/blastdbcmd/range.rs", 1),
     ("LOSAT/src/report/blast_xml/mod.rs", 1),
     ("LOSAT/src/report/serial/encoder.rs", 1),
-    ("LOSAT/src/seqdb/date.rs", 2),
     ("LOSAT/src/seqdb/isam.rs", 1),
     ("LOSAT/src/utils/winmask/mod.rs", 1),
 ];

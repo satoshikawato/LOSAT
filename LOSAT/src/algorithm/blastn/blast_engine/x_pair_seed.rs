@@ -133,6 +133,8 @@ pub(super) struct Inputs<'a> {
     /// without a pool, LOSAT_X_BNUNITS=0's chunk of one subject's owner, the tests' stages): every
     /// other thread of the pool helps.
     pub(super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
+    /// `ScanBatch::ranges_can_step_back` (LOSAT_X_DCLATEST's maps need ranges that ascend).
+    pub(super) ranges_can_step_back: bool,
     pub(super) timing: Option<&'a BlastnTiming>,
     /// The point of the chunk's scan where the stage starts: `ScanPoint::START`, the whole
     /// chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
@@ -1987,6 +1989,7 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         window: h.window,
         max_level: h.max_level.clone(),
         x_last: h.x_last.clone(),
+        x_memo_left: h.x_memo_left,
         #[cfg(debug_assertions)]
         x_last_fresh: h.x_last_fresh,
     }

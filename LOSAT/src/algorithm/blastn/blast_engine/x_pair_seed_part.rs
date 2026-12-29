@@ -362,6 +362,7 @@ impl PartState {
                 window: 0,
                 max_level: Vec::new(),
                 x_last: Vec::new(),
+                x_memo_left: false,
                 #[cfg(debug_assertions)]
                 x_last_fresh: true,
             },

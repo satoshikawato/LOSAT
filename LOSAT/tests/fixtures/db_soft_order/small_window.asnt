@@ -1,0 +1,16 @@
+Blast-db-mask-info ::= {
+ algo-id 2,
+ algo-program dust,
+ algo-options "step back",
+ masks {
+ masks {
+ packed-int {
+  { from 0, to 797, id local id 1 },
+  { from 936, to 999, id local id 1 },
+  { from 0, to 63, id local id 1 },
+  { from 287, to 999, id local id 1 }
+ }
+ },
+ more FALSE
+ }
+}

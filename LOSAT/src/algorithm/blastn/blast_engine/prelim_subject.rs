@@ -306,7 +306,12 @@ pub(super) struct ScanBatch<'a> {
     pub(super) diag_mask: isize,
     pub(super) diag_array_size: usize,
     pub(super) diag_hash_window: i32,
+    /// `diag_hash_window` for the insert of a single word in two-hit mode, where NCBI has raised a
+    /// negative Delta to 0 (`pair_extend::extend_pairs_in`).
+    pub(super) single_word_window: i32,
     pub(super) diag_window: i32,
+    /// Whether a chunk's scan ranges can step back (`PrelimBatch::ranges_can_step_back`).
+    pub(super) ranges_can_step_back: bool,
     /// The diagnostics: BLEMIR_DEBUG, LOSAT_DEBUG_BLASTN and either of them (the debug counters),
     /// the trace lines, the debug window, any of these (`diagnostics`), the minimum ungapped score
     /// that the debug window's lines print, and the LOSAT_TIMING counters (`None` when timing is
@@ -332,6 +337,32 @@ pub(super) struct SpecialFinders<'a> {
     pub(super) index: Option<&'a super::mb_index_seeds::IndexSeeds<'a>>,
     /// A window below 0 (`PrelimBatch::neg_window`): the word finder of `neg_window.rs`.
     pub(super) neg_window: bool,
+}
+
+impl PrelimBatch<'_> {
+    /// Whether the scan ranges of a chunk of the search can step back (a range that starts before
+    /// the end of one scanned earlier), decided once for the search. Only a database's stored
+    /// masks read as soft ranges (`-db_soft_mask`) can, where a sequence has them out of order
+    /// (`ResolvedMask::soft_ranges_go_back`): their complement keeps the order they are stored in
+    /// (`subject_split::complement_masks`). Every other chunk's ranges ascend:
+    /// - masks in the order of their start, also touching, overlapping or nested ones, have a
+    ///   complement whose ranges with letters ascend, also when they are cut for the chunks of a
+    ///   long subject (`subject_split::masks_in_start_order`);
+    /// - an unmasked chunk has one range, itself (`SubjectSplitState::next_chunk`);
+    /// - so has a chunk of `-db_hard_mask` (`next_hard_chunk`; a database whose masks are out of
+    ///   order is refused with it, and the diagonal offset moves on after each chunk);
+    /// - the lower-case masks of `-subject` are collected in one pass over the searched letters
+    ///   (`collect_lowercase_masks`, after `-subject_loc` took its interval), so they are apart and
+    ///   in order, and `build_subject_seq_ranges_from_masks` starts each range at the last letter
+    ///   of the mask before it, past the last position scanned in the range before.
+    ///
+    /// After a step back, what NCBI's scan finds depends on the dead cells that every earlier chunk
+    /// of the search left on the diagonal hash's chains, so the answer is the search's, not a
+    /// chunk's.
+    pub(super) fn ranges_can_step_back(&self) -> bool {
+        self.db_mask
+            .is_some_and(|(_, mask)| mask.soft_ranges_go_back())
+    }
 }
 
 impl<'a> ScanBatch<'a> {
@@ -446,8 +477,12 @@ impl<'a> ScanBatch<'a> {
             } else {
                 diag_hash_insert_window(window_size, batch.scan_range, word_length)
             },
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:858, 939-941
+            single_word_window: diag_hash_insert_window(window_size, batch.scan_range, word_length)
+                .max(window_size as i32 + 1),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:668
             diag_window: window_size as i32,
+            ranges_can_step_back: batch.ranges_can_step_back(),
             debug_mode: batch.debug_mode,
             blastn_debug: batch.blastn_debug,
             debug_enabled,
@@ -831,6 +866,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     small_na_word: !scan.small_na_compressed_query.is_empty(),
                     diagnostics: scan.diagnostics,
                     helpers: x_helpers.as_ref(),
+                    ranges_can_step_back: scan.ranges_can_step_back,
                     timing: scan.timing_ref,
                     from: super::x_bnunits::ScanPoint::START,
                 })
@@ -1949,7 +1985,14 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
 ///   `Blast_ExtendWordExit` with the subject length, moving the carried diagonal table's offset by
 ///   subject length plus window, which blocks later subjects' words, so any non-empty subject must
 ///   reach `collect_subject_prelim` -> `neg_chunk_hits` (which exits on a short chunk while
-///   honoring masks and `-use_index`).
+///   honoring masks and `-use_index`);
+/// - with `-db_soft_mask` the scan ranges of a later sequence may step back (masks stored out of
+///   order), and then the same move of the offset decides which cells of earlier sequences an
+///   insert into the diagonal hash takes over (na_ungapped.c:418), and with them which cells
+///   that scan still finds, so the short sequence goes to `prelim_chunk_hits`, which moves the
+///   offset on. Where no range steps back, every cell of an earlier sequence is dead with or
+///   without that move: with one hit it changes nothing, and with two hits and a window of at
+///   least the word only which of the dead cells an insert takes over.
 pub(super) fn shortest_subject(effective_word_size: usize, any_length: bool) -> usize {
     if any_length {
         1

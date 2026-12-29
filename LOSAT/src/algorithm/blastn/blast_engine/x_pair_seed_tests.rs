@@ -502,6 +502,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             small_na_word: false,
             diagnostics: false,
             helpers: None,
+            ranges_can_step_back: false,
             timing: None,
             from: ScanPoint::START,
         };

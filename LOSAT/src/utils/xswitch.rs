@@ -212,6 +212,9 @@ use std::ops::RangeInclusive;
 /// on the eight letters on each side of its word, fails without the walk, and the walk of the
 /// others adds the word's cells without reading them, `blastn/x_ungap_count.rs`) joined the set in
 /// the pull request that added it, after it was verified and timed with it on and off.
+/// `LOSAT_X_BXGAPKEEP` (BLASTX's interval tree and DP memory of the gapped stage kept by each worker
+/// for the subjects of a query batch or chunk, `blastx/preliminary.rs` `XGapped`) joined the set in
+/// the pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
@@ -278,11 +281,9 @@ use std::ops::RangeInclusive;
 /// in fork-join batches, `blastx/runtime/kappa_batch.rs`) joined the set in the pull request that
 /// added it, after it was verified and timed with it on and off (workstation, 2026-11-24; the
 /// numbers in `docs/agents/diagnostics.md`).
-/// `LOSAT_X_PAIRPARGATE` (TBLASTX's unit path only for the query batches where it is expected to
-/// be faster than the reference frame loop, `tblastx/x_pair_par.rs`) and `LOSAT_X_TBXLUT` (the
-/// reference loop's full lookup table filled in place from per-cell counts,
-/// `tblastx/lookup/x_lut_direct.rs`) were added after the change as switches that are off unless
-/// set and joined the set together once they were verified and timed with them on and off.
+/// `LOSAT_X_TBXLUT` (the reference loop's full lookup table filled in place from per-cell counts,
+/// `tblastx/lookup/x_lut_direct.rs`) was added after the change as a switch that is off unless set
+/// and joined the set once it was verified and timed with it on and off.
 /// `LOSAT_X_BXSCANBF` (BLASTX's seed scans find the subject words with lookup hits by tblastn's
 /// branch-free candidate loop, `blastx/x_seed_scan.rs`) graduated on 2026-10-26: it left
 /// `STRICT_SET` and the scan on the presence test was deleted (the compressed lookup table keeps
@@ -402,6 +403,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXDIAGKEEP",
     "LOSAT_X_BXENDMEM",
     "LOSAT_X_BXFLOW",
+    "LOSAT_X_BXGAPKEEP",
     "LOSAT_X_BXHITBF",
     "LOSAT_X_BXKAONCE",
     "LOSAT_X_BXKAPPAFIT",
@@ -451,10 +453,8 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_PAIRPARDISC",
     "LOSAT_X_PAIRPARDISCARR",
     "LOSAT_X_PAIRPARFOLD",
-    "LOSAT_X_PAIRPARGATE",
     "LOSAT_X_PAIRPARHOME",
     "LOSAT_X_PAIRPARMERGE",
-    "LOSAT_X_PAIRPARN1",
     "LOSAT_X_PAIRPARNA",
     "LOSAT_X_PAIRWISEPAR",
     "LOSAT_X_PSIARCH",

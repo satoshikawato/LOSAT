@@ -796,6 +796,79 @@ fn hard_mask_rows_of_several_batches_have_ncbis_bytes_with_and_without_blocks() 
     assert_eq!((rows, block_runs), (15, 2 * (11 + 4)));
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:216, 257
+// Sequences whose load by their own Seq-id throws in NCBI (the inputs of #2087), in runs of several
+// batches: each batch's reports see the queries of the scopes that NCBI's format reads at that
+// moment, and a stop comes after the reports of the batches before it. NCBI's frozen bytes, standard
+// error and exit status with one table (`0`), a block per batch (`1`) and the switch's default.
+#[test]
+fn rows_whose_loads_throw_have_ncbis_bytes_with_and_without_blocks() {
+    let arms = [None, Some("0"), Some("1")];
+    // A query of another batch holds the id (`pm`: the later one, `pyr`: the first one): its own
+    // batch writes the query's record, the other batch meets the throw (outfmt 0, 1, 6, 7).
+    let (rows, block_runs) = frozen_rows_with_blocks(
+        "blastp.thr.tsv",
+        |row| row.contains(".pm.b1.") || row.contains(".pyr.b1."),
+        &arms,
+    );
+    assert_eq!((rows, block_runs), (9, 2 * 9));
+    // No query holds it: the prefetch or the formatter of the second batch stops the run.
+    let (rows, block_runs) = frozen_rows_with_blocks(
+        "blastp.pdbchain.tsv",
+        |row| row.contains(".two.bs1.") || row.contains(".tagdualx.blastp.bs1."),
+        &arms,
+    );
+    assert_eq!((rows, block_runs), (5, 2 * 5));
+    // The formats whose scopes outlive a batch, and the organism report, which the preliminary
+    // blocks write: XML (an earlier batch's queries stay), JSON (a report is written after the next
+    // batch's queries came), outfmt 18; the holder of the id first and second.
+    let (rows, block_runs) = frozen_rows_with_blocks(
+        "blastp.pdbchain.tsv",
+        |row| row.starts_with("db.pdbchain.held.blastp."),
+        &arms,
+    );
+    assert_eq!((rows, block_runs), (5, 2 * 5));
+}
+
+/// The subject length alone of a hit whose load throws, where a query of one batch holds its id and
+/// the prefetch is off (`6 qseqid slen`): the search of all queries refuses the run, and a block per
+/// batch writes NCBI's bytes (blastp 2.17.0 with these arguments and variables, exit status 0).
+#[test]
+fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
+    let directory = "tests/db_search/pdbchain";
+    let query = format!("{directory}/q_pdb1ab1_n0.faa");
+    let database = format!("{directory}/pdbdual");
+    let run = |block: &str| {
+        program_args(
+            "blastp",
+            Path::new(&query),
+            &[OsStr::new("-db"), OsStr::new(&database)],
+            1,
+            &[
+                ("BATCH_SIZE", "1"),
+                ("PRE_FETCH_SEQS_LIMIT", "0"),
+                ("LOSAT_X_BPQBLOCK", block),
+            ],
+            &["-parse_deflines", "-outfmt", "6 qseqid slen"],
+        )
+    };
+    let blocks = run("1");
+    let ncbi = "pdb|1AB1|A\t220\n".repeat(4) + &"qn0\t220\n".repeat(4);
+    assert_eq!(
+        (blocks.code, blocks.stdout, blocks.stderr.as_str()),
+        (Some(0), ncbi.into_bytes(), "")
+    );
+    let one_table = run("0");
+    assert_eq!((one_table.code, one_table.stdout.len()), (Some(1), 0));
+    assert!(
+        one_table
+            .stderr
+            .contains("oid headers do not contain target gi/seq_id"),
+        "{}",
+        one_table.stderr
+    );
+}
+
 // Two sequences that are no copies of one record follow each other in the hits of the second query
 // alone (`psort_hs`, rows `db.sortjoin.<program>.hs.*.reject`): LOSAT's refusal numbers the run's
 // query, in a block of its own as in the search of all queries, and in psiblast's rounds (#2201,
@@ -881,8 +954,8 @@ fn plans_blocks(batches: &[usize], block: Option<&str>) -> bool {
 /// switch's default), and asserts NCBI's frozen bytes, standard error and exit status, and from
 /// `LOSAT_X_REACH` that the blocks ran in each arm that plans two or more for the row's query
 /// batches (`plans_blocks`; `BATCH_SIZE` among the row's variables, else BLASTP's 10,000) and in no
-/// other: a row of one batch plans none, and `0` searches all queries with one table.
-/// Returns the number of rows and of runs in which the blocks ran.
+/// other (read for rows of exit status 0): a row of one batch plans none, and `0` searches all
+/// queries with one table. Returns the number of rows and of runs that plan blocks.
 fn frozen_rows_with_blocks(
     file: &str,
     select: impl Fn(&str) -> bool,
@@ -971,11 +1044,14 @@ fn frozen_rows_with_blocks(
                 );
                 assert_eq!(run.stderr, expected_err, "{what}: standard error differs");
                 let planned = plans_blocks(&batches, *block);
-                assert_eq!(
-                    reach.sides("LOSAT_X_BPQBLOCK").0,
-                    planned,
-                    "{what}: batches of {batches:?} letters, blocks planned: {planned}"
-                );
+                // A run that ends with an error writes no reach file.
+                if cells[rc] == "0" {
+                    assert_eq!(
+                        reach.sides("LOSAT_X_BPQBLOCK").0,
+                        planned,
+                        "{what}: batches of {batches:?} letters, blocks planned: {planned}"
+                    );
+                }
                 block_runs += usize::from(planned);
             }
         }

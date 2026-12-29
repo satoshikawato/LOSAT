@@ -54,9 +54,9 @@ cargo run --release --example library_search -- blastp query.faa subject.faa -ev
 
 ## Using less memory
 
-- **Choosing a search call:** If the program needs only the report text (such as the `-outfmt 6` table), call `run`: it writes each report to the caller's writer and builds no HSP records. `run_collect` also returns an `HspRecord` for every HSP, with both aligned sequences (`query_aligned` and `subject_aligned`), whatever formats are asked. For typed records of many queries, `run_batches` hands them over one query batch at a time.
+- **Choosing a search call:** If the program needs only the report text (such as the `-outfmt 6` table), call `run`: it writes each report to the caller's writer and builds no HSP records. `run_collect` also returns an `HspRecord` for every HSP, with both aligned sequences (`query_aligned` and `subject_aligned`), whatever the formats. For typed records of many queries, `run_batches` hands them over one query batch at a time.
 - **FASTA input bytes:** Each `FastaRecord` owns its letters, so drop the FASTA bytes once `read_fasta` has returned.
-- **Reusing records:** Records can be searched more than once, so read each input once. Where query and subject are the same kind of sequence (`blastn`, `blastp`, `tblastx`, `psiblast`), the records of one reading can be the queries of one search and the subjects of the next (`Inputs::new(&a, &b)`, then `Inputs::new(&b, &a)`); this needs a non-empty definition line in every record, because a record keeps the generated local ID (`Query_1`, `Subject_1`) of the role it was read for (used when a record has no title and wherever a report or warning prints local IDs).
+- **Reusing records:** Records can be searched more than once, so read each input once. Where query and subject are the same kind of sequence (`blastn`, `blastp`, `tblastx`, `psiblast`), a search without `-parse_deflines` can take the subjects of the last search as its queries and the queries as its subjects (`Inputs::new(&a, &b)`, then `Inputs::new(&b, &a)`). Read one input as `Role::Query` and the other as `Role::Subject`. The tabular reports (`-outfmt 6`, `7`, `10`) are then the same as with inputs read for each role, if every record has a title. Most other formats print the generated ID (`Query_1`, `Subject_1`), which a record keeps from the role it was read for: read the inputs again for those.
 
 ```rust
 use losat::api::{read_fasta, run, validate, Error, FastaRecord, Inputs, Program, Role, Search};
@@ -67,7 +67,7 @@ fn outfmt6(search: &Search, query: &[FastaRecord], subject: &[FastaRecord]) -> R
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a = read_fasta(Program::Blastn, Role::Query, &std::fs::read("a.fna")?)?;
-    let b = read_fasta(Program::Blastn, Role::Query, &std::fs::read("b.fna")?)?;
+    let b = read_fasta(Program::Blastn, Role::Subject, &std::fs::read("b.fna")?)?;
     let search = validate(Program::Blastn, &["-num_threads", "12"])?;
     let (ab, ba) = (outfmt6(&search, &a, &b)?, outfmt6(&search, &b, &a)?);
     println!("{} and {} bytes", ab.len(), ba.len());
@@ -75,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-With LOSAT v0.2.0 (`blastn`, 12 threads, Linux x86-64, `-outfmt 6`), searching each of two *Streptomyces* genomes (cut into 43,333 and 45,124 overlapping 1,000-base pieces) against the other peaked at about 410 MB of whole-program memory with `run_collect`, 300 MB with `run`, and 200 MB with `run` after dropping the FASTA bytes and reusing one reading of each genome for both directions; the reports were byte for byte the same.
+With LOSAT v0.2.0 on Linux x86-64, two *Streptomyces* genomes, cut into 43,333 and 45,124 overlapping pieces of 1,000 bases, were searched against each other in both directions (`blastn -task blastn -dust no -max_target_seqs 1 -num_threads 12 -outfmt 6`). The whole program peaked at about 400 MiB with `run_collect`, 290 MiB with `run`, and 200 MiB with `run` when it also dropped the FASTA bytes and read each genome once. The reports were byte for byte the same.
 
 ## What `losat::api` offers
 

@@ -981,8 +981,9 @@ fn added_handles_that_read_on_find_as_those_made_at_once() {
             "gb|AB000012.1|",
             "lcl|none",
         ] {
-            let finds =
-                |handles: &AddedHandles| handles.finds(&id(text), NameBlockers::Unknown, ids_of);
+            let finds = |handles: &AddedHandles| {
+                handles.finds(&id(text), NameBlockers::Unknown, None, ids_of)
+            };
             assert_eq!(finds(&grown), finds(&made), "{text} from {from}");
         }
     }

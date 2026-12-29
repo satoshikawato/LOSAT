@@ -3242,6 +3242,7 @@ fn the_check_of_a_generated_find_counts_the_gis_of_the_record_that_is_written() 
     let make = || index_of_generated_ids(["Query_1"]);
     let query = QueryRecordRef {
         believed: None,
+        own: None,
         local_id: "Query_1",
         title: b"pq",
         length: 5,
@@ -3293,10 +3294,11 @@ fn the_check_of_a_generated_find_counts_the_gis_of_the_record_that_is_written() 
             split: false,
         };
         let run = SeenRun {
+            placements: NO_PLACEMENTS,
             can_show: false,
             known: 0..usize::MAX,
             record: &titled,
-            skipped: &no_skipped,
+            skipped: None,
             protein: true,
             writers: Some(&writers),
             shown: Default::default(),

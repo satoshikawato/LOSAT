@@ -1441,7 +1441,8 @@ pub(super) struct PrelimBlock<'a> {
     /// The initial hits that the word finder saved in the chunks of those sequences
     /// (`prelim_subject::chunk_hsp_list`), which the block's scan hands over with its results
     /// (`ScanEnd::counted`): NCBI's count holds none of a block that its scan never read.
-    /// A reference, as a counter inside the block costs `-ungapped` about 4 instructions per sequence.
+    /// A reference: a counter inside the block costs an ungapped search 2 to 4 instructions per
+    /// sequence.
     pub(super) extensions: &'a std::sync::atomic::AtomicU64,
 }
 

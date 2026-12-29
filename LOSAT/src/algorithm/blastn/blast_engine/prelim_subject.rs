@@ -936,7 +936,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
 /// saved hits counted are none, and nothing else runs for the chunk: no sort, no gapped stage and
 /// its interval tree, no HSP list, and no merge into the subject's list or best-hit filter
 /// (`collect_subject_prelim` skips both for an empty list, as NCBI's `continue` does). The empty
-/// list returned is the scratch's own buffer when the owner reuses it (`collect_subject_prelim` puts it back), as the gapped stage's empty list was.
+/// list returned is the scratch's own buffer when the owner reuses it (`collect_subject_prelim`
+/// puts it back), as the gapped stage's empty list was.
 /// LOSAT's `-verbose` line of the gapped stage (no NCBI counterpart) is still written for the
 /// chunk, with no extension. An ungapped (`-ungapped`) search makes the chunk's HSP list from its
 /// initial hits (`prelim_hsp_list::ungapped_hsp_list`); a gapped one sorts them

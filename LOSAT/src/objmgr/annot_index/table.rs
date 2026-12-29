@@ -19,7 +19,7 @@ use crate::utils::lower_bound::lower_bound_by;
 /// (`x_InitFeatTable` makes an annotation object of about 135 bytes per row: 10,000,000 rows take
 /// 1.37 GB; line RG D3-1 `om/SPEC.md` §8 row 26, §10 Q2).
 ///
-/// Less in the fuzz program: its sanitized build takes about 6 s for 2^20 rows alone, a minute for
+/// Less in the fuzz program: its sanitized build takes about 7 s for 2^20 rows alone, a minute for
 /// 10,000,000, and ten times as long on a loaded machine, which would be a false hang.
 const ROWS_LIMIT: i32 = if cfg!(losat_fuzz) {
     1 << 18

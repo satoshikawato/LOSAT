@@ -1,0 +1,122 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: z
+           3 sequences; 750 total letters
+
+
+
+Query= q
+
+Length=270
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 first                                                      452     1e-131
+BBB00002.1 other                                                      366     2e-105
+
+
+>AAA00001.1 first
+Length=270
+
+ Score = 379 bits (420),  Expect = 8e-110
+ Identities = 202/210 (96%), Gaps = 0/210 (0%)
+ Strand=Plus/Plus
+
+Query  1    TGGTGCCAGTCTTGGGCTCACCGTTCTAAAGGTTGCACCTCTATGGACATTAACTGCCAG  60
+            ||||||||||||||||||||||||||||||   |||||||||||||||||||||||||||
+Sbjct  1    TGGTGCCAGTCTTGGGCTCACCGTTCTAAAATGTGCACCTCTATGGACATTAACTGCCAG  60
+
+Query  61   TTCTACAACCCGCAGCTGAAACGTGGTCTGAACTTCCGTATTCGTTACCCGTGCTGGGCT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTCTACAACCCGCAGCTGAAACGTGGTCTGAACTTCCGTATTCGTTACCCGTGCTGGGCT  120
+
+Query  121  ATTTTCCACCTGGTTAACATTATGGTTCGTCAGTCTGACTGGATGACCGGTATTCAGATT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||   |||||||||
+Sbjct  121  ATTTTCCACCTGGTTAACATTATGGTTCGTCAGTCTGACTGGATGACCCACATTCAGATT  180
+
+Query  181  TGCTGCTCTCTGTACGACGTTGACTTCCCG  210
+            ||||||||||||||||||||||  ||||||
+Sbjct  181  TGCTGCTCTCTGTACGACGTTGTTTTCCCG  210
+
+
+ Score = 452 bits (500),  Expect = 1e-131
+ Identities = 262/270 (97%), Gaps = 0/270 (0%)
+ Strand=Plus/Plus
+
+Query  1    TGGTGCCAGTCTTGGGCTCACCGTTCTAAAGGTTGCACCTCTATGGACATTAACTGCCAG  60
+            ||||||||||||||||||||||||||||||   |||||||||||||||||||||||||||
+Sbjct  1    TGGTGCCAGTCTTGGGCTCACCGTTCTAAAATGTGCACCTCTATGGACATTAACTGCCAG  60
+
+Query  61   TTCTACAACCCGCAGCTGAAACGTGGTCTGAACTTCCGTATTCGTTACCCGTGCTGGGCT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTCTACAACCCGCAGCTGAAACGTGGTCTGAACTTCCGTATTCGTTACCCGTGCTGGGCT  120
+
+Query  121  ATTTTCCACCTGGTTAACATTATGGTTCGTCAGTCTGACTGGATGACCGGTATTCAGATT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||   |||||||||
+Sbjct  121  ATTTTCCACCTGGTTAACATTATGGTTCGTCAGTCTGACTGGATGACCCACATTCAGATT  180
+
+Query  181  TGCTGCTCTCTGTACGACGTTGACTTCCCGTGGAACTACTTCGAAGAACGTGGTCACAAC  240
+            ||||||||||||||||||||||  ||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGCTGCTCTCTGTACGACGTTGTTTTCCCGTGGAACTACTTCGAAGAACGTGGTCACAAC  240
+
+Query  241  CAGCAGCGTATTAAATTCTACACCGGTGAA  270
+            ||||||||||||||||||||||||||||||
+Sbjct  241  CAGCAGCGTATTAAATTCTACACCGGTGAA  270
+
+
+>BBB00002.1 other
+Length=270
+
+ Score = 366 bits (405),  Expect = 2e-105
+ Identities = 243/270 (90%), Gaps = 0/270 (0%)
+ Strand=Plus/Plus
+
+Query  1    TGGTGCCAGTCTTGGGCTCACCGTTCTAAAGGTTGCACCTCTATGGACATTAACTGCCAG  60
+            ||||||   |||||||||||||||   |||||||||||||||||||||||||||||||||
+Sbjct  1    TGGTGCGCTTCTTGGGCTCACCGTCAGAAAGGTTGCACCTCTATGGACATTAACTGCCAG  60
+
+Query  61   TTCTACAACCCGCAGCTGAAACGTGGTCTGAACTTCCGTATTCGTTACCCGTGCTGGGCT  120
+            |||||||||||||||||||||  ||||||||||||||||||||||     ||||  ||||
+Sbjct  61   TTCTACAACCCGCAGCTGAAAGTTGGTCTGAACTTCCGTATTCGTCTGATGTGCCCGGCT  120
+
+Query  121  ATTTTCCACCTGGTTAACATTATGGTTCGTCAGTCTGACTGGATGACCGGTATTCAGATT  180
+            |||||||||   |||||||||||||||||||||||| |||||||||||||||||||||||
+Sbjct  121  ATTTTCCACTGCGTTAACATTATGGTTCGTCAGTCTCACTGGATGACCGGTATTCAGATT  180
+
+Query  181  TGCTGCTCTCTGTACGACGTTGACTTCCCGTGGAACTACTTCGAAGAACGTGGTCACAAC  240
+            |||||||||   ||||||||||||||||||||||||   ||||||||||||||||  |||
+Sbjct  181  TGCTGCTCTAACTACGACGTTGACTTCCCGTGGAACGTTTTCGAAGAACGTGGTCGTAAC  240
+
+Query  241  CAGCAGCGTATTAAATTCTACACCGGTGAA  270
+            ||||||||||||||||||||||||||||||
+Sbjct  241  CAGCAGCGTATTAAATTCTACACCGGTGAA  270
+
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 184212
+
+
+  Database: z
+    Posted date:  Dec 28, 2026  8:52 AM
+  Number of letters in database: 750
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

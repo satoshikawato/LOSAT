@@ -399,6 +399,7 @@ pub(super) fn print_object(
         kind: TabularKind::TaxReport,
         fields: Vec::new(),
         delimiter: Vec::new(),
+        scores: Default::default(),
     };
     let subject_taxdb = match db {
         Some(_) => None,

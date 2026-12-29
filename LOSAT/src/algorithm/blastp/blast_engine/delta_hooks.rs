@@ -58,6 +58,9 @@ pub(crate) struct DeltaRun {
     /// (`open_shown_database`: `-rpsdb` does not name `-db`), which it asks before `-db`'s
     /// (`DeltaRun::scope_domain`).
     own_loader: std::sync::atomic::AtomicBool,
+    /// Whether the run looks the names of its subjects' taxids up (`looks_tax_names_up`), which the
+    /// domain database does with `-show_domain_hits` (`open_side`).
+    looks_tax_names_up: std::sync::atomic::AtomicBool,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -303,12 +306,16 @@ impl DeltaRun {
             shown_database: Mutex::new(None),
             shown_scope_cerr: Arc::default(),
             own_loader: std::sync::atomic::AtomicBool::new(false),
+            looks_tax_names_up: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    /// The application's settings, given by the command line before the first domain search.
-    pub(super) fn set_settings(&self, settings: ApplicationSettings) {
+    /// The application's settings and whether the run looks the names of its subjects' taxids up
+    /// (`looks_tax_names_up`), given by the command line before the first domain search.
+    pub(super) fn set_settings(&self, settings: ApplicationSettings, looks_tax_names_up: bool) {
         *self.settings.lock().expect("deltablast's settings") = Some(settings);
+        self.looks_tax_names_up
+            .store(looks_tax_names_up, std::sync::atomic::Ordering::Relaxed);
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
@@ -585,11 +592,27 @@ impl DeltaRun {
             other_outfmts: &[],
             html_posts: None,
         };
-        let mut database =
-            open_search_database(&args, &mut resolved, None, settings, &mut outputs, archive)?
-                .ok_or_else(|| {
-                    anyhow!("LOSAT internal error: deltablast opened no domain database")
-                })?;
+        let mut database = open_search_database(
+            &args,
+            &mut resolved,
+            None,
+            settings,
+            &mut outputs,
+            archive,
+            &mut super::HeldBlastp::default(),
+        )?
+        .ok_or_else(|| anyhow!("LOSAT internal error: deltablast opened no domain database"))?
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259,360-380
+        // The run's rule in place of that of a call without formats: `-show_domain_hits`
+        // puts the domain database in the scope, whose loader then looks names up where a
+        // report, a prefetch or a PSSM of the run loads a subject; without it no loader
+        // reads the domain database.
+        .reading_tax_names(
+            self.options.show_domain_hits
+                && self
+                    .looks_tax_names_up
+                    .load(std::sync::atomic::Ordering::Relaxed),
+        );
         // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:307-308
         // NCBI's warning of a UTF8String header comes once per process, of `-db`'s reads or of
         // the domain database's (the domain search's, a domain section's): the two databases have

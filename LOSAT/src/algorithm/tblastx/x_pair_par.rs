@@ -1377,8 +1377,8 @@ enum XUnitOutputs {
 /// The per-subject inputs of `XPairPar::run_subject_units` and `XPairPar::merge_subject` (the
 /// values the reference loop reads).
 pub(super) struct XSubject<'a> {
-    pub s_frames_preliminary: &'a [QueryFrame],
-    pub s_frames: &'a [QueryFrame],
+    pub s_frames_preliminary: &'a [OwnedFrame],
+    pub s_frames: &'a [OwnedFrame],
     pub contexts: &'a [QueryContext],
     pub cutoff_scores: &'a [i32],
     pub x_dropoff_per_context: &'a [i32],
@@ -3418,7 +3418,7 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
         // SAFETY: context_of returns an index below num_contexts == contexts.len().
         let ctx = unsafe { h.contexts.get_unchecked(ctx_idx) };
         let q_raw = query_offset.wrapping_sub(ctx.frame_base as u32) as usize;
-        let query_full = &ctx.aa_seq;
+        let query_full = ctx.aa_seq.as_slice();
         let query = &query_full[1..query_full.len() - 1];
 
         // Reject hits whose earlier partner lies before the start of the current query context.

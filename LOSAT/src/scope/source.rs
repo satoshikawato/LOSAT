@@ -35,6 +35,20 @@ pub(super) struct Holders {
 }
 
 impl Source {
+    pub(super) fn of_loader(loader: u8) -> Self {
+        Self {
+            loader: Some(loader),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn of_queries() -> Self {
+        Self {
+            editable: true,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn take(&mut self, process: &mut Process, bioseq: BioseqId) {
         let handles = &process.bioseq(bioseq).handles;
         let holders = handles.first().and_then(|handle| self.index.get(handle));

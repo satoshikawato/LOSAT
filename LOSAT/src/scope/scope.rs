@@ -157,14 +157,7 @@ impl Scopes {
         self.scopes.push(Scope::default());
         let scope = self.scopes.len() - 1;
         for &(priority, loader) in loaders {
-            self.add_source(
-                scope,
-                priority,
-                Source {
-                    loader: Some(loader),
-                    ..Source::default()
-                },
-            );
+            self.add_source(scope, priority, Source::of_loader(loader));
         }
         scope
     }
@@ -199,14 +192,7 @@ impl Scopes {
     /// unresolved id; a later one re-opens its own ids (OM/scope_impl.cpp:984-1057, 1115-1126).
     pub(crate) fn add_query(&mut self, scope: ScopeId, number: u32, record: Record) -> BioseqId {
         if !self.scopes[scope].queries_open {
-            self.add_source(
-                scope,
-                QUERIES,
-                Source {
-                    editable: true,
-                    ..Source::default()
-                },
-            );
+            self.add_source(scope, QUERIES, Source::of_queries());
             self.scopes[scope].queries_open = true;
             self.scopes[scope].stamp += 1;
         }

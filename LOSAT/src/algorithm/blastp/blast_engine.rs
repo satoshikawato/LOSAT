@@ -13525,6 +13525,13 @@ fn check_subject_finds(
                         // Seq-ids that LOSAT does not follow (`has_unfollowed_ids`) refuse the run:
                         // its reports write one, of whatever record or query.
                         PairUse::LookedUp if types_apart => checked?,
+                        // The scope takes the record itself, and reads the later queries of its id as it.
+                        PairUse::LookedUp
+                            if (scopes.run())
+                                .is_read_later(subject.alignment_id(), scopes.first() + query) =>
+                        {
+                            checked?
+                        }
                         // Else a find that is not noted tells nothing (`record_find_untold`).
                         PairUse::LookedUp => {}
                     }

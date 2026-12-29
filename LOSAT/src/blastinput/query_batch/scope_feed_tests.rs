@@ -1020,7 +1020,8 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
         of_name("gb|KCW99999.1|KCNA"),
         of_name("gb|KCW99999.1|KCNB"),
     ] {
-        let of_record = |outfmt| read_untold(&[outfmt], false, &pair, &[record.clone()]);
+        let of_record =
+            |outfmt| read_untold(&[outfmt], false, &pair, std::slice::from_ref(&record));
         assert_eq!(
             [0, 18, 6, 15].map(of_record),
             [[0, 0], [0, 0], [0, 1], [0, 1]],

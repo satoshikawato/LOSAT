@@ -2670,8 +2670,19 @@ impl SubjectFinds {
             let met = match scope.collision(ids, "subject") {
                 Collision::Differs { id } => id,
                 // The repeat is of a batch that the scope does not hold yet (the read before the
-                // search met it): a query that the id matches weakly is found as any other.
-                Collision::Shared(_) if found.is_some_and(|find| find.found.weak()) => 0,
+                // search met it): a query that the id matches weakly is found as any other, but by the
+                // Seq-align id one of the run's first batch alone: a report before may have looked that id up.
+                Collision::Shared(_)
+                    if found.is_some_and(|find| {
+                        find.found.weak()
+                            && !(find.own
+                                && queries
+                                    .first_holder(&keys.weak)
+                                    .is_some_and(|first| first >= read.start))
+                    }) =>
+                {
+                    0
+                }
                 // The record repeats a query: another query that its id matches weakly may be what
                 // the first lookup took, before the repeat was read.
                 Collision::Shared(_) => {
@@ -5971,6 +5982,12 @@ impl QueryScopes {
         (crate::seqid::relation::OwnKeys::of(id).keys().iter())
             .filter_map(|&key| self.adding.index.first_holder(key))
             .min()
+    }
+
+    /// Whether every query with an own key of the Seq-id `id` comes after the batch of the searched
+    /// query `query`: a lookup of `id` at that one's report finds none.
+    pub(crate) fn is_read_later(&self, id: &crate::seqid::ParsedSeqId, query: usize) -> bool {
+        (self.first_with_own_key(id)).is_some_and(|first| first >= self.read_records_of(query))
     }
 
     /// What the resolution of a batch's `-subject` finds asks of the queries read

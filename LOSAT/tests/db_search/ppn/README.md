@@ -263,3 +263,6 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   the one record of `sp_latearch.faa` and `sn_latearch.fna`. `readyet` (`qp_readyet.faa`) `gi|7|gb|KCW99999|KCNB` and `gb|KCW99999.1|KCNA`,
   for `gb|KCW99999|` of `sp_readyet.faa`, whose first 50 residues are the first query's.
   `movedname` (`qn_movedname.fna`) the first and the last query of `movedlate`.
+- Added 2026-12-30 (random letters, Python `random.Random('ST3M cut')`): `cutlater` (`qp_cutlater.faa`) `lcl|a`, whose letters hold those of both
+  records of `sp_cutlater.faa`, and `gnl|DBX|5` twice with other letters, for the records `gnl|DBX|5` and `lcl|r`. `verlater`
+  (`qn_verlater.fna`) `lcl|m`, `gb|KCW99999.1|` and `gb|KCW99999|KCNB`, the one record of `sn_verlater.fna`.

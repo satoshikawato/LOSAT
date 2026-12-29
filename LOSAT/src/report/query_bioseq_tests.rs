@@ -2748,9 +2748,9 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
     }
     // Of a record of one line of the same accession (`pir||AB12` for `pir|AB12|`: `AB12` for both)
     // `sallacc` is the same and `sallseqid` not; SAM lists it as another subject with `SR`.
-    let sam = |reference| FoundWriter::Sam {
+    let sam = |subject_reference| FoundWriter::Sam {
         target_letters: false,
-        reference,
+        subject_reference,
     };
     let (stored, weak) = (
         db_record(&[("pir|AB12|", "subject", None)]),
@@ -8993,7 +8993,7 @@ fn a_later_calls_first_lookup_reads_on_from_the_call_before() {
         check(
             &mut seen,
             &sequence,
-            Named::Record(&id("lcl|named")),
+            Named::Record(&id("lcl|named"), OfSeveral::Refused),
             (query, 0),
             &ReportedHsps {
                 num_ident: 1,
@@ -9237,7 +9237,7 @@ fn an_archive_that_lacks_a_synonym_warning_is_refused_beside_a_find() {
                 let mut scopes = noting_scopes("BLASTN").with_query_range(Some(range));
                 scopes.add_batch(&read, &[false; 3], 0).unwrap();
                 let shown = scopes.ids_under_range().unwrap();
-                let refuses_find = find && shown.refuses_find(FindOf::Reports);
+                let refuses_find = find && shown.refuses_find(FindOf::Reports, NamesIn::default());
                 assert!(!refuses_find, "{queries:?} {other}");
                 let mut seen = FoundShown::default();
                 seen.note_dusted(0, [true, true, false], &scopes);
@@ -12305,6 +12305,7 @@ fn an_earlier_batchs_own_record_hides_no_query_of_the_batch_from_one_batchs_form
         let checked = |writers: &FoundWriters<'_>| {
             let mut seen = FoundShown::default();
             let run = SeenRun {
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &held,
@@ -12556,7 +12557,7 @@ fn found_by_reporter(
     let oid = || crate::seqdb::OidMap::unrestricted().oid(7);
     let sequence = subject(sequence);
     let named = match is_record {
-        true => Named::Record(sequence.alignment_id()),
+        true => Named::Record(sequence.alignment_id(), OfSeveral::Refused),
         false => Named::Database(&oid),
     };
     let (mut seen, mut start, mut shown) = (FoundShown::default(), 0, String::new());

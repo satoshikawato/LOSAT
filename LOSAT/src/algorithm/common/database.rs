@@ -3415,8 +3415,10 @@ impl PrefetchFormat {
     /// The view `seen` of a database search's finds as the format's own run reads them at a batch's
     /// prefetch and at the reads of its reports one by one: outfmt 5's formatter keeps its scope,
     /// and so the queries of the batches before, for the run; every other format's holds one
-    /// batch's. The one choice of that scope for the texts of a call's first format, and of a later
-    /// one that prefetches where the first does not, in BLASTN and TBLASTX.
+    /// batch's. The one choice of that scope in BLASTN and TBLASTX: for the texts and the stop of
+    /// the call's first format, and of a later one that prefetches where the first does not
+    /// (`FormatBatches::later_prefetch`), of which TBLASTX asks the stop alone
+    /// (`tblastx::database::refuse_later_stop`).
     pub(crate) fn own_scope(
         self,
         seen: crate::report::query_bioseq::FoundFrom<'_>,

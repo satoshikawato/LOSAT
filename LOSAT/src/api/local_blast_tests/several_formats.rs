@@ -336,17 +336,22 @@ fn a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides() {
     }
     let database = multidb(&["ldan", "ldqn"]);
     let query = multidb(&["mix2_q.fna"]);
-    let argv = [
-        "losat", "blastn", "-query", &query, "-db", &database, "-evalue", "1e-10",
-    ];
     let (xml, table, seq_annot) = (("5", false), ("6", true), ("8", false));
-    assert_owned_formats_as_alone(&argv, &[xml, table]);
-    assert_owned_formats_as_alone(&argv, &[table, xml]);
-    assert_owned_formats_as_alone(&argv, &[seq_annot, xml, table]);
     // A table of fields that read nothing of a sequence: its prefetch stops alike.
     let query_fields = ("6 qseqid evalue", true);
-    assert_owned_formats_as_alone(&argv, &[xml, query_fields]);
-    assert_owned_formats_as_alone(&argv, &[query_fields, xml]);
+    for program in ["blastn", "tblastx"] {
+        eprintln!("{program}");
+        let argv = [
+            "losat", program, "-query", &query, "-db", &database, "-evalue", "1e-10",
+        ];
+        assert_owned_formats_as_alone(&argv, &[xml, table]);
+        assert_owned_formats_as_alone(&argv, &[table, xml]);
+        // Outfmt 5's own prefetch, after a format without one, asks its own scope.
+        assert_owned_formats_as_alone(&argv, &[seq_annot, xml]);
+        assert_owned_formats_as_alone(&argv, &[seq_annot, xml, table]);
+        assert_owned_formats_as_alone(&argv, &[xml, query_fields]);
+        assert_owned_formats_as_alone(&argv, &[query_fields, xml]);
+    }
 }
 
 /// [`a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides`] for outfmt 8, which NCBI

@@ -109,4 +109,21 @@ describe('the digests of the blocks of a chosen file', () => {
     expect(await digests(bytesOf(3, 1), 8)).toHaveLength(1);
     expect(started).toBe(2);
   });
+
+  it('come from as many workers as are asked at once, at most as many as told, and from one while each waits for the last', async () => {
+    let started = 0;
+    const digests = blockDigestsOver(() => {
+      started++;
+      const { ends } = endpointPair();
+      serveRpc(ends[1], hashService(), HASH_METHODS);
+      return ends[0];
+    }, 3);
+    await digests(bytesOf(10, 1), 8);
+    await digests(bytesOf(10, 2), 8);
+    expect(started).toBe(1);
+    const parts = [1, 2, 3, 4, 5].map((seed) => bytesOf(10, seed));
+    const expected = parts.map((part) => createHash('sha256').update(part).digest('hex'));
+    expect((await Promise.all(parts.map((part) => digests(part, 16)))).flat()).toEqual(expected);
+    expect(started).toBe(3);
+  });
 });

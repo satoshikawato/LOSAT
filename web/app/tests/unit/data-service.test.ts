@@ -78,6 +78,23 @@ describe('DataService sources and record tables', () => {
     ]);
   });
 
+  it('takes the SHA-256 of a run input once for all runs of it', async () => {
+    let taken = 0;
+    const { data } = service({ digest: async (bytes) => (taken++, sha256Hex(bytes)) });
+    const source = await data.addSource(new File(['>a\nACGT\n>b\nGGCC\n'], 'q.fa'));
+    const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
+    const input = await data.buildRunInput([revision.revisionId]);
+    expect(input.sha256).toBe(await sha256Hex(input.bytes));
+    expect(await data.buildRunInput([revision.revisionId])).toEqual(input);
+    expect(taken).toBe(1);
+    // Two of it, and a part of it, are other inputs.
+    const twice = await data.buildRunInput([revision.revisionId, revision.revisionId]);
+    expect(twice.sha256).toBe(await sha256Hex(twice.bytes));
+    const part = await data.buildRunInput([(await data.reviseDataset(revision.revisionId, [1])).revisionId]);
+    expect(part.sha256).toBe(await sha256Hex(part.bytes));
+    expect(taken).toBe(3);
+  });
+
   // Line WUX (2026-12-01): NCBI pdbaa as a subject (100.9 MB, 156,894 records, deflines up to 168,784 characters, with ^A
   // between the titles) stayed on "Reading the records…" with no change for 11-19 s: the data layer took a SHA-256 of
   // every record, which nothing read, and kept and sent every record's residue counts, where the page reads only the kind

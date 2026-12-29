@@ -6,7 +6,7 @@
 //   holds the thread that calls `crypto.subtle.digest` for the whole digest (about 17 ms for 8 MiB, 2026-12-29).
 import { UnavailableError } from 'losat';
 import type { PartHashing, StartHashing } from '../data/counts-store';
-import type { BlockDigests } from '../data/source-file';
+import { DIGESTS_AT_ONCE, type BlockDigests } from '../data/source-file';
 import { HASH_METHODS, type HashService } from './hash-service';
 import { rpcClient, type RpcEndpoint } from './rpc';
 
@@ -34,23 +34,43 @@ export const workerHashing: StartHashing = (state) => {
 /** Why the reading of a chosen file fails when the hash worker's script could not be loaded or did not start: no fault of the file. */
 export const HASH_NOT_STARTED = 'LOSAT could not start the part that checks the chosen files';
 
+/** A hash worker, and how many of its digests are not made yet. */
+interface Served {
+  readonly service: HashService;
+  asked: number;
+}
+
 /**
- * The digests of blocks served behind the endpoint that `start` gives, which the first of them starts; one that could not start
- * fails the digests asked of it with an UnavailableError, and the next one starts another.
+ * The digests of blocks served behind the endpoints that `start` gives, at most `most` of them: a call goes to one that has no
+ * other to answer, else to a new one, else to the one with the fewest. One that could not start fails the digests asked of it
+ * with an UnavailableError, and a later call starts another.
  */
-export function blockDigestsOver(start: () => RpcEndpoint): BlockDigests {
-  let service: HashService | undefined;
-  return (bytes, blockBytes) => {
-    service ??= rpcClient<HashService>(start(), HASH_METHODS, {
+export function blockDigestsOver(start: () => RpcEndpoint, most = 1): BlockDigests {
+  const served = new Set<Served>();
+  const add = () => {
+    const service = rpcClient<HashService>(start(), HASH_METHODS, {
       notStarted: () => new UnavailableError(HASH_NOT_STARTED),
-      onEnd: () => (service = undefined),
+      onEnd: () => served.delete(added),
     });
-    return service.blockDigests(bytes, blockBytes);
+    const added: Served = { service, asked: 0 };
+    served.add(added);
+    return added;
+  };
+  return async (bytes, blockBytes) => {
+    let least: Served | undefined;
+    for (const each of served) if (least === undefined || each.asked < least.asked) least = each;
+    const one = least === undefined || (least.asked > 0 && served.size < most) ? add() : least;
+    one.asked++;
+    try {
+      return await one.service.blockDigests(bytes, blockBytes);
+    } finally {
+      one.asked--;
+    }
   };
 }
 
-/** The digests of blocks in a hash worker that is kept from the first of them on. */
-export const workerBlockDigests: BlockDigests = blockDigestsOver(() => startHashWorker() as unknown as RpcEndpoint);
+/** The digests of blocks in hash workers that are kept from the first of them on; a run's file read whole has several at once. */
+export const workerBlockDigests: BlockDigests = blockDigestsOver(() => startHashWorker() as unknown as RpcEndpoint, DIGESTS_AT_ONCE);
 
 function startHashWorker(): Worker {
   return new Worker(new URL('./hash-worker.ts', import.meta.url), { type: 'module', name: 'losat-hash' });

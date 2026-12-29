@@ -3,7 +3,7 @@ import { sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
 import { ChangedFileError, changedFileMessage, currentFile } from '../../src/domain/chosen-file';
 import { DataService } from '../../src/infra/data/data-service';
-import { SourceFile, type BlockDigests } from '../../src/infra/data/source-file';
+import { DIGESTS_AT_ONCE, SourceFile, type BlockDigests } from '../../src/infra/data/source-file';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
@@ -154,6 +154,27 @@ describe('the pieces that a check reads of a chosen file', () => {
     process.off('unhandledRejection', heard);
     expect(unhandled).toEqual([]);
     await expect(pieces.next()).rejects.toBeInstanceOf(ChangedFileError);
+  });
+
+  it('of a file read whole have a few digests made at a time, and no more once one of them fails', async () => {
+    let open = 0;
+    let most = 0;
+    let asked = 0;
+    const { file, source } = reading('ACGT'.repeat(10), async (bytes, blockBytes) => {
+      asked++;
+      most = Math.max(most, ++open);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      open--;
+      return servedBlockDigests(bytes, blockBytes);
+    });
+    expect(decoder.decode(await source.whole())).toBe('ACGT'.repeat(10));
+    expect(asked).toBe(20);
+    expect(most).toBe(DIGESTS_AT_ONCE);
+    asked = 0;
+    file.now = `T${file.now.slice(1)}`;
+    await expect(source.whole()).rejects.toBeInstanceOf(ChangedFileError);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked).toBeLessThan(2 * DIGESTS_AT_ONCE);
   });
 
   it('keep no digest that the page had no memory for: the block can be read again', async () => {

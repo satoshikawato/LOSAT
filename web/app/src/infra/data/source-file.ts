@@ -9,8 +9,9 @@ import { pageMemory } from './input-memory';
 /** The digest of each block of `blockBytes` of `bytes` (the last may be shorter), in order. Takes the buffer of `bytes`. */
 export type BlockDigests = (bytes: Uint8Array<ArrayBuffer>, blockBytes: number) => Promise<readonly string[]>;
 
-/** The most blocks of a file read whole that are copied at a time for their digests. */
-const COPIED_BLOCKS = 4;
+/** How many digests of a file read whole are asked for at a time, each of a copy of at most `COPIED_BLOCKS` blocks. */
+export const DIGESTS_AT_ONCE = 4;
+const COPIED_BLOCKS = 1;
 
 export class SourceFile {
   /** The digest of each block of `blockBytes`, from its first reading; none are kept of a file in memory (`onDisk` false). */
@@ -46,10 +47,22 @@ export class SourceFile {
   async whole(): Promise<Uint8Array> {
     const bytes = await this.read(0, this.blockCount);
     const most = COPIED_BLOCKS * this.blockBytes;
-    // The bytes are the reader's to keep: the digests take copies.
-    for (let from = 0; this.onDisk && from < bytes.length; from += most) {
-      await this.same(from / this.blockBytes, await pageMemory(async () => bytes.slice(from, from + most)));
-    }
+    if (!this.onDisk) return bytes;
+    // The bytes are the reader's to keep: the digests take copies. A digest that fails ends the others at their next copy.
+    let from = 0;
+    const digest = async () => {
+      while (from < bytes.length) {
+        const at = from;
+        from += most;
+        try {
+          await this.same(at / this.blockBytes, await pageMemory(async () => bytes.slice(at, at + most)));
+        } catch (error) {
+          from = bytes.length;
+          throw error;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: DIGESTS_AT_ONCE }, digest));
     return bytes;
   }
 

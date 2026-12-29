@@ -255,6 +255,8 @@ export class DataService implements DataGateway {
   private readonly sources = new Map<string, SourceFile>();
   private readonly firstScans = new Map<string, FirstScan>();
   private readonly revisions = new Map<string, DatasetRevision>();
+  /** The SHA-256 of the run input of revisions, by their IDs: a later run of them has the same bytes, or a ChangedFileError (SourceFile). */
+  private readonly runDigests = new Map<string, string>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
   /** The readings of records in progress (`openResidues`). */
@@ -394,9 +396,12 @@ export class DataService implements DataGateway {
   async buildRunInput(revisionIds: readonly string[]): Promise<RunInput> {
     return pageMemory(async () => {
       const { bytes, parts, assembled } = await this.assembleRunInput(revisionIds);
+      const key = revisionIds.join(' ');
+      const sha256 = this.runDigests.get(key) ?? (await this.deps.digest(bytes));
+      this.runDigests.set(key, sha256);
       return {
         bytes,
-        sha256: await this.deps.digest(bytes),
+        sha256,
         records: includedKeys(parts.map(({ revision }) => revision)),
         ...includedPlaces(parts),
         ...(assembled ? { assembled: true } : {}),
@@ -630,6 +635,7 @@ export class DataService implements DataGateway {
   async dropSource(sourceId: string): Promise<void> {
     this.sources.delete(sourceId);
     this.firstScans.delete(sourceId);
+    this.runDigests.clear();
     for (const [revisionId, revision] of this.revisions) {
       if (revision.sourceId === sourceId) {
         this.revisions.delete(revisionId);

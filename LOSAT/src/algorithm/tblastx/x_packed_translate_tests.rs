@@ -89,8 +89,7 @@ fn every_loop_gives_the_residues_of_the_codons_from_any_byte() {
         fn(&[u8], usize, usize, &XCodonTables, &mut [u8], &mut [u8]) -> usize,
         [fn(&[u8], usize, usize, &XCodonTables, &mut [u8]) -> usize; 2],
     );
-    let mut loops: Vec<Loop> = Vec::new();
-    loops.extend([
+    let by_switch: [Loop; 2] = [
         (
             "words",
             |p, f, n, t, plus, minus| x_phase_residues(p, f, n, t, plus, minus, false),
@@ -107,7 +106,9 @@ fn every_loop_gives_the_residues_of_the_codons_from_any_byte() {
                 |p, f, n, t, out| x_phase_one::<true>(p, f, n, t, out, true),
             ],
         ),
-    ]);
+    ];
+    let mut loops: Vec<Loop> = Vec::new();
+    loops.extend(by_switch);
     // The vector loops alone: they return the codons they wrote.
     #[cfg(target_arch = "x86_64")]
     if x_avx2_available() {

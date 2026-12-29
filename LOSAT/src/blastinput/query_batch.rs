@@ -2881,7 +2881,7 @@ impl SubjectFinds {
             }
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
             if let (Some(item), Some(query), true) = (item, query, own && seq_aligns) {
-                if scopes.is_some_and(|scopes| scopes.gives_other_type(&query.best)) {
+                if scopes.is_some_and(|scopes| scopes.gives_other_type(ids, &query.best)) {
                     resolved.retyped.push((item, named.clone()));
                 }
             }
@@ -4546,10 +4546,15 @@ impl QueryScopes {
         types.mixed().is_some()
     }
 
-    /// Whether NCBI writes the handle of the Seq-id `id` of a query with another type than its own
-    /// (`mask_handle::InfoTypes::gives_other_type`).
-    fn gives_other_type(&self, id: &crate::seqid::ParsedSeqId) -> bool {
-        self.lock_types().gives_other_type(id)
+    /// Whether NCBI writes the handle of the Seq-id `id` of a query with another type than its own,
+    /// which the ids `record` of a `-subject` record or of one before gave its info
+    /// (`mask_handle::InfoTypes::gives_other_type`; the scope reads the records before the queries).
+    fn gives_other_type(
+        &self,
+        record: &[crate::seqid::ParsedSeqId],
+        id: &crate::seqid::ParsedSeqId,
+    ) -> bool {
+        self.lock_types().gives_other_type(record, id)
     }
 
     fn lock_types(&self) -> std::sync::MutexGuard<'_, crate::seqid::mask_handle::InfoTypes> {

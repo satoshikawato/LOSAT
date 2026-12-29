@@ -504,10 +504,14 @@ impl InfoTypes {
         }
     }
 
-    /// Whether NCBI gives the handle of `id` the type of another Seq-id, which made its info before.
-    pub(crate) fn gives_other_type(&self, id: &ParsedSeqId) -> bool {
-        let info = packed_genbank_family(id).and_then(|family| self.infos.get(&family));
-        info.is_some_and(|info| info.first != id.alternative())
+    /// Whether NCBI gives the handle of `id` another type than its own, where one of the ids `before`
+    /// has its info and was noted before it: that of the first Seq-id noted of the info.
+    pub(crate) fn gives_other_type(&self, before: &[ParsedSeqId], id: &ParsedSeqId) -> bool {
+        let Some(family) = packed_genbank_family(id) else {
+            return false;
+        };
+        (before.iter()).any(|id| packed_genbank_family(id) == Some(family))
+            && (self.infos.get(&family)).is_some_and(|info| info.first != id.alternative())
     }
 
     /// The Seq-id of another type than the one that made its info, of the first info with two types

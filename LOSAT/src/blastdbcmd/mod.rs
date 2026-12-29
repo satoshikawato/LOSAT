@@ -294,14 +294,16 @@ fn run_body(
         let protein = db.seqtype() == SeqType::Protein;
         return retrieve::process(&db, args, diag, stdin, out, None, protein);
     }
-    // NCBI prints the date bytes of the index file; the reader keeps them as text
-    // (`SeqDb::date`), with U+FFFD for bytes that are not UTF-8.
-    if db.date().contains('\u{fffd}') {
-        return diag.refuse(&refusal(&format!(
-            "{}: the date of the database is not UTF-8 text",
-            String::from_utf8_lossy(&name)
-        )));
-    }
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:545-553
+    // NCBI's `GetDate` throws amid the first lines where the volumes' dates differ and one does
+    // not read (probes N525-N548 of line BDC).
+    let date = match db.date() {
+        Ok(date) => date,
+        Err(exception) => {
+            let reason = crate::wording::quoted_ncbi_message(exception.get_msg());
+            return diag.refuse(&date_refusal(&name, &reason));
+        }
+    };
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-558
     // The longest length is printed after the title, but NCBI's open read it
     // (seqdbfile.cpp:206): one past the mapping of an index file is refused before the
@@ -317,7 +319,7 @@ fn run_body(
         Err(error) => return database_error(diag, error),
     };
     let mut text = CutBuffer::default();
-    write_info_head(&mut text, &db, totals);
+    write_info_head(&mut text, &db, date, totals);
     let masks = db
         .mask_algorithms()
         .and_then(|algorithms| algorithms.descriptions());
@@ -344,6 +346,16 @@ fn run_body(
 /// LOSAT's refusal of a database (`algorithm::common::database::refusal`).
 fn refusal(reason: &str) -> String {
     crate::algorithm::common::database::refusal(reason, PROGRAM).to_string()
+}
+
+/// LOSAT's refusal of the database `name` whose date NCBI does not read for `reason`: NCBI's
+/// exception names its source files (PD-LOSAT-BLASTDBCMD-DEVIATIONS, Scope).
+fn date_refusal(name: &[u8], reason: &str) -> String {
+    refusal(&format!(
+        "{}: NCBI does not read the date of the database ({reason}) and ends with an exception \
+         that names its source files (exit status 255)",
+        String::from_utf8_lossy(name)
+    ))
 }
 
 /// LOSAT's refusal of a `-out` that LOSAT Web does not write (`OutputFile::Refused`), in the words
@@ -396,7 +408,7 @@ pub(super) fn write_alias_cerr(db: &SeqDb, diag: &mut Diag) {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-573
-/// The text of `-info` for `db` up to its filtering algorithms.
+/// The text of `-info` for `db`, whose date is `date`, up to its filtering algorithms.
 ///
 /// The counts are `GetNumSeqs` and `GetTotalLength` of the database opened without a list:
 /// the walks of the alias tree, or the scan of the included OIDs that an alias file's
@@ -408,7 +420,7 @@ pub(super) fn write_alias_cerr(db: &SeqDb, diag: &mut Diag) {
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:545-558
 /// Each string and number is one of NCBI's insertions, each line end an `endl`.
-fn write_info_head(out: &mut CutBuffer, db: &SeqDb, (total, longest): (u64, u64)) {
+fn write_info_head(out: &mut CutBuffer, db: &SeqDb, date: &[u8], (total, longest): (u64, u64)) {
     let letters: &[u8] = match db.seqtype() {
         SeqType::Protein => b"residues",
         SeqType::Nucleotide => b"bases",
@@ -425,7 +437,7 @@ fn write_info_head(out: &mut CutBuffer, db: &SeqDb, (total, longest): (u64, u64)
     out.endl();
     out.endl();
     out.insertion(b"Date: ");
-    out.insertion(db.date().as_bytes());
+    out.insertion(date);
     out.insertion(b"\tLongest sequence: ");
     // `GetMaxLength` is NCBI's `int` of the index files' longest length (0 for one of 2^31 or
     // more, `SeqDb::max_length`), or of the scan's, which a nucleotide of 2^31 bases or more

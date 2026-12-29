@@ -8,13 +8,14 @@ use crate::ncbi_app::files::OutputDevice;
 use crate::report::ostream::StreamEnd;
 use crate::seqdb::date::iso8601_date_time;
 use crate::seqdb::{SearchPath, SeqDb, SeqType};
+use crate::wording::quoted_ncbi_message;
 use crate::writedb::cout::cout;
 use crate::writedb::metadata::{
     db_files_metadata, ended_file, metadata_user_path, write_metadata, DbMetadata,
 };
 use crate::writedb::ofstream::OfStream;
 
-use super::{database_error, refusal, Diag};
+use super::{database_error, date_refusal, Diag};
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1206-1222
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1705-1747
@@ -46,15 +47,13 @@ pub(super) fn metadata(
             },
         )
         .collect();
-    let last_updated = match iso8601_date_time(db.date()) {
+    let last_updated = match db
+        .date()
+        .map_err(|exception| quoted_ncbi_message(exception.get_msg()))
+        .and_then(iso8601_date_time)
+    {
         Ok(text) => text,
-        Err(reason) => {
-            return diag.refuse(&refusal(&format!(
-                "{}: NCBI does not read the date of the database ({reason}) and ends with \
-                 an exception that names its source files (exit status 255)",
-                String::from_utf8_lossy(name)
-            )))
-        }
+        Err(reason) => return diag.refuse(&date_refusal(name, &reason)),
     };
     let is_protein = db.seqtype() == SeqType::Protein;
     let (volumes, alias_files) = match SeqDb::volume_and_alias_paths(name, db.seqtype(), path) {

@@ -1067,7 +1067,6 @@ pub(super) fn gapped_hsp_list(
     } = gapped;
     let &PrelimBatch {
         verbose,
-        query_contexts,
         query_concat_length,
         parallel_pool,
         x_qgroup_batch,

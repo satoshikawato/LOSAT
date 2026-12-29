@@ -3,18 +3,19 @@
 //! and each block's results go to the hit lists in that order while the threads go on with the
 //! next blocks (`x_bnstream::search_in_order`, the driver of the `-subject` path's
 //! LOSAT_X_BNSTREAM; with `LOSAT_X_BNHANDANY=0` one of the threads, the owner, hands them over,
-//! and by default a thread that has stored a block's results, below). A thread claims a block only while it is
-//! fewer than `X_BNDBSTREAM_BLOCKS_PER_THREAD` x threads blocks past the last one handed over, so
-//! that at most that many blocks' results wait to be handed over. A thread that waits (for room
-//! in the window, or with `=0` the owner for the next block) runs the pool's pending jobs first
+//! and by default one of the threads, the last holder of the hand-over where it can, below). A
+//! thread claims a block only while it is fewer than `X_BNDBSTREAM_BLOCKS_PER_THREAD` x threads
+//! blocks past the last one handed over, so that at most that many blocks' results wait to be
+//! handed over. A thread that waits (for room in the window, or with `=0` the owner for the next
+//! block) runs the pool's pending jobs first
 //! (`search_in_order`'s `assist`): the chunks of a long sequence that a search hands out (a nested
 //! parallel stage) are searched by the waiting threads too, as the idle workers of the rounds'
 //! `par_iter` search them.
-//! With LOSAT_X_BNHANDANY (`x_bnstream.rs`, on unless it is `0`) no thread is the owner: a thread
-//! that has stored a block's results hands over those of the block at the start of the window and
-//! of the blocks after it that are there, in the same order (the thread that did so last, another
-//! one where half a window waits or it finds no block to claim); a thread with no block left
-//! leaves instead of waiting for the others' results.
+//! With LOSAT_X_BNHANDANY (`x_bnstream.rs`, on unless it is `0`) no thread is the owner: one of
+//! the threads hands over the results of the block at the start of the window and of the blocks
+//! after it that are there, in the same order (the thread that did so last, or another one where
+//! half a window is claimed or it finds no block to claim); a thread with no block left leaves
+//! instead of waiting for the others' results.
 //!
 //! EXPERIMENT (LOSAT_X_BNDBWIDE, a switch of the strict set: on unless it is `0`): the window is
 //! `X_BNDBWIDE_BLOCKS_PER_THREAD` x threads blocks, and it narrows to

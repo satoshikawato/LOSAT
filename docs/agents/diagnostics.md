@@ -1634,9 +1634,9 @@ Rebuilding less:
   (perf/bn-db-stream, evidence at the end of this entry): on unless it is `0`;
   acts only where a `-db` search runs its preliminary stage on the pool: more than one thread) the parallel preliminary
   stage of `-db` has no rounds: the threads claim the blocks once each in ordinal order, and each block's results go to
-  the hit lists in that order while the threads search the next blocks (handed over by a thread that has stored
-  results with `LOSAT_X_BNHANDANY`, see its entry; by one of the threads, the owner, with its `=0`), at most 2 blocks per thread
-  past the last one handed over (16 with `LOSAT_X_BNDBWIDE`; `blastn/blast_engine/x_db_stream.rs`, exactness argument in its header; the driver is
+  the hit lists in that order while the threads search the next blocks (handed over by any one of the
+  threads with `LOSAT_X_BNHANDANY`, see its entry; by one fixed thread, the owner, with its `=0`), at most
+  2 blocks per thread past the last one handed over (16 with `LOSAT_X_BNDBWIDE`; `blastn/blast_engine/x_db_stream.rs`, exactness argument in its header; the driver is
   `x_bnstream::search_in_order`, that of the `-subject` path's `LOSAT_X_BNSTREAM`, here with its `assist`: a thread
   that waits for room in the window, or with `LOSAT_X_BNHANDANY=0` the owner for the next block, runs the pool's
   pending jobs first, such as the chunks of a long sequence that another thread's search hands out). The blocks are
@@ -1829,12 +1829,12 @@ Rebuilding less:
 - `LOSAT_X_BNHANDANY=1` (BLASTN, every task, `-subject` with `LOSAT_X_BNSTREAM` and `-db` with
   `LOSAT_X_BNDBSTREAM`, two or more threads; CPU time; in the strict set from the pull request that
   added it (perf/paud-d2-handany, evidence at the end of this entry); `=0` keeps the owner) runs the in-order driver
-  (`blastn/blast_engine/x_bnstream.rs`) without an owner: a thread that has stored a result hands
-  over the one at the start of the window, and the results after it while they are there (one thread at a
+  (`blastn/blast_engine/x_bnstream.rs`) without an owner: one of the threads hands
+  over the result at the start of the window, and those after it while they are there (one thread at a
   time holds the hand-over and looks again after letting go). The hand-over stays with the thread that
   held it last, as with the owner, so that the hit lists stay in one core's cache (handed over by the thread
   that finished the next subject, megablast of 100 16S queries against 336,000 short subjects took 1.2 % more
-  cycles and 8 MiB more at 16 threads); another thread takes it when half a window is claimed past the last item
+  cycles and 8 MiB more than with `=0` at 16 threads); another thread takes it when half a window is claimed past the last item
   handed over, or when it finds no item to claim. A thread with no item to claim runs a
   pending job of the pool (also on the `-subject` path, whose `=0` loop runs none), else sleeps until
   there is an item to claim (woken by the thread that hands over, once for a run of results that are
@@ -4030,8 +4030,8 @@ Rebuilding less:
 - `LOSAT_X_BNSTREAM=1` (BLASTN, all tasks, `-subject` with two or more threads, memory; in the strict set
   since 2026-10-16, on by default) the threads claim the subjects
   of a query batch one at a time in OID order and the results go to the hit lists in OID order while the threads
-  go on with the next subjects (handed over by a thread that has stored a result with `LOSAT_X_BNHANDANY`, see its
-  entry; by one of the threads, the owner, with its `=0`); a thread claims a subject only while it is fewer
+  go on with the next subjects (handed over by any one of the threads with `LOSAT_X_BNHANDANY`, see its
+  entry; by one fixed thread, the owner, with its `=0`); a thread claims a subject only while it is fewer
   than `threads x 64` subjects past the last one handed over, so at most that many subjects' results wait
   (`x_bnstream::search_in_order`, called from `SubjectPasses::search_subjects` in `blastn/blast_engine/subject_passes.rs`; each
   thread runs its loop as one `rayon::broadcast` job, so that a thread waiting inside a nested parallel stage

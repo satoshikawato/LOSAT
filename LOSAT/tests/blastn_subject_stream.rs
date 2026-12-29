@@ -106,8 +106,8 @@ fn the_report_does_not_depend_on_when_subjects_reach_the_hit_lists() {
     let _ = std::fs::remove_dir_all(query.parent().expect("a directory"));
 }
 
-// `LOSAT_X_BNHANDANY` (no owner: the thread that finishes the subject next in OID order hands it
-// over, and a thread with no subject left leaves) changes no report: the default and `=0` at 1, 2
+// `LOSAT_X_BNHANDANY` (no owner: one of the threads hands over the subjects that are finished, in
+// OID order, and a thread with no subject left leaves) changes no report: the default and `=0` at 1, 2
 // and 4 threads give one thread's report, with the 300 subjects and with two of them (subjects 7
 // and 150: one subject for each of two threads). Its own side runs at 2 threads and more when the
 // subjects go to the pool; one thread hands each subject over itself (its reference side), and so

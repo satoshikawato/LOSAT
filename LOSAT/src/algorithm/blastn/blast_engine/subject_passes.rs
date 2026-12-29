@@ -330,8 +330,8 @@ impl SubjectPasses<'_> {
     /// soon as it is searched, so only the HSPs the hit lists keep stay in memory. Two or more
     /// threads search all subjects of the batch and then hand them over, or, with
     /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones
-    /// (with `LOSAT_X_BNHANDANY`, a thread that has finished a subject hands the results that are there
-    /// over; no thread waits for the others' results).
+    /// (with `LOSAT_X_BNHANDANY`, one of the threads hands over the results that are there; no
+    /// thread waits for the others' results).
     fn search_subjects<const UNGAPPED: bool>(
         &self,
         kept: Option<&[(u32, Vec<PrelimHit>)]>,

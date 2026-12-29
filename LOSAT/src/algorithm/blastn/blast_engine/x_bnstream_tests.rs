@@ -1181,7 +1181,7 @@ fn a_run_of_results_wakes_the_sleepers_once() {
 // handed over. Catches a hand-over that goes from thread to thread with every short subject, and
 // one that waits for its holder however much is waiting.
 #[test]
-fn the_hand_over_stays_with_its_last_holder_until_half_a_window_waits() {
+fn the_hand_over_stays_with_its_last_holder_until_half_a_window_is_claimed() {
     let shared = Window::<usize>::new(20, 8, false, None);
     shared.next.0.store(1, Ordering::SeqCst);
     assert!(shared.hands_over(1), "no holder yet");
@@ -1203,44 +1203,98 @@ fn the_hand_over_stays_with_its_last_holder_until_half_a_window_waits() {
     }
 }
 
-// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a result does not wait for the holder where
-// another thread finds no item to claim. Two threads: the one that searched item 0 hands it over
-// and holds the hand-over; its next item, 2, waits until item 1 is handed over, which the other
-// thread stores with less than half a window waiting. That thread hands it over when no item is
-// left (3 items), or when the bytes leave it no room (a bound with a floor of 2 items). Else item 2
-// gives up after a minute and the test fails.
+// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a thread that finds no item left hands over
+// what is there before it leaves, whoever held the hand-over last (`Claim::Done`).
 #[test]
-fn a_thread_with_no_item_to_claim_hands_over_for_a_holder_in_a_long_item() {
+fn a_thread_that_finds_no_item_left_hands_over_before_it_leaves() {
+    let shared = Window::<usize>::new(8, 8, false, None);
+    shared.next.0.store(8, Ordering::SeqCst);
+    shared.handed.0.store(7, Ordering::SeqCst);
+    shared.holder.0.store(1, Ordering::SeqCst);
+    *shared.slots[7].lock().unwrap() = Some(7);
+    shared.ready[7].store(true, Ordering::SeqCst);
+    assert!(!shared.hands_over(2), "thread 1 holds it, 1 claimed");
+    let mut handed = Vec::new();
+    let mut each = |i: usize, _: usize| handed.push(i);
+    let search = |_: &mut (), i: usize| -> usize { panic!("no item is left, {i} searched") };
+    shared.participant(2, &|| (), &search, &std::sync::Mutex::new(&mut each));
+    assert_eq!(handed, [7]);
+}
+
+// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a result does not wait for the holder where
+// another thread finds no room to claim (`Claim::Full`). Two threads: the one that searched item 0
+// hands it over and holds the hand-over; its next item, 2, waits until item 1 is handed over, which
+// the other thread stores with less than half a window claimed. That thread hands it over when the
+// bytes leave it no room (a floor of 2 items). Else item 2 gives up after a minute and the test
+// fails.
+#[test]
+fn a_thread_with_no_room_to_claim_hands_over_for_a_holder_in_a_long_item() {
     use crate::utils::thread_wait_tests::wait_for;
     use std::sync::atomic::AtomicBool;
-    for bounded in [false, true] {
-        let bytes = AtomicUsize::new(100);
-        let bound = bounded.then_some(WaitingBound {
-            floor: 2,
-            waiting_bytes: &bytes,
-            max_bytes: 10,
-        });
-        let n = if bounded { 40 } else { 3 };
-        let (started_2, handed_1) = (AtomicBool::new(false), AtomicBool::new(false));
-        let search = |_: &mut (), i: usize| match i {
-            1 => wait_for(|| started_2.load(Ordering::SeqCst), "item 2's search"),
-            2 => {
-                started_2.store(true, Ordering::SeqCst);
-                wait_for(|| handed_1.load(Ordering::SeqCst), "item 1's hand-over");
-            }
-            _ => {}
-        };
-        let handed = pool(2).install(|| {
-            let mut handed: Vec<usize> = Vec::new();
-            // (half of a window of 64 is never claimed here before item 2 ends)
-            pass(true, n, 64, false, bound, &|| (), &search, &mut |i, ()| {
+    let bytes = AtomicUsize::new(100);
+    let bound = WaitingBound {
+        floor: 2,
+        waiting_bytes: &bytes,
+        max_bytes: 10,
+    };
+    let (started_2, handed_1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let search = |_: &mut (), i: usize| match i {
+        1 => wait_for(|| started_2.load(Ordering::SeqCst), "item 2's search"),
+        2 => {
+            started_2.store(true, Ordering::SeqCst);
+            wait_for(|| handed_1.load(Ordering::SeqCst), "item 1's hand-over");
+        }
+        _ => {}
+    };
+    let handed = pool(2).install(|| {
+        let mut handed: Vec<usize> = Vec::new();
+        // (the window is all 40 items: half of it is not claimed before item 2 ends)
+        pass(
+            true,
+            40,
+            64,
+            false,
+            Some(bound),
+            &|| (),
+            &search,
+            &mut |i, ()| {
                 if i == 1 {
                     handed_1.store(true, Ordering::SeqCst);
                 }
                 handed.push(i);
-            });
-            handed
-        });
-        assert_eq!(handed, (0..n).collect::<Vec<_>>(), "bounded {bounded}");
-    }
+            },
+        );
+        handed
+    });
+    assert_eq!(handed, (0..40).collect::<Vec<_>>());
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS, stage D2d, `Window::note_moved`): the source comes on again when a
+// hand-over lowers the waiting bytes, not only when the window's start moves. 3 of 20 items
+// claimed, room for a fourth (past the floor of 2) only by the bytes.
+#[test]
+fn a_hand_over_that_lowers_the_bytes_turns_the_source_on() {
+    let units = super::super::x_bnunits::XUnits::new(1);
+    let bytes = AtomicUsize::new(100);
+    let bound = WaitingBound {
+        floor: 2,
+        waiting_bytes: &bytes,
+        max_bytes: 10,
+    };
+    let mut shared = Window::<usize>::new(20, 8, false, Some(bound));
+    shared.source = Some(units.pass_source());
+    shared.next.0.store(3, Ordering::SeqCst);
+    shared.note_source();
+    assert!(!units.to_claim(), "full by the bytes");
+    *shared.slots[0].lock().unwrap() = Some(0);
+    shared.ready[0].store(true, Ordering::SeqCst);
+    let mut each = |_: usize, _: usize| {
+        assert!(
+            !units.to_claim(),
+            "item 3 is at the floor, the bytes are up"
+        );
+        bytes.store(0, Ordering::SeqCst);
+    };
+    assert!(shared.hand_over_ready(0, &std::sync::Mutex::new(&mut each)));
+    assert!(units.to_claim(), "the bytes went down");
 }

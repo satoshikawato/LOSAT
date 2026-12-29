@@ -6574,9 +6574,11 @@ pub(super) fn located_queries<'r>(
         let blockers = handles.as_ref().map_or(NameBlockers::Unknown, |held| {
             NameBlockers::Known(held, held.now())
         });
-        let plan = (replay.map(|(plan, out)| Ok((plan(&index)?, out)))).transpose()?;
-        let replayed = plan.and_then(|(plan, out)| {
-            let plan = plan?;
+        let replay = match replay {
+            Some((plan, out)) => plan(&index)?.map(|plan| (plan, out)),
+            None => None,
+        };
+        let replayed = replay.and_then(|(plan, out)| {
             let bioseqs = subjects.iter().copied().map(Bioseq::ids);
             let places = (inputs.loaders.first_object())
                 .then(|| RecordPlaces::of_request(std::iter::empty(), bioseqs));

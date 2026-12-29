@@ -1943,7 +1943,9 @@ of a row is one argument, so a cell with spaces is a list of names). `multidb/` 
   differ from the subject's own.
 - `xnN` / `vnN`, `s140nN` / `bnP` / `bnU` (line DBID hlb 2e; rows `db.hlb.tn.*`; `make_tblastn_hlb.py MAKEBLASTDB` builds
   them): nucleotide back-translations of the protein sets `xpP`, `vpP`, `pP` and `pU`, for TBLASTN: two records of one
-  accession in two databases (`"xnN vnN"`), and one Seq-id in two volumes (`"s140nN bnP bnU"`).
+  accession in two databases (`"xnN vnN"`), and one Seq-id in two volumes (`"s140nN bnP bnU"`). `"xnN vnN"` (BLASTN,
+  TBLASTX) and `"xpP vpP"` (BLASTX), with the letters of `xnN.fa` and `vnN.fa` as queries, are also the cells
+  `scope.split.*` of `tests/multi_format_diff.py` and the calls of `src/api/local_blast_tests/several_formats.rs`.
 
 The ncbi rows search `taxfilter/q.fna` (BLASTN, BLASTX, TBLASTX) or `taxfilter/q.faa` (BLASTP, TBLASTN, PSIBLAST) and cover:
 two names in outfmt 0, 5, 6, 7, 8, 11, 15 and 16 (`bn`), the other order (`bn.rev`), a name twice (`dup`), Galaxy's call with
@@ -3428,7 +3430,14 @@ subject; `s_only_classN`: `s_plus3`; `s_norm_lo`: 40 random bases + `qB[150:270]
 `rneg` is `makeblastdb -dbtype nucl` of `x1bq/rneg_s.fna` (`s_R_neg`: `x1bo_R_short_s.fna`'s first 4,200 bases; `s_norm`:
 `C`x40 + `x1bo_R_q.fna`'s `qB` + `G`x40), searched with `x1bq/rneg_q.fna` (`q0`, `qA`, `rc(qB)`, `qB`, `rc(qC[:4200])`
 from `x1bo_R_q.fna`) under `-task megablast -strand minus -xdrop_ungap 1e10`, which produces a gapped `Dense-seg` whose
-query start is `-1020`.
+query start is `-1020`. `qcovgrp_a` and `qcovgrp_b` (rows `db.x1bq.qcovgrp.*`, line PAUD-D1B, item D1b-QCOVGRP) are
+`makeblastdb -dbtype nucl -parse_seqids` of `x1bq/qcovgrp_a.fna` and `x1bq/qcovgrp_b.fna`, one record `>sdup copy` each,
+searched together (`-db "qcovgrp_a qcovgrp_b"`) with `x1bq/qcovgrp_q.fna` under the same options:
+`x1bq/make_qcovgrp.py` (seed `20261223`; its docstring has the geometry) writes the three FASTA. Query X has a normal
+HSP on A's copy and a gapped class N HSP on B's copy inside A's subject range: the two copies are one subject group of
+`qcovs` and `qcovus`, whose `qcovus` does not read the class N HSP's query row (exit 0) and whose `qcovs` does
+(`Dense_seg.cpp:235`, exit 255), also where the field list only holds the text `qcovs` (`-qcovs`, `xqcovs`; rows
+`.6ud`, `.6xs`, `.6sd`).
 
 ## Where some inputs come from (provenance)
 

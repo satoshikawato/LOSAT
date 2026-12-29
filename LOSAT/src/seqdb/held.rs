@@ -35,20 +35,19 @@
 //!   of those records (the room for the files counts from it before that, at the opening): where
 //!   that read failed, the next one resolves the names and reads their files again, as a fresh
 //!   opening's.
-//! - Search state ([`SearchState`]): written while a search runs, read by the same search
-//!   later (message-once flags of NCBI's run, the models of its caches, the lines of the
-//!   formatter's opening of the names), or set by each search for itself (`reports_show_gis`,
-//!   `mt_stop_at_negative`, `formatter_keeps_scope`). One is a mark of each volume: whether a
-//!   read of its headers failed (`Volume::header_read_failed`), by which the writer of a failed
-//!   search knows that NCBI had built its OID list. Their values right after the opening are
-//!   taken once ([`SeqDb::search_state`]) and given back before each later search
+//! - Search state ([`SearchState`]): written while a search runs, read by the same search later
+//!   (message-once flags of NCBI's run, the models of its caches, the lines of the formatter's
+//!   opening of the names), or set by each search for itself (`reports_show_gis`,
+//!   `reads_tax_names`, `mt_stop_at_negative`, `formatter_keeps_scope`). One is a mark of each
+//!   volume: whether a read of its headers failed (`Volume::header_read_failed`), by which the
+//!   writer of a failed search knows that NCBI had built its OID list. Their values right after the
+//!   opening are taken once ([`SeqDb::search_state`]) and given back before each later search
 //!   ([`SeqDb::begin_search`]), so each search starts from the opening's values. A later query
 //!   batch of the run of the searches before (`api::run_batches`) differs on purpose: NCBI's
-//!   process reads all its batches through one `CSeqDB`, so what a batch posted or read stays
-//!   (the warning of a UTF8String title, 803.10, once per process; the caches of header records
-//!   and of released blobs, which decide the title posts, 803.7; the lines of the alias files' id
-//!   lists, once per build of the OID list), and only what each search sets for itself starts
-//!   again.
+//!   process reads all its batches through one `CSeqDB`, so what a batch posted or read stays (the
+//!   warning of a UTF8String title, 803.10, once per process; the caches of header records and of
+//!   released blobs, which decide the title posts, 803.7; the lines of the alias files' id lists,
+//!   once per build of the OID list), and only what each search sets for itself starts again.
 //!
 //! The opening's own writes (the list's and the alias files' warnings and `cerr` lines) are
 //! kept with their kinds and written again where a later search would open the database
@@ -83,6 +82,7 @@ pub(crate) struct SearchState {
     alias_cerr_taken: bool,
     name_cerr: Vec<Vec<u8>>,
     reports_show_gis: bool,
+    reads_tax_names: bool,
     utf8_run: super::Utf8RunState,
     scope_utf8: bool,
     scope_utf8_held: bool,
@@ -131,6 +131,7 @@ impl SeqDb {
             search_path: _,
             taxdb: _,
             reports_show_gis,
+            reads_tax_names,
             positive_list: _,
             list_taxids: _,
             list_gis: _,
@@ -170,6 +171,7 @@ impl SeqDb {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
             reports_show_gis: *reports_show_gis,
+            reads_tax_names: *reads_tax_names,
             utf8_run: self.utf8_run_state(),
             scope_utf8: scope_utf8.load(Relaxed),
             scope_utf8_held: scope_utf8_held.load(Relaxed),
@@ -200,6 +202,7 @@ impl SeqDb {
             alias_cerr_taken,
             name_cerr,
             reports_show_gis,
+            reads_tax_names,
             utf8_run,
             scope_utf8,
             scope_utf8_held,
@@ -210,6 +213,7 @@ impl SeqDb {
         } = state;
         // What each search sets for itself.
         self.reports_show_gis = *reports_show_gis;
+        self.reads_tax_names = *reads_tax_names;
         self.mt_stop_at_negative = *mt_stop_at_negative;
         self.formatter_keeps_scope = *formatter_keeps_scope;
         // The lines of the formatter's opening of the names, which its read makes again

@@ -954,6 +954,10 @@ fn open_search_database(
                 &mut *outputs.diagnostics,
                 args.archive.as_ref(),
             )?
+            .reading_tax_names(
+                crate::algorithm::common::database::TaxNameReads::NONE
+                    .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,

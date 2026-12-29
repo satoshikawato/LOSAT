@@ -418,6 +418,17 @@ fn an_archive_searched_apart_saves_the_text_of_the_opening() {
     run_multi_format_child("archive_apart", "bad_magic", &[]);
 }
 
+/// Two searches of a library call of which one alone looks its subjects' names up (line
+/// LIB-SESSION; `TaxNameReads::of_format`: outfmt 5 does, the archive does not): BLASTN's outfmt 5
+/// is searched apart from the archive where two queries of one id are in two batches
+/// (`BATCH_SIZE=1`), and both searches read the call's one database. Each asks for the taxonomy
+/// files by its own formats: outfmt 5 after the archive writes the text of a damaged one
+/// (`bad_magic`), and the archive after outfmt 5 saves none, as each alone.
+#[test]
+fn a_search_apart_looks_names_up_by_its_own_formats() {
+    run_multi_format_child("names_apart", "bad_magic", &[("BATCH_SIZE", "1")]);
+}
+
 /// `left` and `right` from their first line that differs, a few lines of each.
 fn first_difference(left: &[u8], right: &[u8]) -> String {
     let (left, right) = (text(left), text(right));
@@ -842,6 +853,33 @@ fn multi_format_taxdb_child() {
                         );
                     }
                 }
+            }
+        }
+        "names_apart" => {
+            let db = db_dir.join("tm_cache_ngi");
+            let letters = nucl_q.splitn(2, |&byte| byte == b'\n').nth(1).unwrap();
+            let query = [b">lcl|dup2 a\n", letters, b">lcl|dup2 b\n", letters].concat();
+            let run = |formats: &[&str]| {
+                run_db_formats(Program::Blastn, &db, &query, formats)
+                    .unwrap_or_else(|error| panic!("{formats:?}: {error}"))
+            };
+            let (archive, xml) = (run(&["11"]), run(&["5"]));
+            let texts = |posts: &[u8]| text(posts).matches(bad_magic_msg).count();
+            assert_eq!(
+                (texts(&archive.diagnostics), texts(&xml.diagnostics)),
+                (0, 1)
+            );
+            for formats in [["11", "5"], ["5", "11"]] {
+                let both = run(&formats);
+                for (format, report) in formats.iter().zip(&both.reports) {
+                    let alone = if *format == "11" { &archive } else { &xml };
+                    assert!(
+                        report.bytes == alone.reports[0].bytes,
+                        "{formats:?}, outfmt {format}: {}",
+                        first_difference(&report.bytes, &alone.reports[0].bytes)
+                    );
+                }
+                assert_eq!(texts(&both.diagnostics), 1, "{formats:?}");
             }
         }
         "archive_apart" => {

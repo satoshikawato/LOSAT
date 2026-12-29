@@ -2222,14 +2222,6 @@ enum BlastpReport {
 }
 
 impl BlastpReport {
-    /// Whether one of the reports `formats` is query-anchored (outfmt 1 to 4).
-    fn any_query_anchored(formats: &[Self]) -> bool {
-        formats.iter().any(|format| {
-            matches!(format, BlastpReport::Pairwise(view)
-                if *view != crate::report::pairwise::PairwiseView::Pairwise)
-        })
-    }
-
     /// Whether the report's writer writes the warnings that come after the last query's report
     /// before its epilog (`QueryWarnings::after_last_query`): psiblast's reports, outfmt 0, 5
     /// (before `m_SerialXmlEnd`, blast_format.cpp:2242), 6, 7, 10, 13 to 16 (before `PrintEpilog`
@@ -5486,6 +5478,23 @@ fn answers_at_open(
     ))
 }
 
+/// Whether a run of the arguments `args` that writes the reports of `outputs` looks the names of
+/// its subjects' taxids up (`TaxNameReads::of_formats`): asked for the database of `-db`
+/// (`open_search_database`) and for deltablast's domain database (`DeltaRun::set_settings`).
+fn looks_tax_names_up(
+    args: &BlastpArgs,
+    resolved: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+) -> bool {
+    args.psiblast_pssm
+        .as_ref()
+        .map_or(
+            crate::algorithm::common::database::TaxNameReads::NONE,
+            |pssm| pssm.tax_name_reads(resolved.archive_after_prefetch()),
+        )
+        .of_formats(outputs.formats.iter().map(|format| format.outfmt))
+}
+
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
 /// search without `-db`), and what the requested reports ask of it. The open's lines that NCBI
@@ -5538,6 +5547,7 @@ fn open_search_database(
                 &mut *outputs.diagnostics,
                 diagnostics_archive,
             )?
+            .reading_tax_names(looks_tax_names_up(args, resolved, outputs))
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,
@@ -5723,7 +5733,10 @@ fn search_cli(
     let mut resolved = args.check_options(outputs.diagnostics)?;
     // deltablast opens its domain database where its first domain search needs it.
     if let Some(delta) = resolved.delta.as_deref() {
-        delta.set_settings(settings.clone());
+        delta.set_settings(
+            settings.clone(),
+            looks_tax_names_up(&args, &resolved, outputs),
+        );
     }
     // rpsblast: NCBI's check of the database's frequency ratios comes between the options and
     // the database (`rps_hooks::check_freq_ratio_file`).
@@ -10313,6 +10326,7 @@ fn write_reports_without_queries(
                     strandless_query_rows: Vec::new(),
                     unlettered_segments: Vec::new(),
                     seq_align_ids: Vec::new(),
+                    sorted_hits_stand: false,
                     rows_nucleotide: None,
                 };
                 // No query writes warnings, and the search wrote the prolog before
@@ -13371,21 +13385,17 @@ impl<'a> FormatReads<'a> {
 /// `scopes`, by set) as `prefetch_call` makes the first set's: the set's holders' records in its
 /// places, its lists and engine counts (and PHI-BLAST's occurrence lists) recounted on their
 /// letters (`report_prep::HeldLetters::recounted`, with the found queries of the set's scope,
-/// `found_in`; `anchored` as there), and the rows made before the reports (`rows_before`) made
-/// again where the set's holders or found queries show some.
+/// `found_in`), and the rows made before the reports (`rows_before`) made again where the set's
+/// holders or found queries show some.
 #[allow(clippy::type_complexity)]
 fn recount_later_sets<'f, F>(
     sets: &mut [SetWrites],
-    (prefetched, readers, scopes, anchored): (
-        &report_prep::ReportedPrefetch,
-        &[usize],
-        &[QueryScopeSpan],
-        bool,
-    ),
+    (prefetched, readers, scopes): (&report_prep::ReportedPrefetch, &[usize], &[QueryScopeSpan]),
     found_in: impl Fn(QueryScopeSpan) -> Option<F>,
-    databases: (
+    (database, next, own_ordinals): (
         Option<&database::BlastpDatabase>,
         Option<&database::BlastpDatabase>,
+        &[u32],
     ),
     phi_call: &mut Option<phi_hooks::PhiCall>,
     (query_records, args, shown_subjects): (&[FastaRecord], &ResolvedBlastpArgs, ShownSubjects<'_>),
@@ -13417,10 +13427,10 @@ where
                 std::mem::take(&mut set.described),
             ),
             &ranges.query_input.placements,
-            (databases.0, prefetched.domain.as_ref(), databases.1),
+            (database, prefetched.domain.as_ref(), next, own_ordinals),
             (&mut set.hit_lists, &mut set.engine_counts),
             phi_call.as_mut(),
-            (query_records, args, shown_subjects, anchored),
+            (query_records, args, shown_subjects),
         );
         let rows = held.and_then(|held| {
             set.held = held;
@@ -15102,7 +15112,7 @@ fn prefetch_call<'a>(
     // With whether that Bioseq is the call's query itself, whose query-anchored section has it on
     // both rows; asked only where the scope finds some (`finds_queries`; `finding_after_drop`).
     // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`),
-    // with the Seq-id text of its Seq-align id as a database subject's (`alignment_id_text`):
+    // with its Seq-align id as a database subject's (`alignment_id`):
     // the finds that the models asked before the reports (`report_prep::CallFinds`).
     let subject_finds = (subject_found, records_parsed.as_slice());
     let finds = finding_after_drop(
@@ -15141,7 +15151,13 @@ fn prefetch_call<'a>(
     };
     // And the holders' records that only some batches' reports write (`scoped_records`, DBID hlb).
     let scope_reports = |scope: u32| prefetched.walks[set_readers[0]].scope_reports(scope);
-    let anchored = BlastpReport::any_query_anchored(&requested_formats);
+    let next = reports
+        .domain_results
+        .and_then(|results| results.scope_next)
+        .map(|(main, _)| main);
+    let own_ordinals = listed_titles
+        .as_ref()
+        .map_or(&[][..], database::ListedTitles::ordinals);
     let held = report_prep::HeldLetters::recounted(
         (
             &prefetched.shown_records,
@@ -15150,17 +15166,10 @@ fn prefetch_call<'a>(
             described,
         ),
         &ranges.query_input.placements,
-        (
-            database,
-            prefetched.domain.as_ref(),
-            reports
-                .domain_results
-                .and_then(|results| results.scope_next)
-                .map(|(main, _)| main),
-        ),
+        (database, prefetched.domain.as_ref(), next, own_ordinals),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),
-        (query_records, &args, shown_subjects, anchored),
+        (query_records, &args, shown_subjects),
     )?;
     let row_inputs = RowBuildInputs::of(
         &held,
@@ -15188,15 +15197,9 @@ fn prefetch_call<'a>(
     if !set_writes.is_empty() {
         recount_later_sets(
             &mut set_writes,
-            (&prefetched, &set_readers[1..], &set_scopes[1..], anchored),
+            (&prefetched, &set_readers[1..], &set_scopes[1..]),
             found_in,
-            (
-                database,
-                reports
-                    .domain_results
-                    .and_then(|results| results.scope_next)
-                    .map(|(main, _)| main),
-            ),
+            (database, next, own_ordinals),
             &mut phi_call,
             (query_records, &args, shown_subjects),
             (

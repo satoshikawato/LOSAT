@@ -1766,6 +1766,9 @@ pub(super) fn open_search_database<'o>(
         (stderr, archive),
         program,
     )?
+    .reading_tax_names(
+        crate::algorithm::common::database::TaxNameReads::NONE.of_formats(outfmts.clone()),
+    )
     .showing_gis(args.show_gis)
     .keeping_scope(
         keeps_scope,

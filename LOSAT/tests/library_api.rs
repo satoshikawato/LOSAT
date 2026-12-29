@@ -7261,12 +7261,11 @@ impl<'a> NcbiTable<'a> {
 
     /// Words of the refusal of the search's own `-outfmt 0`, if LOSAT refuses it.
     fn refusal(&self) -> Option<&'static str> {
-        let by_id = "have Seq-align ids that NCBI BLAST+ takes for one sequence";
-        let by_sort = "as -sorthits and -sorthsps sort them";
-        match self.name.split_once('.').unwrap() {
-            ("so", _) | ("hs", "tblastx") => None,
-            ("joined" | "hs3" | "hs3-3" | "hs3-4", _) => Some(by_id),
-            _ => Some(by_sort),
+        match self.name.split_once('.').unwrap().0 {
+            // Copies of one record, or neighbours that the sort makes: one hit, as NCBI shows it.
+            "so" | "m2" | "hs" => None,
+            "kb12i" => Some("puts it next to database sequence"),
+            _ => Some("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
         }
     }
 }
@@ -7285,7 +7284,9 @@ impl<'a> NcbiTable<'a> {
 /// does not ask writes; the
 /// batches, which write outfmt 6, have the same rows (those of `kb12i` are refused by that format,
 /// asked or not). A call whose own format is 0, which writes the names and the letters of the
-/// sequences, is refused as without the rows where they are not copies.
+/// sequences, writes NCBI's table where they are copies or the sort makes them neighbours; it is
+/// refused as without the rows where they follow each other in the search's order and are not
+/// copies, and where the sort joins an id that NCBI finds no Bioseq for.
 #[test]
 fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
     let tables = engine_tests("fixtures/db_search/joined_rows.ncbi.txt");
@@ -7392,7 +7393,8 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             assert_eq!(batched, rows, "{context}: run_batches");
         }
 
-        // Outfmt 0 is refused in any place among the formats, and asking changes nothing.
+        // Outfmt 0 has NCBI's table, or is refused, in any place among the formats, and asking
+        // changes nothing.
         let calls = [
             call(&["0"], false),
             call(&["0"], true),
@@ -7401,7 +7403,17 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
         ];
         let Some(words) = table.refusal() else {
             for outcome in calls {
-                outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
+                let outcome = outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
+                let report = &outcome.reports.last().unwrap().bytes;
+                let shown: Vec<Vec<_>> = table_rows(std::str::from_utf8(report).unwrap())
+                    .into_iter()
+                    .map(|rows| {
+                        rows.into_iter()
+                            .map(|[name, cells @ ..]| (name, cells.to_vec()))
+                            .collect()
+                    })
+                    .collect();
+                assert_eq!(shown, table.queries, "{context}");
             }
             compared += 1;
             continue;

@@ -1410,6 +1410,10 @@ fn open_search_database(
                 args.archive.as_ref(),
                 args.app(),
             )?
+            .reading_tax_names(
+                crate::algorithm::common::database::TaxNameReads::NONE
+                    .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,

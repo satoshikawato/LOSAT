@@ -315,7 +315,7 @@ pub fn run_batches_written<'a>(
         reports: Vec::new(),
         diagnostics: start_messages,
     };
-    let mut start = match CallStart::new(search, inputs, &mut start_messages) {
+    let mut start = match CallStart::new(search, inputs, &[], &mut start_messages) {
         Ok(start) => start,
         Err(error) => return Err(failed(error, start_messages)),
     };

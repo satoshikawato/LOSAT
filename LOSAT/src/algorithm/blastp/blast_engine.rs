@@ -8850,6 +8850,12 @@ fn search_after_formatter(
                     error,
                 ));
             }
+            Err(error)
+                if run_start.is_some()
+                    && x_hand_over::XRunStart::ends_as_failed_write(&error, &args, outputs) =>
+            {
+                true
+            }
             Err(error) => {
                 let handed_over =
                     run_start.filter(|start| start.hands_over(&error, &written, &args, outputs));

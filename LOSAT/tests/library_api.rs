@@ -4453,19 +4453,76 @@ fn blastp_blocks_hand_over_child() {
         assert!(take_files(&directory) == files, "outfmt {outfmt}: files");
         assert_eq!(diagnostics, posts, "outfmt {outfmt}: posts");
     }
-    // Several writers of one call.
-    let formats = ["0", "15", "1"];
-    let mut writers: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
-    let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = formats
-        .iter()
-        .zip(writers.iter_mut())
-        .map(|(outfmt, writer)| (*outfmt, writer as &mut (dyn std::io::Write + Send)))
-        .collect();
-    run(&search, inputs, &mut reports, &mut Vec::new()).unwrap();
-    for (outfmt, written) in formats.iter().zip(writers) {
-        let (files, _) = command_line(outfmt);
-        assert!(written == files[0].1, "outfmt {outfmt}: the writer");
+}
+
+/// The variable that runs [`blastp_blocks_hand_over_writer_child`] in its child process, with its
+/// `-outfmt`.
+const HAND_OVER_WRITER: &str = "LOSAT_TEST_HAND_OVER_WRITER";
+
+/// The same for a call with one writer, which the blocks write through a count of its bytes
+/// (`x_hand_over::XWritten`) and the search of all queries without them (`XWrittenAgain`). A call
+/// with several outputs is not searched in blocks (`x_query_block_plan`).
+#[test]
+fn a_blastp_call_with_a_writer_that_its_blocks_hand_over_writes_each_byte_once() {
+    for outfmt in ["0", "15", "1"] {
+        let reach = temp_path("handoverreach");
+        run_in_child(
+            "blastp_blocks_hand_over_writer_child",
+            &[
+                ("PRE_FETCH_SEQS_LIMIT", "2"),
+                ("BATCH_SIZE", "1"),
+                ("LOSAT_X_BPQBLOCK", "1"),
+                ("LOSAT_X_REACH", reach.to_str().unwrap()),
+                (HAND_OVER_WRITER, outfmt),
+            ],
+        );
+        // The call's own record: its search in blocks and the search of all queries.
+        let sides: String = take_files(&reach)
+            .into_iter()
+            .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
+            .collect();
+        assert!(
+            sides.contains("LOSAT_X_BPQBLOCK\t1\t1\t"),
+            "outfmt {outfmt} was not handed over: {sides}"
+        );
     }
+}
+
+/// The run of the test above in its child process; without [`HAND_OVER_WRITER`] it does nothing.
+#[test]
+fn blastp_blocks_hand_over_writer_child() {
+    let Ok(outfmt) = std::env::var(HAND_OVER_WRITER) else {
+        return;
+    };
+    let query = engine_tests("db_search/ids/psort_qb.faa");
+    let db = ["psort_h2", "psort_hr"].map(|name| engine_tests(&format!("db_search/ids/{name}")));
+    let db = db.join(" ");
+    let fasta = std::fs::read(&query).unwrap();
+    let records = read_fasta(Program::Blastp, Role::Query, &fasta).unwrap();
+    let options = ["-evalue", "1e-3"];
+    let search = validate(Program::Blastp, &options).unwrap();
+    let inputs = Inputs::database(&records, &db).named(&query, "ignored");
+    let mut written = Vec::new();
+    let mut diagnostics = Vec::new();
+    run(
+        &search,
+        inputs,
+        &mut [(outfmt.as_str(), &mut written)],
+        &mut diagnostics,
+    )
+    .unwrap();
+    losat::write_reach_report();
+    let output = command(env!("CARGO_BIN_EXE_losat"))
+        .args(["blastp", "-query", query.as_str(), "-db", db.as_str()])
+        .args(options)
+        .args(["-outfmt", outfmt.as_str()])
+        .env("LOSAT_X_BPQBLOCK", "0")
+        .env_remove("LOSAT_X_REACH")
+        .output()
+        .expect("run the command line");
+    assert!(output.status.success(), "{output:?}");
+    assert!(written == output.stdout, "outfmt {outfmt}: the writer");
+    assert_eq!(diagnostics, output.stderr, "outfmt {outfmt}: the posts");
 }
 
 /// The variable that runs [`blastp_split_call_whose_lookup_throws`] in the child process of

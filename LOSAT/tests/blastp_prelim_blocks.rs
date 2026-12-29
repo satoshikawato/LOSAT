@@ -1297,3 +1297,66 @@ fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
         }
     }
 }
+
+/// A failed write that the search goes on after (a file at its size limit), then a block that
+/// LOSAT refuses: the run ends as the failed write that the search of all queries ends with
+/// (review 14 of #2201, L1), "BLAST failed to write output" and exit status 6.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_block_that_refuses_after_a_failed_write_ends_the_run_as_that_write() {
+    let input = RefusedByBlocks::new("handoverfull", "");
+    let directory = input.dir.join("out");
+    let (out, strategy) = (directory.join("report"), directory.join("strategy.asn"));
+    let (out, strategy) = (out.to_str().unwrap(), strategy.to_str().unwrap());
+    for (outfmt, options) in [
+        ("15", ["-out", out]),
+        ("16", ["-out", out]),
+        ("5", ["-out", out]),
+        ("13", ["-out", out]),
+        ("1", ["-export_search_strategy", strategy]),
+    ] {
+        let run = |vars: &[(&str, &str)]| {
+            std::fs::create_dir(&directory).unwrap();
+            // 1,000 bytes: the limit is the first query's report or request.
+            let mut command = Command::new("prlimit");
+            command
+                .args([
+                    "--fsize=1000",
+                    "sh",
+                    "-c",
+                    "trap '' XFSZ; exec \"$@\"",
+                    "sh",
+                ])
+                .args([env!("CARGO_BIN_EXE_losat"), "blastp", "-query"])
+                .arg(&input.short)
+                .args(["-db", &input.databases, "-evalue", "0.001"])
+                .args(["-num_threads", "1", "-parse_deflines", "-outfmt", outfmt])
+                .args(options)
+                .env("BATCH_SIZE", "1")
+                .envs(vars.iter().copied());
+            let output = command.output().expect("run LOSAT");
+            let mut files: Files = std::fs::read_dir(&directory)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .map(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    (name, std::fs::read(entry.path()).unwrap())
+                })
+                .collect();
+            files.sort();
+            std::fs::remove_dir_all(&directory).unwrap();
+            let posts = String::from_utf8(output.stderr).unwrap();
+            (output.status.code(), posts, output.stdout, files)
+        };
+        let reference = run(&[SWITCH_OFF]);
+        let blocks = run(&[("LOSAT_X_BPQBLOCK", "1")]);
+        assert_eq!(reference.0, Some(6), "outfmt {outfmt}: {}", reference.1);
+        assert!(reference.1.ends_with("BLAST failed to write output\n"));
+        assert_eq!(
+            (blocks.0, &blocks.1),
+            (reference.0, &reference.1),
+            "outfmt {outfmt}"
+        );
+        assert!(blocks.3 == reference.3, "outfmt {outfmt}: the files differ");
+    }
+}

@@ -3401,7 +3401,10 @@ Rebuilding less:
   and the prefetch's lookups) before its own first byte. Where a check refuses, the blocks end, the run goes back to
   its start and the search of all queries (`=0`) writes the output without the bytes that the blocks wrote (decision
   X-166-1, X-168-1), so a run is refused only where `=0` refuses it, with its
-  error, after the rows of the blocks before (decision X-98-1, the form of Q-F1-REFUSAL = A). NCBI's failure of a batch after the
+  error, after the rows of the blocks before (decision X-98-1, the form of Q-F1-REFUSAL = A). The bytes left out are
+  compared with those written by a running hash (`report/left_out.rs`); where they differ the output takes nothing
+  more and the run ends with a LOSAT internal error. Where a write of the output failed before the refusal, no
+  second search is made and the run ends as that failed write, exit status 6 (decision X-170-1). NCBI's failure of a batch after the
   reports of the batches before (a definition line that does not read, a search space past `Int8`, a setup count
   LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo and unified P-values refused for
   a batch) is written as the search of all queries writes it: the run is taken back to the block's start

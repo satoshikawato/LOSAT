@@ -558,14 +558,25 @@ fn risky_translation_stop(
     let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
     let mut codes = [None; 2];
     codes[row] = code;
-    let counted = LengthsOnly {
-        sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
-        codes,
-    };
-    match aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default()) {
-        Ok(_) => Ok(None),
-        Err(error) => translation_exception(&error, row, ctx).map(Some),
-    }
+    let sizes = lengths.map(|length| u64::try_from(length).unwrap_or(0));
+    translation_error(&aln, row, sizes, codes)
+        .map(|error| translation_exception(&error, row, ctx))
+        .transpose()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+/// The error of the translation of the row `row` (of width 3) of `aln` in the genetic codes
+/// `codes`, `None` where it translates: asked on the lengths `sizes` of the rows' sequences alone,
+/// without a read of their letters (`LengthsOnly`).
+pub(crate) fn translation_error(
+    aln: &AlnMap<'_>,
+    row: usize,
+    sizes: [u64; 2],
+    codes: RowCodes,
+) -> Option<std::io::Error> {
+    let counted = LengthsOnly { sizes, codes };
+    aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default())
+        .err()
 }
 
 /// The first and the last position (plus strand) of `row`'s letters in `ds`: from the first to
@@ -620,7 +631,7 @@ pub(crate) fn translation_failure(
 
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
 /// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
-/// without its letters (`RowPlan::translation_stop`).
+/// without its letters (`translation_error`).
 struct LengthsOnly {
     sizes: [u64; 2],
     codes: RowCodes,
@@ -972,10 +983,8 @@ pub(crate) fn subject_scores(
             None => Ok(None),
         }
     };
-    let mut compute = [
-        spec_text.windows(5).any(|w| w == b"qcovs"),
-        spec_text.windows(6).any(|w| w == b"qcovus") && blastn,
-    ];
+    let scores = crate::report::tabular::InsertedScores::of_text(spec_text);
+    let mut compute = [scores.qcovs, scores.qcovus && blastn];
     // `InsertSubjectScores` reads both scores of the first Seq-align once it runs.
     if let (true, Some(first)) = (compute.iter().any(|&kind| kind), aligns.first()) {
         let held = [named(first, 0)?.is_some(), named(first, 1)?.is_some()];

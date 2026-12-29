@@ -9,7 +9,7 @@ use super::chaining::UngappedHit;
 use super::extension::convert_coords;
 use super::lookup::QueryContext;
 use super::tracing::{trace_hsp_target, trace_match_target, trace_ungapped_hit_if_match};
-use super::translation::QueryFrame;
+use super::translation::OwnedFrame;
 use super::ungapped_hit_sort::sort_ungapped_hits_by_index_replay;
 use std::cmp::Ordering;
 
@@ -166,7 +166,7 @@ pub fn adjust_initial_hsp_offsets(
 pub fn get_ungapped_hsp_list(
     init_hsps: Vec<InitHSP>,
     contexts: &[QueryContext],
-    s_frames: &[QueryFrame],
+    s_frames: &[OwnedFrame],
 ) -> Vec<UngappedHit> {
     get_ungapped_hsp_list_into(init_hsps, contexts, s_frames, Vec::new())
 }
@@ -183,7 +183,7 @@ pub fn get_ungapped_hsp_list(
 pub fn get_ungapped_hsp_list_into(
     init_hsps: Vec<InitHSP>,
     contexts: &[QueryContext],
-    s_frames: &[QueryFrame],
+    s_frames: &[OwnedFrame],
     ungapped_hits: Vec<UngappedHit>,
 ) -> Vec<UngappedHit> {
     let mut ungapped_hits =
@@ -203,7 +203,7 @@ pub fn get_ungapped_hsp_list_into(
 pub(crate) fn convert_init_hsps_unsorted<const INT4_ENDS: bool>(
     init_hsps: Vec<InitHSP>,
     contexts: &[QueryContext],
-    s_frames: &[QueryFrame],
+    s_frames: &[OwnedFrame],
     mut ungapped_hits: Vec<UngappedHit>,
 ) -> Vec<UngappedHit> {
     assert!(
@@ -421,7 +421,7 @@ pub(crate) fn sort_ungapped_hits_by_score_int4(hits: &mut [UngappedHit]) {
 pub(crate) fn get_ungapped_hsp_list_int4(
     init_hsps: Vec<InitHSP>,
     contexts: &[QueryContext],
-    s_frames: &[QueryFrame],
+    s_frames: &[OwnedFrame],
 ) -> Vec<UngappedHit> {
     let mut hits = convert_init_hsps_unsorted::<true>(init_hsps, contexts, s_frames, Vec::new());
     sort_ungapped_hits_by_score_int4(&mut hits);

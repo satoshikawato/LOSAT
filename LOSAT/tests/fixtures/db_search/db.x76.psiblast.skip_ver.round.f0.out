@@ -1,0 +1,378 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 900 total letters
+
+Results from round 1
+
+
+Query= AAQ00001.1 one
+
+Length=260
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+other other_title                                                     255     2e-85
+
+
+>other other_title
+Length=640
+
+ Score = 255 bits (651),  Expect = 2e-85, Method: Compositional matrix adjust.
+ Identities = 140/239 (59%), Positives = 151/239 (63%), Gaps = 0/239 (0%)
+
+Query  12   HCTQAYYQPEAMCEFALKTMPLQLGYYTRHFGCSKTIYTAFWLYICPSGCHYSDFDCSEN  71
+            HCTQ     EAM E  LKTM   LGY   HFGCSKT YTA  LYICPSGC YSD  C E 
+Sbjct  52   HCTQIPRAWEAMMEEPLKTMADMLGYDCMHFGCSKTSYTAVVLYICPSGCFYSDVACCEW  111
+
+Query  72   KERDPDKFGYTHVFIVPDYFGSHGCCNFPILYLNVEEWTFERWEYVPKDAYFRGTNGERC  131
+             E DPD F YTHV IV       GCCN PILYL+VEE T E W    KDA+FRGTN ER 
+Sbjct  112  DEVDPDIFQYTHVQIVAFLNSWTGCCNQPILYLHVEENTMEHWIDEQKDAWFRGTNHERV  171
+
+Query  132  FNVPGWFAGKCEINDIVYQQNDAAWRYAPLRHYCMRWRRSWIQWVKSVNPINPCPYVRIR  191
+            FNV GWF  +    D  +Q +DAAW +AP RHY MRWR    QW KS NP NPCPY+ IR
+Sbjct  172  FNVEGWFCRERNYCDRNHQADDAAWYWAPERHYMMRWRGMENQWKKSPNPSNPCPYIPIR  231
+
+Query  192  NKTCSAPLFQLPWGAHQFEWQKVHQEKTWVINHDLTTRYGELGFKPLHTYLCAVARNHS  250
+            NK CSAPLFQ PWG HQF    V QE TW +N     RYGELG++    Y C V R H+
+Sbjct  232  NKMCSAPLFQYPWGGHQFSTLLVLQEITWPMNMISIERYGELGYECFRQYWCTVLREHT  290
+
+
+ Score = 255 bits (651),  Expect = 2e-85, Method: Compositional matrix adjust.
+ Identities = 140/239 (59%), Positives = 151/239 (63%), Gaps = 0/239 (0%)
+
+Query  12   HCTQAYYQPEAMCEFALKTMPLQLGYYTRHFGCSKTIYTAFWLYICPSGCHYSDFDCSEN  71
+            HCTQ     EAM E  LKTM   LGY   HFGCSKT YTA  LYICPSGC YSD  C E 
+Sbjct  352  HCTQIPRAWEAMMEEPLKTMADMLGYDCMHFGCSKTSYTAVVLYICPSGCFYSDVACCEW  411
+
+Query  72   KERDPDKFGYTHVFIVPDYFGSHGCCNFPILYLNVEEWTFERWEYVPKDAYFRGTNGERC  131
+             E DPD F YTHV IV       GCCN PILYL+VEE T E W    KDA+FRGTN ER 
+Sbjct  412  DEVDPDIFQYTHVQIVAFLNSWTGCCNQPILYLHVEENTMEHWIDEQKDAWFRGTNHERV  471
+
+Query  132  FNVPGWFAGKCEINDIVYQQNDAAWRYAPLRHYCMRWRRSWIQWVKSVNPINPCPYVRIR  191
+            FNV GWF  +    D  +Q +DAAW +AP RHY MRWR    QW KS NP NPCPY+ IR
+Sbjct  472  FNVEGWFCRERNYCDRNHQADDAAWYWAPERHYMMRWRGMENQWKKSPNPSNPCPYIPIR  531
+
+Query  192  NKTCSAPLFQLPWGAHQFEWQKVHQEKTWVINHDLTTRYGELGFKPLHTYLCAVARNHS  250
+            NK CSAPLFQ PWG HQF    V QE TW +N     RYGELG++    Y C V R H+
+Sbjct  532  NKMCSAPLFQYPWGGHQFSTLLVLQEITWPMNMISIERYGELGYECFRQYWCTVLREHT  590
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.141    0.520    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 172638
+Results from round 2
+
+
+Query= AAQ00001.1 one
+
+Length=260
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+other other_title                                                     402     1e-142
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>other other_title
+Length=640
+
+ Score = 402 bits (1034),  Expect = 1e-142, Method: Composition-based stats.
+ Identities = 9/229 (4%), Positives = 28/229 (12%), Gaps = 0/229 (0%)
+
+Query  22   AMCEFALKTMPLQLGYYTRHFGCSKTIYTAFWLYICPSGCHYSDFDCSENKERDPDKFGY  81
+               +       +                  F                S     D     +
+Sbjct  52   HCTQIPRAWEAMMEEPLKTMADMLGYDCMHFGCSKTSYTAVVLYICPSGCFYSDVACCEW  111
+
+Query  82   THVFIVPDYFGSHGCCNFPILYLNVEEWTFERWEYVPKDAYFRGTNGERCFNVPGWFAGK  141
+              V      +       F   +                         +  +         
+Sbjct  112  DEVDPDIFQYTHVQIVAFLNSWTGCCNQPILYLHVEENTMEHWIDEQKDAWFRGTNHERV  171
+
+Query  142  CEINDIVYQQNDAAWRYAPLRHYCMRWRRSWIQWVKSVNPINPCPYVRIRNKTCSAPLFQ  201
+              +     ++ +   R          W       ++     N        +  C     +
+Sbjct  172  FNVEGWFCRERNYCDRNHQADDAAWYWAPERHYMMRWRGMENQWKKSPNPSNPCPYIPIR  231
+
+Query  202  LPWGAHQFEWQKVHQEKTWVINHDLTTRYGELGFKPLHTYLCAVARNHS  250
+                +           +   +       +                    
+Sbjct  232  NKMCSAPLFQYPWGGHQFSTLLVLQEITWPMNMISIERYGELGYECFRQ  280
+
+
+ Score = 402 bits (1034),  Expect = 1e-142, Method: Composition-based stats.
+ Identities = 9/229 (4%), Positives = 28/229 (12%), Gaps = 0/229 (0%)
+
+Query  22   AMCEFALKTMPLQLGYYTRHFGCSKTIYTAFWLYICPSGCHYSDFDCSENKERDPDKFGY  81
+               +       +                  F                S     D     +
+Sbjct  352  HCTQIPRAWEAMMEEPLKTMADMLGYDCMHFGCSKTSYTAVVLYICPSGCFYSDVACCEW  411
+
+Query  82   THVFIVPDYFGSHGCCNFPILYLNVEEWTFERWEYVPKDAYFRGTNGERCFNVPGWFAGK  141
+              V      +       F   +                         +  +         
+Sbjct  412  DEVDPDIFQYTHVQIVAFLNSWTGCCNQPILYLHVEENTMEHWIDEQKDAWFRGTNHERV  471
+
+Query  142  CEINDIVYQQNDAAWRYAPLRHYCMRWRRSWIQWVKSVNPINPCPYVRIRNKTCSAPLFQ  201
+              +     ++ +   R          W       ++     N        +  C     +
+Sbjct  472  FNVEGWFCRERNYCDRNHQADDAAWYWAPERHYMMRWRGMENQWKKSPNPSNPCPYIPIR  531
+
+Query  202  LPWGAHQFEWQKVHQEKTWVINHDLTTRYGELGFKPLHTYLCAVARNHS  250
+                +           +   +       +                    
+Sbjct  532  NKMCSAPLFQYPWGGHQFSTLLVLQEITWPMNMISIERYGELGYECFRQ  580
+
+
+>AAQ00001 subject_title
+Length=260
+
+ Score = 228 bits (581),  Expect = 3e-79, Method: Composition-based stats.
+ Identities = 7/227 (3%), Positives = 23/227 (10%), Gaps = 0/227 (0%)
+
+Query  24   CEFALKTMPLQLGYYTRHFGCSKTIYTAFWLYICPSGCHYSDFDCSENKERDPDKFGYTH  83
+             E                      +                                +  
+Sbjct  14   TEIPRAWEFYVEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCEWVV  73
+
+Query  84   VFIVPDYFGSHGCCNFPILYLNVEEWTFERWEYVPKDAYFRGTNGERCFNVPGWFAGKCE  143
+                   +       F   +              P    F   + E  +           
+Sbjct  74   DEPFQIQYRMVFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHERVFN  133
+
+Query  144  INDIVYQQNDAAWRYAPLRHYCMRWRRSWIQWVKSVNPINPCPYVRIRNKTCSAPLFQLP  203
+            +      +          +             ++     N        +  C        
+Sbjct  134  VEGWFIHERTYCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPRPNK  193
+
+Query  204  WGAHQFEWQKVHQEKTWVINHDLTTRYGELGFKPLHTYLCAVARNHS  250
+                        + + +     +                        
+Sbjct  194  ECHAPLFQYPHEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQ  240
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.136    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0415    0.140     1.90     42.6     43.6 
+
+Effective search space used: 172638
+Results from round 1
+
+
+Query= qh hits
+
+Length=260
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAQ00001 skipped                                                      507     0.0  
+other other_title                                                     291     2e-99
+
+
+>AAQ00001 subject_title
+Length=260
+
+ Score = 507 bits (1305),  Expect = 0.0, Method: Compositional matrix adjust.
+ Identities = 240/240 (100%), Positives = 240/240 (100%), Gaps = 0/240 (0%)
+
+Query  11   SMFTEIPRAWEFYVEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCE  70
+            SMFTEIPRAWEFYVEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCE
+Sbjct  11   SMFTEIPRAWEFYVEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCE  70
+
+Query  71   WVVDEPFQIQYRMVFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHER  130
+            WVVDEPFQIQYRMVFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHER
+Sbjct  71   WVVDEPFQIQYRMVFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHER  130
+
+Query  131  VFNVEGWFIHERTYCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPR  190
+            VFNVEGWFIHERTYCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPR
+Sbjct  131  VFNVEGWFIHERTYCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPR  190
+
+Query  191  PNKECHAPLFQYPHEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQVWCTVLTEHT  250
+            PNKECHAPLFQYPHEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQVWCTVLTEHT
+Sbjct  191  PNKECHAPLFQYPHEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQVWCTVLTEHT  250
+
+
+>other other_title
+Length=640
+
+ Score = 291 bits (745),  Expect = 2e-99, Method: Compositional matrix adjust.
+ Identities = 156/237 (66%), Positives = 164/237 (69%), Gaps = 0/237 (0%)
+
+Query  14   TEIPRAWEFYVEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCEWVV  73
+            T+IPRAWE  +EE LK  ADML Y CM    SKTSYT   L ICP GCF S  ACCEW  
+Sbjct  54   TQIPRAWEAMMEEPLKTMADMLGYDCMHFGCSKTSYTAVVLYICPSGCFYSDVACCEWDE  113
+
+Query  74   DEPFQIQYRMVFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHERVFN  133
+             +P   QY  V IVAFLNSWTGCCNQPILYL V  N ME W D Q++ WFRGTNHERVFN
+Sbjct  114  VDPDIFQYTHVQIVAFLNSWTGCCNQPILYLHVEENTMEHWIDEQKDAWFRGTNHERVFN  173
+
+Query  134  VEGWFIHERTYCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPRPNK  193
+            VEGWF  ER YCD NHQA D A Y  P R YMMRWRG EN+ KKSP  SN CPYIP  NK
+Sbjct  174  VEGWFCRERNYCDRNHQADDAAWYWAPERHYMMRWRGMENQWKKSPNPSNPCPYIPIRNK  233
+
+Query  194  ECHAPLFQYPHEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQVWCTVLTEHT  250
+             C APLFQYP   HQ  T   L EIT P NM+SIER GE+ Y  FRQ WCTVL EHT
+Sbjct  234  MCSAPLFQYPWGGHQFSTLLVLQEITWPMNMISIERYGELGYECFRQYWCTVLREHT  290
+
+
+ Score = 291 bits (745),  Expect = 2e-99, Method: Compositional matrix adjust.
+ Identities = 156/237 (66%), Positives = 164/237 (69%), Gaps = 0/237 (0%)
+
+Query  14   TEIPRAWEFYVEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCEWVV  73
+            T+IPRAWE  +EE LK  ADML Y CM    SKTSYT   L ICP GCF S  ACCEW  
+Sbjct  354  TQIPRAWEAMMEEPLKTMADMLGYDCMHFGCSKTSYTAVVLYICPSGCFYSDVACCEWDE  413
+
+Query  74   DEPFQIQYRMVFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHERVFN  133
+             +P   QY  V IVAFLNSWTGCCNQPILYL V  N ME W D Q++ WFRGTNHERVFN
+Sbjct  414  VDPDIFQYTHVQIVAFLNSWTGCCNQPILYLHVEENTMEHWIDEQKDAWFRGTNHERVFN  473
+
+Query  134  VEGWFIHERTYCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPRPNK  193
+            VEGWF  ER YCD NHQA D A Y  P R YMMRWRG EN+ KKSP  SN CPYIP  NK
+Sbjct  474  VEGWFCRERNYCDRNHQADDAAWYWAPERHYMMRWRGMENQWKKSPNPSNPCPYIPIRNK  533
+
+Query  194  ECHAPLFQYPHEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQVWCTVLTEHT  250
+             C APLFQYP   HQ  T   L EIT P NM+SIER GE+ Y  FRQ WCTVL EHT
+Sbjct  534  MCSAPLFQYPWGGHQFSTLLVLQEITWPMNMISIERYGELGYECFRQYWCTVLREHT  590
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.140    0.505    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 172638
+Results from round 2
+
+
+Query= qh hits
+
+Length=260
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+AAQ00001 skipped                                                      416     2e-153
+other other_title                                                     413     1e-146
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>AAQ00001 subject_title
+Length=260
+
+ Score = 416 bits (1069),  Expect = 2e-153, Method: Composition-based stats.
+ Identities = 11/228 (5%), Positives = 35/228 (15%), Gaps = 0/228 (0%)
+
+Query  23   YVEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCEWVVDEPFQIQYR  82
+            + E        +   L ++ +                                    ++ 
+Sbjct  13   FTEIPRAWEFYVEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCEWV  72
+
+Query  83   MVFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHERVFNVEGWFIHER  142
+            +                   + G     + +       + F   + E ++          
+Sbjct  73   VDEPFQIQYRMVFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHERVF  132
+
+Query  143  TYCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPRPNKECHAPLFQY  202
+                     +         +            + +     N     P  + +C       
+Sbjct  133  NVEGWFIHERTYCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPRPN  192
+
+Query  203  PHEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQVWCTVLTEHT  250
+                   F  P           +        +  + R           
+Sbjct  193  KECHAPLFQYPHEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQ  240
+
+
+>other other_title
+Length=640
+
+ Score = 413 bits (1061),  Expect = 1e-146, Method: Composition-based stats.
+ Identities = 14/227 (6%), Positives = 40/227 (18%), Gaps = 0/227 (0%)
+
+Query  24   VEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCEWVVDEPFQIQYRM  83
+             +      A M   L    +                               +    ++  
+Sbjct  54   TQIPRAWEAMMEEPLKTMADMLGYDCMHFGCSKTSYTAVVLYICPSGCFYSDVACCEWDE  113
+
+Query  84   VFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHERVFNVEGWFIHERT  143
+            V    F  +          + G     + +    +  +       +  +           
+Sbjct  114  VDPDIFQYTHVQIVAFLNSWTGCCNQPILYLHVEENTMEHWIDEQKDAWFRGTNHERVFN  173
+
+Query  144  YCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPRPNKECHAPLFQYP  203
+                  + ++              W    + + +   + N     P P+  C     +  
+Sbjct  174  VEGWFCRERNYCDRNHQADDAAWYWAPERHYMMRWRGMENQWKKSPNPSNPCPYIPIRNK  233
+
+Query  204  HEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQVWCTVLTEHT  250
+                  F  P          ++        +  + R           
+Sbjct  234  MCSAPLFQYPWGGHQFSTLLVLQEITWPMNMISIERYGELGYECFRQ  280
+
+
+ Score = 413 bits (1061),  Expect = 1e-146, Method: Composition-based stats.
+ Identities = 14/227 (6%), Positives = 40/227 (18%), Gaps = 0/227 (0%)
+
+Query  24   VEENLKVWADMLLYLCMFMERSKTSYTMTNLPICPPGCFRSACACCEWVVDEPFQIQYRM  83
+             +      A M   L    +                               +    ++  
+Sbjct  354  TQIPRAWEAMMEEPLKTMADMLGYDCMHFGCSKTSYTAVVLYICPSGCFYSDVACCEWDE  413
+
+Query  84   VFIVAFLNSWTGCCNQPILYLGVGPNCMEFWCDSQENIWFRGTNHERVFNVEGWFIHERT  143
+            V    F  +          + G     + +    +  +       +  +           
+Sbjct  414  VDPDIFQYTHVQIVAFLNSWTGCCNQPILYLHVEENTMEHWIDEQKDAWFRGTNHERVFN  473
+
+Query  144  YCDINHQAQDGATYVWPFRKYMMRWRGHENRVKKSPPLSNDCPYIPRPNKECHAPLFQYP  203
+                  + ++              W    + + +   + N     P P+  C     +  
+Sbjct  474  VEGWFCRERNYCDRNHQADDAAWYWAPERHYMMRWRGMENQWKKSPNPSNPCPYIPIRNK  533
+
+Query  204  HEKHQPFTGPRLIEITQPHNMMSIERIGEMLYPMFRQVWCTVLTEHT  250
+                  F  P          ++        +  + R           
+Sbjct  534  MCSAPLFQYPWGGHQFSTLLVLQEITWPMNMISIERYGELGYECFRQ  580
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.139    0.478    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0425    0.140     1.90     42.6     43.6 
+
+Effective search space used: 172638
+
+Search has CONVERGED!
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 900
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

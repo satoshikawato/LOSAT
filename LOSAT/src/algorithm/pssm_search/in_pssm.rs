@@ -226,6 +226,16 @@ pub(crate) fn read_in_pssm(
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<(PsiSearch, InPssmFile)> {
     let bytes = read_input_argument("in_pssm", path)?;
+    read_in_pssm_bytes(&bytes, path, reader, diagnostics)
+}
+
+/// [`read_in_pssm`] of the file's bytes; `path` names the file in the messages.
+pub(super) fn read_in_pssm_bytes(
+    bytes: &[u8],
+    path: &Path,
+    reader: PssmReader<'_>,
+    diagnostics: &mut dyn std::io::Write,
+) -> Result<(PsiSearch, InPssmFile)> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-263 (the clauses of
     // `CATCH_ALL` that an error of the reader other than its `CSerialException` reaches)
     // NCBI's reader posts its messages as it reads (`Post`), before its error when it stops. Its
@@ -250,7 +260,7 @@ pub(crate) fn read_in_pssm(
     // LOSAT's reader and the object manager's step keep the values they are in on the heap, so
     // every depth is read, and the output is NCBI's with a stack large enough
     // (PD-LOSAT-NCBI-DEFECTS exception 15).
-    let read = match guess_format(&bytes) {
+    let read = match guess_format(bytes) {
         PssmFileFormat::TextAsn { start } => {
             crate::blastinput::pssm_text::read_pssm(&bytes[start..])
         }

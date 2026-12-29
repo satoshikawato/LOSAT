@@ -21,7 +21,7 @@ use super::x_pair_par;
 use super::x_search_timing::XLap;
 use super::x_seed_release::XSeedStage;
 use super::{
-    GeneticCode, QueryContext, QueryFrame, Result, Subjects, TbxScore, UngappedHit, XStage,
+    GeneticCode, OwnedFrame, QueryContext, Result, Subjects, TbxScore, UngappedHit, XStage,
 };
 use crate::algorithm::tblastx::subjects::{XKept, XReadFailure};
 use crate::algorithm::tblastx::x_work_board::{XBatch, XBoard};
@@ -34,8 +34,8 @@ use std::sync::Arc;
 /// what a `-db` search keeps for the frames of its letters.
 pub(super) struct SubjectFrames {
     pub(super) s_len: usize,
-    pub(super) s_frames: Vec<QueryFrame>,
-    pub(super) s_frames_preliminary_owned: Option<Vec<QueryFrame>>,
+    pub(super) s_frames: Vec<OwnedFrame>,
+    pub(super) s_frames_preliminary_owned: Option<Vec<OwnedFrame>>,
     pub(super) x_kept: XKept,
     pub(super) x_letter_frames_later: bool,
     /// A `-db` search with `-db_soft_mask` or `-db_hard_mask` (series NP, M4b PR 2): the
@@ -45,7 +45,8 @@ pub(super) struct SubjectFrames {
 }
 
 /// The preliminary frames of subject `s_idx` (`Subjects::x_preliminary_frames`, the genetic code
-/// `db_code`); `None` for a subject shorter than `wordsize * 3 + 2` bases, which is not searched.
+/// `db_code`, made on the threads of the search pool `pool`); `None` for a subject shorter than
+/// `wordsize * 3 + 2` bases, which is not searched.
 /// A read of a `-db` subject that fails is the error.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
@@ -57,6 +58,7 @@ pub(super) fn subject_frames(
     s_idx: usize,
     db_code: &GeneticCode,
     wordsize: i32,
+    pool: &SearchPool<'_>,
 ) -> Result<Option<SubjectFrames>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1296-1308 (translate all frames for subject sequences)
     // Only the frames the preliminary stage translates are made here, in windows
@@ -77,11 +79,15 @@ pub(super) fn subject_frames(
     // frames' one look-up (it holds no length per sequence).
     let s_len;
     let (s_frames, s_frames_preliminary_owned) = {
-        let (length, frames, of_letters, kept) =
-            match subjects.x_preliminary_frames(s_idx, db_code, (wordsize * 3 + 2) as usize)? {
-                Some(made) => made,
-                None => return Ok(None),
-            };
+        let (length, frames, of_letters, kept) = match subjects.x_preliminary_frames(
+            s_idx,
+            db_code,
+            (wordsize * 3 + 2) as usize,
+            pool,
+        )? {
+            Some(made) => made,
+            None => return Ok(None),
+        };
         s_len = length;
         x_kept = kept;
         if of_letters {
@@ -113,8 +119,8 @@ pub(super) fn subject_frames(
 /// subject's index and length, the search pool, the batch on the board and the batch pipe's
 /// seed-stage end, and whether the batch's lookup table is PAIRLUT's stub.
 pub(super) struct UnitPathArgs<'a> {
-    pub(super) s_frames_preliminary: &'a [QueryFrame],
-    pub(super) s_frames_listed: &'a [QueryFrame],
+    pub(super) s_frames_preliminary: &'a [OwnedFrame],
+    pub(super) s_frames_listed: &'a [OwnedFrame],
     pub(super) contexts_ref: &'a [QueryContext],
     pub(super) cutoff_scores: &'a [i32],
     pub(super) x_dropoff_per_context: &'a [i32],
@@ -156,7 +162,7 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
     x_lap: &mut XLap<'_>,
     x_pipe_seed: &mut XSeedGuard<'_>,
     combined_ungapped_hits: &mut Vec<UngappedHit>,
-) -> &'a [QueryFrame] {
+) -> &'a [OwnedFrame] {
     let &UnitPathArgs {
         s_frames_preliminary,
         s_frames_listed,
@@ -199,7 +205,7 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
     // NCBI converts and merges its init HSPs with the lookup table still allocated (freed
     // with the search's internal data); that conversion reads no lookup table.
     let x_pair_par_stub = x_pair_par_ref.is_some_and(|x| x.stub());
-    let s_frames_preliminary: &[QueryFrame] = match x_pair_par_ref {
+    let s_frames_preliminary: &[OwnedFrame] = match x_pair_par_ref {
         Some(x) => {
             let x_subject = x_pair_par::XSubject {
                 s_frames_preliminary,

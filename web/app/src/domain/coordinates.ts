@@ -6,8 +6,6 @@
 // nucleotides of a translated sequence (the BLASTX query, the TBLASTN subject, both of TBLASTX;
 // docs/web/results_columns.md), so a frame changes no coordinate here. Nothing here computes a
 // BLAST value. Drawing transforms (the dot plot's view, plot-geometry.ts) stay with the drawing.
-// Only the FASTA files of hits use these intervals, so this module loads with their writing, on
-// the first Download (application/sequence-writing.ts).
 import type { InputRole, SequenceKind } from 'losat/domain';
 import { strandOf, type Strand } from './hsp-table';
 
@@ -74,6 +72,8 @@ export interface ClippedInterval {
   readonly clippedRight: boolean;
 }
 
+export const isClipped = (clipped: ClippedInterval): boolean => clipped.clippedLeft || clipped.clippedRight;
+
 /** Whether an interval is whole positions within a record of `length` letters. */
 export function withinRecord(interval: Interval, length: number): boolean {
   const { from, to } = interval;
@@ -137,4 +137,11 @@ export function covered(intervals: readonly Interval[]): readonly Interval[] {
     else out.push({ from, to });
   }
   return out;
+}
+
+/** The strand that several spans share, or 'mixed' where they differ. */
+export function commonStrand(spans: readonly HspSpan[]): Strand | 'mixed' {
+  if (spans.length === 0) throw new RangeError('no span');
+  const strands = new Set(spans.map((span) => span.strand));
+  return strands.size === 1 ? spans[0]!.strand : 'mixed';
 }

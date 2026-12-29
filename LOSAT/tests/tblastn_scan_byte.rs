@@ -429,7 +429,8 @@ fn the_offset_array_size_changes_only_the_scan_calls() {
         "LOSAT_X_TBNSCANRESUME changed the report"
     );
     let on = scan_calls(&stderr);
-    // Without the scan on presence bytes (a CPU without AVX2 or POPCNT: this table is not sparse) the array keeps LOSAT_X_TBNPAIRCAP's size.
+    // Without the scan on presence bytes (a CPU without AVX2 or POPCNT: this table is not sparse)
+    // the array keeps LOSAT_X_TBNPAIRCAP's size.
     if byte_scans(&stderr).is_some() {
         assert!(
             on > cap,

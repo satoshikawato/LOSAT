@@ -945,31 +945,19 @@ pub(super) fn render(
         };
         // The subjects whose description lines the reports of query `q_idx` show (`view`'s
         // `-sorthits` and `-sorthsps`), joined as the reports join them: a database's copies of
-        // one sequence (`rank_joins_as_copy`), or the `-subject` records of one hit
-        // (`rank_joins_in_hit`).
+        // one sequence or the `-subject` records of one hit, and after a sort the subjects whose
+        // Seq-align ids match (`rank_search_joins`).
         let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
             crate::report::pairwise::blastp_described_subjects(
-                view.report_sort(formatting.report_sort()),
+                (view.report_sort(formatting.report_sort()), false),
                 None,
                 report_counts.num_descriptions,
                 q_idx,
                 rows,
-                |previous, s_idx| match shown {
-                    ShownSubjects::Database { reported, .. } => {
-                        crate::report::db_subject::rank_joins_as_copy(
-                            &reported.parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    }
-                    ShownSubjects::Fasta { parsed, .. } => {
-                        crate::report::db_subject::rank_joins_in_hit(
-                            parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    }
-                },
+                crate::report::db_subject::rank_search_joins(match shown {
+                    ShownSubjects::Database { reported, .. } => &reported.parsed[..],
+                    ShownSubjects::Fasta { parsed, .. } => &parsed[..],
+                }),
             )
         };
         let oid_of = |rank: u32| {
@@ -1458,6 +1446,10 @@ pub(super) fn render(
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
         format.refusal.check(written)?;
+        // The archive after a first format that stopped alone has the posts of every query.
+        if let (true, Some(warnings)) = (format.refusal.refused(), warnings.as_mut()) {
+            warnings.hold_unreached()?;
+        }
     }
     // The messages that `search` writes after the formats (the stop messages) are the archive's
     // again, whichever format came last (as in blastn and blastp).
@@ -2416,7 +2408,7 @@ fn found_query_rows(
         subject: held(found.letters(), 0)?,
         codes: [None, Some(display)],
     };
-    Ok((read_aln_rows(&aln, &letters)?, frame, length))
+    Ok((read_aln_rows(&aln, &letters)?.ok(), frame, length))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1490-1589;

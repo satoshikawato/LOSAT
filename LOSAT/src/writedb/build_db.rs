@@ -479,12 +479,13 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   removes only the alias file and the LMDB files. The volume files that the
 //   new build does not write over stay (of an old database of one volume the
 //   ID index files of `-parse_seqids` and of makeprofiledb and the
-//   `-hash_index` files), and where nothing was removed (an old version 4
+//   `-hash_index` files, and its `.phr`, `.pin` and `.psq` files where the new
+//   one has several volumes), and where nothing was removed (an old version 4
 //   database of one volume) it writes no "Deleted existing" line. LOSAT
 //   removes the database whole (exception #2199-2, Q-DELDB-LONG=A,
 //   Q-DELDB-LONG1=A, Q-DELDB-LONG3=A, Q-DELDB-LONGCFG=A and, for
 //   makeprofiledb, nucleotide databases and the `-hash_index` files,
-//   Q-DELDB-LONG3B=A).
+//   Q-DELDB-LONG3B=A; one volume built again as several, Q-DELDB-LONG4=A).
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
 // database through the same look-up, with its name as typed: the first point

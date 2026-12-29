@@ -392,8 +392,7 @@ pub fn run_batches_written<'a>(
                 .is_some_and(|range| record_interval(&range, length) == RecordInterval::PastEnd)
         })
         .collect::<Vec<bool>>();
-    let noted = query_range.is_some() || !inputs.subject.is_empty();
-    let shown = (search.parse_deflines() && noted).then(Arc::default);
+    let shown = (search.parse_deflines() && query_range.is_some()).then(Arc::default);
     let shared = BatchScope {
         shown: shown.clone(),
         ..Default::default()

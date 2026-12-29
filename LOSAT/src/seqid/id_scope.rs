@@ -199,6 +199,8 @@ struct RoleIds {
     weak: FxHashSet<u64>,
     /// The queries' `kind_keys` that ids of two `scope_keys` have (`IdScope::finds_weakly`).
     weak_of_several: FxHashSet<u64>,
+    /// The queries' `scope_keys` that several records have (`IdScope::ids_of_several_queries`).
+    own_of_several: FxHashSet<u64>,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -234,11 +236,21 @@ impl IdScope {
         self.lock().differs
     }
 
+    /// Whether a subject record was added to this scope: none in a database search.
+    pub(crate) fn has_subjects(&self) -> bool {
+        !self.lock().roles[1].own.is_empty()
+    }
+
     /// Whether a subject record added to this scope has several ids: only such a record has a
     /// display id that is not its Seq-align id (`db_subject::ParsedSubject::display_other_id`), by
     /// which the description lines find a query.
     pub(crate) fn subjects_have_display_ids(&self) -> bool {
         self.lock().several_ids
+    }
+
+    /// The keys (`scope_keys`) of the ids that several of the queries added have.
+    pub(crate) fn ids_of_several_queries(&self) -> std::sync::Arc<FxHashSet<u64>> {
+        std::sync::Arc::new(self.lock().roles[0].own_of_several.clone())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Records> {
@@ -312,10 +324,15 @@ impl IdScope {
             }
             let mut new = false;
             for &key in &keys {
+                let mut first = false;
                 own.own.entry(key).or_insert_with(|| {
-                    new = true;
+                    first = true;
                     mark
                 });
+                new |= first;
+                if query && !first {
+                    own.own_of_several.insert(key);
+                }
             }
             for &key in &weak {
                 if !own.weak.insert(key) && new && query {

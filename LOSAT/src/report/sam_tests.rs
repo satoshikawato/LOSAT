@@ -393,6 +393,7 @@ fn a_subject_with_an_empty_handle_has_no_back_clip_n_letters_and_stops_as_a_refe
     );
     let found = crate::report::shown_bioseq::FoundBioseq::of_query(
         crate::report::query_bioseq::QueryRecordRef {
+            own: None,
             believed: Some(&query_ids),
             local_id: "Query_1",
             title: b"q",
@@ -1008,6 +1009,7 @@ fn a_found_subject_reads_the_found_query_letters() {
     }
     let found = crate::report::shown_bioseq::FoundBioseq::of_generated(
         crate::report::query_bioseq::QueryRecordRef {
+            own: None,
             believed: None,
             local_id: "Query_1",
             title: b"q",
@@ -1743,6 +1745,7 @@ fn a_found_subject_record_is_the_found_bioseqs_reference() {
     );
     let found = crate::report::shown_bioseq::FoundBioseq::of_query(
         crate::report::query_bioseq::QueryRecordRef {
+            own: None,
             believed: Some(&query_ids),
             local_id: "Query_1",
             title: b"q",

@@ -597,7 +597,7 @@ fn test_final_link_replay_parallel_matches_sequential_complete_payloads() {
         .map(|index| QueryContext {
             q_idx: (index / 6) as u32,
             frame: [1, 2, 3, -1, -2, -3][index % 6],
-            aa_seq: Vec::new(),
+            aa_seq: Vec::new().into(),
             aa_seq_nomask: None,
             aa_len: 2000,
             orig_len: 6000,
@@ -796,7 +796,7 @@ pub(super) fn fast_test_contexts() -> (KarlinParams, Vec<QueryContext>, Vec<f64>
         .map(|index| QueryContext {
             q_idx: 0,
             frame: [1, 2, 3, -1, -2, -3][index],
-            aa_seq: Vec::new(),
+            aa_seq: Vec::new().into(),
             aa_seq_nomask: None,
             aa_len: 100_000,
             orig_len: 300_000,

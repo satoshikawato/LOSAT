@@ -989,9 +989,19 @@ fn kept_handles_read_on_as_new_ones() {
                 reads.set(reads.get() + 1);
                 [&queries[item]]
             };
-            let new = KeptHandles::default().first_added(finds, &id(sought), item + 1, ids_of);
+            let new = KeptHandles::default().first_added(
+                finds,
+                &id(sought),
+                (|from| from..item + 1, item + 1),
+                ids_of,
+            );
             reads.set(0);
-            let found = kept.first_added(finds, &id(sought), item + 1, ids_of);
+            let found = kept.first_added(
+                finds,
+                &id(sought),
+                (|from| from..item + 1, item + 1),
+                ids_of,
+            );
             assert_eq!(found, new, "{sought} of {item}");
         }
     }

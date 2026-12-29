@@ -2592,7 +2592,8 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
 }
 
 // Line RG-XT item qloc-ownid: what a run notes of its ids (`ShownIds`): under a `-query_loc` range, or
-// where a `-subject` record has several ids; nothing in every other run. The calls of the library
+// where a query finds a `-subject` record as another one, or, in BLASTX, whose queries are not read yet, may
+// find one by a display id; nothing in every other run. The calls of the library
 // that search one batch each go on in the notes of the calls before (`BatchScope::shown`).
 #[test]
 fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
@@ -2601,25 +2602,45 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
     use crate::seqid::id_scope::IdScope;
     let range = Some(SequenceRange { from: 0, to: 1 });
     let scopes = || QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    let of_subjects = |fasta: &[u8]| {
+    let of_subjects = |program, range, subjects: &[u8], query: &[u8]| {
         let ids = std::sync::Arc::new(IdScope::new());
-        for record in parsed_records(fasta) {
-            ids.add_record(&record.believed().unwrap().ids, None, "subject");
+        for (fasta, role) in [(subjects, "subject"), (query, "query")] {
+            for record in parsed_records(fasta) {
+                ids.add_record(&record.believed().unwrap().ids, None, role);
+            }
         }
-        // A query of several ids is no record.
-        ids.add_record(
-            &parsed_records(b">gi|5|gb|A00001.1| x\nAC\n")[0]
-                .believed()
-                .unwrap()
-                .ids,
-            None,
-            "query",
-        );
-        scopes().with_subject_ids(Some(&ids)).shown.is_some()
+        let scopes = QueryScopes::new(QueryScopeSpan::Run, program).with_query_range(range);
+        scopes.with_subject_ids(Some(&ids)).shown.is_some()
     };
     assert!(scopes().with_query_range(None).shown.is_none());
-    assert!(!of_subjects(b">gb|A1.1| x\nAC\n>lcl|b x\nAC\n"));
-    assert!(of_subjects(b">lcl|b x\nAC\n>gi|7|gb|A1.1| x\nAC\n"));
+    assert!(scopes()
+        .with_query_range(range)
+        .with_subject_ids(None)
+        .shown
+        .is_some());
+    let one: &[u8] = b">gb|A00001.1| x\nAC\n>lcl|b x\nAC\n";
+    let several: &[u8] = b">lcl|b x\nAC\n>gi|7|gb|A00001| x\nAC\n";
+    let (found, other): (&[u8], &[u8]) = (b">gb|A00001.1| y\nCA\n", b">gi|5|gb|A00002.1| x\nAC\n");
+    for (program, range, subjects, query, notes) in [
+        ("BLASTP", None, one, other, false),
+        ("BLASTP", None, several, other, false),
+        ("BLASTP", range, several, other, false),
+        ("BLASTP", None, one, found, true),
+        ("BLASTP", None, several, found, true),
+        ("BLASTX", None, one, other, false),
+        ("BLASTX", None, several, other, true),
+        ("BLASTX", range, one, other, true),
+        ("BLASTX", None, one, found, true),
+        ("BLASTP", range, b"", other, true),
+        ("BLASTP", None, b"", other, false),
+    ] {
+        let context = format!("{program} {range:?}");
+        assert_eq!(
+            of_subjects(program, range, subjects, query),
+            notes,
+            "{context}"
+        );
+    }
 
     let shown = scopes().with_query_range(range).shown;
     let call = |fasta: &[u8]| {
@@ -3877,7 +3898,7 @@ fn run_with_subject(
     }
     let input = parsed_records(fasta.as_bytes());
     let subjects = parsed_records(subject.as_bytes());
-    let scope = IdScope::new();
+    let scope = std::sync::Arc::new(IdScope::new());
     let protein_subject = program != crate::blastinput::app::Program::Tblastn;
     for (records, role, protein) in [
         (&subjects, "subject", protein_subject),
@@ -3888,6 +3909,9 @@ fn run_with_subject(
             scope.add_record(&record.believed().unwrap().ids, Some(mark), role);
         }
     }
+    // A run that finds a record notes its ids, of which none shows another way here.
+    let scopes = batches.query_scopes.take();
+    batches.query_scopes = scopes.map(|scopes| scopes.with_subject_ids(Some(&scope)));
     let parsed = crate::report::db_subject::parsed_records(
         subjects
             .iter()
@@ -4051,6 +4075,7 @@ fn record_of(
     ids: &crate::blastinput::fasta_reader::believed::BelievedIds,
 ) -> crate::report::query_bioseq::QueryRecordRef<'_> {
     crate::report::query_bioseq::QueryRecordRef {
+        own: None,
         believed: Some(ids),
         local_id: "",
         title: b"",

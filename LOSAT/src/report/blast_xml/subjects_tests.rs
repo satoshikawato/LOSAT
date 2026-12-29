@@ -284,6 +284,7 @@ fn a_found_query_s_names_have_one_hit_descr_with_the_accession_of_a_best_id_that
         )
     };
     let query = |believed, title: &'static [u8]| crate::report::query_bioseq::QueryRecordRef {
+        own: None,
         believed,
         local_id: "Query_1",
         title,
@@ -437,6 +438,7 @@ fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
     );
     let mut seen = FoundShown::default();
     let record = |local_id, title| QueryRecordRef {
+        own: None,
         believed: None,
         local_id,
         title,
@@ -564,6 +566,7 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
         queries
             .get(h)
             .map(|(believed, title, length)| QueryRecordRef {
+                own: None,
                 believed: Some(believed),
                 local_id: "",
                 title,
@@ -694,6 +697,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
     seen.note_generated(
         (0, 1),
         Some(QueryRecordRef {
+            own: None,
             believed: None,
             local_id: "Query_1",
             title: b"query title",

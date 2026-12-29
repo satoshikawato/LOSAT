@@ -2553,8 +2553,10 @@ one lowered at the setup's subject length, which a build that lowers at that len
 initial words' cutoff reads the hit-saving cutoff before the lowering: a build whose words read the lowered cutoff prints
 them; `-xdrop_gap_final 15` keeps the traceback from joining the parts). Frozen with the local NCBI BLAST+ 2.17.0 release
 build (2026-11-14 and 2026-11-15). `l0txr.nal` is `LENGTH 0` over `../txrand` (rows `db.cnt.l0txr.*`: tblastx at
-`-num_threads 1`, whose frame loop saves the two-hit extensions against each subject's word cutoffs, not the setup's, which
-are 1 for a database length of 0; review 6 R6-M1 of D1a-3; `db.cnt.l0txr.tx.w0`: the one-hit word finder of `-window_size 0`
+`-num_threads 1`: the two-hit extensions are saved against each subject's word cutoffs, not the setup's, which
+are 1 for a database length of 0; review 6 R6-M1 of D1a-3. The units take `db.cnt.l0txr.tx` and `.tx.e1` at both thread
+counts; the frame loop's per-subject cutoffs are checked by `tests/tblastx_unit_gate.rs`
+`the_frame_loop_reads_each_subjects_cutoffs`; `db.cnt.l0txr.tx.w0`: the one-hit word finder of `-window_size 0`
 the same, review 8 R8-S1). Frozen with the local NCBI BLAST+ 2.17.0 release build
 (2026-11-15). `l0paja.pal` is `LENGTH 0` over `../paja` (`DBLIST ../paja`; rows `db.cnt.l0paja.*` with `bpqb5.faa` and
 `-evalue 0.01`: blastp's preliminary stage in blocks (outfmt 10) and its block search (outfmt 6, blastp and psiblast's one
@@ -4710,6 +4712,13 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
   LOSAT refuses the second batch (rows `db.x72g.{bn,tx}.other_later.sub.b2.f6.reject`, `db.x72g.bn.other_first.sub.b3.f6.reject`).
 - `qnn_warn_own.fna`, `qpp_warn_own.faa`, `qpp_warn_same.faa` (the same day): `gi|91077|gb|KCW91077.1|`, then `gb|KCW91077.1|`, longer or of
   the same length, letters of `lcl|kcb0`: the second query's messages name it `KCW91077` (rows `db.x72g.*.warn_own.sub.*`).
+- `sn_dust_ver.fna`, `qnn_dust_ver.fna` (review RVI, 2026-12-30; random letters, seed 722258): the record `gb|AF123456|`, which no query
+  reports, and the queries `gb|AF123456.1|`, with 30 `A` and 24 `AC` that DUST masks, and `gb|AF123456.2|`: NCBI's archive writes the
+  record as the masked query (row `db.x72g.bn.dust_ver.sub.f11.reject`), with `-dust no` as the better version (`.nodust.f11`).
+- `sp_read_after.faa`, `sp_after_read.faa`, `qpp_read_after.faa` (the same day): the record `gnl|DB|g2`, which two queries have and none
+  reports, before or after `gb|KCW91005.1|`, by whose type NCBI writes the query `emb|KCW91002.1|` in the archive.
+- `sp_bx_later.faa`, `qnp_bx_later.fna` (the same day): `gb|KCW91004|` and five queries of blastx, of which two of the second batch
+  (`BATCH_SIZE=450`) have the record's own id and the last two are `gb|ZZZ10010.1|KCNA` and `gb|ZZZ10010.1|`.
 ## `qlo/`: located queries whose own or weak ids a reported sequence has (line RG-XT item qloc-ownid)
 
 Queries for the rows `db.qlo.*` (`../db_search_manifest/<program>.qlo.tsv`), with `-parse_deflines` and `-query_loc`,
@@ -4797,7 +4806,7 @@ reported sequence found as a query by its own or weak id shows that query's whol
   then `gb|AAQ00004.1|NMX second` (random letters): no batch finds the record as one query, so the table is written (row
   `db.qlo.bn.sub.names.three.f6`). `qnn_twonames_itself.fna`: `rep`, `gb|AAQ00004.1| first`, `gb|AAQ00004.1|NMX second`
   (random letters), then the record of `sn_sevd.fa` itself, in query batches of one: `tblastx` reads the last before the
-  search, so no find of a later batch stops the run (row `db.qlo.tx.sub.names.itself.f6`). `qpn_threereps.fna`: `rep` (bases that translate to residues 1-80 of `sp_sevd.fa`), then
+  search, but the read of its batch comes after the find of the first, which stops the run beside the second (row `db.qlo.tx.sub.names.itself.f6.reject`). `qpn_threereps.fna`: `rep` (bases that translate to residues 1-80 of `sp_sevd.fa`), then
   one record `gb|KCW91004.1| again` three times, two in the second query batch and one in the third: one sequence to NCBI
   (rows `db.qlo.bx.sub.threereps.{f5,f6}`).
 - `sn_sevd.{nhr,nin,nnd,nni,nog,nsd,nsi,nsq}`: the database of `sn_sevd.fa` (rows `db.qlo.bn.sam.*`), made with NCBI BLAST+
@@ -4910,6 +4919,20 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `qpp_disp_typesskip.faa`: the same without the searched query (row `db.qlo.bp.sub.disp.typesskip.f0`).
   `qpp_disp_alikepair.faa`: `gb|KCW91004| skipped` (the same 8 residues), `rep` and the queries `gb|ZZZ10010.1|KCNA alike` and
   `gb|ZZZ10010.1| alike` of one sequence (row `db.qlo.bp.sub.disp.alikepair.f0`).
+  `qpp_disp_onehandle.faa`: `gb|KCW91004| skipped` (8 random residues), `rep` (residues 1-100 of `sp_sevd.fa`), the queries
+  `gb|ZZZ10010.1|KCNA one` and `gb|ZZZ10010.1| one` of one sequence, `gb|ZZZ10010.1| third`, `pat|US|7|1 upper case`,
+  `pat|us|7|1 lower case`, `gi|9|lcl|zz1 with a gi` and `lcl|zz1 without` (random residues) (row
+  `db.qlo.bp.sub.disp.onehandle.f0`). `qpp_disp_typeslate.faa`: a query of 100 random residues, `gb|KCW91004.1| skipped` and
+  `gb|KCW91004.2| skipped too` (8 each), `rep` (residues 1-100), `gb|ZZZ10010.1| one type` and `emb|ZZZ10011.1| another` (60
+  random residues each) (row `db.qlo.dl.sub.disp.typeslate.f0.reject`). `qpp_twin_pair.faa`: `rep` (residues 1-100),
+  `gb|KCW91004.1| weak` (70 random residues) and the record of `sp_sevd_one.fa`; `qpp_ownlater_pair.faa`: a query of 100 random
+  residues, `gb|KCW91004| first` and `gb|KCW91004| second` (70 and 75); each then `gb|ZZZ10010.1|KCNA named` and
+  `gb|ZZZ10010.1| not named` (80 and 70) (rows `db.qlo.bp.sub.{twin,ownlater}.pair.f5.reject`); `qpp_sevd_gibefore.faa`: `rep` (all of
+  `sp_sevd.fa`), then `gi|5|gb|KCW91004| with a gi` and `gb|KCW91004| with a gi`, both its residues 1-60 (row
+  `db.qlo.{ps,dl}.sub.sevd.gibefore.f0.reject`); `qnn_sevd_gibefore.fna`: `rep` (bases 1-300 of `sn_sevd.fa`), then
+  `gi|5|gb|AAQ00004| with a gi` and `gb|AAQ00004| with a gi` of 120 random bases (row `db.qlo.bn.sub.sam.gibefore.f17.reject`);
+  `qpp_listagain.faa`: `gb|KCW99999.1|`, then `gb|KCW99999|` twice, the one record of `sp_listagain.fa` (random residues, as
+  #2244's `ppn/qp_listagain.faa`) (row `db.qlo.bp.sub.twin.listagain.f11`).
   `q{pp,nn}_disp_notitle.{faa,fna}`: `ref|KCW91004.1|` (8 residues; `AAQ00004`, 20 bases), which `-query_loc` skips, `gb|KCW91004.2|`
   (90; 200), both without a title and random, and `rep` (residues 1-100; bases 1-300) (rows `db.qlo.{bp,bn}.sub.disp.notitle.f0`).
   `qpp_disp_rounds.faa`: `gb|KCW91004.1| first`, `rep` (all of `sp_sevd.fa`), `gb|ZZZ10010.1|KCNA named`, `gb|ZZZ10010.1| not named`

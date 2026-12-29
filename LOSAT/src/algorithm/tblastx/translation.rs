@@ -11,13 +11,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::constants::SENTINEL_BYTE;
 use super::x_work_board::XBoard;
+use crate::sequence::shared_letters::SharedLetters;
 use crate::utils::genetic_code::{complement, revcomp, GeneticCode};
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 use crate::utils::threading::SearchPool;
 
-/// A query frame containing translated sequence and metadata
+/// A query frame: its letters are shared with the lookup contexts.
+pub type QueryFrame = Frame<SharedLetters>;
+
+/// A frame with letters of its own: a subject's, or a query's until its masks are written.
+pub type OwnedFrame = Frame<Vec<u8>>;
+
+/// A frame containing translated sequence and metadata
 #[derive(Debug, Clone)]
-pub struct QueryFrame {
+pub struct Frame<L> {
     /// Frame number: 1..3 for forward, -1..-3 for reverse
     pub frame: i8,
     /// Translated amino acid sequence with NCBI-style sentinel bytes.
@@ -32,14 +39,14 @@ pub struct QueryFrame {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:438-453
     /// The first and the last letter of each translated frame are the `NULLB` sentinel.
-    pub aa_seq: Vec<u8>,
+    pub aa_seq: L,
     /// Unmasked amino acid sequence (NCBI `sequence_nomask` semantics), including sentinels.
     ///
     /// NCBI BLAST preserves a copy of the unmasked query sequence buffer, then overwrites
     /// masked residues in the working sequence with X.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1381-1382
-    pub aa_seq_nomask: Option<Vec<u8>>,
+    pub aa_seq_nomask: Option<L>,
     /// Number of actual amino acids (excluding sentinels)
     pub aa_len: usize,
     /// Original DNA sequence length
@@ -47,6 +54,19 @@ pub struct QueryFrame {
     /// SEG-masked AA intervals (logical positions, frame-specific)
     /// Seeds should not be generated from these positions
     pub seg_masks: Vec<(usize, usize)>,
+}
+
+impl From<OwnedFrame> for QueryFrame {
+    fn from(frame: OwnedFrame) -> Self {
+        Self {
+            frame: frame.frame,
+            aa_seq: frame.aa_seq.into(),
+            aa_seq_nomask: frame.aa_seq_nomask.map(Into::into),
+            aa_len: frame.aa_len,
+            orig_len: frame.orig_len,
+            seg_masks: frame.seg_masks,
+        }
+    }
 }
 
 /// Convert a codon to amino acid index in NCBISTDAA encoding (0-27)
@@ -115,10 +135,10 @@ pub(crate) fn frame_residue(sequence: &[u8], frame: i8, offset: usize, table: &G
 /// * `table` - Genetic code table to use for translation
 ///
 /// # Returns
-/// Vector of QueryFrame structures, one for each valid reading frame.
+/// Vector of OwnedFrame structures, one for each valid reading frame.
 /// Each frame's aa_seq contains sentinel bytes at positions 0 and len-1.
 /// Amino acids are encoded in NCBISTDAA (0-27).
-pub fn generate_frames(seq: &[u8], table: &GeneticCode) -> Vec<QueryFrame> {
+pub fn generate_frames(seq: &[u8], table: &GeneticCode) -> Vec<OwnedFrame> {
     let mut frames = Vec::with_capacity(6);
     let rev_seq = revcomp(seq);
     let seq_len = seq.len();
@@ -127,7 +147,7 @@ pub fn generate_frames(seq: &[u8], table: &GeneticCode) -> Vec<QueryFrame> {
     for i in 0..3 {
         if i + 3 <= seq_len {
             let (aa_seq, aa_len) = translate_sequence(&seq[i..], table);
-            frames.push(QueryFrame {
+            frames.push(OwnedFrame {
                 frame: (i as i8) + 1,
                 aa_seq,
                 aa_seq_nomask: None,
@@ -141,7 +161,7 @@ pub fn generate_frames(seq: &[u8], table: &GeneticCode) -> Vec<QueryFrame> {
     for i in 0..3 {
         if i + 3 <= rev_seq.len() {
             let (aa_seq, aa_len) = translate_sequence(&rev_seq[i..], table);
-            frames.push(QueryFrame {
+            frames.push(OwnedFrame {
                 frame: -((i as i8) + 1),
                 aa_seq,
                 aa_seq_nomask: None,
@@ -238,7 +258,7 @@ pub(crate) fn x_generate_frames_in_windows(
     len: usize,
     fill: &mut dyn FnMut(usize, &mut [u8]),
     table: &GeneticCode,
-) -> Vec<QueryFrame> {
+) -> Vec<OwnedFrame> {
     if crate::utils::xstats::on() {
         ONE_PASS_SETS.fetch_add(1, Ordering::Relaxed);
     }
@@ -250,10 +270,10 @@ fn x_frames_in_windows(
     window: usize,
     fill: &mut dyn FnMut(usize, &mut [u8]),
     table: &GeneticCode,
-) -> Vec<QueryFrame> {
+) -> Vec<OwnedFrame> {
     let frame_of = |frame: i8, i: usize| {
         let aa_len = (len - i) / 3;
-        QueryFrame {
+        OwnedFrame {
             frame,
             aa_seq: vec![SENTINEL_BYTE; aa_len + 2],
             aa_seq_nomask: None,
@@ -262,11 +282,11 @@ fn x_frames_in_windows(
             seg_masks: Vec::new(),
         }
     };
-    let mut forward: Vec<QueryFrame> = (0..3)
+    let mut forward: Vec<OwnedFrame> = (0..3)
         .filter(|i| i + 3 <= len)
         .map(|i| frame_of(i as i8 + 1, i))
         .collect();
-    let mut reverse: Vec<QueryFrame> = (0..3)
+    let mut reverse: Vec<OwnedFrame> = (0..3)
         .filter(|i| i + 3 <= len)
         .map(|i| frame_of(-(i as i8 + 1), i))
         .collect();
@@ -346,7 +366,7 @@ pub(crate) fn x_subject_frames(
     fill: &(dyn Fn(usize, &mut [u8]) + Sync),
     table: &GeneticCode,
     pool: &SearchPool<'_>,
-) -> Vec<QueryFrame> {
+) -> Vec<OwnedFrame> {
     if x_frame_par() {
         x_frames_on_pool(len, X_FRAME_WINDOW, fill, table, pool)
     } else {
@@ -483,11 +503,11 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
     window_letters: &L,
     table: &GeneticCode,
     pool: &SearchPool<'_>,
-) -> Vec<QueryFrame> {
+) -> Vec<OwnedFrame> {
     assert!(window > 0, "a window holds codon starts");
     let frame_of = |frame: i8, i: usize| {
         let aa_len = (len - i) / 3;
-        QueryFrame {
+        OwnedFrame {
             frame,
             aa_seq: vec![SENTINEL_BYTE; aa_len + 2],
             aa_seq_nomask: None,
@@ -496,11 +516,11 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
             seg_masks: Vec::new(),
         }
     };
-    let mut forward: Vec<QueryFrame> = (0..3)
+    let mut forward: Vec<OwnedFrame> = (0..3)
         .filter(|i| i + 3 <= len)
         .map(|i| frame_of(i as i8 + 1, i))
         .collect();
-    let mut reverse: Vec<QueryFrame> = (0..3)
+    let mut reverse: Vec<OwnedFrame> = (0..3)
         .filter(|i| i + 3 <= len)
         .map(|i| frame_of(-(i as i8 + 1), i))
         .collect();

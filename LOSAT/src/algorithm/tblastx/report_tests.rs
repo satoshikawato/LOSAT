@@ -887,6 +887,7 @@ fn found_ids_read_a_subject_search_by_subject_index() {
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     let mut seen = FoundShown::default();
     let record = QueryRecordRef {
+        own: None,
         believed: None,
         local_id: "Query_1",
         title: b"query one",

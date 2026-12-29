@@ -155,6 +155,7 @@ fn the_reader_gives_the_stored_masks_of_each_sequence() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        out_of_order: Default::default(),
         unread: Default::default(),
     };
     let mask = SearchMask::of(Some(&resolved)).unwrap();

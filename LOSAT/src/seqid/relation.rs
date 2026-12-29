@@ -1368,8 +1368,8 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1468
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:250-275, 1251-1296, 1436-1494, 1564-1572
-/// The handles of the ids of Bioseqs added one by one (the request's query Bioseqs), by which
-/// NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
+/// The handles of the ids of Bioseqs added one by one (a request's query or `-subject` Bioseqs), by
+/// which NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
 /// `Several` of (`x_GetSeqMatch`). The first Bioseq that holds the id's own handle
 /// (`x_FindBestTSE`, the first added: `keys`); where none does, of the handles that the id
 /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: for a text id
@@ -1379,8 +1379,8 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// last of a set ordered by packed value, `gb|X.1|NAME` after `gb|X.1|` and `tpg|X.2|`).
 /// `Several` where the walk ends at two Bioseqs, as where the order of two handles follows the
 /// addresses of their records (two unpacked handles of one version or of two trees). Made once
-/// for a scope, by the first lookup that needs it, so that an archive whose ids its keys tell
-/// apart makes none.
+/// for a scope, by the first lookup that needs it (blast_formatter's search setup makes its own,
+/// where a handle repeats), so that an archive whose ids its keys tell apart makes none.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle, each slot the handle's key and the Bioseq.
@@ -1587,7 +1587,7 @@ struct WeakHandle<'i> {
 impl AddedHandles {
     /// The handles of the ids `added` (each with its Bioseq, in the order the Bioseqs were added);
     /// `ids_of` gives the ids of a Bioseq.
-    fn new<'i, 'j, I>(
+    pub(crate) fn new<'i, 'j, I>(
         added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
         ids_of: impl Fn(usize) -> I,
     ) -> Self
@@ -1666,6 +1666,32 @@ impl AddedHandles {
             .map(|(_, item)| item)
     }
 
+    /// The Bioseqs, in the order added, that brought a handle with the accession or the name of `text`:
+    /// the first of each handle of a text id that an id of it can find.
+    pub(crate) fn of_class(&self, text: &TextseqId) -> Vec<usize> {
+        let of_key = class_keys(text).filter_map(|key| self.classes.get(&key));
+        let mut items: Vec<usize> = of_key.flatten().copied().collect();
+        items.sort_unstable();
+        items.dedup();
+        items
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
+    /// The first added Bioseq that holds the handle of the id `id`, `None` where none does or the
+    /// id has none here (a `giim` id, `mask_handle_key`); `ids_of` gives the ids of a Bioseq.
+    pub(crate) fn first_holder<'j, I>(
+        &self,
+        id: &ParsedSeqId,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<usize>
+    where
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
+        with_handle_key(id, |handle| {
+            self.holder(hash_handle_bytes(handle), handle, &ids_of)
+        })?
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
     /// The Bioseq that NCBI's scope finds for the id `id`, where the keys find several (`None`
     /// where it finds none) of a lookup whose handles' unpacked accessions are `blockers`
@@ -1688,17 +1714,10 @@ impl AddedHandles {
         let Some(text) = id.textseq() else {
             return with_other_form_handle(id, holder)?.map(Finds::One);
         };
-        let mut items: Vec<usize> = class_keys(text)
-            .filter_map(|key| self.classes.get(&key))
-            .flatten()
-            .copied()
-            .collect();
-        items.sort_unstable();
-        items.dedup();
         // Each handle that `id` matches weakly, surely or maybe, once (a key confirmed by the
         // handle's bytes).
         let mut handles: Vec<WeakHandle<'i>> = Vec::new();
-        for item in items {
+        for item in self.of_class(text) {
             for held in ids_of(item) {
                 let matched = weak_match_with(id, held, blockers);
                 if matched == Some(false) {
@@ -1735,7 +1754,7 @@ impl AddedHandles {
     }
 }
 
-/// The handles of the queries of a scope that reads on ([`AddedHandles`]), kept from lookup to lookup
+/// The handles of queries of a scope that reads on ([`AddedHandles`]), kept from lookup to lookup
 /// so that each query is read once: made by the first lookup whose keys find several queries, and
 /// added to by the next ones, each query after those read before.
 #[derive(Clone, Debug, Default)]
@@ -1746,33 +1765,59 @@ pub(crate) struct KeptHandles {
 }
 
 impl KeptHandles {
-    /// [`QueryFinds::first_added`] of the id `id` among the queries `queries`, numbered below `end`
-    /// in the order added; `ids_of` gives the ids of a query.
-    pub(crate) fn first_added<'i, I>(
+    /// [`QueryFinds::first_added`] of the id `id` among the queries that `items` gives from a number on, in
+    /// the order added, all below `end`; `ids_of` gives the ids of a query.
+    pub(crate) fn first_added<'i, Q, I>(
         &mut self,
         queries: QueryFinds<'_>,
         id: &ParsedSeqId,
-        end: usize,
+        (items, end): (impl Fn(usize) -> Q, usize),
         ids_of: impl Fn(usize) -> I,
     ) -> Option<usize>
     where
+        Q: Iterator<Item = usize>,
         I: IntoIterator<Item = &'i ParsedSeqId>,
     {
-        let ids_of = &ids_of;
-        let added = |items: std::ops::Range<usize>| {
-            items.flat_map(move |item| ids_of(item).into_iter().map(move |id| (item, id)))
-        };
         let handles = OnceCell::new();
-        if let Some(mut held) = self.handles.take() {
-            held.extend(added(self.end..end), ids_of);
-            let _ = handles.set(held);
+        if self.handles.is_some() {
+            self.read_to((&items, end), &ids_of);
+            let _ = self.handles.take().map(|held| handles.set(held));
         }
         let sought = (&OwnKeys::of(id), id);
-        let found = queries.first_added(sought, &handles, || added(0..end), ids_of);
+        let added = || with_ids(items(0), &ids_of);
+        let found = queries.first_added(sought, &handles, added, &ids_of);
         self.handles = handles.into_inner();
         self.end = self.end.max(end);
         found
     }
+
+    /// The handles of the queries below `end`, `items` and `ids_of` as [`Self::first_added`]'s.
+    pub(crate) fn read_to<'i, Q, I>(
+        &mut self,
+        (items, end): (impl Fn(usize) -> Q, usize),
+        ids_of: impl Fn(usize) -> I,
+    ) -> &AddedHandles
+    where
+        Q: Iterator<Item = usize>,
+        I: IntoIterator<Item = &'i ParsedSeqId>,
+    {
+        let from = self.handles.as_ref().map_or(0, |_| self.end);
+        self.end = from.max(end);
+        let handles = self.handles.get_or_insert_default();
+        handles.extend(with_ids(items(from), &ids_of), &ids_of);
+        handles
+    }
+}
+
+/// Each of the queries `items` with each of its ids.
+fn with_ids<'f, 'i: 'f, I: 'f>(
+    items: impl Iterator<Item = usize> + 'f,
+    ids_of: &'f impl Fn(usize) -> I,
+) -> impl Iterator<Item = (usize, &'i ParsedSeqId)> + 'f
+where
+    I: IntoIterator<Item = &'i ParsedSeqId>,
+{
+    items.flat_map(move |item| ids_of(item).into_iter().map(move |id| (item, id)))
 }
 
 /// Whether the keys of NCBI's scope find a Bioseq that has the id `held` for the id `id` (the
@@ -2043,8 +2088,8 @@ fn matching_object_id(tag: &ObjectId) -> Option<ObjectId> {
     }
 }
 
-/// The 64-bit hash of a `mask_handle_key` byte slice for [`MapperHandleHashes`].
-fn hash_handle_bytes(bytes: &[u8]) -> u64 {
+/// The 64-bit hash of a `mask_handle_key` byte slice.
+pub(crate) fn hash_handle_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = FxHasher::default();
     hasher.write(bytes);
     hasher.finish()

@@ -421,6 +421,7 @@ fn the_number_of_a_report_is_its_query() {
     let query = BelievedIds::new(id, crate::report::archive::bioseq::SeqLocStrand::Unknown);
     let record = |holder: usize| {
         (holder == 2).then_some(QueryRecordRef {
+            own: None,
             believed: Some(&query),
             local_id: "",
             title: b"other query",

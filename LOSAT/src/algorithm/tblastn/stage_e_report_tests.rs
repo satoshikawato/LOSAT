@@ -342,6 +342,7 @@ fn found_query_rows_translate_found_letters() {
     let found_of = |letters: &'static [u8]| {
         FoundBioseq::of_generated(
             QueryRecordRef {
+                own: None,
                 believed: None,
                 local_id: "Query_1",
                 title: b"q",

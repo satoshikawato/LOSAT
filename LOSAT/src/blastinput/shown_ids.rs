@@ -48,16 +48,16 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///   (`query_batch::QueryScopes::add_batch_records`) or at a later reported sequence;
 /// - of a `-subject` record that is found by its Seq-align id as several queries, of which a report
 ///   shows the one that NCBI's scope takes: likewise;
-/// - of a `-subject` record that is found as a query of a later batch than the run's first, by its
-///   display id as one, or by its Seq-align id as several with that id itself
-///   (`query_batch::SubjectFinds::resolve`), or in a description line that LOSAT refused or wrote with
-///   another title before (`report::query_bioseq::FoundShown::wrote_before`), or at a later batch's
-///   reading.
+/// - of a `-subject` record that LOSAT refused with #2498 in every run
+///   (`query_batch::SubjectFinds::resolve`, `query_batch::refused_with_2498`), or in a description line
+///   that LOSAT refused or wrote with another title before
+///   (`report::query_bioseq::FoundShown::wrote_before`), or at a later batch's reading.
 ///
 /// Each format of a library call is refused as its command line alone: the finds that the
 /// description lines alone write ([`FindOf::Lines`]) refuse no other format
 /// (`report::query_bioseq::refuse_shown_batch`), nor their own beside an id that their reports do not
-/// show another way: `emb|X.1|` that NCBI holds as `gb`.
+/// show another way: `emb|X.1|` that NCBI holds as `gb`, but of DELTABLAST under a range
+/// ([`FindOf::refused_lines`]).
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
 /// `query_batch::QueryScopes::with_subject_ids`); the library's calls of one run share theirs
@@ -74,12 +74,25 @@ pub(crate) const REFUSED: &str =
      shows in the type, name or record that it read first";
 
 /// The reports that write a find which LOSAT refused before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FindOf {
-    /// Those of every format.
-    Reports,
     /// The description lines (outfmt 0 to 4) alone.
     Lines,
+    /// Those of every format.
+    Reports,
+}
+
+impl FindOf {
+    /// Of a find of the description lines that LOSAT refused with #2498, in a run of `program`, with a
+    /// `-query_loc` range or not (`ranged`). Under a range DELTABLAST's reports show the types of the
+    /// queries too: NCBI writes other statistics for `emb|X.1|` after `gb|Y.1|` of one series (NCBI
+    /// BLAST+ 2.17.0, 2026-12-29), so what #2498 refused stays so beside them.
+    pub(crate) fn refused_lines(program: &str, ranged: bool) -> Self {
+        match program == "DELTABLAST" && ranged {
+            true => Self::Reports,
+            false => Self::Lines,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1540-1546, 1855-1860
@@ -147,6 +160,11 @@ struct Noted {
     /// By the scope's key of an id (`seqid::defline_set::scope_keys`), the id of the first query of the
     /// scope with it, and that query.
     firsts: FxHashMap<u64, (u64, QueryRead)>,
+    /// By the key of a handle (`exact_handle_key`), the first query of the scope with it, as which NCBI
+    /// shows a later one.
+    handles: FxHashMap<u64, ShownQuery>,
+    /// The number of queries in `unread` so far.
+    count: usize,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
     /// The type (`ParsedSeqId::alternative`) first read of the packed accessions of one tree, prefix,
     /// digit count and version, which keep one (GenBank, EMBL and DDBJ share a tree): of the family last
@@ -169,8 +187,7 @@ struct QueryRead {
     best: u64,
     best_handle: Option<u64>,
     name: u64,
-    /// [`ReadAs::contents`]; in `firsts` 0 where another query with the id has other contents.
-    contents: u64,
+    shown: ShownQuery,
     /// How many ids it has.
     ids: u32,
     searched: bool,
@@ -182,6 +199,20 @@ struct QueryRead {
     best_otherwise: bool,
     /// Whether the best id is an accession with its version, by which SAM names the query.
     named_by_version: bool,
+}
+
+/// A query as the description lines show it: its number among those noted, and [`ReadAs::contents`].
+#[derive(Clone, Copy, Debug)]
+struct ShownQuery {
+    number: usize,
+    contents: u64,
+}
+
+impl ShownQuery {
+    /// Whether the lines show this query and `other` alike.
+    fn is_as(self, other: Self) -> bool {
+        self.number == other.number || self.contents != 0 && self.contents == other.contents
+    }
 }
 
 /// An id of a [`QueryRead`]: the scope's key of it, and that of its own handle (`exact_handle_key`; 0
@@ -218,29 +249,28 @@ impl Noted {
         let mut ids = self.unread_ids.drain(..);
         for query in self.unread.drain(..) {
             // The first query that has one of its ids, whether another one has another of them, whether
-            // one of its ids is new, whether each that is not has the first one's handle, and whether
-            // the queries that have it are one sequence in the description lines: two queries of one handle
-            // are to NCBI too, and it may read a later one as either of two others, a skipped one too.
+            // one of its ids is new, whether each that is not has the first one's handle, and whether the
+            // description lines show each first one, as LOSAT does, like the first query with the handle of
+            // this one's best id, as which NCBI shows it.
             let mut first: Option<QueryRead> = None;
             let (mut one, mut new, mut same) = (true, false, true);
             let mut alike = true;
             for id in ids.by_ref().take(query.ids as usize) {
+                if id.handle != 0 {
+                    self.handles.entry(id.handle).or_insert(query.shown);
+                }
                 match self.firsts.entry(id.key) {
                     Entry::Vacant(place) => {
                         place.insert((id.handle, query));
                         new = true;
                     }
-                    Entry::Occupied(mut held) => {
-                        let (handle, held) = held.get_mut();
-                        if held.contents != query.contents {
-                            held.contents = 0;
-                        }
-                        let one_handle = *handle == id.handle && *handle != 0;
-                        one &= first.is_none_or(|first| first.is_as(held));
-                        same &= one_handle;
-                        alike &= one_handle && held.best_handle == query.best_handle
-                            || held.contents != 0;
-                        first.get_or_insert(*held);
+                    Entry::Occupied(held) => {
+                        let &(handle, held) = held.get();
+                        one &= first.is_none_or(|first| first.is_as(&held));
+                        same &= handle == id.handle && handle != 0;
+                        let best = query.best_handle.and_then(|best| self.handles.get(&best));
+                        alike &= best.unwrap_or(&query.shown).is_as(held.shown);
+                        first.get_or_insert(held);
                     }
                 }
             }
@@ -322,6 +352,9 @@ pub(crate) struct ReadAs {
     /// Whether it has an id of an earlier query of its scope, and whether it repeats that one.
     pub(crate) met: bool,
     pub(crate) repeats: bool,
+    /// Whether no other query of the run has one of its ids (`IdScope::ids_of_several_queries`): what its
+    /// ids show alone is noted, and nothing of it is kept.
+    pub(crate) alone: bool,
 }
 
 /// The notes of the queries of a batch ([`ShownIds::of_queries`]).
@@ -333,6 +366,14 @@ impl QueryNotes<'_> {
     /// `keys`: the scope's keys of its ids, in their order.
     pub(crate) fn note(&mut self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
         let noted = &mut *self.0;
+        if read.alone {
+            for id in &query.ids {
+                if let Some(lines) = noted.shows_otherwise(id) {
+                    noted.verdict.note(true, lines);
+                }
+            }
+            return;
+        }
         noted.met |= read.met;
         let (mut otherwise, mut lines_otherwise, mut best_otherwise) = (false, false, false);
         // Not every id has a key.
@@ -355,11 +396,16 @@ impl QueryNotes<'_> {
             }
         }
         let name = name_hash(query, &mut noted.name);
+        let shown = ShownQuery {
+            number: noted.count,
+            contents: read.contents,
+        };
+        noted.count += 1;
         noted.unread.push(QueryRead {
             best: FxBuildHasher.hash_one(&query.best),
             best_handle: exact_handle_key(&query.best),
             name,
-            contents: read.contents,
+            shown,
             ids,
             searched: read.searched,
             repeats: read.repeats,
@@ -379,12 +425,9 @@ impl ShownIds {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The notes of a batch of `count` queries ([`QueryNotes::note`]).
-    pub(crate) fn of_queries(&self, count: usize) -> QueryNotes<'_> {
-        let mut noted = self.noted();
-        noted.unread.reserve(count);
-        noted.unread_ids.reserve(count);
-        QueryNotes(noted)
+    /// The notes of a batch's queries ([`QueryNotes::note`]).
+    pub(crate) fn of_queries(&self) -> QueryNotes<'_> {
+        QueryNotes(self.noted())
     }
 
     /// The scope of the queries noted ends (`query_batch::QueryScopeSpan::Batch`).
@@ -403,6 +446,7 @@ impl ShownIds {
         noted.unread.clear();
         noted.unread_ids.clear();
         noted.firsts.clear();
+        noted.handles.clear();
     }
 
     /// Whether the caller gives the ids of the run's `-subject` records now ([`Self::note_record`]):

@@ -1420,10 +1420,8 @@ impl SubjectFinds {
     /// the call finds it, naming the record's id; and one that a query repeats, where another query
     /// of the run may hold it weakly by another id (`IdScope::finds_weakly`).
     ///
-    /// A find by the display id as one query of a later batch than the first, and one by the Seq-align id
-    /// as several queries of such batches with that id itself, are refused in a run
-    /// whose reports show an id another way than NCBI's (`ShownIds`): the runs that were refused
-    /// before the first lookups were followed.
+    /// A record that LOSAT refused with #2498 in every run (`refused_with_2498`), found or repeated by a
+    /// query, stays refused in a run whose reports show an id another way than NCBI's (`ShownIds`).
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1503,8 +1501,30 @@ impl SubjectFinds {
                 *kept = Some(find);
             }
         };
-        // The earliest find of a query of a later batch that LOSAT refused before in every run.
-        let mut late = None;
+        // The earliest find of those that the run's ids may refuse, told after the last record, whose ids
+        // they are too: that LOSAT refused with #2498 in every run, and that the archive writes of several
+        // queries; and the reports that write one.
+        let mut late: Option<Refusal> = None;
+        let mut late_of = None;
+        let lines = reports(&pairwise).then(|| FindOf::refused_lines(program, reads.ranged));
+        let refused_before =
+            |found: RecordFound, keys: &crate::seqid::relation::ReportedKeys, differs| {
+                let first = queries.first_holder(keys.of_find(found));
+                let later = first.is_some_and(|first| first >= read.start);
+                let hidden = (queries.record_hidden(keys))
+                    .filter(|hidden| !reads.same_batch(hidden.first, hidden.hider));
+                refused_with_2498(
+                    (found, later && (differs || found.found.weak())),
+                    hidden,
+                    lines,
+                )
+                .map(|(of, by)| (of, by.or(first)))
+            };
+        let mut note_late = |(of, first): (FindOf, Option<usize>),
+                             named: &crate::seqid::ParsedSeqId| {
+            keep_earliest(&mut late, (first, named.clone()));
+            late_of = late_of.max(Some(of));
+        };
         let shown = reads.shown.filter(|shown| shown.takes_records());
         for (index, subject) in subjects {
             if let Some(shown) = shown {
@@ -1513,6 +1533,7 @@ impl SubjectFinds {
             let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`).
             let mut found = queries.record_found(keys);
+            let first_found = found;
             let unseen = found.is_none();
             let sam_other =
                 sam && matches!(subject.sam_lookup(), SamLookup::Other(id) if queries.finds_id(id));
@@ -1581,14 +1602,25 @@ impl SubjectFinds {
                             _ => None,
                         };
                         // The archive looks every record up at the run's first batch: it finds the
-                        // other query there where that batch does not hold the repeat too.
+                        // other query there where that batch does not hold the repeat too, of several
+                        // the first.
+                        let itself = |&first: &usize| {
+                            let first = record(first).and_then(|record| record.believed);
+                            first.is_some_and(|first| first.ids == ids)
+                        };
+                        let first_repeat =
+                            repeat.or_else(|| queries.first_holder(&keys.own).filter(itself));
                         let archived_as_other = archive
                             && weak.own
                             && other < read.start
-                            && repeat.is_none_or(|item| item >= read.start);
+                            && first_repeat.is_none_or(|item| item >= read.start);
                         if archived_as_other {
                             refusal.get_or_insert((None, named));
                             continue;
+                        }
+                        let before = found.and_then(|found| refused_before(found, keys, false));
+                        if let Some(before) = before {
+                            note_late(before, &named);
                         }
                         resolved.finds.push(index);
                         resolved.named.push((named, OfSeveral::Refused));
@@ -1668,9 +1700,6 @@ impl SubjectFinds {
                 && archive
                 && writes_archive
                 && item.is_some()
-                && !(several
-                    && (reads.shown)
-                        .is_none_or(|shown| shown.refuses_find(FindOf::Reports, names)))
                 && crate::report::query_bioseq::holder_taken(
                     found.is_some_and(|find| find.found.weak()),
                     subject.alignment_id(),
@@ -1697,17 +1726,9 @@ impl SubjectFinds {
                 keep_earliest(&mut refusal, (stop, named));
                 continue;
             }
-            // Of several that match the id weakly the reports' check asks it. Several of the Seq-align id
-            // itself were written before too where the run notes no ids.
-            let judged = item.is_some()
-                || found.is_some_and(|find| !find.found.weak())
-                    && (if own {
-                        reads.shown.is_some()
-                    } else {
-                        reports(&pairwise)
-                    });
-            if differs && later && judged {
-                keep_earliest(&mut late, (first, named.clone()));
+            let before = first_found.and_then(|found| refused_before(found, keys, differs));
+            if let Some(before) = before {
+                note_late(before, &named);
             }
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
             resolved.finds.push(index);
@@ -1733,14 +1754,20 @@ impl SubjectFinds {
                 _ => {}
             }
             if let Some(item) = item.filter(|_| archived) {
+                if several {
+                    note_late(
+                        (FindOf::Reports, first),
+                        &resolved.named[resolved.named.len() - 1].0,
+                    );
+                }
                 resolved.archived.push((index, item));
             }
         }
         // Where the run notes no ids, LOSAT does not tell.
-        if let Some(find) = late.filter(|_| {
-            (reads.shown).is_none_or(|shown| shown.refuses_find(FindOf::Reports, names))
-        }) {
-            keep_earliest(&mut refusal, find);
+        if let Some((find, of)) = late.zip(late_of) {
+            if (reads.shown).is_none_or(|shown| shown.refuses_find(of, names)) {
+                keep_earliest(&mut refusal, find);
+            }
         }
         match refusal {
             None => Ok(resolved),
@@ -1886,6 +1913,38 @@ impl SubjectFinds {
     }
 }
 
+/// The one statement of what LOSAT refused with #2498 in every run of a `-subject` record that
+/// `SubjectFinds::resolve` writes: the reports that it refused, and the query that a query with the
+/// record's id itself hid, if that decided it. The scope finds `found` for the record, first as a query of a
+/// later batch than the run's first where `later` (of a record that a query repeats, weakly alone), and
+/// `hidden` in the batches before that query's. `lines`: the reports with description lines, `None` in a
+/// run without one. It refused
+/// - a later query that it found alone, by either id, and several with the id itself, by the display id
+///   in the reports with description lines;
+/// - a find that a later query hid, by the display id in those reports alone;
+///
+/// and left several queries that the id matches weakly to the reports' check
+/// (`report::query_bioseq::FoundShown::wrote_before`).
+fn refused_with_2498(
+    (found, later): (crate::seqid::relation::RecordFound, bool),
+    hidden: Option<crate::seqid::relation::RecordHidden>,
+    lines: Option<FindOf>,
+) -> Option<(FindOf, Option<usize>)> {
+    use crate::seqid::relation::Found;
+    let of = |own: bool| if own { Some(FindOf::Reports) } else { lines };
+    let weak = found.found.weak();
+    let of_later = match (later, found.found) {
+        (true, Found::Query { .. }) => Some(FindOf::Reports),
+        (true, _) if !weak => of(found.own),
+        _ => None,
+    };
+    let of_hidden = hidden
+        .filter(|_| !weak)
+        .and_then(|hidden| of(hidden.find.own));
+    let by = hidden.filter(|_| of_hidden.is_some());
+    Some((of_later.max(of_hidden)?, by.map(|hidden| hidden.first)))
+}
+
 /// LOSAT's refusal of a `-subject` record that a batch's scope finds as a query
 /// (`SubjectFinds::resolve`): the refusal of the earliest found query's record, the found query's
 /// number, so that a run that reads its queries before it searches stops at that query's batch
@@ -1995,17 +2054,17 @@ pub(crate) struct QueryScopes {
     /// The queries that the resolutions of the run's finds (`SubjectFinds::resolve`) have read for
     /// the finds of several queries; empty in a run without such a find.
     holders: std::sync::Mutex<QueryHolders>,
-    /// What the refusal of the run's finds reads of its ids: with a `-query_loc` range
-    /// (`with_query_range`), or a `-subject` record that may be found by its display id
-    /// (`with_subject_ids`), or one that the read of the first batch's queries met as another record
-    /// (`IdScope::differs` of `subject_ids`; one met later is found as several queries of later
-    /// batches alone, which no report writes); `None` in every other run.
+    /// What the refusal of the run's finds reads of its ids: in a database search with a `-query_loc`
+    /// range (`with_query_range`), and in a `-subject` search that finds a record as a query
+    /// (`with_subject_ids`); `None` in every other run.
     shown: Option<std::sync::Arc<ShownIds>>,
-    /// The ids that the readers of a `-subject` search have read (`with_subject_ids`).
+    /// The ids that BLASTX's reader reads batch by batch, of a `-subject` search that notes none yet
+    /// (`with_subject_ids`).
     subject_ids: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
-    /// The contents (`shown_ids::contents_of`) of the records of the batch that `add_batch` adds, by
-    /// record; empty where `shown` is `None`.
-    contents: Vec<u64>,
+    /// The keys of the ids that several queries of the run have, where every query was read before the
+    /// first batch is added (`IdScope::ids_of_several_queries`): the notes of `shown` keep nothing of the
+    /// other queries. `None`: not known.
+    ids_of_several_queries: Option<std::sync::Arc<rustc_hash::FxHashSet<u64>>>,
     /// Whether NCBI makes reports of the run after it drops their query from its scope
     /// (`with_dropped_queries`).
     drops_queries: bool,
@@ -2073,7 +2132,7 @@ struct TakenQuery {
     held: Vec<usize>,
     gone: bool,
     /// Their handles, each added once, where the keys tell no query (`QueryFinds::first_added`).
-    handles: std::cell::OnceCell<crate::seqid::relation::AddedHandles>,
+    handles: crate::seqid::relation::KeptHandles,
     /// The query taken of `held`, which stays while they do.
     query: Option<usize>,
 }
@@ -2185,7 +2244,6 @@ impl QueryHolders {
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
     ) -> Option<usize> {
         let id = subject.alignment_id();
-        let own = crate::seqid::relation::OwnKeys::of(id);
         let keys = subject.reported_keys();
         let keys: Vec<u64> = keys.own.iter().chain(&keys.weak).copied().collect();
         let held: Vec<usize> = self.holding(queries, &keys, 0..end).collect();
@@ -2204,16 +2262,14 @@ impl QueryHolders {
                 .map_or(&[][..], |query| &query.ids[..])
                 .iter()
         };
-        let added = |items: &[usize]| {
-            let ids = |item| ids_of(item).map(move |id| (item, id));
-            items.iter().copied().flat_map(ids).collect::<Vec<_>>()
+        let from = |from: usize| {
+            held[held.partition_point(|&item| item < from)..]
+                .iter()
+                .copied()
         };
-        if let Some(handles) = taken.handles.get_mut() {
-            handles.extend(added(new), ids_of);
-        }
         taken.query = match taken.gone {
             true => None,
-            false => queries.first_added((&own, id), &taken.handles, || added(&held), ids_of),
+            false => (taken.handles).first_added(queries, id, (from, end), ids_of),
         };
         taken.held = held;
         taken.query
@@ -3309,7 +3365,7 @@ impl QueryScopes {
             holders: Default::default(),
             shown: None,
             subject_ids: None,
-            contents: Vec::new(),
+            ids_of_several_queries: None,
             drops_queries: false,
         }
     }
@@ -3429,27 +3485,40 @@ impl QueryScopes {
         query_range: Option<crate::blastinput::seq_range::SequenceRange>,
     ) -> Self {
         self.reading.query_range = query_range;
-        self.note_ids(query_range.is_some())
+        if query_range.is_some() {
+            self.shown.get_or_insert_default();
+        }
+        self
     }
 
-    /// With the ids `scope` of a search's readers, the `-subject` records' read: the run notes its
-    /// ids where one of them may be found by a display id of its own
-    /// (`IdScope::subjects_have_display_ids`), or where a query of its first batch was met as another
-    /// one (`add_batch_records`).
+    /// With the ids `scope` of a search's readers. A `-subject` search notes its ids (`shown`; from the calls
+    /// before, where the library gave theirs, `BatchScope::shown`) where a query was read that finds a
+    /// record as another one (`IdScope::differs`), the only runs with a find. Every program has read its
+    /// queries by now but BLASTX, which reads them batch by batch: it notes them under a range, or where a
+    /// display id may find one (`IdScope::subjects_have_display_ids`), else where a query of its first batch
+    /// finds one (`add_batch_records`); in its other runs LOSAT does not tell (`SubjectFinds::resolve`). A
+    /// database search notes them under a range (`with_query_range`).
     pub(crate) fn with_subject_ids(
         mut self,
         scope: Option<&std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) -> Self {
-        self.subject_ids = scope.cloned();
-        let notes = scope.is_some_and(|scope| scope.subjects_have_display_ids());
-        self.note_ids(notes)
-    }
-
-    /// With `notes`, the run notes its ids (`shown`): from the calls before, where the library gave
-    /// theirs (`BatchScope::shown`).
-    fn note_ids(mut self, notes: bool) -> Self {
-        if notes {
-            self.shown.get_or_insert_default();
+        use std::sync::Arc;
+        let Some(scope) = scope.filter(|scope| scope.has_subjects()) else {
+            return self;
+        };
+        let by_batch = self.program == "BLASTX";
+        let notes = scope.differs()
+            || by_batch
+                && (self.reading.query_range.is_some() || scope.subjects_have_display_ids());
+        if !notes {
+            self.shown = None;
+            self.subject_ids = Some(scope.clone()).filter(|_| by_batch);
+            return self;
+        }
+        // The notes that the library's calls of one run share hold the queries of the other calls too.
+        let of_this_call = Arc::get_mut(self.shown.get_or_insert_default()).is_some();
+        if of_this_call && !by_batch {
+            self.ids_of_several_queries = Some(scope.ids_of_several_queries());
         }
         self
     }
@@ -3638,16 +3707,14 @@ impl QueryScopes {
         first_searched: usize,
     ) -> anyhow::Result<()> {
         // Where the run notes its ids: whether two queries that LOSAT shows as one are alike.
-        if self.shown.is_some() && !self.read_ahead {
-            let contents = |record: &FastaRecord| contents_of(&record.title, record.seq());
-            self.contents = records.iter().map(contents).collect();
-        }
-        self.add_batch_records(
+        let contents = |place: usize| contents_of(&records[place].title, records[place].seq());
+        self.add_records(
             records
                 .iter()
                 .zip(skipped)
                 .map(|(record, &skipped)| (record.believed(), record.seq().len(), !skipped)),
             first_searched,
+            contents,
         )
     }
 
@@ -3709,6 +3776,24 @@ impl QueryScopes {
         >,
         first_searched: usize,
     ) -> anyhow::Result<()> {
+        self.add_records(records, first_searched, |_| 0)
+    }
+
+    /// `add_batch_records`; `contents` gives the hash of the title and the letters of a record of the batch
+    /// by its place (`ReadAs::contents`).
+    fn add_records<'r>(
+        &mut self,
+        records: impl IntoIterator<
+            Item = (
+                Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>,
+                usize,
+                bool,
+            ),
+            IntoIter: Clone,
+        >,
+        first_searched: usize,
+        contents: impl Fn(usize) -> u64,
+    ) -> anyhow::Result<()> {
         let batch = self.added;
         self.added += 1;
         if self
@@ -3761,20 +3846,21 @@ impl QueryScopes {
         let letters = (before + records.size_hint().0).saturating_sub(scope.letters.len());
         scope.letters.reserve(letters);
         let mut keys = Vec::new();
-        let count = records.size_hint().0;
-        let contents = std::mem::take(&mut self.contents);
-        let mut notes = self.shown.as_deref().map(|shown| shown.of_queries(count));
+        let mut notes = self.shown.as_deref().map(ShownIds::of_queries);
+        let several = self.ids_of_several_queries.as_deref();
         for (place, (believed, length, is_searched)) in records.enumerate() {
             records_read = place + 1;
             let meets = believed
                 .map(|believed| scope.meets_with_keys(&believed.ids, self.program, &mut keys));
             let read_meets = meets.unwrap_or(Meets::New);
             if let (Some(notes), Some(believed)) = (&mut notes, believed) {
+                let alone = several.is_some_and(|ids| !keys.iter().any(|key| ids.contains(key)));
                 let read = ReadAs {
-                    contents: contents.get(place).copied().unwrap_or(0),
+                    contents: if alone { 0 } else { contents(place) },
                     searched: is_searched,
                     met: read_meets != Meets::New,
                     repeats: matches!(read_meets, Meets::Repeat { .. }),
+                    alone,
                 };
                 notes.note(believed, read, &keys);
             }
@@ -3944,14 +4030,11 @@ impl QueryScopes {
 
     /// Notes that the description lines write a find that LOSAT refused with #2498 (not `written`) or
     /// before it; whether they are refused there (`ShownIds::refuses_find`; where it notes no ids, LOSAT
-    /// does not tell). Under a range DELTABLAST's reports show the types of the queries too: NCBI writes
-    /// other statistics for `emb|X.1|` after `gb|Y.1|` of one series (NCBI BLAST+ 2.17.0, 2026-12-29), so
-    /// what #2498 refused stays so beside them.
+    /// does not tell).
     pub(crate) fn refuses_shown_line(&self, written: bool) -> bool {
-        let types = self.program == "DELTABLAST" && self.reading.query_range.is_some();
-        let of = match types && !written {
-            true => FindOf::Reports,
-            false => FindOf::Lines,
+        let of = match written {
+            true => FindOf::Lines,
+            false => FindOf::refused_lines(self.program, self.reading.query_range.is_some()),
         };
         (self.shown.as_deref()).is_none_or(|shown| shown.refuses_find(of, NamesIn::default()))
     }

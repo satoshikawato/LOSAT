@@ -911,12 +911,15 @@ struct DiagHashTable {
     max_level: Vec<i32>,
     // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): per bucket, the latest insert and an upper
     // bound of the levels of the bucket's other cells. Empty unless the switch and
-    // LOSAT_X_DIAGLV are on and the table takes two hits. No NCBI counterpart. It is the memo of
-    // the cells only from a dc-megablast strips stage's `x_lv2_reset` to the end of that stage
-    // (and on a new or cleared table): the inserts of the reference fold (`insert_plain`) do not
-    // keep it, so only that stage's folds may read it (`retrieve_below::<true>`) or keep it
-    // (`insert_memo`, `insert_inl::<true>`).
+    // LOSAT_X_DIAGLV are on and the table takes two hits. No NCBI counterpart. The folds of a
+    // dc-megablast strips stage read it (`retrieve_below::<true>`) and keep it (`insert_memo`,
+    // `insert_inl::<true>`), so it stays the memo of the cells from stage to stage; the inserts of
+    // the reference fold (`insert_plain`) do not keep it, and the next stage makes it again
+    // (`x_lv2_begin`).
     x_last: Vec<x_diag_lv::LvLast>,
+    // LOSAT_X_DIAGLV2: whether the reference fold took a discontiguous chunk with this table since
+    // `x_last` was the memo of the cells (`two_stage_scan`, one store per chunk).
+    x_memo_left: bool,
     // Debug builds only (LOSAT_X_DIAGLV2): whether `x_last` is the memo of the cells (set by
     // `new`, the clear and `x_lv2_reset`, ended by an insert that does not keep a memo the table
     // has); the memo's reads and upkeep assert it.
@@ -941,6 +944,7 @@ impl DiagHashTable {
             max_level,
             // EXPERIMENT (LOSAT_X_DIAGLV2): the memo when the switch is on.
             x_last: x_diag_lv::new_last(window),
+            x_memo_left: false,
             #[cfg(debug_assertions)]
             x_last_fresh: true,
         }
@@ -963,7 +967,7 @@ impl DiagHashTable {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:342-449
     // The insert of a dc-megablast strips stage with the memo of LOSAT_X_DIAGLV2 (`x_last`,
-    // valid from the stage's `x_lv2_reset`): the statements of `insert_plain` and the memo's
+    // valid from the stage's `x_lv2_begin`): the statements of `insert_plain` and the memo's
     // upkeep (`insert_inl::<true>`).
     fn insert_memo(
         &mut self,
@@ -982,7 +986,7 @@ impl DiagHashTable {
     /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch): the reference
     /// folds (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup`
     /// for the other tables), which never read the memo (it lives in the strips stages of
-    /// dc-megablast only, rebuilt at each stage's start: `x_diag_lv.rs`), the one-hit strips folds
+    /// dc-megablast only, made again at a stage's start after such a fold: `x_diag_lv.rs`), the one-hit strips folds
     /// (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips fold of
     /// dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
     #[inline(never)]
@@ -10348,6 +10352,7 @@ fn check_batch_subject_finds(
                 }
                 Some(Before::Unrelated) => {
                     return Some(crate::report::query_bioseq::QueryRecordRef {
+                        own: None,
                         believed: None,
                         local_id: "",
                         title: &[],
@@ -10423,9 +10428,17 @@ fn check_batch_subject_finds(
                 program,
             )?;
         }
+        // The archive looks every record up at the run's first batch.
+        let archived = finds.archived().iter().filter(|_| start == 0);
+        let archived = archived.filter_map(|&(subject, _)| {
+            Some((
+                finds.named(subject)?,
+                parsed.get(subject as usize)?.as_deref()?,
+            ))
+        });
         crate::report::query_bioseq::check_dusted_archive(
             query_bioseqs,
-            parsed.iter().flatten().map(Arc::as_ref),
+            (parsed.iter().flatten().map(Arc::as_ref), archived),
             scopes,
             &run,
             program,

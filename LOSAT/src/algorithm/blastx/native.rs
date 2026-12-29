@@ -2803,6 +2803,7 @@ impl<'a> SubjectRecords<'a> {
         let record = |item: usize| {
             let Some(at) = item.checked_sub(input_before) else {
                 return Some(crate::report::query_bioseq::QueryRecordRef {
+                    own: None,
                     believed: Some(related.get(item)?),
                     local_id: "",
                     title: &[],
@@ -2816,6 +2817,7 @@ impl<'a> SubjectRecords<'a> {
                 super::input::ScopePlace::Kept(place) => query_record_ref(queries.get(place)?)?,
                 super::input::ScopePlace::Skipped(skipped) => {
                     crate::report::query_bioseq::QueryRecordRef {
+                        own: None,
                         believed,
                         local_id: &skipped.internal_id,
                         title: &[],
@@ -2968,6 +2970,7 @@ fn query_record_ref(
     record: &FastaRecord,
 ) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
     Some(crate::report::query_bioseq::QueryRecordRef {
+        own: record.source.as_deref()?.own_ids().flatten(),
         believed: Some(record.source.as_deref()?.scope_believed()?),
         local_id: &record.internal_id,
         title: &record.title,
@@ -3027,6 +3030,7 @@ fn batch_skipped(
                 number,
                 after: record.kept_before,
                 record: crate::report::query_bioseq::QueryRecordRef {
+                    own: None,
                     believed: Some(record.believed.as_deref()?),
                     local_id: &record.internal_id,
                     title: record.title(),
@@ -4203,7 +4207,7 @@ impl ReaderBatchResults {
             // The report reads the contexts of the prepared queries and nothing of their
             // residues, which are not needed once the unit is searched; the results of a unit
             // wait here for the last unit of the batch.
-            results.prepared.sequence_start = Vec::new();
+            results.prepared.sequence_start = Default::default();
             results.prepared.sequence_start_nomask = Vec::new();
             results.prepared.lookup_segments = Vec::new();
         }

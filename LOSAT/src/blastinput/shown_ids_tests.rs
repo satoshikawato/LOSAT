@@ -31,13 +31,23 @@ fn keys_of(query: &BelievedIds) -> Vec<u64> {
 /// Notes the query of the ids `ids`, with the scope's keys of its ids.
 fn note(shown: &ShownIds, ids: &str, read: ReadAs) {
     let query = query(ids);
-    shown.of_queries(1).note(&query, read, &keys_of(&query));
+    shown.of_queries().note(&query, read, &keys_of(&query));
 }
 
 /// Notes the queries `queries` (ids, in the order read; after a `-` skipped by the range) of one
 /// scope, each as the scope reads it: a repeat where every key of its ids is one of an earlier query.
 fn note_all(shown: &ShownIds, queries: &str) {
+    note_each(shown, queries, false);
+}
+
+/// [`note_all`]; with `told`, the notes are told which queries share no id with another one.
+fn note_each(shown: &ShownIds, queries: &str, told: bool) {
     let mut held = std::collections::HashSet::new();
+    let each = queries.split_whitespace();
+    let each: Vec<_> = each
+        .map(|text| keys_of(&query(text.trim_start_matches('-'))))
+        .collect();
+    let holders = |key: &u64| each.iter().filter(|keys| keys.contains(key)).count();
     for text in queries.split_whitespace() {
         let id = text.trim_start_matches('-');
         let keys = keys_of(&query(id));
@@ -47,6 +57,7 @@ fn note_all(shown: &ShownIds, queries: &str) {
             searched: !text.starts_with('-'),
             met: known > 0,
             repeats: known == keys.len(),
+            alone: told && keys.iter().all(|key| holders(key) == 1),
         };
         note(shown, id, read);
         held.extend(keys);
@@ -56,11 +67,18 @@ fn note_all(shown: &ShownIds, queries: &str) {
 /// Whether a run with a find is refused beside the queries `queries` ([`note_all`]) and, before them,
 /// the sequences or records `sequences`: in a table, in a Seq-annot and in SAM.
 fn refused(sequences: &str, queries: &str) -> [bool; 3] {
+    let refused = [false, true].map(|told| refused_where(sequences, queries, told));
+    assert_eq!(refused[0], refused[1], "{sequences}; {queries}");
+    refused[0]
+}
+
+/// [`refused`] by the notes of [`note_each`].
+fn refused_where(sequences: &str, queries: &str, told: bool) -> [bool; 3] {
     let shown = ShownIds::default();
     for sequence in sequences.split_whitespace() {
         shown.note_record(&query(sequence).ids);
     }
-    note_all(&shown, queries);
+    note_each(&shown, queries, told);
     // Without a find no batch is refused.
     assert!(!shown.verdict().refuses(true, NamesIn::ALL));
     let refused =
@@ -103,8 +121,8 @@ fn a_find_is_refused_beside_ids_that_ncbi_shows_otherwise() {
         ("lcl|a", "lcl|A", NONE),
         // An id that the earlier query does not have, beside its best one.
         ("", "gb|KCW91010.1| gi|77|gb|KCW91010.1|", ALL),
-        // ... and with another best one.
-        ("", "gi|77|lcl|kcd8 gi|78|lcl|kcd8", NONE),
+        // ... and as its best one.
+        ("", "gi|77|lcl|kcd8 gi|78|lcl|kcd8", ALL),
     ] {
         assert_eq!(
             refused(sequences, queries),
@@ -207,6 +225,7 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
         searched: true,
         met: false,
         repeats: false,
+        alone: false,
     };
     let shown = ShownIds::default();
     note(&shown, "gb|KCW91010.1|KCNA", read);
@@ -267,6 +286,9 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
         for (queries, lines) in [
             ("gb|KCW91010.1|KCNA gb|KCW91010.1|", true),
             ("gb|KCW91010.1| lcl|a", false),
+            // Shown as the query that they repeat.
+            ("pat|US|5|1 pat|us|5|1", false),
+            ("gi|9|lcl|a lcl|a", false),
             ("gb|KCW91010.1| emb|KCW91011.1|", other),
         ] {
             let shown = ShownIds::default();
@@ -292,7 +314,8 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
         // The second after a record that the range skips, of the letters `skipped`.
         for (skipped, second, lines) in [
             ("MKV", "MKV", other),
-            ("MKV", "MKW", true),
+            // NCBI shows a later query of a handle as the first one of it.
+            ("MKV", "MKW", other),
             ("MKW", "MKV", true),
         ] {
             let shown = ShownIds::default();
@@ -307,6 +330,7 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
                     searched,
                     met: repeats,
                     repeats,
+                    alone: false,
                 };
                 note(&shown, id, read);
             }

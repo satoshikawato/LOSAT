@@ -521,7 +521,7 @@ pub(crate) fn handle_seq_id(first: &ParsedSeqId, id: &ParsedSeqId) -> ParsedSeqI
 /// an integer tag's info is that of the database, and that of a string tag that packs
 /// (`general_str_packed_split`) of the database, the prefix, the suffix and the number of digits.
 /// `id` with zeros for its number; any other Seq-id as it is (a packed accession's info keeps none
-/// of its letters but in [`PackedGenbankFamily`]'s sense).
+/// of its letters but in [`PackedFamily`]'s sense).
 pub(crate) fn general_info_id(id: &ParsedSeqId) -> ParsedSeqId {
     let mut info = id.clone();
     if let ParsedSeqId::General(dbtag) = &mut info {

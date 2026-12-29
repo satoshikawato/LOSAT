@@ -61,6 +61,7 @@ fn spec(fields: &str) -> TabularSpec {
 
 fn query(local_id: &'static str) -> QueryRecordRef<'static> {
     QueryRecordRef {
+        own: None,
         believed: None,
         local_id,
         title: b"query title",

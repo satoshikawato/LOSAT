@@ -421,9 +421,12 @@ fn an_archive_searched_apart_saves_the_text_of_the_opening() {
 /// Two searches of a library call of which one alone looks its subjects' names up (line
 /// LIB-SESSION; `TaxNameReads::of_format`: outfmt 5 does, the archive does not): BLASTN's outfmt 5
 /// is searched apart from the archive where two queries of one id are in two batches
-/// (`BATCH_SIZE=1`, `-parse_deflines`), and both searches read the call's one database. Each asks for the taxonomy
-/// files by its own formats: outfmt 5 after the archive writes the text of a damaged one
-/// (`bad_magic`), and the archive after outfmt 5 saves none, as each alone.
+/// (`BATCH_SIZE=1`, `-parse_deflines`), and both searches read the call's one database. The
+/// report of each and the call's texts of the damaged taxonomy database (`bad_magic`) are those of
+/// the format alone and of the first format alone: one text for outfmt 5, none for the archive. A
+/// call without receivers does not show what outfmt 5 writes after the archive; the receivers of
+/// `api/local_blast_tests/scope_spans.rs`
+/// (`a_later_search_looks_names_up_by_its_own_formats`) hold it.
 #[test]
 fn a_search_apart_looks_names_up_by_its_own_formats() {
     run_multi_format_child("names_apart", "bad_magic", &[("BATCH_SIZE", "1")]);
@@ -888,7 +891,12 @@ fn multi_format_taxdb_child() {
                         first_difference(&report.bytes, &alone.reports[0].bytes)
                     );
                 }
-                assert_eq!(texts(&both.diagnostics), 1, "{formats:?}");
+                let first = if formats[0] == "11" { &archive } else { &xml };
+                assert_eq!(
+                    text(&both.diagnostics),
+                    text(&first.diagnostics),
+                    "{formats:?}: the diagnostics are the first format's"
+                );
             }
         }
         "archive_apart" => {

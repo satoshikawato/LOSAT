@@ -6,8 +6,8 @@
 //! batch's scope gives their queries' warnings to their receivers.
 
 use super::support::{
-    assert_later_receivers_as_alone, search_called, search_called_on, search_refusing,
-    search_refusing_posts, TempFasta,
+    assert_later_receivers_as_alone, assert_receivers_as_alone, search_called, search_called_on,
+    search_refusing, search_refusing_posts, TempFasta,
 };
 use crate::api::local_blast::{FormatObserver, HspIndex};
 use crate::lib_child_support;
@@ -1804,6 +1804,49 @@ fn the_format_groups_of_a_call_read_one_taxonomy_database() {
     };
     let opened = [count(&["5"]), count(&["11"]), count(&["5", "11"])];
     assert_eq!(opened, [1; 3], "outfmt 5, 11, both");
+}
+
+// Two searches apart of one held database of which outfmt 5's alone looks its subjects' names up
+// (`TaxNameReads::of_format`; the archive's does not): two queries of one id in two batches. Outfmt
+// 5 after the archive writes the text of the damaged taxonomy database to its receiver, as its run
+// alone, so the later search asks for the files again (`TaxdbRun::set_reads_tax_names`). Red where
+// it keeps the archive's answer: the receiver is empty. The archive after outfmt 5 has no line.
+#[test]
+fn a_later_search_looks_names_up_by_its_own_formats() {
+    let test = "a_later_search_looks_names_up_by_its_own_formats";
+    let vars = [("BATCH_SIZE", "1"), ("BLASTDB", BAD_MAGIC)];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    const WRONG_MAGIC: &[u8] = b"Tax database file has wrong magic number.";
+    let db = "tests/db_search/tm_cache_ngi";
+    let letters = records_of("tests/db_search/tm_cache_ngi.fna").remove(0).1;
+    let fasta = TempFasta::new(
+        "scope_spans_names_apart.fna",
+        &[("lcl|dup2 a", &letters), ("lcl|dup2 b", &letters)],
+    );
+    let query = fasta.0.display().to_string();
+    let argv = argv_of("blastn", db, &query);
+    for formats in [["11", "5"], ["5", "11"]] {
+        let mut opened = [0; 2];
+        let searched = searches(|| {
+            opened = openings(|| {
+                let marked = [(formats[0], false), (formats[1], true)];
+                let (result, _, refused) = search_refusing(&argv, &marked);
+                assert_eq!((result, refused), (Ok(()), vec![None; 2]), "{formats:?}");
+            });
+        });
+        assert_eq!(
+            (searched, opened[0]),
+            (2, 1),
+            "{formats:?}: two searches, one opening"
+        );
+    }
+    let received = assert_later_receivers_as_alone(&argv, &["11", "5"]);
+    assert!(holds(&received[1], WRONG_MAGIC), "outfmt 5's receiver");
+    let (refused, received) = assert_receivers_as_alone(&argv, &["5", "11"]);
+    assert_eq!(refused, vec![None; 2]);
+    assert!(!holds(&received[1], WRONG_MAGIC), "the archive's receiver");
 }
 
 // A run of LOSAT Web searches its format groups one after another, each with its own parse of the

@@ -8598,6 +8598,36 @@ fn a_masked_repeat_of_a_query_binds_no_id_again() {
             assert_eq!(checked.is_err(), refused, "{first} then {second}");
         }
     }
+    // NCBI has read the second's id by the first's set-up in one batch, and an id of a record before:
+    // the synonyms of the first hold it then, whatever its name.
+    let named = self::subject("gi|91011|gb|KCW91004.1|KCNB");
+    for (first, second, subject, batches, refused) in [
+        ("gb|KCW91004.1|", "gb|KCW91004.1|KCNA", &subject, 1, false),
+        (
+            "dbj|KCW91004.1|KCNA",
+            "gb|KCW91004.1|KCNB",
+            &subject,
+            1,
+            false,
+        ),
+        ("gb|KCW91004.1|", "gb|KCW91004.2|", &subject, 1, true),
+        ("gb|KCW91004.1|", "gb|KCW91004.1|KCNB", &named, 2, false),
+        ("gb|KCW91004.1|", "gb|KCW91004.1|KCNA", &named, 2, true),
+    ] {
+        let queries = [first, second].map(|ids| (believed(ids), &b"query"[..], 8));
+        let record = records(&queries);
+        let run = one_batch_run(&record, &writers);
+        let (mut seen, scopes) = (FoundShown::default(), noting_scopes("BLASTN"));
+        for batch in 0..batches {
+            seen.note_dusted(batch, vec![true; 2 / batches], &scopes);
+        }
+        let checked = check_dusted_archive(&mut seen, [subject], &scopes, &run, "BLASTN");
+        assert_eq!(
+            checked.is_err(),
+            refused,
+            "{first} then {second}, {batches}"
+        );
+    }
 }
 
 // Line RG-XT item qloc-ownid: NCBI warns so too of an accession without its version that no record has,

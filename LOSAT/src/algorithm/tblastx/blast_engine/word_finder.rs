@@ -655,7 +655,7 @@ pub(super) fn two_hit_one_hit<S: TbxScore>(
                 sc.sent_two_hit(
                     query_full,
                     in_batch,
-                    subject_full,
+                    subject_full.into(),
                     s_left_off as usize,
                     subject_offset as usize,
                     q_raw,

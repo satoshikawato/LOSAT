@@ -3507,10 +3507,11 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
     init_hsps: &mut S,
     probe: &mut P,
 ) -> XHit {
-    let diag_offset = &h.diag_offset;
     let window = h.window;
     let wordsize = h.wordsize;
-    // The hit's subject offset plus `diag_offset`: the bias is `diag_offset` minus the window.
+    // Every subject offset of this function carries the unit's bias (`diag_offset` minus the
+    // window), as the cells do: the hit's own plus `diag_offset` is the scanned one plus the window.
+    // Only the saved HSP takes the bias off.
     let subject_plus_offset = s_scanned.wrapping_add(window as u32);
     // When the diagonal's `flag` is set, skip hits covered by a prior right extension.
     if diag_entry.flag() != 0 {
@@ -3540,9 +3541,11 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
             return XHit::Overlap;
         }
 
-        // The hit's subject offset, and the previous hit's (without `diag_offset`).
-        let subject_offset = s_scanned.wrapping_sub(h.bias());
-        let last_hit = diag_entry.last_hit() - *diag_offset;
+        // The previous hit's subject offset (`last_hit` without the window: both with the bias).
+        let last_hit = diag_entry.last_hit() - window;
+        // The cell's value without a right extension, and past the context check below: written
+        // before the extension, which reads no cell, so that the value is not kept across it.
+        diag_entry.set_last_hit(subject_plus_offset as i32);
         // Look up the query context containing `query_offset` (as `BSearchContextInfo`).
         let ctx_idx = h.context_of(query_offset);
         // SAFETY: context_of returns an index below num_contexts == contexts.len().
@@ -3554,7 +3557,6 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
         // Reject hits whose earlier partner lies before the start of the current query context.
         let q_minus_diff = query_offset.wrapping_sub(diff as u32);
         if q_minus_diff < ctx.frame_base as u32 {
-            diag_entry.set_last_hit(subject_plus_offset as i32);
             return XHit::ContextBoundary;
         }
 
@@ -3574,29 +3576,36 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
         // NCBI's walks run on the query batch: past the context's ends they go on into it
         // (extension/query_batch.rs; aa_ungapped.c:841, 897).
         let in_batch = h.query_batch.at(ctx_idx, h.s_idx);
+        let bias = h.bias() as usize;
         let (hsp_q_u, hsp_qe_u, hsp_s_u, _hsp_se_u, score, right_extend, s_last_off_u) =
             if !M::BLOSUM62 && SENT == 0 {
-                extend_hit_two_hit_with(
-                    h.sc,
-                    query,
-                    in_batch,
-                    h.subject,
-                    (last_hit + wordsize) as usize,
-                    subject_offset as usize,
-                    q_raw,
-                    x_dropoff,
-                    false,
+                x_two_hit_from(
+                    bias,
+                    extend_hit_two_hit_with(
+                        h.sc,
+                        query,
+                        in_batch,
+                        h.subject,
+                        (last_hit + wordsize) as usize - bias,
+                        s_scanned as usize - bias,
+                        q_raw,
+                        x_dropoff,
+                        false,
+                    ),
                 )
             } else if SENT == 0 {
-                extend_hit_two_hit_fitting(
-                    query,
-                    in_batch,
-                    h.subject,
-                    (last_hit + wordsize) as usize,
-                    subject_offset as usize,
-                    q_raw,
-                    x_dropoff,
-                    false,
+                x_two_hit_from(
+                    bias,
+                    extend_hit_two_hit_fitting(
+                        query,
+                        in_batch,
+                        h.subject,
+                        (last_hit + wordsize) as usize - bias,
+                        s_scanned as usize - bias,
+                        q_raw,
+                        x_dropoff,
+                        false,
+                    ),
                 )
             } else {
                 // SAFETY: `SENT` runs on the units `x_unit_sent` accepts (`scan_unit_cells`): the
@@ -3607,9 +3616,12 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
                     h.sc.sent_two_hit_of::<SENT>(
                         query_full,
                         in_batch,
-                        h.subject_sent,
+                        XSentFrame {
+                            full: h.subject_sent,
+                            base: bias,
+                        },
                         (last_hit + wordsize) as usize,
-                        subject_offset as usize,
+                        s_scanned as usize,
                         q_raw,
                         x_dropoff,
                     )
@@ -3620,8 +3632,8 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
             h.sc,
             query,
             h.subject,
-            (last_hit + wordsize) as usize,
-            subject_offset as usize,
+            (last_hit + wordsize) as usize - bias,
+            s_scanned as usize - bias,
             q_raw,
             x_dropoff,
         );
@@ -3632,17 +3644,17 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
         let s_last_off: i32 = s_last_off_u as i32;
 
         // On a right extension, set `flag` to 1 and `last_hit` to the extension end `s_last_off`
-        // less `wordsize - 1`, biased by `diag_offset`; otherwise `last_hit` is the subject offset
-        // biased by `diag_offset` and `flag` stays 0.
+        // less `wordsize - 1`, biased by `diag_offset` (here the bias and the window); otherwise
+        // `last_hit` is the subject offset biased by `diag_offset`, written above, and `flag` stays 0.
         if right_extend {
             diag_entry.set_flag(1);
-            diag_entry.set_last_hit(s_last_off - (wordsize - 1) + *diag_offset);
-        } else {
-            diag_entry.set_last_hit(subject_plus_offset as i32);
+            diag_entry.set_last_hit(s_last_off - (wordsize - 1) + window);
         }
 
         // Save the initial HSP (as `BlastSaveInitHsp`) whenever `score` meets or exceeds the context cutoff.
         if score >= cutoff {
+            // The HSP's offsets without the bias.
+            let hsp_s = hsp_s - bias as i32;
             let hsp_q_absolute = ctx.frame_base + hsp_q;
             let hsp_qe_absolute = ctx.frame_base + (hsp_q + hsp_len);
             init_hsps.push(InitHSP {
@@ -3651,7 +3663,7 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
                 s_start: hsp_s,
                 s_end: hsp_s + hsp_len,
                 q_seed_absolute: query_offset as i32,
-                s_seed: subject_offset as i32,
+                s_seed: s_scanned as i32 - bias as i32,
                 score,
                 ctx_idx,
                 s_f_idx: h.s_f_idx,

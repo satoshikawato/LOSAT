@@ -205,7 +205,7 @@ unsafe fn resolve<M: TbxScore, const SENT: usize>(
                 h.sc.sent_two_hit_of::<SENT>(
                     query_full,
                     in_batch,
-                    h.subject_sent,
+                    h.subject_sent.into(),
                     c.s_left as usize,
                     c.s_right as usize,
                     c.q_raw as usize,

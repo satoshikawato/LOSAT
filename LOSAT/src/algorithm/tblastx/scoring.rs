@@ -26,7 +26,7 @@
 
 use super::extension::{
     extend_hit_two_hit_sent, extend_hit_two_hit_with, matrix_walk_table, two_hit_in, two_hit_in2,
-    two_hit_in4, two_hit_sent_in, InBatch, MatrixWalkTable, TwoHit,
+    two_hit_in4, two_hit_sent_in, InBatch, MatrixWalkTable, TwoHit, XSentFrame,
 };
 use crate::config::ScoringMatrix;
 use crate::utils::matrix::{protein_score, protein_score_rows, ScoreRows, BLOSUM62_NCBISTDAA_ROWS};
@@ -70,23 +70,25 @@ pub(crate) trait TbxScore: Copy + Send + Sync {
         self,
         q_full: &[u8],
         qb: InBatch<'_>,
-        s_full: &[u8],
+        s_full: XSentFrame<'_>,
         s_left_off: usize,
         s_right_off: usize,
         q_right_off: usize,
         x_drop: i32,
     ) -> TwoHit {
-        extend_hit_two_hit_with(
-            self,
-            &q_full[1..q_full.len() - 1],
-            qb,
-            &s_full[1..s_full.len() - 1],
-            s_left_off,
-            s_right_off,
-            q_right_off,
-            x_drop,
-            false,
-        )
+        s_full.on_letters(s_left_off, s_right_off, |s_seq, s_left_off, s_right_off| {
+            extend_hit_two_hit_with(
+                self,
+                &q_full[1..q_full.len() - 1],
+                qb,
+                s_seq,
+                s_left_off,
+                s_right_off,
+                q_right_off,
+                x_drop,
+                false,
+            )
+        })
     }
 
     /// `sent_two_hit` for a search of `W`-letter words, with the word length chosen by the caller
@@ -101,7 +103,7 @@ pub(crate) trait TbxScore: Copy + Send + Sync {
         self,
         q_full: &[u8],
         qb: InBatch<'_>,
-        s_full: &[u8],
+        s_full: XSentFrame<'_>,
         s_left_off: usize,
         s_right_off: usize,
         q_right_off: usize,
@@ -170,7 +172,7 @@ impl TbxScore for Blosum62Score {
         self,
         q_full: &[u8],
         qb: InBatch<'_>,
-        s_full: &[u8],
+        s_full: XSentFrame<'_>,
         s_left_off: usize,
         s_right_off: usize,
         q_right_off: usize,
@@ -257,7 +259,7 @@ impl TbxScore for MatrixScore {
         self,
         q_full: &[u8],
         qb: InBatch<'_>,
-        s_full: &[u8],
+        s_full: XSentFrame<'_>,
         s_left_off: usize,
         s_right_off: usize,
         q_right_off: usize,
@@ -323,7 +325,7 @@ impl TbxScore for MatrixScore {
         self,
         q_full: &[u8],
         qb: InBatch<'_>,
-        s_full: &[u8],
+        s_full: XSentFrame<'_>,
         s_left_off: usize,
         s_right_off: usize,
         q_right_off: usize,
@@ -437,23 +439,25 @@ fn x_matrix_sent_refused(
     sc: MatrixScore,
     q_full: &[u8],
     qb: InBatch<'_>,
-    s_full: &[u8],
+    s_full: XSentFrame<'_>,
     s_left_off: usize,
     s_right_off: usize,
     q_right_off: usize,
     x_drop: i32,
 ) -> TwoHit {
-    extend_hit_two_hit_with(
-        sc,
-        &q_full[1..q_full.len() - 1],
-        qb,
-        &s_full[1..s_full.len() - 1],
-        s_left_off,
-        s_right_off,
-        q_right_off,
-        x_drop,
-        false,
-    )
+    s_full.on_letters(s_left_off, s_right_off, |s_seq, s_left_off, s_right_off| {
+        extend_hit_two_hit_with(
+            sc,
+            &q_full[1..q_full.len() - 1],
+            qb,
+            s_seq,
+            s_left_off,
+            s_right_off,
+            q_right_off,
+            x_drop,
+            false,
+        )
+    })
 }
 
 /// A matrix other than BLOSUM62 in the reports' identities and positives

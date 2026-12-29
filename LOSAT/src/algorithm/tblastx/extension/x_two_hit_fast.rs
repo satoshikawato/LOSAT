@@ -847,6 +847,56 @@ fn letters(buf: &[u8]) -> bool {
     buf.iter().fold(0u8, |a, &c| a | c) < MATRIX_LETTERS as u8
 }
 
+/// A subject frame's buffer for the sentinel walks and the number that the call's subject offsets
+/// carry: `s_left_off` and `s_right_off` are the letters' offsets plus `base`, and so are the
+/// subject offsets of the result. TBLASTX's unit path passes its hits as the scan wrote them
+/// (x_pair_par.rs `XHitCtx::bias`), so the walks take no value more than with `base` 0, which every
+/// other caller passes (`From`).
+// No NCBI counterpart: NCBI adds `diag->offset` in the cell test instead (aa_ungapped.c:518-552).
+#[derive(Clone, Copy)]
+pub(crate) struct XSentFrame<'a> {
+    pub(crate) full: &'a [u8],
+    pub(crate) base: usize,
+}
+
+impl<'a> From<&'a [u8]> for XSentFrame<'a> {
+    #[inline(always)]
+    fn from(full: &'a [u8]) -> Self {
+        Self { full, base: 0 }
+    }
+}
+
+impl<'a> XSentFrame<'a> {
+    /// `extend` on the frame's letters (the buffer without its sentinels) with the offsets counted
+    /// from them, its result back in the call's offsets: the calls the walks do not cover.
+    #[inline(always)]
+    pub(crate) fn on_letters(
+        self,
+        s_left_off: usize,
+        s_right_off: usize,
+        extend: impl FnOnce(&'a [u8], usize, usize) -> TwoHit,
+    ) -> TwoHit {
+        let Self { full, base } = self;
+        let letters = &full[1..full.len() - 1];
+        x_two_hit_from(base, extend(letters, s_left_off - base, s_right_off - base))
+    }
+}
+
+/// `r` with its subject offsets counted from `base` letters earlier.
+#[inline(always)]
+pub(crate) fn x_two_hit_from(base: usize, r: TwoHit) -> TwoHit {
+    let (q_start, q_end, s_start, s_end, score, right_extend, s_last_off) = r;
+    (
+        q_start,
+        q_end,
+        s_start + base,
+        s_end + base,
+        score,
+        right_extend,
+        s_last_off + base,
+    )
+}
+
 /// LOSAT_X_TBXUNGAPSENT: `two_hit(&q_full[1..q_full.len() - 1], &s_full[1..s_full.len() - 1],
 /// s_left_off, s_right_off, q_right_off, x_drop)` with walks that the sentinels stop instead of a
 /// bound, inlined with the word loop into the callers' extension code. `None` where `two_hit`
@@ -859,20 +909,21 @@ fn letters(buf: &[u8]) -> bool {
 ///
 /// SAFETY: `q_full` is `[0, residues.., 0]` (a context of a batch [`sent_contexts`] accepted) and
 /// `s_full` the buffer of a subject frame [`sent_subject`] accepted (`[0, residues.., 0]`, at most
-/// `MAX_SENT_LEN` bytes).
+/// `MAX_SENT_LEN` bytes); `s_right_off` is at least its `base` ([`XSentFrame`]).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit` (two_hit.rs follows it).
 #[inline(always)]
 pub(super) unsafe fn two_hit_sent(
     q_full: &[u8],
-    s_full: &[u8],
+    s_full: XSentFrame<'_>,
     s_left_off: usize,
     s_right_off: usize,
     q_right_off: usize,
     x_drop: i32,
 ) -> Option<TwoHit> {
     debug_assert!(q_full.len() >= 2 && q_full[0] == 0 && q_full[q_full.len() - 1] == 0);
-    debug_assert!(s_full.len() >= 2 && s_full[0] == 0 && s_full[s_full.len() - 1] == 0);
-    debug_assert!(s_full.len() <= MAX_SENT_LEN);
+    let s_buf = s_full.full;
+    debug_assert!(s_buf.len() >= 2 && s_buf[0] == 0 && s_buf[s_buf.len() - 1] == 0);
+    debug_assert!(s_buf.len() <= MAX_SENT_LEN);
     two_hit_sent_on::<WORD>(
         || Some(state().keys.as_deref()?.as_ptr()),
         q_full,
@@ -895,7 +946,7 @@ pub(super) unsafe fn two_hit_sent(
 pub(crate) unsafe fn two_hit_sent_in<const W: usize>(
     t: &MatrixWalkTable,
     q_full: &[u8],
-    s_full: &[u8],
+    s_full: XSentFrame<'_>,
     s_left_off: usize,
     s_right_off: usize,
     q_right_off: usize,
@@ -923,7 +974,7 @@ pub(crate) unsafe fn two_hit_sent_in<const W: usize>(
 unsafe fn two_hit_sent_on<const W: usize>(
     keys: impl FnOnce() -> Option<*const i64>,
     q_full: &[u8],
-    s_full: &[u8],
+    s_full: XSentFrame<'_>,
     s_left_off: usize,
     s_right_off: usize,
     q_right_off: usize,
@@ -932,18 +983,25 @@ unsafe fn two_hit_sent_on<const W: usize>(
     // The word loop's argument (module comment) holds for `W` letters.
     const { assert!(W >= 1 && W <= MAX_MATRIX_WORD) };
     let q_len = q_full.len() - 2;
-    let s_len = s_full.len() - 2;
+    let XSentFrame {
+        full: s_full,
+        base: s_base,
+    } = s_full;
+    debug_assert!(s_right_off >= s_base);
+    // The end of the letters, in the offsets' own count (`XSentFrame`).
+    let s_len = s_full.len() - 2 + s_base;
     if !(1..=MAX_X_DROP).contains(&x_drop) || q_right_off + W > q_len || s_right_off + W > s_len {
         return None;
     }
     let tab = keys()?;
-    // offset 0 of the reference's sequences; one sentinel before each
+    // offset 0 of the reference's sequences; one sentinel before each. The subject's lies `s_base`
+    // letters before its first one: an address that is only added to (`wrapping_add`), never read.
     let qb = q_full.as_ptr().add(1);
-    let sb = s_full.as_ptr().add(1);
+    let sb = s_full.as_ptr().wrapping_add(1).wrapping_sub(s_base);
 
     // The best end of the word at R (two_hit.rs, the `k_size` loop; inside both sequences).
     let qw = qb.add(q_right_off);
-    let sw = sb.add(s_right_off);
+    let sw = sb.wrapping_add(s_right_off);
     let mut key = 0i64;
     let mut seed = 0i64;
     for i in 0..W {
@@ -957,14 +1015,20 @@ unsafe fn two_hit_sent_on<const W: usize>(
     let s_r = s_right_off + right_d;
 
     // left: from (q_r - 1, s_r - 1) down to the first sentinel (index -1 of the shorter side)
-    let (left_score, left_disp, _) =
-        walk::<false, u8>(tab, qb.add(q_r).sub(1), sb.add(s_r).sub(1), x_drop, 0);
+    let (left_score, left_disp, _) = walk::<false, u8>(
+        tab,
+        qb.add(q_r).sub(1),
+        sb.wrapping_add(s_r).sub(1),
+        x_drop,
+        0,
+    );
     let left_disp = left_disp as usize;
 
     let reached_first_hit = left_disp >= s_r.saturating_sub(s_left_off);
     let (right_score, right_disp, s_last_off) = if reached_first_hit {
         // right: from (q_r, s_r) up to the first sentinel (index q_len / s_len)
-        let (best, len, end) = walk::<true, u8>(tab, qb.add(q_r), sb.add(s_r), x_drop, left_score);
+        let (best, len, end) =
+            walk::<true, u8>(tab, qb.add(q_r), sb.wrapping_add(s_r), x_drop, left_score);
         (best, len as usize, s_r + end)
     } else {
         (0, 0, s_r)

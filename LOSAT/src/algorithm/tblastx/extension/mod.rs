@@ -31,7 +31,7 @@ pub(crate) use two_hit::extend_hit_two_hit_sent;
 pub(crate) use x_two_hit_fast::{
     matrix_walk_table, sent_contexts as x_tbx_sent_contexts, sent_frame as x_tbx_sent_frame,
     sent_subject as x_tbx_sent_subject, two_hit_in, two_hit_in2, two_hit_in4, two_hit_sent_in,
-    MatrixWalkTable, TwoHit,
+    x_two_hit_from, MatrixWalkTable, TwoHit, XSentFrame,
 };
 // Diagnostic (LOSAT_X_STATS): the cells of one extension (tblastx/x_unit_probe.rs).
 pub(crate) use two_hit::x_two_hit_cells;

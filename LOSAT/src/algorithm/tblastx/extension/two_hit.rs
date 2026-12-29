@@ -9,7 +9,7 @@ use super::query_batch::InBatch;
 // The letters around a chunk that NCBI's extensions read for a hit before it or past its end.
 use crate::algorithm::common::translated_chunks::ChunkLetters;
 // The table walks of the two-hit extension (x_two_hit_fast.rs).
-use super::x_two_hit_fast;
+use super::x_two_hit_fast::{self, XSentFrame};
 
 // Import the internal extension functions from ungapped module
 // These are used for left/right extension
@@ -577,7 +577,7 @@ pub(crate) fn extend_hit_two_hit_with<S: TbxScore>(
 pub(crate) unsafe fn extend_hit_two_hit_sent(
     q_full: &[u8],
     qb: InBatch<'_>,
-    s_full: &[u8],
+    s_full: XSentFrame<'_>,
     s_left_off: usize,
     s_right_off: usize,
     q_right_off: usize,
@@ -609,22 +609,24 @@ pub(crate) unsafe fn extend_hit_two_hit_sent(
 fn extend_hit_two_hit_sent_refused(
     q_full: &[u8],
     qb: InBatch<'_>,
-    s_full: &[u8],
+    s_full: XSentFrame<'_>,
     s_left_off: usize,
     s_right_off: usize,
     q_right_off: usize,
     x_drop: i32,
 ) -> (usize, usize, usize, usize, i32, bool, usize) {
-    extend_hit_two_hit_fitting(
-        &q_full[1..q_full.len() - 1],
-        qb,
-        &s_full[1..s_full.len() - 1],
-        s_left_off,
-        s_right_off,
-        q_right_off,
-        x_drop,
-        false,
-    )
+    s_full.on_letters(s_left_off, s_right_off, |s_seq, s_left_off, s_right_off| {
+        extend_hit_two_hit_fitting(
+            &q_full[1..q_full.len() - 1],
+            qb,
+            s_seq,
+            s_left_off,
+            s_right_off,
+            q_right_off,
+            x_drop,
+            false,
+        )
+    })
 }
 
 /// The two-hit extension as written before the table walks: the calls they do not cover (an X-drop

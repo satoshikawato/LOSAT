@@ -65,7 +65,8 @@ pub(crate) use super::diagnostics::{
     diagnostics_enabled, print_summary as print_diagnostics_summary, DiagnosticCounters,
 };
 pub(crate) use super::extension::{
-    convert_coords, extend_hit_two_hit_fitting, extend_hit_two_hit_with, QueryBatch,
+    convert_coords, extend_hit_two_hit_fitting, extend_hit_two_hit_with, x_two_hit_from,
+    QueryBatch, XSentFrame,
 };
 // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): extension/x_two_hit_fast.rs.
 pub(crate) use super::extension::{x_tbx_sent_contexts, x_tbx_sent_frame, x_tbx_sent_subject};

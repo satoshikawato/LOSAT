@@ -440,7 +440,7 @@ fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
 fn found_of(store: &EarlierStore, ids: &[&ParsedSeqId]) -> EarlierFound {
     let mut table = Handles::default();
     let new = table.note_new(ids.iter().copied());
-    store.found(&table, new, [], None)
+    store.found(&table, new, [])
 }
 
 /// The values of one Bioseq for each list of Seq-ids (in the archive's text).
@@ -948,7 +948,7 @@ impl ObjectScopes {
         let new = table.note_new(ids.iter().copied());
         let own = OwnQueries::new(own.to_vec(), store.len());
         store.index_own(&own.bioseqs);
-        let mut found = store.found(&table, new.iter().copied(), [], None);
+        let mut found = store.found(&table, new.iter().copied(), []);
         let holders = std::mem::take(&mut found.holders);
         let earlier = found.queries(&[]);
         let of_own = (&own.bioseqs[..], own.base);

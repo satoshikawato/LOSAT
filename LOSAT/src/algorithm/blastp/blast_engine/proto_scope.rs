@@ -54,6 +54,62 @@ struct Db<'a> {
 }
 
 impl Db<'_> {
+    /// The letters of the sequence `oid` of the database.
+    fn ascii(&self, oid: u32) -> Vec<u8> {
+        let block = self.database.seqdb().x_read_sequence_pooled(oid);
+        let letters = block.map(|block| block.protein(0).to_vec());
+        let letters = letters.unwrap_or_default();
+        letters
+            .iter()
+            .map(|&letter| ncbistdaa_to_ascii(letter) as u8)
+            .collect()
+    }
+
+    /// For whoever counts: a hit whose reports read another record than its own.
+    fn note_other(&self, query: usize, hit: &HitIn, answer: &Answer, records: &[FastaRecord]) {
+        if std::env::var_os("LOSAT_PROTO_SCOPE_COUNT").is_none() {
+            return;
+        }
+        let (from, title, letters) = match answer {
+            Answer::Found(found) if found.origin == Origin::Query => {
+                let record = &records[found.number as usize];
+                let letters = record.sequence.to_ascii_uppercase();
+                ("query", record.title.clone(), letters)
+            }
+            Answer::Found(found) if found.number != hit.oid => {
+                let set = shared::bioseq_lines(self.database.seqdb(), found.number);
+                let line = found.line as usize;
+                let title = set
+                    .ok()
+                    .and_then(|set| set.deflines.get(line)?.title.clone());
+                (
+                    "sequence",
+                    title.unwrap_or_default(),
+                    self.ascii(found.number),
+                )
+            }
+            _ => return,
+        };
+        let own = self.ascii(hit.oid);
+        let own_title = hit.subject.deflines().first();
+        let own_title = own_title
+            .and_then(|line| line.title.as_deref())
+            .unwrap_or_default();
+        let letters = match (own == letters, own.len() == letters.len()) {
+            (true, _) => "same letters",
+            (_, true) => "other letters",
+            _ => "other length",
+        };
+        note(format_args!(
+            "other: {letters}, {} title: hit {} of query {query} [{}] {:?} gives the {from} {:?}",
+            if own_title == title { "same" } else { "other" },
+            hit.oid,
+            own.len(),
+            String::from_utf8_lossy(own_title),
+            String::from_utf8_lossy(&title),
+        ));
+    }
+
     /// The query `number`, whose id finds a sequence of the database that the reports before it
     /// loaded (outfmt 5), reads as itself where that sequence has its letters and title.
     fn as_own(&self, answer: &mut Answer, number: usize, query: &FastaRecord) {
@@ -344,6 +400,9 @@ pub(super) fn play(
             }
         }
         let answers = played.map(|played| played.hits);
+        for ((query, hit), answer) in hits.iter().zip(answers.iter().flatten()) {
+            db.note_other(*query, hit, answer, &state.records);
+        }
         if let (Some(first), Some(answers), Some(titles)) = (first, &answers, titles.as_deref_mut())
         {
             for ((query, hit), answer) in hits.iter().zip(answers) {

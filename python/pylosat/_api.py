@@ -520,9 +520,9 @@ class Search:
     `msa_master_idx` and `ignore_msa_master` choose), and psiblast's `-phi_pattern` is the `phi_pattern`
     argument of a search; psiblast's PSSM files (`out_pssm`, `out_ascii_pssm`) are written where the
     command line writes them. The search itself
-    is `run`, `batches` or `run_to_file`. `-logfile`, `-conffile` and
-    `-dryrun` work as on the command line (`from_argv`): each search opens the file of `-logfile`
-    and loads the file of `-conffile`, and `dry_run` tells a search that searches nothing.
+    is `run`, `batches` or `run_to_file`; `open_session` opens a database once for many of them.
+    `-logfile`, `-conffile` and `-dryrun` work as on the command line (`from_argv`): each search opens
+    the file of `-logfile` and loads the file of `-conffile`, and `dry_run` tells a search that searches nothing.
     """
 
     __slots__ = ("_argv", "_program")

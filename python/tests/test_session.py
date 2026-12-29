@@ -10,17 +10,17 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from conftest import FASTA, fasta
 from pylosat import (
     Batch,
+    Batches,
     Database,
     InputError,
     LosatError,
-    Outcome,
     Pssm,
     Search,
     SearchError,
@@ -63,26 +63,25 @@ def opened(case) -> tuple[Search, list[Sequences], Database]:
     return Search(program, **options), records, Database(engine_file(database))
 
 
-def values(outcome: Outcome) -> tuple[object, ...]:
-    """What an outcome holds, for a comparison."""
-    rows = [subject.row for query in outcome.queries() for subject in query.subjects()]
-    return (
-        outcome.reports,
-        list(outcome.hsps),
-        [row and (row.max_score, row.total_score, row.query_cover, row.e_value) for row in rows],
-        outcome.query_stats,
-        outcome.rounds,
-        outcome.diagnostics_bytes,
-    )
-
-
 @pytest.fixture(scope="module")
-def large(tmp_path_factory, many_batches) -> tuple[Search, Sequences, Database]:
-    """A search of a query file of several query batches against a database."""
-    query, subject = many_batches
-    name = tmp_path_factory.mktemp("session") / "subjects"
-    makeblastdb("-in", subject, "-dbtype", "prot", "-out", str(name))
-    return Search("blastp", evalue=1e-5), Sequences.from_fasta(query), Database(name)
+def subjects(tmp_path_factory) -> str:
+    """A database of 300 proteins."""
+    name = str(tmp_path_factory.mktemp("session") / "subjects")
+    records = fasta("outfmt0/e2e_many_subject.faa")
+    makeblastdb("-in", records, "-dbtype", "prot", "-out", name)
+    return name
+
+
+# The six records of `large`.
+RECORDS = (FASTA / "outfmt0" / "e2e_many_query.faa").read_bytes() * 6
+
+
+@pytest.fixture
+def large(subjects, monkeypatch) -> tuple[Search, Sequences, Database]:
+    """A search of a query of three query batches against a database."""
+    # Two records of about 200 letters reach the size of a batch, which each call reads.
+    monkeypatch.setenv("BATCH_SIZE", "400")
+    return Search("blastp", evalue=1e-5), Sequences.from_text(RECORDS), Database(subjects)
 
 
 @pytest.fixture
@@ -103,7 +102,7 @@ def test_run_is_the_run_of_the_search(case):
                 {"subject_rows": True},
             ):
                 expected = search.run(query, database, **asked)
-                assert values(session.run(query, **asked)) == values(expected)
+                assert session.run(query, **asked) == expected
         assert len(session.run(queries[0]).hsps) > 0
 
 
@@ -125,11 +124,7 @@ def test_the_batches_are_those_of_the_search(case):
         for query in queries:
             expected, batches = search.batches(query, database), session.batches(query)
             assert batches.query_count == expected.query_count
-            for batch, other in zip(batches, expected, strict=True):
-                assert batch.query_indices == other.query_indices
-                assert list(batch.hsps) == list(other.hsps)
-                assert (batch.query_stats, batch.rounds) == (other.query_stats, other.rounds)
-                assert batch.diagnostics_bytes == other.diagnostics_bytes
+            assert list(batches) == list(expected)
 
 
 def test_the_batches_of_a_large_query_are_the_whole_call(large):
@@ -137,9 +132,9 @@ def test_the_batches_of_a_large_query_are_the_whole_call(large):
     whole = search.run(query, database)
     with search.open_session(database) as session:
         found = list(session.batches(query))
-        assert len(found) > 1
+        assert len(found) == 3
         assert [hsp for batch in found for hsp in batch.hsps] == list(whole.hsps)
-        assert values(session.run(query)) == values(whole)
+        assert session.run(query) == whole
 
 
 def test_a_query_without_hits(small):
@@ -148,7 +143,7 @@ def test_a_query_without_hits(small):
     with search.open_session(database) as session:
         for asked in ("7", "0", ()):
             outcome = session.run(nothing, outfmt=asked)
-            assert values(outcome) == values(search.run(nothing, database, outfmt=asked))
+            assert outcome == search.run(nothing, database, outfmt=asked)
             assert len(outcome.hsps) == 0
         assert len(session.run(query).hsps) > 0
 
@@ -160,20 +155,16 @@ def test_a_pssm_query_and_a_pattern():
     with tblastn.open_session(nucleotides) as session:
         for _ in range(2):
             expected = tblastn.run(pssm, nucleotides, outfmt="6")
-            assert values(session.run(pssm, outfmt="6")) == values(expected)
+            assert session.run(pssm, outfmt="6") == expected
     psiblast, proteins = Search("psiblast"), Database(engine_file("db_search/paja"))
     query = Sequences.from_fasta(engine_file("fasta/psiblast/tk.faa"))
-    pattern = b"ID   PATTERN\nPA   G-x(4)-G-K-[ST]\n"
-
-    def answer(call: Callable[..., Outcome], *inputs: object) -> object:
-        try:
-            return values(call(*inputs, outfmt="6", phi_pattern=pattern))
-        except LosatError as error:
-            return type(error), error.message_bytes, error.diagnostics_bytes, error.reports
-
+    pattern = engine_file("fixtures/phi/ploop.pat")
     with psiblast.open_session(proteins) as session:
-        assert answer(session.run, query) == answer(psiblast.run, query, proteins)
-        assert values(session.run(query)) == values(psiblast.run(query, proteins))
+        expected = psiblast.run(query, proteins, outfmt="6", phi_pattern=pattern)
+        assert session.run(query, outfmt="6", phi_pattern=pattern) == expected
+        assert expected.hsps[0].occurrence is not None
+        # The pattern was that call's.
+        assert session.run(query) == psiblast.run(query, proteins)
 
 
 def failure(call: Callable[..., object], *inputs: object, **asked: object) -> tuple[object, ...]:
@@ -186,41 +177,35 @@ def failure(call: Callable[..., object], *inputs: object, **asked: object) -> tu
 def test_a_failing_call_leaves_the_session_open(small, tmp_path):
     search, query, database = small
     missing = Sequences.from_fasta(tmp_path / "missing.faa")
-    good = values(search.run(query, database, outfmt="6"))
+    good = search.run(query, database, outfmt="6")
     with search.open_session(database) as session:
         for asked in ({}, {"outfmt": ["6", "0"]}):
             expected = failure(search.run, missing, database, **asked)
             assert expected[0] is InputError
             assert failure(session.run, missing, **asked) == expected
-            assert values(session.run(query, outfmt="6")) == good
+            assert session.run(query, outfmt="6") == good
         # A format that the engine refuses, after the inputs are read.
         expected = failure(search.run, query, database, outfmt="99")
         assert failure(session.run, query, outfmt="99") == expected
-        assert values(session.run(query, outfmt="6")) == good
+        assert session.run(query, outfmt="6") == good
         assert failure(session.batches, missing) == failure(search.batches, missing, database)
-        assert values(session.run(query, outfmt="6")) == good
+        assert session.run(query, outfmt="6") == good
         nowhere = tmp_path / "no_such_folder" / "out"
         expected = failure(search.run_to_file, query, database, outfmt="6", path=nowhere)
         assert failure(session.run_to_file, query, outfmt="6", path=nowhere) == expected
-        assert values(session.run(query, outfmt="6")) == good
+        assert session.run(query, outfmt="6") == good
 
 
-def test_a_batch_that_fails_frees_the_session(large, many_batches, tmp_path):
+def test_a_batch_that_fails_frees_the_session(large):
     # A last record that the reader refuses fails the batch that reads it (`test_command_line.py`).
     search, query, database = large
-    good = values(search.run(query, database))
-    refused_last = tmp_path / "query.faa"
-    refused_last.write_bytes(Path(many_batches[0]).read_bytes() + b">bad\nACGTAC%%%%\n")
-    bad = Sequences.from_fasta(refused_last)
+    good = search.run(query, database)
+    bad = Sequences.from_text(RECORDS + b">bad\nACGTAC%%%%\n")
 
-    def steps(batches: Iterable[Batch]) -> tuple[list[object], tuple[object, ...]]:
-        found: list[object] = []
-
-        def take() -> None:
-            for batch in batches:
-                found.append((list(batch.hsps), batch.diagnostics_bytes))
-
-        return found, failure(take)
+    def steps(batches: Batches) -> tuple[list[Batch], tuple[object, ...]]:
+        found: list[Batch] = []
+        # `extend` keeps the batches that came before the error.
+        return found, failure(found.extend, batches)
 
     with search.open_session(database) as session:
         batches = session.batches(bad)
@@ -228,11 +213,11 @@ def test_a_batch_that_fails_frees_the_session(large, many_batches, tmp_path):
         assert (found, error) == steps(search.batches(bad, database))
         assert found and error[0] is SearchError
         # `batches` is alive, but it has ended.
-        assert values(session.run(query)) == good
+        assert session.run(query) == good
         with pytest.raises(StopIteration):
             next(batches)
         assert failure(session.run, bad) == failure(search.run, bad, database)
-        assert values(session.run(query)) == good
+        assert session.run(query) == good
 
 
 def test_an_open_that_fails_raises_what_run_raises(small, tmp_path):
@@ -290,9 +275,7 @@ def test_a_dry_run_opens_no_database(small, tmp_path):
     _, query, _ = small
     search, missing = Search.from_argv("blastp", ["-dryrun"]), Database(tmp_path / "none")
     with search.open_session(missing) as session:
-        assert values(session.run(query, outfmt="6")) == values(
-            search.run(query, missing, outfmt="6")
-        )
+        assert session.run(query, outfmt="6") == search.run(query, missing, outfmt="6")
         assert [batch.query_indices for batch in session.batches(query)] == [range(0, 0)]
 
 
@@ -335,35 +318,36 @@ def test_a_session_is_not_a_value(small):
 
 def test_batches_left_early_then_a_call(large):
     search, query, database = large
-    whole = values(search.run(query, database))
+    whole = search.run(query, database)
     with search.open_session(database) as session:
         for batch in session.batches(query):
             assert batch.query_indices.start == 0
             break
-        assert values(session.run(query)) == whole
+        assert session.run(query) == whole
         # A `Batches` that no step was taken from.
         session.batches(query)
-        assert values(session.run(query)) == whole
+        assert session.run(query) == whole
 
 
 def test_a_call_while_a_batches_has_not_ended_is_refused(large, tmp_path):
     search, query, database = large
     with search.open_session(database) as session:
-        expected = [list(batch.hsps) for batch in search.batches(query, database)]
+        expected = list(search.batches(query, database))
+        whole = search.run(query, database)
         batches = session.batches(query)
-        found = [list(next(batches).hsps)]
+        found = [next(batches)]
         refused(session, query, tmp_path / "out", RuntimeError, UNENDED)
         # The refused calls took nothing from the batches.
-        found.extend(list(batch.hsps) for batch in batches)
+        found.extend(batches)
         assert found == expected
         # The batches have ended: the session is free while they are alive.
-        assert len(session.run(query).hsps) == sum(map(len, expected))
+        assert session.run(query) == whole
         with pytest.raises(StopIteration):
             next(batches)
         other = session.batches(query)
         next(other)
         del other
-        assert len(session.run(query).hsps) == sum(map(len, expected))
+        assert session.run(query) == whole
 
 
 def test_close_ends_the_batches_of_the_session(large, tmp_path):
@@ -444,20 +428,20 @@ def in_threads(*calls: Callable[[], object]) -> list[object]:
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(timeout=240)
+        thread.join(timeout=120)
         assert not thread.is_alive(), "two threads wait for each other"
     return results
 
 
 def test_two_threads_on_one_session(large):
-    # With and without reports: the second kind takes the GIL again between two batches.
+    # A `run` without reports takes the GIL again between two batches, while the others wait.
     search, query, database = large
-    typed = values(search.run(query, database))
-    reported = values(search.run(query, database, outfmt="6"))
+    typed = search.run(query, database)
+    reported = search.run(query, database, outfmt="6")
     with search.open_session(database) as session:
         calls = [
-            lambda: values(session.run(query)),
-            lambda: values(session.run(query, outfmt="6")),
+            lambda: session.run(query),
+            lambda: session.run(query, outfmt="6"),
         ] * 3
         assert in_threads(*calls) == [typed, reported] * 3
 
@@ -465,30 +449,30 @@ def test_two_threads_on_one_session(large):
 def test_two_sessions_at_the_same_time(large, small):
     search, query, database = large
     other, records, proteins = small
-    expected = values(search.run(query, database)), values(other.run(records, proteins))
+    expected = search.run(query, database), other.run(records, proteins)
     with search.open_session(database) as one, search.open_session(database) as two:
         with other.open_session(proteins) as three:
             results = in_threads(
-                lambda: values(one.run(query)),
-                lambda: values(two.run(query)),
-                lambda: values(three.run(records)),
+                lambda: one.run(query),
+                lambda: two.run(query),
+                lambda: three.run(records),
             )
             assert results == [expected[0], expected[0], expected[1]]
             # A `Batches` of one session does not stop a call of the other.
             batches = one.batches(query)
             next(batches)
-            assert values(two.run(query)) == expected[0]
+            assert two.run(query) == expected[0]
 
 
 def test_close_waits_for_the_call_of_another_thread(large):
     search, query, database = large
-    whole = values(search.run(query, database))
+    whole = search.run(query, database)
     session = search.open_session(database)
     begun = threading.Event()
 
     def call() -> object:
         begun.set()
-        return values(session.run(query))
+        return session.run(query)
 
     def close() -> object:
         begun.wait()
@@ -514,7 +498,7 @@ def test_threads_that_step_and_close_one_batches(large):
             return {batch.query_indices.start for batch in batches}
 
         found = in_threads(steps, steps)
-        assert set.union(*found) == expected  # type: ignore[arg-type]
+        assert set.union(*found) == expected
         batches = session.batches(query)
         *stepped, closed = in_threads(steps, steps, session.close)
         assert closed is None
@@ -526,7 +510,7 @@ def test_a_call_from_inside_a_call_is_refused(large):
     # A signal handler runs between two batches of a `run` without reports, in the thread of the
     # call: a call of its own must not wait for the one that it interrupts.
     search, query, database = large
-    whole = values(search.run(query, database))
+    whole = search.run(query, database)
     session = search.open_session(database)
     refusals: list[str] = []
     entered = False
@@ -555,7 +539,7 @@ def test_a_call_from_inside_a_call_is_refused(large):
     try:
         thread.start()
         for _ in range(100):
-            assert values(session.run(query)) == whole
+            assert session.run(query) == whole
             if refusals:
                 break
     finally:
@@ -563,13 +547,13 @@ def test_a_call_from_inside_a_call_is_refused(large):
         thread.join()
         signal.signal(signal.SIGINT, before)
     assert refusals and NESTED in refusals[0]
-    assert values(session.run(query)) == whole
+    assert session.run(query) == whole
     session.close()
 
 
 def test_ctrl_c_leaves_the_session_open(large):
     search, query, database = large
-    whole = values(search.run(query, database))
+    whole = search.run(query, database)
     with search.open_session(database) as session:
         started = time.monotonic()
         session.run(query)
@@ -578,4 +562,4 @@ def test_ctrl_c_leaves_the_session_open(large):
         with pytest.raises(KeyboardInterrupt):
             session.run(query)
         timer.join()
-        assert values(session.run(query)) == whole
+        assert session.run(query) == whole

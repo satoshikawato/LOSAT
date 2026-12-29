@@ -3059,7 +3059,7 @@ fn units_equal_the_masked_reference(
         // word of the queries, one is shorter than a word), all on `kept` by the statements of the
         // subject loop (`blast_engine/subject_prep.rs`): lists that an earlier subject left,
         // longer or shorter than the next one's, change nothing.
-        let none = |lens: &[usize]| -> Vec<QueryFrame> {
+        let none = |lens: &[usize]| -> Vec<OwnedFrame> {
             let frames = FRAMES.iter().zip(lens);
             frames
                 .map(|(&f, &len)| frame(f, &vec![aa("*")[0]; len]))

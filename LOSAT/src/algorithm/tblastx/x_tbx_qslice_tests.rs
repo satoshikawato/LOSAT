@@ -522,7 +522,7 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             .iter()
             .flat_map(|f| f.aa_seq[1..f.aa_len + 1].to_vec())
             .collect();
-        let s_frames: Vec<QueryFrame> = [1i8, 2, 3, -1, -2, -3]
+        let s_frames: Vec<OwnedFrame> = [1i8, 2, 3, -1, -2, -3]
             .iter()
             .map(|&f| {
                 let len = 100 + rng.below(600) as usize;

@@ -16,8 +16,8 @@
 //! The other instance also runs every search of a word length other than 3 (`-word_size` 2 or
 //! 4, NCBI's 2..=4; BLOSUM62 too): it holds the word length ([`TbxScore::word`]), which BLOSUM62's
 //! instance fixes at 3. Its two-hit extensions take the table walks and the sentinel walks with
-//! the word loop over that length (`two_hit_in2`, `two_hit_in4`, `two_hit_sent_in::<W>` for `W`
-//! in 2..=4, the matrix's byte table), and the reference two-hit extension, whose loop over the
+//! the word loop over that length (`two_hit_in2`, `two_hit_in4`, `two_hit_sent_in::<W>` and
+//! `two_hit_sent_walks::<W>` for `W` in 2..=4, the matrix's byte table), and the reference two-hit extension, whose loop over the
 //! word reads the length, for the calls those do not cover. The unit path takes every word length:
 //! the group tables of 2- and 3-letter words come from the 16-bit direct builder
 //! (`x_pair_lut::x_direct_covers`), those of 4-letter words from the joint builder of 32-bit
@@ -25,9 +25,11 @@
 //! ([`TbxScore::sent_two_hit_of`]) and the table walks at 4 letters.
 
 use super::extension::{
-    extend_hit_two_hit_sent, extend_hit_two_hit_with, matrix_walk_table, two_hit_in, two_hit_in2,
-    two_hit_in4, two_hit_sent_in, InBatch, MatrixWalkTable, TwoHit,
+    extend_hit_two_hit_sent, extend_hit_two_hit_sent_refused, extend_hit_two_hit_with,
+    matrix_walk_table, two_hit_in, two_hit_in2, two_hit_in4, two_hit_sent_in, two_hit_sent_walks,
+    x_blosum62_sent_keys, x_sent_x_drop, InBatch, MatrixWalkTable, TwoHit, XSentFrame,
 };
+use crate::algorithm::common::x_key_walk::KeyTable;
 use crate::config::ScoringMatrix;
 use crate::utils::matrix::{protein_score, protein_score_rows, ScoreRows, BLOSUM62_NCBISTDAA_ROWS};
 
@@ -58,50 +60,96 @@ pub(crate) trait TbxScore: Copy + Send + Sync {
         false
     }
 
-    /// `extend_hit_two_hit_with(self, &q_full[1..q_full.len() - 1], qb, &s_full[1..s_full.len() -
-    /// 1], .., false)` with the walks the sentinels stop.
+    /// `extend_hit_two_hit_with(self, &q_full[1..q_full.len() - 1], qb, &s[1..s.len() - 1], ..,
+    /// false)`, `s` the buffer of `s_full` and the subject offsets with its base (`XSentFrame`), with
+    /// the walks the sentinels stop.
     ///
     /// SAFETY: `self.x_sent_walks()`, `q_full` is a context buffer `sent_contexts` accepted and
-    /// `s_full` a frame buffer `sent_subject` accepted; the word at `q_right_off` and
-    /// `s_right_off` lies in the letters (`extend_hit_two_hit_fitting`).
+    /// `s_full` has a frame buffer `sent_subject` accepted and a base that `s_right_off` is not
+    /// below; the word at `q_right_off` and `s_right_off` less the base lies in the letters
+    /// (`extend_hit_two_hit_fitting`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
     #[inline(always)]
     unsafe fn sent_two_hit(
         self,
         q_full: &[u8],
         qb: InBatch<'_>,
-        s_full: &[u8],
+        s_full: XSentFrame<'_>,
         s_left_off: usize,
         s_right_off: usize,
         q_right_off: usize,
         x_drop: i32,
     ) -> TwoHit {
-        extend_hit_two_hit_with(
-            self,
-            &q_full[1..q_full.len() - 1],
+        self.x_sent_refused(
+            q_full,
             qb,
-            &s_full[1..s_full.len() - 1],
+            s_full.full,
+            s_full.base,
             s_left_off,
             s_right_off,
             q_right_off,
             x_drop,
-            false,
         )
     }
 
-    /// `sent_two_hit` for a search of `W`-letter words, with the word length chosen by the caller
+    /// The keys of the matrix's table for the sentinel walks; `None` without one (BLOSUM62: with
+    /// LOSAT_X_TBXUNGAPSENT off). Only the units `x_unit_sent` accepts take them (`x_unit_keys`).
+    fn x_sent_keys(self) -> Option<&'static KeyTable> {
+        None
+    }
+
+    /// The calls the sentinel walks do not take (an X-drop outside 1..=127; `sent_two_hit` also
+    /// refuses a word past the letters, which a lookup hit's is not), by `extend_hit_two_hit_with`,
+    /// out of the callers' code. The frame comes as its two parts, `s_buf` and `s_base` (`XSentFrame`):
+    /// as one argument it is passed in memory, which the callers wrote for every hit they extend.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
+    #[cold]
+    #[inline(never)]
+    fn x_sent_refused(
+        self,
+        q_full: &[u8],
+        qb: InBatch<'_>,
+        s_buf: &[u8],
+        s_base: usize,
+        s_left_off: usize,
+        s_right_off: usize,
+        q_right_off: usize,
+        x_drop: i32,
+    ) -> TwoHit {
+        XSentFrame {
+            full: s_buf,
+            base: s_base,
+        }
+        .on_letters(s_left_off, s_right_off, |s_seq, s_left_off, s_right_off| {
+            extend_hit_two_hit_with(
+                self,
+                &q_full[1..q_full.len() - 1],
+                qb,
+                s_seq,
+                s_left_off,
+                s_right_off,
+                q_right_off,
+                x_drop,
+                false,
+            )
+        })
+    }
+
+    /// `sent_two_hit` for a search of `W`-letter words on the keys `keys`, both chosen by the caller
     /// instead of at every call: the unit path's extensions (`x_hit`, the batched `resolve`), whose
-    /// units take the instance of the search's word length (the dispatches of x_tbx_hitbf.rs, such
-    /// as `scan_unit_or_bf`, once per unit). BLOSUM62's instance has 3-letter words only.
+    /// units hold the keys and take the instance of the search's word length (the dispatches of
+    /// x_tbx_hitbf.rs, such as `scan_unit_or_bf`, once per unit). BLOSUM62's instance has 3-letter
+    /// words only.
     ///
-    /// SAFETY: those of `sent_two_hit`, and `self.word() == W`.
+    /// SAFETY: those of `sent_two_hit`, `self.word() == W`, and `keys` is `self.x_sent_keys()`.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit` (`word_size` W).
     #[inline(always)]
     unsafe fn sent_two_hit_of<const W: usize>(
         self,
+        keys: &KeyTable,
         q_full: &[u8],
         qb: InBatch<'_>,
-        s_full: &[u8],
+        s_full: XSentFrame<'_>,
         s_left_off: usize,
         s_right_off: usize,
         q_right_off: usize,
@@ -110,18 +158,59 @@ pub(crate) trait TbxScore: Copy + Send + Sync {
         // The dispatches in `x_tbx_hitbf.rs` choose W from `word()` and check it (a release
         // assert in the arm of SENT = 3).
         debug_assert_eq!(W, self.word());
-        // SAFETY: the caller's.
-        unsafe {
-            self.sent_two_hit(
-                q_full,
-                qb,
-                s_full,
-                s_left_off,
-                s_right_off,
-                q_right_off,
-                x_drop,
-            )
+        let tab = keys.as_ptr();
+        if x_sent_x_drop(x_drop) {
+            // SAFETY: the caller's; the X-drop is tested.
+            unsafe {
+                match W {
+                    2 => {
+                        return two_hit_sent_walks::<2>(
+                            tab,
+                            q_full,
+                            s_full,
+                            s_left_off,
+                            s_right_off,
+                            q_right_off,
+                            x_drop,
+                        )
+                    }
+                    3 => {
+                        return two_hit_sent_walks::<3>(
+                            tab,
+                            q_full,
+                            s_full,
+                            s_left_off,
+                            s_right_off,
+                            q_right_off,
+                            x_drop,
+                        )
+                    }
+                    4 => {
+                        return two_hit_sent_walks::<4>(
+                            tab,
+                            q_full,
+                            s_full,
+                            s_left_off,
+                            s_right_off,
+                            q_right_off,
+                            x_drop,
+                        )
+                    }
+                    // An instance the caller never runs.
+                    _ => {}
+                }
+            }
         }
+        self.x_sent_refused(
+            q_full,
+            qb,
+            s_full.full,
+            s_full.base,
+            s_left_off,
+            s_right_off,
+            q_right_off,
+            x_drop,
+        )
     }
 
     /// `extend_hit_two_hit_reference(self, ..)` (debug output off) from the table walks of
@@ -165,12 +254,40 @@ impl TbxScore for Blosum62Score {
         true
     }
 
+    fn x_sent_keys(self) -> Option<&'static KeyTable> {
+        x_blosum62_sent_keys()
+    }
+
+    #[inline(always)]
+    fn x_sent_refused(
+        self,
+        q_full: &[u8],
+        qb: InBatch<'_>,
+        s_buf: &[u8],
+        s_base: usize,
+        s_left_off: usize,
+        s_right_off: usize,
+        q_right_off: usize,
+        x_drop: i32,
+    ) -> TwoHit {
+        extend_hit_two_hit_sent_refused(
+            q_full,
+            qb,
+            s_buf,
+            s_base,
+            s_left_off,
+            s_right_off,
+            q_right_off,
+            x_drop,
+        )
+    }
+
     #[inline(always)]
     unsafe fn sent_two_hit(
         self,
         q_full: &[u8],
         qb: InBatch<'_>,
-        s_full: &[u8],
+        s_full: XSentFrame<'_>,
         s_left_off: usize,
         s_right_off: usize,
         q_right_off: usize,
@@ -257,7 +374,7 @@ impl TbxScore for MatrixScore {
         self,
         q_full: &[u8],
         qb: InBatch<'_>,
-        s_full: &[u8],
+        s_full: XSentFrame<'_>,
         s_left_off: usize,
         s_right_off: usize,
         q_right_off: usize,
@@ -302,11 +419,11 @@ impl TbxScore for MatrixScore {
         };
         match walks {
             Some(r) => r,
-            None => x_matrix_sent_refused(
-                self,
+            None => self.x_sent_refused(
                 q_full,
                 qb,
-                s_full,
+                s_full.full,
+                s_full.base,
                 s_left_off,
                 s_right_off,
                 q_right_off,
@@ -315,68 +432,8 @@ impl TbxScore for MatrixScore {
         }
     }
 
-    // The walks of `W`-letter words (`two_hit_sent_in::<W>`) without the choice in
-    // `sent_two_hit`; a `W` without walks (an instance the caller never runs) takes the reference
-    // (`x_matrix_sent_refused`).
-    #[inline(always)]
-    unsafe fn sent_two_hit_of<const W: usize>(
-        self,
-        q_full: &[u8],
-        qb: InBatch<'_>,
-        s_full: &[u8],
-        s_left_off: usize,
-        s_right_off: usize,
-        q_right_off: usize,
-        x_drop: i32,
-    ) -> TwoHit {
-        debug_assert_eq!(self.word, W);
-        // SAFETY: the caller's; `x_sent_walks` holds, so the table exists and stops at a sentinel.
-        let walks = unsafe {
-            let t = self.walk.unwrap_unchecked();
-            match W {
-                2 => two_hit_sent_in::<2>(
-                    t,
-                    q_full,
-                    s_full,
-                    s_left_off,
-                    s_right_off,
-                    q_right_off,
-                    x_drop,
-                ),
-                3 => two_hit_sent_in::<3>(
-                    t,
-                    q_full,
-                    s_full,
-                    s_left_off,
-                    s_right_off,
-                    q_right_off,
-                    x_drop,
-                ),
-                4 => two_hit_sent_in::<4>(
-                    t,
-                    q_full,
-                    s_full,
-                    s_left_off,
-                    s_right_off,
-                    q_right_off,
-                    x_drop,
-                ),
-                _ => None,
-            }
-        };
-        match walks {
-            Some(r) => r,
-            None => x_matrix_sent_refused(
-                self,
-                q_full,
-                qb,
-                s_full,
-                s_left_off,
-                s_right_off,
-                q_right_off,
-                x_drop,
-            ),
-        }
+    fn x_sent_keys(self) -> Option<&'static KeyTable> {
+        self.walk.map(MatrixWalkTable::x_keys)
     }
 
     #[inline(always)]
@@ -425,35 +482,6 @@ impl TbxScore for MatrixScore {
             _ => None,
         }
     }
-}
-
-/// The calls `MatrixScore::sent_two_hit` leaves to `extend_hit_two_hit_with` (an X-drop outside
-/// 1..=127; a word past the letters is refused there too, which a lookup hit's is not), out of the
-/// callers' code.
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
-#[cold]
-#[inline(never)]
-fn x_matrix_sent_refused(
-    sc: MatrixScore,
-    q_full: &[u8],
-    qb: InBatch<'_>,
-    s_full: &[u8],
-    s_left_off: usize,
-    s_right_off: usize,
-    q_right_off: usize,
-    x_drop: i32,
-) -> TwoHit {
-    extend_hit_two_hit_with(
-        sc,
-        &q_full[1..q_full.len() - 1],
-        qb,
-        &s_full[1..s_full.len() - 1],
-        s_left_off,
-        s_right_off,
-        q_right_off,
-        x_drop,
-        false,
-    )
 }
 
 /// A matrix other than BLOSUM62 in the reports' identities and positives

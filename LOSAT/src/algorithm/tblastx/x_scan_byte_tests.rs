@@ -143,7 +143,11 @@ fn calls_of<T: XCand>(
     pairs.resize(end + 2 * X_SCAN_BYTE_SLACK, guard);
     let mut scan_range = [0, range.0, range.1];
     let mut out = Vec::new();
+    // The same calls with a base (`XScanBase`), without `resume`.
+    let base = (1u32 << 29) - 1 - subject.len() as u32;
+    let mut based_pairs = pairs.clone();
     while scan_range[1] <= scan_range[2] {
+        let mut based_range = scan_range;
         let hits = match form {
             Some((avx2, run, step, _)) => {
                 if !resume {
@@ -160,6 +164,7 @@ fn calls_of<T: XCand>(
                     array_size as i32,
                     &mut scan_range,
                     &mut held,
+                    XNoBase,
                 )
             }
             None => s_blast_aa_scan_subject_one_range(
@@ -170,10 +175,28 @@ fn calls_of<T: XCand>(
                 &mut scan_range,
             ),
         };
-        let got = pairs[..hits as usize]
+        let got: Vec<_> = pairs[..hits as usize]
             .iter()
             .map(|pair| (pair.q_off, pair.s_off))
             .collect();
+        if let (Some((avx2, run, step, _)), false) = (form, resume) {
+            let based_hits = scan(
+                avx2,
+                run,
+                step,
+                subject,
+                &mut based_pairs,
+                array_size as i32,
+                &mut based_range,
+                &mut XScanHeldOf::<T>::new(table),
+                base,
+            );
+            let less_base: Vec<_> = based_pairs[..based_hits as usize]
+                .iter()
+                .map(|pair| (pair.q_off, pair.s_off.wrapping_sub(base)))
+                .collect();
+            assert_eq!((&less_base, based_range), (&got, scan_range), "with a base");
+        }
         out.push((got, scan_range[1]));
         assert!(
             pairs[end..]
@@ -1029,6 +1052,7 @@ fn scan_once(
         8,
         &mut scan_range,
         &mut held,
+        XNoBase,
     )
 }
 

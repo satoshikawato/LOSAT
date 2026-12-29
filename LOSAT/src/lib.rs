@@ -175,6 +175,11 @@ mod wasm_guard_cells {
         WasmSharedMemoryGuardCells([const { AtomicU32::new(0) }; 144]);
 }
 
+// What the damaged-input tests and the fuzz targets compare of a run of a reader. No NCBI
+// counterpart: test plumbing.
+#[cfg(any(test, losat_fuzz))]
+mod read_trace_tests;
+
 // The fuzz targets (`LOSAT/fuzz`), only in their build (Cargo.toml, `[lints.rust]`). No NCBI
 // counterpart: test plumbing.
 #[cfg(losat_fuzz)]

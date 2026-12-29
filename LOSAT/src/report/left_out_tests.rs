@@ -44,7 +44,7 @@ fn the_hash_is_that_of_the_bytes_however_they_are_cut() {
 // byte, for two bytes exchanged and for two rows exchanged.
 #[test]
 fn each_form_of_the_blocks_tells_other_bytes() {
-    type Form = fn(&mut Lanes, &[u8]);
+    type Form = fn(&mut Lanes, [&[u8]; 2]);
     let forms: [(&str, Form); 2] = [("words", blocks_words), ("this machine's", blocks)];
     let bytes: Vec<u8> = (0..2 * BLOCK)
         .map(|at| (at * 37 + at / 128) as u8)
@@ -52,15 +52,18 @@ fn each_form_of_the_blocks_tells_other_bytes() {
     for (name, form) in forms {
         let of = |bytes: &[u8]| {
             let mut lanes = Lanes::default();
-            form(&mut lanes, bytes);
+            form(&mut lanes, [bytes, &[]]);
             lanes
         };
         let whole = of(&bytes);
+        let (first, second) = bytes.split_at(BLOCK);
         let mut parts = Lanes::default();
-        bytes
-            .chunks(BLOCK)
-            .for_each(|block| form(&mut parts, block));
-        assert_eq!(parts, whole, "{name}");
+        form(&mut parts, [first, second]);
+        assert_eq!(parts, whole, "{name}: in one call");
+        parts = Lanes::default();
+        form(&mut parts, [first, &[]]);
+        form(&mut parts, [&[], second]);
+        assert_eq!(parts, whole, "{name}: in two");
         for at in 0..bytes.len() {
             let mut other = bytes.clone();
             other[at] ^= 1;

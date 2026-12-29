@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::io::{Error, ErrorKind, IoSlice, Result, Write};
 
 /// The bytes of one step of `ByteHash`.
-const BLOCK: usize = 256;
+const BLOCK: usize = 512;
 
 /// The lanes of `ByteHash`: eight of 16 bytes, which `blocks_aes` takes whole.
 type Lanes = [u64; 16];
@@ -18,11 +18,11 @@ type Lanes = [u64; 16];
 /// the stream one after the other, by a step that maps the word, and the state before it, one to
 /// one: a stream with one other word always has another hash. The values are those of the machine
 /// (`blocks`); they are compared within a run alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 struct ByteHash {
     lanes: Lanes,
-    /// The `len % BLOCK` bytes after the last whole block, then bytes 0.
-    rest: [u8; BLOCK],
+    /// The `len % BLOCK` bytes after the last whole block (`rest`), then any.
+    held: [u8; BLOCK],
     len: u64,
 }
 
@@ -30,47 +30,56 @@ impl Default for ByteHash {
     fn default() -> Self {
         ByteHash {
             lanes: Lanes::default(),
-            rest: [0; BLOCK],
+            held: [0; BLOCK],
             len: 0,
         }
     }
 }
 
-impl ByteHash {
-    fn add(&mut self, mut bytes: &[u8]) {
-        let held = (self.len % BLOCK as u64) as usize;
-        self.len += bytes.len() as u64;
-        if held > 0 {
-            let (first, others) = bytes.split_at(bytes.len().min(BLOCK - held));
-            let end = held + first.len();
-            self.rest[held..end].copy_from_slice(first);
-            if end < BLOCK {
-                return;
-            }
-            blocks(&mut self.lanes, &self.rest);
-            self.rest = [0; BLOCK];
-            bytes = others;
-        }
-        let (whole, rest) = bytes.split_at(bytes.len() - bytes.len() % BLOCK);
-        blocks(&mut self.lanes, whole);
-        self.rest[..rest.len()].copy_from_slice(rest);
+impl PartialEq for ByteHash {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.lanes == other.lanes && self.rest() == other.rest()
     }
 }
 
-/// The whole blocks `bytes` into `lanes`. Every byte of a run's report goes through here, most
-/// often for nothing (no block refuses): with AES one instruction takes 16 bytes.
-fn blocks(lanes: &mut Lanes, bytes: &[u8]) {
+impl ByteHash {
+    /// The bytes after the last whole block.
+    fn rest(&self) -> &[u8] {
+        &self.held[..(self.len % BLOCK as u64) as usize]
+    }
+
+    fn add(&mut self, bytes: &[u8]) {
+        let held = self.rest().len();
+        self.len += bytes.len() as u64;
+        let missing = if held > 0 { BLOCK - held } else { 0 };
+        let (first, others) = bytes.split_at(bytes.len().min(missing));
+        self.held[held..held + first.len()].copy_from_slice(first);
+        if first.len() < missing {
+            return;
+        }
+        let filled = if held > 0 { &self.held[..] } else { &[] };
+        let (whole, rest) = others.split_at(others.len() - others.len() % BLOCK);
+        blocks(&mut self.lanes, [filled, whole]);
+        self.held[..rest.len()].copy_from_slice(rest);
+    }
+}
+
+/// The whole blocks of `parts` into `lanes`. Every byte of a run's report goes through here, most
+/// often for nothing (no block refuses): with AES one instruction takes 16 bytes, and a write's
+/// parts come in one call, which loads and stores the lanes once.
+fn blocks(lanes: &mut Lanes, parts: [&[u8]; 2]) {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("aes") && std::arch::is_x86_feature_detected!("avx") {
         // SAFETY: the CPU has the features of `blocks_aes`.
-        return unsafe { blocks_aes(lanes, bytes) };
+        return unsafe { blocks_aes(lanes, parts) };
     }
-    blocks_words(lanes, bytes);
+    blocks_words(lanes, parts);
 }
 
 /// `blocks` by words of eight bytes, one lane each.
-fn blocks_words(lanes: &mut Lanes, bytes: &[u8]) {
-    for row in bytes.chunks_exact(8 * lanes.len()) {
+fn blocks_words(lanes: &mut Lanes, parts: [&[u8]; 2]) {
+    let rows = parts.map(|part| part.chunks_exact(size_of::<Lanes>()));
+    for row in rows.into_iter().flatten() {
         for (lane, word) in lanes.iter_mut().zip(row.chunks_exact(8)) {
             let word = u64::from_le_bytes(word.try_into().expect("eight bytes"));
             *lane = (lane.rotate_left(23) ^ word).wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -81,18 +90,20 @@ fn blocks_words(lanes: &mut Lanes, bytes: &[u8]) {
 /// `blocks` by words of 16 bytes: a lane's step is a round of AES with the word as its key.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "aes,avx")]
-unsafe fn blocks_aes(lanes: &mut Lanes, bytes: &[u8]) {
+unsafe fn blocks_aes(lanes: &mut Lanes, parts: [&[u8]; 2]) {
     use std::arch::x86_64::{__m128i, _mm_aesenc_si128, _mm_loadu_si128, _mm_storeu_si128};
     let state = lanes.as_mut_ptr().cast::<__m128i>();
     // SAFETY: `lanes` has eight words of 16 bytes and each `block` 16; the loads and stores take
     // any address.
     unsafe {
         let mut held: [__m128i; 8] = std::array::from_fn(|at| _mm_loadu_si128(state.add(at)));
-        for block in bytes.chunks_exact(BLOCK) {
-            let block = block.as_ptr().cast::<__m128i>();
-            for row in 0..2 {
-                for (at, lane) in held.iter_mut().enumerate() {
-                    *lane = _mm_aesenc_si128(*lane, _mm_loadu_si128(block.add(8 * row + at)));
+        for part in parts {
+            for block in part.chunks_exact(BLOCK) {
+                let block = block.as_ptr().cast::<__m128i>();
+                for row in 0..BLOCK / size_of::<Lanes>() {
+                    for (at, lane) in held.iter_mut().enumerate() {
+                        *lane = _mm_aesenc_si128(*lane, _mm_loadu_si128(block.add(8 * row + at)));
+                    }
                 }
             }
         }

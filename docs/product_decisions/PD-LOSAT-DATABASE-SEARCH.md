@@ -1294,8 +1294,14 @@ LOSAT does not know; held subjects of one Bioseq by two Seq-align ids without an
 subject whose rows in two queries or batches are two sequences' rows); a table whose only field of
 the subject is `slen` where a batch's prefetch is off after the run loaded a sequence (but the
 lengths above); a subject
-that one of its loads gives as itself or as a failing lookup (but the description line's throw
-above); a load whose line is not
+that one load of a query batch gives as itself or as a failing lookup and another as the holder (but
+the description line's throw above; where two query batches differ in this, only the formats that
+read one record of a subject for the whole call refuse it: BLASTP since pull request #2184 writes it
+in outfmt 0 to 4, 6, 7, 10 and the custom tables without taxonomy names, and TBLASTN since line
+DBID-HLB step 2e in outfmt 0, 6, 7, 10 and the custom tables without taxonomy fields, where a library
+call of outfmt 5, whose scope is the run's, beside a table that reads the subject or outfmt 18 runs
+each format alone if the two scopes differ, and a refusal of that run is the format's); a load whose
+line is not
 known (`ShownBy::Order`, hr-1's ties); a positive id list; a UTF8String header; taxonomy database
 texts where the subject's or the holder's lines have a tax id that a lookup writes them for (any tax
 id for the texts of opening, one of the offset error's slot of the volume's cache); a holder whose

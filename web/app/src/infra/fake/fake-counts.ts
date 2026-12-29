@@ -67,7 +67,7 @@ export class MemoryCountsStore implements CountsStore {
     return list;
   }
 
-  async beginCounts(taxid: number, start: CountsStart): Promise<string | undefined> {
+  async beginCounts(taxid: number, start: CountsStart, token = `w${++this.tokens}`): Promise<string | undefined> {
     if (!this.options.persistent) return undefined;
     if (this.inUse.has(taxid)) throw named(COUNTS_IN_USE, 'in use');
     if (this.isLocked(taxid)) throw named(COUNTS_BUSY, 'busy');
@@ -99,7 +99,6 @@ export class MemoryCountsStore implements CountsStore {
     } else {
       this.entries.set(taxid, { copy: this.copyOf(taxid, start, 0, false), bytes: new Uint8Array(0) });
     }
-    const token = `w${++this.tokens}`;
     this.writings.set(token, { taxid, start });
     return token;
   }

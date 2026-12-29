@@ -423,8 +423,9 @@ fn x_soft_chunk<'a>(
 // word at its left (the frame's next letters there, on a chunk that is not the frame's last).
 /// The letters the scan of a chunk reads, and how many of them lie before the chunk: `subject`
 /// alone; with `x_soft` ranges the frame from `common::translated_chunks::scan_lead` letters
-/// before the chunk, to `wordsize - 1` letters (at least 1) after it, or to the sentinel after the
-/// frame. The extensions of the hits read the same letters (`word_finder::ChunkCx`).
+/// before the chunk, to `wordsize - 1` letters (at least 1) after it or to the furthest right of
+/// the ranges if that lies further, or to the sentinel after the frame. The extensions of the hits
+/// read the same letters (`word_finder::ChunkCx`).
 #[inline(always)]
 fn x_soft_scan_letters<'a>(
     x_soft: Option<&[(i32, i32)]>,
@@ -436,8 +437,16 @@ fn x_soft_scan_letters<'a>(
     match x_soft {
         Some(ranges) => {
             let lead = crate::algorithm::common::translated_chunks::scan_lead(ranges);
-            let end = (1 + chunk.offset + chunk.length + wordsize.saturating_sub(1).max(1))
-                .min(subject_full.len());
+            // A range before the last one can run further into the frame than the chunk (masks
+            // stored out of order in a chunked frame): the letters reach its right too.
+            let reach = ranges
+                .iter()
+                .map(|&(_, right)| usize::try_from(right).unwrap_or(0))
+                .max()
+                .unwrap_or(0);
+            let end =
+                (1 + chunk.offset + (chunk.length + wordsize.saturating_sub(1).max(1)).max(reach))
+                    .min(subject_full.len());
             (&subject_full[1 + chunk.offset - lead..end], lead)
         }
         None => (subject, 0),
@@ -1397,6 +1406,10 @@ fn open_search_database(
                 args.app(),
                 opened,
             )?
+            .reading_tax_names(
+                crate::algorithm::common::database::TaxNameReads::NONE
+                    .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
@@ -2147,7 +2160,9 @@ fn search_after_formatter(
         observer.queries_begin();
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173
-    write_pairwise_prologs(outputs, &args, &run_subjects.shown)?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_pairwise_prologs(outputs, &args, &run_subjects.shown)
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-275
     // The loop's batch sizes: the running application's fixed size, or BLASTN's application's,
     // read here, after the prolog and before any query is read, where a value of its environment
@@ -2226,6 +2241,7 @@ fn search_after_formatter(
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
     crate::utils::threading::with_search_pool(args.num_threads, "tblastx", |pool| {
+        let _letters = crate::algorithm::tblastx::translation::XWindowLettersOfRun;
         run_in_pool(
             args,
             &QueryRuns {
@@ -2603,7 +2619,8 @@ fn write_pairwise_prologs(
     args: &TblastxArgs,
     subjects: &ShownSubjects<'_>,
 ) -> Result<()> {
-    for format in outputs.formats.iter_mut() {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    for (index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -2615,7 +2632,11 @@ fn write_pairwise_prologs(
                 args.tabular_taxdb.unwrap_or(false),
                 args.app().ncbi_name(),
                 &mut format.sink,
-                &mut *outputs.diagnostics,
+                &mut crate::api::local_blast::run_part_stderr(
+                    (&mut outputs.later_warnings, index, later_search),
+                    Some(index) == first,
+                    &mut *outputs.diagnostics,
+                ),
             )?;
         } else if report::output_format(format.outfmt).is_pairwise() {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
@@ -3100,14 +3121,21 @@ fn write_tblastx_outputs(
     let query_titles: Vec<&[u8]> = query_lines.iter().map(|line| line.as_ref()).collect();
     let unsearched: Vec<bool> = run.searched.iter().map(|&searched| !searched).collect();
     // The warnings of each query are written before its report, once, with the first format
-    // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
-    // diagnostics at every format.
-    let mut warning_lines = Some(run.warnings);
-    // The queries' result warnings that a structured first format does not write are each later
-    // format's that writes them, to the caller's receiver of that format's
-    // (`ReportOutputs::later_warnings`).
-    // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let keeps_later = outputs.keeps_later_query_warnings();
+    // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the format's
+    // standard error (the diagnostics, or a later format's receiver, or nowhere where the caller
+    // gives none) at every format.
+    // A format whose batches prefetch by the other answer than the call's first format's (the
+    // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
+    // neither the prefetch's (`lead_posts`) nor those of the reads one by one
+    // (`QueryWarnings::with_reads_of_first`), also as the first written format, where those before
+    // it failed alone.
+    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
+        (output_formats.iter()).map(|format| format.prefetch_format()),
+    );
+    let lead_posts = outputs.lead_posts(run.warnings, |format| by_other[format]);
+    let mut warning_lines = Some(&*lead_posts);
+    // What each format's reports write to standard error also goes to the caller's receiver of
+    // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
@@ -3155,17 +3183,27 @@ fn write_tblastx_outputs(
         // and the Seq-annots' streams replace (`write_tblastx_archives`,
         // `seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let crate::api::local_blast::LaterReceivers {
-            warnings: later,
-            archive_posts,
-        } = format.later_receivers(
-            keeps_later,
+        let receivers = format.later_receivers(
             &mut outputs.later_warnings,
             format_index,
             later_search,
+            warning_lines.is_some(),
+        );
+        // On while the first format writes the search's posts before a query's report, which
+        // its receiver's copy leaves out (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
+        let received = receivers.received();
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
+            &mut *outputs.diagnostics,
+            (
+                output_format == report::TblastxOutputFormat::Archive,
+                by_other[format_index],
+            ),
+            &shared_posts,
+            run.args.archive.as_ref(),
         );
         let mut warnings = (warning_lines.is_some()
-            || later.is_some()
+            || received
             || !run.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
@@ -3182,24 +3220,21 @@ fn write_tblastx_outputs(
             let warnings = crate::report::query_warnings::QueryWarnings::of_posts(
                 first.unwrap_or(&[]),
                 run.args.archive.as_ref(),
-                &mut *outputs.diagnostics,
+                &mut stderr,
             )
-            .with_later(run.warnings, later)
-            .with_archive_posts(archive_posts)
+            .with_later_lines(run.warnings, later_lines)
+            .with_shared_posts(&shared_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(run.title_decodes));
-            // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`TblastxReportRun::query_reads`).
-            match first {
-                Some(_) => warnings.with_subject_reads(run.query_reads),
-                None => warnings,
-            }
+            let of = (first.is_some(), by_other[format_index]);
+            warnings.with_reads_of_first(run.query_reads, of)
         });
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
@@ -3619,6 +3654,10 @@ fn write_tblastx_outputs(
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
         format.refusal.check(written)?;
+        // The archive after a first format that stopped alone has the posts of every query.
+        if let (true, Some(warnings)) = (format.refusal.refused(), warnings.as_mut()) {
+            warnings.hold_unreached()?;
+        }
     }
     if let Some(formats) = search_formats {
         formats.end();
@@ -4385,6 +4424,7 @@ fn check_found_queries(
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
+        domain: &crate::report::query_bioseq::no_domain,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,
     // then the rows of these formats.
@@ -5444,9 +5484,9 @@ fn run_batch_loop(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     // A structured format (outfmt 5, 8, 9, 12) writes none of a query's own warnings
     // (`ReportFormat::writes_query_warnings`; outfmt 5 puts them in the Iteration's message,
-    // `blast_xml`); the warnings go with the first format, or, where it is structured, they are
-    // kept for the later formats that write them, each to the caller's receiver of its own
-    // (`Posts::later`, `ReportOutputs::later_warnings`).
+    // `blast_xml`); the warnings go with the first written format where it writes them, and are
+    // also kept for the later formats that write them, each to the caller's receiver of its own,
+    // where the caller takes them (`Posts::later`, `ReportOutputs::later_warnings`).
     let result_warnings = outputs.first_writes_query_warnings();
     let keeps_later = outputs.keeps_later_query_warnings();
     // Whether the batches' prefetch of a `-db` search writes the taxonomy database's messages
@@ -6298,10 +6338,7 @@ fn run_batch_loop(
                     query,
                     &messages,
                 );
-                match result_warnings {
-                    true => warnings[index].first_format_lines(&text),
-                    false => warnings[index].later(&text),
-                }
+                warnings[index].query_result_lines(&text, result_warnings, keeps_later);
             }
         }
         // The texts of the first format's fetches one by one are its own, as its result
@@ -6708,7 +6745,10 @@ impl BatchReports<'_> {
                 // The library's records name a database's sequences through this event.
                 if outputs.hits.is_some() {
                     if let Some(observer) = outputs.observer.as_deref_mut() {
-                        observer.database_subjects(reported_subjects.library_subjects(database)?);
+                        observer.database_subjects(
+                            reported_subjects.library_subjects(database)?,
+                            database.db.is_restricted(),
+                        );
                     }
                 }
                 (
@@ -7546,7 +7586,7 @@ fn search_query_batch<S: TbxScore>(
             s_frames,
             s_frames_preliminary_owned,
             x_db_mask,
-        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize) {
+        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize, parallel_pool) {
             Ok(Some(made)) => made,
             Ok(None) => {
                 subject_emit.emit(st, s_idx);
@@ -7854,7 +7894,7 @@ fn search_query_batch<S: TbxScore>(
             x_letter_frames = if prelinked_ungapped_hits.is_empty() {
                 Vec::new()
             } else {
-                match subjects.x_letter_frames(s_idx, &db_code, x_kept.take()) {
+                match subjects.x_letter_frames(s_idx, &db_code, x_kept.take(), parallel_pool) {
                     Ok(frames) => frames,
                     Err(error) => {
                         x_read_failure.fail(s_idx, error);

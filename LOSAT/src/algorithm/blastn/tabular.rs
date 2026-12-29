@@ -204,7 +204,7 @@ pub(crate) fn query_coverage(
     q_idx: usize,
     hit_list: &BlastnHitList,
 ) -> QueryCoverage {
-    debug_assert!(needs.joins_subjects());
+    debug_assert!(needs.joins_subjects(crate::blastinput::app::Program::Blastn));
     if !tab.ungapped {
         if let Some(exception) = super::left_of_query::gapped_insert_subject_scores_throw(
             hit_list,
@@ -576,7 +576,7 @@ impl<'t, 'a> TabularLines<'t, 'a> {
         let made;
         let coverage = match coverage {
             Some(coverage) => Some(coverage),
-            None if needs.joins_subjects() => {
+            None if needs.joins_subjects(crate::blastinput::app::Program::Blastn) => {
                 made = query_coverage(tab, needs, q_idx, hit_list);
                 Some(&made)
             }
@@ -627,7 +627,7 @@ impl<'t, 'a> TabularLines<'t, 'a> {
             let seen = tab.subjects.seen_at(q_idx, s_idx);
             let values = tab
                 .subjects
-                .values_seen(seen, s_idx, spec, tab.app.name())?;
+                .values_seen(seen, q_idx, s_idx, spec, tab.app.name())?;
             // The coverages of the group that this list starts (`SubjectCoverage::Group`).
             let starts = match coverage.get(list_index) {
                 Some(SubjectCoverage::Group(range)) => {

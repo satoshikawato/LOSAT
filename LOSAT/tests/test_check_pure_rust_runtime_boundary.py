@@ -180,9 +180,8 @@ fn launch() {
             {finding.key for finding in report.findings},
         )
 
-    # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
-    # Only the reviewed Rust CRT startup is accepted; an added native route fails.
-    def test_reviewed_wasi_crt_is_exact_and_cannot_hide_added_code(self) -> None:
+    # Only the reviewed script is accepted; an added native route fails.
+    def test_reviewed_engine_script_is_exact_and_cannot_hide_added_code(self) -> None:
         source = (Path(__file__).resolve().parents[1] / "build.rs").read_text()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -201,6 +200,20 @@ fn launch() {
             self.assertTrue(boundary._scan_build_scripts(root))
             script.write_text(source + '\nfn extra() { cc::Build::new(); }\n')
             self.assertIn("build.native_code", {f.rule for f in boundary._scan_build_scripts(root)})
+
+    def test_the_reviewed_script_of_the_fuzz_targets_is_exact(self) -> None:
+        source = (Path(__file__).resolve().parents[1] / "fuzz/build.rs").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "LOSAT/fuzz/build.rs"
+            script.parent.mkdir(parents=True)
+            script.write_text(source)
+            self.assertFalse(boundary._scan_build_scripts(root))
+            script.write_text(source + "\n")
+            self.assertTrue(boundary._scan_build_scripts(root))
+            script.unlink()
+            (root / "LOSAT/build.rs").write_text(source)  # the pin holds at its own path only
+            self.assertTrue(boundary._scan_build_scripts(root))
 
     def test_renamed_native_dependency_is_detected_with_renamed_direct_call(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

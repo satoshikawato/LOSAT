@@ -1198,9 +1198,10 @@ fn a_run_of_results_wakes_the_sleepers_once() {
 
 // EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a thread that finds no room to claim is
 // counted as waiting until its next item. Two threads, a window of one item: item 0's search ends
-// once the other thread is counted, its hand-over wakes that thread, which claims item 1 (the first
-// thread is still handing item 0 over) and is counted no more. Catches a thread that sleeps without
-// the count (no hand-over wakes it) and a count that stays (every hand-over wakes).
+// once the other thread is counted; either thread hands item 0 over (the one that waits may still be
+// spinning) and stays there until the other has claimed item 1, whose search ends once no thread is
+// counted. Catches a thread that sleeps without the count (no hand-over wakes it) and a count that
+// stays (every hand-over wakes).
 #[test]
 fn a_thread_counts_as_waiting_until_its_next_item() {
     use crate::utils::thread_wait_tests::wait_for;
@@ -1211,24 +1212,22 @@ fn a_thread_counts_as_waiting_until_its_next_item() {
     let search = |_: &mut (), i: usize| {
         if i == 0 {
             wait_for(|| waiting() == 1, "the other thread counted as waiting");
-            return 1;
+        } else {
+            started_1.store(true, Ordering::SeqCst);
+            wait_for(|| waiting() == 0, "no thread counted during item 1");
         }
-        let now = waiting();
-        started_1.store(true, Ordering::SeqCst);
-        now
     };
     let mut handed = Vec::new();
-    let mut each = |i: usize, counted: usize| {
+    let mut each = |i: usize, (): ()| {
         if i == 0 {
-            assert_eq!(shared.wakes.0.load(Ordering::SeqCst), 1, "one wake");
             wait_for(|| started_1.load(Ordering::SeqCst), "item 1's search");
         }
-        handed.push((i, counted));
+        handed.push(i);
     };
-    let hand_over: std::sync::Mutex<&mut (dyn FnMut(usize, usize) + Send)> =
+    let hand_over: std::sync::Mutex<&mut (dyn FnMut(usize, ()) + Send)> =
         std::sync::Mutex::new(&mut each);
     pool(2).broadcast(|ctx| shared.participant(ctx.index(), &|| (), &search, &hand_over));
-    assert_eq!(handed, [(0, 1), (1, 0)]);
+    assert_eq!(handed, [0, 1]);
     assert_eq!(waiting(), 0, "no thread is counted after the pass");
 }
 

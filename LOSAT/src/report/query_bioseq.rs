@@ -2097,10 +2097,12 @@ impl FoundShown {
             _ => {}
         }
         let before = self.shown_before(find, first, (scopes, query), run);
-        let searched = self.before_at(find, query, (scopes, query), run);
-        let searched = searched
-            .filter(|_| before.is_some())
-            .and_then(|before| before.searched);
+        // No query is read for a report that was refused.
+        let searched = match before {
+            Some(_) => self.before_at(find, query, (scopes, query), run),
+            None => None,
+        };
+        let searched = searched.and_then(|before| before.searched);
         let (start, held) = (scopes.read_span_of(query).start, (&run.record, run.skipped));
         let record = |holder| holder_record(holder, start, held.0, held.1);
         let shows = |before: usize, taken: usize| {

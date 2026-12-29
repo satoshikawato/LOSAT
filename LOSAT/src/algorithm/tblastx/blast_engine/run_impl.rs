@@ -5191,7 +5191,8 @@ fn loads_scope<'a>(
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take` (or searches it with `search_records`: the set-up of a refused batch, NCBI's
 /// view of a batch, `BatchReports::note_repeats`), and writes the reports: each batch's when
-/// the loop takes it with `stream` (`report_stream`), else all of them after the loop.
+/// the loop takes it with `stream` (`report_stream`), else all of them after the loop. A search that
+/// its caller stopped ends the loop: no report of the batches before is made for it.
 #[allow(clippy::too_many_arguments)]
 fn run_batch_loop(
     args: &TblastxArgs,
@@ -5622,7 +5623,6 @@ fn run_batch_loop(
                 }
                 batch
             }
-            // The caller stopped the search: no report of the batches before is made for it.
             Err(error) if error.is::<crate::utils::stop::Stopped>() => return Err(error),
             Err(error) if error.is::<SubjectsUnreadable>() || error.is::<XReadError>() => {
                 // NCBI's read error or LOSAT's refusal of an unreadable database

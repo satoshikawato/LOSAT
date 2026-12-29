@@ -2130,22 +2130,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                     )?,
                 )
             };
-            let states = (0..pool.threads())
-                .map(|_| {
-                    let mut worker = XRedoWorker {
-                        params: BlastRedoAlignParams {
-                            smith_waterman: R::SMITH_WATERMAN,
-                            ..make_params()?
-                        },
-                        scratch: match_redo.scratch(),
-                        workspace: BlastCompositionWorkspace::new_blosum62(),
-                    };
-                    if scoring.matrix != ScoringMatrix::Blosum62 {
-                        use_matrix_workspace(&mut worker.workspace, scoring.matrix)?;
-                    }
-                    Ok(std::sync::Mutex::new(worker))
-                })
-                .collect::<Result<Vec<_>>>()?;
+            let states = x_redo_workers(pool.threads(), match_redo, scoring.matrix, make_params)?;
             // LOSAT_X_TBNREDOLPT's rule is `parallel_redo`'s: this query batch is redone on the
             // pool, every chunk in the LPT form below.
             x_mark_tbn_redo_lpt(true);
@@ -2191,23 +2176,22 @@ fn run_local_search_with_redo<R: MatchRedo>(
                                 if !wanted {
                                     return None;
                                 }
-                                if let Err(stopped) = stop.check() {
-                                    return Some(Err(stopped));
-                                }
                                 let slot =
                                     rayon::current_thread_index().unwrap_or(0) % states.len();
                                 let mut guard =
                                     states[slot].lock().expect("TBLASTN redo worker state");
                                 let worker = &mut *guard;
-                                Some(redo_item(
-                                    *context,
-                                    *oid,
-                                    list,
-                                    &worker.params,
-                                    &mut worker.scratch,
-                                    &mut worker.workspace,
-                                    None,
-                                ))
+                                Some(stop.check().and_then(|()| {
+                                    redo_item(
+                                        *context,
+                                        *oid,
+                                        list,
+                                        &worker.params,
+                                        &mut worker.scratch,
+                                        &mut worker.workspace,
+                                        None,
+                                    )
+                                }))
                             })
                             .collect()
                     })
@@ -2703,6 +2687,33 @@ struct XRedoWorker<S> {
 // through its mutex, so it is never observed mid-call by another thread.
 #[cfg(feature = "parallel")]
 unsafe impl<S: Send> Send for XRedoWorker<S> {}
+
+/// The redo states of a pool of `threads` threads: each with its own parameters (`make_params`),
+/// its own memory of `match_redo` and a workspace of `matrix`.
+#[cfg(feature = "parallel")]
+fn x_redo_workers<R: MatchRedo>(
+    threads: usize,
+    match_redo: &R,
+    matrix: ScoringMatrix,
+    make_params: impl Fn() -> Result<BlastRedoAlignParams>,
+) -> Result<Vec<std::sync::Mutex<XRedoWorker<R::Scratch>>>> {
+    (0..threads)
+        .map(|_| {
+            let mut worker = XRedoWorker {
+                params: BlastRedoAlignParams {
+                    smith_waterman: R::SMITH_WATERMAN,
+                    ..make_params()?
+                },
+                scratch: match_redo.scratch(),
+                workspace: BlastCompositionWorkspace::new_blosum62(),
+            };
+            if matrix != ScoringMatrix::Blosum62 {
+                use_matrix_workspace(&mut worker.workspace, matrix)?;
+            }
+            Ok(std::sync::Mutex::new(worker))
+        })
+        .collect()
+}
 
 // No NCBI counterpart: reads the LOSAT_X_TBNREDOLPT variable once; it does not change any value
 // NCBI computes.

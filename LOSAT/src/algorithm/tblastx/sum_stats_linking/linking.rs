@@ -1180,6 +1180,23 @@ fn link_hsp_group_incremental_slice(
     }
 }
 
+/// The query and subject offsets and ends of `hit` in its frames, which `link_hsp_group_ncbi`
+/// compares (NCBI's `hsp->query` and `hsp->subject`).
+#[inline]
+fn frame_relative_coords(hit: &UngappedHit) -> (i32, i32, i32, i32) {
+    // NCBI parity: hsp->query.offset is frame-relative (0-indexed after
+    // s_AdjustInitialHSPOffsets subtracts context offset).
+    // LOSAT's hit.q_aa_start is already 0-indexed frame-relative. The ends are NCBI's `Int4`
+    // (`UngappedHit::q_end_int4`): a one-hit list may hold an HSP of length 0 or less, whose
+    // end lies at or before its start (`x_hsp_inplace::link_in_place_int4`).
+    (
+        hit.q_aa_start as i32,
+        hit.q_end_int4(),
+        hit.s_aa_start as i32,
+        hit.s_end_int4(),
+    )
+}
+
 /// NCBI-style HSP linking for moderate-sized groups
 ///
 /// # Arguments
@@ -1233,20 +1250,6 @@ fn link_hsp_group_ncbi(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:330-376 (`s_RevCompareHSPsTbx`, the
     // comparator of tblastx's reverse sort)
     // ========================================================================
-    #[inline]
-    fn frame_relative_coords(hit: &UngappedHit) -> (i32, i32, i32, i32) {
-        // NCBI parity: hsp->query.offset is frame-relative (0-indexed after
-        // s_AdjustInitialHSPOffsets subtracts context offset).
-        // LOSAT's hit.q_aa_start is already 0-indexed frame-relative. The ends are NCBI's `Int4`
-        // (`UngappedHit::q_end_int4`): a one-hit list may hold an HSP of length 0 or less, whose
-        // end lies at or before its start (`x_hsp_inplace::link_in_place_int4`).
-        (
-            hit.q_aa_start as i32,
-            hit.q_end_int4(),
-            hit.s_aa_start as i32,
-            hit.s_end_int4(),
-        )
-    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:483-559
     // NCBI does not re-sort within each frame group; it preserves the initial

@@ -101,16 +101,6 @@ pub(super) fn trace_hsp_list(
         x_greedy_spec,
         x_ahead_window,
         num_threads,
-        #[cfg_attr(
-            not(all(
-                feature = "parallel",
-                any(not(target_arch = "wasm32"), feature = "wasm-threads")
-            )),
-            expect(
-                unused_variables,
-                reason = "read only by the speculative traceback batch, built with the parallel feature outside serial Wasm"
-            )
-        )]
         parallel_pool,
     } = schedule;
     let TraceListState {

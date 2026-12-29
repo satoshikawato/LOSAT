@@ -1,0 +1,141 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 180 total letters
+
+Results from round 1
+
+
+Query= KCW99999.1
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW99999.1 unnamed protein product                                    131     8e-46
+
+
+>KCW99999.1 unnamed protein product
+Length=120
+
+ Score = 131 bits (330),  Expect = 8e-46, Method: Compositional matrix adjust.
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+
+Query  1   FECADVGFTRCQRRCKGWNTTCEHFDWAYVRSAKHYDIQVKCPFMITHLNNIHGYHRVAE  60
+           FECADVGFTRCQRRCKGWNTTCEHFDWAYVRSAKHYDIQVKCPFMITHLNNIHGYHRVAE
+Sbjct  1   FECADVGFTRCQRRCKGWNTTCEHFDWAYVRSAKHYDIQVKCPFMITHLNNIHGYHRVAE  60
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.136    0.489    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 15750
+Results from round 1
+
+
+Query= m ppn ntrecord 2
+
+Length=60
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.132    0.459    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 8000
+Results from round 1
+
+
+Query= KCW99999.1 ppn ntrecord 3
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW99999.1 unnamed protein product                                    130     3e-45
+r ppn ntrecord r                                                      126     2e-44
+
+
+>KCW99999.1 unnamed protein product
+Length=120
+
+ Score = 130 bits (327),  Expect = 3e-45, Method: Compositional matrix adjust.
+ Identities = 61/71 (86%), Positives = 65/71 (92%), Gaps = 0/71 (0%)
+
+Query  1   FECADVGFTRCQRRCKGWNTTCEHFDWAYVRSAKHYDIQVKCPFMITHLNNIHGYHRVAE  60
+           FECADVGFTRCQRRCKGWNTTCEHFDWAYVRSAKHYDIQVKCPFMITHLNNIHGYHRVAE
+Sbjct  1   FECADVGFTRCQRRCKGWNTTCEHFDWAYVRSAKHYDIQVKCPFMITHLNNIHGYHRVAE  60
+
+Query  61  LKKIIAHHKNN  71
+           L +  ++ +  
+Sbjct  61  LLRGSSNTQCM  71
+
+
+>r ppn ntrecord r
+Length=60
+
+ Score = 126 bits (316),  Expect = 2e-44, Method: Compositional matrix adjust.
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+
+Query  61   LKKIIAHHKNNGACDMNRAHDQKLKCFFHGHNYIVCYLWWLLDWFNAKDLNNACYGQVWS  120
+            LKKIIAHHKNNGACDMNRAHDQKLKCFFHGHNYIVCYLWWLLDWFNAKDLNNACYGQVWS
+Sbjct  1    LKKIIAHHKNNGACDMNRAHDQKLKCFFHGHNYIVCYLWWLLDWFNAKDLNNACYGQVWS  60
+
+
+
+Lambda      K        H        a         alpha
+   0.329    0.140    0.531    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 15750
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 180
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

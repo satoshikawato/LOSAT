@@ -1212,7 +1212,7 @@ impl UntitledQueries {
             }
             let found = ids.marks.found();
             let of_hits = self.of_hits || self.of_queries == Some(true) && first > 0;
-            let is_hit = ids.shared.is_some() || self.shows_found && found;
+            let is_hit = ids.shared.is_some() || self.shows_found && self.of_hits && found;
             if self.of_queries == Some(false) || of_hits && is_hit {
                 self.mark(first + place);
                 continue;
@@ -2667,10 +2667,23 @@ impl SubjectFinds {
                     resolved.asks_always = true;
                 }
             };
+            let ids = subject.bioseq_ids();
+            // Of two types under one handle NCBI writes the one that was read first for both, also of a
+            // record's own id: followed only where no Seq-align has the record.
+            let retyped = seq_aligns
+                && scopes
+                    .is_some_and(|scopes| scopes.gives_other_type(ids, subject.alignment_id()));
             if is_itself(subject.alignment_id())
                 && (subject.display_other_id())
                     .is_none_or(|id| is_itself(id) || !queries.finds_id(id))
             {
+                if retyped {
+                    resolved.asks_always = true;
+                    resolved.finds.push(index);
+                    resolved.named.push(subject.alignment_id().clone());
+                    resolved.unshown.push(index);
+                    continue;
+                }
                 note_moved(&mut resolved);
                 continue;
             }
@@ -2686,7 +2699,6 @@ impl SubjectFinds {
                 Some(SamLookup::Other(id)) => Some(id).filter(|id| queries.finds_id(id)),
                 _ => None,
             };
-            let ids = subject.bioseq_ids();
             // The first query of the own key of a record's id that a later batch's query has: a
             // report of its batch may show the record.
             let first_with = |id: &crate::seqid::ParsedSeqId| {
@@ -2890,22 +2902,16 @@ impl SubjectFinds {
                 let holding = holders.holding(&held, 0..read.start);
                 listed_query(scopes, subject.alignment_id(), holding, &ids_of)
             });
-            // Of two types under one handle NCBI writes the one that was read first for both: such a
-            // find of a later batch's query stays refused, and the hits of any in Seq-aligns
-            // (`retyped`).
+            // Such a find of a later batch's query stays refused, and the hits of any in Seq-aligns
+            // (`SubjectFinds::retyped`).
             let types_apart = || {
                 let query = query.filter(|_| item >= Some(read.start));
                 (scopes.zip(query)).is_some_and(|(scopes, query)| {
                     scopes.has_types_apart((ids, subject.alignment_id()), query)
                 })
             };
-            // As the types of a record's own id and an earlier record's.
-            let record_retyped = || {
-                scopes.is_some_and(|scopes| scopes.gives_other_type(ids, subject.alignment_id()))
-            };
             let refused = unseen
                 || sam_other.is_some()
-                || own && seq_aligns && record_retyped()
                 || read.start == 0
                 || types_apart()
                 || (own && item.is_some_and(|item| kept.is_none() && item >= read.start))
@@ -2927,6 +2933,9 @@ impl SubjectFinds {
                 if scopes.is_some_and(|scopes| scopes.gives_other_type(ids, &query.best)) {
                     resolved.retyped.push((item, named.clone()));
                 }
+            }
+            if retyped {
+                resolved.unshown.push(index);
             }
             resolved.finds.push(index);
             resolved.named.push(named);
@@ -6095,9 +6104,17 @@ impl QueryScopes {
     ) -> Option<usize> {
         use crate::seqid::mask_handle::AccessionForm;
         use crate::seqid::scope_log::form_of;
-        if self.adding.untitled.is_none() || !subject.is_untitled_record() {
+        let untitled = self.adding.untitled.as_deref()?;
+        if !subject.is_untitled_record() {
             return None;
         }
+        // A held document has the title of a hit of the first batch with the next one's results.
+        let held = !untitled.of_hits && untitled.of_queries == Some(true);
+        let third = self.batch_starts.get(2).map(|&(_, first)| first);
+        let read = match held {
+            true => third.unwrap_or(read.end)..read.end,
+            false => read,
+        };
         let later = later.get_or_insert_with(|| {
             let mut forms = rustc_hash::FxHashMap::default();
             for item in read {

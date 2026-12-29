@@ -1948,12 +1948,12 @@ Rebuilding less:
 - `LOSAT_X_BNFLANKS=1` (BLASTN, the searches of `LOSAT_X_BNSEEDBOUND`, speed; in the strict set from the pull request that
   added it (perf/spd-rt-c3b, line SPD-RT item c3b, a port of the round-tiles experiment's scan of one subject word against
   all its query offsets): on unless it is `0`) the bound of a seed is asked in two steps, by the serial scan
-  (`blastn/blast_engine/na_scan.rs` `word_hits`) and by the fold of `LOSAT_X_PAIRPARNA` (`x_pair_seed_na.rs` `fold_na_t`)
+  (`blastn/blast_engine/na_scan.rs` `word_hits`) and by the fold of `LOSAT_X_PAIRPARNA` (`x_pair_seed_na.rs` `context_left`)
   alike. The eight subject letters on each side of a word are unpacked once for the seeds of the word
   (`blastn/x_ungap_count.rs` `SeedBound::flanks`), and what a seed can reach on them (`reach`) is first held against
   thresholds that hold for every context: the largest X-drop with the smallest cutoff of the batch (`batch_rejects`,
   `ScanBatch::seed_batch`; of the subject where a database's sequences have cutoffs of their own). A seed they reject is
-  one that its context's would, so the serial scan does not look up its context (the strips' scan has done so); for a seed they leave the context's own X-drop and
+  one that its context's would, so its context is not looked up; for a seed they leave the context's own X-drop and
   cutoff decide (`context_rejects`), and a seed they leave too is extended. Where the smallest cutoff is not above the
   word's score the first step rejects nothing and the contexts decide; where no context can reject a seed nothing is unpacked.
   With `=0` each seed's context is looked up and its bound asked for the seed alone, both sides unpacked anew. The seeds
@@ -5669,7 +5669,7 @@ Scheduling (each value computed by one thread with the original function; order 
   debug or trace). The pool threads scan strips (512 x max(threads, 4) of them, at least 512 subject offsets each: 512
   offsets on 3 Mb from 12 threads on) with the scan kernel of the reference
   (`scan_na_lookup` in `blastn/blast_engine/na_scan.rs`, which `run.rs` calls after
-  `if two_stage_lookup_ref.is_none()`), each lookup hit becoming a seed with the context of its query offset, and the
+  `if two_stage_lookup_ref.is_none()`), each lookup hit becoming a seed, and the
   pairs are folded in scan order through a copy of the reference's one-hit diagonal-hash code
   (`last_hit` test, `s_TypeOfWord`, the ungapped extension on the context's query slice, the cutoff, every insert;
   `blastn/blast_engine/x_pair_seed_na.rs`); with `LOSAT_X_PAIRPARFOLD` (default) the fold is split by diagonal-hash

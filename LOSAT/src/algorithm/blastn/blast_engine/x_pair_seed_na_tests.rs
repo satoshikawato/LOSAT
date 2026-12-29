@@ -210,7 +210,7 @@ fn seed_stage_on_strips_equals_one_scan() {
                     }
                     let q_off0 = q_off_1 as usize - 1;
                     seeds.push(Seed {
-                        context: index.context_for_offset(q_off0) as u32,
+                        context: 0,
                         q: q_off0 as u32,
                         s: kmer_start as u32,
                         s_range: s_range as u32,
@@ -288,7 +288,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             let rejected = seeds
                 .iter()
                 .filter(|seed| {
-                    let c = seed.context as usize;
+                    let c = index.context_for_offset(seed.q as usize);
                     bound.below_cutoff(
                         &concat,
                         &packed,

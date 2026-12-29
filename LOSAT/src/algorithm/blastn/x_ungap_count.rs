@@ -252,8 +252,9 @@ pub(crate) fn seed_bound_on() -> bool {
 }
 
 /// No NCBI counterpart: reads LOSAT_X_BNFLANKS once (a strict-set switch: on unless it is `0`):
-/// whether `na_scan::scan_na_lookup` keeps the flanks of a subject word for all its query offsets
-/// and asks the batch's thresholds before a seed's context; it changes no value NCBI computes.
+/// whether `na_scan::scan_na_lookup` and `x_pair_seed_na::fold_na_t` keep the flanks of a subject
+/// word for its query offsets and ask the batch's thresholds before a seed's context; it changes
+/// no value NCBI computes.
 pub(crate) fn seed_flanks_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNFLANKS"))
@@ -268,8 +269,8 @@ static X_SEED_BOUND_REJECTED: AtomicU64 = AtomicU64::new(0);
 static X_SEED_FATES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// No NCBI counterpart: what became of a seed that a word finder (`na_scan::scan_na_lookup`,
-/// `x_pair_seed_na::fold_na_t`) asked the bound for with LOSAT_X_BNFLANKS: rejected by the batch's thresholds, rejected by its context's, or
-/// extended.
+/// `x_pair_seed_na::context_left`) asked the bound for with LOSAT_X_BNFLANKS: rejected by the
+/// batch's thresholds, rejected by its context's, or extended.
 #[derive(Clone, Copy)]
 pub(crate) enum SeedFate {
     Batch,

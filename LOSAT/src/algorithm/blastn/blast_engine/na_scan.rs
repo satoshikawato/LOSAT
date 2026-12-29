@@ -24,8 +24,8 @@
 //! `SubjectChunk` and `UngappedHit`; `scan_subject_kmers_with_ranges`, `select_mb_scan_kind`,
 //! `x_push_ungapped`, `mask_lookup_index` and `packed_kmer_at_seed_mask`). The fold of
 //! LOSAT_X_PAIRPARNA (`x_pair_seed_na.rs` `fold_na_t`) does the steps of one-hit mode with the
-//! diagonal hash and asks the bound with the same two functions (`SeedBound::batch_rejects`,
-//! `SeedBound::context_rejects`); its scan has looked up each seed's context before.
+//! diagonal hash in the same order (`x_pair_seed_na::context_left`: the bound's two functions,
+//! `SeedBound::batch_rejects` and `SeedBound::context_rejects`, and the context between them).
 //! What the scan reads is `NaScanInputs` (the batch's word finder, `prelim_subject::ScanBatch` or
 //! `special_subject`'s copy, and the chunk's own values), and what it writes is `NaScanState`, both
 //! built once per chunk. Nothing here runs on the pool.

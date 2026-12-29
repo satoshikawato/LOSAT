@@ -169,7 +169,9 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         let form = x.small_na_word.is_none()
             && scan.word_length > scan.lut_word_length
             && !(scan.debug_enabled || scan.blastn_trace_enabled || scan.debug_window.is_some());
-        crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
+        if crate::utils::xreach::recording() {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
+        }
         form
     };
     if ext_first {
@@ -949,9 +951,10 @@ pub(super) struct LutHit {
 ///
 /// Preconditions: `q_off0 + lut_word_length <= q_context_end` (the caller drops the hit otherwise;
 /// with `LOSAT_X_BNEXTFIRST` it tests this after the call), `kmer_start + lut_word_length <=
-/// s_range` (the scan stops at the range's last word) and `s_range` at most the letters of the
-/// packed subject. The unchecked reads of the packed subject and of the sentinel query buffer below
-/// rely on them.
+/// s_range` (the scan stops at the range's last word) and `s_range` the right end of a range of the
+/// chunk, whose letters the chunk's packed slice holds (the paragraph on soft ranges of
+/// `SubjectChunk::packed_range`). The unchecked reads of the packed subject and of the sentinel
+/// query buffer below rely on them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1095,1120-1124,1138-1144
 /// (`s_BlastNaExtend`; `s_BlastSmallNaExtend` at :1504-1566 for the small-query table)
@@ -1065,8 +1068,8 @@ pub(super) fn word_extend_pair(
                 // Stop right extension at the first mismatching base.
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1129-1131
                 // SAFETY: s_idx tracks s_off / COMPRESSION_RATIO within bounds: `s_off + (ext_to -
-                // ext_left) <= s_range` (tested above) and `s_range` is at most the subject's length
-                // (the fn's preconditions).
+                // ext_left) <= s_range` (tested above) and the chunk's slice holds the letters
+                // below `s_range` (the fn's preconditions), so byte `(s_range - 1) / 4` is in it.
                 let s_byte = unsafe { *search_seq_packed.get_unchecked(s_idx) };
                 let s_base = (s_byte << (2 * (s_off % COMPRESSION_RATIO))) >> 6;
                 // SAFETY: q_right is bounded by the outer-sentinel query buffer.

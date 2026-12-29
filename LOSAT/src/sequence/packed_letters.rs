@@ -213,17 +213,9 @@ impl PackedLetters {
 
     /// Clears `out` and writes the letters as they were packed.
     pub fn unpack_into(&self, out: &mut Vec<u8>) {
-        let length = self.len();
         out.clear();
-        out.reserve_exact(length);
-        let spare = &mut out.spare_capacity_mut()[..length];
-        let done = unpack_blocks(&self.packed, spare);
-        for (index, slot) in spare.iter_mut().enumerate().skip(done) {
-            let code = (self.packed[index / 4] >> (6 - 2 * (index % 4))) & 3;
-            slot.write(b"ACGT"[usize::from(code)]);
-        }
-        // SAFETY: `unpack_blocks` wrote the first `done` letters and the loop the others.
-        unsafe { out.set_len(length) };
+        out.reserve_exact(self.len());
+        append_bases(&self.packed, self.len(), out);
         let Some(rest) = &self.rest else {
             return;
         };
@@ -307,14 +299,7 @@ pub fn unpack_from(store: &[u8], at: PackedAt, out: &mut Vec<u8>) {
     let (packed, mut rest) = store.split_at(length.div_ceil(4));
     out.clear();
     out.reserve_exact(length);
-    let spare = &mut out.spare_capacity_mut()[..length];
-    let done = unpack_blocks(packed, spare);
-    for (index, slot) in spare.iter_mut().enumerate().skip(done) {
-        let code = (packed[index / 4] >> (6 - 2 * (index % 4))) & 3;
-        slot.write(b"ACGT"[usize::from(code)]);
-    }
-    // SAFETY: `unpack_blocks` wrote the first `done` letters and the loop the others.
-    unsafe { out.set_len(length) };
+    append_bases(packed, length, out);
     let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().expect("4 bytes")) as usize;
     for _ in 0..at.others {
         let (start, run) = (word(rest), word(&rest[4..]));
@@ -325,6 +310,22 @@ pub fn unpack_from(store: &[u8], at: PackedAt, out: &mut Vec<u8>) {
         out[word(rest)..word(&rest[4..])].make_ascii_lowercase();
         rest = &rest[8..];
     }
+}
+
+/// Appends the `length` letters (`A`, `C`, `G`, `T`) of the 2-bit codes in `packed`, four per byte
+/// from the high bits, to `out`.
+pub(super) fn append_bases(packed: &[u8], length: usize, out: &mut Vec<u8>) {
+    let packed = &packed[..length.div_ceil(4)];
+    out.reserve(length);
+    let held = out.len();
+    let spare = &mut out.spare_capacity_mut()[..length];
+    let done = unpack_blocks(packed, spare);
+    for (index, slot) in spare.iter_mut().enumerate().skip(done) {
+        let code = (packed[index / 4] >> (6 - 2 * (index % 4))) & 3;
+        slot.write(b"ACGT"[usize::from(code)]);
+    }
+    // SAFETY: `unpack_blocks` wrote the first `done` letters and the loop the others.
+    unsafe { out.set_len(held + length) };
 }
 
 /// Packs the leading blocks of `letters` into `packed` (blocks that are not all `ACGT` or all

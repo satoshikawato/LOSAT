@@ -108,7 +108,7 @@ pub(crate) use volume::{
 };
 pub use volume::{
     AmbiguityReach, AmbiguityRun, CheckedBlock, NucleotideAmbiguity, RebuildDna, SequenceBlock,
-    Volume, VolumeHeader,
+    Volume, VolumeHeader, XDeferred, XListedLetters, XStageBlock,
 };
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
@@ -5516,23 +5516,52 @@ impl SeqDb {
         })
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): [`Self::read_nucleotide_search_block`] into the worker's
-    /// buffer `kept`.
-    pub fn x_read_nucleotide_search_block_into(
+    /// No NCBI counterpart (only where the bytes are kept; NCBI lends its mapping of the file,
+    /// `XStageBlock`): [`Self::read_nucleotide_search_block`] as blastn's preliminary stage reads
+    /// a block: a last sequence whose stored bytes pass `whole` bytes deferred
+    /// (`Volume::x_read_nucleotide_stage_block_mt`, with the checks and errors of that read in its
+    /// order); `None`, or a function given with `whole` that returns false (LOSAT_X_BNREAD at `0`;
+    /// called only for a block whose last sequence's data pass them): the whole block. With
+    /// LOSAT_X_BNMAPPED, into the worker's buffer `kept`
+    /// (`DbFile::x_read_range_into`), else into a new buffer.
+    pub fn x_read_nucleotide_stage_block(
         &self,
         range: BlockRange,
-        kept: &mut Vec<u8>,
-    ) -> SeqBlockResult {
-        self.mt_search_block(range, |volume, first_oid| {
-            volume.x_read_nucleotide_search_block_into_mt(
-                range.first,
-                range.end,
-                range.first_ordinal,
-                first_oid,
-                kept,
-                self.mt_stop_at_negative,
-            )
-        })
+        whole: Option<(u64, fn() -> bool)>,
+        kept: Option<&mut Vec<u8>>,
+    ) -> Result<XStageBlock, SeqDbError> {
+        self.mt_scan(
+            range,
+            |volume, first_oid| {
+                volume.x_read_nucleotide_stage_block_mt(
+                    range.first,
+                    range.end,
+                    range.first_ordinal,
+                    first_oid,
+                    whole,
+                    kept,
+                    self.mt_stop_at_negative,
+                )
+            },
+            |volume, first_oid| {
+                XStageBlock::stopped(volume.empty_stopped_block(range.first_ordinal, first_oid))
+            },
+            XStageBlock::stopped_at_negative,
+        )
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): the stored bytes of a deferred
+    /// sequence of a block of `range` (`XStageBlock`) from byte `from_byte` of its volume's
+    /// sequence file into `buf`: one positioned read (`DbFile::read_exact_at`, also in
+    /// WebAssembly), whose error is the reader's (`SeqDbError::Read`: the block's checks of its
+    /// whole range passed).
+    pub fn x_read_nucleotide_job(
+        &self,
+        range: &BlockRange,
+        from_byte: u64,
+        buf: &mut [u8],
+    ) -> Result<(), SeqDbError> {
+        self.volumes[range.volume].x_read_stage_bytes(from_byte, buf)
     }
 
     /// EXPERIMENT (LOSAT_X_BNMAPPED): [`Self::read_nucleotide_search_sequence`] with the bytes
@@ -5544,6 +5573,28 @@ impl SeqDb {
             at.vol_oid + 1,
             ordinal,
             self.location_oid(&at),
+        )
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): the nucleotide `ordinal` for the
+    /// traceback, its packed bytes left in the file where it has `min_bases` bases or more and the
+    /// function given with it (called for such a sequence only) returns true
+    /// (`Volume::x_read_listed_letters`), else read whole as
+    /// [`Self::read_nucleotide_search_sequence`] does, or with `mapped` as
+    /// [`Self::x_read_nucleotide_search_sequence_mapped`] does. Its checks and errors are theirs.
+    pub fn x_read_listed_letters(
+        &self,
+        ordinal: u32,
+        min_bases: Option<(u64, fn() -> bool)>,
+        mapped: bool,
+    ) -> Result<XListedLetters<'_>, SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].x_read_listed_letters(
+            at.vol_oid,
+            ordinal,
+            self.location_oid(&at),
+            min_bases,
+            mapped,
         )
     }
 

@@ -2,18 +2,17 @@
 //! `build_mb_lookup` (the contiguous megablast table and the two-stage table of blastn) with the
 //! words read run by run and the update of each applied `X_DELAY` words after a prefetch of its
 //! cell, as `x_fill_mb_queued`'s `Delay` queue does (x86_64), or in batches of `X_DELAY` words
-//! whose cells are read first, as its `Batch` queue does (wasm32).
+//! whose cells are read first, as its `Batch` queue does (wasm32, aarch64).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1032-1091
 //!
 //! Where it runs. `build_mb_lookup` calls `fill` where it would call `x_fill_mb_queued`: the
 //! table is built on one thread (no pool of two threads or more: PAIRPAR fills the others), without
-//! database word counts (`limit_lookup`, which the command line does not offer), on x86_64 and
-//! wasm32. On x86_64 the queue prefetches the cell of each word and applies the word `X_DELAY`
-//! words later (`run_words`). wasm32 has no prefetch instruction, so there the queue is a batch
-//! (`run_words_batch`): `X_DELAY` words are collected, their cells read in one loop (the cache
-//! misses overlap), then the words applied in order. Other targets (aarch64) keep the queued loop
-//! and its `Batch` queue: the run loop has not been timed there.
+//! database word counts (`limit_lookup`, which the command line does not offer). On x86_64 the
+//! queue prefetches the cell of each word and applies the word `X_DELAY` words later (`run_words`).
+//! wasm32 has no prefetch instruction (and stable Rust has no intrinsic for aarch64's), so on every
+//! other target the queue is a batch (`run_words_batch`): `X_DELAY` words are collected, their
+//! cells read in one loop (the cache misses overlap), then the words applied in order.
 //!
 //! Why the table is the same. A word is the `lut_word_length` bases that end at a position, and
 //! NCBI counts a word only after that many unambiguous bases in a row (`pos` is moved past each
@@ -46,6 +45,8 @@
 //! queued loop's order and depth; the gain is the loop over a run and the checks made once. There,
 //! applying each word at once, or batching only the first `X_DELAY` words of a run, was faster on
 //! long runs on a server core but slower than the batch on a client CPU (short runs, long runs).
+//! On aarch64 (Neoverse-N2, one core) megablast of E. coli Sakai x EDL933 with the batch took x0.93
+//! of the cycles of the queued loop.
 //!
 //! The variable is read once. `LOSAT_X_MBFILL` (a switch of the strict set,
 //! `utils/xswitch.rs`: on unless it is `0`) runs this module.
@@ -70,7 +71,7 @@ const K_COMPRESSION_FACTOR_SHIFT: usize = 11;
 const X_DELAY: usize = 64;
 
 /// The queue is a batch (`run_words_batch`): every target but x86_64, whose queue prefetches
-/// (`run_words`); `fill` takes x86_64 and wasm32 only.
+/// (`run_words`).
 const X_BATCH: bool = !cfg!(target_arch = "x86_64");
 
 /// No NCBI counterpart: reads LOSAT_X_MBFILL once (a switch of the strict set: on unless it is
@@ -91,9 +92,7 @@ pub(super) fn fill(
     if !on() {
         return false;
     }
-    let taken = cfg!(any(target_arch = "x86_64", target_arch = "wasm32"))
-        && db_word_counts.is_none()
-        && in_range(words, t);
+    let taken = db_word_counts.is_none() && in_range(words, t);
     crate::utils::xreach::x_reach!("LOSAT_X_MBFILL", taken);
     if !taken {
         return false;

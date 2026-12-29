@@ -341,8 +341,8 @@ fn clip_tblastx_seq_ranges_for_scan_interior(
 fn x_soft_subject_calls(
     subjects: Subjects<'_>,
     s_idx: usize,
-    frame: &QueryFrame,
-    frames: &[QueryFrame],
+    frame: &OwnedFrame,
+    frames: &[OwnedFrame],
 ) -> Option<Vec<(TranslatedChunk, Vec<(i32, i32)>)>> {
     let Subjects::Fasta(records) = subjects else {
         return None;
@@ -380,8 +380,8 @@ fn x_soft_subject_calls(
 fn x_db_mask_calls(
     ranges: &[(i32, i32)],
     hard: bool,
-    frame: &QueryFrame,
-    frames: &[QueryFrame],
+    frame: &OwnedFrame,
+    frames: &[OwnedFrame],
 ) -> Vec<(TranslatedChunk, Vec<(i32, i32)>)> {
     debug_assert_eq!(tblastx_max_dbseq_len_for_run(), MAX_DBSEQ_LEN);
     let negative_first_length = frames
@@ -4424,6 +4424,7 @@ fn check_found_queries(
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
+        load_throws: &|_, _| false,
         domain: &crate::report::query_bioseq::no_domain,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,
@@ -7435,12 +7436,12 @@ fn search_query_batch<S: TbxScore>(
         // subject, whose ambiguous bases NCBI replaced by compatible bases drawn from
         // `CRandom` (`preliminary_subject_bases`); the re-evaluation and the identities
         // read the frames of the ncbi4na subject (`s_frames`, ambiguous codons are X).
-        let s_frames_preliminary: &[QueryFrame] =
+        let s_frames_preliminary: &[OwnedFrame] =
             s_frames_preliminary_owned.as_deref().unwrap_or(&s_frames);
         // The frames the HSP lists of the seed stage index (`get_ungapped_hsp_list`, the frame
         // bases of the first linking call): only their number and lengths are read, which the
         // frames of the letters and the preliminary frames share.
-        let s_frames_listed: &[QueryFrame] = if x_letter_frames_later {
+        let s_frames_listed: &[OwnedFrame] = if x_letter_frames_later {
             s_frames_preliminary
         } else {
             &s_frames
@@ -7489,7 +7490,7 @@ fn search_query_batch<S: TbxScore>(
         // EXPERIMENT (PAIRPAR), dispatch points 2 and 3 (per subject): the unit path, when the
         // batch has one, takes the subject and fills `combined_ungapped_hits`, and the frame loop
         // gets no frame; the units stage ends in it (`subject_prep::run_unit_path`).
-        let s_frames_preliminary: &[QueryFrame] = subject_prep::run_unit_path(
+        let s_frames_preliminary: &[OwnedFrame] = subject_prep::run_unit_path(
             &subject_prep::UnitPathArgs {
                 s_frames_preliminary,
                 s_frames_listed,
@@ -7654,8 +7655,8 @@ fn search_query_batch<S: TbxScore>(
         // A subject with ambiguous bases gets the frames of its letters here, after its
         // preliminary frames were freed, when HSPs are left for the re-evaluation (none are read
         // otherwise).
-        let x_letter_frames: Vec<QueryFrame>;
-        let (s_frames, s_frames_report): (&[QueryFrame], &[QueryFrame]) = if x_letter_frames_later {
+        let x_letter_frames: Vec<OwnedFrame>;
+        let (s_frames, s_frames_report): (&[OwnedFrame], &[OwnedFrame]) = if x_letter_frames_later {
             x_letter_frames = if prelinked_ungapped_hits.is_empty() {
                 Vec::new()
             } else {

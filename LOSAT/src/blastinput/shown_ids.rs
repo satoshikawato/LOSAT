@@ -74,7 +74,8 @@ struct Noted {
     found: bool,
     found_lines: bool,
     /// Whether an id shows another way in NCBI's reports, and whether in those with description lines:
-    /// not a type, nor a name beside an accession, which they do not write.
+    /// not a type, nor a name beside an accession, which they do not write, nor of two queries of one
+    /// title and one sequence.
     misread: bool,
     misread_lines: bool,
     /// Whether the `-subject` records are noted.
@@ -85,8 +86,10 @@ struct Noted {
     /// end of a scope in which a query met another, so that a run without either only lists them.
     unread: Vec<QueryId>,
     /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query of the
-    /// scope with it: [`QueryId::written`].
-    queries: FxHashMap<u64, u64>,
+    /// scope with it: [`QueryId::written`] and [`QueryId::contents`].
+    queries: FxHashMap<u64, (u64, u64)>,
+    /// [`QueryId::contents`] of the records of the batch that is noted next, where the caller gives them.
+    contents: Vec<u64>,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
     /// The type (`ParsedSeqId::alternative`) first read of the packed accessions of one tree, prefix,
     /// digit count and version, which keep one (GenBank, EMBL and DDBJ share a tree): of the family last
@@ -104,6 +107,8 @@ struct QueryId {
     key: u64,
     /// The hash of the id and of the query's best one, as they are written.
     written: u64,
+    /// The hash of the query's title and letters; 0: not known, unlike every other query's.
+    contents: u64,
     searched: bool,
     repeats: bool,
 }
@@ -113,18 +118,23 @@ impl Noted {
     /// that is written another way, or is one of a repeat that the earlier query does not have.
     fn read_ids(&mut self) {
         use std::collections::hash_map::Entry;
-        let mut any = false;
+        let (mut any, mut any_unlike) = (false, false);
         for id in self.unread.drain(..) {
-            let misread = match self.queries.entry(id.key) {
+            let (misread, unlike) = match self.queries.entry(id.key) {
                 Entry::Vacant(place) => {
-                    place.insert(id.written);
-                    id.repeats
+                    place.insert((id.written, id.contents));
+                    (id.repeats, true)
                 }
-                Entry::Occupied(first) => *first.get() != id.written,
+                Entry::Occupied(first) => {
+                    let (written, contents) = *first.get();
+                    let unlike = contents == 0 || contents != id.contents;
+                    (written != id.written, unlike)
+                }
             };
             any |= id.searched && misread;
+            any_unlike |= id.searched && misread && unlike;
         }
-        self.note_misread(any, true);
+        self.note_misread(any, any_unlike);
     }
 
     /// Notes, where `misread`, an id that shows another way, with `lines` in the reports with
@@ -186,6 +196,8 @@ impl Noted {
 /// How a query record is read of which [`QueryNotes::note`] notes the ids.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReadAs {
+    /// Its number in the batch.
+    pub(crate) place: usize,
     /// Whether a report shows it: not a record that the range skips.
     pub(crate) searched: bool,
     /// Whether it has an id of an earlier query of its scope, and whether it repeats that one.
@@ -204,9 +216,11 @@ impl QueryNotes<'_> {
         let noted = &mut *self.0;
         noted.met |= read.met;
         let written = FxBuildHasher.hash_one(&query.best);
+        let contents = noted.contents.get(read.place).copied().unwrap_or(0);
         let read_as = |key: u64, written: u64| QueryId {
             key,
             written,
+            contents,
             searched: read.searched,
             repeats: read.repeats,
         };
@@ -238,6 +252,15 @@ impl QueryNotes<'_> {
 impl ShownIds {
     fn noted(&self) -> MutexGuard<'_, Noted> {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the titles and letters `records` of the records of the batch that is noted next, in their
+    /// order ([`QueryId::contents`]).
+    pub(crate) fn note_contents<'r>(&self, records: impl Iterator<Item = (&'r [u8], &'r [u8])>) {
+        let mut noted = self.noted();
+        noted.contents.clear();
+        let hashed = records.map(|record| FxBuildHasher.hash_one(record).max(1));
+        noted.contents.extend(hashed);
     }
 
     /// The notes of a batch of `count` queries ([`QueryNotes::note`]).

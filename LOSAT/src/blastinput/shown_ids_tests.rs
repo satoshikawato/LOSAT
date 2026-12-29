@@ -27,6 +27,7 @@ fn refused(sequences: &str, queries: &str) -> bool {
     for text in queries.split_whitespace() {
         let id = text.trim_start_matches(['-', '=']);
         let read = ReadAs {
+            place: 0,
             searched: !text.starts_with('-'),
             met: text.starts_with('='),
             repeats: text.starts_with('='),
@@ -86,6 +87,7 @@ fn a_find_is_refused_beside_ids_that_ncbi_shows_otherwise() {
 #[test]
 fn an_id_after_the_find_is_refused_where_it_comes() {
     let read = ReadAs {
+        place: 0,
         searched: true,
         met: false,
         repeats: false,
@@ -114,6 +116,7 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
         let shown = ShownIds::default();
         for (id, repeats) in [("gb|KCW91010.1|KCNA", false), (second, true)] {
             let read = ReadAs {
+                place: 0,
                 searched: true,
                 met: repeats,
                 repeats,
@@ -127,10 +130,12 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
 }
 
 // A find of the description lines alone refuses no other format at a later batch, and theirs only beside an
-// id that they show: not beside a type, nor the letters of a name, of an id with an accession.
+// id that they show: not beside a type, nor the letters of a name, of an id with an accession, nor beside
+// two queries of one title and one sequence.
 #[test]
 fn a_find_of_the_description_lines_refuses_their_formats_alone() {
     let read = ReadAs {
+        place: 0,
         searched: true,
         met: false,
         repeats: false,
@@ -154,6 +159,19 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
             note(&shown, second, second_read);
             assert_eq!(shown.refuses_batch(true), lines, "{of:?} {second}");
             assert_eq!(shown.refuses_batch(false), other, "{of:?} {second}");
+        }
+        for (second, lines) in [("MKV", other), ("MKW", true)] {
+            let shown = ShownIds::default();
+            assert!(!shown.refuses_find(of));
+            for (id, letters, read) in [
+                ("gb|KCW91010.1|KCNA", "MKV", read),
+                ("gb|KCW91010.1|", second, repeat),
+            ] {
+                let record = (&b"title"[..], letters.as_bytes());
+                shown.note_contents(std::iter::once(record));
+                note(&shown, id, read);
+            }
+            assert_eq!(shown.refuses_batch(true), lines, "{of:?} {second}");
         }
     }
 }

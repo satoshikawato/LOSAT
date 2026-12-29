@@ -3494,6 +3494,13 @@ impl QueryScopes {
         skipped: &[bool],
         first_searched: usize,
     ) -> anyhow::Result<()> {
+        if let Some(shown) = self.shown.as_deref().filter(|_| !self.read_ahead) {
+            shown.note_contents(
+                records
+                    .iter()
+                    .map(|record| (&record.title[..], record.seq())),
+            );
+        }
         self.add_batch_records(
             records
                 .iter()
@@ -3618,6 +3625,7 @@ impl QueryScopes {
             let read_meets = meets.unwrap_or(Meets::New);
             if let (Some(notes), Some(believed)) = (&mut notes, believed) {
                 let read = ReadAs {
+                    place,
                     searched: is_searched,
                     met: read_meets != Meets::New,
                     repeats: matches!(read_meets, Meets::Repeat { .. }),

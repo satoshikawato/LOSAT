@@ -5342,6 +5342,49 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+// A joined subject that is no copy of a record that its `Hit` has loaded is loaded by its own
+// Seq-align id at the `Hit`'s HSPs, with its own taxid lookup.
+#[test]
+fn one_by_one_query_reads_keeps_a_joined_subject_of_its_own_record() {
+    use crate::report::db_subject::{
+        AfterThrow, FormatThrow, HitLoads, LoadsBefore, ParsedSubject, RunThrow,
+    };
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+
+    let record = |version: Option<i32>| {
+        ParsedSubject::new(DeflineSet::from(vec![BlastDefline {
+            ids: vec![ParsedSeqId::Genbank(TextseqId {
+                accession: Some(b"VVV00001".to_vec()),
+                version,
+                ..Default::default()
+            })],
+            ..BlastDefline::default()
+        }]))
+        .unwrap()
+    };
+    // Record 0, the joined record 1, a copy of it, and one that joins no `Hit`.
+    let other = ParsedSubject::new(DeflineSet::from(vec![BlastDefline {
+        ids: vec![ParsedSeqId::Gi(3)],
+        ..BlastDefline::default()
+    }]))
+    .unwrap();
+    let subjects = [record(None), record(Some(1)), record(Some(1)), other];
+    let parsed = |rank: usize| Some(&subjects[rank]);
+    let loads = HitLoads::of(
+        LoadsBefore::default(),
+        FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesHit)),
+        [(true, vec![Some(0), Some(1), Some(2), Some(3)])],
+        parsed,
+        |_, _| 1,
+    );
+    assert_eq!(
+        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), true, false),
+        vec![0, 1, 3]
+    );
+}
+
 // Review 4 of line RG-KB item 9b-2, R4-N2: NCBI's taxonomy cache is a volume's (`m_TaxCache`, cited
 // at `SlotHolds::walk`), so the model of the prefetch loads' lookups
 // (`TaxdbRun::title_loads_write_texts`) trusts the slot of the offset error's taxid that a load

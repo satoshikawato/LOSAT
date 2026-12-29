@@ -15281,6 +15281,8 @@ impl HitLoads {
             // Only psiblast holds a database search's reports, and its walk is by rank: the
             // renamed walks (BLASTN's, TBLASTX's) make none.
             made: self.made,
+            made_loads: self.made_loads,
+            held_out_query: self.held_out_query,
             carried: self.carried,
             carried_joined: self.carried_joined,
             held_out: self.held_out,

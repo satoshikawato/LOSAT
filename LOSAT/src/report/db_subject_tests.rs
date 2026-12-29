@@ -2919,7 +2919,7 @@ fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
     let mut pending = vec![(HeldKey::Key(0), vec![0])];
     let mut passed = rustc_hash::FxHashSet::default();
     loads.hand_held_on(
-        &mut pending,
+        (&mut pending, HeldQuery::InScope),
         (
             Some(RunThrow::every_row(AfterThrow::EndsRun)),
             &CallReads::default(),
@@ -3016,7 +3016,7 @@ fn a_held_hit_whose_bioseq_build_throws_leaves_the_later_hits_to_load() {
         let mut pending: Vec<_> = (0..3).map(|key| (HeldKey::Key(key), vec![key])).collect();
         let mut passed = rustc_hash::FxHashSet::default();
         loads.hand_held_on(
-            &mut pending,
+            (&mut pending, HeldQuery::InScope),
             (Some(run), &CallReads::default()),
             &walk,
             &|key: usize| parsed.get(key),
@@ -8121,7 +8121,7 @@ fn a_carried_hit_that_the_kept_scope_finds_is_not_loaded() {
         ];
         let mut passed = rustc_hash::FxHashSet::default();
         loads.hand_held_on(
-            &mut pending,
+            (&mut pending, HeldQuery::InScope),
             (Some(RunThrow::every_row(AfterThrow::EndsReport)), &call),
             &walk,
             &|key: usize| (key == 1).then_some(&b),
@@ -13883,6 +13883,124 @@ fn a_holder_shown_in_two_batches_is_walked_once() {
         );
     }
     assert_eq!(loads.written_holder(0).map(|(holder, _)| holder), Some(b));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153, 579-597
+// A held report (outfmt 13 to 16) asks for its dropped query before its `Hit`s, and each HSP for
+// the query before its own subject: what the scope gives for the query's Seq-id decides which
+// sequences the `Hit`s after it find.
+/// The walk of one held report with the `Hit`s `keys`, whose query the scope has as `query`, at
+/// the epilog: the answer of each of the `subjects`, and the report's other loads.
+fn held_report_of(
+    query: HeldQuery,
+    subjects: &[ParsedSubject],
+    keys: &[usize],
+) -> (Vec<HitLoad>, MadeLoads) {
+    let call = CallReads {
+        held: true,
+        epilog: true,
+        dropped: true,
+        held_queries: vec![query],
+        ..CallReads::default()
+    };
+    let read = ReportRead {
+        one_by_one: true,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    let entries = ReportKeys::Entries(keys.iter().map(|&key| Some(key)).collect());
+    let (loads, _) = HitLoads::walk_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::EndsReport)),
+        vec![(read, entries)],
+        |key: usize| subjects.get(key),
+        |_, _| 0,
+        (&call, NO_HOLDER_LINES),
+        (false, true),
+    );
+    let made = loads.made_loads(&loads.made()[0]).unwrap().clone();
+    let answers = (0..subjects.len()).map(|key| loads.load(key)).collect();
+    (answers, made)
+}
+
+#[test]
+fn a_held_reports_joined_subject_loads_only_where_its_query_has_a_bioseq() {
+    // `Hit` 0: record 0 and the joined record 1, whose second line's id is record 2's.
+    let subjects = [
+        sequence(vec![pdb_id("1ABC", None, None)], 0),
+        lines(vec![
+            vec![pdb_id("1ABC", Some(65), Some("A"))],
+            vec![gb("ZZZ00001", 1)],
+        ])
+        .in_database(DbSequence::of_unrestricted(1)),
+        sequence(vec![gb("ZZZ00001", 1)], 2),
+    ];
+    let of = |query: HeldQuery| held_report_of(query, &subjects, &[0, 1, 2]);
+    let (answers, made) = of(HeldQuery::InScope);
+    assert!(matches!(answers[2], HitLoad::Shown(_)), "{:?}", answers[2]);
+    assert_eq!(made.joined, [(0, 1)]);
+    let unserved = HeldQuery::Unserved(IdKeys::of(&gb("QQQ00001", 1)));
+    for query in [unserved, HeldQuery::Throws] {
+        let (answers, made) = of(query);
+        assert!(matches!(answers[2], HitLoad::Loaded), "{:?}", answers[2]);
+        assert_eq!(made.joined, []);
+    }
+}
+
+#[test]
+fn a_held_report_loads_the_sequence_of_its_dropped_querys_id_before_its_hits() {
+    let subjects = [
+        sequence(vec![gb_unversioned("VVV00001")], 0),
+        sequence(vec![gb("JHT00002", 1)], 1),
+        sequence(vec![gb("VVV00001", 1)], 2),
+    ];
+    // Next to each other, and with another `Hit` between them.
+    for keys in [&[0, 2][..], &[0, 1, 2]] {
+        let (answers, made) = held_report_of(HeldQuery::InScope, &subjects, keys);
+        assert!(matches!(answers[0], HitLoad::Loaded), "{:?}", answers[0]);
+        assert!(made.query.is_none());
+        let served = HeldQuery::Served(std::sync::Arc::new(subjects[2].clone()));
+        let (answers, made) = held_report_of(served, &subjects, keys);
+        assert!(matches!(answers[0], HitLoad::Shown(_)), "{:?}", answers[0]);
+        assert!(!matches!(answers[2], HitLoad::Shown(_)), "{:?}", answers[2]);
+        assert!(made.query.is_some() && !made.query_other);
+    }
+}
+
+#[test]
+fn a_joined_subject_that_the_scope_finds_as_a_query_registers_no_ids() {
+    let subjects = [
+        sequence(vec![pdb_id("1ABC", None, None)], 0),
+        lines(vec![
+            vec![pdb_id("1ABC", Some(65), Some("A"))],
+            vec![gb("ZZZ00001", 1)],
+        ])
+        .in_database(DbSequence::of_unrestricted(1)),
+        sequence(vec![gb("ZZZ00001", 1)], 2),
+    ];
+    for joined_found in [false, true] {
+        let call = CallReads {
+            found: joined_found.then_some((0, 1)).into_iter().collect(),
+            ..CallReads::default()
+        };
+        let read = ReportRead {
+            one_by_one: true,
+            batch: Some(0),
+            prefetch_fails: false,
+        };
+        let (loads, _) = HitLoads::walk_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::WritesHit)),
+            vec![(read, ReportKeys::Entries(vec![Some(0), Some(1), Some(2)]))],
+            |key: usize| subjects.get(key),
+            |_, _| 0,
+            (&call, NO_HOLDER_LINES),
+            (false, true),
+        );
+        let shown = matches!(loads.load(2), HitLoad::Shown(_));
+        assert_eq!(shown, !joined_found, "{:?}", loads.load(2));
+        assert_eq!(loads.found_in(0..1, 1), joined_found);
+    }
 }
 
 // (f7) Review rv3 N-r3-1 (line DBID hlb fix 3): (f4)'s rule (D-f2-1) through the held reports of

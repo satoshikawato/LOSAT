@@ -2193,6 +2193,7 @@ fn the_records_of_one_bioseq_lie_in_any_order() {
         };
         let held: Vec<(&ParsedSeqId, usize)> = (ids.iter().enumerate())
             .flat_map(|(at, ids)| ids.iter().map(move |id| (id, at)))
+            .filter(|(id, _)| id.textseq().is_some())
             .collect();
         weak_match_choice_of(&held, |_| true, |at| places.of(held[at].0))
     };
@@ -2203,13 +2204,23 @@ fn the_records_of_one_bioseq_lie_in_any_order() {
     assert_eq!(finds(&[&[emb], &[other, named]]), Some(1));
     assert_eq!(finds(&[&[emb, other], &[named]]), None);
     assert_eq!(finds(&[&[other, emb], &[named]]), None);
-    // Of `-subject` Bioseqs in a request of query locations, in the order made but for the fourth
-    // id of a Bioseq.
+    // Of `-subject` Bioseqs in a request of query locations, in the order made but for the first
+    // record made after the third id's (archive `gi_gi_35` of review 8 of #2507).
     let located = |bioseqs: &[&[&str]]| finds_in(bioseqs, true);
     assert_eq!(located(&[&[emb, other], &[named]]), Some(1));
     assert_eq!(located(&[&[other, emb], &[named]]), Some(0));
     let (one, two) = ("lcl|a", "lcl|b");
     assert_eq!(located(&[&[one, emb, other], &[named]]), Some(1));
     assert_eq!(located(&[&[one, two, emb, other], &[named]]), None);
+    assert_eq!(located(&[&[one, two, emb, one, other], &[named]]), None);
+    assert_eq!(
+        located(&[&[one, two, emb, one, two, other], &[named]]),
+        None
+    );
     assert_eq!(located(&[&[one, two, two, emb, other], &[named]]), Some(1));
+    let third = "sp|ABCDE8|NAMEX";
+    assert_eq!(
+        located(&[&[one, two, emb, third, other], &[named]]),
+        Some(1)
+    );
 }

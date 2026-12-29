@@ -136,7 +136,8 @@ async function pressEnter(page: Page, testid: string): Promise<void> {
 
 /**
  * What a screen reader was told of the site's versions and of use without a network, in order; `listen` has recorded it. Not
- * that a search waits for the engine's file, which is told only where the wait is long enough (RunStatus.vue): on a busy machine.
+ * that a search or the form waits for the engine's file (RunStatus.vue, useEngineWait.ts), which is told only where the wait is
+ * long enough: on a busy machine.
  */
 const toldOfReleases = async (page: Page) =>
   (await spoken(page)).filter(({ text }) => /offline|version|Downloading|updated/i.test(text) && text !== DOWNLOADING_ENGINE);

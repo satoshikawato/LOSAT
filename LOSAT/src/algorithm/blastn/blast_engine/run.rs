@@ -10064,16 +10064,25 @@ fn check_batch_found_queries(
     // letters after the encoding (`x_query_drop`, `reads_query_letters`), and keeps them
     // where a report reads the found query's letters (the fields of the letters; SAM's
     // `SQ` with a database with parsed Seq-ids, `Rule::found_queries`).
-    // A query of the batches before that the loop no longer holds is one that it kept
-    // (`EarlierQueries`, of an outfmt 5 run that reads the records batch by batch).
+    // A query of the batches before, which outfmt 5's scope finds, is one of the run's input
+    // records; where the loop no longer holds them (it reads the records batch by batch), one
+    // that it kept (`EarlierQueries`).
     let input_records = batch_records.input();
     let found = |subject: &crate::report::db_subject::ParsedSubject,
                  ordinal: u32,
                  ranges: &[std::ops::Range<usize>],
                  need_letters: bool| {
+        let before = || match queries {
+            x_query_stream::Queries::Records { input: run, .. } if xml => {
+                let run = &run[..input.start];
+                let index = crate::report::query_bioseq::found_index(subject, run)?;
+                Some((&run[index], run[index].seq().len()))
+            }
+            _ => earlier.found(subject),
+        };
         let found = crate::report::query_bioseq::found_index(subject, input_records)
             .map(|index| (&input_records[index], batch_input_lengths[index]))
-            .or_else(|| earlier.found(subject));
+            .or_else(before);
         let Some((record, length)) = found else {
             return Default::default();
         };

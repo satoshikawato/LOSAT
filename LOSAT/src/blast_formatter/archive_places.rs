@@ -70,22 +70,20 @@ impl SharedIds {
     }
 }
 
-/// The Bioseqs of one data source of the scope: all that were added, and those found so far.
-#[derive(Default)]
-struct Source {
-    all: AddedHandles,
-    found: AddedHandles,
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1088
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2156
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-938
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939, 1243-1252
 /// The scope's lookups of the places, in NCBI's order. A lookup asks the query Bioseqs, then the
-/// `-subject` Bioseqs (a lower priority), and in each first those found before
-/// (`x_GetSeqMatch`), then all of them; the scope keeps what it found for the handle.
+/// `-subject` Bioseqs (a lower priority), of these first those found before (`x_GetSeqMatch`), then
+/// all of them; the scope keeps what it found for the handle. The query Bioseqs, which are added to
+/// the scope itself, are locked in it from then on, as those found before are.
 struct Places<'b, 'a> {
+    /// The query Bioseqs, then the `-subject` ones from the place `split` on.
     bioseqs: &'b [Bioseq<'a>],
-    sources: [Source; 2],
+    split: usize,
+    queries: AddedHandles,
+    found: AddedHandles,
+    subjects: AddedHandles,
     bound: FxHashMap<Vec<u8>, usize>,
 }
 
@@ -101,22 +99,21 @@ impl Places<'_, '_> {
             return Ok(Some(bound));
         }
         let bioseqs = self.bioseqs;
-        for source in &mut self.sources {
-            let ids_of = |at: usize| bioseqs[at].ids();
-            let ask =
-                |handles: &AddedHandles| handles.finds(id, NameBlockers::Unknown, None, ids_of);
-            let found = match ask(&source.found).or_else(|| ask(&source.all)) {
-                Some(Finds::One(at)) => at,
-                Some(Finds::Several) => return Err(refused_in(ARCHIVE_FORMATS, SEVERAL_FOUND)),
-                None => continue,
-            };
-            source
-                .found
-                .extend(ids_of(found).map(|id| (found, id)), ids_of);
-            self.bound.insert(handle, found);
-            return Ok(Some(found));
+        let ids_of = |at: usize| bioseqs[at].ids();
+        let asked = [&self.queries, &self.found, &self.subjects];
+        let found = asked
+            .into_iter()
+            .find_map(|handles| handles.finds(id, NameBlockers::Unknown, None, ids_of));
+        let at = match found {
+            Some(Finds::One(at)) => at,
+            Some(Finds::Several) => return Err(refused_in(ARCHIVE_FORMATS, SEVERAL_FOUND)),
+            None => return Ok(None),
+        };
+        if at >= self.split {
+            self.found.extend(ids_of(at).map(|id| (at, id)), ids_of);
         }
-        Ok(None)
+        self.bound.insert(handle, at);
+        Ok(Some(at))
     }
 }
 
@@ -172,16 +169,18 @@ pub(super) fn found_in_places<'a>(
         return Err(refused_in(ARCHIVE_FORMATS, DATED_CHAIN));
     }
     let ids_of = |at: usize| bioseqs[at].ids();
-    let source = |places: std::ops::Range<usize>| Source {
-        all: AddedHandles::new(
+    let handles = |places: std::ops::Range<usize>| {
+        AddedHandles::new(
             places.flat_map(|at| ids_of(at).map(move |id| (at, id))),
             ids_of,
-        ),
-        ..Source::default()
+        )
     };
     let mut places = Places {
         bioseqs: &bioseqs,
-        sources: [source(0..split), source(split..bioseqs.len())],
+        split,
+        queries: handles(0..split),
+        found: AddedHandles::default(),
+        subjects: handles(split..bioseqs.len()),
         bound: FxHashMap::default(),
     };
     let mut found = Found::default();

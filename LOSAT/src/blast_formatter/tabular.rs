@@ -1634,7 +1634,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             return;
         };
         let unpacked = self.handles.as_ref().map(|held| held.borrow().clone());
-        let mut scope = SubjectScope::new(self.subjects, self.request_places(), unpacked);
+        let places = first.then(|| self.request_places());
+        let mut scope = SubjectScope::new(self.subjects, places, unpacked);
         let queries_answer = |id: &ParsedSeqId, blockers: NameBlockers<'_>| {
             (self.queries_holding_keys(&OwnKeys::of(id), id, blockers)).is_some()
         };
@@ -6443,9 +6444,7 @@ fn replayed_queries<'r>(
 }
 
 /// The lookups of a tabular object whose order decides which `-subject` Bioseq a Seq-id names
-/// ([`ids_meet`]): of the archive's first object, as NCBI copies the `-subject` Bioseqs of a later
-/// one into its scope in the order of their memory addresses; and not where a PDB id has a release
-/// date, which NCBI's match of two ids leaves out.
+/// ([`ids_meet`]).
 fn lookup_order<'p, 'a>(
     inputs: &ObjectInputs<'_>,
     request: &'a Request,
@@ -6467,8 +6466,12 @@ fn lookup_order<'p, 'a>(
     if inputs.database.is_some() || !ids_meet(subjects, asked()) {
         return Ok(LookupOrder::Any);
     }
-    if !inputs.loaders.first_object()
-        || (subjects.iter().flat_map(|bioseq| bioseq.ids())).any(dated)
+    let queries = request.queries.bioseqs();
+    if (queries
+        .iter()
+        .chain(subjects)
+        .flat_map(|bioseq| bioseq.ids()))
+    .any(dated)
     {
         return Ok(LookupOrder::Unknown);
     }
@@ -6477,7 +6480,10 @@ fn lookup_order<'p, 'a>(
         false => None,
     };
     let headers = match headers {
-        true => (subjects.iter().cycle().take(sets.len()))
+        // From the run's index of its next subject (`subject_header_texts`).
+        true => (subjects.iter().cycle())
+            .skip(inputs.subject_index.get() as usize)
+            .take(sets.len())
             .map_while(|subject| subject.best_id())
             .collect(),
         false => Vec::new(),
@@ -6581,7 +6587,8 @@ pub(super) fn located_queries<'r>(
         });
         let replayed = replay.and_then(|(plan, out)| {
             let bioseqs = subjects.iter().copied().map(Bioseq::ids);
-            let places = RecordPlaces::of_request(std::iter::empty(), bioseqs);
+            let places = (inputs.loaders.first_object())
+                .then(|| RecordPlaces::of_request(std::iter::empty(), bioseqs));
             let mut scope = SubjectScope::new(subjects, places, handles.clone());
             let request = super::subject_scope::Request {
                 subjects,

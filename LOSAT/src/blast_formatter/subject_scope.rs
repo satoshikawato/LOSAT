@@ -16,10 +16,10 @@ use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{iter_set, ReadAlign};
 use crate::report::tabular::{TabularField, TabularSpec};
 use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row_scores};
-use crate::seqid::defline_set::{match_keys_hashed, ordered_key};
+use crate::seqid::defline_set::{compare, match_keys_hashed, ordered_key, Sic};
 use crate::seqid::id_scope::Finds;
 use crate::seqid::mask_handle::UnpackedAccessions;
-use crate::seqid::relation::{AddedHandles, NameBlockers, RecordPlaces};
+use crate::seqid::relation::{found_by_name_alone, AddedHandles, NameBlockers, RecordPlaces};
 use crate::seqid::ParsedSeqId;
 
 /// Whether a Seq-id can match two of the `-subject` Bioseqs `subjects` that are not equal: two of
@@ -67,7 +67,8 @@ pub(super) enum LookupOrder<'p, 'a> {
     Any,
     /// The order decides, and is this.
     Of(LookupPlan<'p, 'a>),
-    /// The order decides, and LOSAT does not follow it: each lookup is made as if it were the first.
+    /// The order decides, and LOSAT does not follow it: each lookup is made as if it were the first
+    /// (a PDB id with a release date, which NCBI's match of two ids leaves out).
     Unknown,
 }
 
@@ -160,12 +161,16 @@ pub(super) struct Request<'h, 'r> {
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2117-2157, 2195-2229
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1471
-/// The `-subject` Bioseqs of an archive's first object as NCBI's scope holds them while it makes
-/// the object's lookups. Line RG-F3 item WKF-L3.
+/// The `-subject` Bioseqs of an archive object as NCBI's scope holds them while it makes the
+/// object's lookups. Line RG-F3 item WKF-L3.
 pub(super) struct SubjectScope {
     /// Every `-subject` Bioseq of each handle, in the order added.
     handles: AddedHandles,
-    places: RecordPlaces,
+    /// Of the archive's first object, whose records and Bioseqs lie in memory in the order made.
+    places: Option<RecordPlaces>,
+    /// Of a later object, whose copies of the Bioseqs NCBI adds in the order of their addresses:
+    /// the handles that Bioseqs which are not equal hold, with those Bioseqs.
+    tied: FxHashMap<FoundKey, Vec<usize>>,
     /// The Bioseqs that a lookup found.
     found: Vec<bool>,
     /// What each handle is bound to: the `-subject` Bioseq found first for it, or several
@@ -177,17 +182,32 @@ pub(super) struct SubjectScope {
 
 impl SubjectScope {
     /// The scope before any lookup; `places` of the records of the request's query and `-subject`
-    /// Bioseqs, `unpacked` the handles' unpacked accessions at the start.
+    /// Bioseqs in the archive's first object, `unpacked` the handles' unpacked accessions at the
+    /// start.
     pub(super) fn new(
         subjects: &[Bioseq<'_>],
-        places: RecordPlaces,
+        places: Option<RecordPlaces>,
         unpacked: Option<UnpackedAccessions>,
     ) -> Self {
+        let mut tied: FxHashMap<FoundKey, Vec<usize>> = FxHashMap::default();
+        if places.is_none() {
+            for (at, bioseq) in subjects.iter().enumerate() {
+                for key in bioseq.ids().filter_map(FoundKey::of) {
+                    let holders = tied.entry(key).or_default();
+                    let value = |at: usize| subjects[at].value().value;
+                    if holders.iter().all(|&held| value(held) != value(at)) {
+                        holders.push(at);
+                    }
+                }
+            }
+            tied.retain(|_, holders| holders.len() > 1);
+        }
         let ids = (subjects.iter().enumerate())
             .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
         SubjectScope {
             handles: AddedHandles::of_every_holder(ids),
             places,
+            tied,
             found: vec![false; subjects.len()],
             bound: FxHashMap::default(),
             unpacked,
@@ -208,7 +228,31 @@ impl SubjectScope {
                 .into_iter()
                 .flatten()
         };
-        (self.handles).finds(id, self.blockers(), Some(&self.places), ids_of)
+        let found = (self.handles).finds(id, self.blockers(), self.places.as_ref(), ids_of)?;
+        let several = matches!(found, Finds::One(at) if self.tied_with(subjects[at], id, before));
+        Some(if several { Finds::Several } else { found })
+    }
+
+    /// Whether a Bioseq not equal to `bioseq`, which `id` finds, holds the id of it that `id`
+    /// matches, among those found before (`before`) or among all: NCBI then takes one of them by
+    /// memory addresses.
+    fn tied_with(&self, bioseq: Bioseq<'_>, id: &ParsedSeqId, before: bool) -> bool {
+        if self.tied.is_empty() {
+            return false;
+        }
+        let key = FoundKey::of(id);
+        let matches = |held: &ParsedSeqId, held_key: &FoundKey| {
+            key.as_ref() == Some(held_key)
+                || compare(id, held) == Sic::Yes
+                || found_by_name_alone(std::slice::from_ref(held), id)
+        };
+        bioseq.ids().any(|held| {
+            FoundKey::of(held).is_some_and(|held_key| {
+                let holders = self.tied.get(&held_key).into_iter().flatten();
+                holders.filter(|&&at| !before || self.found[at]).count() > 1
+                    && matches(held, &held_key)
+            })
+        })
     }
 
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` now, which no query Bioseq

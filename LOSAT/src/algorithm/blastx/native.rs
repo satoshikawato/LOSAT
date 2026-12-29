@@ -379,10 +379,8 @@ fn run_inner(
         options.num_threads,
         &outfmt_bytes,
     )?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
-    options.filtered_empty = database
-        .as_ref()
-        .is_some_and(|database| database.filtered_empty());
+    let runs = app::xinclude_check_for(&choice, args.out.as_deref()).is_ok();
+    options.take_database(database.as_ref(), runs, &settings.matrix_search);
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
     // names' formatters warn without it. A `-db` search asks its database; a `-subject` search
@@ -452,7 +450,6 @@ fn run_inner(
     // refusal of two queries with one id comes where the loop takes the batch of the second, after
     // the reports of the batches before (line WQA D10 round 4, 2026-11-20), before the batch's
     // request and search (round 5, `add_batch_scope`).
-    let strand = crate::algorithm::blastn::args::QueryStrand::from_option(&options.strand);
     let query_scopes_of = || {
         crate::blastinput::query_batch::QueryScopes::of_search(
             args.parse_deflines,
@@ -464,7 +461,9 @@ fn run_inner(
             scopes
                 .named(program.refusal)
                 .with_query_range(query_range)
-                .with_strand(strand)
+                .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
+                    &options.strand,
+                ))
         })
     };
     let mut read_ahead_scopes = None;
@@ -628,7 +627,6 @@ fn run_inner(
     // (`BlastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
     if let Some(database) = &database {
         database.read_at_formatter()?;
-        options.take_scoring(database, &settings.matrix_search);
     }
     // A `-db` search in which a later batch can still refuse the taxonomy database or a subject
     // with parsed Seq-ids (outfmt 5 looks the batch's subjects up in its prefetch,

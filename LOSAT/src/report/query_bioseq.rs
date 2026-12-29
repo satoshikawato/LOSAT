@@ -5407,7 +5407,7 @@ pub(crate) fn check(
         }
     }
     let to = seen.notes_to(named, run.writers);
-    if !matches!(named, Named::Twin(_)) {
+    if !matches!(named, Named::Twin(..)) {
         if let Some(find) = run.shown.1.borrow().get(&ordinal) {
             if find.queries.contains(&query) {
                 seen.note_in(to, Arc::clone(&find.found), |notes, made| {
@@ -6059,7 +6059,7 @@ fn refuse_display_bound_apart(
     }
     let oid = match named {
         Named::Database(oid) => oid,
-        Named::Record(id) | Named::Twin(id) => {
+        Named::Record(id) | Named::Twin(id, _) => {
             return Err(crate::seqid::id_scope::subject_find_refusal(id, program));
         }
     };

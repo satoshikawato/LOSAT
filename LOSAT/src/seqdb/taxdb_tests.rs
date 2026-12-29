@@ -91,11 +91,25 @@ fn short_btd_warning(db: &TaxDb, taxid: i32) -> String {
 /// The line of standard error with [`short_btd_warning`] of the taxonomy database in `dir`, posted
 /// by the application `prefix` (`None`: blast_formatter).
 pub(crate) fn short_btd_line(dir: &Path, taxid: i32, prefix: Option<&str>) -> String {
-    let db = TaxDb::open(&path_of(dir)).unwrap();
     format!(
         "{}\n",
-        err_post_line(prefix, &short_btd_warning(&db, taxid))
+        err_post_line(prefix, &short_btd_message(dir, taxid))
     )
+}
+
+/// [`short_btd_line`] of the fixture `offset_last_past_end`, whose last entry is taxid 99990.
+pub(crate) fn short_btd_fixture(prefix: &str) -> String {
+    short_btd_line(
+        &fixture_dir().join("offset_last_past_end"),
+        99990,
+        Some(prefix),
+    )
+}
+
+/// The text of [`short_btd_warning`] of the taxonomy database in `dir`, as a lookup of `taxid`
+/// gives it.
+pub(crate) fn short_btd_message(dir: &Path, taxid: i32) -> String {
+    short_btd_warning(&TaxDb::open(&path_of(dir)).unwrap(), taxid)
 }
 
 fn names_of(db: &TaxDb, taxid: i32) -> (Option<TaxNames>, Vec<String>) {

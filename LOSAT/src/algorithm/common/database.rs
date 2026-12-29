@@ -9139,7 +9139,7 @@ impl TaxdbRun {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:126
     // The search applications set their prefix in `Init`; blast_formatter's sets none.
     /// The run of blast_formatter, which sets no diagnostic prefix: its posts carry none
-    /// (`Error: Error: Offset error at end of taxdb file.`, as `prefetch_warning_of(None)`).
+    /// (`Error: Error: Tax database file has wrong magic number.`, as `prefetch_warning_of(None)`).
     pub(crate) fn unprefixed() -> Self {
         TaxdbRun {
             app: RunPrefix::Unset,
@@ -12459,7 +12459,7 @@ impl FailedPrefetch<'_> {
     // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:764-769 (cited at
     // `loads_before_failure`)
     // A load that NCBI may not make before the failed lookup writes its texts only where it is
-    // made: a text of the taxonomy database (opening, an offset error) then depends on its place.
+    // made: a text of the taxonomy database (of opening) then depends on its place.
     /// Why NCBI may not make the load of the prefetch's read `read` (keyed by its load's index,
     /// [`prefetch_loads`]) whose text holds more than NCBI's warning of a UTF8String header, a text
     /// of the taxonomy database (`None`: the load writes none, or NCBI surely makes it).

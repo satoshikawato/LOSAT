@@ -7,8 +7,9 @@
 //! `scomnames`, `sblastnames`, `sskingdoms` (and their singular forms) and the
 //! organism report (`-outfmt 18`). The lookups also write NCBI's messages on
 //! standard error when a query batch of outfmt 0, 5, 6, 7 or 17 prefetches the
-//! subjects it reports (`CSeqDBVol::x_GetTaxonomy`; the texts of opening and
-//! [`MSG_OFFSET_ERROR`], `algorithm::common::database::prefetch_messages`).
+//! subjects it reports (`CSeqDBVol::x_GetTaxonomy`; the texts of opening,
+//! `algorithm::common::database::prefetch_messages`), and LOSAT's one warning of a `taxdb.btd`
+//! shorter than `taxdb.bti` says ([`SHORT_BTD`]).
 //! This module is the reader only; the report code decides when a name is
 //! looked up and what it writes when the lookup finds nothing.
 //!
@@ -167,7 +168,7 @@ const SHORT_BTD: &str =
 /// file has wrong magic number.`). `prefix` is the application's diagnostic
 /// prefix (`SetDiagPostPrefix`): the name of the program, as it appears after
 /// `-version`, in lower case; `None` for blast_formatter, which sets none
-/// (`Error: Error: Offset error at end of taxdb file.`,
+/// (`Error: Error: Tax database file has wrong magic number.`,
 /// `algorithm::common::database::TaxdbRun::unprefixed`).
 /// A post of NCBI's main thread: its header alone after the stream failed
 /// (`ncbi_exception::post_line`).
@@ -424,9 +425,8 @@ impl TaxDb {
     /// returns true, `Ok(None)` when it returns false (the taxid is not in the
     /// database, the record is not of four fields, the database is missing).
     ///
-    /// The `ERR_POST` texts NCBI writes during this lookup are appended to
-    /// `messages` (only [`MSG_OFFSET_ERROR`]; those of opening are in
-    /// [`Self::open_messages`]). A record that ends after the file is padded with
+    /// The text of this lookup is appended to `messages` (only LOSAT's warning
+    /// [`SHORT_BTD`]; those of opening are in [`Self::open_messages`]). A record that ends after the file is padded with
     /// zero bytes up to the end of a 4096-byte page, as NCBI's mapping is. Err: a
     /// record of an empty `taxdb.btd` (NCBI faults), and a record past the
     /// mapping before its third tab ([`TaxLookup::into_names`]).
@@ -622,8 +622,8 @@ impl TaxDb {
 
     /// Whether NCBI maps `taxdb.btd` as a null pointer (an empty file): a lookup that reads a
     /// record faults ([`Self::lookup`]). Only then can a lookup whose names reach no output (the
-    /// texts of a `GetBioseq`) fail; otherwise it writes at most the offset error of
-    /// [`Self::offset_error_taxid`].
+    /// texts of a `GetBioseq`) fail; otherwise it gives at most the warning of
+    /// [`Self::short_btd_taxid`].
     pub fn maps_null(&self) -> bool {
         self.files
             .as_ref()

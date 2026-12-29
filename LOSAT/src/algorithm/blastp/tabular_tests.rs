@@ -302,9 +302,7 @@ fn a_domain_sections_messages_name_deltablast() {
         let err = organism_report_posts(formatter_app);
         assert!(
             err.starts_with("Warning: q1\n")
-                && err.contains(&format!(
-                    "Error: [{name}] Error: Offset error at end of taxdb file.\n"
-                ))
+                && err.contains(&crate::seqdb::taxdb::tests::short_btd_fixture(name))
                 && !err.contains(&format!("[{other}]")),
             "{formatter_app:?}: {err}"
         );

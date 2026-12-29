@@ -1443,14 +1443,12 @@ fn a_later_format_holds_a_once_per_process_warning_once() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-// blastp's test of this name, for BLASTN: the run alone of the later format resets its scope after
-// each batch as its own formatter does (never in outfmt 5), whatever the call's first format does:
-// at one query a batch, with an offset past the end of `taxdb.btd`, outfmt 5's receiver holds the
-// six offset errors of its run alone (row `db.tm.bn.cachengi.q2b1.5`, NCBI BLAST+ 2.17.0), and
-// outfmt 6, which LOSAT refuses alone (row `db.tm.bn.cachengi.q2b1.6.reject`), is refused.
+// blastp's test of this name, for BLASTN: at one query a batch, with a `taxdb.btd` shorter than
+// `taxdb.bti` says, the later format's receiver holds the one warning of its run alone, whatever
+// its formatter's scope keeps across the batches (outfmt 5 all, outfmt 6 nothing).
 #[test]
-fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
-    let test = "a_later_formats_own_run_resets_its_scope_after_each_batch";
+fn a_later_formats_receiver_holds_the_one_warning_of_a_short_btd() {
+    let test = "a_later_formats_receiver_holds_the_one_warning_of_a_short_btd";
     let taxdb = taxdb_variant("offset_last_past_end");
     let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
     if !lib_child_support::in_child(module_path!(), test, &environment) {
@@ -1459,18 +1457,19 @@ fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
     let database = db_search_volumes(&["tm_cache_ngi"]);
     let query = "tests/db_search/tm_cache_ngi_q2.fna";
     let argv = ["losat", "blastn", "-query", query, "-db", &database];
-    let later = assert_later_receivers_as_alone(&argv, &["8", "5"]);
-    assert_eq!(offset_errors(&later[1]), 6, "outfmt 5's receiver");
-    let refusals = assert_refusals_as_alone(&argv, &["8", "6"]);
-    assert!(
-        refusals[0].is_none() && refusals[1].is_some(),
-        "{refusals:?}"
-    );
+    for format in ["5", "6"] {
+        let later = assert_later_receivers_as_alone(&argv, &["8", format]);
+        assert_eq!(
+            short_btd_warnings(&later[1]),
+            1,
+            "outfmt {format}'s receiver"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // A database made without `-parse_seqids`, whose Seq-ids are ordinal numbers: outfmt 8, which reads
-// nothing of the subjects, writes no offset error of the taxonomy database, and the prefetch of
+// nothing of the subjects, gives no warning of the taxonomy database's short file, and the prefetch of
 // outfmt 6 or 0 after it writes one, to that format's receiver (rows `db.tm.bn.lastoff.6` and `.0`,
 // `db.tm.bp.lastoff.6` and `.0`, NCBI BLAST+ 2.17.0; line WQA's walk F2, probe O3, 2026-12-26).
 #[test]
@@ -1490,7 +1489,7 @@ fn a_later_formats_receiver_holds_the_offset_error_without_parsed_seq_ids() {
         for later_format in ["6", "0"] {
             let later = assert_later_receivers_as_alone(&argv, &["8", later_format]);
             assert_eq!(
-                (offset_errors(&later[0]), offset_errors(&later[1])),
+                (short_btd_warnings(&later[0]), short_btd_warnings(&later[1])),
                 (0, 1),
                 "{program}: the receivers of outfmt 8 and {later_format}"
             );
@@ -1560,7 +1559,7 @@ fn the_first_written_format_holds_no_post_of_a_refused_formats_prefetch() {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // The prefetch of a later format's own answer does not fail in a batch whose query is found as
 // `gnl|PIG|x001`, whose lookup throws on the id (`other_answer::AnswerBatch::posts`), so no report
-// loads the batch's other subjects one by one after it: their offset errors are the prefetch's
+// loads the batch's other subjects one by one after it: their warning is the prefetch's
 // (NCBI BLAST+ 2.17.0: none in outfmt 8, six in 6, 0 and 5, exit status 0).
 #[test]
 fn a_later_formats_prefetch_beside_a_found_query_is_the_batchs_only_load() {
@@ -1598,8 +1597,8 @@ fn a_later_formats_prefetch_beside_a_found_query_is_the_batchs_only_load() {
     for later_format in ["6", "0", "5"] {
         let later = assert_later_receivers_as_alone(&argv, &["8", later_format]);
         assert_eq!(
-            (offset_errors(&later[0]), offset_errors(&later[1])),
-            (0, 6),
+            (short_btd_warnings(&later[0]), short_btd_warnings(&later[1])),
+            (0, 1),
             "the receivers of outfmt 8 and {later_format}"
         );
     }
@@ -1611,10 +1610,10 @@ fn taxdb_variant(name: &str) -> String {
     taxdb.join(name).display().to_string()
 }
 
-/// The number of NCBI's errors of an offset past the end of `taxdb.btd` in `lines`.
-fn offset_errors(lines: &[u8]) -> usize {
+/// The number of LOSAT's warnings of a `taxdb.btd` shorter than `taxdb.bti` says in `lines`.
+fn short_btd_warnings(lines: &[u8]) -> usize {
     String::from_utf8_lossy(lines)
-        .matches("Offset error at end of taxdb file")
+        .matches("The taxonomy database is damaged")
         .count()
 }
 

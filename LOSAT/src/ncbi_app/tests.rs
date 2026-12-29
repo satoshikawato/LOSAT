@@ -161,6 +161,37 @@ fn a_run_s_arg_exception_is_reported_after_the_usage_with_its_backlog() {
     );
 }
 
+/// `Diag::taxdb_post`: NCBI's texts of the taxonomy database are posts of severity `Error`, LOSAT's
+/// warning of a short taxdb.btd is one of severity `Warning`, each with the application's prefix.
+#[test]
+fn the_warning_of_a_short_btd_is_no_error_of_a_tool() {
+    use crate::seqdb::taxdb::{tests, MSG_WRONG_MAGIC};
+    static TOOL: Tool = Tool {
+        program: "blastdbcmd",
+        refusal_name: "BLASTDBCMD",
+        help: "",
+        post_prefix: Some("blastdbcmd"),
+        ncbi_version: "1.0.0",
+        components: &[],
+        help_full: None,
+        short_description: None,
+        dry_run: None,
+        closed_pipe_ends_run: true,
+    };
+    let taxdb = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/seqdb/taxdb/offset_last_past_end");
+    let mut stderr = Vec::new();
+    let mut diag = Diag::new(&DiagTarget::Stderr, &mut stderr, &TOOL);
+    diag.taxdb_post(MSG_WRONG_MAGIC);
+    diag.taxdb_post(&tests::short_btd_message(&taxdb, 99990));
+    let warning = tests::short_btd_line(&taxdb, 99990, Some("blastdbcmd"));
+    assert!(warning.starts_with("Warning: [blastdbcmd] The taxonomy database is damaged"));
+    assert_eq!(
+        String::from_utf8(stderr).unwrap(),
+        format!("Error: [blastdbcmd] Error: Tax database file has wrong magic number.\n{warning}")
+    );
+}
+
 /// A run of blastdb_aliastool and blastdbcheck in the process (`run_with`, `run_app_target`) is no
 /// process that SIGPIPE ends (line RG item T8c, review 3's N1): a diagnostics writer that returns
 /// `BrokenPipe` gives the exit status and the output that a `Vec` writer gives. In both runs the

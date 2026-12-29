@@ -1288,7 +1288,7 @@ fn a_blastn_call_with_filtering_db_opens_its_repeats_once_for_each_repeat_search
 /// `BLASTDB` with the taxonomy database whose files have a wrong magic number.
 const BAD_MAGIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/seqdb/taxdb/bad_magic");
 /// `BLASTDB` with the taxonomy database whose last entry (taxid 99990) ends past the data file.
-const OFFSET_ERROR: &str = concat!(
+const SHORT_BTD: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/seqdb/taxdb/offset_last_past_end"
 );
@@ -1387,20 +1387,16 @@ fn the_batches_of_a_call_read_one_taxonomy_database_and_write_its_text_once() {
     );
 }
 
-// The error of the database's last entry stays each batch's own (`run_batches`' documentation):
-// NCBI writes it where a volume's cache does not hold the taxid from a lookup before, and a batch
-// does not know the lookups of the batches before. The command line writes it once for the three
-// queries, the batches once each that looks the taxid up. This pins the known difference; the
-// count of the openings is red before.
+// The same for LOSAT's warning of a `taxdb.btd` shorter than `taxdb.bti` says: the first batch that
+// looks its last taxid up gives it, no later one.
 #[test]
-fn the_offset_error_of_a_taxonomy_database_comes_with_each_batch_that_looks_it_up() {
-    let text = "Error: [blastp] Error: Offset error at end of taxdb file.\n";
+fn the_batches_of_a_call_give_the_warning_of_a_short_btd_once() {
     assert_batches_read_one_taxonomy_database(
-        "the_offset_error_of_a_taxonomy_database_comes_with_each_batch_that_looks_it_up",
-        OFFSET_ERROR,
+        "the_batches_of_a_call_give_the_warning_of_a_short_btd_once",
+        SHORT_BTD,
         "tests/db_search/x16_taxid_99990",
-        text,
-        text,
+        &crate::seqdb::taxdb::tests::short_btd_fixture("blastp"),
+        "",
     );
 }
 

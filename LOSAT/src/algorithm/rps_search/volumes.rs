@@ -646,10 +646,11 @@ pub(crate) fn report_ordinal_ids(
     // Whether a dropped profile's HSP has a subject row that starts with a gap.
     let starts_with_gap = |hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList| {
         hsp_list.hsps.iter().any(|hsp| {
-            super::redo::starts_with_row_gap(
-                hsp,
-                crate::report::serial::seqalign::AlignRow::Subject,
-            )
+            crate::core::blast_hits::has_seqalign(hsp.raw_score)
+                && super::redo::starts_with_row_gap(
+                    hsp,
+                    crate::report::serial::seqalign::AlignRow::Subject,
+                )
         })
     };
     // The HSPs of a profile that are Seq-aligns.
@@ -679,10 +680,13 @@ pub(crate) fn report_ordinal_ids(
             }
             let reported = position < cut;
             position += 1;
-            // No report looks up a profile without a Seq-align: its title alone is read, and one
-            // that the ranges leave out leaves.
+            // No report looks up a profile without a Seq-align: its header alone is read, by OID,
+            // whatever the ranges include.
             if !crate::algorithm::blastp::hsp::list_has_seqalign(hsp_list) {
-                let Some(ordinal) = db.included_ordinal(hsp_list.oid) else {
+                let ordinal = db
+                    .included_ordinal(hsp_list.oid)
+                    .or_else(|| db.outside_ordinal(hsp_list.oid));
+                let Some(ordinal) = ordinal else {
                     return false;
                 };
                 hsp_list.oid = ordinal;

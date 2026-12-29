@@ -223,7 +223,7 @@ impl ErrorAfterBatchReports {
 
     /// `error` of a batch whose Seq-aligns NCBI makes from the reads `reads` (as
     /// `common::database::batch_title_posts` takes them: the ordinal ids of the subjects of its
-    /// final hit lists that get a Seq-align, query by query in the order of each list), where it
+    /// final hit lists, query by query in the order of each list), where it
     /// is an `ErrorAfterBatchReports` of the read of one of them (`title_reads`): with the reads
     /// before the first of that one, which NCBI made before it failed.
     pub(crate) fn after_seq_aligns(

@@ -94,6 +94,10 @@ SM = f"-query {I}/strand_mixed_query.fa -subject {I}/s60k.fa"
 MLST = f"-query {I}/culling_abricate_query.fa -subject {I}/culling_abricate_genes.fa -ungapped -dust no" \
        " -word_size 32 -max_target_seqs 100000 -perc_identity 95 -evalue 1E-20"
 DCQ = f"-query {O}/dc_query.fasta -subject {O}/dc_subject.fasta"
+# Line RG-XT item imx-i32-walk-panic: the runtime inputs of prepare_runtime_inputs (150 bases against the 20,000-base
+# window of EDL933 they begin), scores near NCBI's limit for one letter and X-drops of 80000 bits.
+XD = f"-query {R}/imx_xd_q.fa -subject {R}/imx_xd_s.fa -reward 30000 -penalty -30000 -gapopen 90000 -gapextend 60000" \
+     " -xdrop_gap 80000 -xdrop_gap_final 80000"
 DC = f"{DCQ} -task dc-megablast"
 DVQ = f"-query {O}/dc_div_query.fasta -subject {O}/dc_div_subject.fasta"
 DV = f"{DVQ} -task dc-megablast"
@@ -628,6 +632,38 @@ _CASES += [
     ("g1.t2_intmax", f"{T2} -task megablast -gapopen 2147483647 -gapextend 2147483647 -outfmt 6", ""),
     ("g1.p_no_greedy_60k_30k", f"{P} -task megablast -no_greedy -reward 30000 -penalty -30000 -gapopen 60000 -gapextend 30000 -outfmt 6", ""),
     ("g1.p_no_greedy_intmax", f"{P} -task megablast -no_greedy -gapopen 2147483647 -gapextend 2147483647 -outfmt 6", ""),
+    # Line RG-XT item bn-intmax-debug (PD-LOSAT-NCBI-DEFECTS exception #2251): blastn's dynamic programming with
+    # gap costs whose sums pass Int4 in NCBI's loops; NCBI writes no hits there, and at 1073741823/1073741824 on
+    # this pair its loops write past their cells and it aborts (`realloc(): invalid next size`, exit status 134).
+    # NCBI's run is the same search at 100000000/100000000 (ORACLE_ARGV).
+    ("imx.p_mbng_sum1", f"{P} -task megablast -no_greedy -gapopen 1073741823 -gapextend 1073741824 -outfmt 6", ""),
+    ("imx.p_bn_intmax", f"{P} -task blastn -gapopen 2147483647 -gapextend 2147483647 -outfmt 6", ""),
+    ("imx.p_bn_sum1", f"{P} -task blastn -gapopen 1073741823 -gapextend 1073741824 -outfmt 6", ""),
+    ("imx.p_bn_5e8", f"{P} -task blastn -gapopen 500000000 -gapextend 500000000 -outfmt 6", ""),
+    ("imx.p_dc_intmax", f"{P} -task dc-megablast -gapopen 2147483647 -gapextend 2147483647 -outfmt 6", ""),
+    ("imx.p_dc_sum1", f"{P} -task dc-megablast -gapopen 1073741823 -gapextend 1073741824 -outfmt 6", ""),
+    ("imx.p_dc_5e8", f"{P} -task dc-megablast -gapopen 500000000 -gapextend 500000000 -outfmt 6", ""),
+    # The same item: gap costs between 2^30 and 2^31 (2 * (gapopen + gapextend) + gapextend), where NCBI's Int4
+    # sums fit, with scores near NCBI's limit for one letter (BlastScoreChk: INT2): NCBI's own run, as everywhere
+    # its sums fit. The *_edge cases take the smallest gap extensions NCBI's tables allow for their scores and
+    # gapopen + gapextend within 30000 of 2^30, where NCBI's MININT (-2^30) plus a match can reach the X-drop
+    # threshold.
+    ("imx.p_band_bn", f"{P} -task blastn -reward 24000 -penalty -32000 -gapopen 1000000000 -gapextend 30000000 -outfmt 6", ""),
+    ("imx.p_band_bn_edge", f"{P} -task blastn -reward 30000 -penalty -20000 -gapopen 1073663824 -gapextend 50000 -outfmt 6", ""),
+    ("imx.p_band_dc_edge", f"{P} -task dc-megablast -reward 24000 -penalty -32000 -gapopen 1073697824 -gapextend 24000 -outfmt 6", ""),
+    ("imx.p_band_bs_edge", f"{P} -task blastn-short -reward 30000 -penalty -20000 -gapopen 1073663824 -gapextend 50000 -outfmt 6", ""),
+    # The same band with the task's own scores: 1000000000/4 (2 * (gapopen + gapextend) + gapextend = 2000000012),
+    # where NCBI's sums fit and LOSAT's vector kernels (32-bit lanes) take the calls: NCBI's own run. (There NCBI
+    # asks for an untouched chunk of about 333 MB of address space per traceback row: a run under a 16 GB
+    # address-space limit crashes, an unlimited one writes these bytes.)
+    ("imx.p_bn_1e9_4", f"{P} -task blastn -gapopen 1000000000 -gapextend 4 -outfmt 6", ""),
+    # Line RG-XT item imx-i32-walk-panic (the same exception, the Owner's Q-IMX-TB=A): gap costs under the bound with
+    # preliminary and final X-drops of 80000 bits (raw about 1.5 x 10^9, where NCBI's MININT plus a match could pass
+    # its X-drop test) and scores of 30000, which the vector kernels decline: the scalar ports run NCBI's Int4 code with
+    # its traceback walk checked (dp_fits_int4). NCBI's own run, defined on these inputs (no cell is dropped).
+    ("imx.xd_bn", f"{XD} -task blastn -outfmt 6", ""),
+    ("imx.xd_dc", f"{XD} -task dc-megablast -outfmt 6", ""),
+    ("imx.xd_mbng", f"{XD} -task megablast -no_greedy -outfmt 6", ""),
 ]
 CASES = [(*case, *[""] * (5 - len(case))) for case in _CASES]
 # NCBI's arguments of the cases of an approved exception that is an argument (see above).
@@ -635,6 +671,11 @@ ORACLE_ARGV = {
     "culling.near_int4_max_2147483646": f"{CT} -culling_limit 2147483644 -outfmt 6",
     "culling.near_int4_max_2147483647": f"{CT} -culling_limit 2147483644 -outfmt 6",
     "g1.t2_intmax": f"{T2} -task megablast -gapopen 40000 -gapextend 40000 -outfmt 6",
+    # PD-LOSAT-NCBI-DEFECTS exception #2251: the same search at 100000000/100000000, where NCBI's Int4 sums fit
+    "g1.p_no_greedy_intmax": f"{P} -task megablast -no_greedy -gapopen 100000000 -gapextend 100000000 -outfmt 6",
+    "imx.p_mbng_sum1": f"{P} -task megablast -no_greedy -gapopen 100000000 -gapextend 100000000 -outfmt 6",
+    **{f"imx.p_{key}_{far}": f"{P} -task {task} -gapopen 100000000 -gapextend 100000000 -outfmt 6"
+       for key, task in (("bn", "blastn"), ("dc", "dc-megablast")) for far in ("intmax", "sum1", "5e8")},
 }
 
 
@@ -863,19 +904,27 @@ def generate_wm_inputs() -> None:
 
 def prepare_runtime_inputs() -> None:
     RUNTIME.mkdir(parents=True, exist_ok=True)
+    edl = genome("EDL933.fna")
     path = RUNTIME / "edl933_2m.fa"
-    expected = ">edl933_2m EDL933 1-2000000\n" + genome("EDL933.fna")[:2_000_000] + "\n"
+    expected = ">edl933_2m EDL933 1-2000000\n" + edl[:2_000_000] + "\n"
     if not path.exists() or path.read_text() != expected:
         path.write_text(expected)
     # The query of the ungapped.*.edl cases: EDL933 4,999,701-5,000,300 without the base at 4,999,821 and
     # with a transition at the 401st base of what is left.
-    window = genome("EDL933.fna")[4_999_700:5_000_300]
+    window = edl[4_999_700:5_000_300]
     piece = window[:120] + window[121:]
     piece = piece[:400] + {"A": "G", "G": "A", "C": "T", "T": "C"}[piece[400]] + piece[401:]
     path = RUNTIME / "edl_ungapped_q.fa"
     expected = ">edlq EDL933 4999701-5000300 with a deletion and a mismatch\n" + piece + "\n"
     if not path.exists() or path.read_text() != expected:
         path.write_text(expected)
+    # The inputs of the imx.xd_* cases: EDL933 3,000,001-3,020,000 and its first 150 bases.
+    window = edl[3_000_000:3_020_000]
+    for name, expected in (("imx_xd_q.fa", ">xdq EDL933 3000001-3000150\n" + window[:150] + "\n"),
+                           ("imx_xd_s.fa", ">xds EDL933 3000001-3020000\n" + window + "\n")):
+        path = RUNTIME / name
+        if not path.exists() or path.read_text() != expected:
+            path.write_text(expected)
 
 
 def expected_losat_bytes(frozen: bytes) -> bytes:

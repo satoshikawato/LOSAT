@@ -180,9 +180,10 @@ fn latest_bound(x: &Inputs<'_>) -> Option<i32> {
 /// step back: each range with positions starts at or past the last position of the one before.
 /// The maps need S never decreasing (module comment of `x_dc_latest.rs`, (vi)). A subject of
 /// `-db` with `-db_soft_mask` has the complement of its stored masks in their stored order
-/// (`subject_split.rs`), which can step back (masks stored 600-699 then 100-199); NCBI scans them
-/// in that order, and which cells its chains still hold after the step back depends on the order
-/// of their take-overs, so such a chunk goes to the chains. One pass over the chunk's ranges.
+/// (`subject_split.rs`), which can step back (masks stored 600-699 then 100-199): where one
+/// sequence has them out of order, every chunk of the search goes to the chains
+/// (`PrelimBatch::ranges_can_step_back`), and the chunks of every other search must ascend, which
+/// `run` checks here in debug builds.
 fn latest_ranges_ascend(x: &Inputs<'_>, template_length: usize) -> bool {
     if x.subject_seq_ranges.is_empty() {
         return true;
@@ -713,7 +714,7 @@ fn x_csr_run_ref<O: SeedOut>(
 ///   (`word_length > lut_word_length`) never runs, and the seed is the pair itself (`q_off0`,
 ///   `kmer_start`), as there. `new` checks the two lengths once.
 /// - the bounds test is `seed_of_pair`'s `||` of two tests without side effects; the subject's
-///   (`kmer_start + word > s_len`) depends on the word alone and is made once per word, before any
+///   (`kmer_start + word > s_range`) depends on the word alone and is made once per word, before any
 ///   pair of it (`run_with`).
 /// - the context is `context_for_offset`'s (`QueryContextIndex::x_context_with` with the form made
 ///   once per strip: the same answer for every offset), and `contexts[context]` is read with the
@@ -722,7 +723,6 @@ fn x_csr_run_ref<O: SeedOut>(
 #[derive(Clone, Copy)]
 struct DcPairs<'a> {
     word: usize,
-    s_len: usize,
     s_range: u32,
     contexts: &'a [QueryContext],
     index: &'a QueryContextIndex,
@@ -735,7 +735,6 @@ impl<'a> DcPairs<'a> {
         assert_eq!(word, x.two_stage.word_length(), "a discontiguous word");
         DcPairs {
             word,
-            s_len: x.s_len,
             s_range: s_range as u32,
             contexts: x.query_contexts,
             index: x.query_context_index,
@@ -767,7 +766,7 @@ impl<'a> DcPairs<'a> {
     ) {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
         // (the subject's half of the bounds test, the same for every pair of the word)
-        if kmer_start + self.word > self.s_len {
+        if kmer_start + self.word > self.s_range as usize {
             return;
         }
         self.seeds(form, run, kmer_start, out);
@@ -1022,8 +1021,10 @@ impl FoldTable for Latest<'_> {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:825-841
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:882-895,923-941
 /// Phase 2 (owner only): the rest of `pair_extend::extend_offset_pairs` for the seeds of one
-/// strip, in order, statement for statement for the diagonal hash in two-hit mode; the debug, trace
-/// and diagonal-array branches are outside the scope and left out, and the small-query
+/// strip, in order, statement for statement for the diagonal hash in two-hit mode, but for the insert
+/// window of a single word where `-window_size` is below the word length (`diag_hash_window` here,
+/// `window_size + 1` there; no seed is extended then: `x_dc_latest.rs`, module comment (v)); the debug,
+/// trace and diagonal-array branches are outside the scope and left out, and the small-query
 /// word extension (`small_na_word`) is out of the scope, so `s_TypeOfWord` checks the query
 /// masks only.
 ///
@@ -1155,7 +1156,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const MEMO: bool, const TRAC
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -1512,7 +1513,7 @@ fn fold_two_hit_on<const PT: bool, const LEAN: bool, T: FoldTable>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -1755,10 +1756,10 @@ fn seed_stage(
     fold_part: Option<part::FoldPart<'_>>,
 ) -> StageStats {
     // EXPERIMENT (LOSAT_X_DIAGLV2): the memo, kept by the strips folds only, made again from
-    // the bounds (the reference fold may have changed the table since the last stage).
+    // the bounds where the reference fold has changed the table since the last stage.
     let memo = !hash.x_last.is_empty();
     if memo {
-        hash.x_lv2_reset();
+        hash.x_lv2_begin();
     }
     let lists = seed_lean_on();
     match (lean_on(), memo) {
@@ -2097,13 +2098,17 @@ pub(super) fn run(
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISC", true);
     reach_lean(true);
     // EXPERIMENT (LOSAT_X_DCLATEST): the folds keep maps of the latest inserts (every chunk of
-    // the stage has the bounds, `latest_bound`), unless the chunk's scan ranges step back
-    // (`latest_ranges_ascend`: those go to the chains).
+    // the stage has the bounds, `latest_bound`), unless the search's scan ranges can step back
+    // (`PrelimBatch::ranges_can_step_back`): then every chunk goes to the chains, those that ascend
+    // too, because a later step back reads the cells they leave there.
     let latest = if latest_on() {
+        debug_assert!(
+            x.ranges_can_step_back || latest_ranges_ascend(x, disc.template_length),
+            "LOSAT_X_DCLATEST: scan ranges step back in a search whose ranges ascend"
+        );
         latest_bound(x).filter(|_| {
-            let ascend = latest_ranges_ascend(x, disc.template_length);
-            latest::count_stage(ascend);
-            ascend
+            latest::count_stage(!x.ranges_can_step_back);
+            !x.ranges_can_step_back
         })
     } else {
         None
@@ -2250,7 +2255,7 @@ fn fold_two_hit_array<const LEAN: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(

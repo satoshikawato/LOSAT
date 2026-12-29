@@ -123,6 +123,7 @@ impl RpsTraceback<'_> {
             context_0_valid,
         } = statistics;
         let program = redo.program;
+        let x_drop_final = self.x_drop_final_of(q_idx);
         let mut hit_list: Option<BlastpHitList> = None;
         let mut k_mark: Option<u32> = None;
         // The heap of redone matches that the Smith-Waterman redo's first alignment asks
@@ -152,15 +153,11 @@ impl RpsTraceback<'_> {
             let profile = self.letters.profile(list.oid, self.offsets, program)?;
             let length = profile.length();
             let consensus = profile.letters();
-            profile.freq_rows(redo.files, &mut scratch.freq_bytes, &mut scratch.ratios)?;
+            let freq_rows = profile.freq_rows(redo.files, &mut scratch.freq_bytes)?;
             profile.composition()?;
-            let Some(info) = PosMatrixInfo::new(
-                consensus,
-                &scratch.ratios,
-                redo.sbp,
-                SCALING_FACTOR,
-                kbp_psi,
-            ) else {
+            let Some(info) =
+                PosMatrixInfo::new(consensus, freq_rows, redo.sbp, SCALING_FACTOR, kbp_psi)
+            else {
                 anyhow::bail!(
                     "a profile whose position-based scaling for the composition-based statistics gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {program}"
                 );
@@ -197,10 +194,7 @@ impl RpsTraceback<'_> {
                 },
                 k.glibc_ln(),
                 (redo.gap_open, redo.gap_extend),
-                (
-                    redo.x_drop_final_bits,
-                    self.set_ups[q_idx as usize].x_drop_final,
-                ),
+                (redo.x_drop_final_bits, x_drop_final),
                 matrix,
                 std::mem::take(&mut scratch.gap),
             )
@@ -296,17 +290,15 @@ impl RpsTraceback<'_> {
                 );
             }
             hit_list
-                .get_or_insert_with(|| BlastpHitList::new(self.hitlist_size))
+                .get_or_insert_with(|| {
+                    BlastpHitList::on_array(self.hitlist_size, std::mem::take(&mut scratch.lists))
+                })
                 .update(hsp_list);
         }
         if let Some(hit_list) = hit_list.as_mut() {
             hit_list.sort_by_evalue();
         }
-        Ok(RpsTraced {
-            hit_list,
-            k_mark,
-            ..RpsTraced::default()
-        })
+        Ok(RpsTraced { hit_list, k_mark })
     }
 }
 

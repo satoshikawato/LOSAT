@@ -20,6 +20,8 @@ mod blastx_fast;
 mod blastx_fast_flat;
 #[path = "../blastx_flow.rs"]
 mod blastx_flow;
+#[path = "../blastx_gap_keep.rs"]
+mod blastx_gap_keep;
 #[path = "../blastx_hitbf.rs"]
 mod blastx_hitbf;
 #[path = "../blastx_range.rs"]
@@ -38,5 +40,7 @@ mod blastx_ungapped_short_link;
 mod blastx_unit_cap;
 #[path = "../blastx_wait_points.rs"]
 mod blastx_wait_points;
+#[path = "../blastx_worker_probe.rs"]
+mod blastx_worker_probe;
 #[path = "../run_local_blastx.rs"]
 mod run_local_blastx;

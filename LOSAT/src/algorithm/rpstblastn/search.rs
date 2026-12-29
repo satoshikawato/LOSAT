@@ -27,7 +27,7 @@ use crate::algorithm::blastx::query_setup::{
 use crate::algorithm::blastx::results::{Hsp, HspList};
 use crate::algorithm::blastx::runtime::BatchResults;
 use crate::algorithm::rps_search::engine::{
-    batch_gapped_k, RpsFrame, RpsQuery, RpsRun, RpsSearch, RpsWorkers, NUM_FRAMES,
+    batch_gapped_k, RpsFrame, RpsFrameSegs, RpsQuery, RpsRun, RpsSearch, RpsWorkers, NUM_FRAMES,
 };
 use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
@@ -123,7 +123,10 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         options: &ResolvedOptions,
         database: Option<&BlastxDatabase>,
         read: &mut QueryBatchReader<'_>,
-        diagnostics: &mut dyn Write,
+        (diagnostics, archive): (
+            &mut dyn Write,
+            Option<&crate::report::archive::ArchiveHandle>,
+        ),
         search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
         render: &mut BatchRender<'_>,
         take: &mut dyn FnMut(&mut dyn Write, &[FastaRecord], usize) -> Result<()>,
@@ -198,6 +201,13 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
                             Some(pool),
                         )?;
                         processed.set(processed.get() + queries.len());
+                        Ok(())
+                    },
+                    &mut || {
+                        // What the batch's RPS search wrote before its error.
+                        database
+                            .rps_failed_read_posts()
+                            .write(&mut **diagnostics.borrow_mut(), archive)?;
                         Ok(())
                     },
                 )
@@ -552,6 +562,7 @@ impl TranslatedRpsSearch {
                         .as_deref()
                         .expect("a searching batch has its score blocks"),
                     masked,
+                    &state.segs,
                     !crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt))
                         .is_some_and(crate::blastinput::app::ReportFormat::writes_seqaligns),
                 ));
@@ -601,6 +612,9 @@ impl TranslatedRpsSearch {
             };
             drop(run);
             drop(masks);
+            let moved_lengths = traced.moved_lengths();
+            // The run's queries of the batches before.
+            let mut before = 0;
             // Each batch's lists, or its error in NCBI's order (`RpsVolumeResults::batches`): the
             // volume's refusal before the cutoffs, which the first batch that searches it meets
             // (`searching` holds only batches with a valid frame), the first refusal of its
@@ -617,18 +631,20 @@ impl TranslatedRpsSearch {
                 };
                 let k_marks: Vec<Option<u32>> = lists.iter().map(|traced| traced.k_mark).collect();
                 // The query with the effective lengths of the batch's traceback set-up at the moved
-                // Lambda (`RpsTraced::moved_lengths`).
-                let moved = lists
-                    .iter()
-                    .enumerate()
-                    .find_map(|(query, traced)| Some((query, traced.moved_lengths?)));
+                // Lambda (`RpsVolumeResults::moved_lengths`).
+                let queries = before..before + lists.len();
+                before = queries.end;
+                let moved = (moved_lengths.iter())
+                    .find(|moved| queries.contains(&moved.query))
+                    .map(|moved| (moved.query - queries.start, moved));
                 let mut lists: Vec<Option<BlastpHitList>> = lists
                     .into_iter()
                     .map(|traced| {
                         let mut list = traced.hit_list;
                         if let Some(list) = list.as_mut() {
+                            // (The volume's search left the list with exactly its count,
+                            // `RpsTraceScratch::keep_exact`.)
                             shift_ordinal_ids(list, volumes.starts[index]);
-                            list.hsplist_array.truncate(list.hsplist_count);
                         }
                         list
                     })
@@ -759,8 +775,9 @@ struct RpsWindow {
 /// The events of a window in the reader's order (D1 of PS12s): each warning written (`warn`),
 /// each batch's search strategy request taken (`take`), then its results reported (`report`)
 /// with its records, from `searched` (one entry per batch, `search_window`); a batch that failed
-/// ends the replay with its error, after its request and the events before it, as it ended
-/// NCBI's loop of one batch at a time.
+/// ends the replay with its error, after its request, the events before it and what NCBI's
+/// search of it wrote before the error (`failed`), as it ended NCBI's loop of one batch at a
+/// time.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:193-208
 fn replay<T>(
@@ -769,6 +786,7 @@ fn replay<T>(
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
     take: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
     report: &mut dyn FnMut(&[FastaRecord], T) -> Result<()>,
+    failed: &mut dyn FnMut() -> Result<()>,
 ) -> Result<()> {
     let mut searched = searched.into_iter();
     for event in events {
@@ -777,10 +795,17 @@ fn replay<T>(
             RpsEvent::Batch(queries) => {
                 // The batch's request, before its search's result or error is looked at.
                 take(queries)?;
-                let results = searched
+                let results = match searched
                     .next()
                     .flatten()
-                    .expect("each batch up to the first that failed is searched")?;
+                    .expect("each batch up to the first that failed is searched")
+                {
+                    Ok(results) => results,
+                    Err(error) => {
+                        failed()?;
+                        return Err(error);
+                    }
+                };
                 report(queries, results)?;
             }
         }
@@ -792,12 +817,14 @@ fn replay<T>(
 /// NCBI's search of the batch alone holds (`search_window`).
 struct WindowBatch {
     prepared: PreparedQueryBatch,
+    /// The SEG intervals of the queries' frames.
+    segs: RpsFrameSegs,
     /// The frames' score blocks (`score_block`, after the first volume's files open) and search
     /// spaces (`effective_lengths`).
     parameters: Option<Vec<ContextParameters>>,
     /// The first unit's (the merged result's statistics), kept where a later unit's effective
     /// lengths replace them in `parameters`, or with those that its traceback's set-up moved
-    /// (`RpsTraced::moved_lengths`).
+    /// (`RpsVolumeResults::moved_lengths`).
     reported: Option<Vec<ContextParameters>>,
     /// Whether a volume searched the batch.
     searched: bool,
@@ -819,6 +846,7 @@ struct WindowBatch {
 impl WindowBatch {
     fn new(prepared: PreparedQueryBatch, queries: usize) -> Self {
         Self {
+            segs: RpsFrameSegs::new(prepared.contexts.len()),
             prepared,
             parameters: None,
             reported: None,
@@ -991,7 +1019,8 @@ fn unsearched_batch(
 /// statistics of their contexts (`score_block`, `effective_lengths`): BLASTX's layout of
 /// `sequence_start` holds each frame with letters between two sentinels at its context's offset;
 /// `masked` holds a frame's letters where a 26-column database masks some
-/// (`mask_unsupported_letters`). `-qcov_hsp_perc` reads the batch's first query's frames.
+/// (`mask_unsupported_letters`); `segs` the SEG intervals of each context. `-qcov_hsp_perc` reads
+/// the batch's first query's frames.
 /// `recount_identities` is false for the Seq-aligns as they are (outfmt 8, 9, 11, 12:
 /// `ReportFormat::writes_seqaligns`), which show the traceback's counts on the searched letters,
 /// not the formatter's counts on the letters as read (`traceback::formatter_identities`).
@@ -999,6 +1028,7 @@ pub(crate) fn frame_queries<'a>(
     prepared: &'a PreparedQueryBatch,
     parameters: &[ContextParameters],
     masked: &'a [Option<Vec<u8>>],
+    segs: &'a RpsFrameSegs,
     recount_identities: bool,
 ) -> Vec<RpsQuery<'a>> {
     let frame = |context: usize| -> RpsFrame<'a> {
@@ -1034,6 +1064,7 @@ pub(crate) fn frame_queries<'a>(
                 .map(|i| frame(query * NUM_FRAMES + i))
                 .collect(),
             batch_kbp,
+            segs: segs.frames_of(query),
         })
         .collect()
 }

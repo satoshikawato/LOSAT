@@ -135,109 +135,23 @@ fn blastn_hsp_scores_handles_left_of_record_and_wrapping() {
     };
     let s0 = blastn_hsp_scores(&hsp, 0, true);
     assert_eq!(s0.query_from, u64::from((-1202i32) as u32));
-    assert_eq!(s0.query_to, u64::from((-1003i32) as u32));
+    assert_eq!(s0.query_to_open, u64::from((-1002i32) as u32));
     assert_eq!(s0.query_sort_start, -1202);
-    assert_eq!(s0.subject_from, 9);
+    assert_eq!(s0.subject_sort_start, 9);
 
-    // Shifting by 1201 yields start = -1, len = 200: range wraps across 0 -> empty (1, 0),
-    // while signed sort start is min(u32::MAX, 198) as i32 == 198.
+    // Shifting by 1201 yields start = -1, len = 200: range wraps across 0 -> the empty
+    // `CRange<TSeqPos>`, which `GetMasterCoverage` swaps to From 2^32 - 2, ToOpen 0, while signed
+    // sort start is min(u32::MAX, 198) as i32 == 198.
     let s1 = blastn_hsp_scores(&hsp, 1201, true);
-    assert_eq!((s1.query_from, s1.query_to), (1, 0));
+    assert_eq!(
+        (s1.query_from, s1.query_to_open),
+        (u64::from(u32::MAX - 1), 0)
+    );
     assert_eq!(s1.query_sort_start, 198);
 
     // Shifting by 1205 lifts the ungapped HSP to record start 3 (>= 0), matching shift_to_records
-    // (1-based 4..=203 -> 0-based 3..=202).
+    // (1-based 4..=203 -> 0-based 3..=202, `ToOpen` 203).
     let s2 = blastn_hsp_scores(&hsp, 1205, true);
-    assert_eq!((s2.query_from, s2.query_to), (3, 202));
+    assert_eq!((s2.query_from, s2.query_to_open), (3, 203));
     assert_eq!(s2.query_sort_start, 3);
-}
-
-#[test]
-fn gapped_insert_subject_scores_throw_matches_qcovs_and_qcovus() {
-    use crate::algorithm::blastn::hsp::BlastnHspList;
-
-    let make = |q_off: i32, q_end: i32, s_start: usize, s_end: usize| BlastnHsp {
-        identity: 100.0,
-        length: (q_end - q_off) as usize,
-        mismatch: 0,
-        gapopen: 0,
-        q_start: 1,
-        q_end: 100,
-        s_start,
-        s_end,
-        e_value: 1e-20,
-        bit_score: 200.0,
-        num_ident: (q_end - q_off) as usize,
-        query_frame: 1,
-        query_length: 300,
-        q_idx: 0,
-        s_idx: 0,
-        raw_score: 200,
-        internal_q_offset_0: q_off,
-        internal_q_end_0: q_end,
-        internal_s_offset_0: s_start - 1,
-        internal_s_end_0: s_end,
-        internal_query_context_offset: 0,
-        gap_info: None,
-        num_positives: 0,
-    };
-
-    // Normal HSP first covering subject 1..=200, then class N HSP overlapping subject 50..=150:
-    // qcovs checks every HSP -> throws Dense_seg.cpp:235;
-    // qcovus skips the subject-covered second HSP -> does not throw.
-    let mut list_covered = BlastnHitList::new(10);
-    list_covered.update(BlastnHspList {
-        oid: 0,
-        query_index: 0,
-        hsps: vec![make(0, 200, 1, 200), make(-500, -400, 50, 150)],
-        best_evalue: 1e-20,
-    });
-    let exc = gapped_insert_subject_scores_throw(&list_covered, 0, 300, true, false).unwrap();
-    assert_eq!(exc.site().line, 235);
-    assert!(gapped_insert_subject_scores_throw(&list_covered, 0, 300, false, true).is_none());
-    assert!(gapped_insert_subject_scores_throw(&list_covered, 0, 0, true, true).is_none());
-
-    // Disjoint second HSP with class N throws for qcovus too.
-    let mut list_disjoint = BlastnHitList::new(10);
-    list_disjoint.update(BlastnHspList {
-        oid: 0,
-        query_index: 0,
-        hsps: vec![make(0, 200, 1, 200), make(-500, -400, 300, 400)],
-        best_evalue: 1e-20,
-    });
-    let exc2 = gapped_insert_subject_scores_throw(&list_disjoint, 0, 300, false, true).unwrap();
-    assert_eq!(exc2.site().line, 235);
-
-    // Partially covered B (51..=150) adds its uncovered subject range (101..=150) to
-    // `subj_rng_coll`, so class N C (121..=200) is partly covered and goes through `CAlnMap`
-    // without calling `GetSeqRange` on row 0 -> does not throw for `qcovus` (still throws for `qcovs`).
-    let mut list_chained_partial = BlastnHitList::new(10);
-    list_chained_partial.update(BlastnHspList {
-        oid: 0,
-        query_index: 0,
-        hsps: vec![
-            make(0, 100, 1, 100),
-            make(100, 200, 51, 150),
-            make(-500, -420, 121, 200),
-        ],
-        best_evalue: 1e-20,
-    });
-    assert!(
-        gapped_insert_subject_scores_throw(&list_chained_partial, 0, 300, false, true).is_none()
-    );
-    let exc3 =
-        gapped_insert_subject_scores_throw(&list_chained_partial, 0, 300, true, false).unwrap();
-    assert_eq!(exc3.site().line, 235);
-
-    // Class N as the first HSP calls `GetSeqRange` on row 0 immediately -> throws for `qcovus`.
-    let mut list_first_class_n = BlastnHitList::new(10);
-    list_first_class_n.update(BlastnHspList {
-        oid: 0,
-        query_index: 0,
-        hsps: vec![make(-500, -400, 1, 100), make(0, 100, 1, 100)],
-        best_evalue: 1e-20,
-    });
-    let exc4 =
-        gapped_insert_subject_scores_throw(&list_first_class_n, 0, 300, false, true).unwrap();
-    assert_eq!(exc4.site().line, 235);
 }

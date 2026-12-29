@@ -101,6 +101,7 @@ fn cutoff_query(letters: &[u8], search_space: i64) -> RpsQuery<'_> {
             first_query_length: letters.len() - 2,
         }],
         batch_kbp: kbp,
+        segs: &[],
     }
 }
 
@@ -692,6 +693,7 @@ fn the_reports_identities_count_the_letters_as_read() {
             first_query_length: letters.len(),
         }],
         batch_kbp: KarlinParams::default(),
+        segs: &[],
     };
     // Query 2..10 against profile 1..11: MKTAY / MKTAY, a gap of WW in the query, IAKQ / IAKQ.
     let mut aligned = hsp(1, 1e-5, 2, 10);
@@ -758,6 +760,7 @@ fn a_coverage_filter_that_removes_a_best_hsp_reorders_and_cuts_the_volumes_list(
             first_query_length: 100,
         }],
         batch_kbp: KarlinParams::default(),
+        segs: &[],
     };
     use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
     let list = |oid: u32, hsps: Vec<_>, best: f64| BlastpHspList {
@@ -950,6 +953,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
                 })
                 .collect(),
             batch_kbp: kbp,
+            segs: &[],
         })
         .collect();
     let run = RpsRun {
@@ -1128,6 +1132,109 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
         panic!("the run's queries are refused");
     };
     assert!(error.to_string().starts_with(scale_refusal), "{error}");
+}
+
+// Line ANONMEM, item ANON-RPSQ: rpsblast's search of a volume leaves every query's hit list with
+// an array of exactly its lists (`RpsTraceScratch::keep_exact`; the lists of all queries live
+// until the report), and the array the lists grew in stays with the worker, whose next query
+// (of this search and of the next) builds its list on it; the results are the same.
+#[test]
+fn a_volumes_hit_lists_leave_exact_and_the_worker_keeps_the_array() {
+    use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
+    let proteins = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/q40.faa"),
+    )
+    .unwrap();
+    let sequences: Vec<String> = proteins
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .map(|record| record.lines().skip(1).collect())
+        .collect();
+    // The windows of `units_of_contexts_give_the_results_of_the_search_in_order` as protein
+    // queries: the profiles' fragments, and two of other letters.
+    let letters: Vec<Vec<u8>> = [
+        (32, 0, 80),
+        (0, 0, 120),
+        (32, 60, 190),
+        (18, 300, 400),
+        (18, 380, 480),
+        (1, 10, 90),
+        (4, 1100, 1200),
+        (4, 1180, 1290),
+    ]
+    .iter()
+    .map(|&(record, start, end)| {
+        let sequence = &sequences[record];
+        encoded(&sequence[start.min(sequence.len())..end.min(sequence.len())])
+    })
+    .collect();
+    let options = RpsSearch::default();
+    let gumbel = crate::stats::spouge::lookup_protein_gumbel_params(
+        &crate::config::ProteinScoringSpec::default(),
+        1_000_000,
+    )
+    .unwrap();
+    let run = RpsRun {
+        queries: letters
+            .iter()
+            .map(|letters| cutoff_query(letters, 20_000_000))
+            .collect(),
+        cutoff_subject_length: 180,
+        ..x_drop_run(&gumbel, &options, 15.0, 25.0)
+    };
+    let (dir, db) = rps_mini("exact");
+    let volumes = RpsVolumeSet::of(&db);
+    let volume = &volumes.volumes[0];
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    let Ok(files) = setup.reopen(volume, false).unwrap() else {
+        panic!("rps_mini opens");
+    };
+    let consensus = ProfileLetters::new(&setup, volume, 0);
+    let workers = RpsWorkers::new(1);
+    let search = || {
+        run.search_volume(
+            &files,
+            &consensus,
+            &crate::utils::threading::SearchPool::x_serial(),
+            &workers,
+        )
+    };
+    let kept = || {
+        let free = workers.free.lock().unwrap();
+        assert_eq!(free.len(), 1);
+        let lists = &free[0].trace.lists;
+        assert!(lists.is_empty());
+        // NCBI's first reservation of the pointer array: 100 lists.
+        assert!(lists.capacity() >= 100, "{}", lists.capacity());
+        lists.as_ptr()
+    };
+    let shown = |results: RpsVolumeResults| -> Vec<String> {
+        let mut with_hits = 0;
+        let lines: Vec<String> = results
+            .searched
+            .into_iter()
+            .map(|result| {
+                let traced = result
+                    .expect("every query is searched")
+                    .expect("every search ends");
+                if let Some(hit_list) = traced.hit_list.as_ref() {
+                    assert_eq!(hit_list.hsplist_array.len(), hit_list.hsplist_count);
+                    assert_eq!(hit_list.hsplist_array.capacity(), hit_list.hsplist_count);
+                    with_hits += 1;
+                }
+                format!("{:?} {:?}", traced.hit_list, traced.k_mark)
+            })
+            .collect();
+        assert!(with_hits >= 1, "{lines:?}");
+        lines
+    };
+    let first = shown(search());
+    assert!(first[0].starts_with("Some(BlastpHitList"), "{}", first[0]);
+    let array = kept();
+    assert_eq!(shown(search()), first);
+    assert_eq!(kept(), array);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 // Line RL4 item rps-later-batch-search-refusal-reports: the volume's refusal before the queries'
@@ -1493,38 +1600,39 @@ fn the_traceback_set_up_reads_the_lambdas_that_the_e_values_left() {
         let after = run.lambda_after(at);
         (after, run.traceback_set_ups(after, at, costs, first))
     };
+    // Each query's X-drop in its batch's set-up at the moved Lambda; nothing is held where no
+    // Lambda moved.
     let raw = |last: f64, block: Option<&BlastGumbelBlk>, scale: i32| {
         let (after, set_ups) = set_ups(last, block, scale, (0, 0));
         assert!(set_ups
             .iter()
-            .all(|set_up| set_up.moved_lengths.is_none() && set_up.refused.is_none()));
-        let raw: Vec<i32> = set_ups
-            .iter()
-            .map(|set_up| set_up.x_drop_final / scale)
-            .collect();
+            .all(|set_up| set_up.lengths.is_none() && set_up.refused.is_none()));
+        let x_drop = |query| MovedSetUp::of(&set_ups, query).map(|own| own.x_drop_final / scale);
+        let raw: Vec<i32> = (0..4).filter_map(x_drop).collect();
+        assert_eq!(set_ups.len() * 2, raw.len());
         (after, raw)
     };
     let up = 0.267 / 531.0 * 531.0;
     assert!(up > 0.267);
-    assert_eq!(raw(25.0, Some(&gumbel), 100), (0.267, vec![64; 4]));
+    assert_eq!(raw(25.0, Some(&gumbel), 100), (0.267, vec![]));
     // 65 raw at 0.267, 64 at the moved Lambda, which is the smallest only where it is alone.
     let edge = 25.037_972_434_627_96;
-    assert_eq!(raw(edge, None, 531), (up, vec![65; 4]));
+    assert_eq!(raw(edge, None, 531), (up, vec![]));
     assert_eq!(raw(edge, Some(&gumbel), 531), (up, vec![64, 64, 65, 65]));
     // A Lambda that moves down is the smallest of any batch.
     let edge = 15.793_182_612_611_48;
     let down = 0.267 / 1033.0 * 1033.0;
     assert!(down < 0.267);
-    assert_eq!(raw(edge, None, 1033), (down, vec![40; 4]));
+    assert_eq!(raw(edge, None, 1033), (down, vec![]));
     assert_eq!(raw(edge, Some(&gumbel), 1033), (down, vec![41; 4]));
     // NCBI BLAST+ 2.17.0's values (rps_mini at the scales 100 and 531, `-dbsize`).
     let moved = |block: Option<&BlastGumbelBlk>, scale: i32| {
         let (_, set_ups) = set_ups(25.0, block, scale, (66_612_722_295_906, 3));
-        let lengths = |set_up: &TracebackSetUp| {
-            set_up.moved_lengths.map(|moved| {
+        let lengths = |set_up: &MovedSetUp| {
+            set_up.lengths.map(|moved| {
                 let lengths = moved.lengths;
                 (
-                    moved.context,
+                    (moved.query, moved.context),
                     lengths.length_adjustment,
                     lengths.eff_searchsp,
                 )
@@ -1532,15 +1640,15 @@ fn the_traceback_set_up_reads_the_lambdas_that_the_e_values_left() {
         };
         set_ups.iter().map(lengths).collect::<Vec<_>>()
     };
-    let at_531 = Some((0, 210, 12_523_191_791_511_888));
-    assert_eq!(moved(Some(&gumbel), 531), [None, at_531, at_531, None]);
-    assert_eq!(moved(Some(&gumbel), 100), [None; 4]);
-    assert_eq!(moved(None, 531), [None; 4]);
+    let at_531 = |query| Some(((query, 0), 210, 12_523_191_791_511_888));
+    assert_eq!(moved(Some(&gumbel), 531), [at_531(1), at_531(2)]);
+    assert!(moved(Some(&gumbel), 100).is_empty());
+    assert!(moved(None, 531).is_empty());
 }
 
-// `RpsTraced::moved_lengths` reach the reports only from a batch in which a query's preliminary
-// list had an HSP (row `db.rpstbn.s531.dbsize.e101.0`: also where the e-values then drop every
-// one); so does the set-up's refusal (`TracebackSetUp::refused`), which only such a batch meets.
+// `RpsVolumeResults::moved_lengths` holds the lengths only of a batch in which a query's
+// preliminary list had an HSP (row `db.rpstbn.s531.dbsize.e101.0`: also where the e-values then
+// drop every one); only such a batch meets the set-up's refusal (`MovedSetUp::refused`).
 #[test]
 fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
     use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
@@ -1592,31 +1700,33 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
             prelim_evalue: evalue,
             ..base
         };
-        run.search_volume(
+        let results = run.search_volume(
             &files,
             &consensus,
             &crate::utils::threading::SearchPool::x_serial(),
             &RpsWorkers::new(1),
-        )
-        .batches(run.batches)
-        .into_iter()
-        .map(|batch| match batch {
-            Ok(traced) => traced
-                .iter()
-                .map(|query| {
-                    let hits = if query.hit_list.is_some() {
-                        "hits"
-                    } else {
-                        "-"
-                    };
-                    let moved = query.moved_lengths.is_some();
-                    format!("{hits} {moved}")
-                })
-                .collect::<Vec<_>>()
-                .join(", "),
-            Err(error) => error.to_string(),
-        })
-        .collect()
+        );
+        let moved_lengths = results.moved_lengths();
+        let mut query_of = 0..;
+        (results.batches(run.batches).into_iter())
+            .map(|batch| match batch {
+                Ok(traced) => traced
+                    .iter()
+                    .zip(&mut query_of)
+                    .map(|(query, number)| {
+                        let hits = if query.hit_list.is_some() {
+                            "hits"
+                        } else {
+                            "-"
+                        };
+                        let moved = moved_lengths.iter().any(|moved| moved.query == number);
+                        format!("{hits} {moved}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                Err(error) => error.to_string(),
+            })
+            .collect()
     };
     // A Lambda that moves at rps_mini's scale of 100, and one that does not.
     let moves = 0.438_973_494_774_893_1;

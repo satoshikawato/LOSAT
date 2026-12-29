@@ -8,7 +8,7 @@
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
 
-use super::engine::{MovedLengths, RpsQuery, TracebackSetUp};
+use super::engine::{MovedSetUp, RpsQuery};
 use super::profile::{ProfileRead, RowAfter};
 use super::redo::RpsQueryStats;
 use super::rescale::{residue_probabilities, rps_rescale_pssm};
@@ -47,8 +47,10 @@ pub(crate) struct RpsTraceback<'a> {
     /// The gap costs at the scale.
     pub(crate) gap_open: i32,
     pub(crate) gap_extend: i32,
-    /// Each query's set-up: its final X-drop and effective lengths (`RpsRun::traceback_set_ups`).
-    pub(crate) set_ups: Vec<TracebackSetUp>,
+    /// The final X-drop at the scale of a batch whose set-up reads the table's Lambda.
+    pub(crate) x_drop_final: i32,
+    /// The set-ups of the batches that read a moved one (`RpsRun::traceback_set_ups`).
+    pub(crate) set_ups: Vec<MovedSetUp>,
     /// The `.aux` matrix (`RpsRun::matrix`).
     pub(crate) matrix: crate::config::ScoringMatrix,
     /// `kbp_gap_std` (the table's values of the `.aux` matrix and gap costs), whose K each list
@@ -75,12 +77,17 @@ pub(crate) struct RpsTraceback<'a> {
 pub(crate) struct RpsTraceScratch {
     pub(super) gap: PssmGapScratch,
     pub(super) pssm: QueryPssm,
-    /// The frequency ratios of the profile being redone.
-    pub(super) ratios: Vec<[f64; 28]>,
-    /// The bytes of those rows as the `.freq` file holds them.
+    /// The frequency-ratio rows of the profile being redone, as the `.freq` file holds them
+    /// (`TracebackProfile::freq_rows` reads the ratios from these bytes).
     pub(super) freq_bytes: Vec<u8>,
     /// The Smith-Waterman redo's memory (`-use_sw_tback`).
     pub(super) sw: PssmSwScratch,
+    /// The array that the next query's hit list is built on (`BlastpHitList::on_array`): the
+    /// array of the worker's last hit list, emptied (`keep_exact`), whose reservations (NCBI's
+    /// pointer array, 100 lists and doubling up to the hit list size) the next list then makes
+    /// in memory already allocated. A trace that fails drops its list and the array with it;
+    /// the next list reserves anew.
+    pub(super) lists: Vec<BlastpHspList>,
 }
 
 impl RpsTraceScratch {
@@ -88,26 +95,40 @@ impl RpsTraceScratch {
         Self {
             gap: PssmGapScratch::new(),
             pssm: QueryPssm::new(Vec::new()),
-            ratios: Vec::new(),
             freq_bytes: Vec::new(),
             sw: PssmSwScratch::new(),
+            lists: Vec::new(),
         }
+    }
+
+    /// A traced query's hit list in its final form (`finish_volume_list`,
+    /// `hit_list_to_seqalign_scores`) leaves with an array of exactly its `hsplist_count` lists
+    /// (one allocation of the size), and the array it was built on (`lists`) comes back here
+    /// emptied for the worker's next query. The final lists of all queries live until the
+    /// report; the working array, with the reservations of the list's growth, stays the
+    /// worker's. The lists past `hsplist_count` (none in practice) are dropped, as the cut to the
+    /// count after the volume dropped them before. Lists, order and counts are unchanged; only the
+    /// capacity changes, which no reader reads.
+    // No NCBI counterpart: memory only. NCBI keeps the hit list's `hsplist_array` of pointers as
+    // it grew; LOSAT's lists are held by value, so their array is cut to the count here.
+    pub(super) fn keep_exact(&mut self, hit_list: &mut BlastpHitList) {
+        let mut kept = std::mem::take(&mut hit_list.hsplist_array);
+        kept.truncate(hit_list.hsplist_count);
+        // One allocation of the size, and one move of the lists (`append` copies them as a
+        // block and leaves `kept` empty with its memory).
+        let mut exact = Vec::with_capacity(kept.len());
+        exact.append(&mut kept);
+        hit_list.hsplist_array = exact;
+        self.lists = kept;
     }
 }
 
 /// The final hit list of a query and the profile of the last list, in the stream's order
 /// (`stream_lists`), that wrote its K (without composition-based statistics, the highest profile
 /// whose rescaled PSSM exists): the K the query's batch may print (`batch_gapped_k`).
-#[derive(Default)]
 pub(crate) struct RpsTraced {
     pub(crate) hit_list: Option<BlastpHitList>,
     pub(crate) k_mark: Option<u32>,
-    /// Whether the query's preliminary e-values moved its batch's Lambda (`RpsRun::lambda_after`).
-    pub(crate) moves_lambda: bool,
-    /// The effective lengths that the traceback's set-up of the batch leaves in the query's first
-    /// valid context, which the reports print, where they are computed at the moved Lambda
-    /// (`RpsVolumeResults::batches`).
-    pub(crate) moved_lengths: Option<MovedLengths>,
 }
 
 /// The letters of a query's contexts without their sentinels, in the context order (NCBI's
@@ -275,6 +296,12 @@ impl RpsTraceback<'_> {
             .expect("read where the volume's traceback has no redo")
     }
 
+    /// The final X-drop at the scale of the batch of the query `q_idx`.
+    pub(super) fn x_drop_final_of(&self, q_idx: u32) -> i32 {
+        MovedSetUp::of(&self.set_ups, q_idx as usize)
+            .map_or(self.x_drop_final, |set_up| set_up.x_drop_final)
+    }
+
     /// The traceback of the query of letters `query` (without sentinels) and index `q_idx` from
     /// its preliminary hit list.
     ///
@@ -306,11 +333,12 @@ impl RpsTraceback<'_> {
         if let Some(redo) = self.redo.as_ref() {
             // Without the Gumbel block the redo reads context 0's search space (the redo's copy
             // of the query information keeps it, blast_traceback.c:1238-1245).
+            let moved = MovedSetUp::of(&self.set_ups, q_idx as usize);
             let statistics = RpsQueryStats {
                 batch_kbp: &query.batch_kbp,
-                stats: match self.set_ups[q_idx as usize].moved_lengths {
+                stats: match moved.and_then(|set_up| set_up.lengths) {
                     // (With the Gumbel block only the Smith-Waterman redo reads the space.)
-                    Some(moved) if moved.context == 0 => {
+                    Some(moved) if (moved.query, moved.context) == (q_idx as usize, 0) => {
                         EvalueStats::new(gumbel, moved.lengths.eff_searchsp)
                     }
                     _ => first.stats(gumbel),
@@ -324,7 +352,10 @@ impl RpsTraceback<'_> {
                     redo,
                     lists,
                     &buffer,
-                    FrameSubject { frames: &frames },
+                    FrameSubject {
+                        frames: &frames,
+                        segs: query.segs,
+                    },
                     q_idx,
                     statistics,
                     scratch,
@@ -343,6 +374,7 @@ impl RpsTraceback<'_> {
         }
         let probabilities = residue_probabilities(letters);
         let frames = frame_letters(query);
+        let x_drop_final = self.x_drop_final_of(q_idx);
         let mut hit_list: Option<BlastpHitList> = None;
         let mut k_mark: Option<u32> = None;
         for list in lists {
@@ -375,7 +407,7 @@ impl RpsTraceback<'_> {
                         },
                         gap_open: self.gap_open,
                         gap_extend: self.gap_extend,
-                        x_drop_final: self.set_ups[q_idx as usize].x_drop_final,
+                        x_drop_final,
                         contained_before: true,
                         matrix: self.matrix,
                         reads: Some(&reads),
@@ -412,7 +444,7 @@ impl RpsTraceback<'_> {
                         subject: TraceSubject::One(letters),
                         gap_open: self.gap_open,
                         gap_extend: self.gap_extend,
-                        x_drop_final: self.set_ups[q_idx as usize].x_drop_final,
+                        x_drop_final,
                         contained_before: false,
                         matrix: self.matrix,
                         reads: Some(&reads),
@@ -438,17 +470,15 @@ impl RpsTraceback<'_> {
                 continue;
             }
             hit_list
-                .get_or_insert_with(|| BlastpHitList::new(self.hitlist_size))
+                .get_or_insert_with(|| {
+                    BlastpHitList::on_array(self.hitlist_size, std::mem::take(&mut scratch.lists))
+                })
                 .update(hsp_list);
         }
         if let Some(hit_list) = hit_list.as_mut() {
             hit_list.sort_by_evalue();
         }
-        Ok(RpsTraced {
-            hit_list,
-            k_mark,
-            ..RpsTraced::default()
-        })
+        Ok(RpsTraced { hit_list, k_mark })
     }
 
     /// `s_HSPListPostTracebackUpdate` of one list: the roles switched back, then each HSP's

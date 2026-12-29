@@ -49,6 +49,7 @@ use std::sync::atomic::AtomicU64;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 use super::{x_few_subj, MAX_DBSEQ_LEN};
+use crate::algorithm::blastn::x_ungap_count::{self, SeedBound};
 
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
@@ -61,11 +62,11 @@ use super::{
     COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
-use crate::algorithm::blastn::alignment::x_greedy_prelim::XPrelimSubject;
+use crate::algorithm::blastn::alignment::x_greedy_prelim::{hard_letters, XPrelimSubject};
 use crate::algorithm::blastn::coordination::{collect_lowercase_masks, LookupTables};
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLookup};
 use crate::algorithm::blastn::x_subject_store::x_blastna_into;
-use crate::blastinput::db_mask::MaskKind;
+use crate::blastinput::db_mask::ResolvedMask;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::utils::threading::SearchPool;
 
@@ -167,14 +168,14 @@ pub(super) struct PrelimBatch<'a> {
     /// The subject best-hit filter (`-subject_besthit`).
     pub(super) subject_besthit: bool,
     /// The subject's masks: its lowercase masks (`-lcase_masking`); with `-db_soft_mask` or
-    /// `-db_hard_mask`, the database, the algorithm whose masks a database sequence's search reads
-    /// and the kind, and the first error of those reads by ordinal id (the batch returns it after
-    /// the preliminary stage). The same cell holds the chunk-merge refusals
-    /// (`record_batch_chunk_merge_error`) and the out-of-memory report of a full list of initial
-    /// hits (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
+    /// `-db_hard_mask`, the database and the masking (the algorithm whose masks a database
+    /// sequence's search reads, and the kind), and the first error of those reads by ordinal id
+    /// (the batch returns it after the preliminary stage). The same cell holds the chunk-merge
+    /// refusals (`record_batch_chunk_merge_error`) and the out-of-memory report of a full list of
+    /// initial hits (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
     /// (`ErrorAt`, `record_first_error`).
     pub(super) lcase_masking: bool,
-    pub(super) db_mask: Option<(&'a database::BlastnDatabase, i32, MaskKind)>,
+    pub(super) db_mask: Option<(&'a database::BlastnDatabase, &'a ResolvedMask)>,
     /// The database's ordinal-to-OID map (`None` for a prepared `-subject` set, where the subject
     /// index is already its sequence number), used to name a sequence by OID in chunk-merge
     /// refusals (`record_batch_chunk_merge_error`).
@@ -252,6 +253,14 @@ pub(super) struct ScanBatch<'a> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742 (the same at
     /// 910-912)
     pub(super) exact_ungapped: bool,
+    /// LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`): the bound of the seeds of a table that is
+    /// not two-stage (the key is the whole word, `safe_k` letters) under the exact extension,
+    /// built once from the matrix (`ScanBatch::seed_bound_of`) and read through a reference, so that
+    /// the copy of these values for a subject with statistics of its own (`special_subject`) leaves its
+    /// table where it is; `None` with the switch off, with a two-stage table, with the
+    /// approximate extension, and with the trace lines or the debug window, which print each
+    /// extension's score (the debug counters count a rejected seed as a failed extension).
+    pub(super) seed_bound: Option<&'a SeedBound>,
     /// The words: the word size capped at 31 letters (`safe_k`, the na tables' word), the word and
     /// lookup word lengths (the two-stage table's, else `safe_k`), the scan step, the off-diagonal
     /// range, the window and whether it is a two-hit search, the size at which a batch of offset
@@ -287,7 +296,12 @@ pub(super) struct ScanBatch<'a> {
     pub(super) diag_mask: isize,
     pub(super) diag_array_size: usize,
     pub(super) diag_hash_window: i32,
+    /// `diag_hash_window` for the insert of a single word in two-hit mode, where NCBI has raised a
+    /// negative Delta to 0 (`pair_extend::extend_pairs_in`).
+    pub(super) single_word_window: i32,
     pub(super) diag_window: i32,
+    /// Whether a chunk's scan ranges can step back (`PrelimBatch::ranges_can_step_back`).
+    pub(super) ranges_can_step_back: bool,
     /// The diagnostics: BLEMIR_DEBUG, LOSAT_DEBUG_BLASTN and either of them (the debug counters),
     /// the trace lines, the debug window, any of these (`diagnostics`), the minimum ungapped score
     /// that the debug window's lines print, and the LOSAT_TIMING counters (`None` when timing is
@@ -315,9 +329,65 @@ pub(super) struct SpecialFinders<'a> {
     pub(super) neg_window: bool,
 }
 
+impl PrelimBatch<'_> {
+    /// Whether the scan ranges of a chunk of the search can step back (a range that starts before
+    /// the end of one scanned earlier), decided once for the search. Only a database's stored
+    /// masks read as soft ranges (`-db_soft_mask`) can, where a sequence has them out of order
+    /// (`ResolvedMask::soft_ranges_go_back`): their complement keeps the order they are stored in
+    /// (`subject_split::complement_masks`). Every other chunk's ranges ascend:
+    /// - masks in the order of their start, also touching, overlapping or nested ones, have a
+    ///   complement whose ranges with letters ascend, also when they are cut for the chunks of a
+    ///   long subject (`subject_split::masks_in_start_order`);
+    /// - an unmasked chunk has one range, itself (`SubjectSplitState::next_chunk`);
+    /// - so has a chunk of `-db_hard_mask` (`next_hard_chunk`; a database whose masks are out of
+    ///   order is refused with it, and the diagonal offset moves on after each chunk);
+    /// - the lower-case masks of `-subject` are collected in one pass over the searched letters
+    ///   (`collect_lowercase_masks`, after `-subject_loc` took its interval), so they are apart and
+    ///   in order, and `build_subject_seq_ranges_from_masks` starts each range at the last letter
+    ///   of the mask before it, past the last position scanned in the range before.
+    ///
+    /// After a step back, what NCBI's scan finds depends on the dead cells that every earlier chunk
+    /// of the search left on the diagonal hash's chains, so the answer is the search's, not a
+    /// chunk's.
+    pub(super) fn ranges_can_step_back(&self) -> bool {
+        self.db_mask
+            .is_some_and(|(_, mask)| mask.soft_ranges_go_back())
+    }
+}
+
 impl<'a> ScanBatch<'a> {
-    /// The word finder's values of `batch` with its lookup tables `tables`.
-    pub(super) fn new(batch: &'a PrelimBatch<'a>, tables: &'a LookupTables) -> Self {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742
+    /// `ScanBatch::exact_ungapped` of `batch` with a word of `word_length` letters.
+    fn exact_ungapped_of(batch: &PrelimBatch<'_>, word_length: usize) -> bool {
+        batch.matrix_only || word_length < 11
+    }
+
+    /// No NCBI counterpart: `ScanBatch::seed_bound` of `batch` with its lookup tables `tables`, for
+    /// the caller of `new` to hold.
+    pub(super) fn seed_bound_of(
+        batch: &PrelimBatch<'_>,
+        tables: &LookupTables,
+    ) -> Option<SeedBound> {
+        let safe_k = batch.effective_word_size.min(31);
+        if tables.two_stage_lookup.is_none()
+            && Self::exact_ungapped_of(batch, safe_k)
+            && !batch.blastn_trace_enabled
+            && batch.debug_window.is_none()
+            && x_ungap_count::seed_bound_on()
+        {
+            SeedBound::new(safe_k, batch.score_matrix)
+        } else {
+            None
+        }
+    }
+
+    /// The word finder's values of `batch` with its lookup tables `tables` and its bound of the
+    /// seeds (`seed_bound_of`).
+    pub(super) fn new(
+        batch: &'a PrelimBatch<'a>,
+        tables: &'a LookupTables,
+        seed_bound: Option<&'a SeedBound>,
+    ) -> Self {
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_nalookup.h:131-156
         let two_stage_lookup_ref = tables.two_stage_lookup.as_ref();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:166-233
@@ -333,7 +403,7 @@ impl<'a> ScanBatch<'a> {
         let window_size = batch.window_size;
         let two_hits = window_size > 0;
         let debug_enabled = batch.debug_mode || batch.blastn_debug;
-        let exact_ungapped = batch.matrix_only || word_length < 11;
+        let exact_ungapped = Self::exact_ungapped_of(batch, word_length);
         ScanBatch {
             batch,
             two_stage_lookup_ref,
@@ -350,6 +420,7 @@ impl<'a> ScanBatch<'a> {
             score_matrix: batch.score_matrix,
             nucl_score_table: batch.nucl_score_table,
             exact_ungapped,
+            seed_bound,
             safe_k,
             word_length,
             lut_word_length,
@@ -396,8 +467,12 @@ impl<'a> ScanBatch<'a> {
             } else {
                 diag_hash_insert_window(window_size, batch.scan_range, word_length)
             },
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:858, 939-941
+            single_word_window: diag_hash_insert_window(window_size, batch.scan_range, word_length)
+                .max(window_size as i32 + 1),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:668
             diag_window: window_size as i32,
+            ranges_can_step_back: batch.ranges_can_step_back(),
             debug_mode: batch.debug_mode,
             blastn_debug: batch.blastn_debug,
             debug_enabled,
@@ -602,18 +677,20 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         // through `pair_extend::extend_offset_pairs`, for a two-stage table,
         // `na_scan::scan_na_lookup` for the other tables) skip the walk of
         // a bucket whose cells all lie below the level bound, unless diagnostics print what
-        // they read.
+        // they read (the walk is what they print). It has no rule of its own, so it is not
+        // recorded (`LOSAT_X_REACH`): the diagonal array (`use_array_indexing`, NCBI's other
+        // structure) has no chain to walk. With LOSAT_X_STATS the chunks that read the diagonal
+        // hash are counted, with the bounds or without (`x_diag_lv::print_summary`).
         let x_lv_ref = diag_hash.x_lv_on() && !scan.diagnostics;
-        // The sides are recorded only when LOSAT_X_REACH is set (`xreach::recording`, one test for
-        // the two marks of every chunk).
-        if crate::utils::xreach::recording() && diag_hash.x_lv_on() {
-            crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV", !use_array_indexing && x_lv_ref);
-            // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
-            // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read
-            // the memo (the strips stage of dc-megablast records its own side).
-            if x_diag_lv::lv2_on() {
-                crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV2", false);
-            }
+        if crate::utils::xstats::on() && !use_array_indexing {
+            x_diag_lv::x_count_chunk(x_lv_ref);
+        }
+        // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
+        // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read the memo (the
+        // strips stage of dc-megablast records its own side). Recorded only when LOSAT_X_REACH is
+        // set (`xreach::recording`, one test for every chunk).
+        if crate::utils::xreach::recording() && diag_hash.x_lv_on() && x_diag_lv::lv2_on() {
+            crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV2", false);
         }
         if use_array_indexing {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:145-149
@@ -643,7 +720,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             hit_len_array.clear();
         }
 
-        if s_len < batch.effective_word_size {
+        if s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
             advance_diag_table_offset(
                 &mut subject_scratch.diag_table_offset,
@@ -708,6 +785,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     small_na_word: !scan.small_na_compressed_query.is_empty(),
                     diagnostics: scan.diagnostics,
                     one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
+                    ranges_can_step_back: scan.ranges_can_step_back,
                     timing: scan.timing_ref,
                 },
                 diag_hash,
@@ -792,6 +870,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     score_matrix: scan.score_matrix,
                     nucl_score_table: scan.nucl_score_table,
                     exact_ungapped: scan.exact_ungapped,
+                    seed_bound: scan.seed_bound,
                     diag_offset,
                     diag_hash_window: diag_hash_insert_window(
                         scan.window_size,
@@ -953,7 +1032,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // The initial hits sorted by score for the gapped loop, or grouped by query for its
     // query group tasks (LOSAT_X_QGROUPPAR), and counted
     // (`prelim_hsp_list::sort_ungapped_hits_for_gapped`).
-    let (x_counts, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+    let (x_census, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         ungapped_hits,
         batch.query_contexts,
         batch.x_qgroup_batch,
@@ -992,7 +1071,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     prelim_hsp_list::gapped_hsp_list(
         &gapped,
         &prelim_hsp_list::GappedDrive {
-            x_counts: &x_counts,
+            x_census: &x_census,
             x_order: &x_order,
             gapped_start_time,
         },
@@ -1121,14 +1200,14 @@ pub(super) type ErrorCell = std::sync::Mutex<Option<(ErrorAt, anyhow::Error)>>;
 /// No NCBI counterpart: keeps `error`, met at `at`, in the batch's error cell
 /// (`PrelimBatch::db_mask_error`) unless it holds one met at a smaller `ErrorAt` (an earlier
 /// subject by ordinal id, or an earlier chunk of the same subject), so that the error reported is
-/// the first the one-thread search meets whatever order the threads take. The one-thread loop
-/// stops a subject at its first refused merge, while the threads search a batch of its chunks
-/// before they merge them, so the out-of-memory report of a later chunk can come first; by
-/// subject alone the report of such a subject would change with the thread count. No two errors
-/// have one `ErrorAt`: a full list's chunk is not merged (its list is empty), a failed read ends
-/// the subject before its chunks, and a subject's chunks start at increasing offsets, but for hard
-/// ranges that start in one byte of packed letters (`next_hard_chunk`), where every chunk but the
-/// last holds fewer than 4 letters, less than a word, so it has no hits and no error.
+/// the first the one-thread search meets whatever order the threads take. The one-thread loop stops
+/// a subject at its first refused merge, while the threads search a batch of its chunks before they
+/// merge them, so the out-of-memory report of a later chunk can come first; by subject alone the
+/// report of such a subject would change with the thread count. No two different errors have one
+/// `ErrorAt`: a full list's chunk is not merged (its list is empty), a failed read ends the subject
+/// before its chunks, and a subject's chunks start at increasing offsets, but for hard ranges that
+/// start in one byte of packed letters (`next_hard_chunk`), where every chunk but the last holds
+/// fewer than 4 letters, less than a word, so it has no hits and no error.
 pub(super) fn record_first_error(error_cell: &ErrorCell, at: ErrorAt, error: anyhow::Error) {
     let mut first = error_cell.lock().expect("the error cell is not poisoned");
     if first.as_ref().is_none_or(|(smallest, _)| at < *smallest) {
@@ -1502,20 +1581,38 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
 /// The shortest subject that the preliminary stage searches (the traceback skips the shorter
 /// ones too). NCBI skips only an empty subject (`min_subj_seq_length` is 1); one shorter than a
 /// word has no word to scan (`BlastNaWordFinder`'s scan range ends below its start), so a
-/// non-negative window's scan can skip it, but:
+/// non-negative window's scan can skip it, but (`any_length`):
+/// - a sequence of a search with a database mask can have a range that ends past its letters,
+///   inside its last packed byte, and holds a word ([`scans_past`]);
 /// - the seeds of a MegaBLAST database index (`indexed`) can run past the end of a short sequence
 ///   into the next one of the index's local id, so an indexed search searches it;
 /// - with a negative window (`neg_window < 0`), `BlastNaWordFinder` still calls
 ///   `Blast_ExtendWordExit` with the subject length, moving the carried diagonal table's offset by
 ///   subject length plus window, which blocks later subjects' words, so any non-empty subject must
 ///   reach `collect_subject_prelim` -> `neg_chunk_hits` (which exits on a short chunk while
-///   honoring masks and `-use_index`).
-pub(super) fn shortest_subject(effective_word_size: usize, indexed_or_neg: bool) -> usize {
-    if indexed_or_neg {
+///   honoring masks and `-use_index`);
+/// - with `-db_soft_mask` the scan ranges of a later sequence may step back (masks stored out of
+///   order), and then the same move of the offset decides which cells of earlier sequences an
+///   insert into the diagonal hash takes over (na_ungapped.c:418), and with them which cells
+///   that scan still finds, so the short sequence goes to `prelim_chunk_hits`, which moves the
+///   offset on. Where no range steps back, every cell of an earlier sequence is dead with or
+///   without that move: with one hit it changes nothing, and with two hits and a window of at
+///   least the word only which of the dead cells an insert takes over.
+pub(super) fn shortest_subject(effective_word_size: usize, any_length: bool) -> usize {
+    if any_length {
         1
     } else {
         effective_word_size
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1674
+/// Whether one of the soft ranges `ranges` of a chunk of `s_len` letters ends past them: the scan
+/// is bounded by the range alone, so a chunk shorter than a word can have a word to scan. (A hard
+/// range is its chunk, and `-lcase_masking` gives ranges inside the subject.)
+#[cold]
+pub(super) fn scans_past(ranges: &[(i32, i32)], s_len: usize) -> bool {
+    ranges.iter().any(|&(_, right)| right > s_len as i32)
 }
 
 /// The preliminary search of one subject, `search_subject`'s preliminary stage (`scan`: the batch's
@@ -1590,11 +1687,10 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // The read is out of line (`read_db_seq_ranges`, cold): a search without the options
     // pays one test of `db_mask` per sequence and keeps its registers.
     let db_masked = db_mask.is_some();
-    if let (true, Some((database, algo_id, kind))) = (db_masked, db_mask) {
+    if let (true, Some((database, mask))) = (db_masked, db_mask) {
         match read_db_seq_ranges(
             database,
-            algo_id,
-            kind,
+            mask,
             subject.block,
             s_idx,
             s_len_full,
@@ -1612,7 +1708,8 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     if s_len_full
         < shortest_subject(
             effective_word_size,
-            scan.neg_window < 0
+            db_masked
+                || scan.neg_window < 0
                 || batch
                     .mb_index
                     .is_some_and(|index| index.is_indexed(s_idx as u32)),
@@ -1634,7 +1731,16 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // the preliminary greedy alignment instead: a window around each call's ungapped hit, and
     // the whole subject once a call reads past its window (made then, shared by every chunk
     // and worker of this subject). Off unless the search uses the greedy aligner.
-    let x_prelim_subject = XPrelimSubject::new(!use_dp, s_seq_packed_full, s_len_full);
+    // With `-db_hard_mask` a chunk is as long as its range (the worker's `db_hard_split` holds
+    // them), which can end past the sequence.
+    let hard = db_mask.is_some_and(|(_, mask)| mask.is_hard());
+    let x_letters = if hard {
+        let ranges = &subject_scratch.db_hard_split.ranges;
+        hard_letters(s_seq_packed_full, s_len_full, ranges)
+    } else {
+        s_len_full
+    };
+    let x_prelim_subject = XPrelimSubject::new(!use_dp, s_seq_packed_full, x_letters);
 
     let dbseq_chunk_overlap = DBSEQ_CHUNK_OVERLAP;
     let mut split_state = SubjectSplitState::new(s_len_full, soft_ranges);
@@ -1651,7 +1757,6 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // `-db_hard_mask` takes its chunks from its hard ranges (`HardSplitState`, in the worker's
     // scratch; series NP, M4a-2b decision H1) in an instance of its own, so the chunk loops of
     // every other subject are the base's and the subject pays one test of the mask's kind (`HARD`).
-    let hard = matches!(db_mask, Some((_, _, MaskKind::Hard)));
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734 (cited at
     // `IndexSeeds::is_indexed`)
     // The seeds of a sequence of an index volume with `-db_hard_mask`, placed into its hard
@@ -1783,7 +1888,7 @@ pub(super) fn finish_ungapped_prelim(
     } = batch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2645-2668
     // The subject again, unpacked (BLASTNA, without sentinel bytes). A database
-    // sequence has none here: the preliminary search's caller reads it again, for
+    // sequence has none here: the preliminary search's caller unpacks it, for
     // the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
     let mut x_subject_vec: Vec<u8>;

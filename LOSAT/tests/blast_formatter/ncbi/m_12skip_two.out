@@ -1,0 +1,89 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: two
+           2 sequences; 320 total letters
+
+
+
+Query= q1 query
+
+Length=160
+
+
+>AB000031.1 titled one
+Length=160
+
+ Score = 339 bits (870),  Expect = 2e-126, Method: Compositional matrix adjust.
+ Identities = 160/160 (100%), Positives = 160/160 (100%), Gaps = 0/160 (0%)
+
+Query  1    HDFLAQWDHWTYQQPYCIVKGYVDCWWCMWMFHRKRELHYIFFEWGGKLLQFEIPKPPNI  60
+            HDFLAQWDHWTYQQPYCIVKGYVDCWWCMWMFHRKRELHYIFFEWGGKLLQFEIPKPPNI
+Sbjct  1    HDFLAQWDHWTYQQPYCIVKGYVDCWWCMWMFHRKRELHYIFFEWGGKLLQFEIPKPPNI  60
+
+Query  61   AHMVHPDWAFVAHGACIPNCFAMNQAKCDEWNDYHLHQAHRCPTRYDGYGNWASQKRYYE  120
+            AHMVHPDWAFVAHGACIPNCFAMNQAKCDEWNDYHLHQAHRCPTRYDGYGNWASQKRYYE
+Sbjct  61   AHMVHPDWAFVAHGACIPNCFAMNQAKCDEWNDYHLHQAHRCPTRYDGYGNWASQKRYYE  120
+
+Query  121  PERGMRSDGYCDIRVDTCVGVYTQRPWNIRNEWRGSFAEL  160
+            PERGMRSDGYCDIRVDTCVGVYTQRPWNIRNEWRGSFAEL
+Sbjct  121  PERGMRSDGYCDIRVDTCVGVYTQRPWNIRNEWRGSFAEL  160
+
+
+Sequence with id AB000031 no longer exists in database...alignment skipped
+>AB000031.2 titled two
+Length=160
+
+ Score = 339 bits (870),  Expect = 2e-126, Method: Compositional matrix adjust.
+ Identities = 144/160 (90%), Positives = 145/160 (91%), Gaps = 0/160 (0%)
+
+Query  1    HDFLAQWDHWTYQQPYCIVKGYVDCWWCMWMFHRKRELHYIFFEWGGKLLQFEIPKPPNI  60
+            HDF AQWDHWTYQ PYCIVKGYV CWWCMWMFH KRELHYIFF WGGKLLQFE PKPPNI
+Sbjct  1    HDFAAQWDHWTYQAPYCIVKGYVACWWCMWMFHAKRELHYIFFAWGGKLLQFEAPKPPNI  60
+
+Query  61   AHMVHPDWAFVAHGACIPNCFAMNQAKCDEWNDYHLHQAHRCPTRYDGYGNWASQKRYYE  120
+            AHM HPDWAFVAH ACIPNCFAM QAKCDEWND HLHQAHRCP RYDGYGNWA+QKRYYE
+Sbjct  61   AHMAHPDWAFVAHAACIPNCFAMAQAKCDEWNDAHLHQAHRCPARYDGYGNWAAQKRYYE  120
+
+Query  121  PERGMRSDGYCDIRVDTCVGVYTQRPWNIRNEWRGSFAEL  160
+            PER MRSDGYCDI VDTCVGVYT RPWNIRNEW GSFAEL
+Sbjct  121  PERAMRSDGYCDIAVDTCVGVYTARPWNIRNEWAGSFAEL  160
+
+
+
+Lambda      K        H
+   0.327    0.142    0.554 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 36708
+
+
+  Database: two
+    Posted date:  Dec 26, 2026  9:40 AM
+  Number of letters in database: 320
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

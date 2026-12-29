@@ -530,11 +530,10 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
             hits: None,
             observer: None,
         };
-        crate::api::local_blast::run_local_database_blastx(
-            args,
+        super::support::search_database_alone(
+            crate::cli::Commands::Blastx(args),
             &queries,
             &crate::api::QueryEnd::Input,
-            crate::blastinput::ncbi_environment::ApplicationSettings::default(),
             &mut outputs,
         )
     };
@@ -546,12 +545,13 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
 }
 
 /// NCBI's posts of the bytes that a Seq-annot's stream replaces (outfmt 8 and 9: a `-parse_deflines`
-/// subject id with DEL, `#` in every Seq-align) reach the diagnostics at every format of one search,
-/// as a run of each format alone writes them, not only at the first format (review F1 of line NP
+/// subject id with DEL, `#` in every Seq-align) reach the diagnostics at the first format of a
+/// search, as its run alone writes them, and a later format's are its receiver's alone (none here:
+/// `OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`; review F1 of line NP
 /// M4a-1b2; NCBI 2.17.0 `blastx -subject -parse_deflines -outfmt 8`: `Error: (803.7) [blastx]
 /// Seq-annot.data.align.E.segs.std.E.ids.E.local.str` / `Bad char [0x7F] in string at line N`).
 #[test]
-fn every_seq_annot_format_posts_the_bytes_its_stream_replaces() {
+fn the_first_seq_annot_format_posts_the_bytes_its_stream_replaces() {
     // The unit of tests/db_search/seqannot/q2n_del.fa and the protein of its repeats.
     let query_path = temp_path("blastx_seqannot_query.fna");
     let subject_path = temp_path("blastx_seqannot_subject.faa");
@@ -582,11 +582,12 @@ fn every_seq_annot_format_posts_the_bytes_its_stream_replaces() {
     let (text, text_posts) = run(&["8"]);
     let (binary, binary_posts) = run(&["9"]);
     let (both, both_posts) = run(&["8", "9"]);
+    let (_, turned_posts) = run(&["9", "8"]);
     let has = |posts: &[u8], what: &[u8]| posts.windows(what.len()).any(|window| window == what);
     assert!(has(&text_posts, b"Error: (803.7) [blastx] Seq-annot.data.align.E.segs.std.E.ids.E.local.str\nBad char [0x7F] in string at line "));
     assert!(has(&binary_posts, b"Bad char [0x7F] in string at byte "));
     assert_eq!(both, [text[0].clone(), binary[0].clone()]);
-    assert_eq!(both_posts, [text_posts, binary_posts].concat());
+    assert_eq!((both_posts, turned_posts), (text_posts, binary_posts));
     let _ = std::fs::remove_file(&query_path);
     let _ = std::fs::remove_file(&subject_path);
 }
@@ -1062,15 +1063,61 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
     );
 }
 
-// The refusals of outfmt 0 to 4 that BLASTX's writer makes before the rows of a `-db` call's
-// batch (`report::render_queries_with`) are each format's (line RG item X7-2h, review RV2H-1
-// A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the
-// record lcl|kcd8 that `-query_loc` skips (rows db.x73.bx.disp.skip.ql.*;
-// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
-// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+// The refusals of outfmt 0 to 4 that BLASTX's writer makes for a `-db` call's batch
+// (`report::render_queries_with`) are each format's (line RG item X7-2h, review RV2H-1 A-F5): a
+// query whose own record is a reported database sequence, whose query-anchored section's merge
+// NCBI BLAST+ 2.17.0 ends with an exception, which LOSAT writes too (rows db.x73.bx.v_minus.*),
+// fails outfmt 1 and 3 alone, and outfmt 0 and 8 write it. A second query found for a database
+// sequence whose lookup by its id throws (row db.x73.bx.thr.f0.reject) refuses outfmt 0 alone, and
+// outfmt 8 writes it, also in one call: the batch's scope finds the query, so
+// `ReportedSubjects::for_batch` checks nothing of the lookup (`ParsedSubject::hidden_by_query`), and
+// the found check judges each format, as TBLASTN's does; the calls of the library and of LOSAT Web
+// too (`assert_owned_formats_as_alone`). (The tables refuse both queries.) The query
+// lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the record lcl|kcd8 that
+// `-query_loc` skips: outfmt 0 writes that record's title (rows db.x73.bx.disp.skip.ql.*), so no
+// format refuses. The other formats of a call write as their command lines alone (LOSAT Web's
+// outfmt 0 beside the argv's 6).
 #[test]
 fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
-    let argv = [
+    let own = [
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/kbx73/kcm_p",
+        "-query",
+        "tests/db_search/kbx73/kcm1_n.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(
+        &own,
+        &[("8", false), ("1", true), ("0", false), ("3", true)],
+    );
+    super::support::assert_owned_formats_as_alone(
+        &own,
+        &[
+            ("11", false),
+            ("1", true),
+            ("0", false),
+            ("3", true),
+            ("8", false),
+        ],
+    );
+    let throws = [
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/t5/ppig1",
+        "-query",
+        "tests/db_search/kbx73/thr_nqy.fna",
+        "-evalue",
+        "1e-5",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(&throws, &[("8", false), ("0", true)]);
+    super::support::assert_owned_formats_as_alone(&throws, &[("8", false), ("0", true)]);
+    let skipped = [
         "losat",
         "blastx",
         "-db",
@@ -1083,7 +1130,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "-query_loc",
         "41-400",
     ];
-    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+    assert_formats_as_alone(&skipped, &[("6", false), ("0", false), ("7", false)]);
 }
 
 // BLASTX: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;

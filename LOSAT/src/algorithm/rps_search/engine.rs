@@ -24,6 +24,7 @@ use super::wordfinder::{RpsWordParams, RpsWordScratch};
 use super::{RpsPastRows, RpsRows, RPS_K_MULT};
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
+use crate::algorithm::pssm_search::redo1::x_frame_seg::FrameSeg;
 use crate::algorithm::pssm_search::redo1::{RedoRun, SCALING_FACTOR};
 use crate::seqdb::rps::RpsVolumeFiles;
 use crate::stats::setup::ContextEffLengths;
@@ -110,6 +111,24 @@ pub(crate) struct RpsQuery<'a> {
     /// score block that the composition-based redo copies, which stays where the profile has no
     /// score frequencies.
     pub(crate) batch_kbp: KarlinParams,
+    /// The SEG intervals of the six frames, by context, for the composition-based redo
+    /// (`FrameSubject::segs`), from the batch's `RpsFrameSegs`. Empty for a protein query.
+    pub(crate) segs: &'a [FrameSeg],
+}
+
+/// The SEG intervals of a query batch's frames (`RpsQuery::segs`), six for each query, found when
+/// a redo first asks for them; the batch keeps them from volume to volume.
+pub(crate) struct RpsFrameSegs(Vec<FrameSeg>);
+
+impl RpsFrameSegs {
+    pub(crate) fn new(contexts: usize) -> Self {
+        Self(FrameSeg::for_contexts(contexts))
+    }
+
+    /// Those of the query `query` of the batch.
+    pub(crate) fn frames_of(&self, query: usize) -> &[FrameSeg] {
+        &self.0[query * NUM_FRAMES..][..NUM_FRAMES]
+    }
 }
 
 /// One context of a user query: a protein query's letters (frame 0) or one frame of a
@@ -350,22 +369,38 @@ struct RpsCutoffs {
     hit_cutoff: i32,
 }
 
-/// What the traceback of a query reads of its batch's set-up (`RpsRun::traceback_set_ups`).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TracebackSetUp {
+/// The traceback's set-up of a query batch at the moved Lambda (`RpsRun::traceback_set_ups`).
+#[derive(Debug)]
+pub(crate) struct MovedSetUp {
+    /// The batch's queries, as indexes of `RpsRun::queries`.
+    queries: std::ops::Range<usize>,
     /// The final X-drop at the scale.
     pub(crate) x_drop_final: i32,
     /// The effective lengths that the set-up computed again.
-    pub(crate) moved_lengths: Option<MovedLengths>,
-    /// The text of the refusal of the batch where the set-up at the moved Lambda overflows NCBI's
-    /// integers: the error of a query whose preliminary e-values moved Lambda (`finish_query`).
-    pub(crate) refused: Option<String>,
+    pub(crate) lengths: Option<MovedLengths>,
+    /// The refusal of the batch where the set-up overflows NCBI's integers: the error of a query
+    /// whose preliminary e-values moved Lambda (`finish_query`).
+    pub(crate) refused: Option<anyhow::Error>,
+    /// Whether a query's preliminary e-values moved Lambda: without one the batch keeps the
+    /// table's.
+    moved: std::sync::atomic::AtomicBool,
 }
 
-/// The effective lengths of the first valid context of a query batch, `context` of its query, at
-/// the Lambda that the preliminary e-values moved.
+impl MovedSetUp {
+    /// The set-up of the batch of the query `query` among `set_ups`, in the batches' order.
+    pub(crate) fn of(set_ups: &[Self], query: usize) -> Option<&Self> {
+        let after = set_ups.partition_point(|set_up| set_up.queries.end <= query);
+        set_ups
+            .get(after)
+            .filter(|set_up| set_up.queries.contains(&query))
+    }
+}
+
+/// The effective lengths of the first valid context of a query batch, `context` of the run's query
+/// `query`, at the Lambda that the preliminary e-values moved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MovedLengths {
+    pub(crate) query: usize,
     pub(crate) context: usize,
     pub(crate) lengths: ContextEffLengths,
 }
@@ -573,12 +608,12 @@ impl RpsRun<'_> {
         self.gapped.lambda / scale * scale
     }
 
-    /// Each query's traceback set-up: NCBI sets the traceback of a query batch up again with the
-    /// gapped Lambdas that the preliminary stage left. With the Gumbel block its e-values have
-    /// moved the one of the batch's first valid context to `lambda_after`; the others keep the
-    /// table's, whose final X-drop is `x_drop_final`. The X-drop reads the smallest Lambda of the
-    /// batch's valid contexts, the effective lengths each context's own. `gap_open` and
-    /// `gap_extend` are the scaled gap costs.
+    /// The batches' traceback set-ups that read a moved Lambda, none where `lambda_after` is the
+    /// table's: NCBI sets the traceback of a query batch up again with the gapped Lambdas that the
+    /// preliminary stage left. With the Gumbel block its e-values have moved the one of the batch's
+    /// first valid context to `lambda_after`; the others keep the table's, whose final X-drop is
+    /// `x_drop_final`. The X-drop reads the smallest Lambda of the batch's valid contexts, the
+    /// effective lengths each context's own. `gap_open` and `gap_extend` are the scaled gap costs.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback_mt_priv.c:220
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:821-824
@@ -590,13 +625,8 @@ impl RpsRun<'_> {
         scale: f64,
         (gap_open, gap_extend): (i32, i32),
         x_drop_final: i32,
-    ) -> Vec<TracebackSetUp> {
-        let unmoved = TracebackSetUp {
-            x_drop_final,
-            moved_lengths: None,
-            refused: None,
-        };
-        let mut set_ups = vec![unmoved; self.queries.len()];
+    ) -> Vec<MovedSetUp> {
+        let mut set_ups = Vec::new();
         let lambda = self.gapped.lambda;
         if lambda_after == lambda || self.gumbel.is_none() {
             return set_ups;
@@ -640,20 +670,21 @@ impl RpsRun<'_> {
                 };
                 Ok((lengths, x_drop))
             };
-            match moved() {
-                Ok((lengths, x_drop)) => {
-                    for set_up in &mut set_ups[batch] {
-                        set_up.x_drop_final = x_drop;
-                    }
-                    set_ups[query].moved_lengths =
-                        lengths.map(|lengths| MovedLengths { context, lengths });
-                }
-                Err(refusal) => {
-                    for set_up in &mut set_ups[batch] {
-                        set_up.refused = Some(refusal.to_string());
-                    }
-                }
-            }
+            let (lengths, x_drop_final, refused) = match moved() {
+                Ok((lengths, x_drop)) => (lengths, x_drop, None),
+                Err(refusal) => (None, x_drop_final, Some(refusal)),
+            };
+            set_ups.push(MovedSetUp {
+                queries: batch,
+                x_drop_final,
+                lengths: lengths.map(|lengths| MovedLengths {
+                    query,
+                    context,
+                    lengths,
+                }),
+                refused,
+                moved: std::sync::atomic::AtomicBool::new(false),
+            });
         }
         set_ups
     }
@@ -693,18 +724,14 @@ impl RpsRun<'_> {
             return self.refused_volume(scale_overflow(scale, self.program));
         };
         // The X-drops at the scale (`gapped_x_drops`, NCBI's `BlastExtensionParametersNew`).
-        let at_scale = self
-            .gapped_x_drops(self.gapped.lambda, scale, gap_open, gap_extend)
-            .map(|(gapped, last)| {
-                let after = self.lambda_after(scale);
-                let costs = (gap_open, gap_extend);
-                let set_ups = self.traceback_set_ups(after, scale, costs, last);
-                (gapped, set_ups, after)
-            });
-        let (x_drop_gapped, set_ups, lambda_after) = match at_scale {
-            Ok(values) => values,
+        let x_drops = self.gapped_x_drops(self.gapped.lambda, scale, gap_open, gap_extend);
+        let (x_drop_gapped, x_drop_final) = match x_drops {
+            Ok(x_drops) => x_drops,
             Err(refusal) => return self.refused_volume(refusal),
         };
+        let lambda_after = self.lambda_after(scale);
+        let costs = (gap_open, gap_extend);
+        let set_ups = self.traceback_set_ups(lambda_after, scale, costs, x_drop_final);
         // Every query's cutoffs, before the search (`BlastHitSavingParametersNew` and
         // `BlastInitialWordParametersNew` set them for the whole batch before its scan); a query
         // whose cutoffs are refused keeps that refusal apart (`RpsVolumeResults::batches` reads it
@@ -787,6 +814,7 @@ impl RpsRun<'_> {
             karlin_k: &files.aux.karlin_k,
             gap_open,
             gap_extend,
+            x_drop_final,
             set_ups,
             matrix: self.matrix,
             gapped: self.gapped,
@@ -894,8 +922,10 @@ impl RpsRun<'_> {
             if searched && count == 0 {
                 *results[q_idx]
                     .get_mut()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                    Some(Ok(RpsTraced::default()));
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Ok(RpsTraced {
+                    hit_list: None,
+                    k_mark: None,
+                }));
             }
             remaining.push(std::sync::atomic::AtomicUsize::new(count));
         }
@@ -914,6 +944,10 @@ impl RpsRun<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:844-891
         let finish_query = |scratch: &mut RpsScratch, q_idx: usize| -> Result<RpsTraced> {
             let query = &self.queries[q_idx];
+            let none = RpsTraced {
+                hit_list: None,
+                k_mark: None,
+            };
             let mut combined = std::mem::take(&mut scratch.prelim.combined);
             combined.clear();
             let mut failed = None;
@@ -934,9 +968,9 @@ impl RpsRun<'_> {
                 }
                 last = units[unit].1;
             }
-            // With the Gumbel block a list that has an HSP here gets e-values, which move Lambda
-            // (blast_engine.c:874-891), whether or not they keep it.
-            let moves_lambda = self.gumbel.is_some() && !combined.is_empty();
+            // A list that has an HSP here gets e-values, which move Lambda (blast_engine.c:874-891),
+            // whether or not they keep it.
+            let moved = MovedSetUp::of(&traceback.set_ups, q_idx).filter(|_| !combined.is_empty());
             let finished = match failed {
                 Some(error) => Err(error),
                 None if self.options.sum_stats && !combined.is_empty() => {
@@ -947,17 +981,16 @@ impl RpsRun<'_> {
             combined.clear();
             scratch.prelim.combined = combined;
             let finished = finished?;
-            let set_up = &traceback.set_ups[q_idx];
-            if let (true, Some(refusal)) = (moves_lambda, &set_up.refused) {
-                return Err(anyhow::anyhow!("{refusal}"));
+            if let Some(set_up) = moved {
+                if let Some(refusal) = &set_up.refused {
+                    return Err(anyhow::anyhow!("{refusal}"));
+                }
+                set_up
+                    .moved
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
             }
-            let moved_lengths = set_up.moved_lengths;
             let Some(mut lists) = finished else {
-                return Ok(RpsTraced {
-                    moves_lambda,
-                    moved_lengths,
-                    ..RpsTraced::default()
-                });
+                return Ok(none);
             };
             if cbs_close {
                 lists.cbs_close_trim(self.hitlist_size);
@@ -986,12 +1019,10 @@ impl RpsRun<'_> {
                     self.sorts_results,
                 );
                 crate::algorithm::blastp::hsp::hit_list_to_seqalign_scores(hit_list);
+                // The list leaves with an exact array; the one it grew in stays the worker's.
+                scratch.trace.keep_exact(hit_list);
             }
-            Ok(RpsTraced {
-                moves_lambda,
-                moved_lengths,
-                ..traced
-            })
+            Ok(traced)
         };
         // One unit: its context's HSPs, kept until the query's last context is searched; the
         // worker that searches that one finishes the query at once, so a query's preliminary
@@ -1049,7 +1080,7 @@ impl RpsRun<'_> {
                         });
                     });
                 });
-                return take_results(refused, results, self.first_valid());
+                return take_results(refused, results, self.first_valid(), traceback.set_ups);
             }
         }
         let _ = pool;
@@ -1062,7 +1093,7 @@ impl RpsRun<'_> {
                 }
             });
         }
-        take_results(refused, results, self.first_valid())
+        take_results(refused, results, self.first_valid(), traceback.set_ups)
     }
 
     /// The volume's results where LOSAT refuses its search before any query's cutoffs (the
@@ -1086,11 +1117,14 @@ impl RpsRun<'_> {
                 .queries
                 .iter()
                 .map(|query| {
-                    (!query.frames.iter().any(|frame| frame.valid))
-                        .then_some(Ok(RpsTraced::default()))
+                    (!query.frames.iter().any(|frame| frame.valid)).then_some(Ok(RpsTraced {
+                        hit_list: None,
+                        k_mark: None,
+                    }))
                 })
                 .collect(),
             first_valid: self.first_valid(),
+            set_ups: Vec::new(),
         }
     }
 
@@ -1122,9 +1156,20 @@ pub(crate) struct RpsVolumeResults {
     /// The first query with a valid context (`RpsRun::first_valid`), whose batch meets the
     /// volume's refusals; `None` where no query has one.
     first_valid: Option<usize>,
+    /// The batches' traceback set-ups at the moved Lambda (`RpsRun::traceback_set_ups`).
+    set_ups: Vec<MovedSetUp>,
 }
 
 impl RpsVolumeResults {
+    /// The effective lengths that the reports print where the traceback's set-up of a batch
+    /// computed them at the Lambda that its preliminary e-values moved, batch after batch.
+    pub(crate) fn moved_lengths(&self) -> Vec<MovedLengths> {
+        (self.set_ups.iter())
+            .filter(|set_up| set_up.moved.load(std::sync::atomic::Ordering::Relaxed))
+            .filter_map(|set_up| set_up.lengths)
+            .collect()
+    }
+
     /// The results of the query batches whose numbers of queries are `spans`, in query order:
     /// each batch's traced lists, up to the first batch that fails, whose error ends the list.
     /// A batch's error is the first refusal of its queries' cutoffs (NCBI sets the cutoffs of the
@@ -1139,6 +1184,7 @@ impl RpsVolumeResults {
             mut set_up,
             searched,
             first_valid,
+            set_ups: _,
         } = self;
         let mut refused = refused.into_iter();
         let mut searched = searched.into_iter();
@@ -1166,15 +1212,6 @@ impl RpsVolumeResults {
                     .map(|result| result.expect("a query whose cutoffs exist is searched"))
                     .collect(),
             };
-            // Without an e-value at the scale in the batch, its set-up read the table's Lambda.
-            let batch = batch.map(|mut traced: Vec<RpsTraced>| {
-                if !traced.iter().any(|query| query.moves_lambda) {
-                    for query in &mut traced {
-                        query.moved_lengths = None;
-                    }
-                }
-                traced
-            });
             let failed = batch.is_err();
             batches.push(batch);
             if failed {
@@ -1195,12 +1232,13 @@ impl RpsVolumeResults {
     }
 }
 
-/// Every query's result of a volume's search, in query order, and the first query with a valid
-/// context `first_valid` (`RpsVolumeResults`).
+/// Every query's result of a volume's search, in query order, the first query with a valid context
+/// `first_valid` and the batches' set-ups `set_ups` (`RpsVolumeResults`).
 fn take_results(
     refused: Vec<Option<anyhow::Error>>,
     results: Vec<std::sync::Mutex<Option<Result<RpsTraced>>>>,
     first_valid: Option<usize>,
+    set_ups: Vec<MovedSetUp>,
 ) -> RpsVolumeResults {
     let searched = results
         .into_iter()
@@ -1220,6 +1258,7 @@ fn take_results(
         set_up: None,
         searched,
         first_valid,
+        set_ups,
     }
 }
 

@@ -302,13 +302,20 @@ pub(super) fn prepare(
         .collect::<Result<Vec<_>>>()?;
     // A query whose ids repeat an earlier record's has the messages of that record's Bioseq
     // (`query_warnings::messages_of`), set after the others.
+    let identity = crate::report::query_warnings::IdentityReset::of_call(
+        values.identity_warned,
+        query_validity,
+        query_batch_skipped.first() == Some(&true),
+        scopes,
+        |query| query_records[query].seq().is_empty(),
+    );
     for (q_idx, repeat) in crate::blastinput::query_batch::call_repeats(scopes, reports) {
         let messages = messages_of(
             query_records[q_idx].seq(),
             QueryRead::Protein,
             Some(repeat),
             query_validity[q_idx],
-            q_idx < values.identity_warned,
+            identity.filter(|_| q_idx < values.identity_warned),
             values.filtered_empty && !query_batch_skipped[q_idx],
         );
         let (query, hitlist) = (&query_records[q_idx], &hitlists[q_idx]);
@@ -351,6 +358,8 @@ pub(super) fn prepare(
             loads,
             s_idx,
             shown.parsed_subject(s_idx),
+            None,
+            PROGRAM,
             || match shown.oid(s_idx) {
                 None => match record.believed() {
                     Some(ids) => SubjectNames::of_believed(ids, record.title(), false),
@@ -671,8 +680,8 @@ impl PreparedXml {
                 let hits = hit_ranges(
                     lists,
                     |list| (!list.hsps.hsps.is_empty()).then_some(list.oid as usize),
-                    |previous, rank| {
-                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, previous, rank)
+                    |first, rank| {
+                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, first, rank)
                     },
                 );
                 for range in hits {

@@ -14,7 +14,7 @@ use crate::algorithm::blastp::gapalign::{
 };
 use crate::algorithm::common::translated_chunks::{frame_length, ChunkLetters, TranslatedChunk};
 use crate::algorithm::tblastx::translation::{
-    translate_frame_into, x_codon_residues, x_codons_into, QueryFrame,
+    translate_frame_into, x_codon_residues, x_codons_into, OwnedFrame, QueryFrame,
 };
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
@@ -116,7 +116,7 @@ fn score_gapped_chunk<S: super::score::TbnScore, const ONE_HIT: bool>(
     query_frames: &[QueryFrame],
     context_offsets: &[i32],
     total_query_length: i32,
-    frame: &QueryFrame,
+    frame: &OwnedFrame,
     chunk: TranslatedChunk,
     subject_sequence: &[u8],
     subject_frame: &[u8],
@@ -338,7 +338,7 @@ impl XOneHitBuffers {
     /// The buffers of the unit of `chunk` of frame `frame_index` of `frames` (the subject's six
     /// frames in NCBI's order, `subject` their source).
     fn new(
-        frames: &[QueryFrame],
+        frames: &[OwnedFrame],
         frame_index: usize,
         chunk: TranslatedChunk,
         subject: super::x_subject_store::XPrelimSubject<'_>,
@@ -408,7 +408,7 @@ impl XOneHitBuffers {
     /// the first letter of `chunk` on.
     fn frame_byte(
         &self,
-        frame: &QueryFrame,
+        frame: &OwnedFrame,
         chunk: TranslatedChunk,
         subject_frame: &[u8],
         position: usize,
@@ -439,7 +439,7 @@ impl XOneHitBuffers {
     /// NULLB (`past_translation`; PD-LOSAT-NCBI-DEFECTS exception 3).
     fn subject_window(
         &self,
-        frame: &QueryFrame,
+        frame: &OwnedFrame,
         chunk: TranslatedChunk,
         subject_frame: &[u8],
         s_start: usize,
@@ -502,7 +502,7 @@ fn x_gapped_start_negative<S: super::score::TbnScore>(
     score: S,
     one_hit: Option<&XOneHitBuffers>,
     query_sequence: &[u8],
-    frame: &QueryFrame,
+    frame: &OwnedFrame,
     chunk: TranslatedChunk,
     subject_frame: &[u8],
     q_start: usize,
@@ -534,7 +534,7 @@ fn x_gapped_start_negative<S: super::score::TbnScore>(
 fn x_score_only_past_chunk<S: super::score::TbnScore>(
     score: S,
     query_sequence: &[u8],
-    frame: &QueryFrame,
+    frame: &OwnedFrame,
     chunk: TranslatedChunk,
     subject_frame: &[u8],
     one_hit: Option<&XOneHitBuffers>,
@@ -1120,7 +1120,7 @@ impl Drop for XUnitResidues<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-584,844
 // The units of the loop at line 478 run independently here: WordFinder (two-hit pass with its own
 // diagonal array), the gapped score and the common-endpoint purge are computed per (frame, chunk)
-// unit; the merge (581) and the per-frame append (844) then run in NCBI order on one thread. This
+// unit; the merge (:581) and the per-frame append (:844) then run in NCBI order on one thread. This
 // reproduces the order-dependent steps of the serial loop; the units read nothing an earlier unit
 // wrote.
 // The preliminary stage as independent (frame, chunk) units (graduated 2026-10-22, was

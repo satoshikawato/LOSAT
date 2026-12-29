@@ -40,7 +40,7 @@ pub(crate) struct RpsPrelim<'a> {
     pub(crate) x_drop_gapped: i32,
     /// `hit_params->cutoffs[query].cutoff_score` (times the scale).
     pub(crate) hit_cutoff: i32,
-    /// The first gapped Karlin block of the batch (`kbp_gap_std`, BLOSUM62 11/1's table values)
+    /// The first gapped Karlin block of the batch (`kbp_gap_std`, `RpsRun::gapped`)
     /// with its Lambda divided by the scale, as `Blast_HSPListGetEvalues` divides it.
     pub(crate) karlin: KarlinParams,
     /// The Gumbel block, if any, and the query's search space (`EvalueStats`): the e-values and

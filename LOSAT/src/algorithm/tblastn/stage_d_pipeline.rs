@@ -36,7 +36,8 @@ use super::stage_d_results::{
     PrelimCulling,
 };
 use super::stage_d_stats::{
-    LocalParameterCall, LocalParameterOptions, LocalSubjectParameters, LocalUngappedSearch,
+    LocalContextLength, LocalParameterCall, LocalParameterOptions, LocalSubjectParameters,
+    LocalUngappedSearch,
 };
 use super::x_subject_store::{SubjectLetters, XPrelimSubject, XSearchSubject};
 use crate::algorithm::blastn::query_split::{ChunkQuery, SplitSizes};
@@ -55,7 +56,7 @@ use crate::core::composition_adjustment::adjust_scores::{
     compo_matrix_data, read_aa_composition, BlastCompositionWorkspace,
 };
 use crate::core::composition_adjustment::redo_alignment::{
-    build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoSequenceData,
+    build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoQuerySequence,
     BlastRedoAlignParams, EMatrixAdjustRule,
 };
 use crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus;
@@ -1153,8 +1154,9 @@ pub(super) fn set_up_batch(
 /// NCBI's engine error of a query batch's setup (`BLAST_GapAlignSetUp`, c++/src/algo/blast/core/blast_setup.c:888-1000):
 /// NCBI 2.17.0 tblastn writes the start of the outfmt 0 report (and the reports of the batches
 /// before), then `BLAST engine error: <text>`, exit status 3. `tblastn_app::batch_failure` fails
-/// the batch with it, as a read of the database that fails. The text is one of the constants, or
-/// the score block's error of an unknown matrix (`unknown_matrix`).
+/// the batch with it, as a read of the database that fails. The text is, for example,
+/// `NO_VALID_KARLIN_BLOCK`'s, `stats::setup::subject_length_error`'s, or the score block's error of an
+/// unknown matrix (`unknown_matrix`).
 #[derive(Debug)]
 pub(crate) struct SetupEngineError(pub(crate) std::borrow::Cow<'static, str>);
 
@@ -1188,7 +1190,7 @@ impl SetupEngineError {
         Self(std::borrow::Cow::Owned(
             crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
                 queries.iter().enumerate().map(|(at, query)| {
-                    messages_of(query, QueryRead::Protein, repeat(at), true, false, false)
+                    messages_of(query, QueryRead::Protein, repeat(at), true, None, false)
                 }),
             ),
         ))
@@ -1805,10 +1807,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // c++/src/algo/blast/core/blast_kappa.c:2309-2337,3244-3248,515-526:
     // For TBLASTN s_ComputeNumIdentities passes the working query sequence.
     // Stage C uses these same hard-masked bytes for extension and traceback.
-    let encoded: Vec<Vec<u8>> = working_frames
-        .iter()
-        .map(|frames| frames[0].aa_seq[1..1 + frames[0].aa_len].to_vec())
-        .collect();
+    let query_infos = redo_query_infos(&working_frames, &parameters.lengths);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:983-1021:
     // The formatter reads the original query, not the hard-masked Kappa buffer.
     let report_queries: Vec<Vec<u8>> = queries
@@ -1819,17 +1818,6 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 .copied()
                 .map(|aa| aa_char_to_ncbistdaa(aa.to_ascii_uppercase()))
                 .collect()
-        })
-        .collect();
-    let query_infos: Vec<_> = encoded
-        .iter()
-        .enumerate()
-        .map(|(index, seq)| BlastCompoQueryInfo {
-            origin: 0,
-            seq: BlastCompoSequenceData::from_ncbistdaa(seq),
-            composition: read_aa_composition(seq),
-            eff_search_space: parameters.lengths[index].eff_searchsp as f64,
-            words: Some(build_query_word_hashes(seq)),
         })
         .collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2428,2450-2479:
@@ -1995,7 +1983,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 let (ident, positives, length, mismatches, gap_opens, gap_letters) =
                     postredo_converted_stats_with_matrix(
                         &converted,
-                        &encoded[context],
+                        query_infos[context].seq.data(),
                         &mut target,
                         scoring.matrix,
                     )?;
@@ -2004,7 +1992,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 let positives = match matrix_state.as_ref().filter(|_| profile.engine_positives) {
                     Some(adjusted) => postredo_engine_positives(
                         &converted,
-                        &encoded[context],
+                        query_infos[context].seq.data(),
                         &mut target,
                         adjusted,
                     )?,
@@ -4409,7 +4397,10 @@ fn ungapped_subject_steps(
     if let Some(fetches) = steps.fetch_excluded {
         let ordinal = u32::try_from(oid)?;
         let excludes = fetches.excludes(ordinal).map_err(|error| {
-            crate::algorithm::common::database::FetchExcluded::refusal((ordinal, error), "TBLASTN")
+            crate::algorithm::common::database::FetchExcluded::preliminary_refusal(
+                (ordinal, error),
+                "TBLASTN",
+            )
         })?;
         if excludes {
             return Ok(LinkedHspList {
@@ -5048,6 +5039,28 @@ fn finish_local_mode0_no_sum_stats(
         }
     }
     Ok(results)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
+/// The redo's query information (`s_GetQueryInfo`); its letters are the working frames' own.
+fn redo_query_infos(
+    working_frames: &[Vec<crate::algorithm::tblastx::translation::QueryFrame>],
+    lengths: &[LocalContextLength],
+) -> Vec<BlastCompoQueryInfo> {
+    working_frames
+        .iter()
+        .zip(lengths)
+        .map(|(frames, length)| {
+            let seq = BlastCompoQuerySequence::in_ncbistdaa_block(frames[0].aa_seq.clone());
+            BlastCompoQueryInfo {
+                origin: 0,
+                composition: read_aa_composition(seq.data()),
+                eff_search_space: length.eff_searchsp as f64,
+                words: Some(build_query_word_hashes(seq.data())),
+                seq,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

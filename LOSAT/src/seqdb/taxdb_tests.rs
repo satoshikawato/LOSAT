@@ -611,6 +611,69 @@ fn lazy_handle_opens_once_and_hands_over_the_open_messages_once() {
     assert!(lazy.is_open());
 }
 
+/// Line LIB-SESSION: a handle tells whether a lookup has taken its texts of opening
+/// ([`LazyTaxDb::handed`]), for the later query batch of a run, which goes on where the batches
+/// before left them: a read that is no lookup leaves them, and a handle started again
+/// ([`LazyTaxDb::restart`]), also one that nothing had opened, has them to give, once.
+#[test]
+fn a_handle_tells_whether_its_open_messages_were_taken() {
+    let searching = path_of(&fixture_dir().join("bad_magic"));
+    let lazy = LazyTaxDb::new(searching.search.clone());
+    lazy.restart();
+    assert!(!lazy.is_open() && !lazy.handed());
+    lazy.database().unwrap();
+    assert!(lazy.is_open() && !lazy.handed(), "still to give");
+    for _ in 0..2 {
+        assert_eq!(lazy.open().unwrap(), [MSG_WRONG_MAGIC]);
+        assert!(lazy.handed());
+        assert!(lazy.open().unwrap().is_empty(), "given once");
+        lazy.restart();
+        assert!(lazy.is_open() && !lazy.handed());
+    }
+}
+
+// The readers of a search's database read its taxonomy files (`SeqDb::taxdb`, `TaxDbFiles`)
+// without the texts of opening, and each run's handle over those files (`LazyTaxDb::over`, one
+// per `algorithm::common::database::TaxdbRun`) takes them at its own first lookup, whoever opened
+// the files, as each NCBI process writes them at its first lookup: the files open once, the texts
+// are each run's (review 6 of #2162, S2; the searches of one database in
+// `algorithm::common::database::taxdb_prepass_tests`).
+#[test]
+fn a_read_that_is_no_lookup_leaves_the_open_messages_for_each_runs_first_lookup() {
+    let searching = path_of(&fixture_dir().join("bad_magic"));
+    let files = std::sync::Arc::new(TaxDbFiles::new(searching.search.clone()));
+    assert!(!files.is_open());
+    assert_eq!(files.database().unwrap().open_messages(), [MSG_WRONG_MAGIC]);
+    assert_eq!(files.entry_count().unwrap(), 0);
+    assert!(!files.any_lookup_may_fail().unwrap());
+    assert!(files.is_open());
+    let first = LazyTaxDb::over(std::sync::Arc::clone(&files));
+    assert!(first.is_open());
+    let mut messages = Vec::new();
+    assert_eq!(first.names(9606, &mut messages).unwrap(), None);
+    assert_eq!(messages, [MSG_WRONG_MAGIC]);
+    assert_eq!(first.open().unwrap(), Vec::<String>::new());
+    first.database().unwrap();
+    assert_eq!(names_of_lazy(&first, 9606), (None, vec![]));
+    // Another run of the same database: its first lookup takes them, after a read that is none.
+    let second = LazyTaxDb::over(std::sync::Arc::clone(&files));
+    second.database().unwrap();
+    assert_eq!(second.open().unwrap(), [MSG_WRONG_MAGIC]);
+    assert_eq!(names_of_lazy(&second, 9606), (None, vec![]));
+    assert_eq!(names_of_lazy(&first, 9606), (None, vec![]));
+    // After a restart the next lookup takes them again, and a read before it leaves them; the
+    // other run's handle is as it was.
+    first.restart();
+    first.database().unwrap();
+    files.database().unwrap();
+    assert_eq!(
+        names_of_lazy(&first, 9606),
+        (None, vec![MSG_WRONG_MAGIC.to_owned()])
+    );
+    assert_eq!(names_of_lazy(&first, 9606), (None, vec![]));
+    assert_eq!(names_of_lazy(&second, 9606), (None, vec![]));
+}
+
 #[test]
 fn err_post_line_is_what_blast_prints() {
     assert_eq!(
@@ -1010,7 +1073,7 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     };
     let search_use = DbUse::of_program("blastp");
     // The organism report reads the names; the plural names of a `-subject` search the index
-    // alone, as LOSAT's opening of `-filtering_db` does (WQA DECISIONS 190).
+    // alone (WQA DECISIONS 190).
     let mut every_taxid = DbUse::of_program("blastp");
     every_taxid.note_report_taxonomy(TaxonomyRead::Names);
     let mut plural_names = DbUse::of_program("blastp");
@@ -1031,8 +1094,8 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     tool_taxids.note_option("db", Some(std::ffi::OsStr::new("protdb")));
     tool_taxids.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
 
-    // No taxonomy file anywhere: a search of a database looks in every directory, whatever its
-    // report; a `-subject` search only for a report that looks every taxid up.
+    // No taxonomy file anywhere: a search that loads its database's subjects looks in every
+    // directory; a `-subject` search only for a report that looks every taxid up.
     let nowhere = vec![at(&cwd, "taxdb.bti"), at(&dir, "taxdb.bti")];
     assert_eq!(listed(search_use, TaxonomyRead::Names), nowhere);
     assert_eq!(listed(strategy, TaxonomyRead::Names), nowhere);

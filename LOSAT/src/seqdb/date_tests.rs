@@ -4,24 +4,24 @@ use super::*;
 fn the_metadata_date_is_iso_8601() {
     // probe J185-J188 of line BDC: the dates of copies of a version 4 database.
     assert_eq!(
-        iso8601_date_time("Oct 29, 2026  12:13 AM").as_deref(),
+        iso8601_date_time(b"Oct 29, 2026  12:13 AM").as_deref(),
         Ok("2026-10-29T00:13:00")
     );
     assert_eq!(
-        iso8601_date_time("Oct 29, 2026  12:13 PM").as_deref(),
+        iso8601_date_time(b"Oct 29, 2026  12:13 PM").as_deref(),
         Ok("2026-10-29T12:13:00")
     );
     assert_eq!(
-        iso8601_date_time("Jan 1, 2026  1:05 AM").as_deref(),
+        iso8601_date_time(b"Jan 1, 2026  1:05 AM").as_deref(),
         Ok("2026-01-01T01:05:00")
     );
     assert_eq!(
-        iso8601_date_time("Oct 29, 2026  7:13 PM").as_deref(),
+        iso8601_date_time(b"Oct 29, 2026  7:13 PM").as_deref(),
         Ok("2026-10-29T19:13:00")
     );
     // J189, J190: NCBI's constructor throws (exit status 255).
-    assert!(iso8601_date_time("Feb 30, 2026  1:05 PM").is_err());
-    assert!(iso8601_date_time("not a date").is_err());
+    assert!(iso8601_date_time(b"Feb 30, 2026  1:05 PM").is_err());
+    assert!(iso8601_date_time(b"not a date").is_err());
 }
 
 // Date strings as makeblastdb 2.17.0 writes them.
@@ -39,11 +39,11 @@ fn time(year: u32, month: u32, day: u32, hour: u32, min: u32) -> Time {
 }
 
 fn parsed(text: &str) -> Time {
-    parse_blast_db_date(text).unwrap()
+    parse_blast_db_date(text.as_bytes()).unwrap()
 }
 
 fn time_exception(text: &str) -> String {
-    match parse_blast_db_date(text) {
+    match parse_blast_db_date(text.as_bytes()) {
         Err(ParseFailure::TimeException(exception)) => {
             String::from_utf8_lossy(exception.get_msg()).into_owned()
         }
@@ -63,8 +63,15 @@ fn invalid(text: &str) -> String {
     format!("Unable to convert string '{text}' to CTime")
 }
 
-fn date_of(volume_dates: &[&str]) -> String {
-    database_date(volume_dates).unwrap()
+fn date_of<'a>(volume_dates: &[&'a str]) -> &'a str {
+    let date = database_date(volume_dates.iter().map(|date| date.as_bytes())).unwrap();
+    std::str::from_utf8(date).unwrap()
+}
+
+/// The message of the exception that leaves `GetDate`.
+fn date_error(volume_dates: &[&str]) -> String {
+    let error = database_date(volume_dates.iter().map(|date| date.as_bytes())).unwrap_err();
+    String::from_utf8(error.get_msg().to_vec()).unwrap()
 }
 
 // ---- database_date (CSeqDBImpl::GetDate) ----
@@ -224,7 +231,7 @@ fn number_without_digit_is_caught_and_keeps_current_date() {
     ] {
         assert!(
             matches!(
-                parse_blast_db_date(bad),
+                parse_blast_db_date(bad.as_bytes()),
                 Err(ParseFailure::StringException(_))
             ),
             "{bad:?}"
@@ -251,39 +258,53 @@ fn current_date_without_digit_is_caught_and_stays() {
 #[test]
 fn time_exception_is_an_error() {
     // t2: CTimeException is not a CStringException, so it leaves GetDate.
-    let err = database_date(&[PM_322, "not a date"]).unwrap_err();
-    assert_eq!(err.date, "not a date");
-    assert_eq!(err.reason, too_short("not a date"));
-    assert_eq!(err.exception.get_msg(), too_short("not a date").as_bytes());
-    assert_eq!(
-        err.to_string(),
-        "BLAST database volume date 'not a date' is rejected: \
-             Time string 'not a date' is too short for time format 'b d, Y  H:m P'"
-    );
-
+    let not_a_date = too_short("not a date");
+    assert_eq!(date_error(&[PM_322, "not a date"]), not_a_date);
     // t1: the current date is rejected.
-    let err = database_date(&["not a date", PM_322]).unwrap_err();
-    assert_eq!(err.date, "not a date");
-    assert_eq!(err.reason, too_short("not a date"));
-
+    assert_eq!(date_error(&["not a date", PM_322]), not_a_date);
     // t1 is built even when d is empty.
-    let err = database_date(&["not a date", ""]).unwrap_err();
-    assert_eq!(err.date, "not a date");
-
+    assert_eq!(date_error(&["not a date", ""]), not_a_date);
     // An unparsed first date fails at the first differing volume, wherever it is.
-    let err = database_date(&["", "Feb 30, 2026  1:00 AM", PM_322]).unwrap_err();
-    assert_eq!(err.date, "Feb 30, 2026  1:00 AM");
-    assert_eq!(err.reason, invalid("Feb 30, 2026  1:00 AM"));
+    let february = "Feb 30, 2026  1:00 AM";
+    assert_eq!(date_error(&["", february, PM_322]), invalid(february));
 }
 
 #[test]
 fn current_date_is_parsed_before_new_date() {
     let no_digit = "Oct xx, 2026  3:22 PM";
     // t1 throws CTimeException before t2 is built.
-    let err = database_date(&["not a date", no_digit]).unwrap_err();
-    assert_eq!(err.date, "not a date");
+    assert_eq!(
+        date_error(&["not a date", no_digit]),
+        too_short("not a date")
+    );
     // t1 throws CStringException, which is caught, so t2 is never built.
     assert_eq!(date_of(&[no_digit, "not a date"]), no_digit);
+}
+
+// NCBI BLAST+ 2.17.0 on volumes whose dates were patched (line SW15, item db-date-bytes: the
+// databases one, two, twob and twox of its probe, `blastdbcmd -info` and `-list`).
+#[test]
+fn a_date_that_is_not_utf_8_stays_its_bytes() {
+    let good = b"Dec 29, 2019  4:51 PM".as_slice();
+    let not_text = b"\xff\xc3c 29, 2019  4:51 P\xe9".as_slice();
+    // One volume, and volumes of one date: the bytes as they are.
+    assert_eq!(database_date([not_text]), Ok(not_text));
+    assert_eq!(database_date([not_text, not_text]), Ok(not_text));
+    // The exception quotes the bytes.
+    let last = b"Dec 29, 2019  4:51 P\xe9".as_slice();
+    let quoted = [
+        b"Time string '".as_slice(),
+        last,
+        b"' is too long for time format 'b d, Y  H:m P'",
+    ]
+    .concat();
+    for dates in [[good, last], [last, good]] {
+        assert_eq!(database_date(dates).unwrap_err().get_msg(), quoted);
+    }
+    // A day without a digit is caught: the first date stays.
+    let day = b"Dec \xc3\xc3, 2019  4:51 PM".as_slice();
+    assert_eq!(database_date([day, good]), Ok(day));
+    assert_eq!(database_date([good, day]), Ok(good));
 }
 
 // ---- parse_blast_db_date (CTime::x_Init with "b d, Y  H:m P") ----
@@ -306,7 +327,7 @@ fn makeblastdb_dates_parse() {
 #[test]
 fn empty_string_is_the_empty_time() {
     // x_Init returns before reading the format.
-    assert_eq!(parse_blast_db_date(""), Ok(time(0, 0, 0, 0, 0)));
+    assert_eq!(parse_blast_db_date(b""), Ok(time(0, 0, 0, 0, 0)));
 }
 
 #[test]
@@ -512,7 +533,7 @@ fn non_ascii_text_is_rejected_without_panic() {
     assert_eq!(time_exception(text), too_short(text));
     // No digit after the white space: CStringException.
     assert!(matches!(
-        parse_blast_db_date("Oct \u{ff11}\u{ff12}, 2026  3:22 PM"),
+        parse_blast_db_date("Oct \u{ff11}\u{ff12}, 2026  3:22 PM".as_bytes()),
         Err(ParseFailure::StringException(_))
     ));
 }
@@ -525,7 +546,7 @@ fn the_dates_of_a_cut_short_index_are_read_as_ncbi_reads_them() {
     let mut rows = 0;
     for line in table.lines().filter(|line| !line.starts_with('#')) {
         let columns: Vec<&str> = line.split('\t').collect();
-        let result = iso8601_date_time_exception(columns[0]);
+        let result = iso8601_date_time_exception(columns[0].as_bytes());
         match columns[1] {
             "ok" => assert_eq!(result.as_deref(), Ok(columns[2]), "{:?}", columns[0]),
             _ => {

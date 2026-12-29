@@ -20,7 +20,7 @@ use super::asn_input::{
     StringKind, StringPost, R,
 };
 use super::asn_text_reader::{AsnSource, PointerType, FIND_NAME};
-use super::encoder::StreamPosition;
+use super::encoder::{StreamPosition, POSTS_OF_A_STRING};
 use crate::ncbi_exception::ThrowSite;
 use crate::ncbi_str::string_to_double_posix;
 
@@ -1377,14 +1377,18 @@ fn fix_visible_chars_from(
     posts: &mut dyn FnMut(StringPost<'_>),
 ) {
     let stored: std::sync::Arc<[u8]> = std::sync::Arc::from(&*s);
+    let mut posted = 0;
     for (i, &byte) in stored.iter().enumerate().skip(first) {
         if !(b' '..=b'~').contains(&byte) {
-            posts(StringPost::BadChar {
-                position: end,
-                byte,
-                string: &stored,
-                fixed: i,
-            });
+            if posted < POSTS_OF_A_STRING {
+                posts(StringPost::BadChar {
+                    position: end,
+                    byte,
+                    string: &stored,
+                    fixed: i,
+                });
+                posted += 1;
+            }
             s[i] = b'#';
         }
     }
@@ -1394,8 +1398,8 @@ fn fix_visible_chars_from(
 pub(crate) enum StdSignedError<E> {
     /// `fFormatError`, "zero length of number".
     ZeroLength,
-    /// `fOverflow`, "overflow error", thrown at `line` of objistrasnb.cpp (488: the first byte
-    /// beyond the width is not a sign; 493: a later one differs from it; 499: the value's sign
+    /// `fOverflow`, "overflow error", thrown at `line`: objistrasnb.cpp:488 (the first byte beyond
+    /// the width is not a sign), :493 (a later one differs from it), :499 (the value's sign
     /// differs from it).
     Overflow { line: u32 },
     /// The byte source failed (the data ends inside the value).

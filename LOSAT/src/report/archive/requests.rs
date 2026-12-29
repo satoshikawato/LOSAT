@@ -45,6 +45,7 @@ impl RequestRecord for crate::blastinput::fasta_reader::FastaRecord {
             title: &self.title,
             letters: self.archive_letters(),
             protein,
+            hist: self.archive_hist(),
         }
     }
 

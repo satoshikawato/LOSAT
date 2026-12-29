@@ -1,0 +1,93 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: al3
+           2 sequences; 39 total letters
+
+
+
+<b>Query=</b> lcl|zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=prottop&blast_rank=1&RID=" >pir|AB12| </a>other loc                                                   <a href=#AB12>42.0</a>    1e-13
+<a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=prottop&blast_rank=2&RID=" >AB12 </a>other loc                                                        <a href=#AB12>40.4</a>    4e-13
+
+
+><a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=protalign&blast_rank=1&RID=0" >AB12</a><a name=AB12></a> other loc
+ <a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=protalign&blast_rank=1&RID=0" >pir|AB12|</a><a name=AB12></a> other acc
+Length=19
+
+ Score = 42.0 bits (97),  Expect = 1e-13, Method: Compositional matrix adjust.
+ Identities = 19/20 (95%), Positives = 19/20 (95%), Gaps = 0/20 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKK  20
+           KTPAIRLLDKAKIPYELHK 
+Sbjct  1   KTPAIRLLDKAKIPYELHK-  20
+
+
+><a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=protalign&blast_rank=2&RID=0" >AB12</a><a name=AB12></a> other loc
+ <a title="Show report for AB12" href="https://www.ncbi.nlm.nih.gov/protein/AB12?report=genbank&log$=protalign&blast_rank=2&RID=0" >pir|AB12|</a><a name=AB12></a> other acc
+Length=19
+
+ Score = 40.4 bits (93),  Expect = 4e-13, Method: Compositional matrix adjust.
+ Identities = 19/19 (100%), Positives = 19/19 (100%), Gaps = 0/19 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHK  19
+           KTPAIRLLDKAKIPYELHK
+Sbjct  1   KTPAIRLLDKAKIPYELHK  19
+
+
+
+Lambda      K        H
+   0.321    0.140    0.491 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 936
+
+
+  Database: al3
+    Posted date:  Dec 5, 2026  10:32 PM
+  Number of letters in database: 39
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

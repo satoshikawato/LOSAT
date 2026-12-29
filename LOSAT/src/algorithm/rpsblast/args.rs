@@ -240,6 +240,7 @@ impl RpsblastArgs {
             gap_trigger: None,
             sum_stats: false,
             first_query_ordinal: 0,
+            one_query_batch: false,
             batch_scope: None,
             psiblast_pssm: None,
             formatting: self.formatting,

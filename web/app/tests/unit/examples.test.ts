@@ -7,6 +7,7 @@ import type { AvailabilityState } from '../../src/application/availability';
 import { SearchDraft } from '../../src/application/draft';
 import { ExampleLoader, failedSentence, type ExamplesDeps, type ExamplesState } from '../../src/application/examples';
 import { Store } from '../../src/application/store';
+import { tableRecord } from '../../src/domain/dataset';
 import { EXAMPLE_BYTE_LIMIT, EXAMPLE_SETS, exampleById, exampleHost, exampleName, exampleQuery, exampleQuerySources, examplesFor, exampleTerms } from '../../src/domain/examples';
 import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import { PROGRAMS, programById, sequenceKind } from '../../src/domain/programs';
@@ -17,7 +18,7 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeDeletionChannel, FakeFileDownloader, FakeFileSaver, HeldDeletes, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import type { DownloadProgress, DownloadResult, ExampleDeletions, ExampleStore, FileDownloader } from '../../src/ports/example';
 import { NodeInflater } from './support/node-inflater';
 
@@ -59,6 +60,7 @@ function setup(
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });
@@ -175,7 +177,7 @@ describe('ExampleLoader', () => {
     expect(state.subject.sources.map((s) => [s.name, s.example, s.status])).toEqual([
       ['bacteria.16SrRNA.fna', 'refseq-16s-bacteria', 'ready'],
     ]);
-    expect(state.subject.sources[0]!.base?.records.map((r) => r.id)).toEqual(['NR_102783.2', 'NR_114042.1']);
+    expect(Array.from({ length: state.subject.sources[0]!.base!.records.count }, (_, i) => tableRecord(state.subject.sources[0]!.base!.records, i).id)).toEqual(['NR_102783.2', 'NR_114042.1']);
     expect(examples.state.get().load).toBeUndefined();
     // The screen tells a screen reader that the set was put into the inputs (WA2-AX-03).
     expect(examples.state.get().loaded).toEqual({ id: 'refseq-16s-bacteria', count: 1 });
@@ -832,7 +834,7 @@ describe('The small examples, which are part of the site', () => {
     await settle();
     const state = draft.state.get();
     expect(state.query.paste).toBe(exampleQuery(exampleById('small-16s'), 'blastn'));
-    expect(state.subject.sources.map((s) => [s.name, s.example, s.status, s.base?.records.length])).toEqual([
+    expect(state.subject.sources.map((s) => [s.name, s.example, s.status, s.base?.records.count])).toEqual([
       ['16S_rRNA.fasta', 'small-16s', 'ready', 6],
     ]);
     expect(downloader.requests).toEqual([]);
@@ -854,8 +856,8 @@ describe('The small examples, which are part of the site', () => {
     expect(load?.id).toBe('small-16s');
     if (load?.progress.state !== 'failed') throw new Error('the load did not fail');
     const says = 'The small example could not be loaded. Press Small example again. If that does not help, reload the page';
-    expect(failedSentence(load.progress, false)).toBe(`${says}.`);
-    expect(failedSentence(load.progress, true)).toBe(`${says}; the results of this session are then lost.`);
+    expect(failedSentence(load.progress, { resultsHeld: false, candidatesHeld: false })).toBe(`${says}.`);
+    expect(failedSentence(load.progress, { resultsHeld: true, candidatesHeld: false })).toBe(`${says}; the results of this session are then lost.`);
     expect(draft.state.get().query.paste).toBe('>old\nACGT\n');
     expect(draft.state.get().subject.sources).toEqual([]);
     broken = false;

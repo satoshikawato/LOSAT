@@ -37,8 +37,11 @@ Small NCBI BLAST databases for the unit tests in `LOSAT/src/seqdb/tests.rs`.
     variable, a `blastp.ini` and a `.ncbirc` (read off the search path that the "No alias or index
     file found" message prints).
   - `open_cases.tsv`: files without read permission, a directory that cannot be searched, alias
-    files that name each other through the search path, and a database of six volumes under
-    `ulimit -n` (blastp and blastdbcmd).
+    files that name each other through the search path (only through it, `k08`, where NCBI
+    recurses without end; with one beside the alias file that names it, `k10`, where NCBI ends
+    with its error of mutually recursive alias files; row `k10` added from a run of NCBI BLAST+
+    2.17.0 on 2026-12-25, line WQA-LOG), and a database of six volumes under `ulimit -n` (blastp
+    and blastdbcmd).
   Fields use backslash escapes (`\\`, `\t`, `\n`), `\s` for a space at either end and `\e` for an
   empty field. The tables
   were written by `db3_path_cases.py` and `db3_path_open_cases.py` of the database search

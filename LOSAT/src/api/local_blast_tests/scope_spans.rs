@@ -252,10 +252,9 @@ fn the_later_search_gives_its_formats_query_warnings_to_their_receivers() {
 // string at line N`): here the first query's, which the archive's request holds. In a call of
 // outfmt 5 (its own), 11 and 6 whose second batch repeats an earlier batch's query
 // (`BATCH_SIZE=1`, each program's `dup2` rows), the archive is the first format of the later search:
-// what its run alone posts beside outfmt 5's run alone reaches the call, in the archive's receiver
-// (`later_search`, line WUX D-42-2) or, without receivers, in the call's diagnostics, as in the
-// call's one search before line RG-XT item X7-2h V1 (review RV-V1 finding 1); the later search's
-// diagnostics were dropped.
+// what its run alone posts beside outfmt 5's run alone is in the archive's receiver
+// (`later_search`, line WUX D-42-2) or, without receivers, nowhere: the call's diagnostics are
+// outfmt 5's run alone's (`OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`).
 #[test]
 fn the_archive_of_the_later_search_posts_as_alone() {
     let test = "the_archive_of_the_later_search_posts_as_alone";
@@ -301,18 +300,20 @@ fn the_archive_of_the_later_search_posts_as_alone() {
             for line in xml_posts.split_inclusive(|&byte| byte == b'\n') {
                 assert!(holds(&called.posts, line), "{program}: outfmt 5's posts");
             }
-            for line in beside.split_inclusive(|&byte| byte == b'\n') {
-                assert!(
-                    holds(&called.posts, line) || holds(&later[1], line),
-                    "{program} ({receives}): the archive's post {:?} reaches the call: {}",
-                    String::from_utf8_lossy(line),
-                    String::from_utf8_lossy(&called.posts)
+            if !receives {
+                assert_eq!(
+                    String::from_utf8_lossy(&called.posts),
+                    String::from_utf8_lossy(&xml_posts),
+                    "{program}: the diagnostics of a call without receivers"
                 );
+                continue;
+            }
+            for line in beside.split_inclusive(|&byte| byte == b'\n') {
                 // Line WUX's receivers of the archive's posts (#2072, D-42-2): the archive, a
                 // later format of the call at the later search's first place too, gives them to
                 // its receiver (`local_blast::later_receivers`, `later_search`).
                 assert!(
-                    !receives || holds(&later[1], line),
+                    holds(&later[1], line),
                     "{program}: the archive's post {:?} in its receiver: {}",
                     String::from_utf8_lossy(line),
                     String::from_utf8_lossy(&later[1])
@@ -349,8 +350,10 @@ fn the_later_search_gives_its_first_formats_own_lines_to_its_receiver() {
         let query = fasta.0.display().to_string();
         let argv = argv_of(program, db, &query);
         let (six, seven) = ("6 qseqid sscinames", "7 qseqid sscinames");
+        let twenty = "20 qseqid sscinames";
         for (formats, own) in [
             (["5", six, seven, "11"], &b"axonomy"[..]),
+            (["5", twenty, seven, "11"], b"axonomy"),
             (["5", "11", six, "0"], b"Bad char"),
         ] {
             let later = assert_later_receivers_as_alone(&argv, &formats);
@@ -367,21 +370,26 @@ fn the_later_search_gives_its_first_formats_own_lines_to_its_receiver() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
 // The formatter that a format's prolog (outfmt 20) or epilog (outfmt 7) makes warns of a taxonomy
 // database that is not there, as each query's does: a line of that format's run alone, which its
-// receiver holds at any place among BLASTX's formats (it went to the diagnostics from the first
-// format and nowhere from a later one; line WQA's walk F2, 2026-12-27).
+// receiver holds at any place among the call's formats (BLASTX's went to the diagnostics from the
+// first format and nowhere from a later one: line WQA's walk F2, 2026-12-27; the other programs'
+// outfmt 20 wrote its prolog's to the diagnostics at any place: line PSIR, 2026-12-29).
 #[test]
-fn blastxs_receivers_hold_the_warnings_of_prologs_and_epilogs() {
+fn the_receivers_hold_the_warnings_of_prologs_and_epilogs() {
     let (six, seven) = ("6 qseqid sscinames", "7 qseqid sscinames");
     let twenty = "20 qseqid sscinames";
-    let (program, db, query) = DUP2[2];
-    let query = format!("tests/db_search/q1c/{query}");
-    let argv = ["losat", program, "-db", db, "-query", &query];
-    for formats in [
-        [seven, six, twenty],
-        [twenty, six, seven],
-        ["0", twenty, seven],
-    ] {
-        assert_later_receivers_as_alone(&argv, &formats);
+    for (program, db, query) in DUP2 {
+        let query = format!("tests/db_search/q1c/{query}");
+        let argv = ["losat", program, "-db", db, "-query", &query];
+        for formats in [
+            [seven, six, twenty],
+            [twenty, six, seven],
+            ["0", twenty, seven],
+            // The archive saves no prolog's warning: its bytes are its run alone's.
+            [twenty, six, "11"],
+            [six, twenty, "11"],
+        ] {
+            assert_later_receivers_as_alone(&argv, &formats);
+        }
     }
 }
 

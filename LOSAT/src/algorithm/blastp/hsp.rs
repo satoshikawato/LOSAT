@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 
 use crate::common::{evalue_comp, GapEditOp, Hit};
+use crate::core::blast_hits::has_seqalign;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
 #[derive(Debug, Clone)]
@@ -705,20 +706,31 @@ pub(crate) fn sort_hsplist_by_evalue<H: HitListHsp>(list: &mut BlastpHspList<H>)
 // ScoreCompareHSPs order here, the smaller subject offset first. An HSP of score 0 (kept by a
 // very large -evalue) is in no report, and a subject with only such HSPs has none (blastp's hit
 // list was already cut to -max_target_seqs; psiblast's is cut afterwards, `psiblast_hits_found`).
-pub(crate) fn hit_list_to_seqalign_order(hit_list: &mut BlastpHitList) {
+/// `left` gets the place and the subject (`oid`) of each list that leaves.
+pub(crate) fn hit_list_to_seqalign_order(
+    hit_list: &mut BlastpHitList,
+    mut left: impl FnMut(usize, u32),
+) {
     let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-    let mut kept: Vec<_> = hit_list
-        .hsplist_array
-        .drain(..count)
-        .filter_map(|mut hsp_list| {
-            sort_hsplist_by_evalue(&mut hsp_list);
-            hsp_list.hsps.retain(|hsp| hsp.raw_score != 0);
-            (!hsp_list.hsps.is_empty()).then_some(hsp_list)
-        })
-        .collect();
-    hit_list.hsplist_count = kept.len();
-    kept.append(&mut hit_list.hsplist_array);
-    hit_list.hsplist_array = kept;
+    let mut any_left = false;
+    for hsp_list in &mut hit_list.hsplist_array[..count] {
+        sort_hsplist_by_evalue(hsp_list);
+        hsp_list.hsps.retain(|hsp| has_seqalign(hsp.raw_score));
+        any_left |= hsp_list.hsps.is_empty();
+    }
+    hit_list.hsplist_count = count;
+    if any_left {
+        let mut place = 0;
+        hit_list.hsplist_array.retain(|hsp_list| {
+            let leaves = place < count && hsp_list.hsps.is_empty();
+            if leaves {
+                left(place, hsp_list.oid);
+                hit_list.hsplist_count -= 1;
+            }
+            place += 1;
+            !leaves
+        });
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197

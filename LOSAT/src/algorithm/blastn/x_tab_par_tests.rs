@@ -603,6 +603,7 @@ fn row_bytes(fields: &str) -> RowBytes {
         kind: TabularKind::Tabular,
         fields: crate::report::tabular::parse_fields(fields),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
     })
 }
 
@@ -629,6 +630,7 @@ fn a_btop_row_is_estimated_like_a_qseq_row() {
         kind: TabularKind::Tabular,
         fields: crate::report::tabular::parse_fields("qseqid sseqid evalue"),
         delimiter: b"<|>".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text("qseqid sseqid evalue".as_bytes()),
     };
     assert_eq!(RowBytes::of_spec(&spec).fixed, ROW_BYTES * 3 / 12 + 2 * 2);
     spec.delimiter = b",".to_vec();
@@ -1260,6 +1262,7 @@ fn field_lists_on_the_pool_are_the_serial_writers_bytes() {
                         kind,
                         fields: crate::report::tabular::parse_fields(fields),
                         delimiter: delimiter.as_bytes().to_vec(),
+                        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
                     };
                     let ungapped = n % 2 == 0;
                     for epilog in [None, Some(queries + 2)] {
@@ -1327,6 +1330,9 @@ fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
             "qseqid sseqid staxids ssciname sscinames sskingdoms stitle evalue",
         ),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text(
+            "qseqid sseqid staxids ssciname sscinames sskingdoms stitle evalue".as_bytes(),
+        ),
     };
     let serial = field_run(&case, &spec, true, None, &|tab, out, warn| {
         write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
@@ -1445,6 +1451,9 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
         kind: TabularKind::Commented,
         fields: crate::report::tabular::parse_fields("qseqid sseqid qcovs stitle evalue"),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text(
+            "qseqid sseqid qcovs stitle evalue".as_bytes(),
+        ),
     };
     crate::utils::threading::with_search_pool(3, "blastn", |pool| {
         for (case, finds) in [
@@ -1508,6 +1517,9 @@ fn a_subjects_rows_are_estimated_at_the_bytes_of_its_fields() {
             "sseqid sacc saccver sallseqid sallacc slen stitle salltitles",
         ),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text(
+            "sseqid sacc saccver sallseqid sallacc slen stitle salltitles".as_bytes(),
+        ),
     };
     // The subject of each row, in order.
     let row_subjects: Vec<u32> = case
@@ -1570,6 +1582,7 @@ fn a_rows_lookups_are_in_its_estimate_whatever_its_taxids() {
         kind: TabularKind::Tabular,
         fields: crate::report::tabular::parse_fields("sskingdoms"),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text("sskingdoms".as_bytes()),
     };
     let post = POST_BYTES;
     assert_eq!(post, 32, "the docs' post");
@@ -1676,6 +1689,7 @@ fn a_window_of_pieces_of_small_queries_holds_less_than_twice_its_budget() {
         kind: TabularKind::Tabular,
         fields: crate::report::tabular::parse_fields("qseqid sseqid evalue"),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text("qseqid sseqid evalue".as_bytes()),
     };
     for (rows, case) in [(1usize, &one_row), (0, &rowless)] {
         let serial = field_run(case, &spec, true, None, &|tab, out, warn| {
@@ -2030,6 +2044,9 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
             "qseqid sseqid qstart qend sstart send sseq btop evalue",
         ),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text(
+            "qseqid sseqid qstart qend sstart send sseq btop evalue".as_bytes(),
+        ),
     };
     let cuts = [
         Cut {
@@ -2153,15 +2170,15 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:632-658
 // A query whose `InsertSubjectScores` throws (`qcovus` of a gapped search's list headed by an
 // HSP outside its query context, left of its record: `CDense_seg::GetSeqStop(): Row is empty`)
-// ends the run after its header and before any of its rows, whatever its pieces: on the pool
-// each of its pieces ends with the exception before any coverage is made (none reaches
-// `uniq_seq_coverage`'s throw), and the calling thread writes only the first piece's end. The
-// pool's log is the serial writer's (the queries before it, the header, the exception's text),
-// with the throwing list after the query's first: in pieces of one row and small windows that
-// hold the query's first piece and the piece of that list's first row, and in pieces of a few
-// queries in which the query begins after the piece's first query (the run ends in a piece's
-// second query or a later one, whose report is whole in the piece or goes on in the next);
-// outfmt 6 and 7, at 2 and 3 threads.
+// ends the run after its header and before any of its rows, whatever its pieces: the query's
+// coverages, made once for the query (`list_coverages`), are `uniq_seq_coverage`'s exception,
+// with which each of its pieces on the pool ends before any row, and the calling thread writes
+// only the first piece's end. The pool's log is the serial writer's (the queries before it, the
+// header, the exception's text), with the throwing list after the query's first: in pieces of
+// one row and small windows that hold the query's first piece and the piece of that list's
+// first row, and in pieces of a few queries in which the query begins after the piece's first
+// query (the run ends in a piece's second query or a later one, whose report is whole in the
+// piece or goes on in the next); outfmt 6 and 7, at 2 and 3 threads.
 #[test]
 fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
     const SEED: u64 = 0xc0_5e;
@@ -2177,6 +2194,9 @@ fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
             kind,
             fields: crate::report::tabular::parse_fields("qseqid sseqid qcovus evalue"),
             delimiter: b"\t".to_vec(),
+            scores: crate::report::tabular::InsertedScores::of_text(
+                "qseqid sseqid qcovus evalue".as_bytes(),
+            ),
         };
         // Pieces of one row, and pieces of a few queries in windows of a few pieces.
         let cuts: Vec<Cut> = std::iter::once(Cut { piece: 1, window })

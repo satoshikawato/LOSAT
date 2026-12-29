@@ -392,21 +392,21 @@ impl Process {
     }
 
     /// `x_GetOid` (BDB/bdbloader.cpp:379-424): a remembered OID is not checked, a found one is by
-    /// the header, a failure is not remembered.
+    /// the header, a failure is not remembered. With the record where it was read.
     fn oid(
         &mut self,
         db: &dyn Database,
         loader: u8,
         id: &ParsedSeqId,
         asked: Handle,
-    ) -> Result<Option<u32>, Stop> {
+    ) -> Result<Option<(u32, Option<Record>)>, Stop> {
         let remembered = &mut self.loaders[loader as usize].remembered;
         match remembered.get(asked) {
             Some((UNSURE, _)) => return Err(Stop::Undetermined(Reason::LoadOrder)),
             Some((oid, true)) if db.oid(loader, id)? != Some(oid) => {
                 return Err(Stop::Undetermined(Reason::LoadOrder))
             }
-            Some((oid, _)) => return Ok(Some(oid)),
+            Some((oid, _)) => return Ok(Some((oid, None))),
             None => {}
         }
         // From 127 on a chain number without a chain-id finds no record (rule 2.19: NCBI's runs).
@@ -428,7 +428,7 @@ impl Process {
             return Ok(None);
         }
         remembered.put(asked, oid, false, &mut self.ids);
-        Ok(Some(oid))
+        Ok(Some((oid, Some(record))))
     }
 
     /// `GetRecords` (BDB/bdbloader.cpp:230-290, 441-462): the blob of `asked`, with a lock for the
@@ -442,14 +442,14 @@ impl Process {
     ) -> Result<Option<BioseqId>, Stop> {
         // The loader gets the handle's id (SEQ/seq_id_tree.cpp:3293-3310).
         let id = &self.ids.written(id);
-        let Some(oid) = self.oid(db, loader, id, asked)? else {
+        let Some((oid, record)) = self.oid(db, loader, id, asked)? else {
             return Ok(None);
         };
         if let Some(&blob) = self.loaders[loader as usize].blobs.get(&(oid, asked)) {
             self.lock(db, blob)?;
             return Ok(Some(blob));
         }
-        let record = db.record(loader, oid)?;
+        let record = record.map_or_else(|| db.record(loader, oid), Ok)?;
         // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1332-1357
         let Some(line) = record.lines.bioseq_defline(id) else {
             let text = "Error: oid headers do not contain target gi/seq_id.".into();

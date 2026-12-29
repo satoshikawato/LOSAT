@@ -352,7 +352,7 @@ describe('loadReactor, when the download stops', () => {
   const HALF = 40;
   const LIMIT = 30_000;
   /** A request; `at`, the time of the test's clock. */
-  type Asked = { readonly range: string | null; readonly signal: AbortSignal; readonly at: number };
+  type Asked = { readonly range: string | null; readonly cache: RequestCache | undefined; readonly signal: AbortSignal; readonly at: number };
   type Body = ReadableStreamDefaultController<Uint8Array>;
   type Answer = (asked: Asked) => Response | Promise<Response>;
 
@@ -360,7 +360,7 @@ describe('loadReactor, when the download stops', () => {
   function serveInTurn(...answers: readonly Answer[]): Asked[] {
     const asked: Asked[] = [];
     vi.stubGlobal('fetch', async (_url: string, init: RequestInit = {}) => {
-      const request = { range: new Headers(init.headers).get('Range'), signal: init.signal!, at: performance.now() };
+      const request = { range: new Headers(init.headers).get('Range'), cache: init.cache, signal: init.signal!, at: performance.now() };
       const answer = answers[asked.length];
       asked.push(request);
       if (answer === undefined) throw new Error('one request too many');
@@ -396,6 +396,7 @@ describe('loadReactor, when the download stops', () => {
   const refused: Answer = () => {
     throw new TypeError('Failed to fetch');
   };
+  const missing: Answer = () => new Response(null, { status: 404 });
   const never: Answer = ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)));
 
   /** Waits, without moving the clock (vi.waitUntil would), until `count` timers are set. */
@@ -743,7 +744,7 @@ describe('loadReactor, when the download stops', () => {
     });
 
     it('no more once the download failed', async () => {
-      serveInTurn(never, () => new Response(null, { status: 404 }));
+      serveInTurn(never, missing, missing);
       const failed = expect(loadReactor(asset, { onProgress: () => undefined })).rejects.toThrow('(HTTP 404)');
       await read();
       await vi.advanceTimersByTimeAsync(LIMIT);
@@ -765,21 +766,38 @@ describe('loadReactor, when the download stops', () => {
     expect(asked).toHaveLength(1);
   });
 
-  it.each<[string, Answer, string]>([
-    ['HTTP 404', () => new Response(null, { status: 404 }), 'HTTP 404'],
-    ['a part that starts elsewhere', rest(HALF - 1, `bytes 0-${file.length - 1}/${file.length}`), 'HTTP 206'],
-  ])('does not ask a third time after %s', async (_, second, why) => {
-    const asked = serveInTurn(stops(file.subarray(0, HALF)), second);
+  it.each<[string, readonly Answer[], string]>([
+    ['HTTP 404, also past the cache,', [missing, missing], 'HTTP 404'],
+    ['a part that starts elsewhere', [rest(HALF - 1, `bytes 0-${file.length - 1}/${file.length}`)], 'HTTP 206'],
+  ])('%s ends the download', async (_, next, why) => {
+    const asked = serveInTurn(stops(file.subarray(0, HALF)), ...next);
     const failed = expect(loadReactor(asset)).rejects.toMatchObject({ message: `LOSAT could not download its engine file /engine/serial.wasm.gzip (${why})` });
     await pass(LIMIT);
     await failed;
-    expect(asked).toHaveLength(2);
+    expect(asked).toHaveLength(1 + next.length);
   });
 
-  it('asks once for a file that is not there or is another one', async () => {
-    const missing = serveInTurn(() => new Response(null, { status: 404 }));
+  // losat.app gives a missing engine file with the `immutable` of the files that are there (public/_headers).
+  it('asks past the HTTP cache of the browser after a refusal, which may be a kept one', async () => {
+    const asked = serveInTurn(missing, whole(file));
+    expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
+    expect(asked.map(({ cache }) => cache)).toEqual(['default', 'reload']);
+    // The rest of a file is asked in the same way.
+    const again = serveInTurn(stops(file.subarray(0, HALF)), missing, rest(HALF - 1));
+    const loading = loadReactor(asset);
+    await pass(LIMIT);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(again.map(({ cache, range }) => [cache, range])).toEqual([
+      ['default', null],
+      ['default', `bytes=${HALF - 1}-`],
+      ['reload', `bytes=${HALF - 1}-`],
+    ]);
+  });
+
+  it('asks twice for a file that is not there, and once for another one', async () => {
+    const asked = serveInTurn(missing, missing);
     await expect(loadReactor(asset)).rejects.toThrow('(HTTP 404)');
-    expect(missing).toHaveLength(1);
+    expect(asked).toHaveLength(2);
     const other = serveInTurn(whole(file));
     await expect(loadReactor({ ...asset, sha256: 'b'.repeat(64) })).rejects.toThrow('it is not the one of this release (SHA-256');
     expect(other).toHaveLength(1);

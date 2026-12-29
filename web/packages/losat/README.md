@@ -51,7 +51,8 @@ When the download gives no data for 30 seconds, or its connection breaks or ends
 `loadReactor` asks for the rest of the file (with a `Range` request; the whole file where the server has no
 ranges), until three requests in a row have brought nothing new. After the first such request the next one
 starts no earlier than 2 seconds after its start, and after the second no earlier than 8 seconds. Then it
-fails with an `UnavailableError` that names the file. An HTTP error status fails at once.
+fails with an `UnavailableError` that names the file. After an HTTP error status it asks once more, past the
+browser's HTTP cache, which may have kept the error, and then fails.
 
 While a download takes longer than a second, `loadReactor(asset, { onProgress })` says how many bytes came
 (`bytes`, also 0), how many the file has where the server says so (`total`), and

@@ -132,12 +132,11 @@ export class EngineDownload {
     this.empty++;
     this.tellIn(0);
     this.request = new AbortController();
-    const response = await this.inTime(
-      fetch(this.asset.url, {
-        signal: this.request.signal,
-        ...(from > 0 ? { headers: { Range: `bytes=${from}-` } } : {}),
-      }),
-    );
+    let response = await this.answerOf(from, 'default');
+    // The refusal may be one that the browser kept: a host whose rule lets a browser keep a folder's files for good can say
+    // so of a missing file too (Cloudflare does for losat.app's /engine/, 2026-12-29). A file that was missing for a moment,
+    // while a release was put up, would then stay missing in this browser, also after a reload of the page.
+    if (!response.ok) response = await this.answerOf(from, 'reload');
     // A page of another origin may not see the Content-Range of a 206: the module's SHA-256 then tells a wrong part.
     const range = response.headers.get('Content-Range');
     const rest = from > 0 && response.status === 206 && (range === null || range.startsWith(`bytes ${from}-`));
@@ -154,6 +153,17 @@ export class EngineDownload {
     // A 200 is the whole file (a server without ranges, or the service worker of LOSAT Web with a file that it keeps).
     this.repeated = this.received - (rest ? from : 0);
     return (response.body ?? new Blob([]).stream()).getReader();
+  }
+
+  /** What the site answers for the file from byte `from` on; `reload` asks past the browser's HTTP cache. */
+  private answerOf(from: number, cache: 'default' | 'reload'): Promise<Response> {
+    return this.inTime(
+      fetch(this.asset.url, {
+        signal: this.request.signal,
+        cache,
+        ...(from > 0 ? { headers: { Range: `bytes=${from}-` } } : {}),
+      }),
+    );
   }
 
   /** `work`, or the end of the request when `work` takes longer than DOWNLOAD_STALL_MS. */

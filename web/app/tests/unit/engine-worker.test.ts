@@ -112,9 +112,10 @@ describe('Engine worker', () => {
     post({ ...INIT, serial: { asset: { url: 'http://localhost/engine/serial.wasm', sha256: '' } } } as unknown as EngineInit);
     const { serial } = made.options as { serial: () => Promise<unknown> };
     await Promise.all([expect(serial()).rejects.toThrow(), expect(serial()).rejects.toThrow()]);
-    expect(fetched).toHaveBeenCalledTimes(1);
-    await expect(serial()).rejects.toThrow();
+    // A load asks twice for a file that the site refuses: once more past the browser's HTTP cache (download.ts).
     expect(fetched).toHaveBeenCalledTimes(2);
+    await expect(serial()).rejects.toThrow();
+    expect(fetched).toHaveBeenCalledTimes(4);
   });
 
   it('says at once that it started, and starts no search before it holds its lock and has said so', async () => {

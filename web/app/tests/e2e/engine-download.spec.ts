@@ -113,6 +113,20 @@ test('an engine file that never comes ends with its name and the remedy, and the
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
 });
 
+test('an engine file that was missing for a moment is asked again at the next press, past the browser cache', async ({ page, site }) => {
+  // The site gives a 404 under /engine/ with the `immutable` of public/_headers, as losat.app does: the browser keeps it.
+  const serial = engineFile('serial');
+  site.instead.set(serial.path, undefined);
+  await page.goto(`${site.origin}/`);
+  await expect(page.getByTestId('losat-unavailable')).toHaveText(`LOSAT could not download its engine file ${serial.path} (HTTP 404). Reload the page.`, { timeout: 20_000 });
+  await page.getByTestId('query-input').fill(QUERY);
+  await page.getByTestId('subject-input').fill(SUBJECT);
+  site.instead.delete(serial.path);
+  await page.getByTestId('run-losat').click();
+  await waitStatus(page, 1, 'completed');
+  await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+});
+
 const TOOLS: ReadonlyArray<readonly [ToolTabName, DescribedPanel]> = [
   ['windowmasker', 'wm-panel'],
   ['masking', 'ms-panel'],

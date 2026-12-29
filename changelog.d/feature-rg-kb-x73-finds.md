@@ -29,6 +29,7 @@
   refuses such a run with a message that names the sequence, as it does without `-query_loc`.
 - `blastx` and `rpstblastn` with `-parse_deflines` now write NCBI's report where two hits that NCBI
   shows as one (such as `gb|X|` and `gb|X.1|`) are a sequence with the id of a query and another
-  sequence of the database (`-outfmt 0` to `4`, and tables with `qcovs`). LOSAT refused such a hit.
-  It still does where the hit holds two different sequences besides those with the id of a query, or
-  one whose id cannot be looked up in the database.
+  sequence of the database (`-outfmt 0` to `4`; in `blastx` also tables with `qcovs`). LOSAT refused
+  such a hit. Where the sequences follow each other before any `-sorthits` or `-sorthsps`, it still
+  refuses a hit of two different sequences besides those with the id of a query, and in `-outfmt 0`
+  to `4` a hit with a sequence whose id cannot be looked up in the database.

@@ -6408,7 +6408,7 @@ fn refuse_joined_hits<'a>(
 /// report reads them after its `-sorthits` or `-sorthsps` sort, each the keys of the subjects that
 /// it shows, `PairwiseReads::hits`) and that only the reread after the sort put in one hit (their Seq-align
 /// ids match, `report::db_subject::joined_in_reports`, and they are not copies of one record, which
-/// are in one hit before it; a sequence found as a query is beside no empty handle there, which
+/// are one record for the reports; a sequence found as a query is beside no empty handle there, which
 /// `refuse_joined_hits` refuses) where one subject's Bioseq handle is empty and the lookup of its
 /// Seq-align id gives another sequence first (`ListedRecord::empty_handle_of_other`): that subject's
 /// records (by `subject` of its key) and the other's ordinal id. NCBI's sort

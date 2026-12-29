@@ -5,7 +5,7 @@
 
 use super::psiblast_xml2_tests::{database_run, losat_dir, read};
 use super::*;
-use crate::emit::{PLACE_NOWHERE, STREAM_ARCHIVE, STREAM_MESSAGES};
+use crate::emit::{PLACE_NOWHERE, STREAM_ARCHIVE, STREAM_DISCARD, STREAM_MESSAGES};
 use std::collections::BTreeMap;
 
 /// The inputs of each program (`LOSAT/tests/fasta/outfmt11`, as the command line's tests).
@@ -3100,6 +3100,210 @@ fn the_archive_of_a_run_is_the_cli_s_outfmt_11_of_its_argv() {
         "1",
     ];
     archive_is_the_cli_s(&one_round, &query, &subject);
+}
+
+// Line DBID item s7v: a run of LOSAT Web's outputs (0, 6, 7 and the archive, stream 13) reads the
+// subject records of one weak id family (`x7s7/s_v3.fa`: gb|LOCUSV.1|, gb|LOCUSV.2| and
+// gb|LOCUSV|) as the argv's own `-outfmt 11` reads them, where dev refused them before any search:
+// every output is written, and the archive is the CLI's `-outfmt 11` of the argv, NCBI BLAST+
+// 2.17.0's bytes in row db.x7.s7.bp.v3.f11. The inputs are registered as a host registers them
+// for an argv of `-parse_deflines` (`store::register_inputs`, `registered_streams`); each run
+// registers them: the store's `a_weak_id_family_is_read_by_every_run`.
+#[test]
+fn a_weak_id_family_is_in_every_output_of_a_run() {
+    use super::tests::registered_streams;
+    let (query, subject) = (
+        read("tests/db_search/x7s7/q.fa"),
+        read("tests/db_search/x7s7/s_v3.fa"),
+    );
+    let words = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
+    let streams = registered_streams(&words, &query, &subject);
+    let own_11 = [&words[..], &["-outfmt", "11"]].concat();
+    let cli = registered_streams(&own_11, &query, &subject);
+    let archive = streams.get(&STREAM_ARCHIVE).cloned().unwrap_or_default();
+    assert!(cli.get(&4) == Some(&archive), "{}", text(&archive));
+    let ncbi = losat::web_adapter::losat_output_bytes(&read(
+        "tests/fixtures/db_search/db.x7.s7.bp.v3.f11.out",
+    ))
+    .into_owned();
+    assert!(archive == ncbi, "{}", text(&archive));
+    for stream in [0, 6, 7] {
+        assert!(
+            streams.get(&stream).is_some_and(|bytes| !bytes.is_empty()),
+            "{words:?}: stream {stream}"
+        );
+    }
+}
+
+// Such a pair of which one record has no title: the registration takes it, and the run refuses it
+// in each output that makes titles (outfmt 0), as the CLI's run of that format does. Where the
+// argv asks for another format, stream 0 fails alone (abi_v2.md §5, stream 9) and the others hold
+// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run.
+#[test]
+fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
+    use super::tests::{registered_streams, try_registered_streams};
+    const NUCLEOTIDES: &str =
+        "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTGGGTATTCCGTAA";
+    const PROTEIN: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
+    for (program, query, letters) in [
+        ("blastn", NUCLEOTIDES, NUCLEOTIDES),
+        ("blastp", PROTEIN, PROTEIN),
+        ("psiblast", PROTEIN, PROTEIN),
+        ("blastx", NUCLEOTIDES, PROTEIN),
+        ("tblastn", PROTEIN, NUCLEOTIDES),
+        ("tblastx", NUCLEOTIDES, NUCLEOTIDES),
+    ] {
+        let query = format!(">q1 a\n{query}\n");
+        let subject = format!(">NP_000001 x\n{letters}\n>NP_000001.1\n{letters}\n");
+        let (query, subject) = (query.as_bytes(), subject.as_bytes());
+        let refusal = untitled_pair_refusal(program);
+        let words = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
+        let of = |outfmt: &str| {
+            registered_streams(&[&words[..], &["-outfmt", outfmt]].concat(), query, subject)
+        };
+        let (table, own_11) = (of("6"), of("11"));
+        for (streams, argv) in [(&table, "-outfmt 6"), (&own_11, "-outfmt 11")] {
+            assert!(
+                streams.get(&0).is_none_or(Vec::is_empty),
+                "{program} {argv}"
+            );
+            let signal = [0u32, STREAM_DIAGNOSTICS].map(u32::to_le_bytes).concat();
+            assert_eq!(
+                streams.get(&STREAM_DISCARD),
+                Some(&signal),
+                "{program} {argv}"
+            );
+            let messages = text(&streams[&STREAM_DIAGNOSTICS]);
+            assert_eq!(
+                messages.matches(&refusal).count(),
+                1,
+                "{program} {argv}: {messages}"
+            );
+            for stream in [6, 7] {
+                let table = text(&streams[&stream]);
+                assert!(
+                    table.contains("\tNP_000001\t") && table.contains("\tNP_000001.1\t"),
+                    "{program} {argv}: stream {stream}: {table}"
+                );
+            }
+        }
+        let archive = text(&own_11[&STREAM_CUSTOM]);
+        assert!(archive.starts_with("Blast4-archive ::= {"), "{program}");
+        assert_eq!(text(&table[&STREAM_ARCHIVE]), archive, "{program}");
+        let error = try_registered_streams(&words, query, subject).unwrap_err();
+        assert!(error.contains(&refusal), "{program}: {error}");
+    }
+}
+
+// A query after psiblast's first (one query a batch) that is a copy of one of such a pair, in each
+// output as the CLI's run of that format alone (line DBID item s7v, review 17). The query with the
+// version, which the other record finds: the archive lists each record as itself, and the argv's own
+// `-outfmt 11` is written while the outputs 0, 6 and 7 fail alone. The query without the version,
+// for which NCBI's archive takes the other record (its psiblast crashes): the archive fails, alone
+// beside the argv's `-outfmt 6`.
+#[test]
+fn a_later_query_of_a_weak_pair_fails_the_outputs_that_refuse_it() {
+    use super::tests::try_registered_streams;
+    const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
+    let versioned = format!(">gb|AAA00001.1| v\n{LETTERS}\n");
+    let unversioned = format!(">gb|AAA00001| u\n{LETTERS}MKVLA\n");
+    let subject = format!("{versioned}{unversioned}");
+    let run = |query: &str, outfmt: &str| {
+        let words = [
+            "psiblast",
+            "-query",
+            "q",
+            "-subject",
+            "s",
+            "-parse_deflines",
+        ];
+        let words = [&words[..], &["-outfmt", outfmt]].concat();
+        let query = format!(">q0 z\n{}\n{query}", "WCHMYPFNQDERWCHMYPFNQDER");
+        try_registered_streams(&words, query.as_bytes(), subject.as_bytes())
+    };
+    let refusal = |id: &str| format!("a query and a subject record have the Seq-id {id} under");
+    let refused = |streams: &std::collections::BTreeMap<u32, Vec<u8>>, id: &str| {
+        let messages = text(&streams[&STREAM_DIAGNOSTICS]);
+        assert!(messages.contains(&refusal(id)), "{messages}");
+    };
+    let own_11 = run(&versioned, "11").unwrap();
+    let archive = text(&own_11[&STREAM_CUSTOM]);
+    assert_eq!(
+        archive.matches("Blast4-archive ::= {").count(),
+        2,
+        "{archive}"
+    );
+    for stream in [0, 6, 7] {
+        assert!(own_11.get(&stream).is_none_or(Vec::is_empty), "{stream}");
+    }
+    refused(&own_11, "gb|AAA00001.1|");
+
+    let table = run(&unversioned, "6").unwrap();
+    for stream in [6, 7] {
+        let table = text(&table[&stream]);
+        for row in [
+            "AAA00001\tAAA00001\t100.000\t55\t",
+            "AAA00001\tAAA00001.1\t100.000\t50\t",
+        ] {
+            assert!(table.contains(row), "{stream}: {table}");
+        }
+    }
+    assert!(table.get(&STREAM_ARCHIVE).is_none_or(Vec::is_empty));
+    refused(&table, "gb|AAA00001|");
+    let error = run(&unversioned, "11").unwrap_err();
+    assert!(error.contains(&refusal("gb|AAA00001|")), "{error}");
+}
+
+/// LOSAT's refusal in `program` of the subjects `ref|NP_000001|` and `ref|NP_000001.1|`, one of
+/// them without a title.
+fn untitled_pair_refusal(program: &str) -> String {
+    format!(
+        "two subject records have the accession of ref|NP_000001.1| with and without a version \
+         under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and \
+         may then show one record in the other's place); this is not supported by LOSAT's {}",
+        program.to_uppercase()
+    )
+}
+
+/// The same pair in a run of a file query, which has the subject handle alone: the untitled one is
+/// refused in the run's outfmt 0 and in an own format that makes titles, and runs in a table; the
+/// titled one runs.
+#[test]
+fn an_untitled_weak_pair_of_a_file_query_fails_the_outputs_that_make_titles() {
+    use super::tests::try_registered_streams;
+    let file = |name: &str| {
+        let path = losat_dir().join("tests/fixtures").join(name);
+        path.to_string_lossy().into_owned()
+    };
+    let (pssm, msa) = (file("pssm/q1b_gi.asn"), file("msa/ps6_b_db_0.aln"));
+    let nucleotides = "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTG";
+    let protein = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG";
+    for (program, option, query, letters) in [
+        ("psiblast", "-in_pssm", &pssm, protein),
+        ("psiblast", "-in_msa", &msa, protein),
+        ("tblastn", "-in_pssm", &pssm, nucleotides),
+    ] {
+        let words = [program, option, query, "-subject", "s", "-parse_deflines"];
+        let run = |outfmt: &str, title: &str| {
+            let subject = format!(">NP_000001 x\n{letters}\n>NP_000001.1{title}\n{letters}\n");
+            let own = ["-outfmt", outfmt];
+            let own = if outfmt == "0" { &[][..] } else { &own };
+            try_registered_streams(&[&words[..], own].concat(), b"", subject.as_bytes())
+        };
+        let refusal = untitled_pair_refusal(program);
+        for outfmt in ["0", "5"] {
+            let context = format!("{program} {option} -outfmt {outfmt}");
+            let error = run(outfmt, "").expect_err(&context);
+            assert!(error.contains(&refusal), "{context}: {error}");
+            let streams = run(outfmt, " y").unwrap_or_else(|error| panic!("{context}: {error}"));
+            assert!(!streams[&0].is_empty(), "{context}");
+        }
+        let context = format!("{program} {option} -outfmt 6");
+        let streams = run("6", "").unwrap_or_else(|error| panic!("{context}: {error}"));
+        assert!(streams.get(&0).is_none_or(Vec::is_empty), "{context}");
+        let messages = text(&streams[&STREAM_DIAGNOSTICS]);
+        assert!(messages.contains(&refusal), "{context}: {messages}");
+    }
 }
 
 /// The subjects of a psiblast run of the library (`library_pssm`): records, or the BLAST database

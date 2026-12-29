@@ -192,6 +192,8 @@ pub(crate) struct Hsps {
     /// The subject that is the query's own Bioseq (one record read as the query and as a subject
     /// with `-parse_deflines`), which `CAlnMix::Add` keeps on its own row (`fPreserveRows`).
     query_bioseq: Option<u32>,
+    /// The aligned subjects that are that Bioseq, where the caller gives them (`add_query_subject`).
+    query_subjects: Vec<u32>,
     /// The width of the query's row and of the subjects' rows in the HSPs' Dense-segs: 3 for a
     /// nucleotide sequence translated against proteins (BLASTX's query, TBLASTN's subjects,
     /// TBLASTX's both), whose starts are nucleotides and whose segments' lengths are residues;
@@ -245,6 +247,7 @@ impl Default for Hsps {
             hsps: Vec::new(),
             query_rows: Vec::new(),
             query_bioseq: None,
+            query_subjects: Vec::new(),
             query_width: 1,
             subject_width: 1,
             translate_nuc_to_nuc: false,
@@ -357,6 +360,13 @@ impl Hsps {
     /// Marks subject `subject` as the query's own Bioseq (`query_bioseq`).
     pub(crate) fn set_query_bioseq(&mut self, subject: u32) {
         self.query_bioseq = Some(subject);
+    }
+
+    /// Adds the aligned subject `subject`, whose Bioseq is the query's own (`query_subjects`).
+    pub(crate) fn add_query_subject(&mut self, subject: u32) {
+        if !self.query_subjects.contains(&subject) {
+            self.query_subjects.push(subject);
+        }
     }
 
     /// Each HSP's subject key (`push_dense_seg`) and the subject marked as the query's own Bioseq
@@ -1189,6 +1199,9 @@ pub(crate) struct OfQuery<'a> {
     /// The subject that is the query's own Bioseq (`Hsps::set_query_bioseq`), where the caller
     /// gives it (`set_query_bioseq`).
     query_bioseq: Option<u32>,
+    /// The aligned subjects that are that Bioseq (`Hsps::add_query_subject`), of which one gives the
+    /// masks of its rows (`Sequences::masks`).
+    query_subjects: Vec<u32>,
 }
 
 impl<'a> OfQuery<'a> {
@@ -1202,6 +1215,7 @@ impl<'a> OfQuery<'a> {
                 subjects: sequences.subject_proteins(q_idx),
             },
             query_bioseq: None,
+            query_subjects: Vec::new(),
         }
     }
 
@@ -1210,6 +1224,13 @@ impl<'a> OfQuery<'a> {
     /// (`letters`).
     pub(crate) fn set_query_bioseq(&mut self, hsps: &Hsps) {
         self.query_bioseq = hsps.query_bioseq;
+        self.query_subjects.clone_from(&hsps.query_subjects);
+    }
+
+    /// Whether the rows of subject `s_idx` are the one row of the subjects that are the query's own
+    /// Bioseq, whose Seq-id is the query's (`Sequences::masks`).
+    fn has_query_id(&self, s_idx: u32) -> bool {
+        self.query_bioseq == Some(s_idx) && !self.query_subjects.is_empty()
     }
 
     /// The molecules of the Bioseqs that NCBI's scope finds for the query rows and the subjects,
@@ -1289,9 +1310,27 @@ impl Sequences for OfQuery<'_> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1248-1251
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1047-1053
+    /// A subject's rows take the masks of its Seq-id. The subjects that are the query's own Bioseq
+    /// are one sequence, whose Seq-id is that of its first Dense-seg row, the query's
+    /// (`CAlnMixSeq::m_SeqId`): its rows take the masks of the subject whose Seq-align id is that
+    /// id (`seqid::relation::mask_id_is`), and none where each of them has another.
     fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>) {
         match seq {
             SeqKey::Query => self.sequences.query_masks(self.q_idx, out),
+            SeqKey::Subject(s_idx) if self.has_query_id(s_idx) => {
+                let query = self.sequences.query_seq_id(self.q_idx);
+                let named = (self.query_subjects.iter()).find(|&&subject| {
+                    crate::seqid::relation::mask_id_is(
+                        query,
+                        self.sequences.subject_seq_id(subject),
+                    )
+                });
+                if let Some(&subject) = named {
+                    self.sequences.subject_masks(self.q_idx, subject, out);
+                }
+            }
             SeqKey::Subject(s_idx) => self.sequences.subject_masks(self.q_idx, s_idx, out),
             SeqKey::Row(row) => self.sequences.row_masks(self.q_idx, row, out),
         }
@@ -1308,6 +1347,9 @@ impl Sequences for OfQuery<'_> {
     fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
         let id = |seq: SeqKey| match seq {
             SeqKey::Query => self.sequences.query_seq_id(self.q_idx),
+            SeqKey::Subject(s_idx) if self.has_query_id(s_idx) => {
+                self.sequences.query_seq_id(self.q_idx)
+            }
             SeqKey::Subject(s_idx) => self.sequences.subject_seq_id(s_idx),
             SeqKey::Row(row) => self.sequences.row_seq_id(row),
         };

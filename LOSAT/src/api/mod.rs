@@ -135,10 +135,13 @@
 //!   command line does: in the query batch that reads the record, after the reports of the
 //!   batches before (and, with `-out`, after making the file, as [`run_to_file`] makes it where
 //!   the command line makes `-out`). A subject's reader error fails the reading, as the command
-//!   line reads every subject before the first query. What the command line's reader refuses for
-//!   some formats only (under `-parse_deflines`, for the formats other than the archive two subject
-//!   records of an accession with and without a version, or of a name with and without an
-//!   accession) is read, and the search of such a format refuses it ([`Error::Search`]).
+//!   line reads every subject before the first query. Subject records of
+//!   one weak id family (an accession with and without a version, a name with and without an
+//!   accession) and records of a first word with a range are read, as NCBI's reader reads them,
+//!   and searched for every format, except that a format whose report makes a title for a record
+//!   without one (outfmt 0 to 5, 13 to 16 and 18, and psiblast's archive with `-phi_pattern`)
+//!   refuses such a pair with an untitled record, and an untitled query whose id matches a record
+//!   of a pair.
 //! - Outfmt 13 and 14 write side files next to their report, so they come through
 //!   [`run_to_file`] only; a report in memory has no place for them (the in-memory search under
 //!   the API, `local_blast`, takes a receiver of them, `OutputSink::Files`, which LOSAT Web gives).

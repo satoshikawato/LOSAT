@@ -473,7 +473,6 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-/** A registered input of a *register* or *inputs* response, with its records of `fields` on stream 16. */
 /** Refuses a size that the engine cannot be given: its sizes are 32-bit unsigned numbers, and a larger one would wrap. `what` has it. */
 function checkSize(what: string, size: number): void {
   if (!Number.isSafeInteger(size) || size < 0 || size > 0xffff_ffff) {
@@ -481,6 +480,7 @@ function checkSize(what: string, size: number): void {
   }
 }
 
+/** A registered input of a *register* or *inputs* response, with its records of `fields` on stream 16. */
 function registeredInput(input: InputResponse, frames: RecordFrames, fields: number): RegisteredInput {
   return {
     handle: input.handle,

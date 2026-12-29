@@ -12,6 +12,7 @@ import { REFUSED_REASON } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { failRead } from './support/blob-reader';
 import { NodeInflater } from './support/node-inflater';
+import { until } from './support/wait';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -1856,12 +1857,11 @@ describe('DataService checkInput: the run input read from its sources, a window 
           stop!.addEventListener('abort', () => reject(stop!.reason), { once: true });
         }),
     };
-    const until = (count: number) => vi.waitFor(() => expect(asked).toHaveLength(count));
-    return { asked, checker, until };
+    return { asked, checker };
   }
 
   it('ends the running checks of a dropped source, of one input or of several, with the words of one that waits, and reads nothing more', async () => {
-    const { asked, checker, until } = endless();
+    const { asked, checker } = endless();
     const { add, data, reads } = checking({ checker }, {});
     const revisions: DatasetRevision[] = [];
     for (const text of ['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n']) revisions.push(await add([text]));
@@ -1869,7 +1869,7 @@ describe('DataService checkInput: the run input read from its sources, a window 
     const ofA = data.checkInput(NUCLEOTIDE, [a]);
     const ofB = data.checkInput(NUCLEOTIDE, [b]);
     const ofBoth = data.checkInput(NUCLEOTIDE, [c, b]);
-    await until(3);
+    await until(() => asked.length === 3);
     reads.length = 0;
     const ended = [ofB, ofBoth].map((check) => expect(check).rejects.toThrow(`unknown dataset revision ${b}`));
     await data.dropSource(revisions[1]!.sourceId);
@@ -1886,22 +1886,22 @@ describe('DataService checkInput: the run input read from its sources, a window 
   });
 
   it('lets the next large check begin when the one before is ended by the drop of its source', async () => {
-    const { asked, checker, until } = endless();
+    const { asked, checker } = endless();
     const { add, data } = checking({ checker });
     const [a, b] = [await add(['>a\nACGT\n']), await add(['>b\nACGT\n'])];
     const first = expect(data.checkInput(NUCLEOTIDE, [a.revisionId])).rejects.toThrow(`unknown dataset revision ${a.revisionId}`);
     const second = data.checkInput(NUCLEOTIDE, [b.revisionId]);
-    await until(1);
+    await until(() => asked.length === 1);
     await data.dropSource(a.sourceId);
     await first;
-    await until(2);
+    await until(() => asked.length === 2);
     const failure = new Error('the check of b failed');
     asked[1]!.fail(failure);
     await expect(second).rejects.toBe(failure);
   });
 
   it('reads no more of a failed check once its source is dropped', async () => {
-    const { asked, checker, until } = endless();
+    const { asked, checker } = endless();
     const { addFile, data, reads } = checking({ checker });
     /** Called before each read of the file. */
     let onRead = (): void => undefined;
@@ -1913,7 +1913,7 @@ describe('DataService checkInput: the run input read from its sources, a window 
     }
     const { revisionId, sourceId } = await addFile(new Watched([THREE], 'x.fa'));
     const check = expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toThrow(`unknown dataset revision ${revisionId}`);
-    await until(1);
+    await until(() => asked.length === 1);
     reads.length = 0;
     onRead = () => void (reads.length === 1 && data.dropSource(sourceId));
     asked[0]!.fail(new Error('the check failed'));
@@ -1925,14 +1925,15 @@ describe('DataService checkInput: the run input read from its sources, a window 
     const gone = new DOMException(GONE, 'NotReadableError');
     const unheld = new RangeError('Array buffer allocation failed');
     for (const readFailed of [true, false]) {
-      const { asked, checker, until } = endless();
+      const { asked, checker } = endless();
       const { addFile, data, reads } = checking({ checker });
       const source = changing([THREE]);
       const { revisionId } = await addFile(source.file);
       const failed = async (error: Error) => {
+        const before = asked.length;
         const check = data.checkInput(NUCLEOTIDE, [revisionId]);
         check.catch(() => undefined);
-        await until(asked.length + 1);
+        await until(() => asked.length === before + 1);
         reads.length = 0;
         const { source: told, fail } = asked.at(-1)!;
         told.unread = 2 * PIECE;

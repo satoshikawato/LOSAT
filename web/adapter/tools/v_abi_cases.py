@@ -403,9 +403,9 @@ FOUND_QUERY_OWN_6 = {
 FOUND_QUERY_FAILS = {
     "blastp.several", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
     "blastx.own_nonbest.p1", "blastx.qloc", "blastx.skip_lcl.p1", "blastx.weak_pir.p1", "blastx.weak_pir.p2",
-    "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "psiblast.phi", "tblastn.own_lcl.p1",
-    "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1", "tblastn.weak_pir.p2",
-    "tblastn.weak_pir.p2.num_descriptions.1", "tblastx.short", "tblastx.wk_short",
+    "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "psiblast.hid_later", "psiblast.phi",
+    "tblastn.own_lcl.p1", "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1",
+    "tblastn.weak_pir.p2", "tblastn.weak_pir.p2.num_descriptions.1", "tblastx.short", "tblastx.wk_short",
 }
 FOUND_QUERY_FAILS_EARLY = {"blastp.dup_a", "blastp.dup_b", "blastp.dup_c"}
 

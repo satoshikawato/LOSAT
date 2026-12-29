@@ -376,8 +376,7 @@ fn run_inner(
         &settings,
         list.as_ref(),
         (&mut *stderr, archive.as_ref(), strategy.as_ref()),
-        program,
-        &options,
+        options.num_threads,
         &outfmt_bytes,
     )?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135

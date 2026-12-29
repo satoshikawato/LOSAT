@@ -177,6 +177,17 @@ authoritative, current guidance for agent behavior in LOSAT.
      E-value and bit score, and data rows of one key, keep their input order, where NCBI's
      `std::sort` leaves an order of its own (Owner, 2026-11-20, PD-LOSAT-NCBI-DEFECTS 1.67); a
      NaN E-value or bit score sorts after every number of its key (Owner-delegated, 2026-11-20).
+   - Damaged and hand-made input (Owner, 2026-12-29): two kinds of input need not match NCBI
+     where LOSAT ends with an error and a nonzero exit code, where only the words or the order of
+     messages differ, or where NCBI itself fails: a damaged file (cut short, or with bytes that its
+     format does not allow), and a sound input that exists only because somebody edited it by hand (a
+     hand-written archive, one Seq-id written twice on purpose, a test-only environment variable).
+     Open no item, review finding or pull request for such a case. Output that differs with exit
+     code 0, a panic and a hang stay defects there: end them with NCBI's output or with an error,
+     whichever takes less code. Input that ordinary use makes is not covered: one record in two
+     databases searched together, two versions of a record in one file, one name for a gene and its
+     protein, any command-line option, any file that NCBI's or LOSAT's own programs write, and what
+     shows with a small `BATCH_SIZE` alone, since a large query file reaches it too.
 
 4. NCBI references are mandatory for modifications.
    - Every code change must cite the NCBI C/C++ source it follows, by path and line numbers

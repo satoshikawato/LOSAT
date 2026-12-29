@@ -3068,10 +3068,10 @@ Rebuilding less:
   for the prototype forms tried, 7/7 rounds faster. Native AVX2 code is unchanged (machine code compared function by
   function with `dev`); natively with `=2` (SSE) the 100-protein case runs 1.07 of the AVX2 default's
   instructions. The present form was measured 2026-12-30 against `0ae38bc3b4`, the commit before it, with the
-  former form (workstation, one core, medians of same-round ratios, outputs identical): WebAssembly in one Node
+  former form (workstation, one core, medians of same-round ratios; outputs identical, and in 45 more settings with output): WebAssembly in one Node
   process, wall time, one protein against Species6 (yeast) 0.962-0.983 (four queries), 3 proteins 0.991, 10 0.989, 100
   0.993, 1,000 0.999, against the fly proteome 50 residues 0.997 and 350 0.916; natively with `=2`, cycles, against
-  the fly proteome 0.922-0.952 for 50 to 6,000 residues, and 0.978 for the OrthoFinder query set (instructions 1.002).
+  the fly proteome 0.922-0.952 for 50 to 6,000 residues, and 0.978 for an OrthoFinder query set against Species6 (instructions 1.002).
 - BPSCANBF (graduated 2026-10-26, in the set since 2026-10-17; no variable; always on) (BLASTP, speed; acts in
   the fused loop on the standard lookup table; the compressed table keeps
   its scan) blastp's fused loop finds the lookup cells with hits by the

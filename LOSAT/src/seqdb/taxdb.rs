@@ -1057,4 +1057,4 @@ impl TaxCache {
 
 #[cfg(test)]
 #[path = "taxdb_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -1398,7 +1398,7 @@ impl FoundShown {
     ) {
         let refused = match named {
             Named::Database(oid) => refuse_found(subject, oid, found, program, None),
-            Named::Record(id) | Named::Twin(id) => {
+            Named::Record(id) | Named::Twin(id, _) => {
                 Err(crate::seqid::id_scope::subject_find_refusal(id, program))
             }
         };
@@ -5095,10 +5095,21 @@ pub(crate) enum Named<'a> {
     /// `id_scope::subject_find_refusal` (line RG-XT item X7-6).
     Record(&'a crate::seqid::ParsedSeqId),
     /// A `-subject` record that a query repeats (the same ids, title and letters), where another
-    /// query matches one of its ids weakly, whose Seq-id this is (`SubjectFinds::twins`): NCBI
-    /// shows the record or that other query, by which of them its scope held when a report first
-    /// looked the id up ([`check_twin`]).
-    Twin(&'a crate::seqid::ParsedSeqId),
+    /// query may have the reports show other than its searched letters ([`TwinOf`]); its Seq-id.
+    Twin(&'a crate::seqid::ParsedSeqId, TwinOf),
+}
+
+/// What another query may do to a `-subject` record that a query repeats ([`Named::Twin`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TwinOf {
+    /// One matches one of the record's ids weakly (`SubjectFinds::twins`): NCBI shows the record or
+    /// that query, by which of them its scope held when a report first looked the id up
+    /// ([`check_twin`]).
+    pub(crate) weak: bool,
+    /// The record's `-subject_loc` interval starts past its first letter (`SubjectFinds::moved`):
+    /// the remap keeps the record's pair with a query whose ids match it at the interval's
+    /// coordinates, where NCBI's rows read the letters of the whole record ([`reads_moved_rows`]).
+    pub(crate) moved: bool,
 }
 
 impl Named<'_> {
@@ -5112,7 +5123,7 @@ impl Named<'_> {
     ) -> anyhow::Error {
         match self {
             Named::Database(oid) => generated_refusal(subject, oid(), program, effect),
-            Named::Record(id) | Named::Twin(id) => {
+            Named::Record(id) | Named::Twin(id, _) => {
                 crate::seqid::id_scope::subject_find_refusal(id, program)
             }
         }
@@ -5129,7 +5140,7 @@ impl Named<'_> {
     ) -> anyhow::Error {
         match self {
             Named::Database(oid) => earlier_batch_refusal(subject, oid(), program, find),
-            Named::Record(id) | Named::Twin(id) => {
+            Named::Record(id) | Named::Twin(id, _) => {
                 crate::seqid::id_scope::subject_find_refusal(id, program)
             }
         }
@@ -5140,7 +5151,7 @@ impl Named<'_> {
     fn of_several(self) -> OfSeveral {
         match self {
             Named::Database(_) => OfSeveral::FirstAdded,
-            Named::Record(_) | Named::Twin(_) => OfSeveral::Refused,
+            Named::Record(_) | Named::Twin(..) => OfSeveral::Refused,
         }
     }
 }
@@ -5481,15 +5492,22 @@ pub(crate) fn check(
     seen.note_joined(scopes, run.writers, query, hsps);
     // Whether nothing that DUST or a repeat binds makes a find another query's (`WalkFind`).
     let plain = seen.joined.queries.is_empty() && !scopes.dust_binds();
-    if let Named::Twin(_) = named {
-        return check_twin(
-            seen,
-            (subject, named),
-            (query, ordinal),
-            scopes,
-            (run, to),
-            program,
-        );
+    if let Named::Twin(_, twin) = named {
+        if twin.weak {
+            check_twin(
+                seen,
+                (subject, named),
+                (query, ordinal),
+                scopes,
+                (run, to),
+                program,
+            )?;
+        }
+        let shown_as_itself = || seen.notes_at(to).of(query, ordinal).is_none();
+        if twin.moved && shown_as_itself() && reads_moved_rows(run, query, subject) {
+            return Err(named.generated_refusal(subject, program, ""));
+        }
+        return Ok(());
     }
     let keys = subject.reported_keys();
     let finds = scopes.of_query(query);
@@ -5800,7 +5818,7 @@ pub(crate) fn check(
             };
             refuse_found(subject, oid, found, program, effect.as_deref())
         }
-        Named::Record(id) | Named::Twin(id) => {
+        Named::Record(id) | Named::Twin(id, _) => {
             Err(crate::seqid::id_scope::subject_find_refusal(id, program))
         }
     }
@@ -5857,7 +5875,7 @@ fn check_display_find(
             // name-only find that NCBI's exact rule does not surely take, a query whose tabular
             // ids LOSAT refuses): the check refuses it, as the read did before line RG-XT item
             // X7-6 (fix round F2, review R-a2 B1).
-            let twin = matches!(named, Named::Twin(_));
+            let twin = matches!(named, Named::Twin(..));
             if !twin {
                 scopes.refuse_unfollowed_record(display)?;
             }
@@ -6065,8 +6083,22 @@ fn sam_find_refusal(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637, 1855-1860
+/// Whether a report of `run` reads the rows of the pair of the query `query` and the `-subject`
+/// record `subject`, whose interval starts past its first letter ([`TwinOf::moved`]), where the
+/// remap keeps the pair at the interval's coordinates (`seqid::relation::subject_remap_kept`):
+/// NCBI's rows read the letters of the whole record there, the scope's Bioseq, and LOSAT's have
+/// those of the interval alone.
+fn reads_moved_rows(run: &SeenRun<'_, '_>, query: usize, subject: &ParsedSubject) -> bool {
+    let best = || Some(&(run.record)(query)?.own_ids()?.best);
+    run.writers.is_none_or(FoundWriters::reads_aligned_rows)
+        && best().is_some_and(|best| {
+            crate::seqid::relation::subject_remap_kept(best, subject.alignment_id())
+        })
+}
+
 /// [`check`] of a `-subject` record that a query repeats while another query matches its id weakly
-/// ([`Named::Twin`]). NCBI's scope resolves each of the record's two ids at its first lookup in the
+/// ([`TwinOf::weak`]). NCBI's scope resolves each of the record's two ids at its first lookup in the
 /// run ([`FirstReports`]): where it held the repeat then, or no query that the id matches, every
 /// report shows the record's own contents, the repeat's alike, and nothing is noted. Where it held
 /// the other query alone, NCBI shows that query for the record. By the Seq-align id, it also
@@ -6144,7 +6176,7 @@ pub(crate) fn check_replaced_queries<'s>(
     for (named, subject) in records {
         let keys = subject.reported_keys();
         let reports = &seen.first_reports;
-        let twin = matches!(named, Named::Twin(_));
+        let twin = matches!(named, Named::Twin(..));
         // Whether the report of the query `first` looked an id up for which a later batch's query
         // has the id itself (the keys `own`), and took another Bioseq.
         let replaced = |first: usize, own: &[u64], weak: &[u64]| {

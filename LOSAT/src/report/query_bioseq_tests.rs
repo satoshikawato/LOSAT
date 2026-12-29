@@ -7876,7 +7876,13 @@ fn described_over_batches(
         let read_to = if ahead { input.len() } else { input_span.end };
         let twin = input[..read_to].iter().any(|(id, _)| *id == "t");
         let name = match twin {
-            true => Named::Twin(&named),
+            true => Named::Twin(
+                &named,
+                TwinOf {
+                    weak: true,
+                    moved: false,
+                },
+            ),
             false => Named::Record(&named),
         };
         let found = |scopes: &QueryScopes| {
@@ -8237,7 +8243,7 @@ fn only_the_writers_that_look_a_display_id_up_ask_for_its_finds() {
         let table = blastn_writers(FoundWriter::Table(None));
         let finds = SubjectFinds::resolve(
             &scope,
-            scopes.read_finds(0, true),
+            scopes.read_finds(0, true, false),
             [(0, &sequence)],
             &|h: usize| read.get(h).map(QueryRecordRef::of),
             &table,
@@ -8443,7 +8449,7 @@ fn finds_by_batch(
         let record = |h: usize| read.get(h).filter(|_| h < start).map(QueryRecordRef::of);
         let finds = SubjectFinds::resolve(
             &scope,
-            scopes.read_finds(first, !ahead),
+            scopes.read_finds(first, !ahead, false),
             (0..).zip(&sequences),
             &record,
             &writers,
@@ -8502,7 +8508,7 @@ fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
             scopes.add_batch(queries, &[false; 2], start).unwrap();
             let finds = SubjectFinds::resolve(
                 &scope,
-                scopes.read_finds(start, true),
+                scopes.read_finds(start, true, false),
                 (0..).zip(&sequences),
                 &record,
                 &writers,
@@ -8573,7 +8579,7 @@ fn reads_by_batch(
             };
             let finds = SubjectFinds::resolve(
                 &scope,
-                scopes.read_finds(start, true),
+                scopes.read_finds(start, true, false),
                 (0..).zip(&sequences),
                 &record,
                 &writers,
@@ -8975,6 +8981,7 @@ fn resolve_subject_finds_with(
             read: first..queries.len(),
             from: 0,
             scopes: None,
+            moved: false,
         },
         [(4, &reported)],
         &record,
@@ -9263,6 +9270,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
                 read: queries.len()..queries.len(),
                 from: 0,
                 scopes: None,
+                moved: false,
             },
             [(4, &reported)],
             &record,
@@ -11537,7 +11545,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
         };
         let resolved = SubjectFinds::resolve(
             &scope,
-            scopes.read_finds(start, false),
+            scopes.read_finds(start, false, false),
             [(4, &reported)],
             &record,
             &writers,
@@ -11917,7 +11925,7 @@ fn a_record_that_no_report_looks_up_is_followed_unshown_where_an_info_has_two_ty
         };
         let finds = SubjectFinds::resolve(
             &scope,
-            scopes.read_finds(1, false),
+            scopes.read_finds(1, false, false),
             [(4, &reported)],
             &record,
             &writers,

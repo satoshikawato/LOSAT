@@ -246,3 +246,6 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   of `sp_ntself.faa`, `lcl|m`, and `gb|KCW99999.1|`. `twolate` (`qp_twolate.faa`) `lcl|a`, and `gb|KCW99999.1|` twice, for the
   record `gb|KCW99999.1|` of `sp_twolate.faa`, whose first 90 residues `lcl|a` has. `pastrec` (`qn_pastrec.fna`) `lcl|a`, 120 bases,
   `lcl|b`, 60 others, and `gb|KCW99999.1|`, 240 others, for the record `gb|KCW99999.1|` of `sn_pastrec.fna`: `lcl|a`'s bases and 30 more.
+- Added 2026-12-29 (review RVS3 N3; random letters, Python `random.Random('ST3H moved')`): `submoved` (`qn_submoved.fna`)
+  `gb|KCW91014.1|`, 240 bases, which is the one record of `sn_submoved.fna`, and `gb|KCW91014.1|KCNA`, those bases between 60
+  others on either side; `qp_submoved.faa` and `sp_submoved.faa` the proteins that the bases translate to.

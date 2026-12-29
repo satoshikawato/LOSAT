@@ -920,8 +920,9 @@ pub(crate) struct ScopeIndex {
     /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
     /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
     only_name_trees: u32,
-    /// Whether a key holds several ([`Self::insert`]).
-    keys_meet: bool,
+    /// The Bioseqs that have a key alike, each with the first that has it; `None` where nobody asks
+    /// ([`Self::noting_pairs`]).
+    pairs: Option<Vec<(usize, usize)>>,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -1018,10 +1019,10 @@ impl ScopeIndex {
     /// Notes `held` (another index's, or [`held_by`] of a Bioseq not below one added before) for
     /// `key`: a key that another first Bioseq has, or another index's several, holds several.
     fn insert(&mut self, key: u64, held: Held) {
-        let mut meets = held & 1 == 1;
+        let mut met = None;
         let mut joined = |before: Held| {
             if before >> 1 != held >> 1 || held & 1 == 1 {
-                meets = true;
+                met = Some(before >> 1);
                 before | 1
             } else {
                 before
@@ -1038,7 +1039,9 @@ impl ScopeIndex {
                 .and_modify(|before| *before = joined(*before))
                 .or_insert(held);
         }
-        self.keys_meet |= meets;
+        if let (Some(first), Some(pairs)) = (met, &mut self.pairs) {
+            pairs.push((first as usize, (held >> 1) as usize));
+        }
     }
 
     /// Every key with what it holds.
@@ -1169,10 +1172,23 @@ impl ScopeIndex {
         self.only_name_trees
     }
 
-    /// Whether one id may find several of the Bioseqs added: two have a key alike, own or weak, or
-    /// one has a name and no accession.
-    pub(crate) fn may_find_several(&self) -> bool {
-        self.keys_meet || self.name_kinds & 1 != 0
+    /// An index that keeps which Bioseqs have a key alike ([`Self::pairs`]).
+    pub(crate) fn noting_pairs() -> Self {
+        ScopeIndex {
+            pairs: Some(Vec::new()),
+            ..ScopeIndex::default()
+        }
+    }
+
+    /// The Bioseqs that have a key alike, own or weak, each with the first that has the key; none
+    /// but of an index made by [`Self::noting_pairs`].
+    pub(crate) fn pairs(&self) -> &[(usize, usize)] {
+        self.pairs.as_deref().unwrap_or_default()
+    }
+
+    /// Whether a Bioseq with a name and no accession was added.
+    pub(crate) fn holds_name_alone(&self) -> bool {
+        self.name_kinds & 1 != 0
     }
 
     /// Whether a Bioseq in the scope has the same name as `id` with the opposite accession

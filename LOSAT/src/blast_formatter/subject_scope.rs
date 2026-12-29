@@ -8,8 +8,6 @@
 //! [`SubjectScope`] makes them in NCBI's order for such an object; the lookups of any other object
 //! find one Bioseq in any order ([`ids_meet`]).
 
-use std::hash::{Hash, Hasher};
-
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::tabular::{asks_no_server, FoundKey};
@@ -28,43 +26,76 @@ use crate::seqid::relation::{
 use crate::seqid::ParsedSeqId;
 
 /// Whether a Seq-id can match two of the `-subject` Bioseqs `subjects` that are not equal: ids of
-/// two of them share a key of `CSeq_id::Match` (an accession, a name, a number) or a PDB chain
-/// ([`pdb_tree_key`]), or one holds a name alone, which an accession matches too. Elsewhere each
-/// lookup finds the one Bioseq that it can match, whatever was found before. `index`, the
-/// report's index of these Bioseqs, tells most archives apart at no cost.
-pub(super) fn ids_meet(subjects: &[Bioseq<'_>], index: &ScopeIndex) -> bool {
-    let meet = || two_share_an_id(subjects);
-    debug_assert!(index.may_find_several() || !meet());
-    index.may_find_several() && meet()
+/// two of them share an accession, a number or a PDB chain; or one holds a name alone, which an
+/// accession matches too; or two share the name of two accessions, as a UniProt sequence and its
+/// isoform do, and the object asks for an id that is a name alone (`names_asked`). Elsewhere each
+/// lookup finds the one Bioseq that it can match, whatever was found before. `index` is the report's
+/// index of these Bioseqs, which knows the few that have a key alike.
+pub(super) fn ids_meet(
+    subjects: &[Bioseq<'_>],
+    index: &ScopeIndex,
+    names_asked: impl Fn() -> bool,
+) -> bool {
+    let meet = |&(one, other): &(usize, usize)| {
+        let (one, other) = (subjects[one], subjects[other]);
+        let equal = one.value().value == other.value().value;
+        (!equal).then(|| shared(one, other)).flatten()
+    };
+    let decides = |shared: Option<Shared>| match shared {
+        Some(Shared::Id) => true,
+        Some(Shared::Name) => names_asked(),
+        None => false,
+    };
+    let any = |pairs: &mut dyn Iterator<Item = (usize, usize)>| {
+        index.holds_name_alone() || decides(pairs.filter_map(|pair| meet(&pair)).max())
+    };
+    let meets = any(&mut index.pairs().iter().copied());
+    debug_assert!(
+        subjects.len() > 100
+            || meets == {
+                let all = 0..subjects.len();
+                any(&mut all.flat_map(|other| (0..other).map(move |one| (one, other))))
+            }
+    );
+    meets
 }
 
-/// [`ids_meet`], read from the ids alone.
-fn two_share_an_id(subjects: &[Bioseq<'_>]) -> bool {
-    let mut keys: Vec<(u64, usize)> = Vec::with_capacity(subjects.len());
-    for (at, bioseq) in subjects.iter().enumerate() {
-        for id in bioseq.ids() {
-            if id
-                .textseq()
-                .is_some_and(|text| text.name.is_some() && text.accession.is_none())
-            {
-                return true;
-            }
-            match id {
-                ParsedSeqId::Pdb(pdb) => {
-                    let mut hasher = FxHasher::default();
-                    pdb_tree_key(pdb).hash(&mut hasher);
-                    keys.push((hasher.finish(), at));
+/// What the ids of two Bioseqs have alike.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Shared {
+    /// The name of two ids with different accessions, which match an id of that name alone each.
+    Name,
+    /// What one id with an accession, a number or a tag matches in both.
+    Id,
+}
+
+/// What the ids of the Bioseqs `one` and `other` have alike, by the keys of `CSeq_id::Match`.
+fn shared(one: Bioseq<'_>, other: Bioseq<'_>) -> Option<Shared> {
+    let same = |a: &Option<Vec<u8>>, b: &Option<Vec<u8>>| match (a, b) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    let of_ids = |a: &ParsedSeqId, b: &ParsedSeqId| match (a.textseq(), b.textseq()) {
+        (Some(a), Some(b)) if same(&a.accession, &b.accession) => Some(Shared::Id),
+        (Some(a), Some(b)) => same(&a.name, &b.name).then_some(Shared::Name),
+        (None, None) => {
+            let alike = match (a, b) {
+                (ParsedSeqId::Pdb(a), ParsedSeqId::Pdb(b)) => pdb_tree_key(a) == pdb_tree_key(b),
+                _ => {
+                    let mut keys = Vec::new();
+                    match_keys_hashed::<FxHasher>(a, |key| keys.push(key));
+                    let mut alike = false;
+                    match_keys_hashed::<FxHasher>(b, |key| alike |= keys.contains(&key));
+                    alike
                 }
-                _ => match_keys_hashed::<FxHasher>(id, |key| keys.push((key, at))),
-            }
+            };
+            alike.then_some(Shared::Id)
         }
-    }
-    keys.sort_unstable();
-    let value = |at: usize| subjects[at].value().value;
-    keys.windows(2).any(|pair| {
-        let [(first, one), (second, other)] = [pair[0], pair[1]];
-        first == second && one != other && value(one) != value(other)
-    })
+        _ => None,
+    };
+    (one.ids())
+        .flat_map(|a| other.ids().filter_map(move |b| of_ids(a, b)))
+        .max()
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3466-3481, 3552-3572

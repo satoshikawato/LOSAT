@@ -47,11 +47,12 @@ const REF: &str = "other { accession \"XP_000002\", version 1 }";
 // Bioseqs that are not equal.
 #[test]
 fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
-    let meet = |ids: &[&str]| {
+    let meet_asked = |ids: &[&str], names_asked: bool| {
         let set = bioseq_set(ids);
         let bioseqs = bioseqs(&set);
-        ids_meet(&bioseqs, &scope_index(&bioseqs))
+        ids_meet(&bioseqs, &scope_index(&bioseqs), || names_asked)
     };
+    let meet = |ids: &[&str]| meet_asked(ids, false);
     assert!(!meet(&[GB_1, REF]));
     assert!(!meet(&[GB_1]));
     assert!(meet(&[GB_1, REF, GB_1]));
@@ -60,6 +61,13 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     assert!(meet(&[GB_1, NAMED]));
     assert!(meet(&[NAME, REF]));
     assert!(!meet(&[NAMED, REF]));
+    // A UniProt sequence and its isoform: only the name alone finds both.
+    let isoforms =
+        ["", "-2"].map(|of| format!("swissprot {{ name \"NAMEX\", accession \"P12345{of}\" }}"));
+    let isoforms = isoforms.each_ref().map(String::as_str);
+    assert!(!meet(&isoforms));
+    assert!(meet_asked(&isoforms, true));
+    assert!(!meet_asked(&[NAMED, REF], true));
     // The chains of one PDB molecule are apart.
     assert!(!meet(&[CHAIN_A, CHAIN_B, REF]));
     assert!(meet(&[CHAIN_A, CHAIN_B, CHAIN_B]));
@@ -68,7 +76,7 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     // Equal Bioseqs are one.
     let set = bioseq_set(&[GB_1, REF]);
     let one = bioseqs(&set)[0];
-    assert!(!ids_meet(&[one, one], &scope_index(&[one, one])));
+    assert!(!ids_meet(&[one, one], &scope_index(&[one, one]), || true));
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572

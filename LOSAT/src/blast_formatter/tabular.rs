@@ -1134,7 +1134,7 @@ pub(super) fn load_names(
 /// id stay several.
 /// Each id's own keys are made once, for the test and the add.
 pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
-    let mut index = ScopeIndex::default();
+    let mut index = ScopeIndex::noting_pairs();
     for (at, &bioseq) in subjects.iter().enumerate() {
         let mut ids = bioseq.ids();
         let Some(first) = ids.next() else {
@@ -6455,7 +6455,16 @@ fn lookup_plan<'p, 'a>(
     prefetches: bool,
     (rows, headers): (RowLookups<'p>, bool),
 ) -> Result<Option<LookupPlan<'p, 'a>>> {
-    if inputs.database.is_some() || !ids_meet(subjects, index) {
+    // Whether the object looks up a text Seq-id that is a name alone.
+    let names_asked = || {
+        let name_alone = |id: &ParsedSeqId| {
+            (id.textseq()).is_some_and(|text| text.accession.is_none() && text.name.is_some())
+        };
+        let aligns = (sets.iter()).flat_map(|set| iter_set(&alignments[set.clone()], false));
+        (request.queries.seq_locs()).any(|loc| location_id(&loc).is_some_and(name_alone))
+            || (aligns).any(|align| (0..2).any(|row| align.seq_id(row).is_ok_and(name_alone)))
+    };
+    if inputs.database.is_some() || !ids_meet(subjects, index, names_asked) {
         return Ok(None);
     }
     let queries = request.queries.bioseqs();

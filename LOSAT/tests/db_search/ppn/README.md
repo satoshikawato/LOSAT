@@ -189,3 +189,10 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `gb|KCW91005.2|` instead.
 - Added 2026-12-29 (review RVS2, fuzz case v1 376), for the sequence `gb|KCW91004|` of `kb12c/kcn`: `dustweak`
   (`qn_dustweak.fna`) `gb|KCW91004.1|`, its bases 1-300 and twenty-four `AT`, and `gb|KCW91004.1|KCNA`, its bases 1-240.
+- Added 2026-12-29 (review RVS3): `subcopy` (`qn_subcopy.fna`) `gb|KCW91012.1|KCNA`, `lcl|a`, 360 random bases, and twice
+  `gb|KCW91011.1|`, `lcl|a`'s first 180 and twenty-four `AT` with 120 more, for the `-subject` records of `sn_subcopy.fna`: that
+  record and `gb|KCW91012.1|` with other letters. `subcopyname` (`qn_subcopyname.fna`) `gb|KCW91011.1|`, `lcl|a` and
+  `gb|KCW91011.1|KCNA`, `lcl|a`'s last 180 with 90 more, which is the one record of `sn_subcopyname.fna`. `subcopyalias`
+  (`qn_subcopyalias.fna`) `lcl|a`, 360 random bases, `gb|KCW91013.2|KCNB`, its first 150 and twenty-four `AT` with 120 more, which
+  is the one record of `sn_subcopyalias.fna`, and `gb|KCW91013.2|`, 60 random bases and `lcl|a`'s first 180; `subcopynt`
+  (`qn_subcopynt.fna`, `sn_subcopynt.fna`) without the title and the `AT` of that record.

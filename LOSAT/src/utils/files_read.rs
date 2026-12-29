@@ -38,6 +38,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::Metadata;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::SystemTime;
@@ -188,15 +189,36 @@ fn replace(files: Option<Arc<FilesRead>>) -> Option<Arc<FilesRead>> {
     CURRENT.replace(files)
 }
 
-/// Records what `metadata` tells of the file `path` (`None`: no file there), taken before the
-/// file's bytes are read.
+/// What `read` gives of the metadata of the file `path`, which `ask` asks for before the file's
+/// bytes are read, and which the run's record keeps (an error: no file there). A run without a
+/// record asks and reads as it would without this function: the record's part is out of line, so
+/// that the metadata is not copied for it.
 #[inline]
-pub(crate) fn note_file(path: &Path, metadata: Option<&Metadata>) {
+pub(crate) fn metadata_of<R>(
+    path: &Path,
+    ask: impl FnOnce() -> io::Result<Metadata>,
+    read: impl FnOnce(&Metadata) -> R,
+) -> io::Result<R> {
+    if RECORDS.get() {
+        return recorded_metadata(path, ask).map(|metadata| read(&metadata));
+    }
+    ask().map(|metadata| read(&metadata))
+}
+
+/// The metadata of `path` that `ask` gives, recorded ([`metadata_of`]).
+#[cold]
+#[inline(never)]
+fn recorded_metadata(
+    path: &Path,
+    ask: impl FnOnce() -> io::Result<Metadata>,
+) -> io::Result<Metadata> {
+    let metadata = ask();
     with_current(|files| {
-        let stamp = metadata.and_then(Stamp::of);
+        let stamp = metadata.as_ref().ok().and_then(Stamp::of);
         let seen = &mut *files.seen();
         seen.changed |= differs(&mut seen.files, path, stamp);
     });
+    metadata
 }
 
 /// Records that the symbolic link `link` was followed to `target`.

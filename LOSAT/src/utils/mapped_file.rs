@@ -52,10 +52,11 @@ unsafe impl Sync for MappedFile {}
 /// call what it finds is recorded (`files_read`).
 #[inline]
 pub(crate) fn regular_file_len(path: &Path) -> io::Result<Option<u64>> {
-    let metadata = std::fs::metadata(path);
-    super::files_read::note_file(path, metadata.as_ref().ok());
-    let metadata = metadata?;
-    Ok(metadata.is_file().then_some(metadata.len()))
+    super::files_read::metadata_of(
+        path,
+        || std::fs::metadata(path),
+        |metadata| metadata.is_file().then_some(metadata.len()),
+    )
 }
 
 /// A regular file as NCBI's `CMemoryFile` finds it before it maps it ([`open_regular_file`]).

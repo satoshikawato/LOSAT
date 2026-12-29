@@ -238,12 +238,12 @@ impl DbFile {
             path: path.to_path_buf(),
             source,
         })?;
-        let metadata = file.metadata().map_err(|source| SeqDbError::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        crate::utils::files_read::note_file(path, Some(&metadata));
-        let len = metadata.len();
+        let len =
+            crate::utils::files_read::metadata_of(path, || file.metadata(), std::fs::Metadata::len)
+                .map_err(|source| SeqDbError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
         #[cfg(all(test, target_os = "linux"))]
         let file = refused_reads::handle(path, file);
         Self::opened(path, file, len)

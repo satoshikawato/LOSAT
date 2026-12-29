@@ -6,6 +6,7 @@
 use rustc_hash::FxHashMap;
 
 use super::refusals::ARCHIVE_FORMATS;
+use super::subject_scope::dates_mix;
 use super::tabular::refused_in;
 use crate::report::archive::read::request::Bioseq;
 use crate::seqid::mask_handle::{handle_tree, mask_handle_key};
@@ -20,6 +21,11 @@ const UNEQUAL_COPIES: &str = "-subject sequences that are not equal and share a 
 /// ends the run.
 const GIIMPORT_ID: &str = "a sequence whose shown Seq-id is a Giimport-id, or that has two \
      Seq-ids of one kind beside one";
+
+/// What LOSAT refuses where NCBI's match of two PDB ids leaves out the release date that only one of
+/// them has (`dates_mix`), which the handles here keep.
+const DATED_CHAIN: &str =
+    "a PDB chain that several sequences of the request hold, one with a release date";
 
 /// What LOSAT refuses where the walk of the matching handles ends at two Bioseqs.
 const SEVERAL_FOUND: &str = "a Seq-id that matches the Seq-ids of several sequences of the request";
@@ -161,6 +167,9 @@ pub(super) fn found_in_places<'a>(
     }
     if bioseqs.iter().any(|&bioseq| giim_beside_ids_alike(bioseq)) {
         return Err(refused_in(ARCHIVE_FORMATS, GIIMPORT_ID));
+    }
+    if dates_mix(bioseqs.iter().copied()) {
+        return Err(refused_in(ARCHIVE_FORMATS, DATED_CHAIN));
     }
     let ids_of = |at: usize| bioseqs[at].ids();
     let source = |places: std::ops::Range<usize>| Source {

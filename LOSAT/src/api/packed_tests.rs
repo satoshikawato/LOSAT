@@ -1,5 +1,7 @@
 use std::io::Write;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
+use crate::algorithm::blastn::query_split::{calculate_num_chunks, SplitSizes};
 use crate::api::{
     read_fasta, read_input_records, run, run_batches, run_batches_written, run_collect,
     run_collect_written, run_makeblastdb, run_to_file, search_groups, validate, Batch, Error,
@@ -113,6 +115,41 @@ fn long_sets() -> [Vec<u8>; 2] {
 /// Whether the test `test` runs here: in a child process, whose query batches hold 2,000 letters.
 fn in_child(test: &str) -> bool {
     lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "2000")])
+}
+
+/// The cells of a table test. Each runs, also after one that failed, so that one run of the test
+/// names all that fail.
+#[derive(Default)]
+struct Cells {
+    failed: Vec<String>,
+}
+
+impl Cells {
+    /// Runs `checks`, the cell `what`, and keeps the message of its failure.
+    fn cell(&mut self, what: impl std::fmt::Display, checks: impl FnOnce()) {
+        let Err(payload) = catch_unwind(AssertUnwindSafe(checks)) else {
+            return;
+        };
+        let message = match payload.downcast::<String>() {
+            Ok(message) => *message,
+            Err(payload) => payload
+                .downcast_ref::<&str>()
+                .unwrap_or(&"a panic without a message")
+                .to_string(),
+        };
+        self.failed.push(format!("[{what}] {message}"));
+    }
+
+    /// Fails where a cell failed, with the message of each.
+    fn end(self) {
+        let failed = &self.failed;
+        assert!(
+            failed.is_empty(),
+            "{} cells failed:\n{}",
+            failed.len(),
+            failed.join("\n\n")
+        );
+    }
 }
 
 /// What a call wrote and how it ended.
@@ -434,25 +471,40 @@ fn longest_last_column(report: &str) -> usize {
 
 /// `call` in every format that `run` writes at 4 threads and in `KINDS` at 1 thread, and what
 /// shows that it reaches hits and letters.
-fn assert_every_format(call: &Call<'_>) {
+fn assert_every_format(cells: &mut Cells, call: &Call<'_>) {
     for format in NUMBERS.iter().chain(&WITH_COLUMNS) {
-        let ran = call.same(&[], "4", &[*format]);
-        match *format {
-            // Refused by `run`: the side files need the name of a file.
-            "13" | "14" => assert!(ran.result.is_err(), "{ran:?}"),
-            // Without a taxonomy database the organism report may be an error.
-            "18" => {}
-            _ => assert!(ran.has_reports(), "{}, outfmt {format}: {ran:?}", call.what),
-        }
+        cells.cell(format!("{}, outfmt {format}", call.what), || {
+            let ran = call.same(&[], "4", &[*format]);
+            match *format {
+                // Refused by `run`: the side files need the name of a file.
+                "13" | "14" => assert!(ran.result.is_err(), "{ran:?}"),
+                // Without a taxonomy database the organism report may be an error.
+                "18" => {}
+                _ => assert!(ran.has_reports(), "{ran:?}"),
+            }
+        });
     }
-    let [pairwise, table, archive, sam] = KINDS.map(|format| call.same(&[], "1", &[format]));
-    assert!(pairwise.report().contains("\nSbjct "));
-    assert!(table.report().lines().count() > 3, "{table:?}");
-    assert!(archive.report().contains("\"DefLine\""));
+    let mut alone = |format: &str, check: &dyn Fn(Ran)| {
+        cells.cell(format!("{}, 1 thread, outfmt {format}", call.what), || {
+            check(call.same(&[], "1", &[format]));
+        });
+    };
+    alone("0", &|ran| {
+        assert!(ran.report().contains("\nSbjct "), "{ran:?}")
+    });
+    alone("6", &|ran| {
+        assert!(ran.report().lines().count() > 3, "{ran:?}");
+    });
     // The archive and the rows hold the letters, and `SQ` adds them.
-    let rows = call.same(&[], "1", &["6 qseqid sseqid qseq"]);
-    assert!(longest_last_column(&rows.report()) > 500, "{rows:?}");
-    assert_ne!(sam.report(), call.same(&[], "1", &["17"]).report());
+    alone("11", &|ran| {
+        assert!(ran.report().contains("\"DefLine\""), "{ran:?}");
+    });
+    alone("6 qseqid sseqid qseq", &|ran| {
+        assert!(longest_last_column(&ran.report()) > 500, "{ran:?}");
+    });
+    alone("17 SQ SR", &|ran| {
+        assert_ne!(ran.report(), call.same(&[], "1", &["17"]).report());
+    });
 }
 
 #[test]
@@ -462,20 +514,27 @@ fn every_format_gives_the_report_of_the_records() {
     }
     let [a, b] = two_sets();
     let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    let mut cells = Cells::default();
     for call in [a.against(&b), b.against(&a)] {
-        assert_every_format(&call);
-        let table = call.same(&[], "4", &["6"]);
+        assert_every_format(&mut cells, &call);
         // Hits of records without a title in both roles, the reader's messages, several batches.
-        assert!(table.report().contains("Query_"), "{table:?}");
-        assert!(table.report().contains("Subject_"), "{table:?}");
-        assert!(table.diagnostics.contains("invalid residues"), "{table:?}");
-        let search = validate(Program::Blastn, &[]).unwrap();
-        assert!(run_batches(&search, call.records).unwrap().count() > 1);
+        cells.cell(format!("{}, what it reaches", call.what), || {
+            let table = call.same(&[], "4", &["6"]);
+            assert!(table.report().contains("Query_"), "{table:?}");
+            assert!(table.report().contains("Subject_"), "{table:?}");
+            assert!(table.diagnostics.contains("invalid residues"), "{table:?}");
+            let search = validate(Program::Blastn, &[]).unwrap();
+            assert!(run_batches(&search, call.records).unwrap().count() > 1);
+        });
     }
     // One set as the queries and the subjects of a search.
     for format in ["0", "3", "6", "11"] {
-        assert!(a.against(&a).same(&[], "4", &[format]).has_reports());
+        cells.cell(format!("a against itself, outfmt {format}"), || {
+            let ran = a.against(&a).same(&[], "4", &[format]);
+            assert!(ran.has_reports(), "{ran:?}");
+        });
     }
+    cells.end();
 }
 
 #[test]
@@ -485,16 +544,20 @@ fn every_format_gives_the_files_of_the_records() {
     }
     let [a, b] = two_sets();
     let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    let mut cells = Cells::default();
     for call in [a.against(&b), b.against(&a)] {
         for format in NUMBERS.into_iter().chain(["17 SQ SR"]) {
-            let ran = call.same_files(&[], format);
-            match format {
-                "13" | "14" => assert!(ran.has_reports() && ran.reports.len() > 2, "{ran:?}"),
-                "18" => {}
-                _ => assert!(ran.has_reports() && ran.reports.len() == 1, "{ran:?}"),
-            }
+            cells.cell(format!("{}, outfmt {format}", call.what), || {
+                let ran = call.same_files(&[], format);
+                match format {
+                    "13" | "14" => assert!(ran.has_reports() && ran.reports.len() > 2, "{ran:?}"),
+                    "18" => {}
+                    _ => assert!(ran.has_reports() && ran.reports.len() == 1, "{ran:?}"),
+                }
+            });
         }
     }
+    cells.end();
 }
 
 #[test]
@@ -513,6 +576,7 @@ fn options_give_the_report_of_the_records() {
     let both = [query_loc, subject_loc].concat();
     let none: &[&str] = &[];
     let blastn: &[&str] = &["-task", "blastn"];
+    let mut cells = Cells::default();
     // The options, the options that they must differ from, and the calls.
     for (options, other, calls) in [
         (blastn, none, &calls),
@@ -529,25 +593,34 @@ fn options_give_the_report_of_the_records() {
         let mut differs = false;
         for call in calls {
             for format in KINDS {
-                assert!(
-                    call.same(options, "4", &[format]).has_reports(),
-                    "{}, {options:?}, outfmt {format}",
-                    call.what
-                );
+                cells.cell(format!("{options:?}, outfmt {format}"), || {
+                    let ran = call.same(options, "4", &[format]);
+                    assert!(ran.has_reports(), "{}: {ran:?}", call.what);
+                });
             }
-            let [table, before] = [options, other].map(|argv| call.same(argv, "1", &["6"]));
-            differs |= table.report() != before.report();
+            cells.cell(format!("{options:?} and {other:?}"), || {
+                let [table, before] = [options, other].map(|argv| call.same(argv, "1", &["6"]));
+                differs |= table.report() != before.report();
+            });
         }
-        assert!(differs, "{options:?} gives the report of {other:?}");
+        cells.cell(format!("{options:?}"), || {
+            assert!(differs, "gives the report of {other:?}");
+        });
     }
     // Ranges that end past a record or meet one without letters, whatever the search makes of them.
     for options in [&query_loc[..], &subject_loc, &both] {
         for call in &calls {
             for format in KINDS {
-                call.same(options, "4", &[format]);
+                cells.cell(
+                    format!("{options:?} past a record, outfmt {format}"),
+                    || {
+                        call.same(options, "4", &[format]);
+                    },
+                );
             }
         }
     }
+    cells.end();
 }
 
 #[test]
@@ -566,45 +639,55 @@ fn the_calls_that_hand_over_records_give_those_of_the_records() {
     let both = [query_loc, subject_loc].concat();
     let none: &[&str] = &[];
     let one: &[&str] = &["-max_target_seqs", "1"];
-    // The options, the options that they must differ from, the calls, and whether one of them has
-    // several batches.
-    for (options, other, calls, several) in [
-        (none, one, &calls, true),
-        (one, none, &calls, true),
-        (&["-task", "blastn"], none, &calls, true),
-        (&query_loc, none, &long_calls, false),
-        (&subject_loc, none, &long_calls, false),
-        (&both, &query_loc, &long_calls, false),
+    let mut cells = Cells::default();
+    // The options, the options that they must differ from, and the calls. A batch counts the
+    // letters of its whole records, also under a range.
+    for (options, other, calls) in [
+        (none, one, &calls),
+        (one, none, &calls),
+        (&["-num_alignments", "1"], none, &calls),
+        (&["-task", "blastn"], none, &calls),
+        (&query_loc, none, &long_calls),
+        (&subject_loc, none, &long_calls),
+        (&both, &query_loc, &long_calls),
     ] {
         let mut differs = false;
         let mut most = 0;
         for call in calls {
             for threads in ["1", "4"] {
-                let table = call.collected(options, threads, &["6"]).unwrap();
-                assert!(table.hsps.len() > 1, "{}, {options:?}", call.what);
-                let row = |hsp: &HspRecord| hsp.query_aligned.clone().unwrap_or_default();
-                assert!(table.hsps.iter().all(|hsp| row(hsp).len() == hsp.length));
-                assert!(table.hsps.iter().all(|hsp| hsp.query_length > 0));
-                let batches = batches(call.batches(options, threads));
-                most = most.max(batches.len());
-                let hsps: Vec<HspRecord> =
-                    batches.into_iter().flat_map(|batch| batch.hsps).collect();
-                assert_same_hsps(&hsps, &table.hsps, &format!("{}, {options:?}", call.what));
-                let before = call.collected(other, threads, &["6"]).unwrap();
-                differs |= table.hsps != before.hsps;
+                let what = format!("{}, {options:?}, {threads} threads", call.what);
+                cells.cell(&what, || {
+                    let table = call.collected(options, threads, &["6"]).unwrap();
+                    assert!(table.hsps.len() > 1, "{:?}", table.hsps);
+                    let row = |hsp: &HspRecord| hsp.query_aligned.clone().unwrap_or_default();
+                    assert!(table.hsps.iter().all(|hsp| row(hsp).len() == hsp.length));
+                    assert!(table.hsps.iter().all(|hsp| hsp.query_length > 0));
+                    let batches = batches(call.batches(options, threads));
+                    most = most.max(batches.len());
+                    let hsps: Vec<HspRecord> =
+                        batches.into_iter().flat_map(|batch| batch.hsps).collect();
+                    assert_same_hsps(&hsps, &table.hsps, "the batches beside the outcome");
+                    let before = call.collected(other, threads, &["6"]).unwrap();
+                    differs |= table.hsps != before.hsps;
+                });
             }
             // A format of each way in which a search holds its query letters, two searches of a
-            // call where the hit list sizes differ.
-            for formats in [&["0"][..], &["17 SQ SR", "6"], &["11", "5"]] {
-                let outcome = call.collected(options, "4", formats).unwrap();
-                assert!(outcome
-                    .reports
-                    .iter()
-                    .all(|report| !report.bytes.is_empty()));
+            // call where the hit list sizes differ (`-num_alignments 1`: outfmt 0 and 6).
+            for formats in [&["0"][..], &["0", "6"], &["17 SQ SR", "6"], &["11", "5"]] {
+                let what = format!("{}, {options:?}, outfmt {formats:?}", call.what);
+                cells.cell(what, || {
+                    let outcome = call.collected(options, "4", formats).unwrap();
+                    let mut reports = outcome.reports.iter();
+                    assert!(reports.all(|report| !report.bytes.is_empty()));
+                });
             }
         }
-        assert!(differs, "{options:?} gives the records of {other:?}");
-        assert_eq!(most > 1, several, "{options:?}: {most} batches");
+        cells.cell(format!("{options:?}"), || {
+            assert!(differs, "gives the records of {other:?}");
+        });
+        cells.cell(format!("{options:?}, batches"), || {
+            assert!(most > 1, "{most}")
+        });
     }
     // Ranges that end past a record, skip one or meet one without letters, whatever the search
     // makes of them.
@@ -615,10 +698,16 @@ fn the_calls_that_hand_over_records_give_those_of_the_records() {
         &["-query_loc", "1000-1500"],
     ] {
         for call in &calls {
-            let _ = call.collected(options, "4", &["6", "0"]);
-            let _ = call.batches(options, "4");
+            let what = format!("{}, {options:?} past a record", call.what);
+            cells.cell(format!("{what}, collected"), || {
+                let _ = call.collected(options, "4", &["6", "0"]);
+            });
+            cells.cell(format!("{what}, batches"), || {
+                let _ = call.batches(options, "4");
+            });
         }
     }
+    cells.end();
 }
 
 #[test]
@@ -633,26 +722,31 @@ fn one_collected_call_of_every_format_gives_that_of_the_records() {
         .filter(|format| !["13", "14", "18"].contains(format))
         .chain(WITH_COLUMNS)
         .collect();
-    let sizes = ["-num_descriptions", "1", "-num_alignments", "1"];
+    // Two hit list sizes: two searches of one call.
+    let sizes = ["-num_alignments", "1"];
+    let mut cells = Cells::default();
     for call in [a.against(&b), b.against(&a), a.against(&a)] {
         for options in [&[][..], &sizes] {
-            let outcome = call.collected(options, "4", &formats).unwrap();
-            assert_eq!(outcome.reports.len(), formats.len());
-            assert!(outcome
-                .reports
-                .iter()
-                .all(|report| !report.bytes.is_empty()));
-            let spans = |report: &crate::api::Report| report.spans.iter().flatten().count();
-            assert!(outcome.reports.iter().any(|report| spans(report) > 1));
+            cells.cell(format!("{}, {options:?}", call.what), || {
+                let outcome = call.collected(options, "4", &formats).unwrap();
+                assert_eq!(outcome.reports.len(), formats.len());
+                let mut reports = outcome.reports.iter();
+                assert!(reports.all(|report| !report.bytes.is_empty()));
+                let spans = |report: &crate::api::Report| report.spans.iter().flatten().count();
+                assert!(outcome.reports.iter().any(|report| spans(report) > 1));
+            });
         }
         // The IDs that the reader makes, of queries of a later batch too.
-        let batches = batches(call.batches(&[], "1"));
-        let later = batches.iter().filter(|batch| batch.query_indices.start > 0);
-        let generated = later
-            .flat_map(|batch| &batch.hsps)
-            .filter(|hsp| hsp.query_id.to_string_lossy() == format!("Query_{}", hsp.q_idx + 1));
-        assert!(generated.count() > 0, "{}", call.what);
+        cells.cell(format!("{}, the IDs of later batches", call.what), || {
+            let batches = batches(call.batches(&[], "1"));
+            let later = batches.iter().filter(|batch| batch.query_indices.start > 0);
+            let generated = later
+                .flat_map(|batch| &batch.hsps)
+                .filter(|hsp| hsp.query_id.to_string_lossy() == format!("Query_{}", hsp.q_idx + 1));
+            assert!(generated.count() > 0);
+        });
     }
+    cells.end();
 }
 
 #[test]
@@ -662,25 +756,33 @@ fn the_archive_holds_the_definition_lines_as_read() {
     }
     let [c, d] = long_sets();
     let (c, d) = (Held::read("c", &c), Held::read("d", &d));
+    let mut cells = Cells::default();
     let mut archives = String::new();
     for call in [c.against(&d), d.against(&c)] {
         for threads in ["1", "4"] {
             for format in ["11", "0", "5"] {
-                let ran = call.same(&[], threads, &[format]);
-                assert!(ran.has_reports(), "{ran:?}");
-                if format == "11" {
-                    archives.push_str(&ran.report());
-                }
+                let what = format!("{}, {threads} threads, outfmt {format}", call.what);
+                cells.cell(what, || {
+                    let ran = call.same(&[], threads, &[format]);
+                    assert!(ran.has_reports(), "{ran:?}");
+                    if format == "11" {
+                        archives.push_str(&ran.report());
+                    }
+                });
             }
         }
     }
     // Lines that the titles do not give.
-    assert!(archives.contains("\">  c1 two spaces\""), "{archives}");
-    assert!(archives.contains("\"c1 two spaces\""), "{archives}");
+    for line in ["\">  c1 two spaces\"", "\"c1 two spaces\""] {
+        cells.cell(line, || assert!(archives.contains(line), "{archives}"));
+    }
     // The first record of `d` is one without a definition line, and it is searched.
-    assert!(d.query[0].title.is_empty());
-    let table = d.against(&c).same(&[], "4", &["6"]);
-    assert!(table.report().contains("Query_1\t"), "{table:?}");
+    cells.cell("a record without a definition line", || {
+        assert!(d.query[0].title.is_empty());
+        let table = d.against(&c).same(&[], "4", &["6"]);
+        assert!(table.report().contains("Query_1\t"), "{table:?}");
+    });
+    cells.end();
 }
 
 #[test]
@@ -691,9 +793,12 @@ fn several_formats_in_one_call_give_the_reports_of_the_records() {
     let [a, b] = two_sets();
     let (a, b) = (Held::read("a", &a), Held::read("b", &b));
     // Two hit list sizes: two searches of one call.
-    let sizes = ["-num_descriptions", "1", "-num_alignments", "1"];
-    let search = validate(Program::Blastn, &sizes).unwrap();
-    assert_eq!(search_groups(&search.any_subject(), &[0, 6], None).len(), 2);
+    let sizes = ["-num_alignments", "1"];
+    let mut cells = Cells::default();
+    cells.cell(format!("{sizes:?}"), || {
+        let search = validate(Program::Blastn, &sizes).unwrap();
+        assert_eq!(search_groups(&search.any_subject(), &[0, 6], None).len(), 2);
+    });
     for (options, formats) in [
         (&[][..], &["6", "0"][..]),
         (&[], &["0", "6"]),
@@ -704,11 +809,15 @@ fn several_formats_in_one_call_give_the_reports_of_the_records() {
     ] {
         for call in [a.against(&b), b.against(&a)] {
             for threads in ["1", "4"] {
-                let ran = call.same(options, threads, formats);
-                assert!(ran.has_reports(), "{}, {formats:?}: {ran:?}", call.what);
+                let what = format!("{}, {options:?}, {threads} threads", call.what);
+                cells.cell(format!("{what}, outfmt {formats:?}"), || {
+                    let ran = call.same(options, threads, formats);
+                    assert!(ran.has_reports(), "{ran:?}");
+                });
             }
         }
     }
+    cells.end();
 }
 
 /// The name of the database `name` made in `dir` of the records of `fasta` with `options`.
@@ -740,34 +849,47 @@ fn a_database_search_gives_the_report_of_the_records() {
         record("e4", &mutated(&letters(1, 2000), 29)),
     ];
     let database = made_database(&dir, "db", &fasta.concat(), &[]);
+    // It masks the queries a4 and a5 over their hits; a1 and a2 keep theirs.
+    let repeats = made_database(&dir, "repeats", &record("r1", &letters(2, 1700)), &[]);
     let (a, c) = (
         Held::read("a", &two_sets()[0]),
         Held::read("c", &long_sets()[0]),
     );
     let (short, long) = (a.against_database(&database), c.against_database(&database));
-    assert_every_format(&short);
+    let mut cells = Cells::default();
+    assert_every_format(&mut cells, &short);
     for format in ["13", "14"] {
-        let files = short.same_files(&[], format);
-        assert!(files.has_reports() && files.reports.len() > 2, "{files:?}");
+        cells.cell(format!("files of outfmt {format}"), || {
+            let files = short.same_files(&[], format);
+            assert!(files.has_reports() && files.reports.len() > 2, "{files:?}");
+        });
     }
     for (call, options) in [
         (&short, ["-max_target_seqs", "1"]),
-        (&short, ["-filtering_db", &database]),
+        (&short, ["-filtering_db", &repeats]),
         (&long, ["-query_loc", "201-1100"]),
     ] {
         for format in KINDS {
-            call.same(&options, "4", &[format]);
+            cells.cell(format!("{options:?}, outfmt {format}"), || {
+                call.same(&options, "4", &[format]);
+            });
         }
         for argv in [&options[..], &[]] {
-            let outcome = call.collected(argv, "4", &["6", "5"]).unwrap();
-            let batches = batches(call.batches(argv, "4"));
-            let hsps = batches.iter().map(|batch| batch.hsps.len()).sum::<usize>();
-            assert!(hsps > 1 && hsps == outcome.hsps.len(), "{argv:?}");
+            cells.cell(format!("{}, {argv:?}, HSP records", call.what), || {
+                let outcome = call.collected(argv, "4", &["6", "5"]).unwrap();
+                let batches = batches(call.batches(argv, "4"));
+                let hsps = batches.iter().map(|batch| batch.hsps.len()).sum::<usize>();
+                assert!(hsps > 1, "{hsps} HSPs");
+                assert_eq!(hsps, outcome.hsps.len());
+            });
         }
-        let [with, without] = [&options[..], &[]].map(|argv| call.same(argv, "1", &["6"]));
-        assert_eq!(with.result, Ok(()), "{options:?}");
-        assert_ne!(with.report(), without.report(), "{options:?}");
+        cells.cell(format!("{options:?} beside none"), || {
+            let [with, without] = [&options[..], &[]].map(|argv| call.same(argv, "1", &["6"]));
+            assert_eq!(with.result, Ok(()));
+            assert_ne!(with.report(), without.report());
+        });
     }
+    cells.end();
 }
 
 // The packed cell of `local_blast_tests::scope_spans`'s openings (line LIB-SESSION `Held`,
@@ -812,15 +934,16 @@ fn a_call_opens_its_database_once_as_for_the_records() {
             assert_eq!(batches(steps(&search, inputs)).len(), 2);
         }),
     ];
+    let mut cells = Cells::default();
     for (name, several, calls) in calls {
-        let [packed, records] = [call.packed, call.records].map(|inputs| counted(calls, inputs));
-        assert_eq!(packed, records, "{name}");
-        assert_eq!(
-            (packed[0], packed[1] > 0),
-            (1, several),
-            "{name}: {packed:?}"
-        );
+        cells.cell(name, || {
+            let [packed, records] =
+                [call.packed, call.records].map(|inputs| counted(calls, inputs));
+            assert_eq!(packed, records);
+            assert_eq!((packed[0], packed[1] > 0), (1, several), "{packed:?}");
+        });
     }
+    cells.end();
 }
 
 #[test]
@@ -849,42 +972,238 @@ fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
         Held::own("pushed queries", &own),
     ];
     let dir = TempDir::unique("packed-found");
-    let ids = ["Query_2", "Query_5", "Query_7"];
-    // Sequences that are the queries of their ids, then others.
-    for (same, letters_of) in [(true, 0), (false, 9)] {
+    let mut cells = Cells::default();
+    let of_queries: &[&str] = &["Query_2", "Query_5", "Query_7"];
+    let of_none: &[&str] = &["Query_12", "Query_15", "Query_17"];
+    let (first, parsed): (&[&str], &[&str]) = (&["Query_2"], &["-parse_seqids"]);
+    // The ids of the sequences after `e1`, the numbers of their letters, makeblastdb's options and
+    // the formats that are refused, or `None` where the two calls need only end alike. A parsed
+    // database gives a sequence the id that the search makes for a query: outfmt 0 is refused for
+    // each such sequence, outfmt 5 for one that is reported before the query of its id is read
+    // (`Query_7`), not for the id of a query of the first batch.
+    for (name, ids, numbers, options, refused) in [
+        ("same", of_queries, &[2, 5, 7][..], &[][..], Some(&[][..])),
+        (
+            "same-parsed",
+            of_queries,
+            &[2, 5, 7],
+            parsed,
+            Some(&["0", "5"]),
+        ),
+        ("others", of_queries, &[11, 14, 16], &[], None),
+        ("others-parsed", of_queries, &[11, 14, 16], parsed, None),
+        ("no-query-parsed", of_none, &[2, 5, 7], parsed, Some(&[])),
+        ("first-parsed", first, &[2], parsed, Some(&["0"])),
+        ("first-others-parsed", first, &[11], parsed, None),
+    ] {
         let mut sequences = record("e1", &query(20));
-        for (id, number) in ids.iter().zip([2, 5, 7]) {
-            sequences.extend(record(id, &query(number + letters_of)));
+        for (id, &number) in ids.iter().zip(numbers) {
+            sequences.extend(record(id, &query(number)));
         }
-        for parsed in [&[][..], &["-parse_seqids"]] {
-            let name = format!("same-{same}-parsed-{}", !parsed.is_empty());
-            let database = made_database(&dir, &name, &sequences, parsed);
-            for held in &sets {
-                let call = held.against_database(&database);
-                for format in ["5", "0", "6", "11", "17 SQ", "17 SQ SR"] {
-                    for threads in ["1", "4"] {
-                        let ran = call.same(&[], threads, &[format]);
-                        if same {
-                            assert!(ran.has_reports(), "{name}, outfmt {format}: {ran:?}");
+        let database = made_database(&dir, name, &sequences, options);
+        let is_refusal = |error: &Error| {
+            let message = error.to_string();
+            message.contains("the id of a query (generated") && message.contains("lcl|Query_")
+        };
+        let is_refused = |formats: &[&str]| {
+            refused.map(|refused: &[&str]| formats.iter().any(|format| refused.contains(format)))
+        };
+        for held in &sets {
+            let call = held.against_database(&database);
+            let what = format!("{name}, {}", held.name);
+            // Alone, and outfmt 5, whose scope holds the queries of the batches before, beside a
+            // format that reads the length or the letters of the query found for a sequence.
+            for formats in [
+                &["5"][..],
+                &["0"],
+                &["6"],
+                &["11"],
+                &["17 SQ"],
+                &["17 SQ SR"],
+                &["5", "6"],
+                &["5", "17"],
+                &["17", "5"],
+                &["5", "6 qseqid sseqid slen sseq"],
+                &["6 qseqid sseqid slen sseq", "5"],
+            ] {
+                for threads in ["1", "4"] {
+                    let what = format!("{what}, {threads} threads, outfmt {formats:?}");
+                    cells.cell(&what, || {
+                        let ran = call.same(&[], threads, formats);
+                        match is_refused(formats) {
+                            Some(true) => {
+                                assert!(ran.result.as_ref().is_err_and(is_refusal), "{ran:?}");
+                            }
+                            Some(false) => assert!(ran.has_reports(), "{ran:?}"),
+                            None => {}
                         }
-                    }
-                    let _ = call.collected(&[], "4", &[format]);
+                    });
                 }
-                let _ = call.collected(&[], "4", &["5", "6"]);
+                cells.cell(format!("{what}, collected outfmt {formats:?}"), || {
+                    let ended = call.collected(&[], "4", formats);
+                    match is_refused(formats) {
+                        Some(true) => {
+                            let error = ended.map(drop).unwrap_err().error;
+                            assert!(is_refusal(&error), "{error:?}");
+                        }
+                        Some(false) => assert!(!ended.unwrap().hsps.is_empty()),
+                        None => {}
+                    }
+                });
+            }
+            // The batches come from a search of outfmt 6.
+            cells.cell(format!("{what}, batches"), || {
                 let steps = call.batches(&[], "4");
-                if same {
+                if refused.is_some() {
                     let batches = batches(steps);
-                    assert_eq!(batches.len(), 3, "{name}");
+                    assert_eq!(batches.len(), 3);
+                    assert!(batches.iter().all(|batch| !batch.hsps.is_empty()));
                     // A query of the second batch meets the sequences with the ids of queries of
                     // the batches before, of its own and after.
                     for id in ids {
                         let queries = queries_of_subject(&batches[1].hsps, id);
-                        assert_eq!(queries, [3, 4, 5], "{name}, {}, {id}", call.what);
+                        assert_eq!(queries, [3, 4, 5], "{id}");
                     }
                 }
-            }
+            });
         }
     }
+    cells.end();
+}
+
+#[test]
+fn split_queries_give_the_results_of_the_records() {
+    let test = "split_queries_give_the_results_of_the_records";
+    // One query batch, searched in chunks that cut its queries.
+    let sizes = [("BATCH_SIZE", "1000000"), ("CHUNK_SIZE", "1200")];
+    if !lib_child_support::in_child(module_path!(), test, &sizes) {
+        return;
+    }
+    let [a, b] = two_sets();
+    let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    let pushed = Held::own("pushed records of a", &a.query);
+    let dir = TempDir::unique("packed-split");
+    let sequence = record("e1", &mutated(&letters(1, 3000), 37));
+    let database = made_database(&dir, "db", &sequence, &[]);
+    let query_loc = ["-query_loc", "101-1700"];
+    let mut cells = Cells::default();
+    for (held, call) in [
+        (&a, a.against(&b)),
+        (&b, b.against(&a)),
+        (&pushed, pushed.against(&b)),
+        (&a, a.against_database(&database)),
+    ] {
+        cells.cell(format!("{}, its chunks", call.what), || {
+            let letters = held.query.iter().map(|record| record.seq().len()).sum();
+            let (chunks, size) =
+                calculate_num_chunks(SplitSizes::new(true, Some(1200), None), letters);
+            assert!(chunks > 1, "{letters} letters");
+            let batches = batches(call.batches(&[], "4"));
+            assert_eq!(batches.len(), 1);
+            // An HSP longer than a chunk: the chunks cut its query.
+            let longest = batches[0].hsps.iter().map(|hsp| hsp.length).max();
+            assert!(longest > Some(size), "{longest:?}, chunks of {size}");
+        });
+        for argv in [
+            &[][..],
+            &["-task", "blastn"],
+            &["-lcase_masking"],
+            &query_loc,
+        ] {
+            let what = format!("{}, {argv:?}", call.what);
+            for format in KINDS.into_iter().chain(["5"]) {
+                for threads in ["1", "4"] {
+                    cells.cell(
+                        format!("{what}, {threads} threads, outfmt {format}"),
+                        || {
+                            let ran = call.same(argv, threads, &[format]);
+                            // The range meets a record without letters.
+                            assert!(argv == query_loc || ran.has_reports(), "{ran:?}");
+                        },
+                    );
+                }
+            }
+            cells.cell(format!("{what}, HSP records"), || {
+                let _ = call.collected(argv, "4", &["6", "0"]);
+                let _ = call.batches(argv, "4");
+            });
+        }
+    }
+    cells.end();
+}
+
+// `FastaRecord::new` keeps a `-`, which the FASTA reader leaves out: a letter of the subject that
+// looks like a gap in its row.
+#[test]
+fn masks_after_a_gap_character_lie_on_the_letters_of_the_record() {
+    let letters = letters(7, 1600);
+    let mut gapped = [&letters[..800], b"-", &letters[800..]].concat();
+    gapped[1001..1101].make_ascii_lowercase();
+    let own =
+        |name, id: &str, letters: &[u8]| Held::own(name, &[FastaRecord::new(id, b"", letters)]);
+    let query = own("a query", "q", &letters);
+    let other_strand = own("its other strand", "q", &reverse_complement(&letters));
+    let subject = own("a subject with a gap character", "s", &gapped);
+    // The row of the long HSP shows the subject's letters in their case, the masked ones after the
+    // gap character.
+    let check_row = |row: &str| {
+        let masked = row.find(|letter: char| letter.is_ascii_lowercase());
+        assert!(masked.is_some_and(|at| row[..at].contains('-')), "{row}");
+        let masked = row.bytes().filter(u8::is_ascii_lowercase);
+        assert_eq!(masked.count(), 100, "{row}");
+        let record = String::from_utf8_lossy(&gapped).replace('-', "");
+        assert!(record.contains(&row.replace('-', "")), "{row}");
+    };
+    let masking = ["-task", "blastn", "-lcase_masking"];
+    let call = query.against(&subject);
+    let mut cells = Cells::default();
+    for threads in ["1", "4"] {
+        cells.cell(format!("{threads} threads, the pairwise report"), || {
+            let report = call.same(&masking, threads, &["0"]).report();
+            // The first alignment, the best one.
+            let alignment = report.split(" Score = ").nth(1).unwrap_or_default();
+            let rows = alignment.lines().filter(|line| line.starts_with("Sbjct "));
+            let row: String = rows
+                .filter_map(|row| row.split_whitespace().nth(2))
+                .collect();
+            check_row(&row);
+        });
+        for format in ["0", "6"] {
+            cells.cell(
+                format!("{threads} threads, HSP records of outfmt {format}"),
+                || {
+                    let outcome = call.collected(&masking, threads, &[format]).unwrap();
+                    let rows = outcome.hsps.iter();
+                    let rows = rows.filter_map(|hsp| hsp.subject_aligned.as_deref());
+                    check_row(rows.max_by_key(|row| row.len()).unwrap_or_default());
+                },
+            );
+        }
+    }
+    // The other strand, a range that starts before the gap character, and the other reports.
+    let range = [&masking[..], &["-subject_loc", "201-1400"]].concat();
+    for call in [
+        &call,
+        &other_strand.against(&subject),
+        &subject.against(&query),
+    ] {
+        for argv in [&masking[..], &range] {
+            for format in KINDS
+                .into_iter()
+                .chain(["3", "5", "6 qseqid sseqid qseq sseq"])
+            {
+                cells.cell(format!("{}, {argv:?}, outfmt {format}", call.what), || {
+                    let ran = call.same(argv, "4", &[format]);
+                    assert!(ran.has_reports(), "{ran:?}");
+                });
+            }
+            cells.cell(format!("{}, {argv:?}, HSP records", call.what), || {
+                let _ = call.collected(argv, "4", &["0", "6"]);
+                let _ = call.batches(argv, "4");
+            });
+        }
+    }
+    cells.end();
 }
 
 #[test]
@@ -898,18 +1217,21 @@ fn pushed_records_keep_their_ids_in_both_roles() {
     mixed[500..700].make_ascii_lowercase();
     mixed[800] = b'-';
     mixed[900] = b'r';
-    // IDs of the caller, two of them of the form of the generated ones.
+    // IDs of the caller, two of them of the form of the generated ones. The record without letters
+    // is in one query batch with others: alone in a batch it is an error.
     let own = [
         FastaRecord::new("frag-1", b"", &sequence[..1500]),
+        FastaRecord::new("frag-5", b"", b""),
         FastaRecord::new("Query_17", b"", &reverse_complement(&sequence[700..2900])),
         FastaRecord::new("Subject_18", b"", &mixed),
         FastaRecord::new("frag-4", b"named by its title", &sequence[1200..2400]),
-        FastaRecord::new("frag-5", b"", b""),
     ];
+    let with_letters = [&own[..1], &own[2..]].concat();
     let [a, b] = two_sets();
     // The records of the reader, whose IDs, messages and definition lines a caller can push too.
     let of_reader = read_fasta(Program::Blastn, Role::Query, &a).unwrap();
     let b = Held::read("b", &b);
+    let mut cells = Cells::default();
     for (held, ids) in [
         (
             Held::own("pushed records", &own),
@@ -927,41 +1249,77 @@ fn pushed_records_keep_their_ids_in_both_roles() {
         assert_eq!(held.packed.len(), held.query.len());
         for call in [held.against(&b), b.against(&held)] {
             for format in KINDS {
-                let ran = call.same(&[], "4", &[format]);
-                assert!(ran.has_reports(), "{}: {ran:?}", call.what);
+                cells.cell(format!("{}, outfmt {format}", call.what), || {
+                    let ran = call.same(&[], "4", &[format]);
+                    assert!(ran.has_reports(), "{ran:?}");
+                });
             }
-            let outcome = call.collected(&[], "4", &["6", "0"]).unwrap();
-            let batches = batches(call.batches(&[], "4"));
-            let hsps: Vec<HspRecord> = batches.into_iter().flat_map(|batch| batch.hsps).collect();
-            assert_same_hsps(&hsps, &outcome.hsps, &call.what);
-            for id in ids {
-                let shows = |hsp: &HspRecord| {
-                    [&hsp.query_id, &hsp.subject_id]
-                        .iter()
-                        .any(|shown| shown.as_bytes() == id.as_bytes())
-                };
-                assert!(hsps.iter().any(shows), "{}, {id}", call.what);
-            }
-            let table = call.same(&[], "1", &["6"]).report();
-            for id in ids {
-                assert!(
-                    table.contains(&format!("{id}\t")),
-                    "{}, {id}: {table}",
-                    call.what
-                );
-            }
+            cells.cell(format!("{}, HSP records", call.what), || {
+                let outcome = call.collected(&[], "4", &["6", "0"]).unwrap();
+                let batches = batches(call.batches(&[], "4"));
+                let hsps: Vec<HspRecord> =
+                    batches.into_iter().flat_map(|batch| batch.hsps).collect();
+                assert_same_hsps(&hsps, &outcome.hsps, "the batches beside the outcome");
+                for id in ids {
+                    let shows = |hsp: &HspRecord| {
+                        [&hsp.query_id, &hsp.subject_id]
+                            .iter()
+                            .any(|shown| shown.as_bytes() == id.as_bytes())
+                    };
+                    assert!(hsps.iter().any(shows), "{id}");
+                }
+            });
+            cells.cell(format!("{}, IDs of the table", call.what), || {
+                let table = call.same(&[], "1", &["6"]).report();
+                for id in ids {
+                    assert!(table.contains(&format!("{id}\t")), "{id}: {table}");
+                }
+            });
         }
     }
+    // A record without letters that is alone in the last query batch.
+    let empty = FastaRecord::new("frag-6", b"", b"");
+    let ends_empty = Held::own("records that end without letters", &own).and(
+        "records that end without letters",
+        std::slice::from_ref(&empty),
+    );
+    for (call, as_queries) in [
+        (ends_empty.against(&b), true),
+        (b.against(&ends_empty), false),
+    ] {
+        let no_letters = |error: &Error| error.to_string().contains("Sequence contains no data");
+        for format in KINDS {
+            cells.cell(format!("{}, outfmt {format}", call.what), || {
+                let ran = call.same(&[], "4", &[format]);
+                match &ran.result {
+                    Err(error) => assert!(as_queries && no_letters(error), "{ran:?}"),
+                    Ok(()) => assert!(!as_queries && ran.has_reports(), "{ran:?}"),
+                }
+            });
+        }
+        cells.cell(format!("{}, HSP records", call.what), || {
+            let ended = call.collected(&[], "4", &["6", "0"]);
+            assert_eq!(ended.is_err(), as_queries);
+            let (steps, _) = call.batches(&[], "4").unwrap();
+            assert!(steps[0].is_ok());
+            assert_eq!(steps.last().unwrap().is_err(), as_queries);
+        });
+    }
     // A range, for records of the reader and of the caller in one set.
-    let c = Held::read("c", &long_sets()[0]).and("c and pushed records", &own[..4]);
+    let c = Held::read("c", &long_sets()[0]).and("c and pushed records", &with_letters);
     let options = ["-query_loc", "201-1100", "-subject_loc", "201-1100"];
     for format in KINDS {
-        let ran = c.against(&c).same(&options, "4", &[format]);
-        assert!(ran.has_reports(), "{options:?}: {ran:?}");
-        let outcome = c.against(&c).collected(&options, "4", &[format]).unwrap();
-        assert!(!outcome.hsps.is_empty(), "outfmt {format}");
+        cells.cell(format!("{options:?}, outfmt {format}"), || {
+            let ran = c.against(&c).same(&options, "4", &[format]);
+            assert!(ran.has_reports(), "{ran:?}");
+            let outcome = c.against(&c).collected(&options, "4", &[format]).unwrap();
+            assert!(!outcome.hsps.is_empty());
+        });
     }
-    assert!(batches(c.against(&c).batches(&options, "4")).len() > 1);
+    cells.cell(format!("{options:?}, batches"), || {
+        assert!(batches(c.against(&c).batches(&options, "4")).len() > 1);
+    });
+    cells.end();
 }
 
 #[test]
@@ -970,6 +1328,7 @@ fn a_record_that_cannot_be_packed_is_refused_by_its_id() {
     assert!(set.is_empty());
     set.push(FastaRecord::new("frag-1", b"", b"ACGTnnRYacgt-"))
         .unwrap();
+    let mut cells = Cells::default();
     for letters in [
         &b"ACGX"[..],
         b"ACG*",
@@ -978,17 +1337,20 @@ fn a_record_that_cannot_be_packed_is_refused_by_its_id() {
         b"ACGU",
         b"acgu",
     ] {
-        let refused = set.push(FastaRecord::new("frag-9", b"", letters));
-        let Err(Error::Input(message)) = &refused else {
-            panic!("{letters:?}: {refused:?}");
-        };
-        let message = String::from_utf8_lossy(message);
-        assert!(message.contains("frag-9"), "{letters:?}: {message}");
-        if letters == b"ACGU" {
-            assert!(message.contains('U'), "{message}");
-        }
-        assert_eq!(set.len(), 1, "a refused record is not in the set");
+        cells.cell(String::from_utf8_lossy(letters), || {
+            let refused = set.push(FastaRecord::new("frag-9", b"", letters));
+            let Err(Error::Input(message)) = &refused else {
+                panic!("{refused:?}");
+            };
+            let message = String::from_utf8_lossy(message);
+            assert!(message.contains("frag-9"), "{message}");
+            if letters == b"ACGU" {
+                assert!(message.contains('U'), "{message}");
+            }
+            assert_eq!(set.len(), 1, "a refused record is not in the set");
+        });
     }
+    cells.end();
     // A record that holds the ids of its definition line, which packed records do not take.
     let search = validate(Program::Blastn, &["-parse_deflines"]).unwrap();
     let read = read_input_records(&search, b">lcl|k1 one\nACGT\n", b">lcl|k2\nACGT\n").unwrap();
@@ -1019,33 +1381,37 @@ fn names_and_the_end_of_the_queries_reach_the_search() {
     assert!(matches!(read.query_end, QueryEnd::Error(_)));
     let (a, b) = (Held::read("a", &a), Held::read("b", &b));
     assert_eq!(read.query.len(), a.query.len());
+    let mut cells = Cells::default();
     for end in [&QueryEnd::Input, &QueryEnd::BlankLines, &read.query_end] {
         let call = a.against(&b).with(|inputs| {
             let inputs = inputs.named("queries.fna", "subjects.fna");
             inputs.query_end(end).subject_rows(true)
         });
         for threads in ["1", "4"] {
-            let [pairwise, table, _] =
-                ["0", "6", "5"].map(|format| call.same(&[], threads, &[format]));
-            assert!(pairwise.report().contains("subjects.fna"), "{pairwise:?}");
-            // The batches before the end are reported.
-            assert!(!table.report().is_empty(), "{end:?}: {table:?}");
-            let outcome = call.collected(&[], threads, &["6", "0"]);
-            let (steps, _) = call.batches(&[], threads).unwrap();
-            assert!(steps[0].as_ref().is_ok_and(|batch| !batch.hsps.is_empty()));
-            match end {
-                QueryEnd::Input => {
-                    assert_eq!(table.result, Ok(()));
-                    assert!(outcome.is_ok() && steps.iter().all(Result::is_ok));
+            cells.cell(format!("{end:?}, {threads} threads"), || {
+                let [pairwise, table, _] =
+                    ["0", "6", "5"].map(|format| call.same(&[], threads, &[format]));
+                assert!(pairwise.report().contains("subjects.fna"), "{pairwise:?}");
+                // The batches before the end are reported.
+                assert!(!table.report().is_empty(), "{table:?}");
+                let outcome = call.collected(&[], threads, &["6", "0"]);
+                let (steps, _) = call.batches(&[], threads).unwrap();
+                assert!(steps[0].as_ref().is_ok_and(|batch| !batch.hsps.is_empty()));
+                match end {
+                    QueryEnd::Input => {
+                        assert_eq!(table.result, Ok(()));
+                        assert!(outcome.is_ok() && steps.iter().all(Result::is_ok));
+                    }
+                    QueryEnd::BlankLines => {}
+                    QueryEnd::Error(_) => {
+                        assert!(table.result.is_err(), "{table:?}");
+                        assert!(outcome.is_err() && steps.last().is_some_and(Result::is_err));
+                    }
                 }
-                QueryEnd::BlankLines => {}
-                QueryEnd::Error(_) => {
-                    assert!(table.result.is_err(), "{table:?}");
-                    assert!(outcome.is_err() && steps.last().is_some_and(Result::is_err));
-                }
-            }
+            });
         }
     }
+    cells.end();
 }
 
 #[test]
@@ -1053,32 +1419,75 @@ fn sets_without_a_record_end_as_the_records_do() {
     let [a, _] = two_sets();
     let (a, empty) = (Held::read("a", &a), Held::read("no record", b" \n\n"));
     assert_eq!((empty.packed.len(), empty.packed.is_empty()), (0, true));
+    let mut cells = Cells::default();
     for (query, subject) in [(&empty, &a), (&a, &empty), (&empty, &empty)] {
         for end in [&QueryEnd::Input, &QueryEnd::BlankLines] {
             let call = query.against(subject).with(|inputs| inputs.query_end(end));
+            let what = format!("{}, {end:?}", call.what);
+            let no_query =
+                query.packed.is_empty() && !subject.packed.is_empty() && *end == QueryEnd::Input;
             for format in ["6", "0", "11"] {
-                call.same(&[], "1", &[format]);
-                call.same_files(&[], format);
-                let _ = call.collected(&[], "1", &[format]);
+                cells.cell(format!("{what}, outfmt {format}"), || {
+                    let ran = call.same(&[], "1", &[format]);
+                    if no_query {
+                        assert_eq!(ran.result, Ok(()), "{ran:?}");
+                        let last = ran.diagnostics.lines().last();
+                        assert_eq!(last, Some("Warning: [blastn] Query is Empty!"));
+                        assert_eq!(ran.report(), "");
+                    }
+                });
+                cells.cell(format!("{what}, a file of outfmt {format}"), || {
+                    call.same_files(&[], format);
+                });
+                cells.cell(format!("{what}, collected outfmt {format}"), || {
+                    let _ = call.collected(&[], "1", &[format]);
+                });
             }
-            let _ = call.batches(&[], "1");
+            cells.cell(format!("{what}, batches"), || {
+                let _ = call.batches(&[], "1");
+            });
         }
     }
-    let ended = empty.against(&a).same(&[], "1", &["6"]);
-    assert!(
-        ended.result.is_err() && ended.report().is_empty(),
-        "{ended:?}"
-    );
+    cells.end();
 }
 
 #[test]
 fn the_reader_gives_the_records_and_the_errors_of_read_fasta() {
-    let [a, b] = two_sets();
-    for fasta in [&a, &b] {
-        let records = read_fasta(Program::Blastn, Role::Subject, fasta).unwrap();
+    let ([a, b], [c, d]) = (two_sets(), long_sets());
+    let mut cells = Cells::default();
+    for (name, fasta) in [("a", &a), ("b", &b), ("c", &c), ("d", &d)] {
         let packed = PackedRecords::read(Program::Blastn, fasta).unwrap();
-        assert_eq!(packed.len(), records.len());
+        // The set's records as each role reads them, with their letters.
+        let (side, records) = (packed.set().side(), packed.set().records());
+        let subjects = side.unpacked_subjects(records);
+        for (role, found) in [
+            (Role::Query, side.unpacked_queries(records)),
+            (Role::Subject, subjects),
+        ] {
+            let expected = read_fasta(Program::Blastn, role, fasta).unwrap();
+            cells.cell(format!("{name}, the number of records"), || {
+                assert_eq!(
+                    (packed.len(), found.len()),
+                    (expected.len(), expected.len())
+                );
+            });
+            for (found, expected) in found.iter().zip(&expected) {
+                cells.cell(format!("{name}, {}", expected.local_id), || {
+                    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+                    assert_eq!(found.local_id, expected.local_id);
+                    assert_eq!(text(&found.title), text(&expected.title));
+                    assert_eq!(text(&found.warnings), text(&expected.warnings));
+                    assert_eq!(text(&found.sequence), text(&expected.sequence));
+                    // The definition line that the archive writes, and any other field.
+                    assert_eq!(found, expected);
+                });
+            }
+        }
     }
+    cells.cell("the reader's messages", || {
+        let a = read_fasta(Program::Blastn, Role::Subject, &a).unwrap();
+        assert!(a.iter().any(|record| !record.warnings.is_empty()));
+    });
     let refused = [&a[..], b">bad\nACGTAC%%%%\n"].concat();
     assert_eq!(
         PackedRecords::read(Program::Blastn, &refused).unwrap_err(),
@@ -1091,13 +1500,16 @@ fn the_reader_gives_the_records_and_the_errors_of_read_fasta() {
         Program::Tblastx,
         Program::Psiblast,
     ] {
-        let refused = PackedRecords::read(program, &a);
-        let Err(Error::Argv(message)) = &refused else {
-            panic!("{program:?}: {refused:?}");
-        };
-        let message = String::from_utf8_lossy(message);
-        assert!(message.contains("blastn"), "{program:?}: {message}");
+        cells.cell(format!("{program:?}"), || {
+            let refused = PackedRecords::read(program, &a);
+            let Err(Error::Argv(message)) = &refused else {
+                panic!("{refused:?}");
+            };
+            let message = String::from_utf8_lossy(message);
+            assert!(message.contains("blastn"), "{message}");
+        });
     }
+    cells.end();
 }
 
 #[test]
@@ -1110,45 +1522,50 @@ fn another_program_and_parse_deflines_are_refused_before_anything_is_written() {
         a.against_database("tests/no_such_database"),
     ];
     let dir = TempDir::unique("packed-refused");
+    let mut cells = Cells::default();
     for call in &calls {
         for program in [Program::Tblastx, Program::Blastp] {
             let search = validate(program, &[]).unwrap();
-            for ran in [
-                ran(&search, call.packed, &["6"]),
-                ran_to_file(&search, call.packed, "6", &dir),
-            ] {
-                let Err(Error::Argv(message)) = &ran.result else {
-                    panic!("{program:?}, {}: {ran:?}", call.what);
-                };
-                let message = String::from_utf8_lossy(message);
-                assert!(message.contains("blastn"), "{program:?}: {message}");
-                assert_eq!(ran.diagnostics, "");
-                // An empty report of `run`, no file of `run_to_file`.
-                assert!(ran
-                    .reports
-                    .iter()
-                    .all(|(name, bytes)| name == "6" && bytes.is_empty()));
-            }
-        }
-        for program in [Program::Tblastx, Program::Blastp] {
-            let search = validate(program, &[]).unwrap();
-            let collected = run_collect(&search, call.packed, &["6"]).map(drop);
-            let batches = run_batches(&search, call.packed).map(drop);
-            for refused in [collected, batches] {
-                let Err(Error::Argv(message)) = &refused else {
-                    panic!("{program:?}, {}: {refused:?}", call.what);
-                };
-                assert!(String::from_utf8_lossy(message).contains("blastn"));
-            }
+            cells.cell(format!("{}, {program:?}, reports", call.what), || {
+                for ran in [
+                    ran(&search, call.packed, &["6"]),
+                    ran_to_file(&search, call.packed, "6", &dir),
+                ] {
+                    let Err(Error::Argv(message)) = &ran.result else {
+                        panic!("{ran:?}");
+                    };
+                    let message = String::from_utf8_lossy(message);
+                    assert!(message.contains("blastn"), "{message}");
+                    assert_eq!(ran.diagnostics, "");
+                    // An empty report of `run`, no file of `run_to_file`.
+                    let mut reports = ran.reports.iter();
+                    assert!(reports.all(|(name, bytes)| name == "6" && bytes.is_empty()));
+                }
+            });
+            cells.cell(format!("{}, {program:?}, HSP records", call.what), || {
+                let collected = run_collect(&search, call.packed, &["6"]).map(drop);
+                let batches = run_batches(&search, call.packed).map(drop);
+                for refused in [collected, batches] {
+                    let Err(Error::Argv(message)) = &refused else {
+                        panic!("{refused:?}");
+                    };
+                    assert!(String::from_utf8_lossy(message).contains("blastn"));
+                }
+            });
         }
         let argv = ["-parse_deflines"];
-        let collected = call.collected(&argv, "1", &["6"]).unwrap_err();
-        let batches = call.batches(&argv, "1").unwrap_err();
-        for failed in [collected, batches] {
-            assert!(matches!(failed.error, Error::Argv(_)), "{failed:?}");
-        }
-        for ran in [call.same(&argv, "1", &["6"]), call.same_files(&argv, "6")] {
-            assert!(matches!(ran.result, Err(Error::Argv(_))), "{ran:?}");
-        }
+        cells.cell(format!("{}, {argv:?}, HSP records", call.what), || {
+            let collected = call.collected(&argv, "1", &["6"]).unwrap_err();
+            let batches = call.batches(&argv, "1").unwrap_err();
+            for failed in [collected, batches] {
+                assert!(matches!(failed.error, Error::Argv(_)), "{failed:?}");
+            }
+        });
+        cells.cell(format!("{}, {argv:?}, reports", call.what), || {
+            for ran in [call.same(&argv, "1", &["6"]), call.same_files(&argv, "6")] {
+                assert!(matches!(ran.result, Err(Error::Argv(_))), "{ran:?}");
+            }
+        });
     }
+    cells.end();
 }

@@ -726,6 +726,7 @@ mod whole_searches {
     use super::super::super::{
         run_local, run_local_database,
         x_ask::cut_at::{CutAt, BEFORE_SORT},
+        HeldBlastn,
     };
     use super::super::CUT;
     use super::draw;
@@ -836,7 +837,14 @@ mod whole_searches {
                 }
                 Target::Database(_) => {
                     let settings = ApplicationSettings::default();
-                    run_local_database(args, queries, &end, settings, &mut outputs)
+                    run_local_database(
+                        args,
+                        queries,
+                        &end,
+                        settings,
+                        &mut HeldBlastn::default(),
+                        &mut outputs,
+                    )
                 }
             }
             .unwrap();

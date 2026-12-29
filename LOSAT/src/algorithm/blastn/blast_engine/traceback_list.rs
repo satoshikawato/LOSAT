@@ -313,6 +313,12 @@ pub(super) fn trace_hsp_list(
                             speculative_scratch: &mut speculative_scratch,
                         },
                     );
+                    // A stopped batch lacks results, which this loop would compute itself.
+                    if stop.asked() {
+                        break;
+                    }
+                    #[cfg(test)]
+                    stop.note("traceback after a batch");
                 }
 
                 let prelim = &prelim_hits[prelim_index];

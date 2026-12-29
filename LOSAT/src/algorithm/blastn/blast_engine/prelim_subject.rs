@@ -1341,8 +1341,9 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
 /// `DEFERRED`: the subject is the deferred sequence of the block `deferred` (LOSAT_X_BNREAD): before
 /// a chunk whose letters the bytes at hand do not hold, they are read (`StageWindow::refill`), and a
 /// failed read ends the subject with no hits and no later chunk; the error is the block's, which
-/// the loop that searched the block returns in ordinal order. An instance of its own too: a subject
-/// in memory has all its letters in `subject`, tests nothing and cannot fail (`deferred`: `None`).
+/// the loop that searched the block returns in ordinal order. A stop ends it there too, without an
+/// error (its list is dropped). An instance of its own too: a subject in memory has all its letters
+/// in `subject`, tests nothing and cannot fail (`deferred`: `None`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483,578-593
 /// (the chunk loop of `s_BlastSearchEngineOneContext`)
@@ -1478,7 +1479,11 @@ pub(super) fn collect_subject_prelim<
                 if jobs == 1 || x_serial_chunks {
                     for chunk in chunk_batch.iter() {
                         if DEFERRED && !held.has_chunk(chunk) {
-                            match StageWindow::refill(&mut window, chunk) {
+                            match StageWindow::refill(
+                                &mut window,
+                                chunk,
+                                batch.parallel_pool.stop(),
+                            ) {
                                 Some(letters) => held = HeldLetters::new(subject, letters),
                                 None => return Vec::new(),
                             }
@@ -1566,7 +1571,7 @@ pub(super) fn collect_subject_prelim<
                         chunk_batch
                             .par_iter()
                             .map_init(new_scratches, |state, chunk| {
-                                // Empty after a failed read.
+                                // Empty after a failed read or a stop.
                                 let mut found = (chunk.offset, chunk.overlap, Vec::new());
                                 search_job::<UNGAPPED, HARD, DEFERRED>(
                                     scan,
@@ -1639,7 +1644,7 @@ pub(super) fn collect_subject_prelim<
                     crate::utils::threading::report_stage("blastn", "subject_chunks", 1, false);
                     let soft_ranges = split_state.soft_ranges.as_slice();
                     if DEFERRED && !held.has_chunk(&chunk) {
-                        match StageWindow::refill(&mut window, &chunk) {
+                        match StageWindow::refill(&mut window, &chunk, batch.parallel_pool.stop()) {
                             Some(letters) => held = HeldLetters::new(subject, letters),
                             None => return Vec::new(),
                         }
@@ -1692,7 +1697,7 @@ pub(super) fn collect_subject_prelim<
 
 /// One job of a batch on the pool (`collect_subject_prelim`, whose parameters these are): the chunks
 /// `job` in order with one scratch, each chunk's offset, overlap and list given to `keep`. A
-/// deferred sequence's failed read ends the job.
+/// deferred sequence's failed read ends the job, and so does a stop before a read.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1716,7 +1721,7 @@ fn search_job<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
     let mut held = HeldLetters::none(subject);
     for chunk in job {
         if DEFERRED && !held.has_chunk(chunk) {
-            match StageWindow::refill(&mut window, chunk) {
+            match StageWindow::refill(&mut window, chunk, scan.batch.parallel_pool.stop()) {
                 Some(letters) => held = HeldLetters::new(subject, letters),
                 None => break,
             }

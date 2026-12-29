@@ -2753,7 +2753,7 @@ fn scan_subject_kmers_in_pieces<G>(
         scan_range,
         |mut start, end| {
             let s_range = end.saturating_add(lut_word_length);
-            // (saturated on a 32-bit build, at a step above 2^18: the whole range)
+            // (saturated on a 32-bit build, at a step of 2^18 or more: the whole range)
             let piece = SCAN_PIECE_WORDS.saturating_mul(scan_step.max(1));
             while !stop.asked() {
                 let next = start.saturating_add(piece);

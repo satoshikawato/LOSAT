@@ -461,6 +461,17 @@ impl SubjectPasses<'_> {
         if hits.is_empty() {
             return;
         }
+        // After a stop the sequence is not read again, and its HSPs, which nothing re-evaluated, reach
+        // no hit list; `run::search_query_batch_inner` drops the rest.
+        if self.prelim_batch.parallel_pool.stop().asked() {
+            hits.clear();
+            return;
+        }
+        #[cfg(test)]
+        self.prelim_batch
+            .parallel_pool
+            .stop()
+            .note("ungapped stage");
         let excluded = match stage.excluded.as_ref() {
             Some(excluded) => excluded
                 .excludes(ordinal)

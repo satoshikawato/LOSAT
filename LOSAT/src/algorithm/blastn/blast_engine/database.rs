@@ -351,13 +351,21 @@ pub(super) struct StageWindow<'s> {
 impl StageWindow<'_> {
     /// The bytes at hand with those that the search of `chunk` reads (`SubjectChunk::packed_range`),
     /// read where they are not. `None` when their read fails (the block's error,
-    /// `StageBlock::record`). `window`: a deferred sequence's.
+    /// `StageBlock::record`), or once the caller asked to `stop`: nothing is read then, the block has
+    /// no error, and `run::search_query_batch_inner` drops what the loop over the chunks gives.
+    /// `window`: a deferred sequence's.
     #[cold]
     #[inline(never)]
     pub(super) fn refill<'s>(
         window: &'s mut Option<Self>,
         chunk: &super::SubjectChunk,
+        stop: Stop<'_>,
     ) -> Option<StageLetters<'s>> {
+        if stop.asked() {
+            return None;
+        }
+        #[cfg(test)]
+        stop.note("deferred bytes");
         let window = window.as_mut().expect("a deferred sequence's window");
         let (from, to) = chunk.packed_range(window.block.deferred().stored);
         window.x_held(from, to)

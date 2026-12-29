@@ -33,9 +33,10 @@ pub(crate) struct Signal {
     looks: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     at: usize,
-    /// The engine's paths that the search took, each with the looks before it (`Stop::note`).
+    /// The engine's paths that the search took, each with the looks before its first use and the
+    /// number of its uses (`Stop::note`).
     #[cfg(test)]
-    took: std::sync::Mutex<std::collections::BTreeMap<&'static str, usize>>,
+    took: std::sync::Mutex<std::collections::BTreeMap<&'static str, (usize, usize)>>,
 }
 
 impl StopSignal {
@@ -73,7 +74,17 @@ impl StopSignal {
     /// The engine's paths that the searches took, each with the looks before its first use.
     #[cfg(test)]
     pub(crate) fn took(&self) -> std::collections::BTreeMap<&'static str, usize> {
-        self.0.took.lock().expect("the paths").clone()
+        let took = self.0.took.lock().expect("the paths");
+        took.iter()
+            .map(|(&path, &(looks, _))| (path, looks))
+            .collect()
+    }
+
+    /// How many times the searches took `path`: the work that a stop left.
+    #[cfg(test)]
+    pub(crate) fn times(&self, path: &str) -> usize {
+        let took = self.0.took.lock().expect("the paths");
+        took.get(path).map_or(0, |&(_, times)| times)
     }
 }
 
@@ -130,7 +141,7 @@ impl<'a> Stop<'a> {
         if let Some(signal) = self.0 {
             let looks = signal.looks.load(Ordering::SeqCst);
             let mut took = signal.took.lock().expect("the paths");
-            took.entry(path).or_insert(looks);
+            took.entry(path).or_insert((looks, 0)).1 += 1;
         }
     }
 

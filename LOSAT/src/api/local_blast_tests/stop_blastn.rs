@@ -4,10 +4,11 @@
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
 
 use super::stop_support::{
-    part, stop_everywhere, stop_in_the_second_batch, stop_while_written, watched, Case,
+    part, step, stop_everywhere, stop_in_the_second_batch, stop_while_written, times_until_a_stop,
+    watched, Case,
 };
 use super::support::{fixture_sequence, temp_path};
-use crate::api::{Program, Search};
+use crate::api::{run_collect, Error, Program, Search, StopSignal};
 
 fn search(threads: usize, options: &[&str]) -> Search {
     super::stop_support::search(Program::Blastn, options, threads)
@@ -256,6 +257,101 @@ fn a_stop_between_the_chunks_of_a_subject_leaves_no_trace() {
             let name = &format!("chunks -num_threads {threads}");
             let took = stop_everywhere(name, &search(threads, &["-task", "megablast"]), &case);
             assert!(threads == 1 || took.contains(&"chunks"), "{name}: {took:?}");
+        }
+    });
+}
+
+/// A database sequence whose bytes stay in the file (more than 5,000,003 letters): each of the loops
+/// over its chunks reads no more of them once the caller asked to stop.
+#[test]
+fn a_stop_between_the_chunks_of_a_database_sequence_ends_its_reads() {
+    watched(
+        "blastn a_stop_between_the_chunks_of_a_database_sequence",
+        || {
+            let folder = temp_path("blastn_stop_deferred");
+            let genome = fixture_sequence("EDL933.fna");
+            let query = part(&genome, 4_990_000, 6_000);
+            let long = [&genome[..], &genome[..], &genome[..4_000_000]].concat();
+            // Four chunks: at two threads the pool's tasks. Two, a long and a short one: there the
+            // owner searches them itself.
+            for (chunks, subject) in [(4, &long), (2, &genome)] {
+                let case = case(&[query], &[subject]).of_database(&folder.join(chunks.to_string()));
+                for threads in [1, 2] {
+                    let name = &format!("{chunks} chunks -num_threads {threads}");
+                    let search = &search(threads, &["-task", "megablast"]);
+                    let [whole, stopped] = times_until_a_stop(search, &case, "deferred bytes");
+                    assert_eq!(whole, chunks, "{name}");
+                    // (another thread may have asked before the stop)
+                    let most = threads.min(chunks - 1);
+                    assert!(stopped <= most, "{name}: {stopped} reads");
+                    let took = stop_everywhere(name, search, &case);
+                    assert_eq!(
+                        took.contains(&"chunks"),
+                        threads == 2 && chunks == 4,
+                        "{name}: {took:?}"
+                    );
+                }
+            }
+            let _ = std::fs::remove_dir_all(&folder);
+        },
+    );
+}
+
+/// An `-ungapped` search of a database unpacks a sequence again for its HSPs: not once the caller
+/// asked to stop, though the HSPs of the letters before the stop are there.
+#[test]
+fn a_stop_before_the_ungapped_stage_of_a_database_sequence_skips_it() {
+    watched("blastn a_stop_before_the_ungapped_stage", || {
+        let folder = temp_path("blastn_stop_ungapped");
+        let genome = fixture_sequence("EDL933.fna");
+        // The HSP lies in the first of the pieces that a scan looks between.
+        let case =
+            case(&[part(&genome, 1_000, 2_000)], &[part(&genome, 0, 400_000)]).of_database(&folder);
+        // (one thread: the looks of each run are the same)
+        let search = &search(1, &["-task", "megablast", "-ungapped"]);
+        let counting = StopSignal::at_look(0);
+        let whole = run_collect(search, case.inputs().stop(&counting), case.formats);
+        assert!(!whole.expect("search").hsps.is_empty());
+        assert_eq!(counting.times("ungapped stage"), 1);
+        let last = counting.took()["ungapped stage"];
+        for at in 1..=last {
+            let signal = StopSignal::at_look(at);
+            let result = run_collect(search, case.inputs().stop(&signal), case.formats);
+            assert_eq!(result, Err(Error::Stopped), "look {at} of {last}");
+            assert_eq!(signal.times("ungapped stage"), 0, "look {at} of {last}");
+            step();
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    });
+}
+
+/// A pair with fewer HSPs than the traceback's look-ahead takes: its loop has them traced in one
+/// batch by all threads, which ends with the HSPs at hand, and the loop then traces none itself.
+#[test]
+fn a_stop_in_a_batch_of_tracebacks_leaves_no_trace() {
+    watched("blastn a_stop_in_a_batch_of_tracebacks", || {
+        let a = fixture_sequence("LC738884.fasta");
+        // Twelve pieces of the query in the reverse order: no two of them join.
+        let pieces: Vec<&[u8]> = (0..12)
+            .rev()
+            .map(|at| part(&a, at * 1_500, 1_500))
+            .collect();
+        let case = case(&[part(&a, 0, 18_000)], &[&diverged(&pieces.concat())]);
+        for task in ["blastn", "megablast"] {
+            let options = ["-task", task, "-word_size", "11", "-evalue", "1e-50"];
+            let search = &search(2, &options);
+            let [whole, stopped] = times_until_a_stop(search, &case, "traceback batch");
+            assert!((8..=16).contains(&whole), "{task}: {whole} HSPs");
+            assert!(stopped < whole / 2, "{task}: {stopped} of {whole} HSPs");
+            let took = stop_everywhere(task, search, &case);
+            assert!(!took.contains(&"traceback ahead"), "{task}: {took:?}");
+
+            let counting = StopSignal::at_look(0);
+            run_collect(search, case.inputs().stop(&counting), case.formats).expect("search");
+            let signal = StopSignal::at_look(counting.took()["traceback batch"]);
+            let result = run_collect(search, case.inputs().stop(&signal), case.formats);
+            assert_eq!(result, Err(Error::Stopped), "{task}");
+            assert_eq!(signal.times("traceback after a batch"), 0, "{task}");
         }
     });
 }

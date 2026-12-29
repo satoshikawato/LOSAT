@@ -203,6 +203,24 @@ pub(super) fn stop_everywhere(name: &str, search: &Search, case: &Case) -> Vec<&
     took
 }
 
+/// How many times `search` takes the engine's path `path`: in a whole run, and in one that is stopped
+/// at the first look after it took `path`.
+pub(super) fn times_until_a_stop(search: &Search, case: &Case, path: &str) -> [usize; 2] {
+    let counting = StopSignal::at_look(0);
+    let whole = run_collect(search, case.inputs().stop(&counting), case.formats).expect("search");
+    step();
+    assert!(!whole.hsps.is_empty(), "{path}: hits");
+    let took = counting.took();
+    let before = took
+        .get(path)
+        .unwrap_or_else(|| panic!("no {path}, but {took:?}"));
+    let signal = StopSignal::at_look(before + 1);
+    let result = run_collect(search, case.inputs().stop(&signal), case.formats);
+    step();
+    assert_eq!(result, Err(Error::Stopped), "{path}");
+    [counting.times(path), signal.times(path)]
+}
+
 /// Stops `run_batches` of `search` (of `threads` threads) in the second of the `count` batches of
 /// `case`: the first is whole, the second is `Stopped`, and there is no third.
 pub(super) fn stop_in_the_second_batch(search: &Search, case: &Case, threads: usize, count: usize) {

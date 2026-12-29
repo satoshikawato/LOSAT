@@ -150,7 +150,7 @@ fn every_loop_gives_the_residues_of_the_codons_from_any_byte() {
         let tables = x_codon_tables(id).unwrap();
         for first in [0usize, 1, 2, 3, 6, 48] {
             for codons in (1..=140).chain([1_000, 4_999]) {
-                for phase in 0..3 {
+                for phase in 0..3usize {
                     let end = first + (phase + 3 * codons).div_ceil(4);
                     for after in [0, 40] {
                         let packed = &all[first..end + after];

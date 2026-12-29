@@ -932,11 +932,13 @@ impl<'a> Inputs<'a> {
     /// which name each of them as the command line does) where it refuses a `-logfile` that names
     /// a file the run reads (`report::log_inputs`, line WQA D23): the words' options of what the
     /// call holds in memory (`search::IN_MEMORY`), and what the strategy makes the run read (its
-    /// import's, which named the database the inputs show).
+    /// import's, which named the database the inputs show). The formats of the call's reports are
+    /// not the inputs': its start gives them (`CallStart::new`).
     pub(crate) fn supplied(&self) -> crate::report::log_inputs::Supplied<'a> {
         crate::report::log_inputs::Supplied {
             in_memory: super::search::IN_MEMORY,
             strategy: self.strategy.and_then(super::strategy::Strategy::reads),
+            formats: &[],
         }
     }
 

@@ -1,0 +1,112 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: phc
+           3 sequences; 282 total letters
+
+Results from round 1
+
+
+Query= q11 two places of the pattern
+
+Length=188
+2 occurrence(s) of pattern: 
+K-L-[GK] at position(s) 46, 140 of query sequence
+pattern probability=0.000679735
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00005 one                                                          187     3e-56
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00005.1 two                                                        183     3e-55
+CCC00001.1 other                                                      100     3e-30
+
+
+
+Significant alignments for pattern occurrence 1 at position 46
+
+>AAA00005 one
+Length=94
+
+ Score = 187 bits (496),  Expect = 3e-56
+ Identities = 87/94 (93%), Positives = 87/94 (93%), Gaps = 0/94 (0%)
+
+pattern                                                   ***            
+Query    1   LCMRNWDKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIWQDKLGKYYEKDWNYRVE  60
+             L MRN DKYRTERNFFNGNWFR DGYRYYMRGRWC  CWDYIWQDKLGKYYEKDW YRVE
+Sbjct    1   LRMRNEDKYRTERNFFNGNWFRKDGYRYYMRGRWCGMCWDYIWQDKLGKYYEKDWWYRVE  60
+
+Query    61  SWFLPYPKIGQGNYITSLPIVNDTFQLCSFRNWY  94
+             SWF PYPKIGQGNYITSLPIVNDTFQLCSFRNWY
+Sbjct    61  SWFQPYPKIGQGNYITSLPIVNDTFQLCSFRNWY  94
+
+
+
+
+Significant alignments for pattern occurrence 2 at position 140
+
+>AAA00005.1 two
+Length=94
+
+ Score = 183 bits (487),  Expect = 3e-55
+ Identities = 89/94 (95%), Positives = 89/94 (95%), Gaps = 0/94 (0%)
+
+pattern                                                    ***            
+Query    95   LLKVSYPNNHSNRIYPIMKAPKQVDSREICGMMSNQPMWHCFWHFKLGKKMGCNQCGGAS  154
+              LLKVS PNNHSNRIYPIMKAPKQVDSREICGMMSNQ MWHCFW FKLGKKMGCNQCGGAS
+Sbjct    1    LLKVSNPNNHSNRIYPIMKAPKQVDSREICGMMSNQNMWHCFWDFKLGKKMGCNQCGGAS  60
+
+Query    155  YQHIACFWKVYLCTVRPWMMMMDSMRENEPQDLV  188
+              YQHIACFWKVY CTVRPWMMMMDSMRE EPQDLV
+Sbjct    61   YQHIACFWKVYSCTVRPWMMMMDSMREVEPQDLV  94
+
+
+>CCC00001.1 other
+Length=94
+
+ Score = 100 bits (272),  Expect = 3e-30
+ Identities = 59/92 (64%), Positives = 60/92 (65%), Gaps = 0/92 (0%)
+
+pattern                                                  ***              
+Query    97   KVSYPNNHSNRIYPIMKAPKQVDSREICGMMSNQPMWHCFWHFKLGKKMGCNQCGGASYQ  156
+              K  YPN H NRIYPI KA K V S EIC  MSNQPMWHC W  KLGKKMG   C GA   
+Sbjct    3    KPQYPNAHINRIYPIRKAFKPVVSCEICEAMSNQPMWHCRWCNKLGKKMGHRACVGAQSL  62
+
+Query    157  HIACFWKVYLCTVRPWMMMMDSMRENEPQDLV  188
+              HIAC W V  CTVR   MMMD + ENE QD V
+Sbjct    63   HIACDWFVPYCTVRAVYMMMDGILENERQDYV  94
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 273
+
+
+  Database: phc
+    Posted date:  Dec 28, 2026  10:09 AM
+  Number of letters in database: 282
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

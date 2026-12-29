@@ -111,6 +111,19 @@ const FILES: readonly FileOption[] = [
     read: (run) => run.database?.filterFiles?.[0]?.sha256,
     asks: option('-taxidlist'),
   },
+  {
+    flag: '-phi_pattern',
+    form: () => {
+      const form = settingsForm();
+      form.draft.setProgram('psiblast');
+      form.draft.addFiles('query', [fasta('q.fasta', '>q\nMKVLAAGIVG\n')]);
+      form.draft.addFiles('subject', [fasta('s.fasta', '>s\nMKVLAAGIVG\n')]);
+      return form;
+    },
+    choose: (form, file) => form.draft.setFile('-phi_pattern', file),
+    read: (run) => run.optionFiles?.[0]?.sha256,
+    asks: option('-phi_pattern'),
+  },
 ];
 
 /** The file that the form has for the option. */

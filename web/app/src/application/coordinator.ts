@@ -72,6 +72,7 @@ import {
   type InputPart,
   type InputSnapshot,
   type NamedFileSnapshot,
+  type OptionFileSnapshot,
   type QueryFileSnapshot,
   type RunRecord,
   type RunSnapshot,
@@ -154,6 +155,8 @@ export interface SearchRequest {
   readonly query?: SequenceInput;
   /** File-based query metadata (`-in_pssm` or `-in_msa`); when present, `query` is omitted and `files` mounts the query file. */
   readonly queryFile?: QueryFileSnapshot;
+  /** Metadata of the files of the program's own options (`-phi_pattern`), which `files` mounts. */
+  readonly optionFiles?: readonly OptionFileSnapshot[];
   /** FASTA subject input (`-subject`); omitted when searching a local BLAST database (`database`). */
   readonly subject?: SequenceInput;
   /** Local BLAST database metadata (`-db`); when present, `subject` is omitted and `files` mounts the database folder. */
@@ -892,6 +895,7 @@ export class Coordinator {
           argv,
           query,
           ...(request.queryFile === undefined ? {} : { queryFile: request.queryFile }),
+          ...(request.optionFiles === undefined ? {} : { optionFiles: request.optionFiles }),
           subject,
           ...(request.database === undefined ? {} : { database: request.database }),
           ...(request.filteringDb === undefined ? {} : { filteringDb: request.filteringDb }),

@@ -191,7 +191,9 @@ export function planSettings(
       if (field.kind === 'flag') values[flag] = true;
       else if (field.kind === 'file') {
         const file = state.files[settings.program][flag];
-        const held = flag === WINDOW_MASKER_FLAG && run?.windowMasker !== undefined ? inputs?.counts?.file : isNamed(file, text) ? file : undefined;
+        const read = run?.optionFiles?.find((of) => of.flag === flag);
+        const own = holds(file, read, isNamed(file, text)) ? file : undefined;
+        const held = flag === WINDOW_MASKER_FLAG && run?.windowMasker !== undefined ? inputs?.counts?.file : own;
         if (held === undefined) {
           // As with a list: "Run LOSAT" of a run's search waits for the file.
           if (run !== undefined) values[flag] = true;

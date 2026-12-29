@@ -108,8 +108,11 @@ export interface NamedFileSnapshot {
   readonly sha256: string;
 }
 
-/** Metadata of one database filter list file (`-seqidlist`, `-taxidlist`, etc.) mounted for a `-db` run. */
-export interface DatabaseFilterFileSnapshot extends FileMark {
+/**
+ * Metadata of the file of one option that a run read from its directory: a database filter list (`-seqidlist`, `-taxidlist`,
+ * etc.) or a file of the program's own (PSIBLAST's `-phi_pattern`).
+ */
+export interface OptionFileSnapshot extends FileMark {
   readonly flag: string;
 }
 
@@ -134,7 +137,7 @@ export interface DatabaseSnapshot {
    * (EngineRunRequest.blastdb; `AssembledSearchDirectory.blastdbEnv`).
    */
   readonly blastdbEnv?: string;
-  readonly filterFiles?: readonly DatabaseFilterFileSnapshot[];
+  readonly filterFiles?: readonly OptionFileSnapshot[];
   /** The number of the makeblastdb run that made the database, when it came from one ("Use as Database (-db)", `Make database`). */
   readonly madeBy?: number;
 }
@@ -165,6 +168,8 @@ export interface RunSnapshot {
   readonly query: InputSnapshot;
   /** Present when the run used a PSSM (`-in_pssm`) or MSA (`-in_msa`) file query instead of FASTA `-query`. */
   readonly queryFile?: QueryFileSnapshot;
+  /** The files of the program's own options (`-phi_pattern`); absent without one. The counts are `windowMasker`. */
+  readonly optionFiles?: readonly OptionFileSnapshot[];
   readonly subject: InputSnapshot;
   /** Present when the run searched a local BLAST database (`-db`); absent for `-subject` FASTA runs. */
   readonly database?: DatabaseSnapshot;

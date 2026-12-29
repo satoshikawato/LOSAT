@@ -81,7 +81,7 @@ import {
   type DatabasePickKind,
   type DbMaskMode,
 } from '../domain/blast-db';
-import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, InputSnapshot, NamedFileSnapshot, QueryFileSnapshot, RunSnapshot, ToolFileOrigin } from '../domain/run';
+import type { DatabaseSnapshot, InputPart, InputSnapshot, NamedFileSnapshot, OptionFileSnapshot, QueryFileSnapshot, RunSnapshot, ToolFileOrigin } from '../domain/run';
 import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
@@ -1932,13 +1932,14 @@ export class SearchDraft {
 
   /** The files that the form has for the options of a run's program and that are the ones that the run read, and its counts. */
   private async filesOf(run: RunSnapshot, read: CountsUse | undefined): Promise<Pick<RunInputs, 'files' | 'counts' | 'countsOf'>> {
-    const { program, queryFile, conffile, strategy, database } = run;
+    const { program, queryFile, optionFiles, conffile, strategy, database } = run;
     const state = this.state.get();
     const named = (of: NamedFileSnapshot | undefined) => of && { name: of.fileName, sha256: of.sha256 };
     const chosen: ReadonlyArray<readonly [File | undefined, Pick<FileMark, 'name' | 'sha256'> | undefined]> = [
       [state.queryFile.file, queryFile],
       [state.conffiles[program], named(conffile)],
       [state.strategies[program], named(strategy)],
+      ...(optionFiles ?? []).map((of) => [state.files[program][of.flag], of] as const),
       ...(database?.filterFiles ?? []).map((of) => [state.database.filterFiles[of.flag], of] as const),
     ];
     const own = await Promise.all(
@@ -2203,16 +2204,24 @@ export class SearchDraft {
     const strategy = this.strategyFile(program)?.file;
 
     // Assemble local BLAST database metadata and read-only run directory files (WQA D12b + RG-D4 W2).
-    // The lists of its filters and the query's PSSM or alignment are read as they are on the disk now (`currentFile`).
-    const activeFilterFiles: Record<string, File> = {};
-    const filterFileSnapshots: DatabaseFilterFileSnapshot[] = [];
+    // The files of the options, the lists of its filters and the query's PSSM or alignment are read as they are on the disk
+    // now (`currentFile`).
+    const snapshotFiles = async (chosen: Readonly<Record<string, File>>) => {
+      const files: Record<string, File> = {};
+      const marks: OptionFileSnapshot[] = [];
+      for (const [flag, file] of Object.entries(chosen)) {
+        const now = (files[flag] = await currentFile(file));
+        marks.push(Object.freeze({ flag, ...(await markOf(now, this.deps.digest)) }));
+      }
+      return { files, marks };
+    };
+    let optionFiles: Awaited<ReturnType<typeof snapshotFiles>>;
+    let filterFiles: Awaited<ReturnType<typeof snapshotFiles>>;
     let queryFileNow: File | undefined;
     let queryFileMark: FileMark | undefined;
     try {
-      for (const [flag, file] of Object.entries(this.activeDatabaseFilterFiles(state))) {
-        activeFilterFiles[flag] = await currentFile(file);
-        filterFileSnapshots.push(Object.freeze({ flag, ...(await markOf(activeFilterFiles[flag], this.deps.digest)) }));
-      }
+      optionFiles = await snapshotFiles(this.optionFiles(state));
+      filterFiles = await snapshotFiles(this.activeDatabaseFilterFiles(state));
       if (querySource !== 'fasta' && queryFile.file !== undefined) {
         queryFileNow = await currentFile(queryFile.file);
         queryFileMark = await markOf(queryFileNow, this.deps.digest);
@@ -2224,7 +2233,7 @@ export class SearchDraft {
     let assembled: AssembledSearchDirectory;
     try {
       const current = queryFileNow === undefined ? state : { ...state, queryFile: { ...queryFile, file: queryFileNow } };
-      assembled = this.assembleRunDirectory(current, activeFilterFiles, usesFilteringDb);
+      assembled = this.assembleRunDirectory(current, optionFiles.files, filterFiles.files, usesFilteringDb);
     } catch (error) {
       return { ok: false, message: failureText(error).message };
     }
@@ -2242,7 +2251,7 @@ export class SearchDraft {
         taxdb: tax.taxdb,
         sqlite: tax.sqlite,
         ...(assembled.blastdbEnv === undefined ? {} : { blastdbEnv: assembled.blastdbEnv }),
-        ...(filterFileSnapshots.length === 0 ? {} : { filterFiles: Object.freeze(filterFileSnapshots) }),
+        ...(filterFiles.marks.length === 0 ? {} : { filterFiles: Object.freeze(filterFiles.marks) }),
         ...(database.madeBy === undefined ? {} : { madeBy: database.madeBy }),
       });
       this.rememberDb('subject', database);
@@ -2275,6 +2284,7 @@ export class SearchDraft {
       program,
       ...(filteringSnapshot === undefined ? {} : { filteringDb: filteringSnapshot }),
       ...(runFiles.length === 0 ? {} : { files: runFiles }),
+      ...(optionFiles.marks.length === 0 ? {} : { optionFiles: Object.freeze(optionFiles.marks) }),
       parameters,
       ...(extra.length === 0 ? {} : { extra }),
       requestedThreads: threads,
@@ -2434,7 +2444,7 @@ export class SearchDraft {
     const usesFilteringDb =
       program === 'blastn' && typeof values.blastn[FILTERING_DB_FLAG] === 'string' && values.blastn[FILTERING_DB_FLAG] !== '';
     try {
-      this.assembleRunDirectory(state, this.activeDatabaseFilterFiles(state), usesFilteringDb);
+      this.assembleRunDirectory(state, this.optionFiles(state), this.activeDatabaseFilterFiles(state), usesFilteringDb);
     } catch (error) {
       return failureText(error).message;
     }
@@ -2481,6 +2491,7 @@ export class SearchDraft {
 
   private assembleRunDirectory(
     state: DraftState,
+    optionFiles: Readonly<Record<string, File>>,
     activeFilterFiles: Readonly<Record<string, File>>,
     usesFilteringDb: boolean,
   ): AssembledSearchDirectory {
@@ -2495,7 +2506,7 @@ export class SearchDraft {
       ...(usesFilteringDb && filteringDb.discovery !== undefined && filteringDb.selected !== undefined
         ? { filteringDb: { discovery: filteringDb.discovery, selectedName: filteringDb.selected } }
         : {}),
-      optionFiles: this.optionFiles(state),
+      optionFiles,
       ...(querySource !== 'fasta' && queryFile.file !== undefined ? { queryFile: queryFile.file } : {}),
     });
   }

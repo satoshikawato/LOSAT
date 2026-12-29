@@ -814,17 +814,13 @@ fn translation_buffer_counts<C: RedoInstance>(
     for op in ops {
         match *op {
             GapEditOp::Sub(n) => {
-                for (&ql, &sl) in query_nomask[q..q + n as usize]
-                    .iter()
-                    .zip(&buffer[s..s + n as usize])
-                {
-                    if ql == sl {
-                        num_ident += 1;
-                        num_positives += 1;
-                    } else if crate::utils::matrix::standard_score(matrix, ql, sl) > 0 {
-                        num_positives += 1;
-                    }
-                }
+                let (identities, positives) = crate::utils::matrix::aligned_counts(
+                    matrix,
+                    &query_nomask[q..q + n as usize],
+                    &buffer[s..s + n as usize],
+                );
+                num_ident += identities;
+                num_positives += positives;
                 q += n as usize;
                 s += n as usize;
             }

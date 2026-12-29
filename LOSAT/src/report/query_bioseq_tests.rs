@@ -9127,25 +9127,20 @@ fn a_repeat_of_a_query_is_read_at_its_own_batch_alone() {
     }
 }
 
-// Line RG-XT item qloc-ownid, P4: a `-subject` record that several queries match weakly, of which
-// those that are a `-subject` record themselves give no name, is named by the other query; they are
-// passed over once for the run, not at every batch after them.
+// Line RG-XT item qloc-ownid, P4: a `-subject` record that several queries match weakly, also those
+// that are a copy of another `-subject` record (`Collision::SharedAndFound`), is named by the first of
+// them, which is looked for once for the run, not at every batch after it.
 #[test]
-fn a_query_that_a_find_does_not_name_is_passed_over_once() {
+fn a_query_that_names_a_find_is_looked_for_once() {
     const BEFORE: usize = 6;
     let subjects = ["gb|KCW91004|", "=gb|KCW91004.1|"].map(String::from);
     let mut batches = vec![vec!["gb|KCW91004.1|".to_string()]; 2 * BEFORE];
     batches[BEFORE] = vec!["gb|KCW91004.2|".to_string()];
     let reads = reads_by_batch(&subjects, &batches, FoundWriter::Table(None), false);
-    // Before the other query, every query is a record itself: nothing is found or read.
-    assert_eq!(reads[..BEFORE], [(0, 0); BEFORE]);
-    // At its batch: every query for its keys, the others passed over, and it.
-    assert_eq!(reads[BEFORE], (1, (BEFORE + 1) + BEFORE + 1));
-    // Each later batch: its query for its keys, and the other query, from which the walk starts.
-    assert!(
-        reads[BEFORE + 1..].iter().all(|&read| read == (1, 2)),
-        "{reads:?}"
-    );
+    // One query is the find itself; the find of several reads both for their keys, and the first.
+    assert_eq!(reads[..2], [(1, 1), (1, 3)]);
+    // Each later batch: its query for its keys, and the first query, from which the walk starts.
+    assert!(reads[2..].iter().all(|&read| read == (1, 2)), "{reads:?}");
 }
 
 // Line RG-XT item qloc-ownid, P4 of the finds: what the first lookup of a display id found is read

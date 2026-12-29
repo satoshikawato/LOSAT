@@ -24,8 +24,8 @@ use crate::blastinput::packed_records::PackedRecordSet;
 /// unpacked where the search and the reports read them. Some searches unpack more and hold it
 /// until they end:
 /// - all queries: [`run_collect`](super::run_collect), a call with several formats of which one
-///   shows query letters, `-query_loc`, and `-outfmt 5` against a database when the set holds
-///   records added with [`push`](Self::push);
+///   shows query letters, `-query_loc` (except with [`run_batches`](super::run_batches)), and
+///   `-outfmt 5` against a database when the set holds records added with [`push`](Self::push);
 /// - all subjects: `-subject_loc` and `-outfmt 11`.
 ///
 /// [`Inputs::packed`]: super::Inputs::packed

@@ -580,3 +580,52 @@ fn each_hsp_of_a_joined_hit_reads_its_own_subject() {
     assert_eq!(rows(0), [LETTERS, &two[..]]);
     assert_eq!(rows(1), [&one[..], LETTERS]);
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:200-210
+// The query row of a hit on the minus strand is masked over the reversed Dense-seg, as on the plus
+// strand: a mask that starts at the letter opposite the subject's one-letter gap, a segment of its
+// own, leaves that letter unmasked. The expected row is NCBI BLAST+ 2.17.0's on both strands
+// (outfmt 15 and 16, `-task blastn` and `megablast`).
+#[test]
+fn a_minus_strand_hit_masks_the_query_row_by_the_segments_of_its_columns() {
+    use crate::api::{read_fasta, run, validate, Inputs, Program, Role};
+    let query = "gggcatgggtgggggtgctggcccgtgatctggacctcctAcgtacagctcaTTGTACCG\
+                 AGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCG";
+    let plus = "GGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCTAGTACAGCTCATTGTACCG\
+                AGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCG";
+    let minus = "CGATTAGCACCTACACCGAAACAGAAACGCTATCTGGAAGGACAAGCCCCTCTCTACACT\
+                 CGGTACAATGAGCTGTACTAGGAGGTCCAGATCACGGGCCAGCACCCCCACCCATGCCC";
+    let ncbi = "gggcatgggtgggggtgctggcccgtgatctggacctcctACgtacagctcaTTGTACCG\
+                AGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCG";
+    let options = ["-task", "blastn", "-dust", "no", "-lcase_masking"];
+    let search = validate(Program::Blastn, &options).unwrap();
+    let record = |role, letters: &str| {
+        read_fasta(
+            Program::Blastn,
+            role,
+            format!(">id\n{letters}\n").as_bytes(),
+        )
+        .unwrap()
+    };
+    let query = record(Role::Query, query);
+    for (strand, letters) in [("plus", plus), ("minus", minus)] {
+        let subject = record(Role::Subject, letters);
+        for (format, before) in [("15", "\"qseq\": \""), ("16", "<qseq>")] {
+            let mut report = Vec::new();
+            run(
+                &search,
+                Inputs::new(&query, &subject),
+                &mut [(format, &mut report)],
+                &mut Vec::new(),
+            )
+            .unwrap();
+            let report = String::from_utf8(report).unwrap();
+            let row = report.split(before).nth(1).unwrap_or(&report);
+            assert_eq!(
+                row.split(['"', '<']).next(),
+                Some(ncbi),
+                "{strand}, outfmt {format}"
+            );
+        }
+    }
+}

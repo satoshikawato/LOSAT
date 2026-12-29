@@ -1161,29 +1161,48 @@ fn masks_after_a_gap_character_lie_on_the_letters_of_the_record() {
     let call = query.against(&subject);
     let turned = subject.against(&query);
     let mut cells = Cells::default();
-    for (call, line) in [(&call, "Sbjct "), (&turned, "Query ")] {
-        for threads in ["1", "4"] {
-            let what = format!("{}, {threads} threads", call.what);
-            cells.cell(format!("{what}, the pairwise report"), || {
-                let report = call.same(&masking, threads, &["0"]).report();
-                // The first alignment, the best one.
-                let alignment = report.split(" Score = ").nth(1).unwrap_or_default();
-                let rows = alignment.lines().filter(|row| row.starts_with(line));
-                let row: String = rows
-                    .filter_map(|row| row.split_whitespace().nth(2))
-                    .collect();
-                check_row(&row);
+    for (call, line, threads, range) in [
+        (&call, "Sbjct ", "1", None),
+        (&call, "Sbjct ", "4", Some("-subject_loc")),
+        (&turned, "Query ", "1", None),
+        (&turned, "Query ", "4", Some("-query_loc")),
+    ] {
+        // The range starts before the gap character and ends after the masked letters.
+        let range = range.map(|option| [option, "201-1400"]);
+        let masking = [
+            &masking[..],
+            range.as_ref().map_or(&[][..], |range| &range[..]),
+        ]
+        .concat();
+        let what = format!("{}, {masking:?}, {threads} threads", call.what);
+        // The XML and JSON reports mask the query's row alone.
+        if line == "Query " {
+            cells.cell(format!("{what}, outfmt 15"), || {
+                let report = call.same(&masking, threads, &["15"]).report();
+                let rows = report.split("\"qseq\": \"").skip(1);
+                let rows = rows.filter_map(|row| row.split('"').next());
+                check_row(rows.max_by_key(|row| row.len()).unwrap_or_default());
             });
-            for format in ["0", "6"] {
-                cells.cell(format!("{what}, HSP records of outfmt {format}"), || {
-                    let outcome = call.collected(&masking, threads, &[format]).unwrap();
-                    let rows = outcome.hsps.iter().filter_map(|hsp| match line {
-                        "Sbjct " => hsp.subject_aligned.as_deref(),
-                        _ => hsp.query_aligned.as_deref(),
-                    });
-                    check_row(rows.max_by_key(|row| row.len()).unwrap_or_default());
+        }
+        cells.cell(format!("{what}, the pairwise report"), || {
+            let report = call.same(&masking, threads, &["0"]).report();
+            // The first alignment, the best one.
+            let alignment = report.split(" Score = ").nth(1).unwrap_or_default();
+            let rows = alignment.lines().filter(|row| row.starts_with(line));
+            let row: String = rows
+                .filter_map(|row| row.split_whitespace().nth(2))
+                .collect();
+            check_row(&row);
+        });
+        for format in ["0", "6"] {
+            cells.cell(format!("{what}, HSP records of outfmt {format}"), || {
+                let outcome = call.collected(&masking, threads, &[format]).unwrap();
+                let rows = outcome.hsps.iter().filter_map(|hsp| match line {
+                    "Sbjct " => hsp.subject_aligned.as_deref(),
+                    _ => hsp.query_aligned.as_deref(),
                 });
-            }
+                check_row(rows.max_by_key(|row| row.len()).unwrap_or_default());
+            });
         }
     }
     // The other strand, a range that starts before the gap character, and the other reports.

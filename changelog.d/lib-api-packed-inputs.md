@@ -8,3 +8,6 @@
 - Rust library (`losat::api`): in `blastn`'s aligned rows, the lower-case (masked) letters after a `-`
   in a record that the program made (`FastaRecord::new`) were shown one column too far right. They are
   now in their own columns. Records read from FASTA were not affected.
+- `blastn -lcase_masking` with `-outfmt 13`, `14`, `15` and `16`: in a gapped hit on the minus strand,
+  a masked letter opposite a one-letter gap could be written in the other case than NCBI BLAST+
+  writes it. The masked query row is now the same.

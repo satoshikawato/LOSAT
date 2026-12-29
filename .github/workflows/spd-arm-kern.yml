@@ -1,0 +1,58 @@
+name: SPD-ARM kernels
+on:
+  push:
+    branches: ['bench/spd-arm-*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: 1d7711db68dcbb06387d193f5effac8edcb406b8}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0}
+      - run: cd LOSAT && cargo build --release --locked --bin losat && sha256sum target/release/losat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: bin-probe, path: LOSAT/target/release/losat, retention-days: 14}
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: 1d7711db68dcbb06387d193f5effac8edcb406b8}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0}
+      - run: |
+          set -o pipefail
+          cd LOSAT && cargo test --locked --no-fail-fast --lib -- x_seed_fused x_restricted_gap xdrop_simd x_seed_diag 2>&1 | tee t.log
+          grep -E 'test result: ok[.] [1-9]' t.log
+  run:
+    needs: [build]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [bp1, bp100, bpfast, bxs, bxl]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, sparse-checkout: bench/arm}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: bin-probe, path: art/bin-probe}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: bin-head, path: art/bin-head, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: work, path: art/work, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq "linux-tools-$(uname -r)"
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x art/bin-*/losat*
+          mkdir res; lscpu | tee res/cpu.txt; sha256sum art/bin-*/* | tee res/bin.txt
+          python3 -u bench/arm/kern.py art/work res ${{ matrix.part }} 9 art/bin-head/losat-head art/bin-probe/losat | tee res/log.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: 'res-${{ matrix.part }}', path: res/, retention-days: 30}

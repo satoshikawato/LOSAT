@@ -328,6 +328,7 @@ fn the_archive_writes_the_key_of_a_name_or_the_id() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        out_of_order: Default::default(),
         unread: Default::default(),
     };
     let params = |mask: &ResolvedMask| {
@@ -376,6 +377,7 @@ fn a_hard_masked_search_refuses_the_masks_that_ncbi_s_chunks_do_not_handle() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        out_of_order: Default::default(),
         unread: Default::default(),
     };
     let refusal = |db: &SeqDb, id, word| {
@@ -608,6 +610,7 @@ fn the_strategy_keeps_a_name_the_database_does_not_know() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        out_of_order: Default::default(),
         unread: Default::default(),
     };
     assert_eq!(
@@ -685,6 +688,33 @@ fn a_volume_without_the_algorithm_is_refused_only_where_the_search_reads_its_mas
     }
     let (db, name) = open(&names);
     assert!(refused(&db, &name).is_some());
+}
+
+// `ResolvedMask::soft_ranges_go_back`: edge1's algorithm 11 has only s5's masks out of the order of
+// their start. The walk of the check answers for the sequences the search scans; before it, or
+// without it, a soft masking answers yes (NCBI's chains, right for any order) and a hard one no.
+#[test]
+fn the_check_finds_the_masks_out_of_order_among_the_scanned_sequences() {
+    let (db, name) = open(&[dbmask("edge1")]);
+    let goes_back = |scanned: &dyn Fn(u32) -> bool| {
+        let (resolved, _) = resolve(&soft("11"), &db, &name);
+        let resolved = resolved.unwrap().unwrap();
+        assert!(resolved.soft_ranges_go_back(), "before the check");
+        resolved
+            .check_losat_limits_where(&db, "BLASTN", blastn_scan(11), scanned)
+            .unwrap();
+        resolved.soft_ranges_go_back()
+    };
+    assert!(goes_back(&|_| true));
+    // s5 is the ordinal id 4.
+    assert!(!goes_back(&|oid| oid != 4));
+    assert!(goes_back(&|oid| oid == 4));
+    let hard = DbMaskOption {
+        kind: MaskKind::Hard,
+        ..soft("11")
+    };
+    let (resolved, _) = resolve(&hard, &db, &name);
+    assert!(!resolved.unwrap().unwrap().soft_ranges_go_back());
 }
 
 // Review 1 S1 and T6 of M4a-2a: the formatter's algorithm of each name comes from the table that
@@ -1787,6 +1817,7 @@ fn a_start_before_a_sequence_is_checked_for_each_batch() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        out_of_order: Default::default(),
         unread: Default::default(),
     };
     let scan = |lead| HardScan::Nucleotide {
@@ -1846,6 +1877,7 @@ fn a_mask_that_cannot_be_read_ends_the_check_where_the_search_reads_it() {
             shown: Vec::new(),
             starts: Default::default(),
             before: Default::default(),
+            out_of_order: Default::default(),
             unread: Default::default(),
         };
         let stopped = mask.clone();
@@ -1880,6 +1912,7 @@ fn the_masks_refusals_share_one_text() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        out_of_order: Default::default(),
         unread: Default::default(),
     };
     let volume = Path::new("db/v.00");

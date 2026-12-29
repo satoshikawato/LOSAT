@@ -5205,7 +5205,7 @@ Scheduling (each value computed by one thread with the original function; order 
   `the_fold_in_registers_makes_the_steps_of_the_fold_on_the_map` and
   `the_fold_in_registers_makes_the_steps_of_the_fold_on_the_map_at_its_edges` compare every retrieve/insert event,
   map state, hit and count with `=0` across all four `(PT, LEAN)` instances, and `LOSAT/tests/blastn_dc_latest.rs`
-  (`dc_fold_reg_subjects`, `dc_fold_reg_db_soft_mask_out_of_order`) checks whole reports and `reg_calls=` against
+  (`dc_fold_reg_subjects`, `dc_fold_reg_db_several_subjects`) checks whole reports and `reg_calls=` against
   `=0`.
   Evidence (2026-11-26, workstation node 1, 16 cores, memory bound to the node; dev 5341bbc90, its merge
   and the merge with `=0` in one run, rotated, medians; reports byte-identical in every arm): dc-megablast of
@@ -5221,7 +5221,7 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_DCLATEST=1` (BLASTN `-task dc-megablast`, and megablast given template options, wherever
   `LOSAT_X_PAIRPARDISC`'s stage of the diagonal hash runs: a query block over 8000 letters, a subject searched
   by its owner, masked or not, two threads or more or one with `LOSAT_X_BNDCONE`, with or without
-  `LOSAT_X_PAIRPARFOLD`'s partitions, except a chunk whose scan ranges step back; in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
+  `LOSAT_X_PAIRPARFOLD`'s partitions, except in a `-db_soft_mask` search where a sequence has masks out of order; in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
   it off) folds the stage's seeds into a map of each diagonal's latest insert (`blast_engine/x_dc_latest.rs`,
   argument in its header) instead of NCBI's diagonal hash (512 buckets of chains whose stale cells later
   inserts of the bucket take over). A seed reads its own diagonal only (`scan_range` is 0 in the scope),
@@ -5241,8 +5241,9 @@ Scheduling (each value computed by one thread with the original function; order 
   a chunk after it, so every entry is dead at the next chunk, and a map whose largest level is not below
   the next stage's first bound (only after the offset's clear at `INT4_MAX / 4`, where NCBI empties its
   table) is emptied. The chunk's diagonal hash is neither read nor changed by the stage, so
-  `LOSAT_X_DIAGLV2`'s memo is not made there (its strips path runs only with `LOSAT_X_DCLATEST=0`); the
-  reference fold outside the stage keeps the chains. LOSAT's chains take their window once per chunk
+  `LOSAT_X_DIAGLV2`'s memo is not made there (its strips path runs with `-db_soft_mask` on masks out of order,
+  whose chunks go to the chains, and with `LOSAT_X_DCLATEST=0`); the
+  reference fold outside the stage keeps the chains. The strips stage's chains take their window once per chunk
   without NCBI's step to 0 (`diag_hash_insert_window`: 2w - wl + 1 below the word length wl), so with
   `-window_size` w in the band 2w + 2 < wl (w at most 6, 7 or 9 for templates 16, 18 or 21) they can drop
   live cells and reject other seeds than NCBI and the map; below the word length no dc-megablast seed is
@@ -5251,11 +5252,13 @@ Scheduling (each value computed by one thread with the original function; order 
   `-db_soft_mask` keeps its stored masks' order in its soft ranges (`core/subject_split.rs`), which can step
   back (edge1's s5: masks 600-699 before 100-199 give the ranges 0-599, an inverted one and 200-1199), and NCBI
   scans them in that order; which cells its chains still hold after the step back depends on the order of
-  their take-overs, so such a chunk goes to the chains (`x_pair_seed_disc.rs` `latest_ranges_ascend`, one pass
-  over the chunk's ranges at the decision point; `LOSAT_X_REACH` records the reference side), on every path
-  that folds on the maps (the owner's map, the partitions', one thread or many). `[TIMING] x_dc_latest:
+  their take-overs, also on the dead cells that earlier subjects left, so where a sequence that
+  the search reads has masks out of the order of their start, every chunk of the search goes to the chains, those
+  whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once for the search by the check of
+  the masks before the first subject, `ResolvedMask::check_losat_limits`; `LOSAT_X_REACH` records the reference side), on every
+  path that folds on the maps (the owner's map, the partitions', one thread or many). `[TIMING] x_dc_latest:
   stages= back= grows= buckets= reg_calls=` counts the stages folded on the maps, the chunks sent to the chains
-  because their ranges step back, the maps' growths, their largest size and the calls of the fold with the map
+  because the search's ranges can step back, the maps' growths, their largest size and the calls of the fold with the map
   in registers (`LOSAT_X_DCFOLDREG`, above). The unit tests of `x_dc_latest.rs`
   check the map against a model of the latest inserts over stages, clears, crowded buckets and growths,
   and against the chains with NCBI's window (every window) and LOSAT's (outside the band);
@@ -5266,7 +5269,9 @@ Scheduling (each value computed by one thread with the original function; order 
   the rule's edges, touching ranges and a short range out of order, on the maps), and
   `LOSAT/tests/blastn_dc_latest.rs` the reports with `=0`'s at 1 and 4 threads, windows 40, 24, 12 and 4, a
   masked subject and `-ungapped`, and on the database edge1 at 1 thread, gapped and `-ungapped`: unmasked
-  (every subject on the maps) and with `-db_soft_mask 11` (s5's chunk to the chains, `back=1`).
+  (every subject on the maps) and with `-db_soft_mask 11` (every subject on the chains, `back=5`).
+  `LOSAT/tests/blastn_db_soft_order.rs` holds NCBI's rows of searches whose ranges step back, and of one whose masks
+  are in order (nested, touching and overlapping), which stays on the maps.
   Evidence (2026-11-24, line FD, workstation node 1, 16 cores, memory bound to the node; dev 3d8c77b16, its merge
   880e5e2ea and the merge with `=0` in one run, rotated, medians; reports identical in every arm): dc-megablast of
   31,168 D. melanogaster cDNAs against 3 Mb of its genome (`-subject`, outfmt 6) at one thread 10.779 s against 12.736
@@ -5909,8 +5914,9 @@ Scheduling (each value computed by one thread with the original function; order 
   argument). The insert is unchanged apart from the memo, so the table and the hit list are the reference's
   (`blastn/blast_engine/x_diag_lv.rs`, (iv) to (vi) in its header). The table clear, `copy_hash`, the stage copy
   and the merge of `LOSAT_X_PAIRPARFOLD` keep the memo with the chains. Only the strips fold of `LOSAT_X_PAIRPARDISC`
-  keeps and reads it: each stage makes it again from `LOSAT_X_DIAGLV`'s bounds at its start (`x_lv2_reset`: no latest
-  insert, `other` the bucket's bound, which answers no cell exactly where the bound skips), so the reference fold
+  keeps and reads it, from stage to stage: a stage makes it again from `LOSAT_X_DIAGLV`'s bounds at its start only where
+  the reference fold took a chunk with the table since (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
+  bucket's bound, which answers no cell exactly where the bound skips), so the reference fold
   (`extend_offset_pairs`: one thread without `LOSAT_X_BNDCONE`, and every worker with many subjects) runs the code before the switch
   (`DiagHashTable::insert_plain`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
   in the reference fold made 100 16S queries against a 16S database at 16 threads x1.008 slower, where the walks it

@@ -104,13 +104,16 @@ fn a_stop_in_each_word_finder_leaves_no_trace() {
         let b = fixture_sequence("LC741431.fasta");
         let short = case(&[part(&a, 0, 2_000)], &[part(&a, 0, 4_000)]);
         let long = case(&[part(&a, 0, 20_000)], &[part(&b, 0, 20_000)]);
-        let whole = case(&[&a], &[part(&b, 0, 20_000)]);
+        // Batched extensions take a query of 262,144 letters or more in each frame.
+        let genomes = [&a[..], &b, &a, &b].concat();
+        let mut genomes = case(&[&genomes], &[part(&b, 0, 4_000)]);
+        genomes.formats = &["6"];
         for (path, case, options) in [
             ("reference scan", &short, &[][..]),
             ("one-hit scan", &short, &["-window_size", "0"][..]),
             ("scan", &long, &[][..]),
             #[cfg(target_arch = "x86_64")]
-            ("scan with batched extensions", &whole, &[][..]),
+            ("scan with batched extensions", &genomes, &[][..]),
         ] {
             let search = validate(Program::Tblastx, options).expect("argv");
             let took = stop_everywhere(path, &search, case);

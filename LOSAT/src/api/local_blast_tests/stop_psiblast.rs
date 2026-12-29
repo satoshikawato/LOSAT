@@ -62,20 +62,25 @@ fn search(threads: usize, options: &[&str]) -> Search {
     validate(Program::Psiblast, &argv).expect("argv")
 }
 
+/// The PHI-BLAST pattern of the families' motif, `C-x(2)-C`.
+fn pattern() -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phi/c2c.pat");
+    std::fs::read(path).expect("pattern file")
+}
+
 /// The searches of the later rounds, each with the paths of the engine that it takes at one thread
 /// or more, and PHI-BLAST's.
-fn stop_in_every_search(name: &str, case: &Case, database: bool) {
-    let pattern = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phi/c2c.pat");
-    let pattern = pattern.display().to_string();
+fn stop_in_every_search(name: &str, mut case: Case, database: bool) {
     for (options, path, on_pool) in [
         (&[][..], "PSSM redo", true),
         (&["-comp_based_stats", "0"], "PSSM traceback", true),
         (&["-use_sw_tback"], "PSSM Smith-Waterman redo", false),
-        (&["-phi_pattern", &pattern], "PHI", false),
+        (&[], "PHI", false),
     ] {
+        case.pattern = (path == "PHI").then(pattern);
         for threads in [1, 2, 4] {
             let name = &format!("{name} {options:?} -num_threads {threads}");
-            let took = stop_everywhere(name, &search(threads, options), case);
+            let took = stop_everywhere(name, &search(threads, options), &case);
             assert!(took.contains(&"later round"), "{name}: {took:?}");
             assert!(took.contains(&"PSSM"), "{name}: {took:?}");
             assert!(
@@ -95,7 +100,10 @@ fn stop_in_every_search(name: &str, case: &Case, database: bool) {
 #[test]
 fn a_stop_in_any_round_leaves_no_trace() {
     watched("a_stop_in_any_round_leaves_no_trace", || {
-        stop_in_every_search("-subject", &case(1), false);
+        let mut case = case(1);
+        // (NCBI has no archive of a PSSM's search of `-subject`)
+        case.formats = &["0", "5", "6"];
+        stop_in_every_search("-subject", case, false);
     });
 }
 
@@ -106,7 +114,7 @@ fn a_stop_in_any_round_of_a_database_search_leaves_no_trace() {
         || {
             let folder = temp_path("psiblast_stop_db");
             let case = case(1).of_database(&folder);
-            stop_in_every_search("-db", &case, true);
+            stop_in_every_search("-db", case, true);
             let _ = std::fs::remove_dir_all(&folder);
         },
     );

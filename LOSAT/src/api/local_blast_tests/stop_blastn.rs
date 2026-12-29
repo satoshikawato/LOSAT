@@ -35,6 +35,7 @@ fn a_stop_in_each_word_finder_leaves_no_trace() {
         let far = diverged(part(&a, 0, 30_000));
         let long = case(&[part(&a, 0, 12_000)], &[&far]);
         let short = case(&[part(&a, 0, 3_000)], &[&far]);
+        let mut other = Vec::new();
         for (task, case, options, one, more) in [
             (
                 "blastn",
@@ -47,8 +48,8 @@ fn a_stop_in_each_word_finder_leaves_no_trace() {
                 "blastn, small table",
                 &short,
                 &["-task", "blastn"][..],
-                "na scan",
-                "na scan",
+                "two-stage scan",
+                "two-stage scan",
             ),
             (
                 "megablast",
@@ -83,9 +84,12 @@ fn a_stop_in_each_word_finder_leaves_no_trace() {
                 let name = &format!("{task} -num_threads {threads}");
                 let took = stop_everywhere(name, &search(threads, options), case);
                 let path = if threads == 1 { one } else { more };
-                assert!(took.contains(&path), "{name}: {took:?}");
+                if !took.contains(&path) {
+                    other.push(format!("{name}: not {path}, but {took:?}"));
+                }
             }
         }
+        assert!(other.is_empty(), "{other:#?}");
     });
 }
 

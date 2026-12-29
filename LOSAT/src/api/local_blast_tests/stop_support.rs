@@ -41,6 +41,10 @@ pub(super) struct Case {
     pub(super) subject: Vec<FastaRecord>,
     /// The `-db` name of `subject`'s sequences, which the case searches instead.
     database: Option<String>,
+    /// psiblast's `Inputs::phi_pattern`.
+    pub(super) pattern: Option<Vec<u8>>,
+    /// The reports that each run of `stop_everywhere` writes.
+    pub(super) formats: &'static [&'static str],
 }
 
 impl Case {
@@ -50,6 +54,8 @@ impl Case {
             query: records(program, Role::Query, queries),
             subject: records(program, Role::Subject, subjects),
             database: None,
+            pattern: None,
+            formats: &FORMATS,
         }
     }
 
@@ -90,9 +96,13 @@ impl Case {
     }
 
     pub(super) fn inputs(&self) -> Inputs<'_> {
-        match &self.database {
+        let inputs = match &self.database {
             Some(database) => Inputs::database(&self.query, database),
             None => Inputs::new(&self.query, &self.subject),
+        };
+        match &self.pattern {
+            Some(pattern) => inputs.phi_pattern(pattern),
+            None => inputs,
         }
     }
 }
@@ -113,14 +123,14 @@ pub(super) fn search(program: Program, options: &[&str], threads: usize) -> Sear
 pub(super) const FORMATS: [&str; 4] = ["0", "5", "6", "11"];
 
 pub(super) fn collect(search: &Search, case: &Case) -> Outcome {
-    run_collect(search, case.inputs(), &FORMATS).expect("search")
+    run_collect(search, case.inputs(), case.formats).expect("search")
 }
 
 /// Some of the looks of a whole run, from the first to the last, with the first two inside each of
 /// the engine's paths that it took; and these paths.
 fn looks(search: &Search, case: &Case, whole: &Outcome) -> (Vec<usize>, Vec<&'static str>) {
     let counting = StopSignal::at_look(0);
-    let counted = run_collect(search, case.inputs().stop(&counting), &FORMATS).expect("search");
+    let counted = run_collect(search, case.inputs().stop(&counting), case.formats).expect("search");
     assert_eq!(&counted, whole, "a signal that nobody sets changes nothing");
     let n = counting.looks();
     assert!(n > 2, "{n} looks");
@@ -143,7 +153,7 @@ pub(super) fn stop_everywhere(name: &str, search: &Search, case: &Case) -> Vec<&
     let (at, took) = looks(search, case, &whole);
     for at in at {
         let signal = StopSignal::at_look(at);
-        let result = run_collect(search, case.inputs().stop(&signal), &FORMATS);
+        let result = run_collect(search, case.inputs().stop(&signal), case.formats);
         // The number of looks may differ between two runs of several threads.
         if signal.is_stopped() {
             assert_eq!(result, Err(Error::Stopped), "{name}: look {at}");

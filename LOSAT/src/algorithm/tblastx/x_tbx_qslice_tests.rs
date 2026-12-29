@@ -341,8 +341,9 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
                         }
                         // A stop inside the unit (the scratch's next unit is the one below, whose
                         // table and list are checked).
-                        let signal = Some(StopSignal::at_look(1 + case % 2));
-                        let failure = XReadFailure::named("TBLASTX", Stop::of(&signal));
+                        let signal = StopSignal::at_look(1 + case % 2);
+                        let set = Some(signal.clone());
+                        let failure = XReadFailure::named("TBLASTX", Stop::of(&set));
                         let mut cut: Vec<InitHSP> = Vec::new();
                         scan_sliced_variant::<_, _, 0>(
                             &pp,
@@ -356,7 +357,7 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
                             &mut scratch,
                             &mut cut,
                         );
-                        assert!(case % 2 == 1 || (signal.unwrap().is_stopped() && cut.is_empty()));
+                        assert!(case % 2 == 1 || (signal.is_stopped() && cut.is_empty()));
                         let mut got: Vec<InitHSP> = Vec::new();
                         if variant < 8 {
                             scan_sliced_variant::<_, _, 0>(

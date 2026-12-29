@@ -609,7 +609,7 @@ fn located_endpoint<'a>(
         Some(_) => Vec::new(),
         None => search.request.subject.bioseqs(),
     };
-    let entries = match located_queries(located, &subjects, queries)? {
+    let entries = match located_queries(located, &subjects, queries, None)? {
         tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
             return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
         }

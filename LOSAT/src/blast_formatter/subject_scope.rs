@@ -175,8 +175,8 @@ pub(super) struct LookupPlan<'p, 'a> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-130
 /// The reads of each tabular row by a Seq-id in NCBI's scope, in `CBlastTabularInfo::SetFields`'
-/// order ([`Self::walk`]). The taxonomy, title and coverage fields read the Bioseqs of the query and
-/// the subject block.
+/// order ([`Self::walk`]). The taxonomy, title and coverage fields read the Bioseqs of the query
+/// and the subject block.
 #[derive(Clone, Copy)]
 pub(super) struct RowLookups<'s> {
     pub(super) spec: &'s TabularSpec,
@@ -539,9 +539,12 @@ impl SubjectScope {
         request: &Request<'_, '_>,
         plan: &LookupPlan<'_, '_>,
     ) -> Option<Vec<Option<Finds>>> {
+        let mut bound = false;
         if let Some(ids) = &plan.prefetched {
             let mut firsts = ids.clone();
             take_asked_ids(&mut firsts);
+            // Each id is then bound by the lookup of its family.
+            bound = std::iter::zip(ids, &firsts).all(|(id, first)| id == first);
             // One reference stands for each family.
             let mut families = FxHashSet::default();
             firsts.retain(|&id| families.insert(std::ptr::from_ref(id)));
@@ -549,23 +552,30 @@ impl SubjectScope {
                 unpacked.add_ids(firsts.iter().copied());
             }
             for id in firsts {
-                if self.look(request, id, Read::Prefetch).is_none() && !asks_no_server(id) {
+                let found = self.look(request, id, Read::Prefetch);
+                if found.is_none() && !asks_no_server(id) {
                     return None;
                 }
+                bound &= found.is_some_and(|found| found != Some(Finds::Several))
+                    && self.bound_to(id).is_some();
             }
         }
+        let sets = match bound && self.rows_find_the_bound(request, plan) {
+            true => &[],
+            false => plan.sets,
+        };
         let mut located = Vec::with_capacity(plan.locations.len());
         let mut ended = false;
         let several = |found| found == Some(Some(Finds::Several));
         let mut pick_shows = false;
-        for at in 0..plan.locations.len().max(plan.sets.len()) {
+        for at in 0..plan.locations.len().max(plan.headers.len()).max(sets.len()) {
             if let Some(id) = plan.locations.get(at) {
                 located.push(self.look(request, id, Read::Handle).flatten());
             }
             if let Some(id) = plan.headers.get(at) {
                 pick_shows |= several(self.look(request, id, Read::Handle));
             }
-            let Some(set) = plan.sets.get(at).filter(|_| !ended) else {
+            let Some(set) = sets.get(at).filter(|_| !ended) else {
                 continue;
             };
             let set = &plan.alignments[set.clone()];
@@ -589,6 +599,27 @@ impl SubjectScope {
         }
         self.pick_shows = pick_shows;
         Some(located)
+    }
+
+    /// Whether no row's lookup can bind a `-subject` Bioseq or find several, where the prefetch
+    /// bound every subject id to one: the query ids of the rows find query Bioseqs, and no new
+    /// handle changes a match (`unpacked`). The rows then read their own Bioseqs' lengths.
+    fn rows_find_the_bound(&self, request: &Request<'_, '_>, plan: &LookupPlan<'_, '_>) -> bool {
+        // The pieces of an ungapped search's rows have ids of their own.
+        if self.unpacked.is_some() || !plan.locations.is_empty() || plan.rows.ungapped {
+            return false;
+        }
+        plan.sets.iter().all(|set| {
+            let mut query = None;
+            iter_set(&plan.alignments[set.clone()], false).all(|align| {
+                align.seq_id(0).is_ok_and(|id| {
+                    query == Some(id) || {
+                        query = Some(id);
+                        (request.queries_answer)(id, self.blockers())
+                    }
+                })
+            })
+        })
     }
 }
 

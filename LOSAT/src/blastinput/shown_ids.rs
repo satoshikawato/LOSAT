@@ -20,7 +20,7 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///   handle (`gb|X.1|` after `gb|X.1|NAMEA`), which NCBI's scope holds beside it, or with another
 ///   best id, which NCBI's messages show;
 /// - of a handle that NCBI read before in another spelling, which the handle gives back
-///   ([`handle_gives_back`]);
+///   ([`spelling_of`]);
 /// - of a query that NCBI dropped from its scope before its report, which its own id finds as a
 ///   database sequence;
 /// - in BLASTN's archive, of a masked query whose accession without its version is bound to another
@@ -102,9 +102,9 @@ struct Noted {
 /// kept, and of the others a bit of the key.
 #[derive(Debug, Default)]
 struct NamedIds {
-    /// By its handle's key, the first id read of a sequence or record, or of a query with a lower-case
-    /// letter ([`may_be_first`]).
-    first: FxHashMap<u64, ParsedSeqId>,
+    /// By its handle's key, the spelling ([`spelling_of`]) of the first id read of a sequence or record,
+    /// or of a query with a lower-case letter ([`may_be_first`]).
+    first: FxHashMap<u64, u64>,
     /// The scope's keys of the ids of `first`.
     kept: KeyBits,
     /// The scope's keys of the queries' ids that are not kept.
@@ -124,18 +124,18 @@ impl NamedIds {
                 return false;
             }
             let first = exact_handle_key(id).and_then(|handle| self.first.get(&handle));
-            return first.is_some_and(|first| !handle_gives_back(id, first));
+            return first.is_some_and(|&first| first != spelling_of(id));
         }
         let Some(handle) = exact_handle_key(id) else {
             return false;
         };
         match self.first.entry(handle) {
             Entry::Vacant(place) => {
-                place.insert(id.clone());
+                place.insert(spelling_of(id));
                 self.kept.insert(key);
                 lower && self.upper.has(key)
             }
-            Entry::Occupied(first) => !handle_gives_back(id, first.get()),
+            Entry::Occupied(first) => *first.get() != spelling_of(id),
         }
     }
 }
@@ -456,24 +456,14 @@ impl ShownIds {
 
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:161-170, 193-200, 300-312
 // (`m_Variant`, the letter case, which `operator==` does not compare and `GetSeqId` gives back)
-/// Whether NCBI shows the id `id` with its own letters where its scope first read the id `first` of
-/// the same handle: the handle gives back the letter case of an accession, a local or general id
-/// and a PDB id, not the type (`gb`, `emb`, `dbj`) nor the case of a name or a patent's country
-/// (NCBI BLAST+ 2.17.0, 2026-12-28).
-fn handle_gives_back(id: &ParsedSeqId, first: &ParsedSeqId) -> bool {
-    match (id.textseq(), first.textseq()) {
-        (Some(text), Some(other)) => {
-            id.alternative() == first.alternative()
-                && text.name == other.name
-                && text.release == other.release
-        }
-        _ => {
-            let cased = matches!(
-                id,
-                ParsedSeqId::Local(_) | ParsedSeqId::General(_) | ParsedSeqId::Pdb(_)
-            );
-            cased || id == first
-        }
+/// What NCBI shows of the id `id`, of a name or a patent ([`Noted::note_spelling`]), in the spelling of
+/// the first id of its handle that its scope read, as a hash: the type (`gb`, `emb`, `dbj`), the letters
+/// of a name and the release; a patent whole (its country's letter case). The handle gives back the letter
+/// case of an accession, a local or general id and a PDB id (NCBI BLAST+ 2.17.0, 2026-12-28).
+fn spelling_of(id: &ParsedSeqId) -> u64 {
+    match id.textseq() {
+        Some(text) => FxBuildHasher.hash_one((id.alternative(), &text.name, &text.release)),
+        None => FxBuildHasher.hash_one(id),
     }
 }
 

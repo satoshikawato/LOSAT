@@ -337,7 +337,8 @@ impl<'a> BatchScopes<'a> {
     /// id finds them (line RG item X7-3 b-6b, line RG-XT item qloc-ownid); in outfmt 5's scope of
     /// the run, an earlier batch's too; of several records that hold an id, the first added (item
     /// b5-2 of line RG-KB). The skip is the one that `seq_range::cut_queries` made
-    /// (`QueryInput::skipped`); none with `-in_pssm`, whose scope's one query is the PSSM's.
+    /// (`QueryInput::skipped`); none with `-in_pssm`, whose scope's one query is the PSSM's, nor in
+    /// a call of the block search, which takes no `-query_loc` range (`x_query_block_plan`).
     pub(super) fn skipped_records(
         self,
         (first, read): (usize, Range<usize>),

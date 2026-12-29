@@ -214,9 +214,14 @@ impl NamedIds {
         };
         match self.first.entry(handle) {
             Entry::Vacant(place) => {
-                place.insert(spelling);
                 self.kept.insert(key);
-                lower && id.textseq().is_some() && self.upper.has(key)
+                // The query of a bit was the first, of a name without a lower-case letter: a record in
+                // those letters, noted after the queries, shows as itself.
+                let first = Some(())
+                    .filter(|()| lower && id.textseq().is_some() && self.upper.has(key))
+                    .and_then(|()| info_of(&with_upper_name(id)));
+                let &mut first = place.insert(first.map_or(spelling, |(first, _)| first));
+                first != spelling
             }
             Entry::Occupied(first) => *first.get() != spelling,
         }
@@ -235,6 +240,15 @@ impl NamedIds {
 fn info_of(id: &ParsedSeqId) -> Option<(u64, u64)> {
     let info = general_info_id(id);
     info_spelling(&info).zip(exact_handle_key(&info))
+}
+
+/// The id `id` with the letters of its name in upper case.
+fn with_upper_name(id: &ParsedSeqId) -> ParsedSeqId {
+    let mut id = id.clone();
+    let name = id.textseq_mut().and_then(|text| text.name.as_mut());
+    name.into_iter()
+        .for_each(|name| name.make_ascii_uppercase());
+    id
 }
 
 /// Whether the id `id` is kept of a query too ([`NamedIds`]): a name with a lower-case letter, a text id

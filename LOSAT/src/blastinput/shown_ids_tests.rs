@@ -220,6 +220,27 @@ fn sam_names_a_repeat_by_the_first_ones_bioseq() {
     }
 }
 
+// A run notes its `-subject` records after the queries of its first batch (`SubjectFinds::resolve`), though
+// NCBI reads them first (NCBI BLAST+ 2.17.0, blastp -outfmt 6, cells of `rvi2.py` of h/lead156/RVI).
+#[test]
+fn a_record_noted_after_the_queries_shows_in_the_letters_of_the_first() {
+    for (record, queries, wanted) in [
+        ("gb||NAM5", "gb||NAM5 gb||nam5", IN_ALIGNS),
+        ("gb||NAM5", "gb||NAM5 gb||nam5 gb||NAM5 gb||Nam5", IN_ALIGNS),
+        ("gb||NAM5", "gb||NAM5", NONE),
+        ("gb||nam5", "gb||nam5 gb||nam5", NONE),
+        ("gb||nam5", "gb||NAM5 gb||nam5", ALL),
+        ("gb||NAM5", "gb||nam5", ALL),
+    ] {
+        let shown = ShownIds::default();
+        note_all(&shown, queries);
+        shown.note_record(&query(record).ids);
+        let formats = [NamesIn::default(), ALIGNS, SAM];
+        let refused = formats.map(|names| shown.refuses_find(FindOf::Reports, names));
+        assert_eq!(refused, wanted, "{queries}; {record}");
+    }
+}
+
 // The find may come first: the batch or the sequence that brings the id is refused then.
 #[test]
 fn an_id_after_the_find_is_refused_where_it_comes() {

@@ -8939,7 +8939,10 @@ fn noting_scopes(program: &'static str) -> crate::blastinput::query_batch::Query
     let subjects = Arc::new(crate::seqid::id_scope::IdScope::new());
     let ids = subject("gi|91011|gb|KCW91004|");
     subjects.add_record(ids.bioseq_ids(), None, "subject");
-    subjects.add_record(&believed("gb|KCW91004.1|").ids, None, "query");
+    // Two queries of one id: a test's batches may hold any, which this read does not know.
+    for _ in 0..2 {
+        subjects.add_record(&believed("gb|KCW91004.1|").ids, None, "query");
+    }
     QueryScopes::new(QueryScopeSpan::Run, program).with_subject_ids(Some(&subjects))
 }
 

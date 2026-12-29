@@ -52,8 +52,8 @@ fn queries(genome: &[u8], tag: &str, count: usize, step: usize, length: usize) -
     path
 }
 
-/// The report of a search, and the subjects that it decoded in ranges and those of them that it
-/// traced again whole.
+/// The report of a search, and how often it decoded the record in ranges (once in each query batch
+/// with hits) and how many of these it traced again whole.
 fn search(
     query: &Path,
     subject: &str,
@@ -121,14 +121,14 @@ fn a_record_in_ranges_gives_the_report_of_the_whole_record() {
                 "{args:?}: few rows"
             );
             let (ranged, counts) = run(&[("LOSAT_X_BNTBRANGEMIN", "0")]);
-            assert_eq!(counts, [1, 0], "{args:?}");
+            assert!(counts[0] >= 1 && counts[1] == 0, "{args:?}: {counts:?}");
             assert!(ranged == whole, "{args:?}: the ranges change the report");
             let near = [
                 ("LOSAT_X_BNTBRANGEMIN", "0"),
                 ("LOSAT_X_BNTBRANGEPAD", "16"),
             ];
             let (near, counts) = run(&near);
-            assert_eq!(counts[0], 1, "{args:?}");
+            assert!(counts[0] >= 1, "{args:?}: {counts:?}");
             assert!(near == whole, "{args:?}: the fences change the report");
             again += counts[1];
         }
@@ -143,7 +143,7 @@ fn a_long_record_is_traced_in_ranges_by_default() {
     let query = queries(&genome, "default", 6, 700_000, 1_500);
     let args = ["-task", "megablast", "-num_threads", "2"];
     let (ranged, counts) = search(&query, "EDL933.fna", &args, &[]);
-    assert_eq!(counts, [1, 0]);
+    assert!(counts[0] >= 1 && counts[1] == 0, "{counts:?}");
     let (whole, counts) = search(&query, "EDL933.fna", &args, &[("LOSAT_X_BNTBRANGE", "0")]);
     assert_eq!(counts, [0, 0]);
     assert!(ranged == whole);

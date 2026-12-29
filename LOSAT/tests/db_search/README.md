@@ -4801,11 +4801,11 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `sp_sevd.fa`) and two types of one series, `gb|ZZZ10010.1|` and `emb|ZZZ10011.1|` (row `db.qlo.bp.sub.disp.nolines.f0`).
   `q{pp,nn}_disp_notitle.{faa,fna}`: `ref|KCW91004.1|` (8 residues; `AAQ00004`, 20 bases), which `-query_loc` skips, `gb|KCW91004.2|`
   (90; 200), both without a title and random, and `rep` (residues 1-100; bases 1-300) (rows `db.qlo.{bp,bn}.sub.disp.notitle.f0`).
-  `qpp_disp_rounds.faa`: `gb|ZZZ10010.1|KCNA named`, `gb|ZZZ10010.1| not named`, `gb|KCW91004.1| first`, `rep` (all of `sp_sevd.fa`)
+  `qpp_disp_rounds.faa`: `gb|KCW91004.1| first`, `rep` (all of `sp_sevd.fa`), `gb|ZZZ10010.1|KCNA named`, `gb|ZZZ10010.1| not named`
   and `gb|KCW91004.2| later` (random but `rep`), in query batches of one (rows `db.qlo.{dl,ps}.sub.disp.rounds.f0.reject`).
   `qpp_disp_twotrees.faa`: `emb|KCW91004.2|NMA skipped` (8 random residues), `ref|KCW91004|NMB searched` (90) and `rep` (residues 1-100)
-  (row `db.qlo.bp.sub.disp.twotrees.f0`). `qnn_disp_pairclip.fna`: `qnn_disp_pairlater.fna` with other letters of the first two and
-  `rep`, bases 1-300 (row `db.qlo.bn.sub.disp.pairclip.f17.reject`).
+  (row `db.qlo.bp.sub.disp.twotrees.f0`). `qnn_disp_pairclip.fna`: `gb|AAQ00004.1| first` and
+  `gb|AAQ00004.1|NMA second` (200 and 160 random bases) and `rep`, bases 1-300 (row `db.qlo.bn.sub.disp.pairclip.f17.reject`).
 - `sp_ver.fa`: the letters of `sp_sevd.fa` as `>gi|91011|gb|KCW91004.1| subject with a version`. `qpp_names_boundlater.faa`: `rep`
   (residues 1-100) and `gb|KCW91004.1|NMX named` (90 random residues) in the first query batch, `gb|KCW91004.1| second` (80) in the second
   (row `db.qlo.bp.sub.names.boundlater.f0`).

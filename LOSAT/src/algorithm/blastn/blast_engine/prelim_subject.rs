@@ -54,18 +54,19 @@ use super::{
 };
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound};
 
+use super::database::{StageBlock, StageLetters, StageWindow};
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
     calculate_blastn_context_statistics, database, diag_hash_insert_window,
     encode_iupac_to_blastna, merge_prelim_hit_lists, na_scan, next_subject_chunk, prelim_hsp_list,
     prelim_subject_best_hit, read_db_seq_ranges, two_stage_scan, ungapped_subject_stage, x_diag_lv,
-    x_hits_full, x_pair_seed, BlastnSubjectRef, BlastnTiming, ContextKarlin, DiagStruct,
-    GapAlignScratch, HspListSplit, PrelimHit, PrelimReap, QueryContext, QueryContextIndex,
-    SubjectChunk, SubjectChunkStatus, SubjectCtx, SubjectScratch, SubjectSplitState, UngappedHit,
-    COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
+    x_hits_full, x_pair_seed, x_qgroup_par, BlastnSubjectRef, BlastnTiming, ContextKarlin,
+    DiagStruct, GapAlignScratch, HspListSplit, PrelimHit, PrelimReap, QueryContext,
+    QueryContextIndex, SubjectChunk, SubjectChunkStatus, SubjectCtx, SubjectPacked, SubjectScratch,
+    SubjectSplitState, UngappedHit, COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
-use crate::algorithm::blastn::alignment::x_greedy_prelim::{hard_letters, XPrelimSubject};
+use crate::algorithm::blastn::alignment::x_greedy_prelim::{XPrelimChunkCopy, XPrelimSubject};
 use crate::algorithm::blastn::coordination::{collect_lowercase_masks, LookupTables};
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLookup};
 use crate::algorithm::blastn::x_subject_store::x_blastna_into;
@@ -517,15 +518,19 @@ impl<'a> ScanBatch<'a> {
 /// (`s_BlastSearchEngineOneContext`: the subject, its chunks' overlap and the backup of the subject
 /// that its chunks are cut from)
 /// The trace id and the one-byte letters have no NCBI counterpart.
+#[derive(Clone, Copy)]
 pub(super) struct PrelimSubject<'a> {
     /// The subject: its index in the batch, its trace id (made only for the debug and trace lines),
-    /// the block that lends it (`None` for a subject set's), its packed letters and its letters one
-    /// per byte for the greedy aligner (`XPrelimSubject`), whether it has lowercase masks, and the
-    /// overlap of its chunks.
+    /// the block that lends it (`None` for a subject set's), its packed letters from their byte
+    /// `packed_from` on (all of them, `packed_from` 0, for a subject in memory; for a deferred
+    /// database sequence the bytes held now, `database::StageWindow`), its greedy aligner's calls
+    /// (`XPrelimSubject`), whether it has lowercase masks, and the overlap of its chunks.
     pub(super) s_idx: usize,
     pub(super) s_id: &'a str,
-    pub(super) block: Option<&'a database::PrelimBlock<'a>>,
-    pub(super) x_prelim_subject: &'a XPrelimSubject<'a>,
+    pub(super) block: Option<&'a StageBlock<'a>>,
+    pub(super) s_seq_packed_full: &'a [u8],
+    pub(super) packed_from: usize,
+    pub(super) x_prelim_subject: &'a XPrelimSubject,
     pub(super) subject_masked: bool,
     pub(super) dbseq_chunk_overlap: usize,
     /// A database sequence of a search with a MegaBLAST database index and `-db_hard_mask`: the
@@ -533,12 +538,27 @@ pub(super) struct PrelimSubject<'a> {
     pub(super) hard_index: Option<&'a super::mb_index_seeds::HardSeeds>,
 }
 
-impl PrelimSubject<'_> {
+impl<'a> PrelimSubject<'a> {
     /// Where the initial hits saved in the subject's chunks are counted
     /// (`PrelimBatch::good_init_extends`): with the block that lends it, else with the batch.
     fn good_init_extends<'b>(&'b self, batch: &'b PrelimBatch<'_>) -> &'b AtomicU64 {
         self.block
             .map_or(batch.good_init_extends, |block| block.extensions)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
+    /// The packed letters from the first of `chunk` on, as NCBI hands them to its readers. A debug
+    /// build cuts them to what the readers reach (`SubjectChunk::packed_range`), so that a read
+    /// past it fails there: a deferred sequence holds no more.
+    #[inline(always)]
+    pub(super) fn chunk_packed(&self, chunk: &SubjectChunk) -> &'a [u8] {
+        let packed = &self.s_seq_packed_full[chunk.offset / COMPRESSION_RATIO - self.packed_from..];
+        if cfg!(debug_assertions) {
+            let held = self.packed_from + self.s_seq_packed_full.len();
+            let (from, to) = chunk.packed_range(held);
+            return &packed[..to - from];
+        }
+        packed
     }
 }
 
@@ -604,12 +624,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             );
         }
     }
-    let &PrelimSubject {
-        s_idx,
-        s_id,
-        x_prelim_subject,
-        ..
-    } = subject;
+    let &PrelimSubject { s_idx, s_id, .. } = subject;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
     let hits = &mut subject_scratch.hits;
     hits.clear();
@@ -626,8 +641,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     );
     let subject_masked = chunk.masked;
 
-    let packed_offset = chunk.offset / COMPRESSION_RATIO;
-    let s_seq_packed = &x_prelim_subject.packed_full()[packed_offset..];
+    let s_seq_packed = subject.chunk_packed(chunk);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
     // (`scan.debug_enabled`: BLEMIR_DEBUG or LOSAT_DEBUG_BLASTN.)
@@ -1085,13 +1099,27 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // The initial hits sorted by score for the gapped loop, or grouped by query for its
     // query group tasks (LOSAT_X_QGROUPPAR)
     // (`prelim_hsp_list::sort_ungapped_hits_for_gapped`).
-    let (x_census, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
-        ungapped_hits,
-        batch.query_contexts,
-        batch.x_qgroup_batch,
-        reuse_prelim_hits,
-        batch.queries,
-    );
+    let x_per_query = if !batch.x_qgroup_batch {
+        prelim_hsp_list::PerQuery::No
+    } else if reuse_prelim_hits && !batch.use_parallel {
+        prelim_hsp_list::PerQuery::FromStart
+    } else if x_qgroup_par::any() {
+        prelim_hsp_list::PerQuery::WhenIdle
+    } else {
+        prelim_hsp_list::PerQuery::No
+    };
+    // EXPERIMENT (LOSAT_X_BNQGANY): the chunk tasks' stages are its own.
+    if x_per_query == prelim_hsp_list::PerQuery::WhenIdle && !reuse_prelim_hits {
+        crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", true);
+    }
+    let (x_census, x_order, x_asks, total_ungapped) =
+        prelim_hsp_list::sort_ungapped_hits_for_gapped(
+            ungapped_hits,
+            batch.query_contexts,
+            x_per_query,
+            batch.x_ahead_window.filter(|_| reuse_prelim_hits),
+            batch.queries,
+        );
     // No NCBI counterpart: the clock of the gapped stage, read only by LOSAT_TIMING's
     // `gapped_ns` and the `-verbose` line (`prelim_hsp_list::gapped_hsp_list`), so it is read
     // only when one of them is on (NCBI's engine reads no clock; the scan's clock is kept the same
@@ -1105,12 +1133,17 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // look-ahead helpers on the pool as for this thread.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3664-3674
     // No NCBI counterpart: the look-ahead's schedule (scheduling only).
+    // No NCBI counterpart: the greedy aligner's view of this chunk's bytes and its copy of the
+    // chunk, made on its first fenced call (`XPrelimChunkCopy`), dropped with the chunk's gapped
+    // stage.
+    let x_chunk_copy = XPrelimChunkCopy::new(s_seq_packed);
     let gapped = prelim_hsp_list::GappedPrelim {
         batch,
         s_idx,
         s_id,
         x_prelim_subject,
         chunk,
+        x_chunk_copy: &x_chunk_copy,
         s_seq_packed,
         s_len,
         reuse_prelim_hits,
@@ -1125,6 +1158,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
         &prelim_hsp_list::GappedDrive {
             x_census: &x_census,
             x_order: &x_order,
+            x_asks,
             gapped_start_time,
         },
         ungapped_hits,
@@ -1132,7 +1166,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             interval_tree: &mut subject_scratch.x_tree,
             gap_scratch,
             greedy_align_scratch: &mut subject_scratch.greedy_align_scratch,
-            x_helper_scratch: Some(&mut subject_scratch.x_ahead_scratch),
+            x_may_have_helpers: true,
             prelim_hits,
         },
         &mut subject_scratch.diag_hash,
@@ -1336,13 +1370,23 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
 /// `-db_hard_mask`, `HardSplitState` in the worker's scratch; series NP, M4a-2b decision H1), else
 /// from `split_state` (`next_subject_chunk`); an instance of its own, so the other subjects' loops
 /// test nothing.
+/// `DEFERRED`: the subject is the deferred sequence of the block `deferred` (LOSAT_X_BNREAD): before
+/// a chunk whose letters the bytes at hand do not hold, they are read (`StageWindow::refill`), and a
+/// failed read ends the subject with no hits and no later chunk; the error is the block's, which
+/// the loop that searched the block returns in ordinal order. An instance of its own too: a subject
+/// in memory has all its letters in `subject`, tests nothing and cannot fail (`deferred`: `None`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483,578-593
 /// (the chunk loop of `s_BlastSearchEngineOneContext`)
 /// The chunk batches on the pool have no NCBI counterpart (NCBI's threads take whole subjects).
-pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
+pub(super) fn collect_subject_prelim<
+    const UNGAPPED: bool,
+    const HARD: bool,
+    const DEFERRED: bool,
+>(
     scan: &ScanBatch<'_>,
     subject: &PrelimSubject<'_>,
+    deferred: Option<&StageBlock<'_>>,
     split_state: &mut SubjectSplitState,
     gap_scratch: &mut GapAlignScratch,
     subject_scratch: &mut SubjectScratch,
@@ -1360,6 +1404,13 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
         ..
     } = subject;
     let mut combined_prelim_hits: Vec<PrelimHit> = Vec::new();
+    // The bytes at hand of a deferred sequence: none yet, so its first chunk's are read.
+    let mut window = if DEFERRED {
+        deferred.map(StageBlock::x_window)
+    } else {
+        None
+    };
+    let mut held = HeldLetters::none(subject);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:82-88
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-536
     // A single subject can contain independent chunks. Pool availability
@@ -1461,6 +1512,13 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                 let soft_ranges = split_state.soft_ranges.as_slice();
                 if jobs == 1 || x_serial_chunks {
                     for chunk in chunk_batch.iter() {
+                        if DEFERRED && !held.has_chunk(chunk) {
+                            match StageWindow::refill(&mut window, chunk) {
+                                Some(letters) => held = HeldLetters::new(subject, letters),
+                                None => return Vec::new(),
+                            }
+                        }
+                        let subject = if DEFERRED { &held.subject } else { subject };
                         let hits = prelim_chunk_hits::<UNGAPPED>(
                             scan,
                             subject,
@@ -1524,27 +1582,13 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     // when this subject's own table has no history either.
                     let mut check = (unordered_hash && !subject_scratch.diag_hash.is_spec())
                         .then(|| OrdinalCheck::of_table(&subject_scratch.diag_hash));
+                    // The batch's first chunk is searched on the one-thread table when that is
+                    // known (`diag_spec.rs`): whether `scratch` has it now.
                     let batch_start = check.as_ref();
-                    // `first`: the batch's first chunk, which is searched on the one-thread table
-                    // when it is known (`diag_spec.rs`).
-                    let search_chunk = |state: &mut (GapAlignScratch, SubjectScratch),
-                                        chunk: &SubjectChunk,
-                                        first: bool| {
-                        let (gap_scratch, subject_scratch) = state;
-                        let known = batch_start.filter(|_| first);
-                        if let Some(start) = known {
-                            start.begin_again(&mut subject_scratch.diag_hash);
-                        }
-                        let hits = prelim_chunk_hits::<UNGAPPED>(
-                            scan,
-                            subject,
-                            chunk,
-                            soft_ranges,
-                            gap_scratch,
-                            subject_scratch,
-                            false,
-                        );
-                        (hits, subject_scratch.diag_hash.hand_over(known.is_some()))
+                    let begin_known = |scratch: &mut SubjectScratch| {
+                        batch_start
+                            .map(|start| start.begin_again(&mut scratch.diag_hash))
+                            .is_some()
                     };
                     let mut chunk_results: Vec<(Vec<PrelimHit>, HandOver)> =
                         Vec::with_capacity(chunk_batch.len());
@@ -1557,13 +1601,22 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                         batch_jobs(&chunk_batch, &job_ends)
                             .par_iter()
                             .enumerate()
-                            .map_init(new_scratches, |state, (job_index, job)| {
-                                job.iter()
-                                    .enumerate()
-                                    .map(|(index, chunk)| {
-                                        search_chunk(state, chunk, job_index == 0 && index == 0)
-                                    })
-                                    .collect::<Vec<_>>()
+                            .map_init(new_scratches, |(gap, scratch), (job_index, job)| {
+                                let mut known = job_index == 0 && begin_known(scratch);
+                                let mut lists = Vec::with_capacity(job.len());
+                                search_job::<UNGAPPED, HARD, DEFERRED>(
+                                    scan,
+                                    subject,
+                                    deferred,
+                                    soft_ranges,
+                                    job,
+                                    (gap, scratch),
+                                    |scratch, hits| {
+                                        let known = std::mem::take(&mut known);
+                                        lists.push((hits, scratch.diag_hash.hand_over(known)));
+                                    },
+                                );
+                                lists
                             })
                             .collect_into_vec(&mut job_results);
                         chunk_results.extend(job_results.into_iter().flatten());
@@ -1571,10 +1624,29 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                         chunk_batch
                             .par_iter()
                             .enumerate()
-                            .map_init(new_scratches, |state, (index, chunk)| {
-                                search_chunk(state, chunk, index == 0)
+                            .map_init(new_scratches, |(gap, scratch), (index, chunk)| {
+                                let known = index == 0 && begin_known(scratch);
+                                // Empty after a failed read.
+                                let mut found = (Vec::new(), HandOver::Nothing);
+                                search_job::<UNGAPPED, HARD, DEFERRED>(
+                                    scan,
+                                    subject,
+                                    deferred,
+                                    soft_ranges,
+                                    std::slice::from_ref(chunk),
+                                    (gap, scratch),
+                                    |scratch, hits| {
+                                        found = (hits, scratch.diag_hash.hand_over(known));
+                                    },
+                                );
+                                found
                             })
                             .collect_into_vec(&mut chunk_results);
+                    }
+                    // Every job of the batch has ended; a failed read of a chunk's bytes ends
+                    // the subject before its lists are merged and before a later batch.
+                    if DEFERRED && deferred.is_some_and(StageBlock::x_failed) {
+                        return Vec::new();
                     }
                     // By now every subject before this one may have been handed over: then its
                     // table takes the history over, and these chunks are checked here. Else the
@@ -1597,19 +1669,23 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                                             diag_spec::take_back(counts, saved, batch);
                                         },
                                         |scratch| {
-                                            Ok::<_, std::convert::Infallible>(prelim_chunk_hits::<
-                                                UNGAPPED,
-                                            >(
+                                            let mut hits = Vec::new();
+                                            search_job::<UNGAPPED, HARD, DEFERRED>(
                                                 scan,
                                                 subject,
-                                                chunk,
+                                                deferred,
                                                 soft_ranges,
-                                                gap_scratch,
-                                                scratch,
-                                                false,
-                                            ))
+                                                std::slice::from_ref(chunk),
+                                                (&mut *gap_scratch, scratch),
+                                                |_, list| hits = list,
+                                            );
+                                            Ok::<_, std::convert::Infallible>(hits)
                                         },
                                     );
+                                    // Its bytes are read again, which can fail too.
+                                    if DEFERRED && deferred.is_some_and(StageBlock::x_failed) {
+                                        return Vec::new();
+                                    }
                                     hits = again.unwrap_or(hits);
                                 }
                             }
@@ -1675,6 +1751,13 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500
                     crate::utils::threading::report_stage("blastn", "subject_chunks", 1, false);
                     let soft_ranges = split_state.soft_ranges.as_slice();
+                    if DEFERRED && !held.has_chunk(&chunk) {
+                        match StageWindow::refill(&mut window, &chunk) {
+                            Some(letters) => held = HeldLetters::new(subject, letters),
+                            None => return Vec::new(),
+                        }
+                    }
+                    let subject = if DEFERRED { &held.subject } else { subject };
                     let hits = prelim_chunk_hits::<UNGAPPED>(
                         scan,
                         subject,
@@ -1718,6 +1801,125 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
         }
     }
     combined_prelim_hits
+}
+
+/// One job of a batch on the pool, or a chunk searched again at its merge (`collect_subject_prelim`,
+/// whose parameters these are): the chunks `job` in order with one scratch, which is given to `keep`
+/// after each chunk with the chunk's list. A deferred sequence's failed read ends the job.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[inline(always)]
+fn search_job<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
+    scan: &ScanBatch<'_>,
+    subject: &PrelimSubject<'_>,
+    deferred: Option<&StageBlock<'_>>,
+    soft_ranges: &[(i32, i32)],
+    job: &[SubjectChunk],
+    (gap_scratch, subject_scratch): (&mut GapAlignScratch, &mut SubjectScratch),
+    mut keep: impl FnMut(&mut SubjectScratch, Vec<PrelimHit>),
+) {
+    let mut window = if DEFERRED {
+        deferred.map(StageBlock::x_window)
+    } else {
+        None
+    };
+    let mut held = HeldLetters::none(subject);
+    for chunk in job {
+        if DEFERRED && !held.has_chunk(chunk) {
+            match StageWindow::refill(&mut window, chunk) {
+                Some(letters) => held = HeldLetters::new(subject, letters),
+                None => break,
+            }
+        }
+        let subject = if DEFERRED { &held.subject } else { subject };
+        let hits = prelim_chunk_hits::<UNGAPPED>(
+            scan,
+            subject,
+            chunk,
+            soft_ranges,
+            gap_scratch,
+            subject_scratch,
+            false,
+        );
+        keep(&mut *subject_scratch, hits);
+    }
+}
+
+/// A deferred subject with the bytes at hand (`StageWindow`), and the letters they hold.
+struct HeldLetters<'a> {
+    subject: PrelimSubject<'a>,
+    /// The first letter held.
+    from: usize,
+    /// A chunk that ends below this letter is held: `SubjectChunk::packed_range` ends at the held
+    /// bytes' end or before it.
+    end: usize,
+}
+
+impl<'a> HeldLetters<'a> {
+    /// `subject` with no letter held.
+    #[inline(always)]
+    fn none(subject: &PrelimSubject<'a>) -> Self {
+        HeldLetters {
+            subject: *subject,
+            from: 0,
+            end: 0,
+        }
+    }
+
+    /// `subject` with the bytes `letters`.
+    fn new(subject: &PrelimSubject<'a>, letters: StageLetters<'a>) -> Self {
+        let end = letters.from + letters.packed.len();
+        HeldLetters {
+            from: letters.from * COMPRESSION_RATIO,
+            end: match end == letters.stored {
+                true => usize::MAX,
+                false => end * COMPRESSION_RATIO,
+            },
+            subject: PrelimSubject {
+                s_seq_packed_full: letters.packed,
+                packed_from: letters.from,
+                ..*subject
+            },
+        }
+    }
+
+    /// Whether the letters that the search of `chunk` reads are held. True after every refill for
+    /// the chunk.
+    #[inline(always)]
+    fn has_chunk(&self, chunk: &SubjectChunk) -> bool {
+        chunk.offset + chunk.length < self.end && self.from <= chunk.offset
+    }
+}
+
+/// `collect_subject_prelim` of the deferred sequence of `block`. Out of line and cold (a sequence of
+/// more than 5,000,003 letters), so that `prelim_subject` has the calls for a subject in memory
+/// only.
+#[cold]
+#[inline(never)]
+fn collect_deferred_prelim<const UNGAPPED: bool>(
+    scan: &ScanBatch<'_>,
+    subject: &PrelimSubject<'_>,
+    block: &StageBlock<'_>,
+    hard: bool,
+    split_state: &mut SubjectSplitState,
+    gap_scratch: &mut GapAlignScratch,
+    subject_scratch: &mut SubjectScratch,
+) -> Vec<PrelimHit> {
+    let collect = if hard {
+        collect_subject_prelim::<UNGAPPED, true, true>
+    } else {
+        collect_subject_prelim::<UNGAPPED, false, true>
+    };
+    collect(
+        scan,
+        subject,
+        Some(block),
+        split_state,
+        gap_scratch,
+        subject_scratch,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1354,1429-1432
@@ -1869,25 +2071,12 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
         return Vec::new();
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
-    // The packed letters of the subject set's record (`PreparedSubjects::packed`) or the
-    // stored data of the database sequence (`BlastnSubjectRef::packed`).
-    let s_seq_packed_full = subject.packed;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4019-4025
     // No NCBI counterpart: this subject's packed sequence widened to one base per byte for
     // the preliminary greedy alignment instead: a window around each call's ungapped hit, and
-    // the whole subject once a call reads past its window (made then, shared by every chunk
-    // and worker of this subject). Off unless the search uses the greedy aligner.
-    // With `-db_hard_mask` a chunk is as long as its range (the worker's `db_hard_split` holds
-    // them), which can end past the sequence.
-    let hard = db_mask.is_some_and(|(_, mask)| mask.is_hard());
-    let x_letters = if hard {
-        let ranges = &subject_scratch.db_hard_split.ranges;
-        hard_letters(s_seq_packed_full, s_len_full, ranges)
-    } else {
-        s_len_full
-    };
-    let x_prelim_subject = XPrelimSubject::new(!use_dp, s_seq_packed_full, x_letters);
+    // the whole chunk once a call reads past its window (made then, shared by every call of
+    // that chunk, `chunk_hsp_list`). Off unless the search uses the greedy aligner.
+    let x_prelim_subject = XPrelimSubject::new(!use_dp);
 
     let dbseq_chunk_overlap = DBSEQ_CHUNK_OVERLAP;
     let mut split_state = SubjectSplitState::new(s_len_full, soft_ranges);
@@ -1904,6 +2093,7 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // `-db_hard_mask` takes its chunks from its hard ranges (`HardSplitState`, in the worker's
     // scratch; series NP, M4a-2b decision H1) in an instance of its own, so the chunk loops of
     // every other subject are the base's and the subject pays one test of the mask's kind (`HARD`).
+    let hard = db_mask.is_some_and(|(_, mask)| mask.is_hard());
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734 (cited at
     // `IndexSeeds::is_indexed`)
     // The seeds of a sequence of an index volume with `-db_hard_mask`, placed into its hard
@@ -1917,27 +2107,49 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
         )),
         _ => None,
     };
+    let (s_seq_packed_full, deferred): (&[u8], _) = match subject.packed {
+        SubjectPacked::InBlock(packed) => (packed, None),
+        SubjectPacked::Deferred(block) => (&[], Some(block)),
+    };
     let prelim_subject = PrelimSubject {
         s_idx,
         s_id,
         block: subject.block,
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
+        // The packed letters of the subject set's record (`PreparedSubjects::packed`) or the
+        // stored data of the database sequence (`BlastnSubjectRef::packed`), which each chunk
+        // takes where it is searched (`chunk_packed`); a deferred sequence's are read there.
+        s_seq_packed_full,
+        packed_from: 0,
         x_prelim_subject: &x_prelim_subject,
         subject_masked,
         dbseq_chunk_overlap,
         hard_index: hard_index.as_ref(),
     };
-    let mut combined_prelim_hits = if hard {
-        collect_subject_prelim::<UNGAPPED, true>(
+    let mut combined_prelim_hits = if let Some(block) = deferred {
+        collect_deferred_prelim::<UNGAPPED>(
             scan,
             &prelim_subject,
+            block,
+            hard,
+            &mut split_state,
+            gap_scratch,
+            subject_scratch,
+        )
+    } else if hard {
+        collect_subject_prelim::<UNGAPPED, true, false>(
+            scan,
+            &prelim_subject,
+            None,
             &mut split_state,
             gap_scratch,
             subject_scratch,
         )
     } else {
-        collect_subject_prelim::<UNGAPPED, false>(
+        collect_subject_prelim::<UNGAPPED, false, false>(
             scan,
             &prelim_subject,
+            None,
             &mut split_state,
             gap_scratch,
             subject_scratch,

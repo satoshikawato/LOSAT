@@ -32,6 +32,8 @@ pub struct IdLookup<'a> {
     isams: Isams<'a>,
     /// The first read of a candidate's header that `x_CheckVersions` makes (`take_utf8`).
     utf8: super::Utf8Reads,
+    /// The OIDs of the candidates whose headers it read (`take_versions`).
+    versions: std::sync::Mutex<Vec<u32>>,
 }
 
 /// The ISAMs of each volume (GIs; for version 4 also the strings, the PIGs and the trace ids),
@@ -97,6 +99,7 @@ impl SeqDb {
             entries,
             isams: Isams::Own(VolumeIsams::new(self.volumes.len(), false)),
             utf8: Default::default(),
+            versions: Default::default(),
         })
     }
 }
@@ -122,6 +125,18 @@ impl IdLookup<'_> {
     /// takes after its lookup: NCBI posted its warning there (`seqdb::Utf8Reads`).
     pub fn take_utf8(&self) -> Option<super::Utf8Note> {
         self.utf8.take()
+    }
+
+    /// The OIDs but `own` of the candidates whose headers `x_CheckVersions` read since the last
+    /// call (none in most lookups, which then allocate nothing).
+    pub fn take_versions(&self, own: u32) -> Vec<u32> {
+        let mut read = self
+            .versions
+            .lock()
+            .unwrap_or_else(|held| held.into_inner());
+        let others = read.iter().copied().filter(|&oid| oid != own).collect();
+        read.clear();
+        others
     }
 
     /// `x_CheckOrFindOID` of `oid` together with the test that `oid` is `oid0` once NCBI's OID list
@@ -250,6 +265,13 @@ impl IdLookup<'_> {
                         // The note reads the volume and its local OID only (`utf8_string_path_at`).
                         id: oid.wrapping_add_signed(self.db.volume_ranges[at].start()),
                     };
+                    let range = self.db.volume_ranges[at];
+                    if (range.first..range.end).contains(&read.id) {
+                        self.versions
+                            .lock()
+                            .unwrap_or_else(|held| held.into_inner())
+                            .push(read.id);
+                    }
                     // A read that fails may have posted the warning before (the note's path is
                     // then that of the string before the failure, `utf8_string_path`).
                     let set = volume
@@ -535,6 +557,7 @@ impl SeqDb {
                 entries: Vec::new(),
                 isams: Isams::Shared(isams),
                 utf8: Default::default(),
+                versions: Default::default(),
             },
             kept: std::cell::RefCell::new(envs.iter().map(|_| LmdbKept::default()).collect()),
             envs,
@@ -586,6 +609,11 @@ impl SeqidLookup<'_> {
     /// [`IdLookup::take_utf8`] of the lookups of the Seq-align ids.
     pub fn take_utf8(&self) -> Option<super::Utf8Note> {
         self.volumes.take_utf8()
+    }
+
+    /// [`IdLookup::take_versions`] of the lookups of the Seq-align ids.
+    pub fn take_versions(&self, own: u32) -> Vec<u32> {
+        self.volumes.take_versions(own)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916

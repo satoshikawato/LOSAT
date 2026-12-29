@@ -3,12 +3,12 @@
 //!
 //! The switch is in the strict set (`src/utils/xswitch.rs`) since 2026-10-17: on unless
 //! `LOSAT_X_BPDIAG=0`. It acts in the fused seed loop (every two-hit blastp search). With it on, the hits of one lookup cell are tested in
-//! batches of eight in AVX2 registers where the CPU has AVX2; without AVX2 in 128-bit vectors
+//! batches of eight in AVX2 registers where the CPU has AVX2 and POPCNT; without them in 128-bit vectors
 //! where `LOSAT_X_BPCELL128` runs (x86-64 with SSSE3, SSE4.1 and POPCNT;
 //! `tests/blastp_diag_defer.rs`) and otherwise the per-hit loop runs, and
 //! `LOSAT_X_BPDIAG_SIMD=0` forces the scalar batch. `LOSAT_X_BPDEFER` (in the set too since
 //! 2026-10-17; `tests/blastp_diag_defer.rs`) calls the candidates of the AVX2 batches after a
-//! cell's last batch, so the default's line names `avx2-defer` where the CPU has AVX2; the AVX2
+//! cell's last batch, so the default's line names `avx2-defer` where the CPU has AVX2 and POPCNT; the AVX2
 //! batch with the calls per batch (`avx2`) runs with `LOSAT_X_BPDEFER=0`. These tests compare the
 //! reports of the batched loops with the per-hit fused loop (`LOSAT_X_BPDIAG=0`), on a generated
 //! pair (long lookup cells from repeats, related proteins for two-hit extensions) at one and four

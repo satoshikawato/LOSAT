@@ -1547,10 +1547,9 @@ pub(super) fn write_phi_report(
     (outfmt, format_index): (BlastpReport, usize),
     phi: PhiPairwise<'_>,
     format: &mut FormatOutput<'_>,
-    (warnings, probe, pairwise_shown, side_sink): (
+    (warnings, probe, side_sink): (
         &mut Option<QueryWarnings<'_>>,
         &mut Option<FormatProbe<'_>>,
-        &Option<BTreeSet<usize>>,
         &Option<SideFileSink>,
     ),
     query_stats: &impl Fn() -> Vec<XmlStats>,
@@ -1567,16 +1566,9 @@ pub(super) fn write_phi_report(
             rows_of,
             Some(phi),
         ),
-        BlastpReport::Pairwise(pairwise) => write_pairwise(
-            view,
-            pairwise,
-            format,
-            warnings,
-            probe,
-            pairwise_shown,
-            rows_of,
-            Some(phi),
-        ),
+        BlastpReport::Pairwise(pairwise) => {
+            write_pairwise(view, pairwise, format, warnings, probe, rows_of, Some(phi))
+        }
         BlastpReport::CustomTabular(spec) => {
             write_custom_tabular(view, spec, format, warnings, probe, rows_of, Some(phi))
         }
@@ -1648,36 +1640,25 @@ fn write_phi_archive_round(
         reports: &reports,
         ..*view
     };
-    write_pairwise(
-        &view,
-        pairwise,
-        format,
-        warnings,
-        probe,
-        &Some(shown),
-        rows_of,
-        Some(phi),
-    )
+    write_pairwise(&view, pairwise, format, warnings, probe, rows_of, Some(phi))
 }
 
 /// Outfmt 0 to 4: the pairwise report of the queries (`write_blastp_pairwise_window`), or psiblast's
 /// round report (`psiblast_round::write_psiblast_round_report`), a window of queries at a time
 /// (`query_rows::row_windows`); outfmt 1 to 4 read the sequences and their masks
-/// (`anchored::AnchoredSequences`). The subjects that it shows are the loop's `pairwise_shown`,
-/// whose titles the loop has checked. `view` is the report's layout (`BlastpReport::Pairwise`).
+/// (`anchored::AnchoredSequences`). The loop over the formats has checked the titles of the
+/// subjects that it shows (`check_pairwise_shown_titles`). `view` is the report's layout (`BlastpReport::Pairwise`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1539-1541
 /// `CBlastFormat::PrintOneResultSet`'s descriptions, then its alignments
 /// (`CDisplaySeqalign::DisplaySeqalign`, :1585) and the query's footer (`x_PrintOneQueryFooter`,
 /// :1589).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn write_pairwise(
     report_view: &ReportView<'_>,
     view: PairwiseView,
     format: &mut FormatOutput<'_>,
     warnings: &mut Option<QueryWarnings<'_>>,
     probe: &mut Option<FormatProbe<'_>>,
-    pairwise_shown: &Option<BTreeSet<usize>>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
     phi: Option<PhiPairwise<'_>>,
 ) -> Result<()> {
@@ -1856,15 +1837,6 @@ pub(super) fn write_pairwise(
     // PHI-BLAST: the footers' Karlin blocks and search spaces are the pattern's.
     if let Some(phi) = phi.as_ref() {
         super::phi_hooks::phi_footers(phi.call, &mut pairwise_queries, &mut pairwise_report);
-    }
-    // The shown subjects, whose titles the loop over the formats checks (`pairwise_shown`).
-    let shown = pairwise_shown
-        .as_ref()
-        .expect("made for every pairwise format");
-    // psiblast's two-part table looks each shown subject up in the previous round's
-    // set by its handle: LOSAT refuses one that it cannot place as NCBI does.
-    if let (Some(_), Some(found)) = (reports.psi_round, psi_found_before.as_ref()) {
-        found.refuse_unsure_shown(shown.iter().copied(), args.app)?;
     }
     // The results' query masks (`result_query_masks`: none for psiblast's rounds), which the rows
     // show in lower case.

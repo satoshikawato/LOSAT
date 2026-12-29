@@ -163,7 +163,14 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     let text = |database: &TblastxDatabase, ordinals: &[u32]| -> String {
         let ordered: Vec<TblastxHsp> = ordinals.iter().map(|&ordinal| hit_on(ordinal)).collect();
         let mut titles = DatabaseTitles::new();
-        read_titles(database, &ordered, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            database,
+            &ordered,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         String::from_utf8(prefetch_messages(database, &ordered, &titles).unwrap()).unwrap()
     };
     let database = open_with_taxdb("x16_ntaxid_99990", Some("offset_last_past_end"), &cwd);
@@ -350,7 +357,9 @@ fn a_query_without_hits_keeps_the_numbers_of_the_reports_after_it() {
         })
         .collect();
     let mut titles = DatabaseTitles::new();
-    read_titles(&database, &ordered, 0, Default::default(), &mut titles).unwrap();
+    let mut subjects = shared::BatchSubjects::default();
+    let read = (&mut titles, &mut subjects);
+    read_titles(&database, &ordered, 0, Default::default(), read).unwrap();
     let counts: [usize; 3] = [0, 2, 3];
     let prefetch = shared::BatchPrefetch::at(
         Some(2),
@@ -408,7 +417,8 @@ fn the_number_of_a_report_is_its_query() {
         hsp
     });
     let mut titles = DatabaseTitles::new();
-    read_titles(&database, ordered, 0, Default::default(), &mut titles).unwrap();
+    let read = (&mut titles, &mut shared::BatchSubjects::default());
+    read_titles(&database, ordered, 0, Default::default(), read).unwrap();
     let id = crate::seqid::parse::parse_ids(b"gnl|PIG|x001", 0, &mut |_| {})
         .unwrap()
         .into_iter()

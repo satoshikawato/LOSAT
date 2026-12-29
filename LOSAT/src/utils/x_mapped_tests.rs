@@ -159,6 +159,32 @@ fn pool_fills_only_past_the_kept_bytes() {
     assert_eq!(pool.x_filled(10, 3), vec![3u8; 10]);
 }
 
+// `x_filled_room` (one job's bytes of a long database sequence, `StageWindow`): a buffer with room
+// for the longest read touches only what is read; of the pool's buffers with that room it is the one
+// that touched the fewest bytes among those that touched enough.
+#[test]
+fn pool_touches_only_the_filled_part_of_a_room() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    let (short, room) = (X_MAPPED_FROM / 8, X_MAPPED_FROM + 1);
+    let mut a = pool.x_filled_room(short, room, 3);
+    assert_eq!(a, vec![3u8; short]);
+    assert!(a.capacity() >= room);
+    let mut b = pool.x_filled_room(room, room, 4);
+    let (a_addr, b_addr) = (a.as_ptr(), b.as_ptr());
+    pool.give(&mut b);
+    pool.give(&mut a);
+    if X_MAPPED_ALLOCATOR {
+        let touched: Vec<usize> = pool.x_idle().iter().map(|&(_, _, t)| t).collect();
+        assert_eq!(touched.iter().sum::<usize>(), short + room);
+        let again = pool.x_filled_room(short - 1, room, 0);
+        assert_eq!(again.as_ptr(), a_addr);
+        assert_eq!(again, vec![3u8; short - 1]);
+        let long = pool.x_filled_room(short + 1, room, 0);
+        assert_eq!(long.as_ptr(), b_addr);
+        assert_eq!(long, vec![4u8; short + 1]);
+    }
+}
+
 // `x_filled_kept` and `x_keep` (a worker's database blocks, C4-3): below `X_MAPPED_FROM` the
 // worker's buffer is read again, filled only past its length, grown to exactly the length
 // asked; from `X_MAPPED_FROM` on the pool's buffer, which goes back to the pool, and the
@@ -320,4 +346,40 @@ fn give_says_whether_the_pool_kept_the_buffer() {
     assert_eq!(pool.give(&mut within), X_MAPPED_ALLOCATOR);
     assert_eq!(pool.x_idle_count(), usize::from(X_MAPPED_ALLOCATOR));
     assert_eq!(over.capacity() == 0, X_MAPPED_ALLOCATOR);
+}
+
+// A new buffer's bytes are zeros, also where its room held others, and where the kernel takes
+// MADV_POPULATE_WRITE (Linux 5.14 on) its whole pages are resident before a byte is written, none
+// past it.
+#[test]
+fn a_new_buffer_is_zeros_and_its_pages_are_resident() {
+    let page = 4096;
+    for length in [0, 1, page, 50 * page + 1000] {
+        let mut used = vec![7u8; 60 * page];
+        used.clear();
+        x_fill_new(&mut used, length);
+        assert_eq!(used.len(), length);
+        assert!(used.iter().all(|&byte| byte == 0), "{length}");
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+    {
+        let page = rustix::param::page_size();
+        let length = 50 * page;
+        let mut new = Vec::with_capacity(X_MAPPED_BYTES);
+        // Also where an arena's free chunk gave the room, with pages resident.
+        x_return_unused(new.as_ptr(), X_MAPPED_BYTES);
+        x_fill_new(&mut new, length);
+        let (start, len) = x_whole_pages(new.as_ptr(), length).expect("whole pages");
+        // The page at the buffer's end is touched by its last bytes.
+        let (from, to) = (start.addr(), start.addr() + len);
+        let resident = (from..to).step_by(page).filter(|&at| x_page_resident(at));
+        let resident = resident.count();
+        assert!(!x_page_resident(to + page));
+        let other = start.with_addr(to + 2 * page);
+        // SAFETY: a page of the buffer's room past its bytes; the advice changes no byte.
+        let known = unsafe {
+            rustix::mm::madvise(other, page, rustix::mm::Advice::LinuxPopulateWrite).is_ok()
+        };
+        assert_eq!(resident, if known { len / page } else { 0 });
+    }
 }

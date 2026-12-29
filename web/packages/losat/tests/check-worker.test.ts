@@ -1,4 +1,4 @@
-// The worker of a check (src/infra/reactor/check-worker.ts): what it says at its start, and its answer to a command. With a
+// The worker of checks (src/infra/reactor/check-worker.ts): what it says at its start, and its answer to a command. With a
 // stubbed worker scope, synchronous read and engine, and with the serial reactor of LOSAT_WEB_REACTORS where it is given.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -62,7 +62,9 @@ interface Check {
  * The checks and their workers. A check takes the worker that is ready; without one it waits for the first that is free: one
  * that ends its check, or a new one. Workers start one at a time. A worker lives as long as its engine can be trusted: it ends
  * with anything but a verdict. When no check waits, a worker whose engine's memory has grown ends too, as that memory comes back
- * only so, and one worker stays ready, a new one if need be.
+ * only so, and one worker stays ready, a new one if need be. One that the browser ends while it is ready is not replaced before
+ * the next check: a browser short of memory would end the next one too. Where the end of a worker cannot be seen
+ * (`CheckWorker.watched`), none stays: the next check would wait for good for one that has ended.
  */
 export class WorkerInputChecker implements SourceChecker {
   /** The checks that wait, in the order of asking. */
@@ -81,7 +83,10 @@ export class WorkerInputChecker implements SourceChecker {
     private readonly locks: LifeLocks | undefined = webLocks(),
   ) {}
 
-  /** Starts a worker for the first check, unless there is one. One that cannot start is no error here: the check starts its own. */
+  /**
+   * Starts a worker for the first check, unless there is one. One that cannot start is no error here: the check starts its own.
+   * Of no use where this thread is refused Web Locks: the worker would not stay.
+   */
   prepare(): void {
     if (this.workers === 0) this.start();
   }
@@ -157,7 +162,7 @@ export class WorkerInputChecker implements SourceChecker {
     if (next !== undefined) {
       worker.take(next);
       if (this.waiting.length > 0) this.start();
-    } else if (this.ready === undefined && !worker.grown) {
+    } else if (this.ready === undefined && worker.watched && !worker.grown) {
       this.ready = worker;
     } else {
       worker.end();
@@ -170,7 +175,7 @@ export class WorkerInputChecker implements SourceChecker {
     this.workers--;
     if (this.ready === worker) this.ready = undefined;
     // For the checks that wait, or for the next one.
-    if (this.ready === undefined) this.start();
+    else if (this.waiting.length > 0 || (this.ready === undefined && worker.watched)) this.start();
   }
 }
 
@@ -186,12 +191,14 @@ interface CheckWorkerEvents {
 }
 
 /**
- * One worker, with at most one check. The end of a worker that the browser ends before its script runs, or that has no life
- * lock, is not seen: every later start of a worker (startInTurn), or its check, then waits.
+ * One worker, with at most one check. The end of a worker that the browser ends before its script runs, or that is not
+ * `watched`, is not seen: every later start of a worker (startInTurn), or its check, then waits.
  */
 class CheckWorker {
   /** Whether the engine's memory is larger than at its start. */
   grown = false;
+  /** Whether its end is seen when the browser ends it: it holds a life lock, and this thread can wait for that. */
+  watched = false;
   private readonly worker: Worker;
   private running = false;
   private check: Check | undefined;
@@ -212,6 +219,7 @@ class CheckWorker {
         case 'started':
           this.running = true;
           if (answer.lifeLock !== undefined && locks !== undefined) {
+            this.watched = true;
             watchLife(locks, answer.lifeLock, this.over.signal, () => this.fail(new EngineStoppedError('The engine stopped: the browser ended its worker')));
           }
           return events.started();

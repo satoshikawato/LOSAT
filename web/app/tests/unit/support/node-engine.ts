@@ -87,7 +87,8 @@ export function engineSession(bytes: Uint8Array, openForCheck?: () => Promise<Re
   const module = new WebAssembly.Module(bytes as BufferSource);
   const engine = new NodeEngine(module);
   const instantiate = async () => (await instantiateSerial(module)).abi;
-  // The check and the scan of an input on an instance of their own, as in LOSAT Web, the rest on the shared one.
+  // The scan of an input on an instance of its own, as in LOSAT Web, and its check on one too, which a check's worker there keeps
+  // for the next; the rest on the shared one.
   const reactor = reopening(instantiate);
   let token = 0;
   let id = 0;

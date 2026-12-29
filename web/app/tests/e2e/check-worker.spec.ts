@@ -27,16 +27,20 @@ const GONE = {
 const HELD_BYTES = 1024 * 1024;
 const HELD = '/held-check';
 const HELD_START = '/held-check-start';
+/** What the script of a check's worker asks the site as it starts, where the test counts the starts. */
+const STARTED = '/check-worker-started';
+const REFUSED_LOCKS = "LockManager.prototype.request = () => Promise.reject(new DOMException('The request was denied.', 'SecurityError'));\n";
 
 /**
  * A site whose check worker holds each read of a large input until `release`: it asks the site again and again, and gives its
  * thread to nothing else meanwhile. The site serves the script so, as `page.route` does not see the script of a worker that
  * another worker starts, except in WebKit.
  */
-const test = base.extend<{ site: { readonly origin: string; readonly held: () => number; readonly release: () => void; readonly stop: () => Promise<void> } }>({
+const test = base.extend<{ site: { readonly origin: string; readonly held: () => number; readonly release: () => void; readonly stop: () => Promise<void>; readonly withoutLocks: () => () => number } }>({
   site: async ({}, use) => {
     const site = new DeployedSite(DIST);
-    const name = readdirSync(join(DIST, 'assets')).find((file) => /^check-worker-.*\.js$/.test(file))!;
+    const scriptOf = (worker: string) => readdirSync(join(DIST, 'assets')).find((file) => file.startsWith(`${worker}-`) && file.endsWith('.js'))!;
+    const name = scriptOf('check-worker');
     const gate =
       '{ const ask = (path) => { const request = new XMLHttpRequest(); request.open("GET", path, false); request.send(); return request.responseText; }; ' +
       'const read = FileReaderSync.prototype.readAsArrayBuffer; FileReaderSync.prototype.readAsArrayBuffer = function (blob) { ' +
@@ -53,6 +57,14 @@ const test = base.extend<{ site: { readonly origin: string; readonly held: () =>
       held: () => site.asked.filter((path) => path === HELD_START).length,
       release: () => void site.instead.set(HELD, answer('released')),
       stop: () => site.stop(),
+      withoutLocks: () => {
+        const start = `{ const request = new XMLHttpRequest(); request.open('GET', '${STARTED}', false); request.send(); }\n`;
+        for (const [script, first] of [[scriptOf('data-worker'), REFUSED_LOCKS], [name, REFUSED_LOCKS + start]] as const) {
+          site.instead.set(`/assets/${script}`, answer(first + readFileSync(join(DIST, 'assets', script), 'utf8'), 'text/javascript'));
+        }
+        site.instead.set(STARTED, answer(''));
+        return () => site.asked.filter((path) => path === STARTED).length;
+      },
     });
     await site.stop();
   },
@@ -175,4 +187,19 @@ test('inputs are checked after the site has gone, small and large ones', async (
   await oneOther(page, first);
   await paste(page, 'query', `${SMALL}ACGT\n`);
   await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+});
+
+// As in a browser that blocks the site's data (private-window.spec.ts). The end of a worker is not seen there, and the next
+// check would wait for good for a worker that has ended.
+test('a site that is refused Web Locks starts a worker for each check, and none before it', async ({ page, site }) => {
+  const starts = site.withoutLocks();
+  await navigate(page, `${site.origin}/`);
+  await described(page, 'search-panel', 'ready');
+  await program(page, 'blastn');
+  for (const [i, text] of [SMALL, `${SMALL}ACGT\n`, `${SMALL}ACGTACGT\n`].entries()) {
+    await paste(page, 'query', text);
+    await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+    // One that was prepared, or that stayed, would make it another number.
+    await expect.poll(starts).toBe(i + 1);
+  }
 });

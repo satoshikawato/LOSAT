@@ -5,8 +5,8 @@
 // serial reactor, separate from the Engine worker's, for the engine's describe/start/validate
 // (web/packages/losat/src/infra/reactor/control.ts), its name rule of compressed files and its reader of the letters of
 // records (letters.ts there); each index scan (scanner.ts) and each inflation of a compressed source or a downloaded Example
-// set (inflater.ts) runs on an instance of its own, dropped at its end, and the checks of inputs in workers of their own
-// (worker-checker.ts). This module is the worker's composition root.
+// set (inflater.ts) runs on an instance of its own, dropped at its end, and the checks of inputs run in workers that take one
+// after another (worker-checker.ts). This module is the worker's composition root.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeDataParts } from 'virtual:losat-fake-data';
 import {
@@ -75,8 +75,11 @@ if (ENGINE_ASSETS === null) {
         .finally(tell);
       compiled = loading;
       loading.then(
-        // A worker for the first check starts now: later the site may be gone, or hold another release.
-        () => checks.prepare(),
+        // A worker for the first check starts now: later the site may be gone, or hold another release. Not where this
+        // worker holds no lock: a check's worker would hold none either, and none is kept so (worker-checker.ts).
+        () => void session.lock.then((lock) => {
+          if (lock !== undefined) checks.prepare();
+        }),
         // A module that failed to load is loaded again by the next use.
         () => {
           if (compiled === loading) compiled = undefined;
@@ -88,8 +91,8 @@ if (ENGINE_ASSETS === null) {
   const instantiate = async (): Promise<ReactorAbi> => (await instantiateSerial(await module())).abi;
   // The shared instance serves the control calls, the name rule and the reader of letters. An inflation and a scan take
   // an instance of their own, from the same compiled module, and let it go at their end: what they grew in the linear
-  // memory (a zstd window of up to 128 MiB; the records) cannot shrink, and goes with it. The checks of inputs take theirs
-  // in workers, as the one call of the engine for a check can last a minute, in which its thread answers nothing.
+  // memory (a zstd window of up to 128 MiB; the records) cannot shrink, and goes with it. The checks of inputs run on
+  // those of their workers, as the one call of the engine for a check can last a minute, in which its thread answers nothing.
   const reactor: () => Promise<ReactorAbi> = reopening(instantiate);
   scanner = new ReactorScanner(instantiate);
   const reactorInflater = new ReactorInflater(reactor, instantiate);
@@ -107,8 +110,9 @@ if (ENGINE_ASSETS === null) {
 // the page watches to learn that this worker ended, and the calls that need the storage, the saved Example sets or the
 // saved counts wait for them (serve.ts, DATA_WORKER_NEEDS in methods.ts). The stores of saved copies open once the
 // session has reached the storage, before the check of its own directory (session-parts.ts, saved-store.ts).
+const session = beginDataSession({ token, locks, opfs: opfsAccess });
 const parts = sessionParts(
-  beginDataSession({ token, locks, opfs: opfsAccess }),
+  session,
   { scanner, inflater, checker, letters, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
   {
     examples: () => opfsExampleStore(heldLocks()),

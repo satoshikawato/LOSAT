@@ -453,6 +453,17 @@ fn a_title_warns_of_a_synonym_that_is_another_records() {
     // The held report of both shows the first alone.
     assert_eq!(warnings(15), "");
     assert_eq!(warnings(6), "");
+    // A run of one batch follows its reports for these alone.
+    let one_batch = Run {
+        outfmts: &[5],
+        subject: true,
+        dust: false,
+        batch_size: 1000,
+        range: None,
+        queries: &queries,
+        subjects: &subjects,
+    };
+    assert_eq!(read(&one_batch).warnings, lines);
     let [first, second] = queries;
     let spaced = [first, titled("lcl|o", 55, &[]), second];
     let found = read_subject(&[15], &spaced, &subjects);

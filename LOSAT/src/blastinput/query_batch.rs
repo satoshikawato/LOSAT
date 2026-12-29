@@ -2512,11 +2512,12 @@ pub(crate) struct SubjectFinds {
     /// Of `finds`, the records whose id a later batch's query has, in a run that LOSAT follows only
     /// where no report shows them (`unfollowed`), ascending.
     unshown: Vec<u32>,
-    /// The queries found (the scope's numbers) whose Seq-loc id NCBI's Seq-aligns write with the
-    /// type of a Seq-id read before it (`QueryScopes::gives_other_type`), in a run that writes them
-    /// (outfmt 8, 9, 11 and 12), each with the id that the refusal of its hits names
-    /// (`unfollowed`).
+    /// The queries read (the scope's numbers) whose Seq-loc id NCBI's Seq-aligns write with the
+    /// type of a Seq-id read before it (`QueryScopes::gives_other_type`), and the records whose own
+    /// id they write so, in a run that writes them (outfmt 8, 9, 11 and 12), each with the id that
+    /// the refusal of its hits names (`unfollowed`).
     retyped: Vec<(usize, crate::seqid::ParsedSeqId)>,
+    retyped_records: Vec<(u32, crate::seqid::ParsedSeqId)>,
 }
 
 impl SubjectFinds {
@@ -2640,6 +2641,15 @@ impl SubjectFinds {
         // The Seq-ids of each query at hand, and its Seq-loc id.
         let ids_of = |item: usize| record(item).and_then(|query| query.own_ids());
         let best_of = |item: usize| Some(&ids_of(item)?.best);
+        // Of two types under one handle NCBI writes the one that was read first for both.
+        let retyped = |id: &crate::seqid::ParsedSeqId| {
+            seq_aligns && scopes.is_some_and(|scopes| scopes.gives_other_type(id))
+        };
+        if seq_aligns {
+            let read = (from..read.end).filter_map(|item| Some((item, best_of(item)?)));
+            let read = read.filter(|(_, id)| retyped(id));
+            (resolved.retyped).extend(read.map(|(item, id)| (item, id.clone())));
+        }
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
         type Refusal = (Option<usize>, crate::seqid::ParsedSeqId);
@@ -2668,22 +2678,14 @@ impl SubjectFinds {
                 }
             };
             let ids = subject.bioseq_ids();
-            // Of two types under one handle NCBI writes the one that was read first for both, also of a
-            // record's own id: followed only where no Seq-align has the record.
-            let retyped = seq_aligns
-                && scopes
-                    .is_some_and(|scopes| scopes.gives_other_type(ids, subject.alignment_id()));
+            if retyped(subject.alignment_id()) {
+                let id = subject.alignment_id().clone();
+                resolved.retyped_records.push((index, id));
+            }
             if is_itself(subject.alignment_id())
                 && (subject.display_other_id())
                     .is_none_or(|id| is_itself(id) || !queries.finds_id(id))
             {
-                if retyped {
-                    resolved.asks_always = true;
-                    resolved.finds.push(index);
-                    resolved.named.push(subject.alignment_id().clone());
-                    resolved.unshown.push(index);
-                    continue;
-                }
                 note_moved(&mut resolved);
                 continue;
             }
@@ -2929,14 +2931,6 @@ impl SubjectFinds {
                 continue;
             }
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
-            if let (Some(item), Some(query), true) = (item, query, own && seq_aligns) {
-                if scopes.is_some_and(|scopes| scopes.gives_other_type(ids, &query.best)) {
-                    resolved.retyped.push((item, named.clone()));
-                }
-            }
-            if retyped {
-                resolved.unshown.push(index);
-            }
             resolved.finds.push(index);
             resolved.named.push(named);
             resolved.asks_always |= own || repeats_later;
@@ -3053,8 +3047,8 @@ impl SubjectFinds {
     }
 
     /// LOSAT's refusal of the reports of `hit_lists`, the pairs of a searched query and a record that
-    /// a batch's reports show, where one is of a record that it follows only unshown (`unshown`) or of
-    /// a query of `retyped`, or where a report of a batch before may have shown such a record
+    /// a batch's reports show, where one is of a record that it follows only unshown (`unshown`) or
+    /// has an id of `retyped`, or where a report of a batch before may have shown such a record
     /// (`shown_before`, of its subject index), which a later batch's query is read as from then on:
     /// as itself, or as a query where the run keeps no find of its reports
     /// (`QueryScopes::with_record_finds`).
@@ -3065,13 +3059,14 @@ impl SubjectFinds {
         scopes: &QueryScopes,
         program: &str,
     ) -> Option<anyhow::Error> {
-        if self.unshown.is_empty() && self.retyped.is_empty() {
+        if self.unshown.is_empty() && !self.is_retyped() {
             return None;
         }
         let before = (self.unshown.iter().copied()).find(|&record| shown_before(record));
         let refused = |(query, record): (usize, u32)| {
             let unshown = self.unshown.binary_search(&record).ok();
-            (unshown.and_then(|_| self.named(record))).or_else(|| self.retyped_id(query, scopes))
+            (unshown.and_then(|_| self.named(record)))
+                .or_else(|| self.retyped_id((query, record), scopes))
         };
         let named = match before {
             Some(record) => self.named(record),
@@ -3082,25 +3077,38 @@ impl SubjectFinds {
         ))
     }
 
-    /// The id that the refusal of a hit of the searched query `query` names, where it is of `retyped`.
-    fn retyped_id(&self, query: usize, scopes: &QueryScopes) -> Option<&crate::seqid::ParsedSeqId> {
+    /// Whether a Seq-align would have an id of `retyped`.
+    fn is_retyped(&self) -> bool {
+        !(self.retyped.is_empty() && self.retyped_records.is_empty())
+    }
+
+    /// The id that the refusal of the hit of the searched query `query` on the record `record` names,
+    /// where one of the two is of `retyped`.
+    fn retyped_id(
+        &self,
+        (query, record): (usize, u32),
+        scopes: &QueryScopes,
+    ) -> Option<&crate::seqid::ParsedSeqId> {
+        let records = &self.retyped_records;
+        if let Ok(at) = records.binary_search_by_key(&record, |&(at, _)| at) {
+            return Some(&records[at].1);
+        }
         (self.retyped.iter())
             .find(|&&(item, _)| scopes.holder_of(item) == HolderRecord::Searched(query))
             .map(|(_, named)| named)
     }
 
-    /// [`Self::unfollowed`] of hits that a report shows without a lookup of their records: of
-    /// `queries`, the searched queries that have one.
+    /// [`Self::unfollowed`] of the pairs `hits` that a report shows without a lookup of their records.
     pub(crate) fn retyped_refusal(
         &self,
-        mut queries: impl Iterator<Item = usize>,
+        mut hits: impl Iterator<Item = (usize, u32)>,
         scopes: &QueryScopes,
         program: &str,
     ) -> Option<anyhow::Error> {
-        if self.retyped.is_empty() {
+        if !self.is_retyped() {
             return None;
         }
-        let named = queries.find_map(|query| self.retyped_id(query, scopes))?;
+        let named = hits.find_map(|hit| self.retyped_id(hit, scopes))?;
         Some(crate::seqid::id_scope::subject_find_refusal(named, program))
     }
 
@@ -3124,6 +3132,10 @@ impl SubjectFinds {
             .filter(|&&(at, _)| at as usize == subject)
             .map(|(_, id)| (0, id.clone()));
         let moved: Vec<_> = moved.collect();
+        let retyped_records: Vec<_> = (self.retyped_records.iter())
+            .filter(|&&(at, _)| at as usize == subject)
+            .map(|(_, id)| (0, id.clone()))
+            .collect();
         match named {
             Some(named) => Self {
                 finds: vec![0],
@@ -3135,6 +3147,7 @@ impl SubjectFinds {
                 moved,
                 asks_always: self.asks_always,
                 retyped: self.retyped.clone(),
+                retyped_records,
                 unshown: (self.unshown.iter())
                     .filter(|&&unshown| unshown as usize == subject)
                     .map(|_| 0)
@@ -3145,6 +3158,7 @@ impl SubjectFinds {
                 asks_always: !moved.is_empty(),
                 moved,
                 retyped: self.retyped.clone(),
+                retyped_records,
                 ..Self::default()
             },
         }
@@ -4616,15 +4630,11 @@ impl QueryScopes {
         types.mixed().is_some()
     }
 
-    /// Whether NCBI writes the handle of the Seq-id `id` of a query with another type than its own,
-    /// which the ids `record` of a `-subject` record or of one before gave its info
+    /// Whether NCBI writes the handle of the Seq-id `id` of a `-subject` record or a query with another
+    /// type than its own, which one read before it gave its info
     /// (`mask_handle::InfoTypes::gives_other_type`; the scope reads the records before the queries).
-    fn gives_other_type(
-        &self,
-        record: &[crate::seqid::ParsedSeqId],
-        id: &crate::seqid::ParsedSeqId,
-    ) -> bool {
-        self.lock_types().gives_other_type(record, id)
+    fn gives_other_type(&self, id: &crate::seqid::ParsedSeqId) -> bool {
+        self.lock_types().gives_other_type(id)
     }
 
     fn lock_types(&self) -> std::sync::MutexGuard<'_, crate::seqid::mask_handle::InfoTypes> {
@@ -6986,7 +6996,8 @@ impl QueryBatches {
             self.stop_at_refused_find(query, error);
         }
         // No batch is reported before the stop: no find is read.
-        (!finds.is_empty() && !self.starts.is_empty()).then_some(finds)
+        let read = !finds.is_empty() || finds.is_retyped();
+        (read && !self.starts.is_empty()).then_some(finds)
     }
 
     /// Stops the run at the batch of its searched query `query` with `error`, LOSAT's refusal of a

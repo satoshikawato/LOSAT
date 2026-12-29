@@ -3407,7 +3407,7 @@ fn an_untitled_record_that_a_later_batchs_query_is_read_as_is_refused() {
 // Fuzz s3e 1069: NCBI writes a record's own Seq-align id with the type of the first Seq-id of its
 // info, here an earlier record's: the reports of Seq-aligns that show the record are refused.
 #[test]
-fn a_record_whose_own_id_has_another_records_type_is_followed_unshown() {
+fn an_id_with_another_records_type_refuses_the_seq_aligns_that_have_it() {
     use crate::report::query_bioseq::FoundWriter::{Annots, Table};
     let queries = b">dbj|KCW99999.1| a\nMKVLA\n>lcl|b b\nMKW\n";
     let record = b">dbj|KCW99999| s\nMKVLAM\n";
@@ -3417,10 +3417,12 @@ fn a_record_whose_own_id_has_another_records_type_is_followed_unshown() {
     let genbank = &b">gb|KCW88888| r\nMKV\n"[..];
     assert!(refused(Annots, &[genbank]));
     assert!(!refused(Table(None), &[genbank]));
+    // So is the query that shares the info of a record that is no find.
+    assert!(refused(Annots, &[&b">gb|KCW88888.1| r\nMKV\n"[..]]));
     for beside in [
         &[][..],
         &[&b">dbj|KCW88888| r\nMKV\n"[..]],
-        &[&b">gb|KCW88888.1| r\nMKV\n"[..]],
+        &[&b">gb|KCW88888.2| r\nMKV\n"[..]],
     ] {
         assert!(!refused(Annots, beside));
     }
@@ -3450,16 +3452,22 @@ fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
     assert!(refuses(&[], &[3]));
     let none = SubjectFinds::default();
     assert!((none.unfollowed([(0, 0)], |_| true, scopes, "BLASTN")).is_none());
-    // A query whose id has another type in the Seq-aligns refuses each of its hits, no other's.
+    // A query whose id has another type in the Seq-aligns refuses each of its hits, no other's, as
+    // does such a record.
+    let id = || name.believed().unwrap().best.clone();
     let retyped = SubjectFinds {
         finds: vec![1],
-        named: vec![name.believed().unwrap().best.clone()],
-        retyped: vec![(2, name.believed().unwrap().best.clone())],
+        named: vec![id()],
+        retyped: vec![(2, id())],
+        retyped_records: vec![(5, id())],
         ..SubjectFinds::default()
     };
     for (finds, hit, refused) in [
         (&retyped, (2, 7), true),
         (&retyped, (1, 1), false),
+        (&retyped, (1, 5), true),
+        (&retyped.of_one(5), (1, 0), true),
+        (&retyped.of_one(7), (1, 0), false),
         (&retyped.of_one(1), (2, 0), true),
         (&retyped.of_one(7), (2, 0), true),
     ] {

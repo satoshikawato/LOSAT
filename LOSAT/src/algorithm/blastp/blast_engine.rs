@@ -13418,9 +13418,10 @@ fn check_subject_finds(
         .flat_map(|query| (of_query(query).into_iter()).map(move |(record, ..)| (query, record)))
         .map(|(query, record)| (first + query, record));
     // Outfmt 8, 9 and 12 write the ids of hits that no lookup asks for.
-    let listed = (hit_lists.iter().enumerate())
-        .filter(|(_, hit_list)| !listed_hits(hit_list.as_ref()).is_empty())
-        .map(|(query, _)| first + query);
+    let listed = (hit_lists.iter().enumerate()).flat_map(|(query, hit_list)| {
+        let hits = listed_hits(hit_list.as_ref()).iter();
+        hits.map(move |hsp_list| (first + query, hsp_list.oid))
+    });
     let program = args.app.name();
     if let Some(refusal) = (finds.unfollowed(shown, |_| false, scopes.run(), program))
         .or_else(|| finds.retyped_refusal(listed, scopes.run(), program))

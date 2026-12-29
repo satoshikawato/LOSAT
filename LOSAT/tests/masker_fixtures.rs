@@ -3444,6 +3444,15 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a subject Bioseq whose title LOSAT's makeblastdb does not make either (it refuses that Bioseq as an entry of its own, or ends there)",
     },
+    // Line RG-F3, part of #2021: a -subject Bioseq named by a giim id ends NCBI's search setup.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_giim_6",
+        kind: "NotCovered",
+        ncbi_status: 3,
+        ncbi_err: "Cannot resolve gim|5: unknown",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
     // Line RG-F3, part of #2021: gb|AB000001.1| and emb|AB000001.1| in one -subject Bioseq.
     RefusedRow {
         program: "blast_formatter",

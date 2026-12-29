@@ -6597,6 +6597,12 @@ pub(super) fn lookup_plan<'p, 'a>(
     let Some(members) = members else {
         return Ok(None);
     };
+    // A `giim` id has a new handle at each lookup, which no place holds: NCBI's search setup ends at
+    // a `-subject` Bioseq that it names. The lookups then answer or refuse as without the order.
+    let mut ids = subjects.iter().flat_map(|bioseq| bioseq.ids());
+    if ids.any(|id| matches!(id, ParsedSeqId::Giim(_))) {
+        return Ok(None);
+    }
     let prefetched = match prefetches {
         true => prefetch_reads(sets, alignments, inputs.formats())?,
         false => None,

@@ -7684,23 +7684,23 @@ fn describe_by_others(
     scope: &ScopeBioseqs<'_, '_>,
     (table, protein_subjects): ((ReportSort, bool, usize), bool),
 ) -> Result<()> {
-    let of_request = |at: usize| {
-        matches!(
-            sources[at],
-            SubjectSource::Bioseq(_) | SubjectSource::Query(_)
-        )
-    };
-    if table.2 == 0 || !(0..sources.len()).any(of_request) {
+    if table.2 == 0 {
         return Ok(());
     }
-    // The sources without lines of their own whose line shows their own title.
-    let mut own = vec![false; sources.len()];
+    // The sources without lines of their own whose line shows their own title, and those that are
+    // no Bioseq of the request.
+    let mut own: Vec<bool> = (sources.iter())
+        .map(|source| !matches!(source, SubjectSource::Bioseq(_) | SubjectSource::Query(_)))
+        .collect();
     for pq in planned {
+        if pq.runs.iter().all(|&at| own[at as usize]) {
+            continue;
+        }
         let mut others = Vec::new();
         for (i, align) in pq.aligns.iter().enumerate() {
             let run = pq.subject_of(i) as usize;
             let at = pq.runs[run] as usize;
-            if own[at] || !of_request(at) {
+            if own[at] {
                 continue;
             }
             let lined = scope.deflines_field(&sources[at]).is_some();

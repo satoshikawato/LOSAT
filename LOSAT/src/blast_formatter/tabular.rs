@@ -660,6 +660,9 @@ pub(super) struct QueryEntry<'r> {
     /// Whether the query is a Bioseq of the request's queries (`QueryEntry::new`, never given as
     /// a location), whose result's id is its best id (`QueryEntry::seq_ids`).
     request_bioseq: bool,
+    /// The index of the `-subject` Bioseq that a row's or a block's query id finds once a title
+    /// bound it (`QueryLookups::taken_query`).
+    of_subject: Option<usize>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
@@ -730,6 +733,7 @@ impl<'r> QueryEntry<'r> {
             loaded: None,
             location: None,
             request_bioseq: true,
+            of_subject: None,
         }
     }
 
@@ -753,6 +757,13 @@ impl<'r> QueryEntry<'r> {
             location: None,
             ..self.clone()
         }
+    }
+
+    /// The Bioseq of the request that is the query of the index `at` that `QueryLookups::entry`
+    /// gives; none for a database sequence.
+    pub(super) fn key(&self, at: usize) -> Option<BioseqKey> {
+        let key = (self.of_subject).map_or(BioseqKey::Query(at), BioseqKey::Subject);
+        self.bioseq().map(|_| key)
     }
 
     /// The query's Bioseq in the request (`None` for a query given as a location).
@@ -810,6 +821,8 @@ impl<'r> QueryEntry<'r> {
             loaded: None,
             location: Some(id.clone()),
             request_bioseq: false,
+            of_subject: None,
+            of_subject: None,
         }
     }
 
@@ -2827,7 +2840,10 @@ impl<'r> QueryLookups<'r> {
         };
         let sequence = ScopeSequence::Bioseq(scope.subjects[at].place());
         let row = *self.row_of.entry(sequence).or_insert_with(|| {
-            self.rows.push(QueryEntry::new(scope.subjects[at], believe));
+            self.rows.push(QueryEntry {
+                of_subject: Some(at),
+                ..QueryEntry::new(scope.subjects[at], believe)
+            });
             self.rows.len() - 1
         });
         scope.queries.len() + row
@@ -6899,6 +6915,7 @@ fn database_query<'r>(
         loaded: Some(subject.clone()),
         location: None,
         request_bioseq: false,
+        of_subject: None,
     })
 }
 
@@ -8898,10 +8915,7 @@ pub(super) fn row_keys(
     (q_idx, query): (usize, &QueryEntry<'_>),
     source: &SubjectSource,
 ) -> [Option<BioseqKey>; 2] {
-    [
-        query.bioseq().map(|_| BioseqKey::Query(q_idx)),
-        BioseqKey::of_subject(source),
-    ]
+    [query.key(q_idx), BioseqKey::of_subject(source)]
 }
 
 /// The row's sequence of the Bioseq of `map` (`RowSequence`).

@@ -5584,11 +5584,8 @@ fn validate_object_hits<'r>(
                 // Each row's Bioseq of the request (`BioseqKey`, as `row_keys`): the block's
                 // query, a query row of another sequence (`SeqKey::Row`), a subject's.
                 let bioseq_of = |seq: SeqKey| match seq {
-                    SeqKey::Query => block_query.bioseq().map(|_| BioseqKey::Query(pq.block)),
-                    SeqKey::Row(at) => lookups
-                        .entry(queries, at as usize)
-                        .bioseq()
-                        .map(|_| BioseqKey::Query(at as usize)),
+                    SeqKey::Query => block_query.key(pq.block),
+                    SeqKey::Row(at) => (lookups.entry(queries, at as usize)).key(at as usize),
                     SeqKey::Subject(s_idx) => pq
                         .runs
                         .get(s_idx as usize)

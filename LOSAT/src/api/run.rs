@@ -1952,7 +1952,8 @@ pub(super) fn records(
     let mut ranks: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     let mut query_ids = vec![None; inputs.query.len()];
     let mut subject_ids = vec![None; inputs.subject.len()];
-    hits.into_iter()
+    let mut records: Vec<HspRecord> = hits
+        .into_iter()
         .enumerate()
         .map(|(index, record)| {
             let hit = &record.hit;
@@ -2038,7 +2039,11 @@ pub(super) fn records(
                 subject_aligned: taken_row(record.subject_seq),
             }
         })
-        .collect()
+        .collect();
+    // Collected in the hit list's own buffer, whose items are larger and which its growth left
+    // with room: a caller that keeps the records would hold that room too.
+    records.shrink_to_fit();
+    records
 }
 
 /// Runs the search and gathers the report of each requested `-outfmt` value, the HSP records,

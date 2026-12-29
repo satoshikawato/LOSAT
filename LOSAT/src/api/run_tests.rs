@@ -1412,6 +1412,8 @@ fn the_records_take_the_rows_of_the_hit_lists() {
         .unwrap();
         for list in &mut searched.hits {
             let list = Arc::get_mut(list).expect("the search has dropped its hit list");
+            // With room, as the growth of a longer list leaves it: the records keep none of it.
+            list.reserve(16);
             for hit in list.iter_mut() {
                 // Without spare room, which the records give back (`taken_row`).
                 hit.query_seq.as_mut().unwrap().shrink_to_fit();
@@ -1433,6 +1435,7 @@ fn the_records_take_the_rows_of_the_hit_lists() {
             )
             .unwrap();
         let hsps = &finished.hsps;
+        assert_eq!(hsps.capacity(), hsps.len(), "{name}: room in the records");
         let taken = letters_at(hsps.iter().map(|hsp| &hsp.query_aligned));
         assert_eq!(taken, query_rows, "{name}: query rows");
         let taken = letters_at(hsps.iter().map(|hsp| &hsp.subject_aligned));

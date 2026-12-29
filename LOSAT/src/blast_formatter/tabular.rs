@@ -1667,10 +1667,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let unpacked = self.handles.as_ref().map(|held| held.borrow().clone());
         let mut scope = SubjectScope::new(self.subjects, plan.members.clone(), first, unpacked);
         let queries_answer = |id: &ParsedSeqId, blockers: NameBlockers<'_>| {
-            (self.queries_holding_keys(&OwnKeys::of(id), id, blockers)).is_some()
+            self.queries_holding_keys(&OwnKeys::of(id), id, blockers)
         };
+        let queries: Vec<_> = self.queries.iter().map(QueryEntry::bioseq).collect();
         let request = super::subject_scope::Request {
             subjects: self.subjects,
+            queries: &queries,
             queries_answer: &queries_answer,
             others_answer: &|id, blockers| {
                 found_alone(&self.subject_ids, self.subjects, id, blockers)
@@ -1885,6 +1887,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.with_blockers(|blockers| {
             subject_finds(&self.subject_ids, self.subjects, own, id, blockers)
         })
+    }
+
+    /// Whether the report looks up a Seq-id that a title bound to a Bioseq which LOSAT does not
+    /// follow ([`SubjectScope::hides_a_find`]).
+    pub(super) fn hides_a_find(&self) -> bool {
+        (self.subject_scope.as_ref()).is_some_and(SubjectScope::hides_a_find)
     }
 
     /// Whether the object's `-subject` Bioseqs are found in the order of NCBI's lookups.
@@ -6572,9 +6580,14 @@ pub(super) fn lookup_plan<'p, 'a>(
             .collect(),
         false => Vec::new(),
     };
+    let blocks = match rows {
+        ScopeRows::Pairwise(_) => queries.iter().filter_map(|query| query.best_id()).collect(),
+        ScopeRows::Fields(_) => Vec::new(),
+    };
     Ok(Some(LookupPlan {
         members,
         prefetched,
+        blocks,
         locations: request
             .queries
             .seq_locs()
@@ -6680,7 +6693,8 @@ pub(super) fn located_queries<'r>(
                 SubjectScope::new(subjects, plan.members.clone(), first, handles.clone());
             let request = super::subject_scope::Request {
                 subjects,
-                queries_answer: &|_, _| false,
+                queries: &[],
+                queries_answer: &|_, _| None,
                 others_answer: &|id, blockers| found_alone(&index, subjects, id, blockers),
             };
             let located = scope.replay(&request, &plan)?;

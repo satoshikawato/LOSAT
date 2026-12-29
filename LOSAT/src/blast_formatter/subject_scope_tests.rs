@@ -124,7 +124,8 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     let subjects = bioseqs(&set);
     let request = Request {
         subjects: &subjects,
-        queries_answer: &|_, _| false,
+        queries: &[],
+        queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
     let (gb, named, xp) = (
@@ -160,7 +161,8 @@ fn a_length_read_asks_all_and_binds_nothing() {
     let subjects = bioseqs(&set);
     let request = Request {
         subjects: &subjects,
-        queries_answer: &|_, _| false,
+        queries: &[],
+        queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
     let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
@@ -176,7 +178,8 @@ fn a_length_read_asks_all_and_binds_nothing() {
     let subjects = bioseqs(&set);
     let request = Request {
         subjects: &subjects,
-        queries_answer: &|_, _| false,
+        queries: &[],
+        queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
     let (gb, named, pir) = (id("gb||AB12"), id("gb|AB000004|AB12"), id("pir|AB12|"));
@@ -213,7 +216,8 @@ fn a_lookup_after_a_pick_by_address_depends_on_it() {
     let subjects = bioseqs(&set);
     let request = Request {
         subjects: &subjects,
-        queries_answer: &|_, _| false,
+        queries: &[],
+        queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
     let mut later = SubjectScope::new(&subjects, all(&subjects), false, None);
@@ -231,35 +235,70 @@ fn a_lookup_after_a_pick_by_address_depends_on_it() {
     );
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3158-3205
-// `-outfmt 0` to `4`: a title that NCBI makes of a Bioseq's annotations binds each Seq-id that the
-// Bioseq holds or matches and that no lookup asked before; where such a Seq-id finds another
-// Bioseq later, the order of the lookups is not followed.
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3138-3205
+// `-outfmt 0` to `4`: a title that NCBI makes of a Bioseq's annotations binds to it each Seq-id that
+// the Bioseq holds or that one of its ids matches in reverse, where no lookup bound it before.
 #[test]
 fn a_title_made_of_annotations_binds_the_ids_not_asked_before() {
     let set = bioseq_set(&[GB_1, &format!("{NAMED}, {REF}"), CHAIN_A]);
     let subjects = bioseqs(&set);
     let request = Request {
         subjects: &subjects,
-        queries_answer: &|_, _| false,
+        queries: &[],
+        queries_answer: &|_, _| None,
         others_answer: &|_, _| None,
     };
-    let (gb, xp) = (id("gb|AB000001.1|"), id("ref|XP_000002.1|"));
+    let (gb, bare) = (id("gb|AB000001.1|"), id("gb|AB000001|"));
     let one = |at| Some(Some(Finds::One(at)));
-    for (asked_before, binds) in [(false, true), (true, false)] {
+    for (asked_before, found) in [(false, 1), (true, 0)] {
         let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
         if asked_before {
             assert_eq!(scope.look(&request, &gb, Read::Handle), one(0));
         }
-        scope.title(&request, one(1));
-        assert_eq!(scope.look(&request, &xp, Read::Handle), one(1));
-        assert!(!scope.title_binds);
-        // Of all the Bioseqs, the first added.
-        assert_eq!(scope.look(&request, &gb, Read::Prefetch), one(0));
-        assert_eq!(scope.title_binds, binds);
+        scope.title(&request, TitleSource::Subject(1));
+        // The first Bioseq's own id too, where no lookup bound it before.
+        assert_eq!(scope.look(&request, &gb, Read::Prefetch), one(found));
+        assert!(!scope.hides_a_find());
+    }
+    // An id that no Bioseq holds has a handle before its lookup only where an earlier object of
+    // the archive made one.
+    for first in [true, false] {
+        let mut scope = SubjectScope::new(&subjects, all(&subjects), first, None);
+        scope.title(&request, TitleSource::Subject(1));
+        assert!(scope.look(&request, &bare, Read::Prefetch).is_some());
+        assert_eq!(scope.hides_a_find(), !first);
     }
     // A PDB id gives the title without the annotations.
     let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
-    scope.title(&request, one(2));
+    scope.title(&request, TitleSource::Subject(2));
     assert!(scope.titled.is_empty());
+}
+
+// The title of a query Bioseq binds an id of a later query: NCBI's report shows the first of them
+// for the second, which LOSAT refuses. An id that the report asked before keeps its query.
+#[test]
+fn a_title_of_a_query_hides_a_later_query() {
+    let set = bioseq_set(&[NAMED, "genbank { accession \"AB000001\" }", REF]);
+    let bioseqs = bioseqs(&set);
+    let queries = [Some(bioseqs[0]), Some(bioseqs[1])];
+    let (named, bare) = (id("gb|AB000001.1|NAMEX"), id("gb|AB000001|"));
+    let request = Request {
+        subjects: &bioseqs[2..],
+        queries: &queries,
+        queries_answer: &|asked, _| {
+            let holds = |query: &Option<Bioseq<'_>>| query.unwrap().ids().any(|id| id == asked);
+            queries.iter().position(holds).map(Finds::One)
+        },
+        others_answer: &|_, _| None,
+    };
+    for asked_before in [false, true] {
+        let mut scope = SubjectScope::new(request.subjects, vec![0], true, None);
+        if asked_before {
+            assert_eq!(scope.look(&request, &bare, Read::Handle), Some(None));
+        }
+        assert_eq!(scope.look(&request, &named, Read::Handle), Some(None));
+        scope.title(&request, TitleSource::Query(0));
+        assert_eq!(scope.look(&request, &bare, Read::Handle), Some(None));
+        assert_eq!(scope.hides_a_find(), !asked_before);
+    }
 }

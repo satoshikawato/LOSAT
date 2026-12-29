@@ -1730,6 +1730,11 @@ pub(super) fn print_object(
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     let plan = plan(&scope.subject_ids)?;
     scope.follow_order(plan.as_ref(), subject_scope, inputs.loaders.first_object());
+    if scope.hides_a_find() {
+        return Err(refused(
+            "a Seq-id that the title of a sequence of the request without a title binds to it",
+        ));
+    }
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 

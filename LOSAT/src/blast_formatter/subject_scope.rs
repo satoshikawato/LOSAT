@@ -22,7 +22,7 @@ use crate::report::tabular::{TabularField, TabularSpec};
 use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row_scores};
 use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
 use crate::seqid::id_scope::Finds;
-use crate::seqid::mask_handle::{pdb_normalized, UnpackedAccessions};
+use crate::seqid::mask_handle::{handle_tree, pdb_normalized, UnpackedAccessions};
 use crate::seqid::model::PdbSeqId;
 use crate::seqid::relation::{
     weak_match_holds_with, AddedHandles, NameBlockers, RecordPlaces, ScopeIndex,
@@ -164,6 +164,9 @@ pub(super) struct LookupPlan<'p, 'a> {
     pub(super) prefetched: Option<Vec<&'a ParsedSeqId>>,
     /// The Seq-ids of the query locations, one per result set (none for query Bioseqs).
     pub(super) locations: Vec<&'a ParsedSeqId>,
+    /// The Seq-id of the result of each query Bioseq (`QueryEntry::result_id`), where the report
+    /// makes titles.
+    pub(super) blocks: Vec<&'a ParsedSeqId>,
     pub(super) sets: &'p [std::ops::Range<usize>],
     pub(super) alignments: &'p [V<'a>],
     /// The number of subjects whose Seq-aligns the rows reach (`PruneSeqalign`).
@@ -339,9 +342,11 @@ enum Read {
 /// What a lookup of [`SubjectScope`] reads besides its state.
 pub(super) struct Request<'h, 'r> {
     pub(super) subjects: &'h [Bioseq<'r>],
-    /// Whether a query Bioseq, which NCBI's scope asks for first, answers a Seq-id at the handles'
+    /// The query Bioseqs of the request, by query (none for query locations).
+    pub(super) queries: &'h [Option<Bioseq<'r>>],
+    /// The query Bioseqs, which NCBI's scope asks for first, that answer a Seq-id at the handles'
     /// unpacked accessions of the lookup.
-    pub(super) queries_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> bool,
+    pub(super) queries_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> Option<Finds>,
     /// What a Seq-id which no member of the scope answers finds among the other `-subject` Bioseqs
     /// ([`LookupPlan::members`]).
     pub(super) others_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> Option<Finds>,
@@ -396,11 +401,47 @@ pub(super) struct SubjectScope {
     /// Whether the prefetch of a [`Self::replay`] bound every subject id that it read to one
     /// `-subject` Bioseq or to the queries', which answer it.
     prefetch_bound: bool,
-    /// The [`untitled`] `-subject` Bioseqs whose titles the report has made.
-    titled: Vec<usize>,
-    /// Whether such a title came before the first lookup of a Seq-id that the Bioseq holds or
-    /// matches and that found another one: NCBI's title binds the Seq-id to its Bioseq.
-    title_binds: bool,
+    /// The [`untitled`] Bioseqs whose titles the report has made.
+    titled: FxHashSet<TitleSource>,
+    /// The Seq-ids of the request's Bioseqs that a title can bind ([`Self::title`]), made by the
+    /// first title: by accession ([`accession_key`]).
+    by_accession: Option<FxHashMap<(u8, Vec<u8>), Vec<ParsedSeqId>>>,
+    /// The handles that a title bound to a Bioseq that the report's lookup of a query or of a
+    /// subject does not give: the queries are asked first there.
+    hidden: FxHashSet<FoundKey>,
+    /// Whether the report looked one of them up ([`Self::hides_a_find`]).
+    hides: bool,
+}
+
+/// A Bioseq of the request whose title a report makes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum TitleSource {
+    /// The `-subject` Bioseq at this index.
+    Subject(usize),
+    /// The query Bioseq of this query.
+    Query(usize),
+}
+
+impl TitleSource {
+    fn bioseq<'r>(self, request: &Request<'_, 'r>) -> Option<Bioseq<'r>> {
+        match self {
+            TitleSource::Subject(at) => Some(request.subjects[at]),
+            TitleSource::Query(at) => request.queries[at],
+        }
+    }
+}
+
+/// Whether the text Seq-id `other` has the version of `id`, or none.
+fn version_of(id: &ParsedSeqId, other: &ParsedSeqId) -> bool {
+    let version = |id: &ParsedSeqId| id.textseq().and_then(|text| text.version);
+    version(other).is_none() || version(other) == version(id)
+}
+
+/// The tree of `id`'s handle and its accession without case, by which one handle matches another
+/// in reverse; `None` of an id without an accession.
+fn accession_key(id: &ParsedSeqId) -> Option<(u8, Vec<u8>)> {
+    let accession = id.textseq()?.accession.as_ref()?;
+    Some((handle_tree(id), accession.to_ascii_uppercase()))
 }
 
 impl SubjectScope {
@@ -445,8 +486,10 @@ impl SubjectScope {
             lengths: Vec::new(),
             pick_shows: true,
             prefetch_bound: false,
-            titled: Vec::new(),
-            title_binds: false,
+            titled: FxHashSet::default(),
+            by_accession: None,
+            hidden: FxHashSet::default(),
+            hides: false,
         }
     }
 
@@ -594,7 +637,9 @@ impl SubjectScope {
         if let Some(unpacked) = self.unpacked.as_mut().filter(|_| kept) {
             unpacked.add_ids([id]);
         }
-        let found = if (request.queries_answer)(id, self.blockers()) {
+        self.hides |= !self.hidden.is_empty()
+            && FoundKey::of(id).is_some_and(|key| self.hidden.contains(&key));
+        let found = if (request.queries_answer)(id, self.blockers()).is_some() {
             None
         } else {
             Some(
@@ -606,11 +651,7 @@ impl SubjectScope {
             )
         };
         if kept {
-            let mut titled = self.titled.iter();
-            let binds = |&at: &usize| {
-                found != Some(Finds::One(at)) && self.finds_one(request.subjects[at], id)
-            };
-            self.title_binds |= titled.any(binds);
+            self.hides |= self.title_may_bind(request, id, found);
             match found {
                 Some(Finds::One(at)) => self.found[at] = true,
                 Some(Finds::Several) => {
@@ -633,8 +674,7 @@ impl SubjectScope {
     /// Makes the lookups of `plan` in NCBI's order: the prefetch's, of the first subject id of each
     /// family that `CSeq_id::CompareOrdered` takes as one; then for each result set its query
     /// location's, its header's subject's and those of its rows, up to a read that throws. Returns
-    /// what each location found; `None` where NCBI's servers answer one of the prefetch's ids, or
-    /// a title that the report makes decides a later lookup (`title_binds`).
+    /// what each location found; `None` where NCBI's servers answer one of the prefetch's ids.
     pub(super) fn replay(
         &mut self,
         request: &Request<'_, '_>,
@@ -675,6 +715,9 @@ impl SubjectScope {
             if let Some(id) = plan.locations.get(at) {
                 located.push(self.look(request, id, Read::Handle).flatten());
             }
+            if let Some(id) = plan.blocks.get(at).filter(|_| !sets.is_empty()) {
+                self.look(request, id, Read::Handle);
+            }
             if let Some(id) = plan.headers.get(at) {
                 pick_shows |= several(self.look(request, id, Read::Handle));
             }
@@ -709,7 +752,7 @@ impl SubjectScope {
                 });
         }
         self.pick_shows = pick_shows;
-        (!self.title_binds).then_some(located)
+        Some(located)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1517-1560
@@ -751,17 +794,21 @@ impl SubjectScope {
                 previous = Some(id);
             }
             for (id, align) in described {
-                // The line of a query Bioseq finds a query Bioseq.
-                let Some(Some(Finds::One(at))) = look(self, id) else {
+                let found = look(self, id);
+                let Some((source, bioseq)) = self.found_bioseq(request, id, found) else {
                     continue;
                 };
-                let bioseq = request.subjects[at];
                 let line = line_id(bioseq, own_lines(bioseq), align);
-                let titled = match line.filter(|line| **line != *id) {
-                    Some(line) => look(self, &line),
-                    None => Some(Some(Finds::One(at))),
+                let source = match line.filter(|line| **line != *id) {
+                    Some(line) => {
+                        let found = look(self, &line);
+                        (self.found_bioseq(request, &line, found)).map(|(source, _)| source)
+                    }
+                    None => Some(source),
                 };
-                self.title(request, titled);
+                if let Some(source) = source {
+                    self.title(request, source);
+                }
             }
         }
         let cut = u32::try_from(rows.alignments).unwrap_or(u32::MAX);
@@ -776,25 +823,125 @@ impl SubjectScope {
             };
             let heads = previous.is_none_or(|previous| compare(id, previous) != Sic::Yes);
             previous = Some(id);
-            if let (true, Some(Finds::One(at))) = (rows.headings && heads, found) {
-                // Definition lines of its own give the heading its title.
-                if own_lines(request.subjects[at]).is_none() {
-                    self.title(request, Some(found));
-                }
+            if !(rows.headings && heads) {
+                continue;
+            }
+            // Definition lines of its own give the heading its title.
+            let shown = self.found_bioseq(request, id, Some(found));
+            if let Some((source, _)) = shown.filter(|&(_, bioseq)| own_lines(bioseq).is_none()) {
+                self.title(request, source);
             }
         }
         Some(())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3158-3205
-    /// Notes that the report makes the title of the Bioseq `found`, which binds the Seq-ids that
-    /// the Bioseq holds or matches where NCBI makes it of the annotations (`GetSynonyms`).
-    fn title(&mut self, request: &Request<'_, '_>, found: Option<Option<Finds>>) {
-        if let Some(Some(Finds::One(at))) = found {
-            if untitled(request.subjects[at]) && !self.titled.contains(&at) {
-                self.titled.push(at);
+    /// The Bioseq of the request that the lookup of `id` found (`found`, as [`Self::look`] tells
+    /// it); `None` where it found none, or one of several.
+    fn found_bioseq<'r>(
+        &self,
+        request: &Request<'_, 'r>,
+        id: &ParsedSeqId,
+        found: Option<Option<Finds>>,
+    ) -> Option<(TitleSource, Bioseq<'r>)> {
+        match found? {
+            Some(Finds::One(at)) => Some((TitleSource::Subject(at), request.subjects[at])),
+            Some(Finds::Several) => None,
+            None => match (request.queries_answer)(id, self.blockers())? {
+                Finds::One(at) => Some((TitleSource::Query(at), request.queries[at]?)),
+                Finds::Several => None,
+            },
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3138-3205
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1295-1350, 1581-1626
+    /// The title of the Bioseq `source`, which the report makes. Where NCBI makes it of the
+    /// annotations ([`untitled`]) it asks the Bioseq's synonyms (`GetSynonyms`), which binds to the
+    /// Bioseq each handle that is not bound yet and is one of its ids', or is of the tree and the
+    /// accession of one, with its version or none; and the accession and version alone of an id
+    /// with a name or a release.
+    fn title(&mut self, request: &Request<'_, '_>, source: TitleSource) {
+        let Some(bioseq) = source.bioseq(request).filter(|&bioseq| untitled(bioseq)) else {
+            return;
+        };
+        if !self.titled.insert(source) {
+            return;
+        }
+        let held = self.by_accession.take().unwrap_or_else(|| {
+            let mut held: FxHashMap<_, Vec<ParsedSeqId>> = FxHashMap::default();
+            let queries = request.queries.iter().flatten();
+            for id in request.subjects.iter().chain(queries).flat_map(|b| b.ids()) {
+                if let Some(key) = accession_key(id) {
+                    held.entry(key).or_default().push(id.clone());
+                }
+            }
+            held
+        });
+        for id in bioseq.ids() {
+            self.bind(request, id, source);
+            let Some(text) = id.textseq().filter(|text| text.accession.is_some()) else {
+                continue;
+            };
+            for other in accession_key(id).iter().flat_map(|key| &held[key]) {
+                if version_of(id, other) {
+                    self.bind(request, other, source);
+                }
+            }
+            if text.version.is_some() && (text.name.is_some() || text.release.is_some()) {
+                let mut alone = id.clone();
+                if let Some(text) = alone.textseq_mut() {
+                    (text.name, text.release) = (None, None);
+                }
+                self.bind(request, &alone, source);
             }
         }
+        self.by_accession = Some(held);
+    }
+
+    /// Binds the handle of `id`, if none is bound yet, to the Bioseq `source`.
+    fn bind(&mut self, request: &Request<'_, '_>, id: &ParsedSeqId, source: TitleSource) {
+        let Some(key) = FoundKey::of(id).filter(|key| !self.bound.contains_key(key)) else {
+            return;
+        };
+        match (source, (request.queries_answer)(id, self.blockers())) {
+            (TitleSource::Subject(at), None) => {
+                self.bound.insert(key, Some(Finds::One(at)));
+            }
+            (TitleSource::Query(at), Some(Finds::One(query))) if query == at => {}
+            _ => {
+                self.hidden.insert(key);
+            }
+        }
+    }
+
+    /// Whether a title may have bound the Seq-id `id`, which no Bioseq of the request holds, to
+    /// another Bioseq than the one that its lookup `found`: in a later object of the archive, where
+    /// an earlier one can have made its handle. In the first object it had none before.
+    fn title_may_bind(
+        &self,
+        request: &Request<'_, '_>,
+        id: &ParsedSeqId,
+        found: Option<Finds>,
+    ) -> bool {
+        if self.places.is_some() || self.titled.is_empty() {
+            return false;
+        }
+        let Some(key) = accession_key(id) else {
+            return false;
+        };
+        let source = (self.found_bioseq(request, id, Some(found))).map(|(source, _)| source);
+        (self.titled.iter()).any(|titled| {
+            let mut ids = titled.bioseq(request).into_iter().flat_map(Bioseq::ids);
+            Some(*titled) != source
+                && ids
+                    .any(|held| accession_key(held).as_ref() == Some(&key) && version_of(held, id))
+        })
+    }
+
+    /// Whether the report looks up a Seq-id that a title bound to another Bioseq of the request
+    /// than its lookups of a query or of a subject give, which LOSAT refuses.
+    pub(super) fn hides_a_find(&self) -> bool {
+        self.hides
     }
 
     /// Whether no row's lookup can bind a `-subject` Bioseq or find several, where the prefetch
@@ -807,7 +954,13 @@ impl SubjectScope {
             return false;
         }
         let titles_bind = matches!(plan.rows, ScopeRows::Pairwise(_))
-            && (self.members.iter()).any(|&at| untitled(request.subjects[at]));
+            && ((self.members.iter()).any(|&at| untitled(request.subjects[at]))
+                || plan.blocks.len() > 1
+                    && request
+                        .queries
+                        .iter()
+                        .flatten()
+                        .any(|&query| untitled(query)));
         if titles_bind {
             return false;
         }
@@ -817,7 +970,7 @@ impl SubjectScope {
                 align.seq_id(0).is_ok_and(|id| {
                     query == Some(id) || {
                         query = Some(id);
-                        (request.queries_answer)(id, self.blockers())
+                        (request.queries_answer)(id, self.blockers()).is_some()
                     }
                 })
             })

@@ -40,7 +40,7 @@ use crate::algorithm::blastp::seqalign::EngineCounts;
 use crate::algorithm::common::database::{BatchPrefetch, JoinedHits, RankReads};
 use crate::algorithm::psiblast::pssm::PssmFiles;
 use crate::algorithm::psiblast::rounds::searched_letters;
-use crate::api::local_blast::ReportOutputs;
+use crate::api::local_blast::{PairRecord, ReportOutputs};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryScopeSpan;
 use crate::blastinput::seq_range::RangedBatch;
@@ -5485,6 +5485,12 @@ pub(super) struct HeldLetters {
     /// the subject's ranges (up to their end, `holders`), and its length
     /// (`EncodedProtein::aa_len`, which the reports write).
     held: Vec<(u32, EncodedProtein)>,
+    /// By rank, ascending: the holders' records of `held` (none for a domain sequence without
+    /// parsed Seq-ids, whose title is in the subject's place).
+    held_records: Vec<(
+        u32,
+        std::sync::Arc<crate::report::db_subject::ParsedSubject>,
+    )>,
     /// By (call's query, rank), ascending: the found query's residues, as `held`, or those of the
     /// holder that the reports of that query's batch only write for the subject (a batch holder,
     /// `batch_pairs`, line DBID hlb).
@@ -5833,8 +5839,14 @@ impl HeldLetters {
             (&reads, &reads.ends(lists)),
             program,
         )?;
+        let mut held_records: Vec<_> = shown_records
+            .iter()
+            .map(|(rank, bioseq)| (*rank as u32, std::sync::Arc::clone(&bioseq.record)))
+            .collect();
+        held_records.sort_unstable_by_key(|&(rank, _)| rank);
         let held = Self {
             held,
+            held_records,
             found,
             found_records,
             own,
@@ -6244,6 +6256,22 @@ impl HeldLetters {
         .1;
         let record = self.found_records().record(q_idx, pair.1)?;
         Some((record, letters.aa_len))
+    }
+
+    /// The record whose letters the rows of the call's query `q_idx` read for the subject `s_idx`
+    /// (`subject`), as a hit gives its length and title: a found query's or a batch holder's of
+    /// the pair, else a holder's of every batch.
+    pub(super) fn pair_record(&self, q_idx: usize, s_idx: usize) -> Option<PairRecord<'_>> {
+        if let Some((record, length)) = self.batch_holder(q_idx, s_idx) {
+            return Some(PairRecord::Holder(record, length));
+        }
+        let rank = u32::try_from(s_idx).ok()?;
+        let at = self
+            .held_records
+            .binary_search_by_key(&rank, |&(held, _)| held)
+            .ok()?;
+        let record = &self.held_records[at].1;
+        Some(PairRecord::Holder(record, self.length(s_idx, 0)))
     }
 
     /// Whether the query Bioseq that the scope of the call's query `q_idx` finds for the subject

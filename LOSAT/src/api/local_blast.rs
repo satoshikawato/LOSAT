@@ -1442,9 +1442,9 @@ pub struct ReportedSubject {
 
 /// A pair of a search's final hit list whose subject the reports of its query write with
 /// another sequence's record (`FormatObserver::found_subjects`): a query that NCBI's scope finds
-/// for the subject, whose rows the reports read from that query's Bioseq, or (tblastn with query
-/// batches) the database sequence whose record the scope of that query's batch alone holds for
-/// the subject's Seq-align id (its holder in that batch only, which is the subject itself where
+/// for the subject, whose rows the reports read from that query's Bioseq, or (blastp, psiblast and
+/// tblastn with query batches) the database sequence whose record the scope of that query's batch
+/// alone holds for the subject's Seq-align id (its holder in that batch only, which is the subject itself where
 /// the reports of the other batches write no record of it; a holder of every batch is the
 /// subject's `ReportedSubject` already).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1457,12 +1457,65 @@ pub struct FoundSubject {
     pub length: usize,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+// NCBI's formatters read a subject's ids, length and title from the one Bioseq that the scope gives
+// for the Seq-align's id.
+/// The record that the reports of a query write for a subject in the place of the subject's own:
+/// the one owner of its id and length (`FoundSubject`) and of the length and title of the hits
+/// (`PairwiseHit::subject_length`, `PairwiseHit::subject_title`) in every program.
+#[derive(Clone, Copy)]
+pub(crate) enum PairRecord<'a> {
+    /// The query whose Bioseq the scope finds for the subject; it comes before a holder.
+    Query(&'a crate::report::shown_bioseq::FoundBioseq),
+    /// The database sequence that holds the subject's Seq-align id (its holder), and its letters.
+    Holder(&'a crate::report::db_subject::ParsedSubject, usize),
+}
+
+impl<'a> PairRecord<'a> {
+    /// Its `saccver`, as the tables write it (`protein`: the subject's molecule).
+    fn id(self, protein: bool) -> crate::api::Id {
+        match self {
+            Self::Query(bioseq) => crate::api::Id::new(&bioseq.tabular_ids()[2]),
+            Self::Holder(record, _) => {
+                crate::api::Id::new(&crate::algorithm::common::database::library_parsed_id(
+                    record,
+                    record.first_title(),
+                    protein,
+                ))
+            }
+        }
+    }
+
+    /// Its letters, the tables' `slen`.
+    pub(crate) fn length(self) -> usize {
+        match self {
+            Self::Query(bioseq) => bioseq.length(),
+            Self::Holder(_, length) => length,
+        }
+    }
+
+    /// The title of its first line: a found query's is its record's, which outfmt 0 and 5 write
+    /// (the tables' `stitle` is `N/A`).
+    pub(crate) fn title(self) -> &'a [u8] {
+        match self {
+            Self::Query(bioseq) => bioseq.record.first_title(),
+            Self::Holder(record, _) => record.first_title(),
+        }
+    }
+
+    /// That title as a hit gives it (`PairwiseHit::subject_title`).
+    pub(crate) fn hit_title(self) -> Option<String> {
+        crate::blastinput::fasta_reader::hit_subject_title(self.title())
+    }
+}
+
 impl FoundSubject {
-    /// The found subjects of the distinct pairs of `hits` (`found(q_idx, s_idx)`), sorted by
-    /// pair for `FoundSubject::of`.
+    /// The found subjects of the distinct pairs of `hits` whose subjects are of the molecule
+    /// `protein` (`record(q_idx, s_idx)`), sorted by pair for `FoundSubject::of`.
     pub(crate) fn of_hits<'f>(
         hits: &[crate::report::PairwiseHit],
-        found: impl Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
+        protein: bool,
+        record: impl Fn(usize, usize) -> Option<PairRecord<'f>>,
     ) -> Vec<FoundSubject> {
         let mut subjects: Vec<FoundSubject> = Vec::new();
         for row in hits {
@@ -1470,8 +1523,8 @@ impl FoundSubject {
             if subjects.last().is_some_and(|last| last.pair == pair) {
                 continue;
             }
-            if let Some(bioseq) = found(pair.0 as usize, pair.1 as usize) {
-                subjects.push(FoundSubject::of_bioseq(pair, bioseq));
+            if let Some(record) = record(pair.0 as usize, pair.1 as usize) {
+                subjects.push(FoundSubject::of_record(pair, protein, record));
             }
         }
         subjects.sort_by_key(|subject| subject.pair);
@@ -1479,16 +1532,17 @@ impl FoundSubject {
         subjects
     }
 
-    /// The found subject of the pair `pair` whose found query is `bioseq`: its `saccver` and
-    /// letters, as the tables write them.
-    pub(crate) fn of_bioseq(
+    /// The found subject of the pair `pair` whose record is `record`: its `saccver` and letters,
+    /// as the tables write them.
+    pub(crate) fn of_record(
         pair: (u32, u32),
-        bioseq: &crate::report::shown_bioseq::FoundBioseq,
+        protein: bool,
+        record: PairRecord<'_>,
     ) -> FoundSubject {
         FoundSubject {
             pair,
-            id: crate::api::Id::new(&bioseq.tabular_ids()[2]),
-            length: bioseq.length(),
+            id: record.id(protein),
+            length: record.length(),
         }
     }
 

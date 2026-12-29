@@ -4308,3 +4308,66 @@ fn blastp_library_records_of_a_query_batchs_holder_are_the_holders() {
         );
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// Two sequences of a database with one id, whose records NCBI reads from the first in every query
+// batch: the library's records of both name that holder, its length and its title.
+#[test]
+fn blastp_library_records_of_a_holder_are_the_holders() {
+    super::support::assert_library_records_are_the_tables(
+        (crate::api::Program::Blastp, "blastp"),
+        (
+            "tests/db_search/ids/psort_q.faa",
+            "tests/db_search/ids/psort_so",
+        ),
+        ("psq1", "record one"),
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+#[test]
+fn library_hits_of_a_found_query_have_its_length_and_title() {
+    let db = |name: &str| format!("tests/db_search/{name}");
+    for (program, query, database, more, shown) in [
+        (
+            "blastn",
+            "x7r/r3nq.fa",
+            "x7r/r3ncase",
+            &[][..],
+            (490, "nucleotide query"),
+        ),
+        (
+            "blastp",
+            "x7r/r3qx.fa",
+            "x7r/r3px",
+            &[],
+            (150, "query with one X"),
+        ),
+        (
+            "psiblast",
+            "of1/qid_q2.fa",
+            "of1/qid",
+            &[],
+            (150, "query protein alpha"),
+        ),
+        (
+            "tblastx",
+            "of1/txq.fa",
+            "of1/txqid",
+            &[],
+            (571, "coding query"),
+        ),
+        (
+            "tblastn",
+            "t5/thr_qy.faa",
+            "t5/npig1",
+            &["-parse_deflines", "-evalue", "1e-5"],
+            (120, "query"),
+        ),
+    ] {
+        let (query, database) = (db(query), db(database));
+        let mut argv = vec!["losat", program, "-query", &query, "-db", &database];
+        argv.extend(more);
+        super::support::assert_a_found_querys_hits(&argv, shown);
+    }
+}

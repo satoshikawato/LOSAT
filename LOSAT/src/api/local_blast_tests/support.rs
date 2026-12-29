@@ -1051,6 +1051,7 @@ fn search_group(
     let mut on_hits = |list: Arc<Vec<PairwiseHit>>| {
         hit_lists += 1;
         hit_records.extend_from_slice(&list);
+        L9_ENDS.lock().unwrap().push(hit_records.len()); // L9PROBE
     };
     let mut outputs = ReportOutputs {
         other_outfmts: others,
@@ -2009,20 +2010,44 @@ pub(super) fn assert_library_records_are_the_tables(
     assert_eq!(hits, row_hits, "the hits' lengths and titles: {table}");
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+/// The library's hits of a search `argv` whose scope finds a query for a database sequence have
+/// that query's length and title (NCBI's outfmt 5: its `Hit_len`, and `Hit_def` after the first
+/// word), with whatever formats the call writes.
+pub(super) fn assert_a_found_querys_hits(argv: &[&str], (length, title): (usize, &str)) {
+    for outfmt in ["6", "0"] {
+        let called = search_called(argv, &[(outfmt, false)], true, None, None);
+        called.result.unwrap();
+        assert!(
+            called.hit_records.iter().any(|hit| {
+                (hit.subject_length, hit.subject_title.as_deref()) == (Some(length), Some(title))
+            }),
+            "{argv:?} -outfmt {outfmt}: {:?}",
+            called
+                .hit_records
+                .iter()
+                .map(|hit| (hit.subject_length, hit.subject_title.clone()))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
 // L9PROBE-BEGIN
+static L9_ENDS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 #[derive(Default)]
 struct L9Observer {
-    database: Vec<crate::api::local_blast::ReportedSubject>,
-    found: Vec<crate::api::local_blast::FoundSubject>,
+    database: Vec<Vec<crate::api::local_blast::ReportedSubject>>,
+    found: Vec<Vec<crate::api::local_blast::FoundSubject>>,
 }
 impl FormatObserver for L9Observer {
     fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
     fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
     fn database_subjects(&mut self, s: Vec<crate::api::local_blast::ReportedSubject>, _l: bool) {
-        self.database = s;
+        self.database.push(s);
+        self.found.push(Vec::new());
     }
     fn found_subjects(&mut self, s: Vec<crate::api::local_blast::FoundSubject>) {
-        self.found = s;
+        *self.found.last_mut().unwrap() = s;
     }
 }
 #[test]
@@ -2038,13 +2063,20 @@ fn l9_probe_one() {
         None,
         Some(&mut seen),
     );
+    let query_file = argv.iter().position(|word| *word == "-query").unwrap() + 1;
+    let queries = std::fs::read(argv[query_file]).unwrap_or_default();
+    let queries = String::from_utf8_lossy(&queries).into_owned();
     if let Err(e) = &called.result {
         let e: String = format!("{e:?}").chars().take(160).collect();
         println!("L9\tREFUSED\t{e}");
         return;
     }
     let table = String::from_utf8_lossy(&called.sinks[0]).into_owned();
-    let rows: Vec<Vec<&str>> = table.lines().map(|l| l.split('\t').collect()).collect();
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .map(|l| l.split('\t').collect::<Vec<&str>>())
+        .filter(|row| row.len() == 6)
+        .collect();
     if rows.len() != called.hit_records.len() {
         println!(
             "L9\tCOUNT\t{} rows {} records",
@@ -2055,15 +2087,18 @@ fn l9_probe_one() {
     }
     let mut out: std::collections::BTreeSet<String> = Default::default();
     let mut kinds: std::collections::BTreeSet<&str> = Default::default();
-    for (row, hit) in rows.iter().zip(&called.hit_records) {
+    let ends = L9_ENDS.lock().unwrap().clone();
+    for (at, (row, hit)) in rows.iter().zip(&called.hit_records).enumerate() {
+        let list = ends.partition_point(|&end| end <= at);
+        let list = list.min(seen.database.len() - 1);
         let (q, s) = (hit.hit.q_idx, hit.hit.s_idx);
         if (row[4].to_owned(), row[5].to_owned())
             != (hit.hit.s_start.to_string(), hit.hit.s_end.to_string())
         {
             kinds.insert("ORDER");
         }
-        let found = crate::api::local_blast::FoundSubject::of(&seen.found, q, s);
-        let place = seen.database.get(s as usize);
+        let found = crate::api::local_blast::FoundSubject::of(&seen.found[list], q, s);
+        let place = seen.database[list].get(s as usize);
         let id = found
             .map(|f| f.id.to_string_lossy().into_owned())
             .or(place.map(|p| p.id.to_string_lossy().into_owned()));
@@ -2083,7 +2118,12 @@ fn l9_probe_one() {
             .map(|(_, r)| r.trim().to_owned())
             .unwrap_or_default();
         let title = hit.subject_title.clone().unwrap_or_default();
-        if title.trim() != stitle {
+        // A found query's row writes no title (`N/A`); outfmt 0 and 5 write its record's.
+        let of_query = row[3] == "N/A" && found.is_some();
+        let is_query = queries.lines().any(|line| {
+            line.starts_with('>') && (title.is_empty() || line.ends_with(title.trim()))
+        });
+        if (of_query && !is_query) || (!of_query && title.trim() != stitle) {
             bad.push("title");
         }
         if !bad.is_empty() {
@@ -2199,7 +2239,13 @@ fn l9_probe_all() {
                 let said = text
                     .lines()
                     .find_map(|line| line.find("L9\t").map(|at| line[at..].to_owned()))
-                    .unwrap_or_else(|| format!("L9\tNOLINE\t{}\t", output.status));
+                    .unwrap_or_else(|| {
+                        let said = String::from_utf8_lossy(&output.stderr);
+                        let at = said.find("panicked at").unwrap_or(0);
+                        let said: String = said[at..].chars().take(240).collect();
+                        let said = said.replace(['\n', '\t'], " ");
+                        format!("L9\tNOLINE\t{}\t{said}", output.status)
+                    });
                 println!("{said}\t{env}\t{}", argv.replace('\u{1f}', " "));
             });
         }

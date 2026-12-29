@@ -1406,7 +1406,8 @@ fn write_run(
                             .last()
                             .is_none_or(|last: &FoundSubject| last.pair != pair)
                         {
-                            run_found.push(FoundSubject::of_bioseq(pair, bioseq));
+                            let record = crate::api::local_blast::PairRecord::Query(bioseq);
+                            run_found.push(FoundSubject::of_record(pair, true, record));
                         }
                     }
                 }

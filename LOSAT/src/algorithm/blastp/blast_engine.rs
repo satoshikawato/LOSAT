@@ -36,7 +36,9 @@ use crate::algorithm::tblastx::lookup::{
 };
 use crate::algorithm::tblastx::ncbi_cutoffs::{gap_trigger_raw_score, x_drop_raw_score};
 use crate::algorithm::tblastx::translation::QueryFrame;
-use crate::api::local_blast::{FormatObserver, FormatProbe, HspIndex, OutputSink, ReportOutputs};
+use crate::api::local_blast::{
+    FormatObserver, FormatProbe, HspIndex, OutputSink, PairRecord, ReportOutputs,
+};
 use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryScopeSpan;
@@ -4207,7 +4209,10 @@ fn build_pairwise_hits(
                 .map(report_prep::HeldLetters::encoded_letters)
                 .or_else(|| shown_subjects.letters(s_idx))
                 .unwrap_or(ShownLetters::Ascii(&[])),
-            subject_title: shown_subjects.title(s_idx),
+            subject_title: held_subject
+                .and_then(|_| held?.pair_record(q_idx, s_idx))
+                .map(PairRecord::title)
+                .or_else(|| shown_subjects.title(s_idx)),
         };
         pairwise_row(entry, letters, matrix, (render_alignment, is_phi))
     };
@@ -4246,8 +4251,8 @@ fn build_pairwise_hits(
 /// (`query`, `query_nomask_sequence`), the query's record and the letters that the reports show for
 /// it (`ShownQueries::record`, `ShownQueries::shown`), the subject's residues and length as the row
 /// reads them (`subject`: a holder's where the reports write its record, `HeldLetters::subject`)
-/// and the letters shown for them (`subject_letters`), and the subject's title (`subject_title`,
-/// `ShownSubjects::title`).
+/// and the letters shown for them (`subject_letters`), and the title of the record that those are of
+/// (`subject_title`: `HeldLetters::pair_record`, else `ShownSubjects::title`).
 #[derive(Clone, Copy)]
 struct RowLetters<'a> {
     query: &'a [u8],
@@ -14995,7 +15000,6 @@ fn prefetch_call<'a>(
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Search, t_search);
 
     let pairwise_hits = pairwise_hits.map(std::sync::Arc::new);
-    report_database_subjects(listed_titles.as_ref(), database, outputs)?;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1553-1554
     let output_format_start = blastp_timing_start(timing_enabled);
@@ -15339,14 +15343,25 @@ fn prefetch_call<'a>(
     // (outfmt 0's; in a call that keeps the run's scope apart, outfmt 5 alone prints the run's
     // finds from a record set of its own, `report_prep::format_record_sets`; review rv2011b L2):
     // the rows of a subject that that scope finds as a query read that query's letters (`held`),
-    // and its id and length are the query's (`FormatObserver::found_subjects`).
+    // and its id and length are the query's (`FormatObserver::found_subjects`), as those of a
+    // subject whose holder's record that query's batch alone writes are the holder's.
+    // The subjects' ids and lengths come first, read after the holders' records took their
+    // subjects' places (`show_holders`).
+    report_database_subjects(listed_titles.as_ref(), database, outputs)?;
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
-        if let (Some(found), Some(observer)) = (found, outputs.observer.as_deref_mut()) {
-            let subjects = crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, s| {
-                found(q, s).map(|(bioseq, _, _)| bioseq)
-            });
+        let finds = found.is_some() || held.reads_pairs();
+        if let (true, Some(observer)) = (finds, outputs.observer.as_deref_mut()) {
+            let record = |q, s| match found.and_then(|found| found(q, s)) {
+                Some((bioseq, _, _)) => Some(PairRecord::Query(bioseq)),
+                None => {
+                    let (record, length) = held.batch_holder(q, s)?;
+                    Some(PairRecord::Holder(record, length))
+                }
+            };
+            let subjects =
+                crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, true, record);
             if !subjects.is_empty() {
                 observer.found_subjects(subjects);
             }

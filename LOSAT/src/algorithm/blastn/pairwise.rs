@@ -17,6 +17,8 @@ use crate::stats::{
 };
 use crate::utils::dust::MaskedInterval;
 
+use crate::api::local_blast::PairRecord;
+
 use super::alignment::build_blastna_matrix;
 use super::hsp::{BlastnHitList, BlastnHsp, BlastnHspList};
 use super::lookup::reverse_complement_in_place;
@@ -499,6 +501,7 @@ impl Rows<'_> {
             .first()
             .and_then(|hsp| self.found_at(hsp.q_idx as usize, hsp.s_idx))
             .map(|(found, _)| found);
+        let shown = found.map(PairRecord::Query);
         for hsp in &hsp_list.hsps {
             let query = queries
                 .record(hsp.q_idx as usize)
@@ -508,7 +511,13 @@ impl Rows<'_> {
                 .records()
                 .get(s_idx)
                 .context("BLASTN HSP of an unknown subject")?;
-            let subject_length = found.map_or_else(|| subjects.len(s_idx), |found| found.length());
+            let subject_length = shown.map_or_else(|| subjects.len(s_idx), PairRecord::length);
+            let subject_title = || {
+                shown.map_or_else(
+                    || crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
+                    PairRecord::hit_title,
+                )
+            };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:365-377
             // A BLASTN `-db` HSP whose Seq-align query start lies below 0 in record coordinates
@@ -538,9 +547,7 @@ impl Rows<'_> {
                     positives: None,
                     gaps: Some(gaps),
                     subject_length: Some(subject_length),
-                    subject_title: crate::blastinput::fasta_reader::hit_subject_title(
-                        &subject.title,
-                    ),
+                    subject_title: subject_title(),
                     comp_adjust_method: None,
                     sum_n: None,
                     subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
@@ -645,7 +652,7 @@ impl Rows<'_> {
                 positives: None,
                 gaps: Some(gaps),
                 subject_length: Some(subject_length),
-                subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
+                subject_title: subject_title(),
                 comp_adjust_method: None,
                 sum_n: None,
                 // The rows' residue `-` serve the masks above only (`shown_rows_gaps`).

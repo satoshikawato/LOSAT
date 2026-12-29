@@ -6118,8 +6118,9 @@ fn post_process_hits_and_write(
             rows.as_ref(),
             outputs.observer.as_deref_mut(),
         ) {
-            let subjects = crate::api::local_blast::FoundSubject::of_hits(hits, |q, s| {
-                rows.found_at(q, s as u32).map(|(bioseq, _)| bioseq)
+            let subjects = crate::api::local_blast::FoundSubject::of_hits(hits, false, |q, s| {
+                let (bioseq, _) = rows.found_at(q, s as u32)?;
+                Some(crate::api::local_blast::PairRecord::Query(bioseq))
             });
             if !subjects.is_empty() {
                 observer.found_subjects(subjects);

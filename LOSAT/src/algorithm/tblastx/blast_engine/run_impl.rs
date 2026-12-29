@@ -3883,8 +3883,11 @@ fn report_counts<S: TbxScore>(
     if let (true, Some(rows)) = (finds, pairwise.as_deref()) {
         if let (Some(_), Some(observer)) = (outputs.hits.as_ref(), outputs.observer.as_deref_mut())
         {
-            let subjects =
-                crate::api::local_blast::FoundSubject::of_hits(rows, |q, s| found.of_pair(q, s));
+            let subjects = crate::api::local_blast::FoundSubject::of_hits(rows, false, |q, s| {
+                found
+                    .of_pair(q, s)
+                    .map(crate::api::local_blast::PairRecord::Query)
+            });
             if !subjects.is_empty() {
                 observer.found_subjects(subjects);
             }

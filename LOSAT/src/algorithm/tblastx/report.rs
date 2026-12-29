@@ -1390,7 +1390,10 @@ impl<'a> PairwiseRows<'a> {
             positives: Some(positives),
             gaps: Some(0),
             subject_length: Some(subject_length),
-            subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
+            subject_title: found.map_or_else(
+                || crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
+                |found| crate::api::local_blast::PairRecord::Query(found).hit_title(),
+            ),
             comp_adjust_method: None,
             sum_n: Some(SumN::Linked(hsp.num)),
             subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),

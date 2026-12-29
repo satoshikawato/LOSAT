@@ -1656,6 +1656,43 @@ fn a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly(
     }
 }
 
+// Line RG-XT item X7-2g-R3, review RVG's cell 133 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`): two databases
+// hold `lcl|s1`, so the second one's sequence is written with the first one's record where a report
+// loads its subjects one by one (`PRE_FETCH_SEQS_LIMIT`). In outfmt 5's scope the first batch's query
+// of that id answers for both; the table's scope of the second batch holds no query of it. Both are
+// written in one call.
+#[test]
+fn a_shared_id_that_an_earlier_batchs_query_has_is_written_beside_outfmt_5_in_blastp() {
+    let test = "a_shared_id_that_an_earlier_batchs_query_has_is_written_beside_outfmt_5_in_blastp";
+    let environment = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    let whole = drawn(false, 11);
+    let mut other = whole.clone();
+    other[1] = if other[1] == b'A' { b'C' } else { b'A' };
+    let queries = [
+        ("lcl|s1 earlier", whole.clone()),
+        ("lcl|q plain", whole.clone()),
+    ];
+    let first = [("lcl|s1 one title", whole)];
+    let second = [("lcl|s1 one title", other)];
+    let databases = [(&first[..], &[][..]), (&second[..], &[][..])];
+    one_query_batches("blastp", &queries, &databases, &["-seg", "no"], |argv| {
+        for formats in [["6 sacc", "5"], ["5", "6 sacc"]] {
+            let (result, sinks, _) = search_refusing(argv, &formats.map(|outfmt| (outfmt, false)));
+            assert_eq!(result, Ok(()), "{formats:?}");
+            for (outfmt, sink) in formats.iter().zip(&sinks) {
+                let report = String::from_utf8_lossy(sink);
+                match *outfmt {
+                    "5" => assert_eq!(report.matches("<Hit_id>").count(), 4, "{report}"),
+                    _ => assert_eq!(report, "s1\n".repeat(4), "{formats:?}"),
+                }
+            }
+        }
+    });
+}
+
 // Line RG-XT item X7-2g-R3, review RV_R3FI H3 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `tx1.fna`):
 // TBLASTX's HSPs of the second batch's query and the sequence lie in two parts of it, of which the
 // first batch's query of its id has the first part's letters and not the second's. Beside outfmt 5

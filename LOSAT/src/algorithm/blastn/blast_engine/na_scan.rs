@@ -180,11 +180,7 @@ fn extend_seed(
 /// move of the two-stage scan ended the register spill this was `#[inline(always)]` for). The
 /// scan's callback stays a function of its own, as it was.
 pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
-    let scan = x.scan;
-    let diagnostics = scan.debug_enabled
-        || scan.debug_window.is_some()
-        || scan.blastn_trace_enabled
-        || scan.timing_enabled;
+    let diagnostics = x.scan.diagnostics || x.scan.timing_enabled;
     match (state.diag_hash.is_spec(), diagnostics) {
         (false, false) => scan_na_lookup_of::<true, false>(x, state),
         (false, true) => scan_na_lookup_of::<true, true>(x, state),

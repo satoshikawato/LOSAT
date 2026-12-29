@@ -4,7 +4,8 @@
 //!
 //! With a window of 0 or more every entry of an earlier call is older than the window, so it
 //! rejects no word of the next call. (The other word finders of this folder still need the lengths
-//! of the diagonal hash's chains from the calls before when one hit is enough: `diag_spec.rs`.)
+//! of the diagonal hash's chains from the calls before when one hit is enough, and with two hits
+//! where the scan ranges step back: `diag_spec.rs`.)
 //! With a window below 0 the table's offset starts at the window and its cells start at 0 (the
 //! array's and the hash's missing record), so a word with `s_off + window < 0` on an untouched
 //! diagonal is never extended, and what an earlier chunk or subject stored (`last_hit`) blocks

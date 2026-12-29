@@ -1707,8 +1707,9 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
 ///   insert into the diagonal hash takes over (na_ungapped.c:418), and with them which cells
 ///   that scan still finds, so the short sequence goes to `prelim_chunk_hits`, which moves the
 ///   offset on. Where no range steps back, every cell of an earlier sequence is dead with or
-///   without that move: with one hit it changes nothing, and with two hits and a window of at
-///   least the word only which of the dead cells an insert takes over.
+///   without that move: with one hit it changes nothing until the offset empties the table,
+///   and with two hits and a window of at least the word only which of the dead cells an insert
+///   takes over.
 pub(super) fn shortest_subject(effective_word_size: usize, any_length: bool) -> usize {
     if any_length {
         1

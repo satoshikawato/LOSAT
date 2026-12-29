@@ -47,11 +47,11 @@ use crate::algorithm::blastn::lookup::TwoStageLookup;
 /// to `extend_offset_pairs` as a parameter of its own: the word and lookup word lengths, the query
 /// with and without its sentinels, the context of a pair's query offset, the contexts and their
 /// cutoffs, X-dropoffs and reduced cutoffs, the scoring, the diagonal table's form, sizes and hash
-/// window, the window and the off-diagonal range, the level bound's constants, the diagnostics):
+/// window, the window and the off-diagonal range, the level bound's constants, the prefetch of the
+/// query letters of a later pair (LOSAT_X_MBHITPF), the diagnostics):
 /// the two-stage table and the chunk's own values: the small-query table's word (`small_na_word`,
 /// `None` for the other tables), whether the chunk is masked, the packed subject from the chunk's
-/// start, the prefetch of the query letters of a later pair (LOSAT_X_MBHITPF), the chunk's length
-/// and the chunk (its offset in the subject), the diagonal table's offset for this chunk, whether
+/// start, the chunk's length and the chunk (its offset in the subject), the diagonal table's offset for this chunk, whether
 /// the hash's retrieve takes the level bound of LOSAT_X_DIAGLV, and the subject's index and trace
 /// id. Built once per chunk by `two_stage_scan::scan_two_stage_lookup` before the scan, with the
 /// names there; every field is a shared reference or a `Copy` value.

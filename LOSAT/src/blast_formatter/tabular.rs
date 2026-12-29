@@ -76,13 +76,13 @@ use crate::seqid::defline_set::{
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
-    mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
+    handle_tree, mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
     PackedGenbankFamily, UnpackedAccessions, TEXT_TREES,
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
     asks_name_blockers, found_by_name_alone, loaded_find, AddedHandles, LoadedFind, NameBlockers,
-    OwnKeys, UNSURE_FIND,
+    OwnKeys, RecordPlaces, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -1176,6 +1176,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// The handles of the query Bioseqs' text ids, made by the first lookup whose keys find
     /// several of them (`queries_holding`).
     added_handles: OnceCell<AddedHandles>,
+    /// Where the records of the query Bioseqs' text ids lie in memory ([`RecordPlaces`]), made by
+    /// the first lookup that asks (`record_places`); `None` past the run's first object.
+    places: OnceCell<Option<RecordPlaces>>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
     /// (`relation::NameBlockers`): kept only where a data source here holds a name alone, the
@@ -1434,6 +1437,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             subjects,
             subject_ids,
             added_handles: OnceCell::new(),
+            places: match loaders.first_object() {
+                true => OnceCell::new(),
+                false => OnceCell::from(None),
+            },
             handles: handles.map(RefCell::new),
             bioseqs_found: Vec::new(),
             deflines_held: RefCell::default(),
@@ -1536,7 +1543,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// gives, or that no place holds), by the one rule of Bioseqs added one by one
     /// (`ScopeIndex::finds_added`: the first added of those that hold `id`'s own handle, else of
     /// the handles that `id` matches weakly the first added of the one that NCBI's walk takes,
-    /// `seqid::relation::weak_match_choice`); several where that walk ends at two.
+    /// `seqid::relation::weak_match_choice_of`); several where that walk ends at two.
     pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.queries_holding_at(id, None)
     }
@@ -1567,9 +1574,45 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             (own, id),
             blockers,
             &self.added_handles,
+            || self.record_places(id),
             || self.query_bioseq_ids(),
             |at| self.query_ids_of(at),
         )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
+    /// Where the records of the query Bioseqs' text ids lie in memory, which orders those that
+    /// `id` matches alike (line RG-F3 item WKF-L3): known in the run's first object, but not for an
+    /// id that a title can bind ([`Self::title_binds`]), whose lookup LOSAT then refuses.
+    fn record_places(&self, id: &ParsedSeqId) -> Option<&RecordPlaces> {
+        let places = self.places.get_or_init(|| {
+            // A query location's Seq-id makes its record later, which no query Bioseq holds.
+            let bioseqs = (self.queries.iter())
+                .filter(|query| query.location.is_none())
+                .filter_map(QueryEntry::bioseq);
+            Some(RecordPlaces::of_queries(bioseqs.map(Bioseq::ids)))
+        });
+        places.as_ref().filter(|_| !self.title_binds(id))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1788-1800, 3138-3205
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1300-1350, 1581-1630
+    /// Whether NCBI can bind the text id `id` to a Bioseq of the request as it makes that one's
+    /// title (`GetSynonyms`: every handle not looked up before that is one of the Bioseq's, or that
+    /// one of its ids matches in reverse, of its tree and accession): the Bioseq has no title of its
+    /// own ([`untitled`]). A lookup of `id` after it finds that Bioseq.
+    fn title_binds(&self, id: &ParsedSeqId) -> bool {
+        let accession = |id: &ParsedSeqId| id.textseq().and_then(|text| text.accession.clone());
+        let sought = accession(id);
+        let binds = |held: &ParsedSeqId| {
+            one_handle(held, id)
+                || handle_tree(held) == handle_tree(id)
+                    && (accession(held).zip(sought.as_ref()))
+                        .is_some_and(|(held, sought)| held.eq_ignore_ascii_case(sought))
+        };
+        (self.queries.iter().filter_map(QueryEntry::bioseq))
+            .chain(self.subjects.iter().copied())
+            .any(|bioseq| untitled(bioseq) && bioseq.ids().any(binds))
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -2097,6 +2140,8 @@ impl LoaderState {
 #[derive(Default)]
 pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
+    /// The archive objects begun so far (`next_object`; 0 before the first, as in a test).
+    objects: std::cell::Cell<u64>,
     /// Whether the current object's report read a subject's Bioseq in a way that builds the
     /// classes of the definition lines ([`Self::subjects_read`]).
     subjects_read: std::cell::Cell<bool>,
@@ -2114,8 +2159,15 @@ impl LoaderRun {
     pub(super) fn next_object(&self) {
         let unsure = self.unsure.take();
         self.state.borrow_mut().flush_pending(&unsure);
+        self.objects.set(self.objects.get() + 1);
         self.subjects_read.set(false);
         self.reads_noted.set(false);
+    }
+
+    /// Whether the object begun last is the run's first, whose query Bioseqs' records lie in
+    /// memory in the order NCBI's process made them (`relation::RecordPlaces`).
+    fn first_object(&self) -> bool {
+        self.objects.get() <= 1
     }
 
     /// The database sequences `oids` of the current object whose loads NCBI may not have made for
@@ -5047,6 +5099,17 @@ fn bioseq_aa(bioseq: Bioseq<'_>) -> bool {
 /// Whether a `Seq-inst.mol` value is a protein's (`bioseq_aa`, `QueryEntry::found_protein`).
 fn molecule_aa(molecule: i64) -> bool {
     molecule == crate::report::archive::read::queries::MOL_AA
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1264, 1407-1410, 3928
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1815-1859, 3994-4008
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3950-3957
+/// Whether `GenerateDefline` makes the title of `bioseq` of its annotations: it has no title
+/// descriptor or an empty one (one of marks alone stays, as NCBI strips marks only after another
+/// character), and no PDB or patent id, which gives the title without them.
+fn untitled(bioseq: Bioseq<'_>) -> bool {
+    (bioseq.title()).is_none_or(|title| title.is_empty())
+        && !(bioseq.ids()).any(|id| matches!(id, ParsedSeqId::Pdb(_) | ParsedSeqId::Patent(_)))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498

@@ -1970,6 +1970,40 @@ fn the_setup_reads_a_subject_from_the_first_added_that_holds_its_best_id() {
     );
 }
 
+// Two ids of one handle are never told apart by the keys of `handles_may_repeat`.
+#[test]
+fn ids_of_one_handle_may_repeat() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::mask_handle::mask_handle_key;
+    use crate::seqid::parse::seq_id_from_text;
+    let texts = "lcl|a lcl|A lcl|5 lcl|05 gi|5 bbs|5 gnl|DB|a gnl|db|A gnl|DB|5 gb|AB000001.1| \
+                 emb|AB000001.1| dbj|ab000001.1| gb|AB000001| gb|AB000001.1|NAME gb|ab000001.1|name \
+                 gb||NAME gb||name ref|NP_000001.1| ref|np_000001.1| sp|P12345|A_B sp|p12345|a_b \
+                 pir||NAME prf||name pdb|1ABC|A pdb|1abc|A pdb|1aBc|A pdb|1ABC|a pdb|1ABC|AA \
+                 pat|US|RE33188|1 pat|us|re33188|1 pgp|EP|0238993|7 tpg|AB000001.1| gpp|GPC_1.1| \
+                 gpp|gpc_1.1|";
+    let ids: Vec<ParsedSeqId> = texts
+        .split_whitespace()
+        .map(|text| {
+            seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect(text)
+        })
+        .collect();
+    let mut same = 0;
+    for (at, one) in ids.iter().enumerate() {
+        for other in &ids[at + 1..] {
+            if mask_handle_key(one).unwrap() == mask_handle_key(other).unwrap() {
+                same += 1;
+                assert!(
+                    handles_may_repeat([one, other].into_iter()),
+                    "{one:?} {other:?}"
+                );
+            }
+        }
+    }
+    assert!(same >= 10, "{same}");
+    assert!(!handles_may_repeat([&ids[0], &ids[4]].into_iter()));
+}
+
 // Rows `subjsetup_qid2_6` and `subjsetup_sid2_5` (NCBI BLAST+ 2.17.0, 2026-12-29).
 #[test]
 fn a_subject_with_two_ids_of_one_handle_ends_the_run_as_it_is_added() {

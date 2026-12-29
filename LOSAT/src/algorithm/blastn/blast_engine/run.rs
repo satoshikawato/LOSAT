@@ -5892,6 +5892,21 @@ fn finish_record_hit_lists(
     }
 }
 
+/// The pairs of a query and a `-subject` record of `hit_lists` as the reports show them
+/// ([`finish_record_hit_lists`]), for the scope's questions before the reports: the lists without
+/// their edit scripts.
+fn finished_record_pairs(
+    hit_lists: &[Option<BlastnHitList>],
+    query_lengths: &[usize],
+    args: &BlastnArgs,
+) -> Vec<Option<BlastnHitList>> {
+    let mut hit_lists: Vec<_> = (hit_lists.iter())
+        .map(|list| list.as_ref().map(BlastnHitList::without_scripts))
+        .collect();
+    finish_record_hit_lists(&mut hit_lists, query_lengths, args);
+    hit_lists
+}
+
 fn post_process_hits_and_write(
     mut hit_lists: Vec<Option<BlastnHitList>>,
     query_lengths: &[usize],
@@ -9871,7 +9886,7 @@ fn tell_batch_reports(
     let records = matches!(source, SubjectSource::Prepared(_));
     let mut hit_lists = std::borrow::Cow::Borrowed(hit_lists);
     if records {
-        finish_record_hit_lists(hit_lists.to_mut(), lengths, args);
+        hit_lists = finished_record_pairs(&hit_lists, lengths, args).into();
     }
     let subjects = |hit_list: &Option<BlastnHitList>| {
         let lists = database::seq_align_lists(std::slice::from_ref(hit_list));
@@ -11001,8 +11016,7 @@ impl SubjectFindRun {
             (Some(scopes), Some(parsed)) => {
                 // The pairs that the reports show, whose lookups the scope keeps for the later
                 // batches (`QueryScopes::record_find_to_keep`).
-                let mut hit_lists = batch_hit_lists.to_vec();
-                finish_record_hit_lists(&mut hit_lists, batch_lengths.0, args);
+                let hit_lists = finished_record_pairs(batch_hit_lists, batch_lengths.0, args);
                 check_batch_subject_finds(
                     (&self.finds, parsed),
                     &hit_lists,

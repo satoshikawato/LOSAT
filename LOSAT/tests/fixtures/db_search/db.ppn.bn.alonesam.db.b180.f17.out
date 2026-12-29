@@ -1,0 +1,8 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:KCW77777	LN:180
+@SQ	SN:KCW91004.1	LN:138
+@SQ	SN:KCW91004.2	LN:138
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/env_blast/bin/blastn -db tests/db_search/ppn/alone -query tests/db_search/ppn/qn_alonesam.fna -evalue 1e-10 -parse_deflines -outfmt 17 -num_threads 1 	PN:blastn
+KCW88888.1	0	KCW77777	1	255	180M	*	0	0	*	*	AS:i:180	EV:f:4.2766e-96	NM:i:0	PI:f:100.00	BS:f:333.517
+KCW91004.1	0	KCW91004.1	1	255	91M47H	*	0	0	*	*	AS:i:91	EV:f:9.6092e-47	NM:i:0	PI:f:100.00	BS:f:169.165
+KCW91004.1	0	KCW91004.2	1	255	90H90M	*	0	0	*	*	AS:i:90	EV:f:3.45608e-46	NM:i:0	PI:f:100.00	BS:f:167.319

@@ -1,0 +1,108 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: ppn alone
+           4 sequences; 670 total letters
+
+
+
+Query= KCW55555
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW55555 .                                                            111     7e-30
+
+
+>KCW55555 ppn alone 4
+Length=130
+
+ Score = 111 bits (60),  Expect = 7e-30
+ Identities = 60/60 (100%), Gaps = 0/60 (0%)
+ Strand=Plus/Plus
+
+Query  1   TAATATCAGACTGCTTCACGGTCTATCTTAACGATAACTCGCTTCAAGGATTGACAGCCA  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1   TAATATCAGACTGCTTCACGGTCTATCTTAACGATAACTCGCTTCAAGGATTGACAGCCA  60
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 32334
+
+
+Query= KCW55555.1 .
+
+Length=180
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW55555 .                                                            167     5e-46
+KCW91004 ppn alone 2                                                  167     5e-46
+
+
+>KCW55555 ppn alone 4
+Length=130
+
+ Score = 167 bits (90),  Expect = 5e-46
+ Identities = 90/90 (100%), Gaps = 0/90 (0%)
+ Strand=Plus/Plus
+
+Query  1   TAATATCAGACTGCTTCACGGTCTATCTTAACGATAACTCGCTTCAAGGATTGACAGCCA  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1   TAATATCAGACTGCTTCACGGTCTATCTTAACGATAACTCGCTTCAAGGATTGACAGCCA  60
+
+Query  61  GTATCCTCCCAACCGCTAGAAACGACGACT  90
+           ||||||||||||||||||||||||||||||
+Sbjct  61  GTATCCTCCCAACCGCTAGAAACGACGACT  90
+
+
+>KCW91004 ppn alone 2
+Length=180
+
+ Score = 167 bits (90),  Expect = 5e-46
+ Identities = 90/90 (100%), Gaps = 0/90 (0%)
+ Strand=Plus/Plus
+
+Query  91   TGACCTCACCCCATTTGAGCAGCGAATGAATTTATGGGAGACGTCCCGGCAACCGTCGCA  150
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TGACCTCACCCCATTTGAGCAGCGAATGAATTTATGGGAGACGTCCCGGCAACCGTCGCA  60
+
+Query  151  GTTACAAGTAGCGGAATTTGATGACGTTTG  180
+            ||||||||||||||||||||||||||||||
+Sbjct  61   GTTACAAGTAGCGGAATTTGATGACGTTTG  90
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 107100
+
+
+  Database: ppn alone
+    Posted date:  Dec 29, 2026  3:47 PM
+  Number of letters in database: 670
+  Number of sequences in database:  4
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

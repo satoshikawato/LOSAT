@@ -605,6 +605,25 @@ fn x_bnhlgrow() -> bool {
 
 pub type BlastnHspCompare = fn(&BlastnHsp, &BlastnHsp) -> Ordering;
 
+impl BlastnHitList {
+    /// A copy without the HSPs' edit scripts, which decide neither the order nor the cut of the
+    /// final lists.
+    pub(crate) fn without_scripts(&self) -> Self {
+        let hsp = |hsp: &BlastnHsp| BlastnHsp {
+            gap_info: None,
+            ..*hsp
+        };
+        let list = |list: &BlastnHspList| BlastnHspList {
+            hsps: list.hsps.iter().map(hsp).collect(),
+            ..*list
+        };
+        Self {
+            hsplist_array: self.hsplist_array.iter().map(list).collect(),
+            ..*self
+        }
+    }
+}
+
 impl BlastnHsp {
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
     pub fn into_hit(self) -> Hit {

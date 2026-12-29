@@ -1,0 +1,7 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:a	LN:180
+@SQ	SN:KCW99999.1	LN:210
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/env_blast/bin/blastn -subject tests/db_search/ppn/sn_subgirec.fna -query tests/db_search/ppn/qn_subgirec.fna -evalue 1e-10 -parse_deflines -dust no -outfmt 17 -num_threads 1 	PN:blastn
+KCW99999.1	0	a	1	255	90M120H	*	0	0	*	*	AS:i:90	EV:f:2.69578e-46	NM:i:0	PI:f:100.00	BS:f:167.319
+KCW99999.1	0	KCW99999.1	1	255	210M	*	0	0	*	*	AS:i:210	EV:f:6.21774e-113	NM:i:0	PI:f:100.00	BS:f:388.917
+KCW99999.1	0	KCW99999.1	1	255	90M120H	*	0	0	*	*	AS:i:90	EV:f:1.2914e-46	NM:i:0	PI:f:100.00	BS:f:167.319

@@ -213,3 +213,19 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   first of the `-subject` records of `sn_subcount.fna`, `gb|KCW99999.2|`, 135 of its own, and `gb|KCW88888|`, 270; the other
   record is `gb|KCW88888.1|KCNA` without a title, which shares 135 bases with query 2. `subcountlong` (`qn_subcountlong.fna`)
   with 540 bases for the third query.
+- Added 2026-12-29 (review RVS5 and fuzz cases; random letters, Python `random.Random('ST3J alone')`), the database `alone`
+  (`alone.fna`, NCBI BLAST+ 2.17.0 `makeblastdb -in alone.fna -dbtype nucl -parse_seqids -blastdb_version 4 -title "ppn
+  alone" -out alone`): `gb|KCW77777|`, `gb|KCW91004|`, `gb|KCW88888.1|` and `gi|6|gb|KCW55555|`. `alone` (`qn_alone.fna`) the
+  first sequence itself, then `gb|KCW91004.1|` and `gb|KCW91004.2|`, the first and the last 90 bases of the second sequence,
+  each with twenty-four `AT`; `alonename` with `gb|KCW77777|KCNA` as the first Seq-id, `alonesam` with the third sequence's
+  letters in its first record. `punct` (`qn_punct.fna`) `gb|KCW55555|KCNA` without a title and `gb|KCW55555.1|` with the title
+  `.`, for the last sequence. `subname` (`qn_subname.fna`) `ref||KCNA` and `gb|KCW99999.1|` with letters that DUST masks, for the
+  `-subject` record `gb|KCW99999.1|KCNA` of `sn_subname.fna`. `samgi` (`qn_samgi.fna`) `gb|KCW99999.1|KCNA` with such letters and
+  `gi|20|gb|KCW99999.1|`, for `sn_samgi.fna`; `samgilate` the two the other way round. `subgirec` (`qn_subgirec.fna`) `lcl|a`,
+  `gi|6|gb|KCW99999.1|KCNB`, which is the first record of `sn_subgirec.fna`, and `gb|KCW99999.1|KCNB` with other letters.
+  `listed` (`qn_listed.fna`, `qp_listed.faa`) `gb|KCW99999|`, the second record of `sn_listed.fna` and `sp_listed.faa`, behind
+  `gb|KCW99999.1|`; `listedweak` (`qn_listedweak.fna`, `sn_listedweak.fna`) `gb|KCW99999.1|`, the second record behind
+  `gb|KCW99999|`, and `lcl|b`. `skipids` (`qn_skipids.fna`, `sn_skipids.fna`) `gb|KCW99999.1|KCNB` and
+  `gb|KCW99999.1||gb|KCW99999.1|KCNA`, 90 bases, which `-query_loc 100-270` skips. `subgititle` (`qn_subgititle.fna`)
+  `gb|KCW99999.1|KCNA` with letters that DUST masks and `gi|22|gb|KCW99999.1|`, the record `gi|22` of `sn_subgititle.fna`.
+  `repginames` (`qn_repginames.fna`) `repgi` with `KCNB` as the name of the first record.

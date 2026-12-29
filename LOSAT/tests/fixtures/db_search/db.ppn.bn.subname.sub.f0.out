@@ -1,0 +1,97 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/ppn/sn_subname.fna).
+           1 sequences; 180 total letters
+
+
+
+Query= KCNA ppn subname 1
+
+Length=180
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW99999.1 ppn subname 2                                              167     1e-46
+
+
+>KCW99999.1 ppn subname 2
+Length=138
+
+ Score = 167 bits (90),  Expect = 1e-46
+ Identities = 90/90 (100%), Gaps = 0/90 (0%)
+ Strand=Plus/Plus
+
+Query  91   TGACCTCACCCCATTTGAGCAGCGAATGAATTTATGGGAGACGTCCCGGCAACCGTCGCA  150
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TGACCTCACCCCATTTGAGCAGCGAATGAATTTATGGGAGACGTCCCGGCAACCGTCGCA  60
+
+Query  151  GTTACAAGTAGCGGAATTTGATGACGTTTG  180
+            ||||||||||||||||||||||||||||||
+Sbjct  61   GTTACAAGTAGCGGAATTTGATGACGTTTG  90
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 29241
+
+
+Query= KCW99999.1 ppn subname 2
+
+Length=138
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW99999.1 ppn subname 2                                              167     1e-46
+
+
+>KCW99999.1 ppn subname 2
+Length=138
+
+ Score = 167 bits (90),  Expect = 1e-46
+ Identities = 90/90 (100%), Gaps = 0/90 (0%)
+ Strand=Plus/Plus
+
+Query  1   TGACCTCACCCCATTTGAGCAGCGAATGAATTTATGGGAGACGTCCCGGCAACCGTCGCA  60
+           ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1   TGACCTCACCCCATTTGAGCAGCGAATGAATTTATGGGAGACGTCCCGGCAACCGTCGCA  60
+
+Query  61  GTTACAAGTAGCGGAATTTGATGACGTTTG  90
+           ||||||||||||||||||||||||||||||
+Sbjct  61  GTTACAAGTAGCGGAATTTGATGACGTTTG  90
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 22360
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/ppn/sn_subname.fna).
+    Posted date:  Unknown
+  Number of letters in database: 180
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

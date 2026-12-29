@@ -2000,7 +2000,7 @@ Rebuilding less:
   a failed extension without the walk. How the question is asked is `LOSAT_X_BNFLANKS` (below); with that at `0` it is a call per
   seed (`seed_rejected` of `na_scan.rs` and of `x_pair_seed_na.rs`, not inlined). The extension is a call that the loop
   keeps no value for (`extend_hit` of `na_scan.rs`, with the seed's context and the save of its hit; `extend_seed` of
-  `x_pair_seed_na.rs`): in blastn-short and in two-hit mode few seeds reach it, with `-task blastn -word_size 7` nearly
+  `x_pair_seed_na.rs`): in blastn-short with its default scores and in two-hit mode few seeds reach it, with `-task blastn -word_size 7` nearly
   all do. The other seeds' walks add the word's cells without reading them
   (`extend_counted_seed`, which takes the word from the bound). The bound rejects only where the raw ungapped X-drop is
   below 8 times the penalty (`x_limit`: 24 for 1/-3 and 2/-3, 8 for 1/-1, 40 for 4/-5); at the default X-drops that is
@@ -2009,7 +2009,7 @@ Rebuilding less:
   buffer (the first context's start or the last one's end) or of the subject is extended; a seed next to an inner
   context boundary is bounded through the sentinel between the contexts (its cells are in the mismatch class). With `=0`
   there is no bound: every seed is walked, without a word, by the scan loop of today, which is not the loop from before
-  the switch (compare speed with a build of dev, not with `=0`). Off under the trace lines and the debug window
+  the switch (compare speed with a build from before the switch, not with `=0`). Off under the trace lines and the debug window
   (each prints the extension's score); the debug counters count a rejected seed as a failed extension, and
   `LOSAT_TIMING`'s `ungapped_extend` calls drop by the rejected seeds (diagnostic lines only). No rule: it acts on every
   seed of these tables, so it records no `LOSAT_X_REACH` side; with `LOSAT_X_STATS` the line `[X_STATS] BNSEEDBOUND
@@ -2033,7 +2033,8 @@ Rebuilding less:
   word's score the first step rejects nothing and the contexts decide; where no context can reject a seed nothing is unpacked.
   With `=0` each seed's context is looked up and its bound asked for the seed alone, both sides unpacked anew. The seeds
   rejected are the same either way. `=0` runs the loop of today, not the one from before the switch, and needs fewer
-  instructions than that one: compare speed with a build of dev, not with `=0`. No rule and no `LOSAT_X_REACH` side: it acts on every seed that
+  instructions than that one: compare speed with a build from before the switch, not with
+  `=0`. No rule and no `LOSAT_X_REACH` side: it acts on every seed that
   `LOSAT_X_BNSEEDBOUND` asks, and has no effect with that at `0`. With `LOSAT_X_STATS` the line `[X_STATS] BNFLANKS
   batch=<seeds> context=<seeds> extended=<seeds>` at exit counts the seeds rejected by each step and those extended.
   Tests: lib tests in `x_ungap_count_tests.rs` (the batch's thresholds reject only what every context's do),

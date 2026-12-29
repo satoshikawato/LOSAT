@@ -13,6 +13,7 @@ use crate::core::blast_encoding::{
     encode_iupac_to_blastna, iupacna_to_ncbi4na, resolve_ncbi4na_base,
 };
 use crate::seqdb::volume::AmbiguityRun;
+use crate::sequence::packed_letters::append_bases;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::random_gen::NcbiRandom;
 
@@ -490,7 +491,8 @@ impl PackedNucleotide {
     /// The record's letters exactly as the reader gave them: IUPAC letters (and `-`) from the
     /// codes, lower case inside the lower-case intervals.
     pub fn ascii_into(&self, out: &mut Vec<u8>) {
-        self.unpack_into(out, *b"ACGT");
+        out.clear();
+        append_bases(&self.packed, self.length, out);
         self.apply_runs(out, &NCBI4NA_TO_IUPACNA);
         for interval in self.lowercase.iter() {
             out[interval.start..interval.end].make_ascii_lowercase();

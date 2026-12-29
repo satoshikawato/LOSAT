@@ -1859,6 +1859,19 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         effect(Program::Blastn, FoundWriter::Table(Some(&titled))),
         Some(TABLE_EFFECT)
     );
+    // `sallgi` of a sequence of two lines is `0;0`, the found query's `0` (NCBI 2.17.0's TBLASTN
+    // and BLASTX write that); of one line both are `0`.
+    let two_lines = db_record(&[
+        ("lcl|Query_1", "first line", None),
+        ("lcl|other", "second line", None),
+    ]);
+    let sallgi = spec("6 qseqid sallgi", kind);
+    let of_lines = |sequence: &ParsedSubject| {
+        let writers = writers(Program::Tblastn, vec![FoundWriter::Table(Some(&sallgi))]);
+        writers.generated_effect(sequence, 1, (false, true, false), &same)
+    };
+    assert_eq!(of_lines(&two_lines), Some(TABLE_EFFECT));
+    assert_eq!(of_lines(&found), None);
     // A generated id in another letter case (`lcl|query_1`): the found query's id is `Query_1`,
     // which the default fields' `saccver`, `sseqid`, `sacc` and `saccver` show (review 2 of X7-1,
     // B1: `bn.case.f6`, `bp.case.f6id`); its letters do not change that.
@@ -3046,6 +3059,108 @@ fn the_check_of_a_generated_find() {
     ] {
         assert_eq!(check_with(queries, finds, false), Err(()));
         assert_eq!(check_with(queries, finds, true), Ok(()));
+    }
+}
+
+/// `sallgi` of a sequence of two lines (`0;0`) that a generated id finds as a query (`0`): the
+/// find passes where the reports write the query's record, also with rows on the sequence's
+/// letters (psiblast's `-phi_pattern` and `-in_pssm` with a lower-case letter: NCBI 2.17.0 writes
+/// `0`); refused where they write the sequence's: the find has no Bioseq (TBLASTN's, BLASTX's), or
+/// is a PSSM query whose titles LOSAT does not make, which the reports' own notes do not hold.
+#[test]
+fn the_check_of_a_generated_find_counts_the_gis_of_the_record_that_is_written() {
+    use crate::blastinput::app::Program::{Blastp, Blastx, Tblastn};
+    use crate::blastinput::query_batch::{index_of_generated_ids, BatchQueries, GeneratedQueries};
+    let two_lines = db_record(&[
+        ("lcl|Query_1", "first line", None),
+        ("lcl|other", "second line", None),
+    ]);
+    let choice = crate::blastinput::app::parse_formatting_string("6 qseqid sallgi").unwrap();
+    let sallgi = crate::report::tabular::TabularSpec::of_app(
+        crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+        &choice,
+        crate::report::archive::options::RequestKind::Psiblast,
+    )
+    .unwrap();
+    let untitled = untitled_pssm_query();
+    let make = || index_of_generated_ids(["Query_1"]);
+    let query = QueryRecordRef {
+        believed: None,
+        local_id: "Query_1",
+        title: b"pq",
+        length: 5,
+        letters: b"MKLVA",
+        source: None,
+    };
+    let titled = |item: usize| (item == 0).then_some(query);
+    let without_titles = |item: usize| titled(item).map(|query| query.with_source(Some(&untitled)));
+    let queries = || BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1));
+    let of_titled = queries().with_records(&titled, true);
+    let of_untitled = queries().with_records(&without_titles, true);
+    let bare = queries();
+    let ranges = || vec![0..5];
+    let hsps = ReportedHsps {
+        num_ident: 5,
+        ranges: &ranges,
+        minus: false,
+    };
+    let same = |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
+        length: true,
+        aligned: true,
+        unstraddled: true,
+    };
+    for (what, queries, finds, program, passes) in [
+        ("phi", &of_titled, WrittenFinds::WithoutRows, Blastp, true),
+        (
+            "lower case",
+            &of_titled,
+            WrittenFinds::Refused,
+            Blastp,
+            true,
+        ),
+        (
+            "untitled",
+            &of_untitled,
+            WrittenFinds::Refused,
+            Blastp,
+            false,
+        ),
+        ("tblastn", &bare, WrittenFinds::All, Tblastn, false),
+        ("blastx", &bare, WrittenFinds::All, Blastx, false),
+    ] {
+        let writers = FoundWriters {
+            program,
+            writers: vec![FoundWriter::Table(Some(&sallgi))],
+            search_reads: SearchReads::None,
+            finds,
+            alone: false,
+            split: false,
+        };
+        let run = SeenRun {
+            can_show: false,
+            known: 0..usize::MAX,
+            record: &titled,
+            skipped: &no_skipped,
+            protein: true,
+            writers: Some(&writers),
+            shown: Default::default(),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: &same,
+            other_batches: None,
+        };
+        let checked = check(
+            &mut FoundShown::default(),
+            &two_lines,
+            Named::Database(&|| crate::seqdb::OidMap::unrestricted().oid(7)),
+            (0, 7),
+            &hsps,
+            queries,
+            &run,
+            "blastp",
+        );
+        assert_eq!(checked.is_ok(), passes, "{what}");
     }
 }
 

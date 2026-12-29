@@ -2945,18 +2945,53 @@ fn a_block_starts_from_the_loads_that_the_block_before_made() {
 
 /// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which the lookup of a subject's id
 /// gives another record of the databases: one that has a line of the id is shown by its first line
-/// that matches it (`v`, `y`), one that has none gives an empty handle, whose hit has no row in the
-/// query-anchored formats (`z`).
-const OTHER_RECORD_ROWS: [&str; 3] = [
+/// that matches it (`v`, `y`), one whose first line that matches it is another id gives an empty
+/// handle, which NCBI writes as `Unknown` and whose hit has no row in the query-anchored formats
+/// (`z`, `e`, `c`).
+const OTHER_RECORD_ROWS: [&str; 11] = [
     "db.sortjoin.blastp.v.b1.6",
     "db.sortjoin.blastp.y.b300.6",
     "db.sortjoin.blastp.z.pf0.1",
+    "db.sortjoin.blastp.e.b1.0",
+    "db.sortjoin.blastp.e.b1.1",
+    "db.sortjoin.blastp.e.b1.5",
+    "db.sortjoin.blastp.e.b1.15",
+    "db.sortjoin.blastp.c.b1.0",
+    "db.sortjoin.blastp.c.b1.1",
+    "db.sortjoin.blastp.c.b1.5",
+    "db.sortjoin.blastp.c.b1.15",
 ];
 
 // The rows of `OTHER_RECORD_ROWS` as those of `HANDED_OVER_ROWS`.
 #[test]
 fn a_hit_whose_id_finds_another_record_has_its_line_or_no_row() {
     assert_sortjoin_rows_in_blocks(&OTHER_RECORD_ROWS);
+}
+
+// The databases of `db.sortjoin.blastp.e.b1.15` with `psort_qk.faa`: the first query reports
+// gb|JHT00001.2| with its own record, the third, after the second loaded the other database's
+// record, with an empty handle. The search of all queries refuses that (outfmt 15 reads one place
+// of a sequence for all its batches), so no manifest row holds it; blocks of one batch write the
+// bytes of NCBI BLAST+ 2.17.0 (run 2026-12-29 with the row's arguments and `-num_threads 1`).
+#[test]
+fn a_block_writes_an_empty_handle_of_a_sequence_that_another_block_wrote_with_its_record() {
+    let mut row = manifest_row("blastp.sortjoin.tsv", "db.sortjoin.blastp.e.b1.15");
+    row.query = "tests/db_search/ids/psort_qk.faa".to_owned();
+    let ncbi = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/blastp_query_blocks/psort_e.qk.b1.15.out"),
+    )
+    .expect("read NCBI's stdout");
+    for threads in THREADS {
+        let (rc, stdout, stderr) = row_run(&row, threads as usize, &[("LOSAT_X_BPQBLOCK", "1")]);
+        assert_eq!(rc, Some(0), "threads {threads}");
+        assert_eq!(String::from_utf8_lossy(&stderr), "", "threads {threads}");
+        assert!(
+            stdout == losat::wording::losat_output_bytes(&ncbi).as_ref(),
+            "threads {threads}: {} bytes of stdout are not NCBI's",
+            stdout.len()
+        );
+    }
 }
 
 /// Each of the rows `row_ids` of `blastp.sortjoin.tsv` writes NCBI's frozen stdout and stderr and

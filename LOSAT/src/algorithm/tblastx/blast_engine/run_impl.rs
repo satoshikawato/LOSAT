@@ -5241,10 +5241,8 @@ fn run_batch_loop(
     // What the reports read of the subjects' titles (`read_batch_titles`).
     let title_reads = super::super::database::title_reads(&outputs.formats, prefetch_limit);
     // The query records that NCBI's scope holds at the prefetch of the batch of the input records
-    // `input` (`shared::PrefetchQueries`, made only where the batch stops): those that NCBI's
-    // reader added for the batch (the records that `-query_loc` drops included, numbered in the
-    // run, `FastaRecord::local_id`), and in outfmt 5, whose scope the formatter keeps
-    // (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those of the batches before.
+    // `input` (`shared::PrefetchQueries`, made only where the batch stops; `scope_of_input`,
+    // `ResetScopeHistory` cited at `shared::stop_lookup_unsure`).
     let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
         outputs.formats.iter().map(|format| format.outfmt),
     );

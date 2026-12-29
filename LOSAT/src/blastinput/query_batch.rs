@@ -833,7 +833,9 @@ pub(crate) fn index_of_shown_records(
 }
 
 /// The queries that NCBI's scope holds for the batch of the input records `batch` of `records`:
-/// with those before it where the scope keeps them (`xml`: outfmt 5).
+/// with those before it where the formatter keeps the scope (`xml`: outfmt 5). They are the records
+/// that NCBI's reader added, those that `-query_loc` drops included, numbered in the run
+/// (`FastaRecord::local_id`).
 pub(crate) fn scope_of_input(
     xml: bool,
     records: &[FastaRecord],

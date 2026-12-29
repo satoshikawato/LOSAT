@@ -3173,3 +3173,161 @@ fn a_strategys_pieces_into_macos_file_buffer_are_written_as_the_report_stream_wr
         assert!(*lock(&calls) == *lock(&report_calls), "{stream:?}");
     }
 }
+
+// BLASTP's hand-over (`algorithm::blastp` `x_hand_over`): a report written again from a mark goes
+// to the device from where the stream wrote before, wherever that is (inside an insertion too), also
+// with flushes between; the device gets the whole report once. What the stream held at the restart
+// is written, and a report that ends before what the device took says so.
+#[test]
+fn a_report_written_again_leaves_out_the_bytes_written_before() {
+    use std::io::Write;
+    let pieces: Vec<Vec<u8>> = [1usize, 700, 0, 4095, 1, 5000, 3, 9000, 20]
+        .iter()
+        .enumerate()
+        .map(|(piece, &len)| {
+            (0..len)
+                .map(|at| b'a' + ((at * 7 + piece) % 26) as u8)
+                .collect()
+        })
+        .collect();
+    let whole = pieces.concat();
+    for before in [0, 1, 2, 701, 4796, 4797, 6000, 9797, 9800, 18_000, 18_820] {
+        let taken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut stream = ReportStream::new(
+            Box::new(Writes2(taken.clone())),
+            Some(NcbiBuffer::new(NcbiStdio::Cout {
+                block: 4096,
+                lines: false,
+            })),
+            true,
+            "blastp",
+            Site::XmlIteration,
+        );
+        stream.write_all(b"prolog\n").unwrap();
+        let handle = stream.handle();
+        let mark = handle.written_mark();
+        for part in whole[..before].chunks(1300) {
+            stream.write_all(part).unwrap();
+        }
+        handle.ncbi_flush().unwrap();
+        handle.restart(mark);
+        for (at, piece) in pieces.iter().enumerate() {
+            stream.write_all(piece).unwrap();
+            if at % 2 == 0 {
+                handle.ncbi_flush().unwrap();
+            }
+        }
+        assert_eq!(handle.end_mark().unwrap(), 0, "{before} bytes before");
+        stream.write_all(b"end").unwrap();
+        // A report that ends before what was written.
+        let mark = handle.written_mark();
+        stream.write_all(b"twelve bytes").unwrap();
+        handle.ncbi_flush().unwrap();
+        stream.write_all(b" held").unwrap();
+        handle.restart(mark);
+        stream.write_all(b"twelve").unwrap();
+        assert_eq!(handle.end_mark().unwrap(), 11);
+        assert!(!stream.failed());
+        assert!(stream.end(Ok(())).is_ok());
+        assert!(
+            *lock(&taken) == [b"prolog\n", &whole[..], b"endtwelve bytes held"].concat(),
+            "{before} bytes before"
+        );
+    }
+}
+
+// Where the report written again has another byte than the one before among those that the device
+// took, the write that ends them (or the report's end, where the stream still holds them) fails and
+// so does every later insertion, and the device is given nothing after those bytes.
+#[test]
+fn a_report_written_again_with_another_byte_writes_nothing_after_it() {
+    use std::io::Write;
+    let whole: Vec<u8> = (0..20_000).map(|at| b'a' + (at % 26) as u8).collect();
+    for before in [1, 701, 4096, 9797, 18_000] {
+        for other in [0, before / 2, before - 1] {
+            let taken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut stream = ReportStream::new(
+                Box::new(Writes2(taken.clone())),
+                Some(NcbiBuffer::new(NcbiStdio::Cout {
+                    block: 4096,
+                    lines: false,
+                })),
+                true,
+                "blastp",
+                Site::Report,
+            );
+            stream.write_all(b"prolog\n").unwrap();
+            let handle = stream.handle();
+            let mark = handle.written_mark();
+            for part in whole[..before].chunks(1300) {
+                stream.write_all(part).unwrap();
+            }
+            handle.ncbi_flush().unwrap();
+            handle.restart(mark);
+            let mut again = whole.clone();
+            again[other] ^= 1;
+            let results = again.chunks(700).map(|part| stream.write_all(part));
+            // The stream writes whole blocks: the last ones of 18,000 bytes are held to the end.
+            assert_eq!(results.last().unwrap().is_err(), before < 18_000);
+            let error = handle.end_mark().unwrap_err();
+            assert_eq!(error.to_string(), crate::report::left_out::DIFFERS);
+            assert!(stream.write_all(b"more").is_err());
+            let ended = stream.finish(Err(error.into()));
+            assert!(ended.is_err());
+            drop((stream, handle));
+            assert!(
+                *lock(&taken) == [b"prolog\n", &whole[..before]].concat(),
+                "{before} bytes before, other at {other}"
+            );
+        }
+    }
+}
+
+// The write of what the stream holds at the restart fails: the report made again ends its write at
+// the same byte with the same error, though the device would take more by then.
+#[test]
+fn a_failed_write_of_the_held_bytes_at_a_restart_is_made_again() {
+    use std::io::{Error, Result, Write};
+    /// Takes three bytes, then fails once.
+    struct Full(std::sync::Arc<std::sync::Mutex<Vec<u8>>>, bool);
+    impl Write for Full {
+        fn write(&mut self, buf: &[u8]) -> Result<usize> {
+            let mut taken = lock(&self.0);
+            let room = if self.1 { buf.len() } else { 3 - taken.len() };
+            if room == 0 && !buf.is_empty() {
+                self.1 = true;
+                return Err(Error::from_raw_os_error(28));
+            }
+            let len = room.min(buf.len());
+            taken.extend_from_slice(&buf[..len]);
+            Ok(len)
+        }
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+    let taken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stdio = NcbiStdio::Cout {
+        block: 4096,
+        lines: false,
+    };
+    let mut stream = ReportStream::new(
+        Box::new(Full(taken.clone(), false)),
+        Some(NcbiBuffer::new(stdio)),
+        true,
+        "blastp",
+        Site::Report,
+    );
+    let handle = stream.handle();
+    let mark = handle.written_mark();
+    stream.write_all(b"held").unwrap();
+    handle.restart(mark);
+    assert_eq!(*lock(&taken), b"hel");
+    assert!(!stream.failed());
+    stream.write_all(b"held and more").unwrap();
+    let _ = handle.ncbi_flush();
+    assert!(stream.failed());
+    let _ = handle.end_mark();
+    drop((stream, handle));
+    assert_eq!(*lock(&taken), b"hel");
+}

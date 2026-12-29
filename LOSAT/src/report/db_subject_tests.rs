@@ -359,6 +359,132 @@ fn a_load_by_a_registered_handle_takes_the_first_line_that_its_id_matches() {
     assert_eq!(line(&gb("AAA00005", 2)), None);
 }
 
+/// The Seq-id of the FASTA id `text`.
+fn fasta_id(text: &str) -> ParsedSeqId {
+    use crate::seqid::accguide::parse_flags;
+    crate::seqid::parse::seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {})
+        .expect("a Seq-id")
+}
+
+/// The subject of the definition lines `named`, each of FASTA ids.
+fn fasta_lines(named: &[&[&str]]) -> ParsedSubject {
+    let ids = |line: &&[&str]| line.iter().map(|text| fasta_id(text)).collect();
+    lines(named.iter().map(ids).collect())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+// Diagnosis D1 of PR #2201: the scope finds a Bioseq for the id of a load only where the line that
+// `GetBioseq` takes for the id (the first that matches it) holds the id as the scope matches them.
+// NCBI BLAST+ 2.17.0 (blastp, `BATCH_SIZE=1`, a batch that loads a record of these lines, then one
+// that finds a record of the asked id alone) writes `Unknown` for the first, fifth and sixth case
+// and the record's line for the third and fourth. The `pir` cases: the probes named at
+// `a_packed_pir_accession_finds_a_name_alone_as_the_tree_decides` (`seqid::relation`).
+#[test]
+fn a_load_makes_no_bioseq_where_its_first_matching_line_lacks_the_id() {
+    let no_bioseq = Some(NO_BIOSEQ as usize);
+    let other: &[&str] = &["gb|JHU00005.1|"];
+    let name: &[&str] = &["lcl|AB12", "gb||AB12"];
+    let cases: [(&[&[&str]], &str, Option<usize>); 9] = [
+        // A line without the version matches the id of a version, but does not hold it.
+        (
+            &[other, &["gb|JHT00001|"], &["gb|JHT00001.2|"]],
+            "gb|JHT00001.2|",
+            no_bioseq,
+        ),
+        (
+            &[other, &["gb|JHT00001|"], &["gb|JHT00001.2|"]],
+            "gb|JHT00001|",
+            Some(1),
+        ),
+        // The id's own line first.
+        (
+            &[other, &["gb|JHT00001.2|"], &["gb|JHT00001|"]],
+            "gb|JHT00001.2|",
+            Some(1),
+        ),
+        // The id without a version is found by the one with it, on the line before its own.
+        (
+            &[other, &["gb|JHT00001.1|"], &["gb|JHT00001|"]],
+            "gb|JHT00001|",
+            Some(1),
+        ),
+        // A PDB id with a chain and one without match each other, but neither holds the other.
+        (
+            &[other, &["pdb|1ABC|"], &["pdb|1ABC|AA"]],
+            "pdb|1ABC|AA",
+            no_bioseq,
+        ),
+        (
+            &[other, &["pdb|1ABC|AA"], &["pdb|1ABC|"]],
+            "pdb|1ABC|",
+            no_bioseq,
+        ),
+        // An accession that packs finds a name alone unless the name's tree holds an unpacked
+        // accession of its prefix (`relation::loaded_find`): LOSAT does not know the run's other
+        // handles, so no line; one on a line of the record itself decides.
+        (&[other, name, &["pir|AB12|"]], "pir|AB12|", None),
+        (
+            &[&["gb|AB34|NAMEX"], name, &["pir|AB12|"]],
+            "pir|AB12|",
+            no_bioseq,
+        ),
+        (&[other, &["pir|AB12|"], name], "pir|AB12|", Some(1)),
+    ];
+    for (named, asked, line) in cases {
+        let keys = fasta_lines(named).blob_keys_as(DbSequence::of_unrestricted(0));
+        let handle = handle_key(&fasta_id(asked)).unwrap();
+        assert_eq!(keys.line_of(handle), line, "{asked} of {named:?}");
+        // The blob registers the id all the same, and its load gives a scope no id.
+        assert!(keys.registers(handle), "{asked} of {named:?}");
+        assert!(keys.line_ids(NO_BIOSEQ as usize).is_empty());
+        assert!(keys.line_handles(NO_BIOSEQ as usize).is_empty());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-462
+// Diagnosis D1 of PR #2201: `gb|JHT00001.2|` in a batch after one that loaded a record of the
+// lines `gb|JHT00001|` and `gb|JHT00001.2|`. The loader's map gives that record, in whose Bioseq
+// the scope does not find the id: the hit has no row in the query-anchored formats (outfmt 1 to
+// 4), and its record is that of an empty handle, with the length of the lookup's own sequence.
+// With the two lines in the other order the hit is the record's, by the line of the id.
+#[test]
+fn a_hit_whose_load_gives_no_bioseq_has_no_anchored_row() {
+    let holder = DbSequence::of_unrestricted(1);
+    let subject = fasta_lines(&[&["gb|JHT00001.2|"]]).in_database(DbSequence::of_unrestricted(0));
+    let load = |named: &[&[&str]]| {
+        let earlier = fasta_lines(named).in_database(holder);
+        let mut walk = ScopeWalk::new(recorded(0, &[&earlier], Some(1), false), Some(false));
+        walk.enter(Some(1));
+        match walk.load(&subject) {
+            HitLoad::Shown(shown) => shown,
+            load => panic!("{load:?}"),
+        }
+    };
+    let empty = load(&[&["gb|JHU00005.1|"], &["gb|JHT00001|"], &["gb|JHT00001.2|"]]);
+    assert!(empty.no_bioseq());
+    assert_eq!(empty.written(), Some((holder, NO_BIOSEQ as usize)));
+    assert_eq!(AnchoredRow::of_shown(empty, &subject), None);
+    let found = load(&[&["gb|JHU00005.1|"], &["gb|JHT00001.2|"], &["gb|JHT00001|"]]);
+    assert!(!found.no_bioseq());
+    assert_eq!(
+        AnchoredRow::of_shown(found, &subject),
+        Some(AnchoredRow::Shown(Some((holder, 1))))
+    );
+    // The same for the subject's own sequence, and however the load came to the holder.
+    for sequence in [0, 1].map(DbSequence::of_unrestricted) {
+        for by in [ShownBy::Holder, ShownBy::Weak, ShownBy::Order] {
+            let shown = ShownInstead::new(Some(sequence), by, NO_BIOSEQ);
+            assert_eq!(AnchoredRow::of_shown(shown, &subject), None);
+        }
+    }
+    assert!(!subject.empty_handle());
+    let record = subject.emptied_by(holder, 155);
+    assert!(record.empty_handle());
+    assert_eq!(record.empty_handle_cause(), registered_cause(holder));
+    assert_eq!(record.read_length(71), 155);
+}
+
 /// [`held_by_own_lines`] of the definition lines `deflines`, as [`BlobKeys::of_deflines`] asks it.
 fn own_lines_hold(deflines: &[BlastDefline]) -> bool {
     let mut keys = Vec::new();

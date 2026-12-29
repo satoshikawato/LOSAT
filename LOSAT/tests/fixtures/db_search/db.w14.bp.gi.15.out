@@ -1,0 +1,168 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/bslice"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "AAB00003.1",
+          "query_title": "a title of the first record, long enough",
+          "query_len": 30,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|0",
+                  "accession": "0",
+                  "title": "BDT61857.1 innexin [Penaeus monodon majanivirus A]"
+                }
+              ],
+              "len": 378,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 63.1586,
+                  "score": 152,
+                  "evalue": 2.34075e-17,
+                  "identity": 30,
+                  "positive": 30,
+                  "query_from": 1,
+                  "query_to": 30,
+                  "hit_from": 1,
+                  "hit_to": 30,
+                  "align_len": 30,
+                  "gaps": 0,
+                  "qseq": "MASLGLLSTLRGILQGKRNADIENLISKLH",
+                  "hseq": "MASLGLLSTLRGILQGKRNADIENLISKLH",
+                  "midline": "MASLGLLSTLRGILQGKRNADIENLISKLH"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|1",
+                  "accession": "1",
+                  "title": "BDT61858.1 wsv026-like protein [Penaeus monodon majanivirus A]"
+                }
+              ],
+              "len": 1472,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 16.1642,
+                  "score": 30,
+                  "evalue": 1.58011,
+                  "identity": 10,
+                  "positive": 15,
+                  "query_from": 10,
+                  "query_to": 27,
+                  "hit_from": 1110,
+                  "hit_to": 1126,
+                  "align_len": 19,
+                  "gaps": 3,
+                  "qseq": "LRG-ILQGKRNADIENLIS",
+                  "hseq": "LRGNIVEEKR--EIKNLVS",
+                  "midline": "LRG I++ KR  +I+NL+S"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|22",
+                  "accession": "22",
+                  "title": "BDT61938.1 wsv308-like protein [Penaeus monodon majanivirus A]"
+                }
+              ],
+              "len": 592,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 15.0086,
+                  "score": 27,
+                  "evalue": 4.63973,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 19,
+                  "query_to": 30,
+                  "hit_from": 541,
+                  "hit_to": 552,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "NADIENLISKLH",
+                  "hseq": "NRDSDTLLNPLH",
+                  "midline": "N D + L++ LH"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 35,
+            "db_len": 14391,
+            "hsp_len": 5,
+            "eff_space": 355400,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/bslice"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "AAB00003.1",
+          "query_title": "a title of the first record, long enough",
+          "query_len": 80,
+          "hits": [
+          ],
+          "stat": {
+            "db_num": 35,
+            "db_len": 14391,
+            "hsp_len": 0,
+            "eff_space": 0,
+            "kappa": -1,
+            "lambda": -1,
+            "entropy": -1
+          },
+          "message": "AAB00003 a title of the f.. :  AAB00003 a title of the f.. : CSeqVector_CI: cannot locate segment at 30  No hits found"
+        }
+      }
+    }
+  }
+]
+}

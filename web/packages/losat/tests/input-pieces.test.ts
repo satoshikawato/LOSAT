@@ -157,6 +157,23 @@ describe('BlobSource', () => {
     }
   });
 
+  it('is the same from the columns of its ranges, as a message copies them: a Blob that several ranges are in is there once', () => {
+    const { ranges, reads, read, bytes } = ranged();
+    const made = new BlobRanges(ranges, 7);
+    const { blobs, ...numbers } = made.columns;
+    expect(blobs).toEqual([ranges[0]!.blob, ranges[1]!.blob]);
+    expect(numbers).toEqual({ blobAt: new Uint32Array([0, 1, 0]), starts: new Float64Array([3, 0, 19]), ends: new Float64Array([8, 9, 20]) });
+    // The Blobs stay those of the test's reader.
+    const sent = new BlobRanges({ blobs, ...structuredClone(numbers) }, made.windowBytes);
+    expect(sent).toMatchObject({ size: 15, windowBytes: 7 });
+    for (const from of [made, sent]) {
+      reads.length = 0;
+      expect(readBy(new BlobSource(from, read), 4)).toEqual(bytes);
+      expect(reads).toEqual([[3, 8], [0, 2], [2, 9], [19, 20]]);
+    }
+    expect(new BlobRanges(new BlobRanges([]).columns).size).toBe(0);
+  });
+
   it('throws the error of a read, tells where it began, and else how far the input was read', () => {
     const gone = new DOMException('The requested file could not be read', 'NotReadableError');
     const { ranges, read } = ranged(8, gone);
@@ -164,9 +181,13 @@ describe('BlobSource', () => {
     expect(source.unread).toBe(0);
     readBy(source, 7);
     expect(source.unread).toBe(15);
+    // A read that is not inside the input is its caller's error, no failed read.
+    expect(() => source.read(15, new Uint8Array(1))).toThrow(RangeError);
+    expect(source.failed).toBe(false);
     // The second pass fails in its second read, which begins where the first one ended.
     expect(() => readBy(source, 7)).toThrow(gone);
     expect(source.unread).toBe(4);
+    expect(source.failed).toBe(true);
     // A file that gives fewer bytes than its size, and a thread that has no synchronous read.
     expect(() => new BlobSource(new BlobRanges(ranges), () => new Uint8Array(2)).read(0, new Uint8Array(1))).toThrow('a file gave 2 of the 5 bytes read');
     expect(() => new BlobSource(new BlobRanges(ranges)).read(0, new Uint8Array(1))).toThrow('this thread cannot read a file synchronously (FileReaderSync)');

@@ -13,8 +13,8 @@ interface FileReaderSyncLike {
 }
 
 /**
- * The browser's synchronous read of a Blob, which dedicated workers have (the Data worker, the Engine worker and the
- * thread workers of every browser); undefined elsewhere (the main thread, Node).
+ * The browser's synchronous read of a Blob, which dedicated workers have (a check's, the Data worker, the Engine worker and
+ * the thread workers of every browser); undefined elsewhere (the main thread, Node).
  */
 export function fileReaderSync(): BlobReader | undefined {
   const Reader = (globalThis as { FileReaderSync?: new () => FileReaderSyncLike }).FileReaderSync;
@@ -24,10 +24,10 @@ export function fileReaderSync(): BlobReader | undefined {
 }
 
 /** Where each of parts of these lengths ends, when they follow each other. */
-function endsOf(lengths: readonly number[]): Float64Array {
+function endsOf(lengths: ArrayLike<number>): Float64Array {
   const ends = new Float64Array(lengths.length);
   let end = 0;
-  for (const [i, length] of lengths.entries()) ends[i] = end += length;
+  for (let i = 0; i < lengths.length; i++) ends[i] = end += lengths[i]!;
   return ends;
 }
 
@@ -97,18 +97,48 @@ export interface BlobRead extends BlobRange {
   take(bytes: Uint8Array): Uint8Array;
 }
 
+/** Ranges of Blobs as columns: a message copies the columns of a million ranges at once, and a million objects one by one. */
+export interface RangeColumns {
+  /** The Blobs of the ranges, each once. */
+  readonly blobs: readonly Blob[];
+  /** Which of `blobs` each range is in, and the bytes of it: from `starts` to `ends`. */
+  readonly blobAt: Uint32Array;
+  readonly starts: Float64Array;
+  readonly ends: Float64Array;
+}
+
+function columnsOf(ranges: readonly BlobRange[]): RangeColumns {
+  const numbers = new Map<Blob, number>();
+  const blobAt = new Uint32Array(ranges.length);
+  const starts = new Float64Array(ranges.length);
+  const ends = new Float64Array(ranges.length);
+  for (const [i, { blob, start, end }] of ranges.entries()) {
+    const number = numbers.get(blob) ?? numbers.size;
+    numbers.set(blob, number);
+    blobAt[i] = number;
+    starts[i] = start;
+    ends[i] = end;
+  }
+  return { blobs: [...numbers.keys()], blobAt, starts, ends };
+}
+
 /** An input made of ranges of Blobs that follow each other, none empty, and the reads that give its bytes. */
 export class BlobRanges {
   readonly size: number;
-  private readonly ends: Float64Array;
+  /** The ranges, from which a worker that gets them in a message makes the same BlobRanges. */
+  readonly columns: RangeColumns;
+  /** Where each range ends in the input. */
+  private readonly inputEnds: Float64Array;
 
   /** `windowBytes`: the most bytes of a Blob that a read of several ranges covers, and that a BlobSource holds. */
   constructor(
-    private readonly ranges: readonly BlobRange[],
+    ranges: readonly BlobRange[] | RangeColumns,
     readonly windowBytes: number = BLOB_WINDOW_BYTES,
   ) {
-    this.ends = endsOf(ranges.map(({ start, end }) => end - start));
-    this.size = this.ends.at(-1) ?? 0;
+    this.columns = 'blobAt' in ranges ? ranges : columnsOf(ranges);
+    const { starts, ends } = this.columns;
+    this.inputEnds = endsOf(ends.map((end, i) => end - starts[i]!));
+    this.size = this.inputEnds.at(-1) ?? 0;
   }
 
   /**
@@ -116,25 +146,25 @@ export class BlobRanges {
    * in the same Blob that are near (GAP_BYTES) and inside the window. A selection of many short records is read in few reads.
    */
   readAt(offset: number, most: number): BlobRead {
-    const first = partAt(this.ends, offset);
-    const { blob, end } = this.ranges[first]!;
-    const start = end - (this.ends[first]! - offset);
+    const { blobs, blobAt, starts, ends } = this.columns;
+    const first = partAt(this.inputEnds, offset);
+    const end = ends[first]!;
+    const start = end - (this.inputEnds[first]! - offset);
     /** The stretches of the read that are the input's, from its start on: where each begins and ends. */
     const kept: number[] = [0, Math.min(end - start, most)];
     let length = kept[1]!;
-    for (let i = first + 1; i < this.ranges.length && length < most; i++) {
-      const range = this.ranges[i]!;
-      const from = range.start - start;
+    for (let i = first + 1; i < ends.length && length < most; i++) {
+      const from = starts[i]! - start;
       const gap = from - kept[kept.length - 1]!;
-      if (range.blob !== blob || !(gap >= 0 && gap <= GAP_BYTES) || from >= this.windowBytes) break;
-      const to = Math.min(range.end - start, from + most - length, this.windowBytes);
+      if (blobAt[i] !== blobAt[first] || !(gap >= 0 && gap <= GAP_BYTES) || from >= this.windowBytes) break;
+      const to = Math.min(ends[i]! - start, from + most - length, this.windowBytes);
       kept.push(from, to);
       length += to - from;
-      if (start + to < range.end) break;
+      if (start + to < ends[i]!) break;
     }
     const read = kept[kept.length - 1]!;
     return {
-      blob,
+      blob: blobs[blobAt[first]!]!,
       start,
       end: start + read,
       take: (bytes) => {
@@ -158,13 +188,15 @@ export class BlobSource implements InputSource {
   readonly size: number;
   /** Where the read that failed began, if one did; else the end of the bytes read so far. */
   unread = 0;
+  /** Whether a read of the Blobs failed, so that the error of `read` is the source's. */
+  failed = false;
   private window: Uint8Array = new Uint8Array();
   /** Where `window` is in the input. */
   private at = 0;
 
   /** `readBlob`: FileReaderSync, so a dedicated worker, unless another reader is given. */
   constructor(
-    private readonly ranges: BlobRanges,
+    readonly ranges: BlobRanges,
     private readonly readBlob: BlobReader | undefined = fileReaderSync(),
   ) {
     this.size = ranges.size;
@@ -172,12 +204,17 @@ export class BlobSource implements InputSource {
 
   read(offset: number, into: Uint8Array): void {
     checkRange(this.size, offset, into.length);
-    for (let done = 0; done < into.length; ) {
-      const from = offset + done;
-      if (from < this.at || from >= this.at + this.window.length) this.fill(from);
-      const part = this.window.subarray(from - this.at, from - this.at + into.length - done);
-      into.set(part, done);
-      done += part.length;
+    try {
+      for (let done = 0; done < into.length; ) {
+        const from = offset + done;
+        if (from < this.at || from >= this.at + this.window.length) this.fill(from);
+        const part = this.window.subarray(from - this.at, from - this.at + into.length - done);
+        into.set(part, done);
+        done += part.length;
+      }
+    } catch (error) {
+      this.failed = true;
+      throw error;
     }
   }
 

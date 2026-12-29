@@ -4,7 +4,7 @@
 //! the product. No NCBI counterpart: test plumbing.
 
 use super::ber;
-use crate::seqdb::exercise_tests::Trace;
+use crate::read_trace_tests::Trace;
 
 /// Decodes `record` as the header of a database's sequence, with the characters replaced in it and
 /// the place of its first UTF8String, and as one Seq-id.

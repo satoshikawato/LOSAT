@@ -14,8 +14,9 @@ use std::path::Path;
 
 use super::exercise_tests::{read_values, ROOTS};
 use super::table::named;
+use crate::read_trace_tests::Trace;
 use crate::seqdb::damaged_files_tests::{cases_of, Damage, Rng};
-use crate::seqdb::exercise_tests::{header_records, Trace};
+use crate::seqdb::exercise_tests::header_records;
 
 /// The most cuts of a file, and its seeded rounds of damage: `ROUNDS`, then more until one gives a
 /// copy that still opens and reads differently, at most `MOST_ROUNDS` in all. Most bytes of an XML

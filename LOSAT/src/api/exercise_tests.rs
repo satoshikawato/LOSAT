@@ -4,7 +4,7 @@
 //! the product. No NCBI counterpart: test plumbing.
 
 use super::{validate, Program};
-use crate::seqdb::exercise_tests::Trace;
+use crate::read_trace_tests::Trace;
 
 /// The programs that import a strategy, by number.
 pub(crate) const PROGRAMS: [(Program, &str); 5] = [

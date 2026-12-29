@@ -6,7 +6,7 @@
 use super::archive::ArchiveStream;
 use super::blastxml::XmlStream;
 use super::data::CddData;
-use crate::seqdb::exercise_tests::Trace;
+use crate::read_trace_tests::Trace;
 
 /// The default of rpsbproc's `-e`.
 const EVALUE: f64 = 0.01;

@@ -3,7 +3,7 @@
 //! `crate::fuzz_entry`) share. Compiled for tests and under `cfg(losat_fuzz)`, never in a build of
 //! the product. No NCBI counterpart: test plumbing.
 
-use crate::seqdb::exercise_tests::Trace;
+use crate::read_trace_tests::Trace;
 
 /// The formats that an archive is written in, by number: a report, XML, a table, the archive, JSON
 /// and SAM.

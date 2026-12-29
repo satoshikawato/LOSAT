@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::in_pssm::{read_in_pssm_bytes, PssmReader};
 use crate::blastinput::pssm_text::read_profile;
-use crate::seqdb::exercise_tests::Trace;
+use crate::read_trace_tests::Trace;
 
 /// Reads `bytes` as psiblast reads `-in_pssm`, then as makeprofiledb reads a profile.
 #[cfg(losat_fuzz)]

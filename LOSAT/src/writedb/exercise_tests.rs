@@ -15,9 +15,9 @@ use super::fasta_source::Warn;
 use super::mask_info::MaskFileReader;
 use super::WriteDbError;
 use crate::ncbi_exception::{main_diag_failbit, MainDiag};
+use crate::read_trace_tests::Trace;
 use crate::report::serial::asn_input::{Names, Utf8TagOnce};
 use crate::report::serial::asn_types::read::{Built, ClassSet};
-use crate::seqdb::exercise_tests::Trace;
 
 /// The inputs of makeblastdb, by number (the names that the fuzz targets print).
 #[cfg(losat_fuzz)]

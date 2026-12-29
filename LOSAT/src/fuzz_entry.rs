@@ -27,9 +27,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use crate::read_trace_tests::Trace;
 use crate::seqdb::exercise_tests::{
     exercise, file_gis, header_records, read_isams, read_lists, read_lmdb_files, read_pigs,
-    read_sqlite, read_taxdb, read_tx, sqlite_taxids, string_keys, IsamQueries, Tally, Trace,
+    read_sqlite, read_taxdb, read_tx, sqlite_taxids, string_keys, IsamQueries, Tally,
 };
 use crate::seqdb::{SeqDb, SeqType};
 

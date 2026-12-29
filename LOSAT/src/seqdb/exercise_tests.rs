@@ -7,8 +7,6 @@
 //! No NCBI counterpart: test plumbing.
 
 use std::collections::BTreeSet;
-use std::fmt::Debug;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use super::alias::SearchPath;
@@ -23,6 +21,7 @@ use super::taxdb::TaxDb;
 use super::volume::SequenceBlock;
 use super::{id_list, seqidlist};
 use super::{RebuildDna, SeqDb, SeqDbError, SeqType};
+use crate::read_trace_tests::{ErrorText, Trace};
 
 /// The most sequences read of a damaged database. The fixtures hold at most 30 (`alias_nested`).
 const MAX_ORDINALS: u32 = 64;
@@ -246,11 +245,6 @@ pub(crate) fn taxsqlite_dir() -> PathBuf {
 /// fixtures hold at most 14 OIDs (`tx`).
 const MAX_OIDS: u64 = 16;
 
-/// The text of an error, with the forms in which LOSAT reports it.
-trait ErrorText {
-    fn text(&self) -> String;
-}
-
 impl ErrorText for SeqDbError {
     fn text(&self) -> String {
         format!(
@@ -258,12 +252,6 @@ impl ErrorText for SeqDbError {
             self.ncbi_message(),
             self.ncbi_search_message()
         )
-    }
-}
-
-impl ErrorText for String {
-    fn text(&self) -> String {
-        self.clone()
     }
 }
 
@@ -300,74 +288,6 @@ pub(crate) fn header_records(path: &Path, protein: bool) -> Vec<Vec<u8>> {
         }
     }
     records
-}
-
-/// What the readers of one case gave: how many opened, and a digest (`DefaultHasher::new`, whose
-/// keys are fixed) of every value read and every error text.
-#[derive(Default)]
-pub(crate) struct Trace {
-    pub(crate) opened: usize,
-    digest: DefaultHasher,
-}
-
-impl Trace {
-    /// An opened reader, or `None` after adding the error to the digest.
-    fn open<T, E: ErrorText>(&mut self, result: Result<T, E>) -> Option<T> {
-        match result {
-            Ok(value) => {
-                self.opened += 1;
-                Some(value)
-            }
-            Err(error) => {
-                error.text().hash(&mut self.digest);
-                None
-            }
-        }
-    }
-
-    /// A reader that may be absent (`Ok(None)`, which is not counted as opened).
-    fn open_some<T, E: ErrorText>(&mut self, result: Result<Option<T>, E>) -> Option<T> {
-        match result {
-            Ok(None) => {
-                "absent".hash(&mut self.digest);
-                None
-            }
-            result => self.open(result).flatten(),
-        }
-    }
-
-    /// A value read, or the error, added to the digest.
-    fn read<T: Debug, E: ErrorText>(&mut self, result: Result<T, E>) {
-        match result {
-            Ok(value) => self.note(&value),
-            Err(error) => error.text().hash(&mut self.digest),
-        }
-    }
-
-    pub(crate) fn note<T: Debug + ?Sized>(&mut self, value: &T) {
-        // Hashed piece by piece: the text of a large value is no allocation of the reader's.
-        struct Text<'a>(&'a mut DefaultHasher);
-        impl std::fmt::Write for Text<'_> {
-            fn write_str(&mut self, piece: &str) -> std::fmt::Result {
-                self.0.write(piece.as_bytes());
-                Ok(())
-            }
-        }
-        std::fmt::Write::write_fmt(&mut Text(&mut self.digest), format_args!("{value:?}"))
-            .expect("the text of a value");
-        // The end of a value, as `str` marks it.
-        self.digest.write_u8(0xff);
-    }
-
-    /// A long run of bytes read, without the text of `note`, which takes about a microsecond a byte
-    /// in the sanitized build. The text of a post is one: a damaged file can have a post for each byte.
-    pub(crate) fn note_bytes(&mut self, bytes: &[u8]) {
-        bytes.hash(&mut self.digest);
-    }
-
-    pub(crate) fn finish(&self) -> (usize, u64) {
-        (self.opened, self.digest.finish())
-    }
 }
 
 /// The ids of the lines of a string ISAM data file (`key 0x02 oid 0x0a`): about eight spread over

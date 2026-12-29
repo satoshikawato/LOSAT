@@ -7,11 +7,11 @@ use super::read::{Built, Classes, ObjectStream, Post};
 use super::read_xml::XmlStyle;
 use super::table::named;
 use super::write::write_document;
+use crate::read_trace_tests::Trace;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::{Input, Names};
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::asn_text_reader::SliceSource;
-use crate::seqdb::exercise_tests::Trace;
 
 /// The forms of a document, by number (the names that the fuzz targets print).
 #[cfg(losat_fuzz)]

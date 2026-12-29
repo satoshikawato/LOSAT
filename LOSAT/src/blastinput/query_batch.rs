@@ -2682,6 +2682,7 @@ impl SubjectFinds {
         let twin = TwinOf {
             weak,
             moved: moved.is_some(),
+            included: true,
         };
         match (self.named(subject), moved) {
             (Some(named), _) if weak => Some(Named::Twin(named, twin)),

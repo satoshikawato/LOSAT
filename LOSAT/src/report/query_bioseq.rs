@@ -4964,11 +4964,24 @@ pub(crate) struct TwinOf {
     pub(crate) weak: bool,
     /// The record's `-subject_loc` interval starts past its first letter (`SubjectFinds::moved`):
     /// the remap keeps the record's pair with a query whose ids match it at the interval's
-    /// coordinates, where NCBI's rows read the letters of the whole record ([`reads_moved_rows`]).
+    /// coordinates, where NCBI's rows and its PSSM read the letters of the whole record
+    /// ([`reads_moved_rows`]).
     pub(crate) moved: bool,
+    /// Whether a PSSM that the run makes of the reports' hits takes the pair
+    /// (`FoundWriters::search_reads`).
+    pub(crate) included: bool,
 }
 
 impl Named<'_> {
+    /// This name of a pair that a PSSM made of the hits takes where `included`
+    /// ([`TwinOf::included`]).
+    pub(crate) fn with_included(self, included: bool) -> Self {
+        match self {
+            Named::Twin(id, twin) => Named::Twin(id, TwinOf { included, ..twin }),
+            other => other,
+        }
+    }
+
     /// LOSAT's refusal of the sequence `subject` that NCBI's scope finds as a query, a database
     /// sequence's where NCBI does `effect` with it and it was found by a generated id.
     fn generated_refusal(
@@ -5348,7 +5361,8 @@ pub(crate) fn check(
             )?;
         }
         let shown_as_itself = || seen.notes_at(to).of(query, ordinal).is_none();
-        if twin.moved && shown_as_itself() && reads_moved_rows(run, query, subject) {
+        let pair = (query, twin.included);
+        if twin.moved && shown_as_itself() && reads_moved_rows(run, pair, subject) {
             return Err(named.generated_refusal(subject, program, ""));
         }
         return Ok(());
@@ -5876,14 +5890,23 @@ fn sam_find_refusal(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637, 1855-1860
-/// Whether a report of `run` reads the rows of the pair of the query `query` and the `-subject`
-/// record `subject`, whose interval starts past its first letter ([`TwinOf::moved`]), where the
-/// remap keeps the pair at the interval's coordinates (`seqid::relation::subject_remap_kept`):
-/// NCBI's rows read the letters of the whole record there, the scope's Bioseq, and LOSAT's have
-/// those of the interval alone.
-fn reads_moved_rows(run: &SeenRun<'_, '_>, query: usize, subject: &ParsedSubject) -> bool {
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:340-425
+/// Whether a report of `run`, or the PSSM of its hits where it takes the pair (`included`:
+/// [`TwinOf::included`]), reads the rows of the pair of the query `query` and the `-subject` record
+/// `subject`, whose interval starts past its first letter ([`TwinOf::moved`]), where the remap keeps
+/// the pair at the interval's coordinates (`seqid::relation::subject_remap_kept`): NCBI's rows read
+/// the letters of the whole record there, the scope's Bioseq, and LOSAT's have those of the interval
+/// alone.
+fn reads_moved_rows(
+    run: &SeenRun<'_, '_>,
+    (query, included): (usize, bool),
+    subject: &ParsedSubject,
+) -> bool {
     let best = || Some(&(run.record)(query)?.own_ids()?.best);
-    run.writers.is_none_or(FoundWriters::reads_aligned_rows)
+    let reads = |writers: &FoundWriters<'_>| {
+        writers.reads_aligned_rows() || included && writers.search_reads != SearchReads::None
+    };
+    run.writers.is_none_or(reads)
         && best().is_some_and(|best| {
             crate::seqid::relation::subject_remap_kept(best, subject.alignment_id())
         })

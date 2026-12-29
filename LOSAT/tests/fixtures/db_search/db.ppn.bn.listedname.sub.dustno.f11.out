@@ -1,0 +1,218 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 179,
+          strand both,
+          id other {
+            name "KCNA"
+          }
+        },
+        int {
+          from 0,
+          to 179,
+          strand both,
+          id genbank {
+            accession "KCW99999",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            other {
+              name "KCNA"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">ref||KCNA ppn listedname 1"
+                }
+              }
+            },
+            title "ppn listedname 1"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 180,
+            seq-data ncbi2na '15BB654663FBA77D7CA6AADB80AB902BFF7061CCC35DDA55
+DA37B57D28AADA27306FE7443D33AF6ADD4AF212A7'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "DustFiltering",
+          value boolean FALSE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 14104
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 90
+          },
+          {
+            id str "blast_score",
+            value int 90
+          },
+          {
+            id str "e_value",
+            value real { 604471481107552, 10, -61 }
+          },
+          {
+            id str "bit_score",
+            value real { 167318762944126, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 505, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              name "KCNA"
+            },
+            genbank {
+              name "KCNA",
+              accession "KCW99999",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 90
+          },
+          {
+            id str "blast_score",
+            value int 90
+          },
+          {
+            id str "e_value",
+            value real { 604471481107552, 10, -61 }
+          },
+          {
+            id str "bit_score",
+            value real { 167318762944126, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 505, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "KCW99999",
+              version 1
+            },
+            genbank {
+              name "KCNA",
+              accession "KCW99999",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 14104",
+      "Effective search space used: 14104",
+      "Length adjustment: 8"
+    }
+  }
+}

@@ -1092,7 +1092,10 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let mut seen = FoundShown::default();
+    // Each check is a walk of its own, whose finds the next does not take (`WalkFinds`).
+    let new_walk = || run.shown.1.borrow_mut().clear();
     let mut checked = |id: &str| {
+        new_walk();
         let subject = db_record(&[(id, "subject", None)]);
         check(
             &mut seen,
@@ -1120,6 +1123,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     // scope finds the later version's record (`QueryIndex::first_added`, the better weak
     // handle), which the reports write.
     let mut versions = FoundShown::default();
+    new_walk();
     check(
         &mut versions,
         &db_record(&[("gb|AAQ00002|", "subject", None)]),
@@ -7436,6 +7440,73 @@ fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
     assert!(!refusing.shows_shown());
 }
 
+// Review RVS5 H5: a walk looks a sequence that a query of the batch is up once, for the first query
+// that reports it (`WalkFinds`); the next batch's scope holds other queries.
+#[test]
+fn a_walk_looks_a_found_sequence_up_once_a_batch() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    let first = read(b">lcl|a one\nMK\n>gb|AAQ00001.1| two\nMKV\n");
+    let second = read(b">lcl|b three\nMK\n>gb|AAQ00001.2| four\nMKVL\n");
+    scopes.add_batch(&first, &[false; 2], 0).unwrap();
+    scopes.add_batch(&second, &[false; 2], 2).unwrap();
+    let queries = [
+        (believed("lcl|a"), &b"one"[..], 2),
+        (believed("gb|AAQ00001.1|"), &b"two"[..], 3),
+        (believed("lcl|b"), &b"three"[..], 2),
+        (believed("gb|AAQ00001.2|"), &b"four"[..], 4),
+    ];
+    let record = records(&queries);
+    let asked = std::cell::Cell::new(0);
+    let counted = |query| {
+        asked.set(asked.get() + 1);
+        record(query)
+    };
+    let run = SeenRun {
+        can_show: true,
+        known: 0..usize::MAX,
+        record: &counted,
+        skipped: None,
+        protein: true,
+        writers: None,
+        shown: Default::default(),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+        other_batches: None,
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    let subject = db_record(&[("gb|AAQ00001|", "subject", None)]);
+    let mut seen = FoundShown::default();
+    let mut found = |query: usize| {
+        asked.set(0);
+        let named = Named::Database(&oid);
+        let queries = BatchQueries::Shown(&scopes);
+        let pair = (query, 1);
+        check(
+            &mut seen, &subject, named, pair, &hsps, &queries, &run, "BLASTP",
+        )
+        .unwrap();
+        (seen.of(query, 1).map(FoundBioseq::length), asked.get() > 0)
+    };
+    assert_eq!(found(0), (Some(3), true));
+    assert_eq!(found(1), (Some(3), false));
+    assert_eq!(found(2), (Some(4), true));
+    assert_eq!(found(3), (Some(4), false));
+}
+
 // Line RG-XT item X7-6 (DESIGN §3.3): `check` of a `-subject` record (`Named::Record`) refuses in
 // the words of the read's refusal (`subject_find_refusal`), where a database sequence
 // (`Named::Database`) takes the record of the better version that NCBI's scope finds (item b5-2 of
@@ -7481,6 +7552,8 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
     let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
     let named = id("gb|AAQ00002.1|");
     let refusal = |named: Named<'_>| {
+        // A walk of its own (`WalkFinds`).
+        run.shown.1.borrow_mut().clear();
         check(
             &mut FoundShown::default(),
             &subject,
@@ -10846,6 +10919,8 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     let checked = |id: &str, query: usize| {
+        // A walk of its own (`WalkFinds`).
+        run.shown.1.borrow_mut().clear();
         let mut seen = FoundShown::default();
         let checked = check(
             &mut seen,

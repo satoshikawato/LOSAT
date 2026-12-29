@@ -229,3 +229,8 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `gb|KCW99999.1||gb|KCW99999.1|KCNA`, 90 bases, which `-query_loc 100-270` skips. `subgititle` (`qn_subgititle.fna`)
   `gb|KCW99999.1|KCNA` with letters that DUST masks and `gi|22|gb|KCW99999.1|`, the record `gi|22` of `sn_subgititle.fna`.
   `repginames` (`qn_repginames.fna`) `repgi` with `KCNB` as the name of the first record.
+- Added 2026-12-29 (random letters, Python `random.Random('ST3K otherid')`): `otherid` (`qn_otherid.fna`), for the sequence
+  `gb|KCW91004|` of `alone` and the `-subject` record `ref|NP_000111.1|` of `sn_otherid.fna`, `gb|KCW91004.1||ref|NP_000111.1|`
+  with letters that DUST masks, and `gb|KCW91004.1|KCNA|ref|NP_000111.1|`. `listedname` (`qn_listedname.fna`) `ref||KCNA` and
+  `gb|KCW99999.1|`, for the record `gb|KCW99999.1|KCNA` of `sn_listedname.fna`; `listedtwo` (`qp_listedtwo.faa`)
+  `gb|KCW99999.1|` and `gb|KCW99999|`, for `emb|KCW99999|NAMEA` of `sp_listedtwo.faa`.

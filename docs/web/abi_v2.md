@@ -76,11 +76,12 @@ the instance goes on. The host then reports its own error (the file's), never th
 time and holds one window of each input; of the text it keeps besides only the line being read (a record whose letters are
 on one line is one line) and the deflines that the archive needs (§5, stream 13).
 
-The bytes of an input must be the same at every read of a call: the module reads the text more than once and checks
-the records of one reading against another. A host that reads from a file must notice that the file changed
-since the call began (a browser's `Blob` of a file does: its read fails) and answer every read from then on as one that
-it could not make. Bytes that differ between two readings without that end, where the module notices, in the error
-`the index scan of the query FASTA disagrees with the reader`, which says nothing about the input.
+The bytes of an input must be the same at every read of a call: the module reads the text more than once. A read that
+fails because the file changed is a read that the host could not make (`FileReaderSync` in Chromium, and in WebKit unless
+the file's time was put back). Not every host notices a change: Firefox gives the new bytes of a changed file, and so does
+Node's `fs.readSync`. Then the call may end in `the index scan of the query FASTA disagrees with the reader` (or `subject`)
+or in an error of the reader, neither of which says anything about the file as it was, or it may register the records of
+the last reading. A host that has to know compares the file itself.
 
 The shared memory's maximum. The threaded module is linked with `--max-memory=4294901760`
 (`LOSAT/.cargo/config.toml` and its copy `web/adapter/.cargo/config.toml`). One page less

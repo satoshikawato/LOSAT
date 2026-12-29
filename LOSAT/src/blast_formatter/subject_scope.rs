@@ -315,6 +315,9 @@ pub(super) struct SubjectScope {
     /// [`Self::replay`] in which no row and no header found several (a query location that does is
     /// refused).
     pick_shows: bool,
+    /// Whether the prefetch of a [`Self::replay`] bound every subject id that it read to one
+    /// Bioseq, of the `-subject` ones or the queries'.
+    prefetch_bound: bool,
 }
 
 impl SubjectScope {
@@ -358,6 +361,7 @@ impl SubjectScope {
             unpacked,
             lengths: Vec::new(),
             pick_shows: true,
+            prefetch_bound: false,
         }
     }
 
@@ -478,6 +482,11 @@ impl SubjectScope {
         Some(holder.map_or(found, |&at| Finds::One(at)))
     }
 
+    /// Whether every subject id that the prefetch read finds one Bioseq.
+    pub(super) fn prefetch_bound(&self) -> bool {
+        self.prefetch_bound
+    }
+
     /// The Bioseqs whose lengths each row reads ([`Self::lengths`]).
     pub(super) fn lengths(&self) -> &[[Option<Finds>; 2]] {
         &self.lengths
@@ -539,12 +548,11 @@ impl SubjectScope {
         request: &Request<'_, '_>,
         plan: &LookupPlan<'_, '_>,
     ) -> Option<Vec<Option<Finds>>> {
-        let mut bound = false;
         if let Some(ids) = &plan.prefetched {
             let mut firsts = ids.clone();
             take_asked_ids(&mut firsts);
             // Each id is then bound by the lookup of its family.
-            bound = std::iter::zip(ids, &firsts).all(|(id, first)| id == first);
+            let mut bound = std::iter::zip(ids, &firsts).all(|(id, first)| id == first);
             // One reference stands for each family.
             let mut families = FxHashSet::default();
             firsts.retain(|&id| families.insert(std::ptr::from_ref(id)));
@@ -559,8 +567,9 @@ impl SubjectScope {
                 bound &= found.is_some_and(|found| found != Some(Finds::Several))
                     && self.bound_to(id).is_some();
             }
+            self.prefetch_bound = bound;
         }
-        let sets = match bound && self.rows_find_the_bound(request, plan) {
+        let sets = match self.prefetch_bound && self.rows_find_the_bound(request, plan) {
             true => &[],
             false => plan.sets,
         };

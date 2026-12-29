@@ -7971,8 +7971,11 @@ pub(super) fn prefetch_object<'db, 'r>(
     let flipped = |align: &ReadAlign<'_>| prefetch_flipped(align, formats);
     // Without a database the null handles throw before any load; with one every id is looked up
     // and loaded first (an id of `SubjectSource::NoBioseq` has no load), and the null handle of
-    // such a subject throws after the loads.
+    // such a subject throws after the loads. Where the object's lookups were made in order, they
+    // may have found every id.
+    let all_held = (scope.subject_scope.as_ref()).is_some_and(SubjectScope::prefetch_bound);
     if inputs.database.is_none()
+        && !all_held
         && !keep_held(
             &mut ids,
             aligns(),

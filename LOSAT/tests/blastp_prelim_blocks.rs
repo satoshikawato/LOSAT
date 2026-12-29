@@ -954,8 +954,8 @@ fn plans_blocks(batches: &[usize], block: Option<&str>) -> bool {
 /// switch's default), and asserts NCBI's frozen bytes, standard error and exit status, and from
 /// `LOSAT_X_REACH` that the blocks ran in each arm that plans two or more for the row's query
 /// batches (`plans_blocks`; `BATCH_SIZE` among the row's variables, else BLASTP's 10,000) and in no
-/// other: a row of one batch plans none, and `0` searches all queries with one table.
-/// Returns the number of rows and of runs in which the blocks ran.
+/// other (read for rows of exit status 0): a row of one batch plans none, and `0` searches all
+/// queries with one table. Returns the number of rows and of runs that plan blocks.
 fn frozen_rows_with_blocks(
     file: &str,
     select: impl Fn(&str) -> bool,
@@ -1044,11 +1044,14 @@ fn frozen_rows_with_blocks(
                 );
                 assert_eq!(run.stderr, expected_err, "{what}: standard error differs");
                 let planned = plans_blocks(&batches, *block);
-                assert_eq!(
-                    reach.sides("LOSAT_X_BPQBLOCK").0,
-                    planned,
-                    "{what}: batches of {batches:?} letters, blocks planned: {planned}"
-                );
+                // A run that ends with an error writes no reach file.
+                if cells[rc] == "0" {
+                    assert_eq!(
+                        reach.sides("LOSAT_X_BPQBLOCK").0,
+                        planned,
+                        "{what}: batches of {batches:?} letters, blocks planned: {planned}"
+                    );
+                }
                 block_runs += usize::from(planned);
             }
         }

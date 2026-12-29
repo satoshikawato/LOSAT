@@ -8182,6 +8182,47 @@ fn write_prolog(
 /// (`read_query_batches`), the search of the batches that NCBI searches and their reports.
 #[allow(clippy::too_many_arguments)]
 fn search_after_formatter(
+    args: ResolvedBlastpArgs,
+    formatter: Formatter,
+    subject_source: BlastpSubjectSource<'_>,
+    query_records: &[FastaRecord],
+    reading: QueryReading,
+    subjects: &SubjectSet<'_>,
+    database: Option<&database::BlastpDatabase>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+    pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
+) -> Result<()> {
+    let Formatter { batch_size } = formatter;
+    let xml = proto_scope::asked(&args, &outputs.formats);
+    let mut search = |args, reading| {
+        search_batches_after_formatter(
+            args,
+            Formatter { batch_size },
+            subject_source,
+            query_records,
+            reading,
+            subjects,
+            database,
+            subject_label,
+            outputs,
+            pssm_scope,
+        )
+    };
+    // Prototype of line RG-ID.
+    match (database, xml) {
+        (Some(database), Some(xml)) => {
+            proto_scope::search_as_told((database, query_records, xml), reading, |reading| {
+                search(args.clone(), reading)
+            })
+        }
+        _ => search(args, reading),
+    }
+}
+
+/// `search_after_formatter`, without the prototype's starts again.
+#[allow(clippy::too_many_arguments)]
+fn search_batches_after_formatter(
     mut args: ResolvedBlastpArgs,
     formatter: Formatter,
     subject_source: BlastpSubjectSource<'_>,
@@ -8208,6 +8249,7 @@ fn search_after_formatter(
         ),
     };
     let query_scopes = blastp_query_scopes(&args, query_records, outputs, database);
+    let query_scopes = proto_scope::with_reads(database, query_scopes);
     let batches = match args.app {
         // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:158-159
         // NCBI never splits an RPS-BLAST query, so it does not read OVERLAP_CHUNK_SIZE for it
@@ -8596,6 +8638,11 @@ fn search_after_formatter(
         batch_size,
         record_hits.refusable,
     );
+    // Prototype of line RG-ID: a block writes its reports before the next is searched, which a
+    // start again (`proto_scope::search_as_told`) cannot take back.
+    let x_plan = x_plan.filter(|_| {
+        database.is_none() || proto_scope::asked(&args, &outputs.formats) != Some(true)
+    });
     if x_plan.is_none() {
         super::x_query_blocks::x_reach_block_search(false);
     }
@@ -14809,7 +14856,13 @@ fn prefetch_call<'a>(
     // `BlastpReport::written_finds` lets the reports write since line RG item X7-3); a main call's
     // check notes its finds, which the call then leaves (`finding`). Before the drop NCBI's scope
     // holds the queries, and the check runs as in any call.
-    if !(dropped && !others_live && args.domain_formatter.is_some()) {
+    let played = proto_scope::play(
+        (batch_scopes, database),
+        listed_titles.as_mut(),
+        &hit_lists,
+        (prefetch_limit, &outputs.formats),
+    )?;
+    if !(played || dropped && !others_live && args.domain_formatter.is_some()) {
         resolve_seen_queries(
             (listed_titles.as_mut(), database),
             &hit_lists,

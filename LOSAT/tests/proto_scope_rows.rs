@@ -6,9 +6,12 @@
 fn rows() {
     let root = env!("CARGO_MANIFEST_DIR");
     let at = |name: &str| format!("{root}/tests/proto_scope/{name}");
+    // A step's own rows, not committed.
+    let own = std::path::Path::new(&at("ids_own.txt")).exists();
+    let ids = if own { "ids_own.txt" } else { "ids.txt" };
     let status = std::process::Command::new("python3")
         .args([&at("run.py"), root, env!("CARGO_BIN_EXE_losat")])
-        .args([at("ids.txt"), at("rows.tsv")])
+        .args([at(ids), at("rows.tsv")])
         .status()
         .unwrap();
     assert!(status.success());

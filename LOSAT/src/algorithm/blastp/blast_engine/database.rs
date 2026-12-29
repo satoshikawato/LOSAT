@@ -117,7 +117,7 @@ pub(crate) struct BlastpDatabase {
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
     /// Prototype of line RG-ID: the run's scope (`proto_scope`).
-    pub(super) proto_scope: std::sync::Mutex<Option<crate::scope::tables::Run>>,
+    pub(super) proto_scope: std::sync::Mutex<Option<super::proto_scope::State>>,
 }
 
 impl SearchDatabase for BlastpDatabase {
@@ -3534,6 +3534,18 @@ pub(super) enum ListedShown {
 }
 
 impl ListedTitles<'_> {
+    /// Prototype of line RG-ID: `FoundShown::note_played` in a call whose first query is `first`.
+    pub(super) fn note_played(
+        &mut self,
+        first: usize,
+        pair: (usize, u32),
+        holder: usize,
+        found: crate::report::query_bioseq::QueryRecordRef<'_>,
+    ) -> bool {
+        self.seen_first = first;
+        self.seen.note_played(pair, holder, found)
+    }
+
     /// With `-parse_deflines`, the check of line RG item X7 (`report::query_bioseq::check` with
     /// `run`) of each subject with parsed Seq-ids of the final hit lists `hit_lists` of the call's
     /// queries `searched`, with the scope of the query whose list reaches it (`scopes`): the

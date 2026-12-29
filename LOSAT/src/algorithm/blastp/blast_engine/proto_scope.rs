@@ -1,21 +1,27 @@
 //! `LOSAT_PROTO_SCOPE` (prototype of line RG-ID): what the reports of `blastp -db` load for their
 //! hits (`HitLoads`), asked of the module `scope` in NCBI's order of lookups instead of dev's walk.
-//! `1`: with the gate, `all`: every batch played; one format, of 5, 6, 7 and 10. Reports that a
-//! query's Bioseq answers stay with dev's `CallReads::found`.
+//! `1`: with the gate, `all`: every batch played; one format, of 5, 6, 7 and 10. One
+//! state answers for the set-up of the queries too: `search_as_told`.
 
 use std::cell::OnceCell;
-use std::sync::{Arc, OnceLock};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::database::{BlastpDatabase, ListedTitles};
-use super::report_prep::ReportPrep;
+use super::report_prep::{BatchScopes, ReportPrep};
+use super::{blastp_seq_aligns, ResolvedBlastpArgs};
 use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::blastp::blast_engine::BlastpHitList;
 use crate::algorithm::common::database as shared;
+use crate::api::local_blast::FormatOutput;
+use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::{ProtoReads, QueryReading, QueryScopes};
 use crate::report::blast_xml::hit_ranges;
 use crate::report::db_subject::{
     joins_as_copy, AfterThrow, CallReads, FormatThrow, HitLoad, HitLoads, ParsedSubject,
     PlayedLoad, ShownBy, ShownInstead,
 };
+use crate::report::query_bioseq::QueryRecordRef;
 use crate::scope::tables::{Batch, HitIn, QueryIn, Run};
 use crate::scope::{Answer, Index, Origin, Record, Records, Throw, ThrowKind};
 use crate::seqdb::lookup::SeqidLookup;
@@ -23,7 +29,7 @@ use crate::seqid::defline_set::{BlastDefline, DeflineSet};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 
 /// `LOSAT_PROTO_SCOPE`: `None` (unset) dev's way, else whether the gate is on.
-fn gate() -> Option<bool> {
+pub(super) fn gate() -> Option<bool> {
     static GATE: OnceLock<Option<bool>> = OnceLock::new();
     *GATE.get_or_init(|| match std::env::var("LOSAT_PROTO_SCOPE").as_deref() {
         Ok("1") => Some(true),
@@ -91,19 +97,98 @@ impl Records for Db<'_> {
     }
 }
 
-/// The input record `at` of the call as the scope holds it: the ids that `-parse_deflines` read,
-/// else `lcl|Query_N`.
-fn query(prep: &ReportPrep<'_, '_>, at: usize) -> QueryIn {
-    let record = &prep.ranges.input_records[at];
-    let number = prep.ranges.x_ordinal_base + at;
-    let believed = record
-        .source
-        .as_ref()
-        .and_then(|source| source.believed.as_deref());
-    let (ids, id) = match believed {
+/// The run's one state: the lookups of its queries and of its reports.
+pub(crate) struct State {
+    run: Run,
+    /// The run's input records as they were read: a call's hold the views of the queries that
+    /// NCBI sets up as earlier ones (`repeat_view_queries`).
+    records: Vec<FastaRecord>,
+    /// How the search of all batches read its queries, and what this state told of it.
+    reads: Arc<Mutex<ProtoReads>>,
+    /// Whether a query reads otherwise than the search assumed: the run starts again.
+    again: bool,
+    /// By batch of the call, its reports' entries, whether it prefetches, and the answers of the
+    /// entries that it asks (`Entry::asked`), for `hit_loads`.
+    kept: VecDeque<(Vec<Vec<Entry>>, bool, Option<Vec<Answer>>)>,
+}
+
+fn state(database: &BlastpDatabase) -> MutexGuard<'_, Option<State>> {
+    database
+        .proto_scope
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether the module answers for the run, of one format: whether that is BLAST XML.
+pub(super) fn asked(args: &ResolvedBlastpArgs, formats: &[FormatOutput<'_>]) -> Option<bool> {
+    let [format] = formats else {
+        return None;
+    };
+    let mut words = format.outfmt.split(|byte| byte.is_ascii_whitespace());
+    let number = words.next()?;
+    (gate().is_some()
+        && args.app == BlastpApp::Blastp
+        && matches!(number, b"5" | b"6" | b"7" | b"10"))
+    .then_some(number == b"5")
+}
+
+/// Runs `search`, which searches every batch before it reports the first, until no query's set-up
+/// is other than the one state finds it after the reports of the batches before. Each start again
+/// tells at least one batch more; NCBI searches batch by batch.
+pub(super) fn search_as_told(
+    (database, records, xml): (&BlastpDatabase, &[FastaRecord], bool),
+    reading: QueryReading,
+    mut search: impl FnMut(QueryReading) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let reads = Arc::new(Mutex::new(ProtoReads::default()));
+    let mut reading = Some(reading);
+    loop {
+        *state(database) = Some(State {
+            run: Run::new(xml),
+            records: records.to_vec(),
+            reads: reads.clone(),
+            again: false,
+            kept: VecDeque::new(),
+        });
+        // A reader's error is not kept for a second start.
+        let next = match reading.as_ref() {
+            Some(QueryReading::Records) => Some(QueryReading::Records),
+            Some(QueryReading::End) => Some(QueryReading::End),
+            Some(QueryReading::BlankLines) => Some(QueryReading::BlankLines),
+            Some(QueryReading::Error { .. }) | None => None,
+        };
+        let result = search(reading.take().expect("checked below"));
+        let again = state(database).take().is_some_and(|state| state.again);
+        if !again || next.is_none() {
+            return result;
+        }
+        if std::env::var_os("LOSAT_PROTO_SCOPE_COUNT").is_some() {
+            eprintln!("PROTO_SCOPE starts again");
+        }
+        reading = next;
+    }
+}
+
+/// `scopes` with the reads that the one state tells (`search_as_told`).
+pub(super) fn with_reads(
+    database: Option<&BlastpDatabase>,
+    scopes: Option<QueryScopes>,
+) -> Option<QueryScopes> {
+    let reads = database.and_then(|database| Some(state(database).as_ref()?.reads.clone()));
+    match reads {
+        Some(reads) => scopes.map(|scopes| scopes.with_proto_reads(reads)),
+        None => scopes,
+    }
+}
+
+/// The input record `number` of the run as the scope holds it: the ids that `-parse_deflines`
+/// read, else `lcl|Query_N`.
+fn query(record: &FastaRecord, number: usize, (first, skipped): (usize, bool)) -> QueryIn {
+    let source = record.source.as_ref();
+    let (ids, id) = match source.and_then(|source| source.believed.as_deref()) {
         Some(believed) => (believed.ids.clone(), believed.best.clone()),
         None => {
-            let name = format!("Query_{}", prep.args.first_query_ordinal + number + 1);
+            let name = format!("Query_{}", first + number + 1);
             let id = ParsedSeqId::Local(ObjectId::Str(name.into_bytes()));
             (vec![id.clone()], id)
         }
@@ -123,7 +208,115 @@ fn query(prep: &ReportPrep<'_, '_>, at: usize) -> QueryIn {
             }),
             length: record.sequence.len() as u32,
         },
+        skipped,
     }
+}
+
+/// Plays the call's batches on the run's one state, before anything of their reports is made, and
+/// notes the hits that a query record answers in `titles`, instead of `resolve_seen_queries`.
+/// Whether the module answers for the call.
+pub(super) fn play(
+    (scopes, database): (BatchScopes<'_>, Option<&BlastpDatabase>),
+    mut titles: Option<&mut ListedTitles<'_>>,
+    hit_lists: &[Option<BlastpHitList>],
+    (limit, formats): (Option<i32>, &[FormatOutput<'_>]),
+) -> anyhow::Result<bool> {
+    let Some(database) = database else {
+        return Ok(false);
+    };
+    let mut state = state(database);
+    let Some(state) = state.as_mut() else {
+        return Ok(false);
+    };
+    let Some(format) = formats.first() else {
+        return Ok(false);
+    };
+    let run = FormatThrow::of_outfmt(
+        format.outfmt,
+        crate::blastinput::app::Program::Blastp,
+        scopes.args.app.request_kind(),
+        scopes.args.html.is_some(),
+    );
+    let gate = gate() == Some(true);
+    let ranges = scopes.ranges;
+    let base = ranges.x_ordinal_base;
+    // The first searched query of the call in the run, as its notes are numbered.
+    let first = scopes.reports.query_scopes.map(|scopes| scopes.first());
+    state.kept.clear();
+    for batch in scopes.query_batches {
+        let aligns = blastp_seq_aligns(&hit_lists[batch.searched.clone()], !scopes.args.ungapped);
+        let prefetches = !shared::prefetch_off_at(limit, aligns);
+        // Nothing is counted again yet: the HSPs' identities are the engine's.
+        let reports: Vec<Vec<Entry>> = batch
+            .searched
+            .clone()
+            .map(|query| {
+                let list = hit_lists.get(query).and_then(Option::as_ref);
+                entries(run, list, subject_of(titles.as_deref()), |_, _, own| own)
+            })
+            .collect();
+        let hit = |entry: &Entry| {
+            let titles = titles.as_deref()?;
+            Some(HitIn {
+                oid: titles.ordinals()[entry.rank],
+                subject: titles.parsed[entry.rank].clone()?,
+            })
+        };
+        let listed: Vec<HitIn> = reports.iter().flatten().filter_map(hit).collect();
+        let hits: Vec<(usize, HitIn)> = batch
+            .searched
+            .clone()
+            .zip(&reports)
+            .flat_map(|(query, report)| report.iter().map(move |entry| (query, entry)))
+            .filter(|(_, entry)| entry.asked(prefetches))
+            .filter_map(|(query, entry)| Some((query, hit(entry)?)))
+            .collect();
+        let records = &state.records;
+        let queries = batch.input.clone().map(|at| {
+            let skipped = ranges.query_input.skipped.get(at) == Some(&true);
+            let before = scopes.args.first_query_ordinal;
+            query(&records[base + at], base + at, (before, skipped))
+        });
+        let played = Batch {
+            queries: queries.collect(),
+            hits: hits.iter().map(|(_, hit)| hit.clone()).collect(),
+            prefetches,
+        };
+        let db = Db {
+            database,
+            listed: listed.iter().map(|hit| (hit.oid, &*hit.subject)).collect(),
+            lookup: OnceCell::new(),
+        };
+        let played = state.run.batch(&db, played, gate);
+        if let Some(played) = &played {
+            let mut reads = state
+                .reads
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if reads.judge(&played.queries) {
+                state.again = true;
+                anyhow::bail!(
+                    "prototype: a query batch reads otherwise after the reports before it"
+                );
+            }
+        }
+        let answers = played.map(|played| played.hits);
+        if let (Some(first), Some(answers), Some(titles)) = (first, &answers, titles.as_deref_mut())
+        {
+            for ((query, hit), answer) in hits.iter().zip(answers) {
+                let Answer::Found(found) = answer else {
+                    continue;
+                };
+                if found.origin == Origin::Query {
+                    let holder = found.number as usize;
+                    let record = QueryRecordRef::of(&state.records[holder]);
+                    titles.note_played(first, (first + query, hit.oid), holder, record);
+                }
+            }
+        }
+        state.kept.push_back((reports, prefetches, answers));
+    }
+    Ok(first.is_some())
 }
 
 /// What the answer `answer` of the module gives the hit `subject`. An answer that dev's writers
@@ -141,13 +334,29 @@ fn load(database: &BlastpDatabase, subject: &ParsedSubject, answer: Answer) -> P
     }
 }
 
-/// A hit of a report: its place in the list, its subject (`None` without parsed Seq-ids, whose
-/// `gnl|BL_ORD_ID` id meets no other), and whether a report that loads one by one loads it here.
-struct Entry<'a> {
+/// A hit of a report: its place in the list, its subject's rank, whether that has parsed Seq-ids
+/// (without them its `gnl|BL_ORD_ID` id meets no other), and whether a report that loads one by one
+/// loads it here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Entry {
     place: usize,
     rank: usize,
-    subject: Option<&'a Arc<ParsedSubject>>,
+    parsed: bool,
     loads: bool,
+}
+
+impl Entry {
+    /// Whether the module is asked for it, in a batch that prefetches or not.
+    fn asked(&self, prefetches: bool) -> bool {
+        self.parsed && (prefetches || self.loads)
+    }
+}
+
+/// The parsed subject of a rank of `titles`.
+fn subject_of<'a>(
+    titles: Option<&'a ListedTitles<'_>>,
+) -> impl Fn(usize) -> Option<&'a Arc<ParsedSubject>> + Copy {
+    move |rank| titles?.parsed.get(rank)?.as_ref()
 }
 
 /// The hits of the report `list` in its order. `identities` gives the identities that the table
@@ -157,7 +366,7 @@ fn entries<'a>(
     list: Option<&BlastpHitList>,
     subject: impl Fn(usize) -> Option<&'a Arc<ParsedSubject>>,
     identities: impl Fn(usize, usize, usize) -> usize,
-) -> Vec<Entry<'a>> {
+) -> Vec<Entry> {
     let lists = list.map_or(&[][..], |list| {
         &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())]
     });
@@ -192,7 +401,7 @@ fn entries<'a>(
             found.push(Entry {
                 place,
                 rank,
-                subject: subject(rank),
+                parsed: subject(rank).is_some(),
                 loads: std::mem::take(&mut loads),
             });
         }
@@ -203,39 +412,19 @@ fn entries<'a>(
 /// The loads of the call's reports by the module; `None`: dev's way, or a call without listed
 /// subjects (`titles`), whose queries join the kept scope of outfmt 5.
 pub(super) fn hit_loads(
-    (prep, titles, outfmts): (
-        &ReportPrep<'_, '_>,
-        Option<&ListedTitles<'_>>,
-        &[std::borrow::Cow<'_, [u8]>],
-    ),
+    (prep, titles): (&ReportPrep<'_, '_>, Option<&ListedTitles<'_>>),
     (hit_lists, prefetch): (&[Option<BlastpHitList>], &shared::BatchPrefetch),
     (run, call): (FormatThrow, &CallReads),
 ) -> Option<HitLoads> {
-    let gate = gate()?;
-    let [outfmt] = outfmts else {
-        return None;
-    };
-    let format = outfmt.split(|byte| byte.is_ascii_whitespace()).next()?;
-    let xml = format == b"5";
     let database = prep.database?;
-    if !(xml || matches!(format, b"6" | b"7" | b"10"))
-        || prep.args.app != BlastpApp::Blastp
-        || matches!(run, FormatThrow::Refused(_))
-    {
+    let mut state = state(database);
+    let state = state.as_mut()?;
+    let xml = asked(prep.args, &prep.outputs.formats)?;
+    if matches!(run, FormatThrow::Refused(_)) {
         return None;
     }
-    let mut state = database
-        .proto_scope
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let state = state.get_or_insert_with(|| Run::new(xml));
-    let ordinals = titles.map(ListedTitles::ordinals).unwrap_or_default();
-    let subject = |rank: usize| titles?.parsed.get(rank)?.as_ref();
-    let mut db = Db {
-        database,
-        listed: Default::default(),
-        lookup: OnceCell::new(),
-    };
+    let counts = std::env::var_os("LOSAT_PROTO_SCOPE_COUNT").is_some();
+    let subject = subject_of(titles);
     let mut reports = Vec::with_capacity(hit_lists.len());
     for batch in prep.query_batches {
         let base = prep.ranges.batch_base();
@@ -246,51 +435,33 @@ pub(super) fn hit_loads(
         let one_by_one = reads
             .clone()
             .any(|read| read.one_by_one && !read.prefetch_fails);
-        let entries: Vec<Vec<Entry<'_>>> = batch
-            .searched
-            .clone()
-            .map(|query| {
+        let (kept, prefetches, answers) = state.kept.pop_front()?;
+        // The formatter's cut, the counts of the shown letters and the reports' prefetch come
+        // after `play`.
+        if counts {
+            let now = batch.searched.clone().map(|query| {
                 let list = hit_lists.get(query).and_then(Option::as_ref);
                 entries(run, list, subject, |entry, index, own| {
                     let at = (query as u32, entry as u32, index as u32);
                     prep.engine_counts.num_ident(at, own)
                 })
-            })
-            .collect();
-        let asked = |entry: &Entry<'_>| !one_by_one || entry.loads;
-        let hits: Vec<HitIn> = entries
-            .iter()
-            .flatten()
-            .filter(|entry| asked(entry))
-            .filter_map(|entry| {
-                Some(HitIn {
-                    oid: ordinals[entry.rank],
-                    subject: entry.subject?.clone(),
-                })
-            })
-            .collect();
-        db.listed.extend(
-            entries
-                .iter()
-                .flatten()
-                .filter_map(|entry| Some((ordinals[entry.rank], &**entry.subject?))),
-        );
-        let played = Batch {
-            queries: batch.input.clone().map(|at| query(prep, at)).collect(),
-            hits,
-            prefetches: !one_by_one,
-        };
-        let mut answers = state.batch(&db, played, gate).map(Vec::into_iter);
-        for (at, (read, entries)) in reads.zip(entries).enumerate() {
+            });
+            if prefetches == one_by_one || !now.eq(kept.iter().cloned()) {
+                eprintln!("PROTO_SCOPE hits or prefetch other than played");
+            }
+        }
+        let mut answers = answers.map(Vec::into_iter);
+        for (at, (read, entries)) in reads.zip(kept).enumerate() {
             let loads = entries.into_iter().map(|entry| {
                 let answer = entry
-                    .subject
-                    .filter(|_| asked(&entry))
-                    .map(|subject| (subject, answers.as_mut().and_then(Iterator::next)));
+                    .asked(prefetches)
+                    .then(|| answers.as_mut().and_then(Iterator::next));
                 let load = answer
                     .filter(|_| !read.one_by_one || entry.loads)
-                    .map(|(subject, answer)| match answer {
-                        Some(answer) => load(database, subject, answer),
+                    .map(|answer| match answer {
+                        Some(answer) => {
+                            load(database, subject(entry.rank).expect("asked"), answer)
+                        }
                         None => Ok(HitLoad::Loaded),
                     });
                 (entry.place, entry.rank, load)
@@ -298,10 +469,10 @@ pub(super) fn hit_loads(
             reports.push((read, at == 0 && !xml, loads.collect()));
         }
     }
-    if std::env::var_os("LOSAT_PROTO_SCOPE_COUNT").is_some() {
+    if counts {
         eprintln!(
             "PROTO_SCOPE batches skipped {} played {}",
-            state.skipped, state.played
+            state.run.skipped, state.run.played
         );
     }
     titles?;

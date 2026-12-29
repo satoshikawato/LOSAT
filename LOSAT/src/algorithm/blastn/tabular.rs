@@ -715,7 +715,7 @@ impl<'t, 'a> TabularLines<'t, 'a> {
             let seen = tab.subjects.seen_at(q_idx, s_idx);
             let values = tab
                 .subjects
-                .values_seen(seen, s_idx, spec, tab.app.name())?;
+                .values_seen(seen, q_idx, s_idx, spec, tab.app.name())?;
             // The coverages that the list's rows show, made with the query's (`list_coverages`).
             let shown = coverage
                 .get(list_index)

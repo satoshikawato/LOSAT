@@ -1066,7 +1066,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     ];
     let record = records(&queries);
     let run = SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: true,
         known: 0..usize::MAX,
         record: &record,
@@ -1160,7 +1160,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         &hsps,
         &BatchQueries::Shown(&scope),
         &SeenRun {
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             record: &later_record,
             skipped: None,
             other_batches: None,
@@ -3148,7 +3148,7 @@ fn the_check_of_a_generated_find() {
                 unstraddled: true,
             };
         let run = SeenRun {
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             can_show: false,
             known: 0..usize::MAX,
             record: &record,
@@ -3261,7 +3261,7 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
                 unstraddled: true,
             };
         let run = SeenRun {
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             can_show: false,
             known: 0..usize::MAX,
             record: &record,
@@ -3349,7 +3349,7 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
             split: false,
         });
         let run = SeenRun {
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             can_show: true,
             known: 0..usize::MAX,
             record: &record,
@@ -3494,7 +3494,7 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
             let mut seen = FoundShown::default();
             let walked = per_format(&call, &mut refusals[..], |writers, _| {
                 let run = SeenRun {
-                    lengths: NO_LENGTHS,
+                    placements: NO_PLACEMENTS,
                     can_show: true,
                     known: 0..usize::MAX,
                     record: &record,
@@ -3820,7 +3820,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         split: false,
     };
     let run = |loads_found| SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: true,
         known: 0..usize::MAX,
         record: &record,
@@ -3942,7 +3942,7 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
     for (writer, subject, loads_found, noted) in cases {
         let writers = writers(writer);
         let run = SeenRun {
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             can_show: true,
             known: 0..usize::MAX,
             record: &record,
@@ -3999,7 +3999,7 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
             };
             assert!(!writers.reads_found_loads(), "{search_reads:?} {writer:?}");
             let run = SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &record,
@@ -4037,7 +4037,7 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
     let make = || index_of_generated_ids(["Query_1"]);
     let writers = writers(FoundWriter::Pairwise);
     let run = SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: false,
         known: 0..usize::MAX,
         record: &record,
@@ -4119,7 +4119,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
     assert_eq!(scopes.span_of(0), 0..usize::MAX);
     let first_batch = |h: usize| record(h).filter(|_| h < 1);
     let run = SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: true,
         known: 0..usize::MAX,
         record: &first_batch,
@@ -4215,7 +4215,7 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
             known: 0..usize::MAX,
             record: &first_batch,
             skipped: None,
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             protein: true,
             writers: Some(&writers),
             shown: Default::default(),
@@ -4465,7 +4465,7 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
     let both = blastp_writers(vec![FoundWriter::Xml, FoundWriter::Table(None)]);
     let xml = blastp_writers(vec![FoundWriter::Xml]);
     let run = |writers| SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: true,
         known: 0..usize::MAX,
         record: &record,
@@ -4649,7 +4649,7 @@ fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
     let checked = |query: usize, search_reads| {
         let writers = split(search_reads);
         let run = SeenRun {
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             can_show: true,
             known: 0..usize::MAX,
             record: &record,
@@ -4790,7 +4790,7 @@ fn a_split_walk_refuses_where_a_later_batchs_own_id_query_takes_the_first_lookup
             &hsps,
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &held,
@@ -4869,7 +4869,7 @@ fn check_notes_one_batchs_find_of_several_queries_in_every_round() {
             &hsps,
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &record,
@@ -4957,7 +4957,7 @@ fn a_domain_hit_of_a_querys_id_leaves_the_first_lookup_of_the_dbs_sequence_of_it
             &hsps,
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &record,
@@ -5080,7 +5080,7 @@ fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries
                 &hsps,
                 &BatchQueries::Shown(&scopes),
                 &SeenRun {
-                    lengths: NO_LENGTHS,
+                    placements: NO_PLACEMENTS,
                     can_show: true,
                     known: 0..usize::MAX,
                     record: &record,
@@ -5268,7 +5268,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             BatchQueries::Shown(&scopes)
         };
         let run = SeenRun {
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             can_show: true,
             known: 0..usize::MAX,
             record: &record,
@@ -5329,7 +5329,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     for (writers, query) in [(&table, 6), (&pairwise, 6), (&table, 0)] {
         let checked = |call| {
             let run = SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &record,
@@ -5381,7 +5381,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         ("pir|AB12|", &alone_5, 6, true, false),
     ] {
         let run = SeenRun {
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             can_show: shows,
             known: 0..usize::MAX,
             record: &record,
@@ -7363,7 +7363,7 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
     ];
     let record = records(&queries);
     let run = SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: true,
         known: 0..usize::MAX,
         record: &record,
@@ -7474,7 +7474,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     };
     assert!(writers.describes_found());
     let run = SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: true,
         known: 0..usize::MAX,
         record: &record,
@@ -7577,12 +7577,27 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
 /// not, `m` one whose caller does not know whether its description lines write the record, `n` one
 /// that reports it past `-num_descriptions`), whose writer looks the id up as `lookup`. `ahead`: the program reads its queries before its
 /// search (BLASTP), else batch by batch (BLASTN); `held`: the check of a batch holds the records of
-/// the batches before, else its own alone. By reporting query: `=` the record's own title,
+/// the batches before, else its own alone; or those of the run (`described_in_rounds`: DELTABLAST). By reporting query: `=` the record's own title,
 /// else the number of the input record whose title its line writes; `!` LOSAT's refusal, which ends
 /// the run.
 fn described_over_batches(
     batches: &str,
     (ahead, held): (bool, bool),
+    lookup: DisplayLookup,
+) -> String {
+    described_by(batches, (ahead, held, false), lookup)
+}
+
+/// [`described_over_batches`] of the description lines of DELTABLAST or of PSIBLAST's rounds, whose
+/// check holds the run's queries at every report.
+fn described_in_rounds(batches: &str) -> String {
+    described_by(batches, (true, true, true), DisplayLookup::Lines)
+}
+
+/// [`described_over_batches`], or [`described_in_rounds`] with `rounds`.
+fn described_by(
+    batches: &str,
+    (ahead, held, rounds): (bool, bool, bool),
     lookup: DisplayLookup,
 ) -> String {
     use crate::blastinput::app::Program;
@@ -7671,7 +7686,8 @@ fn described_over_batches(
         }
         let known = if held { 0 } else { searched.start }..usize::MAX;
         let record = |h: usize| {
-            let at = *(searched_at.get(h)).filter(|_| (known.start..searched.end).contains(&h))?;
+            let end = if rounds { usize::MAX } else { searched.end };
+            let at = *(searched_at.get(h)).filter(|_| (known.start..end).contains(&h))?;
             Some(QueryRecordRef::of(&records[at]))
         };
         let read = |first: usize, read: std::ops::Range<usize>| {
@@ -7679,7 +7695,7 @@ fn described_over_batches(
             batch_skipped((first, read), caller, (&records, &skipped))
         };
         let run = SeenRun {
-            lengths: NO_LENGTHS,
+            placements: NO_PLACEMENTS,
             can_show: true,
             known: known.clone(),
             record: &record,
@@ -7879,7 +7895,11 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
     for (batches, wanted) in [
         (".1s qr xu yu", "!"),
         ("xu yu .1s qr", "!"),
-        (".s .1u qn xu yu", "!"),
+        // Without a line no title shows: one searched query is written (review RVQN N1).
+        (".s .1u qn xu yu", "="),
+        (".1u .2s qn xu yu", "="),
+        (".s qn xu yu", "!"),
+        (".1u .2u qn xu yu", "!"),
         (".1s qr xu", "0"),
         (".1r xu yu", "0"),
         ("qr xu yu", "="),
@@ -7896,6 +7916,18 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
         ("qr xu yu | .1u .2u qr", "=!"),
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
+    }
+    // BLASTP and BLASTN check a batch with the queries read by then; DELTABLAST, and PSIBLAST with
+    // several rounds, with the run's, of which the id finds several (review RVQN N3).
+    for (batches, wanted, in_rounds) in [
+        (".1u qr xu yu | .2u", "0", "!"),
+        ("xu yu .1u qr | .2s", "2", "2"),
+        (".1u qr | qr .2u xu yu", "0!", "!"),
+        (".1u qn xu yu | .2u", "=", "!"),
+        (".1u qr | qr .2u", "00", "00"),
+    ] {
+        assert_first_lookup(batches, wanted, DisplayLookup::Lines);
+        assert_eq!(described_in_rounds(batches), in_rounds, "{batches}");
     }
 }
 
@@ -8231,7 +8263,7 @@ fn one_batch_run<'s, 'r>(
     writers: &'s FoundWriters<'s>,
 ) -> SeenRun<'s, 'r> {
     SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: true,
         known: 0..usize::MAX,
         record,
@@ -9432,7 +9464,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
     scopes.add_batch(&input, &[false; 2], 0).unwrap();
     let run = SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: true,
         known: 0..usize::MAX,
         record: &record,
@@ -10124,7 +10156,7 @@ mod each_format_alone {
         for is_generated in [false, true] {
             let walk_of = |seen: &mut FoundShown, writers: &FoundWriters<'_>| {
                 let run = SeenRun {
-                    lengths: NO_LENGTHS,
+                    placements: NO_PLACEMENTS,
                     can_show: true,
                     known: 0..usize::MAX,
                     record: &record,
@@ -10202,7 +10234,7 @@ mod each_format_alone {
         let oid = || crate::seqdb::Oid::of_unrestricted(5);
         let checked = |id: &str, writers: &FoundWriters<'_>| {
             let run = SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &record,
@@ -10903,7 +10935,7 @@ fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
             &hsps,
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record,
@@ -11046,7 +11078,7 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
     let record = records(&queries);
     let table = blastp_writers(vec![FoundWriter::Table(None)]);
     let run = SeenRun {
-        lengths: NO_LENGTHS,
+        placements: NO_PLACEMENTS,
         can_show: true,
         known: 0..usize::MAX,
         record: &record,
@@ -11166,7 +11198,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
             &hsps,
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &held,
@@ -11299,7 +11331,7 @@ fn check_refuses_a_later_batchs_query_whose_sequence_the_domain_database_loads()
                 known: 0..usize::MAX,
                 record: &held,
                 skipped: None,
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 protein: true,
                 writers: Some(&writers),
                 shown: Default::default(),
@@ -11399,7 +11431,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
             },
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &held,
@@ -11547,7 +11579,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
             &hsps,
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &held,
@@ -11698,7 +11730,7 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
             },
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                lengths: NO_LENGTHS,
+                placements: NO_PLACEMENTS,
                 can_show: true,
                 known: 0..usize::MAX,
                 record: &|h| searched.get(h).map(QueryRecordRef::of),

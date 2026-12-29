@@ -12833,7 +12833,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             titles.walk_again();
         }
         let run = crate::report::query_bioseq::SeenRun {
-            lengths: crate::report::query_bioseq::NO_LENGTHS,
+            placements: crate::report::query_bioseq::NO_PLACEMENTS,
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
             can_show: true,
             known: known.clone(),
@@ -12994,7 +12994,7 @@ fn check_subject_finds(
             return Ok(());
         }
         let run = crate::report::query_bioseq::SeenRun {
-            lengths: crate::report::query_bioseq::NO_LENGTHS,
+            placements: crate::report::query_bioseq::NO_PLACEMENTS,
             // psiblast's and deltablast's next or saved PSSM reads the letters of the query that
             // the scope finds for a `-subject` record, as NCBI's (line RG-XT item X7-2d, probe
             // msb3_6; `psi_round::SubjectKeys::letters` through `ReportPrep::found_queries`).

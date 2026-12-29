@@ -2032,7 +2032,7 @@ impl SubjectFound {
                 return Ok(());
             }
             let run = SeenRun {
-                lengths: crate::report::query_bioseq::NO_LENGTHS,
+                placements: crate::report::query_bioseq::NO_PLACEMENTS,
                 can_show: true,
                 known: known.clone(),
                 record: &record,
@@ -2230,7 +2230,7 @@ impl FoundCheck<'_> {
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                lengths: crate::report::query_bioseq::NO_LENGTHS,
+                placements: crate::report::query_bioseq::NO_PLACEMENTS,
                 can_show: !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,

@@ -576,6 +576,18 @@ impl FastaRecord {
             .is_some_and(|source| source.uncut_length > 0)
     }
 
+    /// Where the letters that are searched, `searched` in number, lie in the record.
+    pub(crate) fn placement(
+        &self,
+        searched: usize,
+    ) -> crate::blastinput::seq_range::RecordPlacement {
+        let cut = self.source.as_deref().filter(|_| self.range_cut());
+        crate::blastinput::seq_range::RecordPlacement {
+            offset: cut.map_or(0, |source| source.cut_from as usize),
+            length: cut.map_or(searched, |source| source.uncut_length as usize),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874 (the reader's mask of
     // the record's own lower-case letters)
     /// The lower-case runs `[from, to]` of the record's own letters (whole record, record

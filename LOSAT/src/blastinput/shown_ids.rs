@@ -37,7 +37,7 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 /// - of a `-subject` record whose display id finds one query of a later batch than the run's first
 ///   (`query_batch::SubjectFinds::resolve`), or in a description line anything but the title of the
 ///   one searched query that it finds among those read by then
-///   (`report::query_bioseq::FoundShown::wrote_title_before`), or at a later batch's reading.
+///   (`report::query_bioseq::FoundShown::wrote_before`), or at a later batch's reading.
 ///
 /// Each format of a library call is refused as its command line alone: the finds that the
 /// description lines alone write ([`FindOf::Lines`]) refuse no other format

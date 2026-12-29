@@ -4776,7 +4776,7 @@ reported sequence found as a query by its own or weak id shows that query's whol
   of one title, then `rep`, the sequence, in query batches of one (row `db.qlo.bn.apart.names.before.f5.reject`). `qnn_apart_samelength.fna`: `KCNB` and no name, 200 random bases each, then `rep`, bases
   11-110 of the sequence (row `db.qlo.bn.apart.samelength.f17`). `qnn_disp_pairlater.fna`: `gb|AAQ00004.1| first` and
   `gb|AAQ00004.1|NMA second`, 200 random bases each, then `rep`, the letters of `sn_sevd.fa` (row
-  `db.qlo.bn.sub.disp.pairlater.{f17,loc.f17,loc.f17sq.reject}`). `qnn_apart_names_rep.fna`: `KCNA` and `KCNB`, the letters of
+  `db.qlo.bn.sub.disp.pairlater.{f17,loc.f17,loc.f17sq.reject,sloc.f17,sloc2.f17}`). `qnn_apart_names_rep.fna`: `KCNA` and `KCNB`, the letters of
   `qnn_apart_same.fna`, and `KCNB` again, their first 240 (row `db.qlo.bn.apart.names.rep.f17`).
 - `qnn_dust_before.fna`: `gb|KCW91099| no version` (330 random bases), `gb|KCW91004.1| masked` (100 random bases, 60 of `AT`, 200
   random bases) and `gb|KCW91004.2| reports` (the letters of the sequence `gb|KCW91004|` of `../x76/kcn.fa`), in query batches of
@@ -4797,6 +4797,12 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `db.qlo.bp.sub.disp.firstlook.f0`). `qpp_disp_severallater.faa`: `rep` (all of `sp_sevd.fa`) in the first batch, then
   `gb|KCW91004.1| skipped` and `gb|KCW91004.2| skipped too` (8 residues each), `gb|ZZZ10010.1|KCNA named` and `gb|ZZZ10010.1| not named`
   (80 and 70), of which LOSAT shows the second as the first (row `db.qlo.bp.sub.disp.severallater.f0.reject`).
+- `qpp_disp_nolines.faa`: `gb|KCW91004.1| searched` (90 random residues), `gb|KCW91004.2| skipped` (8), `rep` (residues 1-100 of
+  `sp_sevd.fa`) and two types of one series, `gb|ZZZ10010.1|` and `emb|ZZZ10011.1|` (row `db.qlo.bp.sub.disp.nolines.f0`).
+  `q{pp,nn}_disp_notitle.{faa,fna}`: `ref|KCW91004.1|` (8 residues; `AAQ00004`, 20 bases), which `-query_loc` skips, `gb|KCW91004.2|`
+  (90; 200), both without a title and random, and `rep` (residues 1-100; bases 1-300) (rows `db.qlo.{bp,bn}.sub.disp.notitle.f0`).
+  `qpp_disp_rounds.faa`: `gb|ZZZ10010.1|KCNA named`, `gb|ZZZ10010.1| not named`, `gb|KCW91004.1| first`, `rep` (all of `sp_sevd.fa`)
+  and `gb|KCW91004.2| later` (random but `rep`), in query batches of one (rows `db.qlo.{dl,ps}.sub.disp.rounds.f0.reject`).
 - `sp_ver.fa`: the letters of `sp_sevd.fa` as `>gi|91011|gb|KCW91004.1| subject with a version`. `qpp_names_boundlater.faa`: `rep`
   (residues 1-100) and `gb|KCW91004.1|NMX named` (90 random residues) in the first query batch, `gb|KCW91004.1| second` (80) in the second
   (row `db.qlo.bp.sub.names.boundlater.f0`).

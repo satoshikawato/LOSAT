@@ -1,4 +1,4 @@
-// The download of the engine's files while it is slow, stands still, breaks or gets no answer (line WPUB, WPUB-DLSTALL).
+// The download of the engine's files while it is slow, stands still, breaks, gets no answer or is refused (line WPUB, WPUB-DLSTALL).
 // Before, a file that stopped coming left the form at "Loading the engine…" and a run at "Preparing" without end, and nothing
 // said how much of the 18.5 MB had come. The site is the test's own server (support/site.ts): Playwright's `route` gives an
 // answer whole, so it cannot stop one in the middle. What the server does next is decided by its requests or by the test
@@ -119,8 +119,9 @@ test('an engine file that was missing for a moment is asked again at the next pr
   site.instead.set(serial.path, undefined);
   await page.goto(`${site.origin}/`);
   await expect(page.getByTestId('losat-unavailable')).toHaveText(`LOSAT could not download its engine file ${serial.path} (HTTP 404). Reload the page.`, { timeout: 20_000 });
-  await page.getByTestId('query-input').fill(QUERY);
-  await page.getByTestId('subject-input').fill(SUBJECT);
+  // Until the reads of the texts have ended, refused too: the press would share the failure of one that still runs.
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', SUBJECT);
   site.instead.delete(serial.path);
   await page.getByTestId('run-losat').click();
   await waitStatus(page, 1, 'completed');

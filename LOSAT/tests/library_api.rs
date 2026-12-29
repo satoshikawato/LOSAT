@@ -8944,7 +8944,9 @@ fn a_database_emptied_by_an_id_list_gives_each_query_a_message() {
             outcome.query_messages[0].text, outcome.query_messages[1].text,
             "{program}"
         );
-        assert_eq!(case.check_batches(&outcome), 1, "{program}");
+        // psiblast reads one query per batch.
+        let batches = if rounds { 2 } else { 1 };
+        assert_eq!(case.check_batches(&outcome), batches, "{program}");
     }
     std::fs::remove_file(&list).unwrap();
 }
@@ -9069,7 +9071,7 @@ fn each_round_of_psiblast_has_the_messages_of_its_query() {
         places("not supported with PSSMs"),
         rounds(0, 2).chain(rounds(1, 2)).collect::<Vec<_>>()
     );
-    case.check_batches(&outcome);
+    assert_eq!(case.check_batches(&outcome), 2);
 }
 
 /// A `-phi_pattern` search writes a query's messages in its pairwise report and not in the

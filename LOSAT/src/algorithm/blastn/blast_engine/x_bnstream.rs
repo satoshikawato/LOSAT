@@ -117,6 +117,16 @@ struct Window<'a, R> {
     source: Option<super::x_bnunits::XSource<'a>>,
 }
 
+fn xt() -> u32 {
+    static V: OnceLock<u32> = OnceLock::new();
+    *V.get_or_init(|| std::env::var("LOSAT_XT").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+static XT_CHANGES: AtomicUsize = AtomicUsize::new(0);
+static XT_RUNS: AtomicUsize = AtomicUsize::new(0);
+static XT_WAKES: AtomicUsize = AtomicUsize::new(0);
+static XT_LAG: AtomicUsize = AtomicUsize::new(0);
+static XT_FULL: AtomicUsize = AtomicUsize::new(0);
+
 /// No NCBI counterpart: `Window::holder` before the first hand-over.
 const NO_HOLDER: usize = usize::MAX;
 
@@ -362,6 +372,9 @@ impl<'a, R> Window<'a, R> {
     /// that no result waits for the holder where a thread is free.
     fn hands_over(&self, me: usize) -> bool {
         let holder = self.holder.0.load(Ordering::Relaxed);
+        if xt() & 2 != 0 {
+            return holder == me || holder == NO_HOLDER;
+        }
         holder == me
             || holder == NO_HOLDER
             || self.next.0.load(Ordering::SeqCst)
@@ -402,6 +415,12 @@ impl<'a, R> Window<'a, R> {
             // (every thread reads this line after each of its items: written only when it changes)
             if self.holder.0.load(Ordering::Relaxed) != me {
                 self.holder.0.store(me, Ordering::Relaxed);
+                XT_CHANGES.fetch_add(1, Ordering::Relaxed);
+            }
+            if xt() & 1 != 0 {
+                XT_RUNS.fetch_add(1, Ordering::Relaxed);
+                let lag = self.next.0.load(Ordering::Relaxed) - self.handed.0.load(Ordering::Relaxed);
+                XT_LAG.fetch_max(lag, Ordering::Relaxed);
             }
             let mut guard = Handing {
                 window: self,
@@ -447,6 +466,7 @@ impl<'a, R> Window<'a, R> {
 
     /// LOSAT_X_BNHANDANY: wakes the threads in `sleep`.
     fn wake(&self) {
+        XT_WAKES.fetch_add(1, Ordering::Relaxed);
         self.wakes.0.fetch_add(1, Ordering::SeqCst);
         // the threads that sleep on the registry's wakeup (`Window::participant`)
         if let Some(units) = self.units {
@@ -564,6 +584,7 @@ impl<'a, R> Window<'a, R> {
                     busy = None;
                     // counted first, then `wakes` and the window are read again (`wake_for_items`)
                     if waiting.is_none() {
+                        XT_FULL.fetch_add(1, Ordering::Relaxed);
                         waiting = Some(Waiting::new(&self.waiting.0));
                         continue;
                     }
@@ -849,6 +870,16 @@ fn drive<S, R: Send>(
                 wait_for_every_loop(&started, ctx.num_threads());
                 shared.participant(ctx.index(), init, search, &hand_over);
             });
+            if xt() & 1 != 0 {
+                eprintln!(
+                    "XT n={n} changes={} runs={} wakes={} lag={} full={}",
+                    XT_CHANGES.swap(0, Ordering::Relaxed),
+                    XT_RUNS.swap(0, Ordering::Relaxed),
+                    XT_WAKES.swap(0, Ordering::Relaxed),
+                    XT_LAG.swap(0, Ordering::Relaxed),
+                    XT_FULL.swap(0, Ordering::Relaxed)
+                );
+            }
             // A result left behind would drop a subject's hits without a word.
             assert_eq!(
                 shared.handed.0.load(Ordering::SeqCst),

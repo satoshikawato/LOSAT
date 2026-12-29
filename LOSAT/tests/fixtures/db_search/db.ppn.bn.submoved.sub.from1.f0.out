@@ -1,0 +1,113 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/ppn/sn_submoved.fna).
+           1 sequences; 210 total letters
+
+
+
+Query= KCW91014.1 ppn submoved 1
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91014.1 ppn submoved 1                                             388     4e-113
+
+
+>KCW91014.1 ppn submoved 1
+Length=240
+
+ Score = 388 bits (210),  Expect = 4e-113
+ Identities = 210/210 (100%), Gaps = 0/210 (0%)
+ Strand=Plus/Plus
+
+Query  1    GGTCATGGTGGTTCTCTGATGTCTACTAATTGTACTCTGCATTTTCGTGTTGTTTTTCCG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GGTCATGGTGGTTCTCTGATGTCTACTAATTGTACTCTGCATTTTCGTGTTGTTTTTCCG  60
+
+Query  61   TCTGCTAAATATACTTATACTGAAAAATCTTGTATGTTTGCTATGCATTATCTGTTTGCT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TCTGCTAAATATACTTATACTGAAAAATCTTGTATGTTTGCTATGCATTATCTGTTTGCT  120
+
+Query  121  TATCATTATGGTATTTTTTGTGGTTTTATTCCGATTGTTGAAGGTTATTGTATGTGGAAA  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TATCATTATGGTATTTTTTGTGGTTTTATTCCGATTGTTGAAGGTTATTGTATGTGGAAA  180
+
+Query  181  CATTCTTATTTTCGTGTTACTCCGTGTGAA  210
+            ||||||||||||||||||||||||||||||
+Sbjct  181  CATTCTTATTTTCGTGTTACTCCGTGTGAA  210
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 46431
+
+
+Query= KCW91014.1 ppn submoved 2
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91014.1 ppn submoved 1                                             388     6e-113
+
+
+>KCW91014.1 ppn submoved 1
+Length=240
+
+ Score = 388 bits (210),  Expect = 6e-113
+ Identities = 210/210 (100%), Gaps = 0/210 (0%)
+ Strand=Plus/Plus
+
+Query  61   GGTCATGGTGGTTCTCTGATGTCTACTAATTGTACTCTGCATTTTCGTGTTGTTTTTCCG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GGTCATGGTGGTTCTCTGATGTCTACTAATTGTACTCTGCATTTTCGTGTTGTTTTTCCG  60
+
+Query  121  TCTGCTAAATATACTTATACTGAAAAATCTTGTATGTTTGCTATGCATTATCTGTTTGCT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TCTGCTAAATATACTTATACTGAAAAATCTTGTATGTTTGCTATGCATTATCTGTTTGCT  120
+
+Query  181  TATCATTATGGTATTTTTTGTGGTTTTATTCCGATTGTTGAAGGTTATTGTATGTGGAAA  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TATCATTATGGTATTTTTTGTGGTTTTATTCCGATTGTTGAAGGTTATTGTATGTGGAAA  180
+
+Query  241  CATTCTTATTTTCGTGTTACTCCGTGTGAA  270
+            ||||||||||||||||||||||||||||||
+Sbjct  181  CATTCTTATTTTCGTGTTACTCCGTGTGAA  210
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 70000
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/ppn/sn_submoved.fna).
+    Posted date:  Unknown
+  Number of letters in database: 210
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

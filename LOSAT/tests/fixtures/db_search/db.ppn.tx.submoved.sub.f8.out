@@ -1,0 +1,844 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "tblastx",
+          data int 5
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type diags,
+      segs std {
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 30,
+              to 209,
+              strand plus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 30,
+              to 209,
+              strand plus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 353
+            },
+            {
+              id str "blast_score",
+              value int 353
+            },
+            {
+              id str "e_value",
+              value real { 184567008830071, 10, -60 }
+            },
+            {
+              id str "bit_score",
+              value real { 164647781969992, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 60
+            },
+            {
+              id str "num_positives",
+              value int 60
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 255, 10, -1 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 32,
+              to 208,
+              strand plus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 32,
+              to 208,
+              strand plus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 318
+            },
+            {
+              id str "blast_score",
+              value int 318
+            },
+            {
+              id str "e_value",
+              value real { 12412580916711, 10, -54 }
+            },
+            {
+              id str "bit_score",
+              value real { 148610483068667, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 59
+            },
+            {
+              id str "num_positives",
+              value int 59
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 250833333333333, 10, -13 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 30,
+              to 209,
+              strand minus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 30,
+              to 209,
+              strand minus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 310
+            },
+            {
+              id str "blast_score",
+              value int 310
+            },
+            {
+              id str "e_value",
+              value real { 157520909692392, 10, -54 }
+            },
+            {
+              id str "bit_score",
+              value real { 144944814748364, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 60
+            },
+            {
+              id str "num_positives",
+              value int 60
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 255, 10, -1 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 31,
+              to 207,
+              strand minus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 31,
+              to 207,
+              strand minus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 309
+            },
+            {
+              id str "blast_score",
+              value int 309
+            },
+            {
+              id str "e_value",
+              value real { 216407708320209, 10, -54 }
+            },
+            {
+              id str "bit_score",
+              value real { 144486606208326, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 59
+            },
+            {
+              id str "num_positives",
+              value int 59
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 250833333333333, 10, -13 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 31,
+              to 207,
+              strand plus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 31,
+              to 207,
+              strand plus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 289
+            },
+            {
+              id str "blast_score",
+              value int 289
+            },
+            {
+              id str "e_value",
+              value real { 12415465929038, 10, -50 }
+            },
+            {
+              id str "bit_score",
+              value real { 135322435407569, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 59
+            },
+            {
+              id str "num_positives",
+              value int 59
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 250833333333333, 10, -13 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 32,
+              to 208,
+              strand minus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 32,
+              to 208,
+              strand minus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 285
+            },
+            {
+              id str "blast_score",
+              value int 285
+            },
+            {
+              id str "e_value",
+              value real { 442283850348319, 10, -51 }
+            },
+            {
+              id str "bit_score",
+              value real { 133489601247418, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 59
+            },
+            {
+              id str "num_positives",
+              value int 59
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 250833333333333, 10, -13 }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "tblastx",
+          data int 5
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type diags,
+      segs std {
+        {
+          dim 2,
+          ids {
+            genbank {
+              name "KCNA",
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 90,
+              to 269,
+              strand plus,
+              id genbank {
+                name "KCNA",
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 0,
+              to 179,
+              strand plus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 353
+            },
+            {
+              id str "blast_score",
+              value int 353
+            },
+            {
+              id str "e_value",
+              value real { 274530460634849, 10, -60 }
+            },
+            {
+              id str "bit_score",
+              value real { 164647781969992, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 60
+            },
+            {
+              id str "num_positives",
+              value int 60
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 171666666666667, 10, -13 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              name "KCNA",
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 92,
+              to 268,
+              strand plus,
+              id genbank {
+                name "KCNA",
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 2,
+              to 178,
+              strand plus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 318
+            },
+            {
+              id str "blast_score",
+              value int 318
+            },
+            {
+              id str "e_value",
+              value real { 184628421857852, 10, -55 }
+            },
+            {
+              id str "bit_score",
+              value real { 148610483068667, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 59
+            },
+            {
+              id str "num_positives",
+              value int 59
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 168888888888889, 10, -13 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              name "KCNA",
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 90,
+              to 269,
+              strand minus,
+              id genbank {
+                name "KCNA",
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 0,
+              to 179,
+              strand minus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 310
+            },
+            {
+              id str "blast_score",
+              value int 310
+            },
+            {
+              id str "e_value",
+              value real { 234301288034025, 10, -54 }
+            },
+            {
+              id str "bit_score",
+              value real { 144944814748364, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 60
+            },
+            {
+              id str "num_positives",
+              value int 60
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 171666666666667, 10, -13 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              name "KCNA",
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 91,
+              to 267,
+              strand minus,
+              id genbank {
+                name "KCNA",
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 1,
+              to 177,
+              strand minus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 309
+            },
+            {
+              id str "blast_score",
+              value int 309
+            },
+            {
+              id str "e_value",
+              value real { 321891264460908, 10, -54 }
+            },
+            {
+              id str "bit_score",
+              value real { 144486606208326, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 59
+            },
+            {
+              id str "num_positives",
+              value int 59
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 168888888888889, 10, -13 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              name "KCNA",
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 91,
+              to 267,
+              strand plus,
+              id genbank {
+                name "KCNA",
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 1,
+              to 177,
+              strand plus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 289
+            },
+            {
+              id str "blast_score",
+              value int 289
+            },
+            {
+              id str "e_value",
+              value real { 184671334389625, 10, -51 }
+            },
+            {
+              id str "bit_score",
+              value real { 135322435407569, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 59
+            },
+            {
+              id str "num_positives",
+              value int 59
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 168888888888889, 10, -13 }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            genbank {
+              name "KCNA",
+              accession "KCW91014",
+              version 1
+            },
+            genbank {
+              accession "KCW91014",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 92,
+              to 268,
+              strand minus,
+              id genbank {
+                name "KCNA",
+                accession "KCW91014",
+                version 1
+              }
+            },
+            int {
+              from 2,
+              to 178,
+              strand minus,
+              id genbank {
+                accession "KCW91014",
+                version 1
+              }
+            }
+          },
+          scores {
+            {
+              id str "score",
+              value int 285
+            },
+            {
+              id str "blast_score",
+              value int 285
+            },
+            {
+              id str "e_value",
+              value real { 657866158947559, 10, -51 }
+            },
+            {
+              id str "bit_score",
+              value real { 133489601247418, 10, -12 }
+            },
+            {
+              id str "num_ident",
+              value int 59
+            },
+            {
+              id str "num_positives",
+              value int 59
+            },
+            {
+              id str "hsp_percent_coverage",
+              value real { 168888888888889, 10, -13 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

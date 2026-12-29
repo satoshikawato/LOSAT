@@ -2,7 +2,7 @@
 
 use crate::blastinput::fasta_reader::believed::{Apart, BelievedIds};
 use crate::blastinput::fasta_reader::{FastaRecord, ReadError};
-use crate::blastinput::shown_ids::{FindOf, NamesIn, ReadAs, ShownIds, ShownVerdict};
+use crate::blastinput::shown_ids::{contents_of, FindOf, NamesIn, ReadAs, ShownIds, ShownVerdict};
 use crate::report::blast_xml::matrix::XmlMatrixFailure;
 use crate::report::query_bioseq::OfSeveral;
 
@@ -2003,6 +2003,9 @@ pub(crate) struct QueryScopes {
     shown: Option<std::sync::Arc<ShownIds>>,
     /// The ids that the readers of a `-subject` search have read (`with_subject_ids`).
     subject_ids: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// The contents (`shown_ids::contents_of`) of the records of the batch that `add_batch` adds, by
+    /// record; empty where `shown` is `None`.
+    contents: Vec<u64>,
     /// Whether NCBI makes reports of the run after it drops their query from its scope
     /// (`with_dropped_queries`).
     drops_queries: bool,
@@ -3306,6 +3309,7 @@ impl QueryScopes {
             holders: Default::default(),
             shown: None,
             subject_ids: None,
+            contents: Vec::new(),
             drops_queries: false,
         }
     }
@@ -3633,6 +3637,11 @@ impl QueryScopes {
         skipped: &[bool],
         first_searched: usize,
     ) -> anyhow::Result<()> {
+        // Where the run notes its ids: whether two queries that LOSAT shows as one are alike.
+        if self.shown.is_some() && !self.read_ahead {
+            let contents = |record: &FastaRecord| contents_of(&record.title, record.seq());
+            self.contents = records.iter().map(contents).collect();
+        }
         self.add_batch_records(
             records
                 .iter()
@@ -3753,6 +3762,7 @@ impl QueryScopes {
         scope.letters.reserve(letters);
         let mut keys = Vec::new();
         let count = records.size_hint().0;
+        let contents = std::mem::take(&mut self.contents);
         let mut notes = self.shown.as_deref().map(|shown| shown.of_queries(count));
         for (place, (believed, length, is_searched)) in records.enumerate() {
             records_read = place + 1;
@@ -3761,6 +3771,7 @@ impl QueryScopes {
             let read_meets = meets.unwrap_or(Meets::New);
             if let (Some(notes), Some(believed)) = (&mut notes, believed) {
                 let read = ReadAs {
+                    contents: contents.get(place).copied().unwrap_or(0),
                     searched: is_searched,
                     met: read_meets != Meets::New,
                     repeats: matches!(read_meets, Meets::Repeat { .. }),

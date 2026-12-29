@@ -681,6 +681,28 @@ type DisplayFind<'f> = (
     crate::seqid::relation::Found,
 );
 
+/// The query whose title LOSAT showed before for a `-subject` record's display id, among the queries read
+/// by then; `None`, a refusal, where the id finds several searched ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShownBefore {
+    /// The one that the id's keys find, one with the id's own accession (`gb|X|NAME`, `ref|X|` for `gb|X|`)
+    /// before one that the id matches weakly, else the first added.
+    query: Option<usize>,
+    /// Before #2498, which began to look at the queries that the range skips: the one searched query that
+    /// the id's keys find.
+    searched: Option<usize>,
+}
+
+impl ShownBefore {
+    /// Of a searched query that the id finds alone.
+    fn one(query: usize) -> Self {
+        Self {
+            query: Some(query),
+            searched: Some(query),
+        }
+    }
+}
+
 /// The query that a lookup of a `-subject` record's display id takes among the queries read by then
 /// ([`FoundShown::read_pick`]): whether it matches the id weakly alone, and its holder
 /// ([`SpanHolders`]), `Err` where LOSAT does not tell which of several queries NCBI takes.
@@ -692,10 +714,7 @@ struct ReadPick {
     /// one matches weakly: DUST binds the id to no other then ([`DustedQueries`]), since a query
     /// that it binds an id to has the id, or an accession that the id matches weakly.
     alone: bool,
-    /// The query whose title LOSAT showed before for the id, of the same queries: the one that the id's
-    /// keys find, one with the id's own accession (`gb|X|NAME`, `ref|X|` for `gb|X|`) before one that the
-    /// id matches weakly, else the first added; `None`, a refusal, where they find several searched ones.
-    before: Option<usize>,
+    before: ShownBefore,
     /// Whether NCBI's walk may end at another query too, in the order of memory addresses, and `holder` is
     /// `before`: a report that takes it stands only where LOSAT wrote it so before
     /// ([`FoundShown::shown_before`]).
@@ -2067,7 +2086,7 @@ impl FoundShown {
     }
 
     /// The query whose title LOSAT showed before for a display id at the report of the searched query `at`
-    /// ([`ReadPick::before`]): in the rounds of psiblast and deltablast, whose caller holds the run's
+    /// ([`ShownBefore`]): in the rounds of psiblast and deltablast, whose caller holds the run's
     /// queries, one of all of them, where the range skips none.
     fn before_at(
         &mut self,
@@ -2075,15 +2094,15 @@ impl FoundShown {
         at: usize,
         of: (&crate::blastinput::query_batch::QueryScopes, usize),
         run: &SeenRun<'_, '_>,
-    ) -> Option<usize> {
+    ) -> Option<ShownBefore> {
         let (scopes, query) = of;
         if !scopes.skips_records() && (run.record)(scopes.read_span_of(query).end).is_some() {
             return match find.2 {
-                crate::seqid::relation::Found::Query { item, .. } => Some(item),
+                crate::seqid::relation::Found::Query { item, .. } => Some(ShownBefore::one(item)),
                 _ => None,
             };
         }
-        self.read_pick(find, at, of, run).ok()??.before
+        Some(self.read_pick(find, at, of, run).ok()??.before)
     }
 
     /// The query whose title LOSAT wrote before for a display id at the report of the searched query
@@ -2097,21 +2116,22 @@ impl FoundShown {
         (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
         run: &SeenRun<'_, '_>,
     ) -> Option<usize> {
-        if refused_before(find, (scopes, query), false) {
+        if refused_before(find, (scopes, query)) {
             return None;
         }
         let told = self.line_written.is_some();
         let reported = self.first_reports.reported(find.1).filter(|_| !told);
-        let now = self.before_at(find, query, (scopes, query), run)?;
-        let kept = self.before_at(find, reported.unwrap_or(first), (scopes, query), run)?;
+        let mut before = |at| self.before_at(find, at, (scopes, query), run)?.query;
+        let now = before(query)?;
+        let kept = before(reported.unwrap_or(first))?;
         (told || kept == now).then_some(kept)
     }
 
-    /// Whether LOSAT wrote the report of the searched query `query` before too, whose lines look the
-    /// display id `display` up, with the title that they give (`line`: that of the query that the lines'
-    /// first lookup takes, at the report of the query `first`; `None` in it: no query, or LOSAT does not
-    /// tell which). Without a line (`line` `None`) no title shows. `found`: what the scope of `scopes`
-    /// finds, of every query that the caller has read.
+    /// Whether LOSAT wrote the report of the searched query `query` before too, with #2498 and before it,
+    /// whose lines look the display id `display` up, with the title that they give (`line`: that of the
+    /// query that the lines' first lookup takes, at the report of the query `first`; `None` in it: no
+    /// query, or LOSAT does not tell which). Without a line (`line` `None`) no title shows. `found`: what
+    /// the scope of `scopes` finds, of every query that the caller has read.
     fn wrote_before(
         &mut self,
         find: DisplayFind<'_>,
@@ -2132,28 +2152,36 @@ impl FoundShown {
             {
                 return true;
             }
-            (_, None) if self.line_written == Some(false) => {
-                return !refused_before(find, (scopes, query), true);
-            }
             _ => {}
         }
-        let before = self.shown_before(find, first, (scopes, query), run);
-        let (before, taken) = match (before, line.flatten()) {
-            (Some(before), Some(taken)) if before != taken => (before, taken),
-            (one, _) => return one.is_some(),
+        let Some(before) = self.shown_before(find, first, (scopes, query), run) else {
+            return false;
+        };
+        let searched = self.before_at(find, query, (scopes, query), run);
+        let Some(searched) = searched.and_then(|before| before.searched) else {
+            return false;
+        };
+        let Some(taken) = line.flatten() else {
+            return true;
         };
         let (start, held) = (scopes.read_span_of(query).start, (&run.record, run.skipped));
         let record = |holder| holder_record(holder, start, held.0, held.1);
-        let (Some(before), Some(shown)) = (record(before), record(taken)) else {
-            return false;
-        };
-        // A query that repeats a skipped record has its title, whose handle that `display` finds it has.
-        let mut found = shown.bioseq_ids().iter();
-        let repeats = |id: &_| {
-            crate::seqid::relation::scope_finds(id, display)
-                && has_handle_of(before.bioseq_ids(), id)
-        };
-        before.title == shown.title || found.any(repeats)
+        [before, searched].into_iter().all(|before| {
+            if before == taken {
+                return true;
+            }
+            let (Some(before), Some(shown)) = (record(before), record(taken)) else {
+                return false;
+            };
+            // A query that repeats a skipped record has its title, whose handle that `display` finds it
+            // has.
+            let mut found = shown.bioseq_ids().iter();
+            let repeats = |id: &_| {
+                crate::seqid::relation::scope_finds(id, display)
+                    && has_handle_of(before.bioseq_ids(), id)
+            };
+            before.title == shown.title || found.any(repeats)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
@@ -2508,7 +2536,7 @@ impl FoundShown {
                     weak,
                     holder: Ok(item),
                     alone: weak,
-                    before: Some(item),
+                    before: ShownBefore::one(item),
                     as_before: false,
                 };
                 // Kept for the lookups of the later batches, whose scope may find several.
@@ -2538,6 +2566,7 @@ impl FoundShown {
         let kept = self.holders.contains_key(&span);
         let holders = self.span_holders(span.clone(), run.known.clone(), held)?;
         let mut pick = holders.index.display_found(keys).map(|found| {
+            let searched = holders.found_searched(keys, held.0);
             let mut weak = found.weak();
             let (holder, before) = match found {
                 Found::Query { item, .. } => {
@@ -2555,10 +2584,8 @@ impl FoundShown {
                 }
                 Found::Several { .. } => {
                     let taken = holders.first_added(id, held);
-                    (
-                        taken,
-                        taken.filter(|_| !holders.finds_several_searched(keys, held.0)),
-                    )
+                    let several = matches!(searched, Some(Found::Several { .. }));
+                    (taken, taken.filter(|_| !several))
                 }
                 _ => (None, None),
             };
@@ -2566,7 +2593,13 @@ impl FoundShown {
                 weak,
                 holder: holder.ok_or(NotNoted::NoHolder),
                 alone: false,
-                before,
+                before: ShownBefore {
+                    query: before,
+                    searched: match searched {
+                        Some(Found::Query { item, .. }) => Some(item),
+                        _ => None,
+                    },
+                },
                 as_before: false,
             }
         });
@@ -2574,7 +2607,7 @@ impl FoundShown {
             let of = (span.clone(), run.known.clone());
             let alike = self.alike_holder(id, of.clone(), held);
             // Whether LOSAT wrote a report so before, that report's check tells (`shown_before`).
-            let before = (pick.before)
+            let before = (pick.before.query)
                 .filter(|_| alike.is_none() && hidden.all_ids)
                 .filter(|&before| self.walk_may_end_at(before, id, of, held));
             pick.as_before = before.is_some();
@@ -2960,7 +2993,7 @@ struct SpanHolders {
     /// longer span cannot read on from here.
     cut: bool,
     /// Whether a skipped record is among `holders`, and the searched queries alone of the first so many
-    /// places, made and read on by the lookups that ask for them ([`Self::finds_several_searched`]).
+    /// places, made and read on by the lookups that ask for them ([`Self::found_searched`]).
     skips: bool,
     searched: Option<Box<(crate::seqid::relation::QueryIndex, usize)>>,
 }
@@ -3043,25 +3076,35 @@ impl SpanHolders {
         self.skips |= holder >= SKIPPED_HOLDER;
     }
 
-    /// Whether the display id of the keys `keys`, which finds several of these queries, finds several of
-    /// the searched ones alone (`record`).
-    fn finds_several_searched<'r>(
+    /// What the display id of the keys `keys` finds among the searched ones of these queries (`record`), a
+    /// query by its holder.
+    fn found_searched<'r>(
         &mut self,
         keys: &crate::seqid::relation::ReportedKeys,
         record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> bool {
-        if !self.skips {
-            return true;
+    ) -> Option<crate::seqid::relation::Found> {
+        use crate::seqid::relation::Found;
+        if self.skips {
+            let (index, read) = &mut **self.searched.get_or_insert_default();
+            let added = self.holders[*read..].iter();
+            for &holder in added.filter(|&&holder| holder < SKIPPED_HOLDER) {
+                let ids = record(holder).map_or(&[][..], QueryRecordRef::bioseq_ids);
+                ids.iter().for_each(|id| index.add(holder, id));
+            }
+            *read = self.holders.len();
         }
-        let (index, read) = &mut **self.searched.get_or_insert_default();
-        let added = self.holders[*read..].iter();
-        for &holder in added.filter(|&&holder| holder < SKIPPED_HOLDER) {
-            let ids = record(holder).map_or(&[][..], QueryRecordRef::bioseq_ids);
-            ids.iter().for_each(|id| index.add(holder, id));
-        }
-        *read = self.holders.len();
-        let found = index.display_found(keys);
-        matches!(found, Some(crate::seqid::relation::Found::Several { .. }))
+        // The index of the searched ones alone numbers them by their holders.
+        let index = self
+            .searched
+            .as_deref()
+            .map_or(&self.index, |(index, _)| index);
+        index.display_found(keys).map(|found| match found {
+            Found::Query { item, weak } if !self.skips => Found::Query {
+                item: self.holder(item),
+                weak,
+            },
+            found => found,
+        })
     }
 
     /// The holder that NCBI's scope takes of what a lookup of the id `id` found in `index`, and
@@ -6550,19 +6593,16 @@ fn check_twin(
 /// Whether LOSAT refused, before the first lookups of the display ids were followed, a run in which a
 /// `-subject` record's display id finds `found` in the run's scope (of the searched query `query`): one
 /// query of a later batch than the run's first, several of such batches, or one with the id itself after
-/// another query of an earlier batch ([`hidden_before`]). `unwritten`: a report without a description
-/// line of the record looked at no several that the id matches weakly.
+/// another query of an earlier batch ([`hidden_before`]).
 fn refused_before(
     (_, keys, found): DisplayFind<'_>,
     of: (&crate::blastinput::query_batch::QueryScopes, usize),
-    unwritten: bool,
 ) -> bool {
-    use crate::seqid::relation::{Found, RecordFound};
+    use crate::seqid::relation::RecordFound;
     let (scopes, query) = of;
     let find = RecordFound { found, own: false };
     let first = scopes.of_query(query).first_holder(keys.of_find(find));
-    let asked = !(unwritten && matches!(found, Found::Several { weak: true }));
-    asked && first.is_some_and(|first| scopes.is_of_later_batch(first)) || hidden_before(keys, of)
+    first.is_some_and(|first| scopes.is_of_later_batch(first)) || hidden_before(keys, of)
 }
 
 /// Whether a query with the display id of a `-subject` record itself is of a later batch than another

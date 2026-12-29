@@ -7728,7 +7728,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
 /// run of the query batches `batches` (separated by `|` apart, records by a space: `.1` to `.9` the
 /// version of the display id's accession, `.` the id itself, `g` it after a gi, by which NCBI looks
 /// the query up, `t` the record's two ids, a repeat of the record, `q` another id, `x` and `y` two
-/// that NCBI tells apart and LOSAT does not, `k` the id with a name and `f` it as a RefSeq id,
+/// that NCBI tells apart and LOSAT does not, `e` an EMBL id of the versioned ones' series, `k` the id with a name and `f` it as a RefSeq id,
 /// which have its key and not its handle, after a `*` where DUST masks the query (`ahead` false
 /// alone); after `own: `, of the record `gb|KCW91004|`, whose display id is its Seq-align id); then
 /// `s` a record that the `-query_loc` range skips, `r` a searched one that reports the record, `u`
@@ -7787,6 +7787,7 @@ fn described_by(
                 "t" => record_id.to_string(),
                 "x" => "gb|KCW91010.1|KCNA".to_string(),
                 "y" => "gb|KCW91010.1|".to_string(),
+                "e" => "emb|KCW91011.1|".to_string(),
                 "k" => "gb|KCW91004|NAME".to_string(),
                 "f" => "ref|KCW91004|".to_string(),
                 version => format!("gb|KCW91004{version}|"),
@@ -8056,19 +8057,28 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
     }
 }
 
-// Line RG-XT item qloc-ownid: a title that LOSAT refused before in every run is refused beside two queries
-// that LOSAT shows as one (`ShownIds`; cell 247 of plan `wytblaps` of h/lead150/QLX): where the id finds
-// several searched queries, or queries of a later batch than the first. Any other was written, a skipped
-// record's too (rows `db.x76.*.skip_exact.*`, `db.x76.*.skip_ver.*`), and where no line writes one no title
-// shows, which BLASTP knows before its reports and BLASTN does not.
+// Line RG-XT item qloc-ownid: a title that LOSAT refused before, with #2498 or before it, is refused beside
+// two queries that LOSAT shows as one (`ShownIds`; cell 247 of plan `wytblaps` of h/lead150/QLX): where the
+// id finds several searched queries, a skipped one alone, or queries of a later batch than the first, also
+// where no line writes a title (rows `db.qlo.bn.sub.skipdisp.pair.f0.reject`,
+// `db.qlo.bp.sub.names.nodesc.f0.reject`). Beside two types of one series, which no line shows, every find is
+// written.
 #[test]
 fn a_title_that_was_refused_stays_so_beside_queries_that_losat_shows_as_one() {
     for (batches, wanted) in [
-        (".1s qr xu yu", "0"),
-        ("xu yu .1s qr", "2"),
+        (".1s qr xu yu", "!"),
+        ("xu yu .1s qr", "!"),
         (".s .1u qn xu yu", "="),
         (".1u .2s qn xu yu", "="),
-        (".s qn xu yu", "="),
+        (".s qn xu yu", "!"),
+        (".1u .2u qn xu yu", "!"),
+        (".1u .2s qr xu yu", "!"),
+        // `emb` for a series that NCBI read as `gb`.
+        (".1s qr eu", "0"),
+        ("eu qr .1s", "2"),
+        (".1u .2u qr eu", "1"),
+        (".s qn eu", "="),
+        (".1u .2u qn eu", "="),
         (".1s qr xu", "0"),
         (".1r xu yu", "0"),
         ("qr xu yu", "="),
@@ -8085,7 +8095,6 @@ fn a_title_that_was_refused_stays_so_beside_queries_that_losat_shows_as_one() {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
     }
     for (batches, wanted, by_batch) in [
-        (".1u .2u qn xu yu", "=", "!"),
         // The first lookup took the searched one, before a better one that the range skips was read
         // (review RVQM V2 c): BLASTN refused a report that would find another query than the first.
         (".1u qr | .2s qr xu yu", "00", "0!"),
@@ -8131,7 +8140,7 @@ fn a_title_that_was_refused_stays_so_beside_queries_that_losat_shows_as_one() {
         (".1u qr xu yu | .2u", "0", "!"),
         ("xu yu .1u qr | .2s", "2", "2"),
         (".1u qr | qr .2u xu yu", "0!", "!"),
-        (".1u qn xu yu | .2u", "=", "="),
+        (".1u qn xu yu | .2u", "=", "!"),
         (".1u qr | qr .2u", "00", "00"),
         ("fs .1u qr | .2u", "0", "0"),
     ] {
@@ -8928,13 +8937,10 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
             .unwrap();
             assert!(seen.described_query(query, 0).is_some());
             assert_eq!(seen.made.keys().copied().collect::<Vec<_>>(), [2]);
-            // The query whose title the line writes, and at the first walk of a batch its own query,
-            // which NCBI has read by then and no walk before; at the last batch the scope, which holds no
-            // later query, tells that it finds several.
+            // The query whose title the line writes, and at the first lookup those read by then.
             let reads = asked.get();
             let wanted = match (query, walk) {
                 (2, 0) => reads > 2,
-                (3, 0) => reads == 2,
                 _ => reads == 1,
             };
             assert!(wanted, "{query} {walk}: {reads}");

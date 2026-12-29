@@ -3991,10 +3991,21 @@ fn a_tblastn_run_searches_the_batches_before_a_later_query_with_a_subject_record
             assert_eq!(refused(end, false, &[7]), None, "{queries:?} {end}");
         }
     }
-    // Both queries of one batch, and the later query alone: nothing is deferred.
-    for (queries, batch) in [(vec![VERSIONED, SUBJECT], 100), (vec![QA, SUBJECT], 1)] {
+    // Both queries of one batch, and the later query alone: a find of the query with the id itself,
+    // refused at its batch, and nothing is deferred.
+    let id = &parsed_records(SUBJECT.as_bytes())[0];
+    let refusal =
+        crate::seqid::id_scope::subject_find_refusal(&id.believed().unwrap().ids[0], "TBLASTN")
+            .to_string();
+    for (queries, batch, searched) in [
+        (vec![VERSIONED, SUBJECT], 100, 0),
+        (vec![QA, SUBJECT], 1, 1),
+    ] {
         let (batches, finds) = run_with_subject(SUBJECT, &queries, (batch, false), program);
-        assert!(batches.stop.is_none() && finds.is_none(), "{queries:?}");
+        let stop = batches.stop.map(|(_, error)| error.to_string());
+        assert_eq!(stop, Some(refusal.clone()), "{queries:?}");
+        assert_eq!(batches.starts.len(), searched, "{queries:?}");
+        assert!(finds.is_none(), "{queries:?}");
     }
 }
 

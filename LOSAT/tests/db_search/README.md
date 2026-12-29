@@ -4872,6 +4872,9 @@ reported sequence found as a query by its own or weak id shows that query's whol
   (80 and 70), of which LOSAT shows the second as the first (row `db.qlo.bp.sub.disp.severallater.f0.reject`).
 - `qpp_disp_nolines.faa`: `gb|KCW91004.1| searched` (90 random residues), `gb|KCW91004.2| skipped` (8), `rep` (residues 1-100 of
   `sp_sevd.fa`) and two types of one series, `gb|ZZZ10010.1|` and `emb|ZZZ10011.1|` (row `db.qlo.bp.sub.disp.nolines.f0`).
+  `qpp_disp_typesskip.faa`: the same without the searched query (row `db.qlo.bp.sub.disp.typesskip.f0`).
+  `qpp_disp_alikepair.faa`: `gb|KCW91004| skipped` (the same 8 residues), `rep` and the queries `gb|ZZZ10010.1|KCNA alike` and
+  `gb|ZZZ10010.1| alike` of one sequence (row `db.qlo.bp.sub.disp.alikepair.f0`).
   `q{pp,nn}_disp_notitle.{faa,fna}`: `ref|KCW91004.1|` (8 residues; `AAQ00004`, 20 bases), which `-query_loc` skips, `gb|KCW91004.2|`
   (90; 200), both without a title and random, and `rep` (residues 1-100; bases 1-300) (rows `db.qlo.{bp,bn}.sub.disp.notitle.f0`).
   `qpp_disp_rounds.faa`: `gb|KCW91004.1| first`, `rep` (all of `sp_sevd.fa`), `gb|ZZZ10010.1|KCNA named`, `gb|ZZZ10010.1| not named`

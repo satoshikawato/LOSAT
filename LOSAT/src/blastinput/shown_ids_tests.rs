@@ -44,6 +44,7 @@ fn note_all(shown: &ShownIds, queries: &str) {
         let keys = keys_of(&query(id));
         let known = keys.iter().filter(|key| held.contains(*key)).count();
         let read = ReadAs {
+            contents: 0,
             searched: !text.starts_with('-'),
             met: known > 0,
             repeats: known == keys.len(),
@@ -202,6 +203,7 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
         shown.refuses_sequence(query(id).ids.iter(), takes_query, names)
     };
     let read = ReadAs {
+        contents: 0,
         searched: true,
         met: false,
         repeats: false,
@@ -255,15 +257,54 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
     }
 }
 
-// A find of the description lines alone refuses no other format at a later batch.
+// A find of the description lines alone refuses no other format at a later batch, and theirs only beside an
+// id that they show: not beside a type, nor the letters of a name, of an id with an accession, nor beside
+// two queries of one title and one sequence.
 #[test]
 fn a_find_of_the_description_lines_refuses_their_formats_alone() {
+    let refuses = |shown: &ShownIds, lines| shown.verdict().refuses(lines, NamesIn::default());
     for (of, other) in [(FindOf::Lines, false), (FindOf::Reports, true)] {
-        let shown = ShownIds::default();
-        assert!(!shown.refuses_find(of, NamesIn::default()));
-        note_all(&shown, "gb|KCW91010.1| emb|KCW91011.1|");
-        let verdict = shown.verdict();
-        assert!(verdict.refuses(true, NamesIn::default()));
-        assert_eq!(verdict.refuses(false, NamesIn::ALL), other, "{of:?}");
+        for (queries, lines) in [
+            ("gb|KCW91010.1|KCNA gb|KCW91010.1|", true),
+            ("gb|KCW91010.1| lcl|a", false),
+            ("gb|KCW91010.1| emb|KCW91011.1|", other),
+        ] {
+            let shown = ShownIds::default();
+            assert!(!shown.refuses_find(of, NamesIn::default()));
+            note_all(&shown, queries);
+            assert_eq!(refuses(&shown, true), lines, "{of:?} {queries}");
+            let refused = refuses(&shown, false);
+            assert_eq!(refused, other && lines, "{of:?} {queries}");
+        }
+        // A sequence and a query in two spellings of one handle.
+        for (sequence, id, lines) in [
+            ("pat|US|5|1", "pat|us|5|1", true),
+            ("gb||KCNA", "gb||kcna", true),
+            ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|kcna", other),
+        ] {
+            let shown = ShownIds::default();
+            shown.note_record(&query(sequence).ids);
+            assert!(!shown.refuses_find(of, NamesIn::default()));
+            note_all(&shown, id);
+            assert_eq!(refuses(&shown, true), lines, "{of:?} {id}");
+            assert_eq!(refuses(&shown, false), other, "{of:?} {id}");
+        }
+        for (second, lines) in [("MKV", other), ("MKW", true)] {
+            let shown = ShownIds::default();
+            assert!(!shown.refuses_find(of, NamesIn::default()));
+            for (id, letters, repeats) in [
+                ("gb|KCW91010.1|KCNA", "MKV", false),
+                ("gb|KCW91010.1|", second, true),
+            ] {
+                let read = ReadAs {
+                    contents: contents_of(b"title", letters.as_bytes()),
+                    searched: true,
+                    met: repeats,
+                    repeats,
+                };
+                note(&shown, id, read);
+            }
+            assert_eq!(refuses(&shown, true), lines, "{of:?} {second}");
+        }
     }
 }

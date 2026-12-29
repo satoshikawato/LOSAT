@@ -56,7 +56,8 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///
 /// Each format of a library call is refused as its command line alone: the finds that the
 /// description lines alone write ([`FindOf::Lines`]) refuse no other format
-/// (`report::query_bioseq::refuse_shown_batch`).
+/// (`report::query_bioseq::refuse_shown_batch`), nor their own beside an id that their reports do not
+/// show another way: `emb|X.1|` that NCBI holds as `gb`.
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
 /// `query_batch::QueryScopes::with_subject_ids`); the library's calls of one run share theirs
@@ -109,9 +110,12 @@ pub(crate) struct ShownVerdict {
     /// Whether a report wrote a find, and whether the description lines alone wrote one.
     found: bool,
     found_lines: bool,
-    /// Whether an id shows another way in every report of NCBI's, and in the formats of [`NamesIn`].
+    /// Whether an id shows another way in NCBI's reports, in the formats of [`NamesIn`] alone, and in the
+    /// description lines: not a type, nor a name beside an accession, which they do not write, nor of
+    /// two queries of one title and one sequence.
     misread: bool,
     names: NamesIn,
+    lines: bool,
 }
 
 impl ShownVerdict {
@@ -119,7 +123,13 @@ impl ShownVerdict {
     /// writes description lines) and `names` tell.
     pub(crate) fn refuses(self, lines: bool, names: NamesIn) -> bool {
         let named = self.names.aligns && names.aligns || self.names.sam && names.sam;
-        self.found && (self.misread || named) || lines && self.found_lines && self.misread
+        self.found && (self.misread || named) || lines && self.found_lines && self.lines
+    }
+
+    /// Notes, where `misread`, an id that shows another way, with `lines` in the description lines too.
+    fn note(&mut self, misread: bool, lines: bool) {
+        self.misread |= misread;
+        self.lines |= misread && lines;
     }
 }
 
@@ -158,13 +168,16 @@ struct QueryRead {
     /// The hashes of the query's best id as it is written, and of its name in SAM ([`name_hash`]).
     best: u64,
     name: u64,
+    /// [`ReadAs::contents`].
+    contents: u64,
     /// How many ids it has.
     ids: u32,
     searched: bool,
     repeats: bool,
-    /// Whether one of its ids shows otherwise than it is written ([`Noted::shows_otherwise`]), and
-    /// whether the best one does.
+    /// Whether one of its ids shows otherwise than it is written ([`Noted::shows_otherwise`]), in the
+    /// description lines too, and whether the best one does.
     otherwise: bool,
+    lines_otherwise: bool,
     best_otherwise: bool,
     /// Whether the best id is an accession with its version, by which SAM names the query.
     named_by_version: bool,
@@ -204,9 +217,11 @@ impl Noted {
         let mut ids = self.unread_ids.drain(..);
         for query in self.unread.drain(..) {
             // The first query that has one of its ids, whether another one has another of them, whether
-            // one of its ids is new, and whether each that is not has the first one's handle.
+            // one of its ids is new, whether each that is not has the first one's handle, and whether
+            // the queries that have them have its title and its letters.
             let mut first: Option<QueryRead> = None;
             let (mut one, mut new, mut same) = (true, false, true);
+            let mut alike = query.contents != 0;
             for id in ids.by_ref().take(query.ids as usize) {
                 match self.firsts.entry(id.key) {
                     Entry::Vacant(place) => {
@@ -217,6 +232,7 @@ impl Noted {
                         let &(handle, held) = held.get();
                         one &= first.is_none_or(|first| first.is_as(&held));
                         same &= handle == id.handle && handle != 0;
+                        alike &= held.contents == query.contents;
                         first.get_or_insert(held);
                     }
                 }
@@ -225,7 +241,8 @@ impl Noted {
             match first {
                 // LOSAT shows the query as the first one.
                 Some(first) if query.repeats => {
-                    verdict.misread |= query.searched && (new || !one || !same);
+                    let other = query.searched && (new || !one || !same);
+                    verdict.note(other, new || !alike);
                     verdict.names.aligns |= query.otherwise;
                     // An accession with its version names the query as it is; for another id SAM takes
                     // the accession of the Bioseq that the scope finds for it, in NCBI the repeated
@@ -236,27 +253,28 @@ impl Noted {
                 }
                 first => {
                     let other = first.is_some_and(|first| !same || !one || !first.is_as(&query));
-                    verdict.misread |= query.otherwise || query.searched && other;
+                    verdict.note(query.otherwise, query.lines_otherwise);
+                    verdict.note(query.searched && other, !alike);
                 }
             }
         }
     }
 
     // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:300-313
-    /// Notes the id `id` as NCBI read it; whether NCBI shows it otherwise than it is written, as the
-    /// first id read of its handle's info gives it back.
-    fn shows_otherwise(&mut self, id: &ParsedSeqId) -> bool {
+    /// Notes the id `id` as NCBI read it; where NCBI shows it otherwise than it is written, as the
+    /// first id read of its handle's info gives it back, whether the description lines do too: they write
+    /// no type, nor a name beside an accession.
+    fn shows_otherwise(&mut self, id: &ParsedSeqId) -> Option<bool> {
         if let Some(family) = packed_family(id) {
-            return self.keeps_type(family, id.alternative());
+            return (self.keeps_type(family, id.alternative())).then_some(false);
         }
         if handle_fasta_is_own(id) {
-            return false;
+            return None;
         }
         let info = general_info_id(id);
-        match info_spelling(&info).zip(exact_handle_key(&info)) {
-            Some((spelling, handle)) => *self.first.entry(handle).or_insert(spelling) != spelling,
-            None => false,
-        }
+        let (spelling, handle) = info_spelling(&info).zip(exact_handle_key(&info))?;
+        let otherwise = *self.first.entry(handle).or_insert(spelling) != spelling;
+        otherwise.then(|| id.textseq().is_none_or(|text| text.accession.is_none()))
     }
 
     /// Notes the type `read` of an accession of the family `family`; whether the family has another.
@@ -276,15 +294,23 @@ impl Noted {
     /// written.
     fn note_sequence<'i>(&mut self, ids: impl Iterator<Item = &'i ParsedSeqId>) {
         for id in ids {
-            let otherwise = self.shows_otherwise(id);
-            self.verdict.misread |= otherwise;
+            if let Some(lines) = self.shows_otherwise(id) {
+                self.verdict.note(true, lines);
+            }
         }
     }
+}
+
+/// [`ReadAs::contents`] of a query of the title `title` and the letters `letters`.
+pub(crate) fn contents_of(title: &[u8], letters: &[u8]) -> u64 {
+    FxBuildHasher.hash_one((title, letters)).max(1)
 }
 
 /// How a query record is read of which [`QueryNotes::note`] notes the ids.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReadAs {
+    /// The hash of its title and letters ([`contents_of`]); 0: not known, unlike every other query's.
+    pub(crate) contents: u64,
     /// Whether a report shows it: not a record that the range skips.
     pub(crate) searched: bool,
     /// Whether it has an id of an earlier query of its scope, and whether it repeats that one.
@@ -302,13 +328,14 @@ impl QueryNotes<'_> {
     pub(crate) fn note(&mut self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
         let noted = &mut *self.0;
         noted.met |= read.met;
-        let (mut otherwise, mut best_otherwise) = (false, false);
+        let (mut otherwise, mut lines_otherwise, mut best_otherwise) = (false, false, false);
         // Not every id has a key.
         let each = keys.len() == query.ids.len();
         let mut ids = 0;
         for (at, id) in query.ids.iter().enumerate() {
-            if noted.shows_otherwise(id) {
+            if let Some(lines) = noted.shows_otherwise(id) {
                 otherwise = true;
+                lines_otherwise |= lines;
                 best_otherwise |= *id == query.best;
             }
             let key = match each {
@@ -325,10 +352,12 @@ impl QueryNotes<'_> {
         noted.unread.push(QueryRead {
             best: FxBuildHasher.hash_one(&query.best),
             name,
+            contents: read.contents,
             ids,
             searched: read.searched,
             repeats: read.repeats,
             otherwise,
+            lines_otherwise,
             best_otherwise,
             named_by_version: is_acc_ver(&query.best),
         });
@@ -358,8 +387,12 @@ impl ShownIds {
             noted.read_queries();
         }
         // An id that shows otherwise does so without another query's.
-        let otherwise = noted.unread.iter().any(|query| query.otherwise);
-        noted.verdict.misread |= otherwise;
+        let any = |of: fn(&QueryRead) -> bool| noted.unread.iter().any(of);
+        let (otherwise, lines) = (
+            any(|query| query.otherwise),
+            any(|query| query.lines_otherwise),
+        );
+        noted.verdict.note(otherwise, lines);
         noted.unread.clear();
         noted.unread_ids.clear();
         noted.firsts.clear();
@@ -386,7 +419,7 @@ impl ShownIds {
         names: NamesIn,
     ) -> bool {
         let mut noted = self.noted();
-        noted.verdict.misread |= takes_query;
+        noted.verdict.note(takes_query, true);
         noted.note_sequence(ids);
         noted.verdict.refuses(true, names)
     }
@@ -408,9 +441,9 @@ impl ShownIds {
         noted.types.contains_key(family) || noted.last.is_some_and(|(last, _)| last == *family)
     }
 
-    /// Notes that an id shows another way in a report.
+    /// Notes that an id shows another way in a report without description lines.
     pub(crate) fn note_otherwise(&self) {
-        self.noted().verdict.misread = true;
+        self.noted().verdict.note(true, false);
     }
 
     /// What the refusal of a batch whose queries are noted reads.

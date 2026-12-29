@@ -1,0 +1,1 @@
+- TBLASTX: the ungapped extension of two hits takes up its left walk before the word, from the sums of the word's scores, instead of reading the word again, with the same reports and the same memory. On one thread, a search of a 0.67 Mb genome against a 0.61 Mb one takes 3.5 % less time, one of two 0.3 Mb genomes 2.4 %, and a `-word_size 2` search of a 20 kb query 6 %.

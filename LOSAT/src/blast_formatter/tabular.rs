@@ -1900,6 +1900,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         })
     }
 
+    /// Whether the object's `-subject` Bioseqs are found in the order of NCBI's lookups.
+    pub(super) fn follows_order(&self) -> bool {
+        self.subject_scope.is_some()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// The other Bioseq of the request whose title the description line of a hit shows: the one
     /// that the line's Seq-id ([`line_id`]) finds, where it is not the Bioseq `source` of the

@@ -2136,7 +2136,8 @@ pub(super) fn print_object(
         let hits = runs.len();
         let (held_in_hits, refusal) =
             hits_of_one_subject((&runs, &joined), &subjects.sources, view, || {
-                let shown = (prefetched, formatting.counts.num_alignments);
+                let followed = prefetched || scope.follows_order();
+                let shown = (followed, formatting.counts.num_alignments);
                 displayed_hits((&runs, &subjects.sources), sort_inputs, shown)
             });
         let table_hits = num_descriptions * usize::from(sorted_table || table_steps);
@@ -4248,17 +4249,19 @@ fn hits_of_one_subject(
 /// Whether each of a query's `runs` hits is among those that its alignments show: the first
 /// `num_alignments` (`PruneSeqalign`, before `CDisplaySeqalign`), under a sort in its order
 /// (`sorted_order`: a run in a hit that it shows). Every hit where the report ends at the sort,
-/// or for `-subject` Bioseqs (`sources`) without the prefetch (`prefetched`), where NCBI's scope
-/// gives an id the loaded Bioseq whose id it matches before its own, which LOSAT does not follow
-/// (in/s7own.asn: `gb||LOCUSZ` finds `emb||LOCUSZ`), so the refusal stays as wide as it was.
+/// or for `-subject` Bioseqs (`sources`) where neither the prefetch found them nor LOSAT follows
+/// the order of NCBI's lookups (`followed`, `ScopeBioseqs::follows_order`): NCBI's scope gives an
+/// id the loaded Bioseq whose id it matches before its own (in/s7own.asn: `gb||LOCUSZ` finds
+/// `emb||LOCUSZ`), so the refusal stays as wide as it was. Where it follows them, one Bioseq in
+/// two hits of which the alignments show one is written (in/scope_shown.asn).
 fn displayed_hits(
     (runs, sources): (&[u32], &[SubjectSource]),
     inputs: SortInputs<'_, '_>,
-    (prefetched, num_alignments): (bool, usize),
+    (followed, num_alignments): (bool, usize),
 ) -> Vec<bool> {
     let of_subject_set =
         |&source: &u32| matches!(sources.get(source as usize), Some(SubjectSource::Bioseq(_)));
-    let all = !prefetched && runs.iter().any(of_subject_set);
+    let all = !followed && runs.iter().any(of_subject_set);
     let runs = runs.len();
     if all {
         return vec![true; runs];

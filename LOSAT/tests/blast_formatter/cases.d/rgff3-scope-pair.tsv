@@ -2,6 +2,7 @@
 # first, before, later, S_gp: the archives of rgff3-scope.tsv. S_gp: the query Bioseq that a name alone finds, under -html.
 # ask: the alignments look the subject id up before the query id; the other way round the query id's handle changes what the subject id finds. table: two lines in the description table and one alignment: the ids of both lines are looked up, before the alignment's. display: a line's title is that of the Bioseq that the best id of the hit's Bioseq finds, looked up after the hit's own id. line: the same id finds the query Bioseq, whose title the line shows (dev: the subject's). sorted: the lookups follow -sorthits and -sorthsps. past: a hit whose id no Bioseq holds (lcl|gone); the alignments after it are looked up and written.
 # title: a -subject Bioseq without a title: NCBI makes one of its annotations and asks for all the Bioseq's synonyms, which binds gb|AB000007|NAMEY to it, the best id of another Bioseq, so the line of the second query's hit gi|12 shows its title. qcov: -sorthits takes the query's length for the query covers from the first hit's query id, gb|ABCDE1.1|NAMEX, which finds the first query Bioseq, not from the second query, whose result it is (dev: 62%). meet: such a title binds an id that the second query holds: NCBI's report then names the -subject Bioseq as the query (`Query= AB000007.1`). hidden: it binds the best id of the second hit's Bioseq, which the query Bioseq matches too, and the second line shows that title. Both refused (dev wrote other titles, exit status 0).
+# shown: gb|AB000001.1| and, two hits later, gb|AB000001|, which without the prefetch finds the same Bioseq again although another one holds it: one Bioseq in two hits, of which the two alignments after -sorthits 1 show one. Dev writes this one too; it is refused where the count of the shown hits does not know that the lookups were followed.
 scope_first_0	-archive in/scope_first.asn -outfmt 0
 scope_before_1	-archive in/scope_before.asn -outfmt 1
 scope_later_4	-archive in/scope_later.asn -outfmt 4
@@ -16,3 +17,4 @@ scope_qcov_0	-archive in/scope_qcov.asn -outfmt 0 -sorthits 3
 scope_meet_0	-archive in/scope_meet.asn -outfmt 0
 scope_hidden_0	-archive in/scope_hidden.asn -outfmt 0
 scope_past_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/scope_past.asn -outfmt 0 -num_descriptions 1 -num_alignments 3
+scope_shown_3	PRE_FETCH_SEQS_LIMIT=0 -archive in/scope_shown.asn -outfmt 3 -sorthits 1 -num_descriptions 2 -num_alignments 2

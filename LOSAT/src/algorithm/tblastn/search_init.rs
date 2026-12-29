@@ -339,8 +339,8 @@ impl XAround {
 // matrix) runs the reference, call by call. Every word finder takes the walks: BLOSUM62, the
 // matrix of every default tblastn search, `two_hit` with its own table; another matrix
 // `two_hit_of` with that matrix's table (`matrix_table`, whose module comment gives the longest
-// word the table takes). A search's matrix is one of `ScoringMatrix` (a `-matrix` that NCBI reads
-// from a file is refused before the search, `args::check_search_limits`), and every one of them
+// word the table takes). A search's matrix is one of `ScoringMatrix` (a batch with a `-matrix` that
+// NCBI's tables do not have is never searched, `check_unlisted_matrix`), and every one of them
 // fits a byte table: unit tests `matrix_tables_hold_the_reference_scores` and
 // `score_table_equals_the_reference_matrix_function` (`blastp/x_ungapped_fast_tests.rs`), and
 // `every_matrix_takes_the_byte_table_walks` (`search_init_tests.rs`). A strict-set switch

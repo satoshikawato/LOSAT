@@ -1553,9 +1553,9 @@ fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {
 // `api::run` makes for formats of two hit list sizes, writes the bytes, the posts and the error of
 // a search that opens the database itself. What the blocks keep from block to block starts again
 // with each search (`seqdb::held`, `BlastpDatabase::begin_own_fields`): the released header blobs,
-// which decide the title posts (803.7), and the warning of a UTF8String title once a run (803.10),
-// also after a search that fails in a later block (`f3`, whose prefetch fails after the reports of
-// `g1`, before `u4` reads its UTF8String title).
+// which decide the title posts (803.7), and the warning of a UTF8String title once a run (803.10);
+// also after a search that fails in a later block (the prefetch of `f3` and of `u4`, after the
+// report of `g1`).
 #[test]
 fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
     use crate::api::held::HeldDatabases;
@@ -1580,15 +1580,22 @@ fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
         b"CFNKPDIMGHQNASQQWTCNQRLIYDMMFPYWDRQCFYQAWTSMSRYIFVGNPAVKTCVRKVRHFYKVALDRGMIWIRNMTAKSW\
         PLQKGQCMQENRSRSYGRATHGHCDEIENFTTYIL";
     let fails = TempFasta::new("held_blocks_fails.faa", &[("g1", g), ("f3", f), ("u4", u)]);
-    let ends = TempFasta::new("held_blocks_ends.faa", &[("g1", g), ("u4", u)]);
-    let [fails, ends] = [&fails, &ends].map(|file| file.0.to_str().unwrap());
+    let last_fails = TempFasta::new("held_blocks_last_fails.faa", &[("g1", g), ("u4", u)]);
+    let ends = TempFasta::new("held_blocks_ends.faa", &[("g1", g), ("g2", g)]);
+    let hd = queries_of("tests/db_search/t5/hd_q.faa", 1).swap_remove(1);
+    let utf8 = TempFasta::new(
+        "held_blocks_utf8.faa",
+        &[("h1", hd.seq()), ("h2", hd.seq())],
+    );
+    let [fails, last_fails, ends, utf8] =
+        [&fails, &last_fails, &ends, &utf8].map(|file| file.0.to_str().unwrap());
     let keep = "tests/db_search/tchar/tc_qkeep.faa";
     let three =
         "tests/db_search/multidb/pa tests/db_search/ids/noacc_v5 tests/db_search/t5/pdo5_same";
     // (the database, the searches of the call: the queries, the format, whether the search ends
     // well, a text that it posts)
     type Search<'a> = (&'a str, &'a str, bool, &'a str);
-    let cases: [(&str, &[Search<'_>]); 2] = [
+    let cases: [(&str, &[Search<'_>]); 3] = [
         (
             "tests/db_search/tchar/tc_big_p",
             &[
@@ -1601,11 +1608,19 @@ fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
         (
             three,
             &[
-                (ends, "6", true, "(803.10)"),
+                (ends, "6", true, ""),
                 (fails, "6", false, ""),
-                (ends, "6", true, "(803.10)"),
+                (last_fails, "6", false, ""),
+                (ends, "0", true, ""),
                 (fails, "0", false, ""),
-                (ends, "0", true, "(803.10)"),
+            ],
+        ),
+        (
+            "tests/db_search/t5/phd_utf8",
+            &[
+                (utf8, "6", true, "(803.10)"),
+                (utf8, "0", true, "(803.10)"),
+                (utf8, "6", true, "(803.10)"),
             ],
         ),
     ];

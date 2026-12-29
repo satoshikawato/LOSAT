@@ -22,7 +22,7 @@
 //!
 //! A thread records for the run that it works for ([`enter`]; the workers of its pool,
 //! `utils::threading::with_search_pool`). The command line and a library call without a session
-//! have no record: the functions above then read one thread-local value and go on.
+//! have no record: the functions above then read one thread-local flag and go on.
 //!
 //! # Why an unchanged record is an unchanged database
 //!
@@ -34,7 +34,7 @@
 //! record is made, the file changed between them, and the record counts as changed whatever the
 //! name gives later.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::Metadata;
@@ -161,18 +161,31 @@ impl FilesRead {
 }
 
 thread_local! {
+    /// Whether `CURRENT` holds a record. A value with a destructor is registered with the system at
+    /// its first use on a thread, a look at it too (some 2,000 instructions on Linux), which a run
+    /// without a session does not pay: it reads this flag alone.
+    static RECORDS: Cell<bool> = const { Cell::new(false) };
+
     /// The record of the session's call whose code this thread runs ([`enter`]).
     static CURRENT: RefCell<Option<Arc<FilesRead>>> = const { RefCell::new(None) };
 }
 
-/// Gives the record of this thread's run to `note`, where it has one.
+/// What `read` gives of the record of this thread's run, `None` where it has none.
 #[inline]
-fn with_current(note: impl FnOnce(&FilesRead)) {
-    CURRENT.with_borrow(|current| {
-        if let Some(files) = current {
-            note(files);
-        }
-    });
+fn with_current<R>(read: impl FnOnce(&Arc<FilesRead>) -> R) -> Option<R> {
+    if !RECORDS.get() {
+        return None;
+    }
+    CURRENT.with_borrow(|current| current.as_ref().map(read))
+}
+
+/// Makes `files` the record of this thread's run; the one that it had.
+fn replace(files: Option<Arc<FilesRead>>) -> Option<Arc<FilesRead>> {
+    if files.is_none() && !RECORDS.get() {
+        return None;
+    }
+    RECORDS.set(files.is_some());
+    CURRENT.replace(files)
 }
 
 /// Records what `metadata` tells of the file `path` (`None`: no file there), taken before the
@@ -199,30 +212,27 @@ pub(crate) fn note_link(link: &Path, target: &Path) {
 /// it gave at the session's opening.
 #[inline]
 pub(crate) fn search_environment(read: impl Fn() -> SearchEnvironment) -> SearchEnvironment {
-    CURRENT.with_borrow(|current| match current {
-        Some(files) => files.environment.get_or_init(&read).clone(),
-        None => read(),
-    })
+    with_current(|files| files.environment.get_or_init(&read).clone()).unwrap_or_else(&read)
 }
 
 /// The record of this thread's run, to hand to the threads that work for the same run.
 #[cfg(feature = "parallel")]
 pub(crate) fn current() -> Option<Arc<FilesRead>> {
-    CURRENT.with_borrow(Clone::clone)
+    with_current(Arc::clone)
 }
 
 /// A thread made for one search of a run (a worker of its pool) records in that run's record
 /// ([`current`] on the thread that made it) for the rest of its life.
 #[cfg(feature = "parallel")]
 pub(crate) fn adopt(files: Option<Arc<FilesRead>>) {
-    CURRENT.set(files);
+    replace(files);
 }
 
 /// This thread records in `files` (`None`: nowhere) until the guard is dropped, which gives the
 /// thread back the record that it had.
 pub(crate) fn enter(files: Option<Arc<FilesRead>>) -> FilesReadGuard {
     FilesReadGuard {
-        before: CURRENT.replace(files),
+        before: replace(files),
     }
 }
 
@@ -234,7 +244,7 @@ pub(crate) struct FilesReadGuard {
 
 impl Drop for FilesReadGuard {
     fn drop(&mut self) {
-        CURRENT.set(self.before.take());
+        replace(self.before.take());
     }
 }
 

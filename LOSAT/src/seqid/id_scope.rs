@@ -248,7 +248,7 @@ struct Records {
     /// (`Collision::other`), so the search resolves its finds (`IdScope::differs`). Sticky.
     differs: bool,
     /// Whether one of those records is no copy of a record of the other role (`Collision::Differs`;
-    /// `IdScope::judges_copies`). Sticky.
+    /// `IdScope::refuses_finds`). Sticky.
     apart: bool,
     /// Whether two subjects of one weak family were read (`IdScope::note_subject_pair`). Sticky.
     subject_pair: bool,
@@ -335,13 +335,12 @@ impl IdScope {
         records.differs || records.subject_pair
     }
 
-    /// Whether `query_batch::SubjectFinds::resolve` judges a subject that is one record with a query
-    /// (`Collision::Shared`): where a record that is no copy was found as another one
-    /// (`Collision::Differs`) or two subjects are of one weak family. Not where the finds are of
-    /// copies alone (`Collision::SharedAndFound`), as in a file with `emb||N` and `gb||N` against
-    /// itself: NCBI writes both as themselves unless a batch between the two queries' reports the
-    /// second record, and LOSAT does not follow which batch reported it.
-    pub(crate) fn judges_copies(&self) -> bool {
+    /// Whether `query_batch::SubjectFinds::resolve` may refuse a find: where a record that is no
+    /// copy was found as another one (`Collision::Differs`) or two subjects are of one weak family.
+    /// Not where the finds are of copies alone (`Collision::SharedAndFound`), as in a file with
+    /// `emb||N` and `gb||N` against itself: NCBI writes both as themselves unless a batch between
+    /// the two queries' reports the second record, and LOSAT does not follow which batch did.
+    pub(crate) fn refuses_finds(&self) -> bool {
         let records = self.lock();
         records.apart || records.subject_pair
     }

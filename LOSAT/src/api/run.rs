@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use super::alone::{self, SpanCalls};
 use super::error::Error;
+use super::held::HeldDatabases;
 use super::id::Id;
 use super::input::{check_subject_id_families, is_protein, report_id, Inputs, ReadOptions, Role};
 use super::local_blast::{
@@ -31,6 +32,7 @@ use super::search::Search;
 use super::start::{CallStart, RunLog, RunSink};
 use super::view::SubjectRow;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval, SequenceRange,
 };
@@ -681,8 +683,9 @@ fn cuts_of(
 
 /// The searches of a run: the output formats `numbers` (in the caller's order) grouped by hit
 /// list size and by the cut of the hit lists, each group the positions in `numbers` of its formats
-/// in the order in which its search writes them. One group is one search (`run_local` call), and
-/// every format of it is written from that search, as the command line writes it alone: the
+/// in the order in which its search writes them. One group is one search (`run_local` call; the
+/// searches of a database read the one that the run opened, `api::held`), and every
+/// format of it is written from that search, as the command line writes it alone: the
 /// command line's search depends on the hit list size, which `-num_descriptions` and
 /// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise formats (0
 /// to 4) and the tabular ones, and on how the format's formatter cuts the hit lists (`cuts_of`):
@@ -922,6 +925,51 @@ pub(super) fn run_end(result: anyhow::Result<()>) -> anyhow::Result<RunEnd> {
     Err(error)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
+/// One search of the records `query` against the database of `command`'s `-db`: the one dispatch
+/// of the library's calls (`run_local_entry`) and of LOSAT Web's runs
+/// (`web_adapter::run_database`) to the program's `run_local_database`. `settings` are the
+/// application settings of the run's start, which find the database, and `databases` the databases
+/// that the run's searches share (`api::held`): the first search opens them, each later one reads
+/// them.
+pub(crate) fn search_database(
+    command: Commands,
+    query: &[FastaRecord],
+    end: &super::QueryEnd,
+    settings: ApplicationSettings,
+    databases: &mut HeldDatabases,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    match command {
+        Commands::Blastp(args) => {
+            run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
+        }
+        Commands::Tblastn(args) => {
+            run_local_database_tblastn(args, query, end, settings, &mut databases.tblastn, outputs)
+        }
+        Commands::Blastn(args) => {
+            run_local_database_blastn(args, query, end, settings, &mut databases.blastn, outputs)
+        }
+        Commands::Tblastx(args) => {
+            run_local_database_tblastx(args, query, end, settings, &mut databases.tblastx, outputs)
+        }
+        Commands::Blastx(args) => {
+            run_local_database_blastx(args, query, end, settings, &mut databases.blastx, outputs)
+        }
+        Commands::Psiblast(args) => {
+            let args = psiblast_args(args, outputs)?;
+            run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
+        }
+        Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => {
+            unreachable!("Program::parse admits the search programs only")
+        }
+    }
+}
+
 /// The program's entry of a `run_local` call.
 fn run_local_entry(
     mut command: Commands,
@@ -938,34 +986,7 @@ fn run_local_entry(
     super::input::set_id_scope(&mut command, inputs.id_scope);
     if inputs.database {
         let settings = start.settings();
-        return match command {
-            Commands::Blastp(args) => {
-                run_local_database_blastp(args, query, end, settings, outputs)
-            }
-            Commands::Tblastn(args) => {
-                run_local_database_tblastn(args, query, end, settings, outputs)
-            }
-            Commands::Blastn(args) => {
-                run_local_database_blastn(args, query, end, settings, outputs)
-            }
-            Commands::Tblastx(args) => {
-                run_local_database_tblastx(args, query, end, settings, outputs)
-            }
-            Commands::Blastx(args) => {
-                run_local_database_blastx(args, query, end, settings, outputs)
-            }
-            Commands::Psiblast(args) => {
-                let args = psiblast_args(args, outputs)?;
-                run_local_database_blastp(args, query, end, settings, outputs)
-            }
-            Commands::Rpsblast(_)
-            | Commands::Deltablast(_)
-            | Commands::Rpstblastn(_)
-            | Commands::Makedb(_)
-            | Commands::Rpsbproc(_) => {
-                unreachable!("Program::parse admits the search programs only")
-            }
-        };
+        return search_database(command, query, end, settings, start.databases(), outputs);
     }
     // The file of a `-matrix` that NCBI's tables do not have, looked up with the call's settings
     // where each program's search looks it up, as on the command line (`start::

@@ -4200,6 +4200,19 @@ ends with the profile files' error (exit status 3) before any lookup: `tests/del
 input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text,
 before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
 
+`zq8.faa` (`lcl|zzq`, then `lcl|zz8`, whose domain hit is `dg2`'s `lcl|888 ^A gi|888`, taxid 9606) against `pg2` with
+`-rpsdb tests/db_search/dlz/dg2 -show_domain_hits -num_iterations 0` (one batch of both queries, each formatted with no prefetch
+before the batch's round 1): rows `db.ps15b5.dsf.tx.*` of `tests/db_search_manifest/deltablast.ps15b5.tsv`. With
+`BLASTDB=tests/seqdb/taxdb/btd_empty` NCBI crashes where it looks the taxid 9606 up in the empty `taxdb.btd`: in `lcl|zz8`'s
+domain section with `staxid` (after `lcl|zzq`'s, 186 bytes), else at round 1's prefetch of `-db`'s `gi|888` (after both
+sections, 326 bytes); LOSAT writes those sections, then refuses. The near rows run without a taxonomy database.
+
+`qdup.faa` (the two sequences of `qab.faa` under one id, `lcl|z1`) against `pc` with `-rpsdb tests/db_search/dlz/dm1v -parse_deflines
+-show_domain_hits -num_iterations 0 -outfmt 15` and `PRE_FETCH_SEQS_LIMIT=abc`: row `db.ps15b5.pfx.dm1v.dup.it0.15`. One held
+report has both queries' domain sections, and NCBI stops at round 1's prefetch before it makes that report, so the domain
+database's loader is never asked and does not write the line of `dm1v.txt`; with `qab.faa` (`db.ps15b5.pfx.dm1v.it0.15`) the
+second query's section makes the first's report, which asks.
+
 `qz2.faa` (line PS, PS-FQB-O3, 2026-12-26): `zq.faa`'s query, then `lcl|Query_2` with the title and letters of `pg`'s record of that id.
 With `-outfmt 5`, whose scope NCBI keeps for the run, and one query per batch (rows `db.fqb.o3.dl.own.*`), the second query shows
 `pg`'s record where the domain database has no sequence of the id (`dm2`), and `wdom2`'s `lcl|Query_2` (`dom q2`, other letters)

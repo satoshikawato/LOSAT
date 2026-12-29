@@ -261,7 +261,7 @@ pub(super) fn query_frames_of<'a>(
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/api/setup_factory.hpp:337-338
 pub(super) struct BlastpCallSubjects<'a> {
-    pub(super) subjects: super::SubjectSet<'a>,
+    pub(super) subjects: super::CallSubjectSet<'a>,
     pub(super) x_meta: Option<&'a XSubjectMeta>,
     pub(super) subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
 }
@@ -291,14 +291,14 @@ pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallS
     // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search encodes the subjects once
     // (`x_query_blocks::XBlockSubjects`), and so does the search of all queries whose preliminary
     // stage runs in blocks (`PrelimOnly::Block`); the same values.
-    let subjects: super::SubjectSet<'a> = if let Some(encoded) = x_block_inputs
+    let subjects: super::CallSubjectSet<'a> = if let Some(encoded) = x_block_inputs
         .map(|(subjects, _, _)| subjects)
         .or_else(|| x_query_blocks::x_block_subjects(blastp_parallel_pool, subject_records))
     {
-        super::SubjectSet::Borrowed(encoded)
+        super::CallSubjectSet::Borrowed(encoded)
     } else if let Some(shared) = reports.subject_encoding.and_then(|held| held.0.get()) {
         // The encoding that an earlier query's call of the batch made (`SubjectEncoding`).
-        super::SubjectSet::Shared(shared.clone())
+        super::CallSubjectSet::Shared(shared.clone())
     } else {
         #[cfg(all(
             feature = "parallel",
@@ -322,8 +322,8 @@ pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallS
             .collect();
         match reports.subject_encoding {
             // The first of the batch's calls: the later ones take this encoding.
-            Some(held) => super::SubjectSet::Shared(held.0.get_or_init(|| encoded).clone()),
-            None => super::SubjectSet::Shared(encoded),
+            Some(held) => super::CallSubjectSet::Shared(held.0.get_or_init(|| encoded).clone()),
+            None => super::CallSubjectSet::Shared(encoded),
         }
     };
     // The subjects' titles by subject index, as the reports write them. EXPERIMENT

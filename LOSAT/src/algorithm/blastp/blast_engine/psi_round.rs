@@ -727,29 +727,6 @@ fn subject_results(
     debug_assert!(searched.phi_call.is_none() && searched.listed_subjects.is_none());
     debug_assert!(searched.titles.is_none() && searched.rps_units.is_none());
     let mut first = searched;
-    let mut subject_sets: Vec<std::borrow::Cow<'_, [super::EncodedProtein]>> =
-        match std::mem::take(&mut first.subject_set) {
-            std::borrow::Cow::Owned(set) => set
-                .into_iter()
-                .map(|subject| std::borrow::Cow::Owned(vec![subject]))
-                .collect(),
-            std::borrow::Cow::Borrowed(set) => set
-                .iter()
-                .map(|subject| std::borrow::Cow::Owned(vec![subject.clone()]))
-                .collect(),
-        };
-    let mut subject_titles: Vec<std::borrow::Cow<'_, [Arc<[u8]>]>> = (0..results)
-        .map(|subject| {
-            std::borrow::Cow::Owned(
-                first
-                    .subject_titles
-                    .get(subject)
-                    .cloned()
-                    .into_iter()
-                    .collect(),
-            )
-        })
-        .collect();
     // Each query's hit list, by subject: the subject's HSP lists, renumbered as the subject's only
     // (`BlastpHspList::oid`, `BlastpHsp::s_idx`); a query's list of no subject stays absent.
     let queries = first.hit_lists.len();
@@ -778,57 +755,37 @@ fn subject_results(
     first.x_meta = None;
     // The set's `-subject` finds (line RG-XT item X7-6), by the set's subject indices, which the
     // reports check by each HSP list's subject (`check_subject_finds`): each call's are its
-    // subject's alone, as its subject 0 (`SubjectFinds::of_one`); none in an ordinary run.
-    let set_finds = first.args.subject_finds.take();
+    // subject's alone, as its subject 0 (`SubjectFinds::of_one`); none in an ordinary run. A
+    // subject that is not found has none of its own: the search's finds, which a call of the
+    // split set holds as an empty set where the set had finds (`of_one` of such a subject is
+    // empty, which `subject_finds` also answers for `is_some`).
+    let shared = Arc::get_mut(&mut first.shared)
+        .expect("the one search's state is held by its first result alone");
+    let set_finds = shared.args.subject_finds.take();
+    shared.args.subject_finds = set_finds.as_ref().map(|_| Arc::default());
     let finds_of = |subject: usize| {
         set_finds
             .as_deref()
-            .map(|finds| Arc::new(finds.of_one(subject)))
+            .map(|finds| finds.of_one(subject))
+            .filter(|own| !own.is_empty())
+            .map(Arc::new)
     };
     let mut calls = Vec::with_capacity(results);
     for subject in (1..results).rev() {
-        let mut args = first.args.clone();
-        args.subject_finds = finds_of(subject);
         calls.push(super::SearchedCall {
-            args,
-            requested_formats: first.requested_formats.clone(),
-            query_ids: first.query_ids.clone(),
-            query_titles: first.query_titles.clone(),
-            query_lengths: first.query_lengths.clone(),
-            query_frames: first.query_frames.clone(),
-            subject_set: subject_sets.pop().expect("a subject's set"),
+            shared: first.shared.clone(),
+            subject: Some(subject),
             x_meta: None,
-            subject_titles: subject_titles.pop().expect("a subject's titles"),
-            gapped_params: first.gapped_params,
-            gapped_gumbel: first.gapped_gumbel,
-            contexts: first.contexts.clone(),
-            query_batches: first.query_batches.clone(),
-            query_valid: first.query_valid.clone(),
-            query_batch_skipped: first.query_batch_skipped.clone(),
-            total_db_len: first.total_db_len,
-            rps_units: None,
-            search_spaces: first.search_spaces.clone(),
-            exact_search_spaces: first.exact_search_spaces.clone(),
-            rps_gapped_k: first.rps_gapped_k.clone(),
-            rps_multi_volume: first.rps_multi_volume,
-            rps_unlisted: first.rps_unlisted.clone(),
             phi_call: None,
             hit_lists: hit_lists.pop().expect("a subject's hit lists"),
             listed_subjects: None,
             titles: None,
             utf8: Default::default(),
-            timing: first.timing.clone(),
-            timing_enabled: first.timing_enabled,
-            kappa_range_counters_enabled: first.kappa_range_counters_enabled,
-            t_total: first.t_total,
-            t_search: first.t_search,
-            final_traceback_start: first.final_traceback_start,
+            own_finds: finds_of(subject),
         });
-        debug_assert_eq!(subject_sets.len(), subject);
     }
-    first.args.subject_finds = finds_of(0);
-    first.subject_set = subject_sets.pop().expect("the first subject's set");
-    first.subject_titles = subject_titles.pop().expect("the first subject's titles");
+    first.subject = Some(0);
+    first.own_finds = finds_of(0);
     first.hit_lists = hit_lists.pop().expect("the first subject's hit lists");
     calls.push(first);
     calls.reverse();
@@ -924,6 +881,7 @@ fn round_reports<'r>(
         batch_pass: &[],
         pass_made: false,
         batch_others: super::BatchOthers::default(),
+        subject_encoding: None,
     }
 }
 
@@ -1968,6 +1926,7 @@ impl DomainCall<'_> {
             batch_pass: &[],
             pass_made: false,
             batch_others: self.batch_others,
+            subject_encoding: None,
         }
     }
 }
@@ -2130,6 +2089,8 @@ fn search_delta_batch(
             }
     };
     let state = IterationState::new(plan.num_iterations);
+    // The batch's searches encode its `-subject` set once between them.
+    let subject_encoding = super::SubjectEncoding::default();
     let mut held = Vec::with_capacity(ids.len() * results);
     let mut cdd_queries_out = Vec::with_capacity(ids.len());
     let mut first_pssm = None;
@@ -2297,17 +2258,20 @@ fn search_delta_batch(
             pool,
             None,
             &call.ranges(query_records),
-            &round_reports(
-                &[],
-                (call.formatted, apart),
-                &call.io,
-                batches,
-                query,
-                searched_queries,
-                scope_records,
-                Some(xml2_carries),
-                record_hits,
-            ),
+            &BlastpReports {
+                subject_encoding: Some(&subject_encoding),
+                ..round_reports(
+                    &[],
+                    (call.formatted, apart),
+                    &call.io,
+                    batches,
+                    query,
+                    searched_queries,
+                    scope_records,
+                    Some(xml2_carries),
+                    record_hits,
+                )
+            },
             super::x_lookup_ahead::XAheadBlock::none(),
         );
         // The first query's search makes the first request of OIDs (`write_delta_start`).

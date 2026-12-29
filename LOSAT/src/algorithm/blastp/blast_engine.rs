@@ -8462,6 +8462,7 @@ fn search_after_formatter(
             batch_pass: &[],
             pass_made: false,
             batch_others: BatchOthers::default(),
+            subject_encoding: None,
         };
         run_resolved_in_pool(
             args,
@@ -8890,6 +8891,7 @@ fn search_after_formatter(
                             batch_pass: &[],
                             pass_made: false,
                             batch_others: BatchOthers::default(),
+                            subject_encoding: None,
                         },
                         x_block,
                     )?;
@@ -11052,6 +11054,7 @@ fn reports_then_batch_error(
         batch_pass: &[],
         pass_made: false,
         batch_others: BatchOthers::default(),
+        subject_encoding: None,
     };
     if let Err(error) = run_resolved_in_pool(
         args.clone(),
@@ -11368,6 +11371,9 @@ struct BlastpReports<'a> {
     /// deltablast's round 1 of a batch of several queries, and its domain sections of one round:
     /// what the batch's other calls give its one prefetch ([`BatchOthers`]); none elsewhere.
     batch_others: BatchOthers,
+    /// deltablast's round 1 of a `-subject` set: the encoding of the set that the batch's queries'
+    /// searches make once between them (`SubjectEncoding`); `None` elsewhere.
+    subject_encoding: Option<&'a SubjectEncoding>,
 }
 
 /// What the other calls of a deltablast batch of several queries give the batch's one prefetch of
@@ -11631,6 +11637,7 @@ impl<'a> BlastpReports<'a> {
             batch_pass: &[],
             pass_made: false,
             batch_others: BatchOthers::default(),
+            subject_encoding: None,
         }
     }
 
@@ -13328,7 +13335,7 @@ struct CallShared<'a> {
     query_titles: Vec<Arc<[u8]>>,
     query_lengths: Vec<usize>,
     query_frames: std::borrow::Cow<'a, [Vec<QueryFrame>]>,
-    subject_set: SubjectSet<'a>,
+    subject_set: CallSubjectSet<'a>,
     subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
     gapped_params: KarlinParams,
     gapped_gumbel: Option<BlastGumbelBlk>,
@@ -13391,12 +13398,12 @@ impl SearchedCall<'_> {
 /// The encoded subjects of a call's FASTA subject set: borrowed (the block search's, encoded once
 /// for all blocks), or held by the call and the other results of its search (deltablast's batch
 /// encodes a set once for its queries' calls, `SubjectEncoding`).
-enum SubjectSet<'a> {
+enum CallSubjectSet<'a> {
     Borrowed(&'a [EncodedProtein]),
     Shared(Arc<[EncodedProtein]>),
 }
 
-impl std::ops::Deref for SubjectSet<'_> {
+impl std::ops::Deref for CallSubjectSet<'_> {
     type Target = [EncodedProtein];
 
     fn deref(&self) -> &[EncodedProtein] {
@@ -14819,17 +14826,27 @@ fn prefetch_call<'a>(
     let CallShared {
         args,
         requested_formats,
+        query_lengths,
         gapped_params,
         contexts,
         query_batches,
+        query_valid,
         query_batch_skipped,
         total_db_len,
+        rps_multi_volume,
         rps_unlisted,
+        timing,
+        timing_enabled,
+        t_search,
+        final_traceback_start,
         ..
     } = &*shared;
     let subject_finds = own_finds.as_deref().or(args.subject_finds.as_deref());
     let call_titles = shared.titles_of(subject);
-    let (gapped_params, total_db_len) = (*gapped_params, *total_db_len);
+    let (gapped_params, total_db_len, rps_multi_volume) =
+        (*gapped_params, *total_db_len, *rps_multi_volume);
+    let (timing_enabled, t_search, final_traceback_start) =
+        (*timing_enabled, *t_search, *final_traceback_start);
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
         None => shared.subjects_of(subject),
@@ -15844,6 +15861,7 @@ fn report_call(
         query_batches,
         query_valid,
         query_batch_skipped,
+        gapped_gumbel,
         rps_units,
         search_spaces,
         exact_search_spaces,
@@ -15855,12 +15873,9 @@ fn report_call(
         ..
     } = &*shared;
     let subject_titles = shared.titles_of(subject);
-    let (gapped_params, rps_multi_volume, kappa_range_counters_enabled, t_total) = (
-        *gapped_params,
-        *rps_multi_volume,
-        *kappa_range_counters_enabled,
-        *t_total,
-    );
+    let (gapped_params, gapped_gumbel, rps_units) = (*gapped_params, *gapped_gumbel, *rps_units);
+    let (rps_multi_volume, kappa_range_counters_enabled, t_total) =
+        (*rps_multi_volume, *kappa_range_counters_enabled, *t_total);
     let CallPrefetch {
         record_titles,
         report_contexts,

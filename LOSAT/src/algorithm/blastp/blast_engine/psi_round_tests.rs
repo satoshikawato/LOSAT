@@ -1144,3 +1144,25 @@ fn an_archive_stops_where_its_own_run_makes_another_pssm() {
     assert_eq!(archives_stopped(&mut reads, &held, &[2], false), none);
     assert_eq!(archives_stopped(&mut reads, &own, &[], true), [1, 2, 3]);
 }
+
+#[test]
+fn tmp_print_sizes() {
+    use super::super::report_prep::ReportedPrefetch;
+    use super::super::{CallPrefetch, CallShared, SearchedCall, SetWrites};
+    use crate::algorithm::psiblast::pssm::PssmFiles;
+    use crate::blastinput::query_batch::SubjectFinds;
+    use std::mem::size_of;
+    eprintln!(
+        "SIZES SearchedCall {} CallShared {} DeltaCall {} PsiRoundIo {} CallPrefetch {} ReportedPrefetch {} SetWrites {} PssmFiles {} SubjectFinds {} RoundOutcome {}",
+        size_of::<SearchedCall<'_>>(),
+        size_of::<CallShared<'_>>(),
+        size_of::<DeltaCall<'_>>(),
+        size_of::<PsiRoundIo>(),
+        size_of::<CallPrefetch<'_>>(),
+        size_of::<ReportedPrefetch>(),
+        size_of::<SetWrites>(),
+        size_of::<PssmFiles>(),
+        size_of::<SubjectFinds>(),
+        size_of::<RoundOutcome>(),
+    );
+}

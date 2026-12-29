@@ -9,10 +9,8 @@
 import { isUnread } from '../../domain/unread.js';
 import { UnavailableError } from '../../ports/engine.js';
 import type { ReactorAsset } from '../reactor/assets.js';
+import { startInTurn } from '../worker-start.js';
 import type { LoaderAnswer, LoaderCommand, ModuleSource } from './protocol.js';
-
-/** Settles when the script of the loader that was started last runs or cannot; undefined when no loader is starting. */
-let starting: Promise<void> | undefined;
 
 /**
  * Loads `asset` in a new loader worker, which ends with its answer: the compiled module; the asset itself where the browser
@@ -21,27 +19,10 @@ let starting: Promise<void> | undefined;
  * not this release's). A loader whose script cannot be loaded fails with `notStarted`, as an UnavailableError; a
  * `createWorker` that throws fails with its own error.
  *
- * Loaders start one after the other: each once the script of the one before it runs. In WebKit the second of two workers that
- * start together from one script has no service worker (`navigator.serviceWorker.controller` is null in it), and its requests
- * go to the network. LOSAT Web, kept for use without one, then could not load the second of two modules asked for together: a
- * search on several threads waited for a network that did not answer (offline.spec.ts, Playwright's WebKit, 2026-12-21).
+ * Loaders start one after the other (startInTurn).
  */
-export async function loadInWorker(asset: ReactorAsset, notStarted: string, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
-  const before = starting;
-  let settle!: () => void;
-  const mine = new Promise<void>((resolve) => (settle = resolve));
-  starting = mine;
-  const started = (): void => {
-    if (starting === mine) starting = undefined;
-    settle();
-  };
-  if (before !== undefined) await before;
-  try {
-    return await answerOf(createWorker(), asset, notStarted, started);
-  } finally {
-    // Also where the script could not be loaded: it holds no other loader back.
-    started();
-  }
+export function loadInWorker(asset: ReactorAsset, notStarted: string, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
+  return startInTurn((started) => answerOf(createWorker(), asset, notStarted, started));
 }
 
 /** What `worker` answers to `asset`; `started` is called when its script runs. */

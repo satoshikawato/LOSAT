@@ -713,14 +713,15 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 // NCBI has raised a negative Delta (a window shorter than the word) to 0, so its
                 // insert takes over cells more than window + 1 behind. The shorter
                 // `diag_hash_window` would take over cells that still reject words after a scan
-                // range that steps back (`-db_soft_mask`).
+                // range that steps back (`-db_soft_mask`). Read here, not with the batch's other
+                // values: the loop of one-hit megablast never comes here.
                 diag_hash.insert_plain(
                     diag as i32,
                     s_end_pos as i32,
                     (s_end_pos - s_off_pos) as i32,
                     false,
                     s_off_pos as i32,
-                    diag_hash_window.max(window_size as i32 + 1),
+                    scan.single_word_window,
                 );
             }
             continue;

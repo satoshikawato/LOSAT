@@ -296,6 +296,9 @@ pub(super) struct ScanBatch<'a> {
     pub(super) diag_mask: isize,
     pub(super) diag_array_size: usize,
     pub(super) diag_hash_window: i32,
+    /// `diag_hash_window` for the insert of a single word in two-hit mode, where NCBI has raised a
+    /// negative Delta to 0 (`pair_extend::extend_pairs_in`).
+    pub(super) single_word_window: i32,
     pub(super) diag_window: i32,
     /// Whether a chunk's scan ranges can step back (`PrelimBatch::ranges_can_step_back`).
     pub(super) ranges_can_step_back: bool,
@@ -464,6 +467,9 @@ impl<'a> ScanBatch<'a> {
             } else {
                 diag_hash_insert_window(window_size, batch.scan_range, word_length)
             },
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:858, 939-941
+            single_word_window: diag_hash_insert_window(window_size, batch.scan_range, word_length)
+                .max(window_size as i32 + 1),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:668
             diag_window: window_size as i32,
             ranges_can_step_back: batch.ranges_can_step_back(),

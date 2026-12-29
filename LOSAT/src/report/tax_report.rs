@@ -980,10 +980,11 @@ pub struct TaxLookups {
     /// The running application's name in lower case, the prefix of NCBI's messages
     /// (`SetDiagPostPrefix`); `None` for blast_formatter, which sets none.
     lower: Option<String>,
-    /// What each lookup of a taxid found (`None`: it threw) and the texts it writes.
-    answers: std::collections::HashMap<i32, (Option<TaxNames>, Vec<String>)>,
-    /// The texts of opening that the batch's first lookup writes.
-    open: Vec<String>,
+    /// What each lookup of a taxid found (`None`: it threw).
+    answers: std::collections::HashMap<i32, Option<TaxNames>>,
+    /// The texts of the lookups made (those of opening, and LOSAT's warning of a short
+    /// `taxdb.btd`) that no lookup's place in the report has written yet (`messages`).
+    open: std::cell::RefCell<Vec<String>>,
     /// Whether the batch has made a lookup.
     looked_up: bool,
     /// `<@taxBrowserURL@>` (`tax_browser_url`).
@@ -1034,7 +1035,7 @@ impl TaxLookups {
             },
             lower,
             answers: Default::default(),
-            open: Vec::new(),
+            open: Default::default(),
             looked_up: false,
         }
     }
@@ -1053,21 +1054,21 @@ impl TaxLookups {
     fn look_up(&mut self, taxid: i32) -> Result<Option<&TaxNames>> {
         if !self.answers.contains_key(&taxid) {
             let answer = match &self.db {
-                None => (None, Vec::new()),
+                None => None,
                 Some(db) => {
+                    let open = self.open.get_mut();
                     let opened = if self.looked_up {
                         Ok(())
                     } else {
                         if let Some(before) = &db.opened_before {
-                            self.open = std::mem::take(&mut *before.lock().expect("open texts"));
+                            *open = std::mem::take(&mut *before.lock().expect("open texts"));
                         }
-                        db.taxdb.open().map(|opened| self.open.extend(opened))
+                        db.taxdb.open().map(|opened| open.extend(opened))
                     };
-                    let mut messages = Vec::new();
-                    match opened.and_then(|()| db.taxdb.names(taxid, &mut messages)) {
-                        Ok(found) => (found, messages),
+                    match opened.and_then(|()| db.taxdb.names(taxid, open)) {
+                        Ok(found) => found,
                         // A lookup that throws where a file does not open (above).
-                        Err(crate::seqdb::SeqDbError::TaxdbThrows { .. }) => (None, Vec::new()),
+                        Err(crate::seqdb::SeqDbError::TaxdbThrows { .. }) => None,
                         Err(error) => return Err((db.error)(error, &self.program)),
                     }
                 }
@@ -1075,24 +1076,18 @@ impl TaxLookups {
             self.answers.insert(taxid, answer);
         }
         self.looked_up = true;
-        Ok(self.answers[&taxid].0.as_ref())
+        Ok(self.answers[&taxid].as_ref())
     }
 
-    /// The standard-error lines of one lookup of `taxid`, after the texts of opening where it is
-    /// the batch's first (`first`).
-    fn messages(&self, taxid: i32, first: bool) -> Vec<u8> {
+    /// The standard-error lines at a lookup of the report: the texts that the lookups made have
+    /// left (`open`), once.
+    fn messages(&self) -> Vec<u8> {
         let mut text = Vec::new();
-        let mut push = |line: &str| {
+        for line in self.open.take() {
             text.extend_from_slice(
-                crate::seqdb::taxdb::err_post_line(self.lower.as_deref(), line).as_bytes(),
+                crate::seqdb::taxdb::err_post_line(self.lower.as_deref(), &line).as_bytes(),
             );
             text.push(b'\n');
-        };
-        if first {
-            self.open.iter().for_each(|line| push(line));
-        }
-        if let Some((_, messages)) = self.answers.get(&taxid) {
-            messages.iter().for_each(|line| push(line));
         }
         text
     }
@@ -1246,7 +1241,7 @@ enum Step {
     /// true where the first definition line that the report shows reads them again.
     Read { subject: usize, title_again: bool },
     /// The lookup of the taxid.
-    LookUp(i32),
+    LookUp,
 }
 
 /// How NCBI's report of a query ends after its reads and lookups (`organism_report`).
@@ -1268,8 +1263,6 @@ pub struct TaxReport {
     /// NCBI's message by which its queries without a report are not searched where it is not a
     /// query's invalid context (`with_unsearched_cause`), for LOSAT's refusal of their report.
     unsearched_cause: Option<String>,
-    /// Whether the batch's first lookup has written its texts (the texts of opening with it).
-    wrote_first: std::cell::Cell<bool>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:899
     /// `-html` (NCBI's `CBlastFormat::m_IsHTML`, blast_format.cpp:90,224): the HTML form of the
     /// report.
@@ -1334,7 +1327,6 @@ impl TaxReport {
             lookups,
             queries: reports,
             unsearched_cause: None,
-            wrote_first: std::cell::Cell::new(false),
             html,
         })
     }
@@ -1481,8 +1473,8 @@ impl TaxReport {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
         if reads.is_none() && titles.is_none() {
             for step in steps {
-                if let Step::LookUp(taxid) = *step {
-                    self.write_lookup(taxid, out, diagnostics)?;
+                if let Step::LookUp = *step {
+                    self.write_lookup(out, diagnostics)?;
                 }
             }
         } else {
@@ -1501,7 +1493,7 @@ impl TaxReport {
                             }
                         }
                     }
-                    Step::LookUp(taxid) => self.write_lookup(taxid, out, diagnostics)?,
+                    Step::LookUp => self.write_lookup(out, diagnostics)?,
                 }
             }
         }
@@ -1513,18 +1505,15 @@ impl TaxReport {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
-    /// Writes the taxonomy-lookup diagnostics for `taxid` inline in both step-loop arms so the
+    /// Writes the taxonomy-lookup diagnostics inline in both step-loop arms so the
     /// default path pays no per-lookup closure call overhead.
     #[inline(always)]
     fn write_lookup(
         &self,
-        taxid: i32,
         out: &mut crate::cli::NcbiOstream<'_>,
         diagnostics: &mut dyn Write,
     ) -> Result<()> {
-        let text = self
-            .lookups
-            .messages(taxid, !self.wrote_first.replace(true));
+        let text = self.lookups.messages();
         if !text.is_empty() {
             out.flush()?;
             diagnostics.write_all(&text)?;
@@ -1715,7 +1704,7 @@ fn organism_report(
             let index = match group_of.get(&defline.taxid) {
                 Some(&index) => index,
                 None => {
-                    steps.push(Step::LookUp(defline.taxid));
+                    steps.push(Step::LookUp);
                     let Some(names) = lookups.look_up(defline.taxid)? else {
                         threw = true;
                         break;

@@ -9043,6 +9043,11 @@ impl PrefetchTexts {
     fn has_texts(self) -> bool {
         self.maps_null || self.opening
     }
+
+    /// [`Self::has_texts`], or a lookup can give LOSAT's warning: a load left out would lose it.
+    fn can_post(self) -> bool {
+        self.has_texts() || self.short_btd_taxid.is_some()
+    }
 }
 
 /// The lookups of a run ([`TaxdbRun`]) as far as they decide the texts of opening, which only a
@@ -9587,8 +9592,18 @@ impl TaxdbRun {
     /// generated id, its `LOAD_EFFECT`; of a `-parse_deflines` id, [`refuse_id_of_a_query`], as
     /// such a run shows no query for a database sequence, `SeenRun::shows`), after the batch's
     /// prefetch.
+    ///
+    /// LOSAT's warning of a short `taxdb.btd` is no such text: a run may give it at another load.
+    /// What asks whether a load may be left out, or is not modelled, asks
+    /// [`TaxdbRun::loads_can_post`].
     pub(crate) fn loads_write_texts(&self, db: &SeqDb) -> bool {
         self.prefetch_texts(db).has_texts() || self.load_throws(db)
+    }
+
+    /// Whether a load of a sequence with a positive taxid can post anything or throw in this run:
+    /// [`TaxdbRun::loads_write_texts`], or LOSAT's one warning of a short `taxdb.btd`.
+    pub(crate) fn loads_can_post(&self, db: &SeqDb) -> bool {
+        self.prefetch_texts(db).can_post() || self.load_throws(db)
     }
 
     /// Whether [`subject_read_texts`] on `db` can write any text or fail: `db` has a UTF8String
@@ -9602,7 +9617,7 @@ impl TaxdbRun {
             return false;
         }
         let texts = self.prefetch_texts(db);
-        texts.has_texts() || texts.open_failed
+        texts.can_post() || texts.open_failed
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1324, 1455-1466
@@ -10306,15 +10321,11 @@ where
     };
     lazy.database()
         .map_err(|error| taxdb_error(error, program))?;
-    let notes = TaxdbNotes {
-        program: run.prefix(program),
-        open,
-    };
     let mut lookups = HitLookups {
         taxdb: lazy,
         asked: Default::default(),
         program,
-        open: Some(Vec::new()),
+        open: Some(open),
     };
     let mut taxonomy = vec![HitTaxonomy::Unnamed; taxids.len()];
     let mut parsed_taxonomy = vec![Vec::new(); if parsed.is_empty() { 0 } else { taxids.len() }];
@@ -10325,6 +10336,8 @@ where
             None => taxonomy[rank] = lookups.of(taxids[rank])?,
         }
     }
+    let mut notes = TaxdbNotes::default();
+    lookups.into_notes(run, &mut notes);
     Ok((taxids, taxonomy, parsed_taxonomy, notes))
 }
 
@@ -10337,9 +10350,9 @@ pub(crate) struct HitLookups<'p> {
     asked: std::collections::BTreeMap<i32, crate::report::blast_xml::HitTaxonomy>,
     /// The program that refuses ([`taxdb_error`]).
     program: &'p str,
-    /// The texts of opening, kept for the first `Hit` that asks ([`TaxdbNotes`]), where these
-    /// lookups open the database themselves (`for_request_lines`): `None` before the first
-    /// lookup; [`read_reported_taxonomy`] opens it before its lookups, and returns its texts.
+    /// The texts of opening and the run's warning of a short `taxdb.btd`, for the first `Hit` that
+    /// asks ([`TaxdbNotes`]): `None` before the first lookup where these lookups open the database
+    /// themselves (`for_request_lines`); [`read_reported_taxonomy`] opens it before them.
     open: Option<Vec<String>>,
 }
 
@@ -10372,23 +10385,21 @@ impl<'p> HitLookups<'p> {
     }
 
     /// What the taxonomy database says about `taxid` (`CSeqDB::GetTaxInfo` of a `Hit`
-    /// description): `Named` with the scientific name, or `NotFound` with the lookup's messages.
+    /// description): `Named` with the scientific name, or `NotFound`.
     fn of(&mut self, taxid: i32) -> Result<crate::report::blast_xml::HitTaxonomy> {
         use crate::report::blast_xml::HitTaxonomy;
         if let std::collections::btree_map::Entry::Vacant(slot) = self.asked.entry(taxid) {
-            let mut messages = Vec::new();
             // The texts of opening were taken before (`open`), or stay for the run's first lookup
             // (a held report, `read_reported_taxonomy`): these reads take none.
             let found = self
                 .taxdb
-                .database()
-                .and_then(|taxdb| taxdb.names(taxid, &mut messages))
+                .names_of_opened(taxid, self.open.get_or_insert_with(Vec::new))
                 .map_err(|error| taxdb_error(error, self.program))?;
             // The scientific name reaches NCBI's stream as it is (raw bytes of `taxdb.btd`): the
             // XML stream writes or throws on them (`report::serial::xml`), JSON writes them.
             let answer = match found {
                 Some(names) => HitTaxonomy::Named(names.scientific_name),
-                None => HitTaxonomy::NotFound(messages),
+                None => HitTaxonomy::NotFound,
             };
             slot.insert(answer);
         }
@@ -10426,7 +10437,7 @@ impl<'p> HitLookups<'p> {
                 0 => HitTaxonomy::Unnamed,
                 taxid => self.of(taxid)?,
             };
-            let stop = matches!(answer, HitTaxonomy::NotFound(_));
+            let stop = matches!(answer, HitTaxonomy::NotFound);
             answers.push(answer);
             if stop {
                 break;
@@ -10435,7 +10446,7 @@ impl<'p> HitLookups<'p> {
         Ok(answers)
     }
 
-    /// These lookups' texts of opening the database into `notes`, for the first `Hit` that asks
+    /// These lookups' texts (`HitLookups::open`) into `notes`, for the first `Hit` that asks
     /// (the run's first lookup: NCBI writes a query's whole document after its lookups).
     pub(crate) fn into_notes(self, run: &TaxdbRun, notes: &mut TaxdbNotes) {
         let Some(texts) = self.open.filter(|texts| !texts.is_empty()) else {
@@ -12025,7 +12036,7 @@ fn prefetch_selection<'s>(
     let taken_by_query = |subject: &PrefetchSubject<'_>| {
         subject.parsed.is_some_and(|parsed| {
             !subject.stops()
-                && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
+                && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_can_post(db)))
                 && queries.surely_finds(parsed.reported_keys(), &query_scope)
         })
     };
@@ -14409,7 +14420,8 @@ fn database_side(db: &SeqDb, taxdb: &crate::seqdb::taxdb::TaxDbFiles) -> bool {
 pub(crate) struct TaxdbNotes {
     /// The prefix of the messages ([`TaxdbRun::prefix`]).
     program: Option<String>,
-    /// The texts of opening the database, when a `Hit` of these reports opened it.
+    /// The texts of opening the database, when a `Hit` of these reports opened it, and the run's
+    /// warning of a short `taxdb.btd`, when one of their lookups gives it.
     open: Vec<String>,
 }
 
@@ -14423,24 +14435,21 @@ impl TaxdbNotes {
     }
 }
 
-/// Writes the taxonomy database's messages of a report in NCBI's order: the texts of opening at
-/// the first `Hit` that asks, before the messages of the `Hit`'s own lookup.
+/// Writes the taxonomy database's messages of a report ([`TaxdbNotes`]) at the first `Hit` that
+/// asks it.
 pub(crate) struct TaxdbPrinter<'a> {
     notes: &'a TaxdbNotes,
     opened: bool,
 }
 
 impl TaxdbPrinter<'_> {
-    /// NCBI's messages at the `Hit` of a subject of taxid `taxid` (`taxonomy` what its lookup
-    /// said): the texts of opening, where a `Hit` first asks, then the messages of the `Hit`'s
-    /// lookup (`CSeqDB::GetTaxInfo`, every time), to `sink`.
+    /// The messages at the `Hit` of a subject of taxid `taxid`, to `sink`.
     pub(crate) fn at_hit(
         &mut self,
         taxid: i32,
-        taxonomy: &crate::report::blast_xml::HitTaxonomy,
         sink: &mut dyn std::io::Write,
     ) -> std::io::Result<()> {
-        self.write(taxid != 0, std::iter::once(taxonomy), sink)
+        self.write(taxid != 0, sink)
     }
 
     /// `at_hit` of the `Hit` of a subject named `names`: a subject with parsed Seq-ids has the
@@ -14451,13 +14460,9 @@ impl TaxdbPrinter<'_> {
         sink: &mut dyn std::io::Write,
     ) -> std::io::Result<()> {
         if names.descriptions.is_empty() {
-            return self.at_hit(names.taxid, &names.taxonomy, sink);
+            return self.at_hit(names.taxid, sink);
         }
-        let lookups = names
-            .descriptions
-            .iter()
-            .map(|description| &description.taxonomy);
-        self.write(Self::asks(names), lookups, sink)
+        self.write(Self::asks(names), sink)
     }
 
     /// [`TaxdbPrinter::at_names`] of the `Hit` of a held database report, which NCBI makes where
@@ -14484,31 +14489,18 @@ impl TaxdbPrinter<'_> {
         }
         !names.volume_taxids.is_empty()
             || names.descriptions.iter().any(|description| {
-                description.taxid != 0 || matches!(description.taxonomy, HitTaxonomy::NotFound(_))
+                description.taxid != 0 || matches!(description.taxonomy, HitTaxonomy::NotFound)
             })
     }
 
-    /// The messages of a `Hit` that asks the taxonomy database (`asks`): opening, where a `Hit`
-    /// first asks, then the messages of the `Hit`'s own lookups (`lookups`, in order).
-    fn write<'t>(
-        &mut self,
-        asks: bool,
-        lookups: impl Iterator<Item = &'t crate::report::blast_xml::HitTaxonomy>,
-        sink: &mut dyn std::io::Write,
-    ) -> std::io::Result<()> {
+    /// The messages of the notes, at the first `Hit` that asks the taxonomy database (`asks`).
+    fn write(&mut self, asks: bool, sink: &mut dyn std::io::Write) -> std::io::Result<()> {
         use crate::seqdb::taxdb::err_post_line;
         let mut text = String::new();
-        let program = self.notes.program.as_deref();
-        let mut push = |line: &str| {
-            text.push_str(&err_post_line(program, line));
-            text.push('\n');
-        };
         if asks && !std::mem::replace(&mut self.opened, true) {
-            self.notes.open.iter().for_each(|line| push(line));
-        }
-        for taxonomy in lookups {
-            if let crate::report::blast_xml::HitTaxonomy::NotFound(messages) = taxonomy {
-                messages.iter().for_each(|line| push(line));
+            for line in &self.notes.open {
+                text.push_str(&err_post_line(self.notes.program.as_deref(), line));
+                text.push('\n');
             }
         }
         if text.is_empty() {

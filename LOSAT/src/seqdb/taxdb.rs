@@ -907,6 +907,19 @@ impl LazyTaxDb {
         names
     }
 
+    /// [`LazyTaxDb::names`] without the texts of opening, which stay for the run's first lookup
+    /// ([`LazyTaxDb::database`]): `messages` takes the run's warning of a short `taxdb.btd` only.
+    pub fn names_of_opened(
+        &self,
+        tax_id: i32,
+        messages: &mut Vec<String>,
+    ) -> Result<Option<TaxNames>, SeqDbError> {
+        let before = messages.len();
+        let names = self.database()?.names(tax_id, messages);
+        self.warn_once(messages, before);
+        names
+    }
+
     /// [`TaxDb::lookup`] through the lazily opened database, the texts as [`LazyTaxDb::names`]
     /// appends them.
     pub fn lookup(&self, tax_id: i32, messages: &mut Vec<String>) -> Result<TaxLookup, SeqDbError> {

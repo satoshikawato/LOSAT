@@ -210,13 +210,19 @@ impl BlastpDatabase {
         self.taxdb.loads_write_texts(&self.db)
     }
 
+    /// The same, or LOSAT's warning of a short `taxdb.btd` (`shared::TaxdbRun::loads_can_post`): for
+    /// the loads that LOSAT does not model, which would lose it.
+    pub(super) fn loads_can_post(&self) -> bool {
+        self.taxdb.loads_can_post(&self.db)
+    }
+
     /// Whether a load of a sequence can post a text in this run, which a run of the same search
     /// would post at another place: a load that writes a text or throws
-    /// (`shared::TaxdbRun::loads_write_texts`, which holds `load_throws`) or a UTF8String header
+    /// (`shared::TaxdbRun::loads_can_post`, which holds `load_throws`) or a UTF8String header
     /// that a read posts or noted (`SeqDb::scope_utf8_seen`, `SeqDb::utf8_posted`): (d) of the
     /// check of `archive_reads`.
     pub(super) fn loads_may_post(&self) -> bool {
-        self.loads_write_texts() || self.db.scope_utf8_seen() || self.db.utf8_posted()
+        self.loads_can_post() || self.db.scope_utf8_seen() || self.db.utf8_posted()
     }
 
     /// NCBI's posts of the titles that the failed batch of `failure` read where it made its
@@ -6815,7 +6821,7 @@ impl ListedTitles<'_> {
                         if !hit_loads.loaded(rank)
                             && [domain_db, database]
                                 .iter()
-                                .any(|db| db.loads_write_texts() || db.taxdb.load_throws(&db.db))
+                                .any(|db| db.loads_can_post())
                         {
                             refusal.get_or_insert_with(|| {
                                 shared::parsed_refusal(
@@ -6931,7 +6937,7 @@ impl ListedTitles<'_> {
                 .map(|lookups| !lookups.is_empty())
             };
             let throws = database.taxdb.load_throws(&database.db);
-            let texts = database.loads_write_texts() && prefetch.loads_one_by_one(query);
+            let texts = database.loads_can_post() && prefetch.loads_one_by_one(query);
             if !(throws || texts) || !taxids()? {
                 return Ok(None);
             }

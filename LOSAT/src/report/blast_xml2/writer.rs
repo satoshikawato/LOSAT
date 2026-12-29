@@ -676,7 +676,7 @@ impl<E: Xml2Encoder> HitWrite for Xml2Hits<'_, '_, E> {
             string_member(enc, "id", 0, hit.id);
             // A taxid the taxonomy database does not know (`GetTaxInfo` throws) leaves the id alone
             // (blastxml2_format.cpp:422-428).
-            if !matches!(hit.taxonomy, HitTaxonomy::NotFound(_)) {
+            if !matches!(hit.taxonomy, HitTaxonomy::NotFound) {
                 // `-subject` ids are local: no accession (blastxml2_format.cpp:398-402).
                 if database {
                     string_member(enc, "accession", 1, hit.accession);

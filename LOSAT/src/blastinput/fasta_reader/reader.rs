@@ -1092,6 +1092,9 @@ impl<R: Read> FastaReader<R> {
             )
         });
         let collision = scope.add_record(&believed.ids, mark, self.config.role);
+        if self.believed_keys.weak_pair() {
+            scope.note_subject_pair();
+        }
         let shared = collision.shared();
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {

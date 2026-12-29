@@ -10486,7 +10486,7 @@ impl SubjectFindRun {
         if let (SubjectSource::Prepared(prepared), Some(scopes), Some(scope)) = (
             source,
             query_scopes,
-            args.id_scope.as_deref().filter(|scope| scope.differs()),
+            args.id_scope.as_deref().filter(|scope| scope.resolves()),
         ) {
             let (input, input_start, _) = batch;
             self.finds = resolve_subject_finds(

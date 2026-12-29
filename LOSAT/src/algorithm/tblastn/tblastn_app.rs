@@ -2092,7 +2092,7 @@ fn resolve_subject_finds(
     outputs: &mut ReportOutputs<'_>,
     batches: &mut QueryBatches,
 ) -> Option<SubjectFound> {
-    let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
+    let scope = args.id_scope.as_deref().filter(|scope| scope.resolves())?;
     let formats =
         super::stage_e_report::found_formats(outputs.formats.iter().map(|format| format.outfmt));
     let writers = super::stage_e_report::subject_found_writers(&formats);

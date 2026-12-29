@@ -748,6 +748,32 @@ pub fn read_search_inputs(
     })
 }
 
+// No NCBI counterpart: NCBI's reader reads the records of one file.
+/// The scope of the `-subject` records `subjects`, read under `-parse_deflines`, that left the ids
+/// of their reading, where two are of one weak family, as the reader's (`IdScope::resolves`);
+/// `None` where no two are. The reader's refusal (`believed::duplicate_id`) of two records of one
+/// id, which two readings may join.
+pub(super) fn subject_pair_scope(
+    program: Program,
+    subjects: &[FastaRecord],
+) -> Result<Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>, Error> {
+    use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
+    let name = program.reader_name();
+    let mut seen = SeenIdSet::default();
+    for believed in subjects.iter().filter_map(FastaRecord::believed) {
+        if let Some(refusal) = duplicate_id(&believed.ids, &mut seen, "subject", name, name) {
+            return Err(Error::search(&refusal));
+        }
+    }
+    let scope = (seen.weak_pair())
+        .then(|| crate::algorithm::pssm_search::scope_of_subjects(true, subjects))
+        .flatten();
+    Ok(scope.map(|scope| {
+        scope.note_subject_pair();
+        std::sync::Arc::new(scope)
+    }))
+}
+
 /// Sets the ids of the reading of a search's records (`InputRecords::id_scope`) as the program's
 /// `id_scope` in its arguments `command`, as the command line's readers set it: the search resolves
 /// the finds of its `-subject` records in them (`query_batch::SubjectFinds::resolve`), as the

@@ -4506,7 +4506,7 @@ fn resolve_subject_finds(
     else {
         return Ok(Default::default());
     };
-    if !scope.differs() {
+    if !scope.resolves() {
         return Ok(Default::default());
     }
     let query_scopes = reports.query_scopes.borrow();

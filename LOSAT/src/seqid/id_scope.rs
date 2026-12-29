@@ -12,11 +12,12 @@
 use rustc_hash::FxHashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU64;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use super::defline_set::scope_keys;
 use super::label;
 use super::model::ParsedSeqId;
+use crate::blastinput::fasta_reader::believed::SubjectPairs;
 use crate::blastinput::fasta_reader::gap_letter;
 
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
@@ -227,6 +228,9 @@ struct RoleIds {
 #[derive(Debug, Default)]
 pub struct IdScope {
     records: Mutex<Records>,
+    /// The subjects' pairs of one weak family, made where a search first judges them
+    /// (`subject_pairs`).
+    pairs: OnceLock<SubjectPairs>,
 }
 
 /// What `IdScope` holds.
@@ -237,6 +241,8 @@ struct Records {
     /// Whether a record was added that the scope finds as another record of the other role
     /// (`Collision::other`), so the search resolves its finds (`IdScope::differs`). Sticky.
     differs: bool,
+    /// Whether two subjects of one weak family were read (`IdScope::note_subject_pair`). Sticky.
+    subject_pair: bool,
 }
 
 impl IdScope {
@@ -253,6 +259,28 @@ impl IdScope {
         self.lock().differs
     }
 
+    /// Notes that two subjects read are of one weak family (`believed::duplicate_id`).
+    pub(crate) fn note_subject_pair(&self) {
+        self.lock().subject_pair = true;
+    }
+
+    /// Whether the search asks `query_batch::SubjectFinds::resolve`: a record was found as another
+    /// one (`differs`) or two subjects are of one weak family; not in an ordinary run.
+    pub(crate) fn resolves(&self) -> bool {
+        let records = self.lock();
+        records.differs || records.subject_pair
+    }
+
+    /// The pairs among the subjects of this scope, `subjects` (their ids and whether each has a
+    /// title), made once; `None` where no two are of one weak family.
+    pub(crate) fn subject_pairs<'a>(
+        &self,
+        subjects: impl Iterator<Item = (&'a [ParsedSeqId], bool)> + Clone,
+    ) -> Option<&SubjectPairs> {
+        let paired = self.lock().subject_pair;
+        paired.then(|| self.pairs.get_or_init(|| SubjectPairs::of(subjects)))
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Records> {
         self.records
             .lock()
@@ -265,6 +293,7 @@ impl IdScope {
     pub fn copy(&self) -> Self {
         Self {
             records: Mutex::new(self.lock().clone()),
+            pairs: OnceLock::new(),
         }
     }
 
@@ -306,6 +335,7 @@ impl IdScope {
         let Records {
             roles: [queries, subjects],
             differs,
+            ..
         } = &mut *records;
         let (own, other) = if query {
             (queries, subjects)

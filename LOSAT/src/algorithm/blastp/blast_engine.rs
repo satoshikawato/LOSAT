@@ -7799,7 +7799,7 @@ fn resolve_subject_finds(
     outputs: &mut ReportOutputs<'_>,
     batches: &mut crate::blastinput::query_batch::QueryBatches,
 ) -> Option<Arc<crate::blastinput::query_batch::SubjectFinds>> {
-    let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
+    let scope = args.id_scope.as_deref().filter(|scope| scope.resolves())?;
     // The reports' requests fail the run in its call where they fail; no find is resolved then.
     let (formats, _) = call_setup::requested_reports(args, outputs).ok()?;
     let writers = BlastpReport::found_writers_of(args, &formats, None, true);

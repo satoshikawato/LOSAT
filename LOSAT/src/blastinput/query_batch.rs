@@ -1371,11 +1371,16 @@ impl SubjectFinds {
     /// finds by the same id and as weakly (`QueryIndex::finds_as` of a scope of that query's ids),
     /// where the read's refusal of the record came, not a query found as another record; else the
     /// record's id.
+    ///
+    /// Before all of them, in a run with a report that makes titles (`FoundWriter::makes_titles`)
+    /// and two subject records of one weak family (`believed::SubjectPairs`): a pair with an
+    /// untitled record is refused, and so is an untitled query, read so far, that is one with a
+    /// record of a pair, at that query: the made titles read what the scope finds for the ids.
     pub(crate) fn resolve<'s, 'r>(
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
         read: std::ops::Range<usize>,
-        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
+        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)> + Clone,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
         program: &str,
@@ -1383,10 +1388,32 @@ impl SubjectFinds {
         use crate::report::query_bioseq::{FoundWriter, WrittenFinds};
         use crate::seqid::relation::{Found, RecordFound};
         let mut resolved = Self::default();
-        if !scope.differs() {
+        if !scope.resolves() {
             return Ok(resolved);
         }
         let reports = |pick: &dyn Fn(&FoundWriter<'_>) -> bool| writers.writers.iter().any(pick);
+        let mut untitled_query = None;
+        if reports(&FoundWriter::makes_titles) {
+            let titled = subjects.clone().into_iter().map(|(_, subject)| {
+                let titled = subject.set.deflines.iter().any(|line| line.title.is_some());
+                (subject.bioseq_ids(), titled)
+            });
+            if let Some(pairs) = scope.subject_pairs(titled) {
+                if let Some(error) = pairs.untitled_refusal(program) {
+                    return Err(RefusedFind {
+                        query: None,
+                        error,
+                        found: resolved,
+                        made_title: true,
+                    });
+                }
+                untitled_query = (0..read.end).find_map(|item| {
+                    let query = record(item).filter(|query| query.title.is_empty())?;
+                    Some((item, pairs.query_refusal(&query.believed?.ids, program)?))
+                });
+            }
+        }
+        let subjects = scope.differs().then_some(subjects);
         let pairwise = |writer: &FoundWriter<'_>| {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
         };
@@ -1403,7 +1430,7 @@ impl SubjectFinds {
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
-        for (index, subject) in subjects {
+        for (index, subject) in subjects.into_iter().flatten() {
             let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`).
             let found = queries.record_found(keys);
@@ -1480,12 +1507,25 @@ impl SubjectFinds {
                 resolved.archived.push((index, item));
             }
         }
+        // The earlier query's refusal.
+        let untitled_query = untitled_query.filter(|&(item, _)| {
+            (refusal.as_ref()).is_none_or(|&(query, _)| item < query.unwrap_or(0))
+        });
+        if let Some((item, error)) = untitled_query {
+            return Err(RefusedFind {
+                query: Some(item),
+                error,
+                found: resolved,
+                made_title: true,
+            });
+        }
         match refusal {
             None => Ok(resolved),
             Some((query, named)) => Err(RefusedFind {
                 query,
                 error: crate::seqid::id_scope::subject_find_refusal(&named, program),
                 found: resolved,
+                made_title: false,
             }),
         }
     }
@@ -1552,6 +1592,9 @@ pub(crate) struct RefusedFind {
     pub(crate) error: anyhow::Error,
     /// The records found besides the refused ones.
     pub(crate) found: SubjectFinds,
+    /// Whether it is a refusal of a title that a report makes (`FoundWriter::makes_titles`): the
+    /// other reports of the call do not refuse it.
+    pub(crate) made_title: bool,
 }
 
 /// The scopes of the query records of a search under `-parse_deflines`, by searched query:
@@ -3905,7 +3948,8 @@ impl QueryBatches {
     /// makes (rule 1, the remap's mapper) is the run's: it fails the call at its first batch,
     /// under `FailsAlone` too (`query_bioseq::per_format_or_run_wide`, lead answer L12). A stop at
     /// a later batch (a find not in the first batch, no writer's) is every format's alike and
-    /// stops the run there, as before.
+    /// stops the run there, as before; an untitled query's there (`RefusedFind::made_title`) fails
+    /// the formats that make titles before the run's first batch where others go on.
     #[cold]
     #[inline(never)]
     pub(crate) fn resolve_run_finds<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
@@ -3936,6 +3980,8 @@ impl QueryBatches {
                 starts[batch.saturating_sub(1)].1
             })
         };
+        let titles = |writer: &crate::report::query_bioseq::FoundWriter<'_>| writer.makes_titles();
+        let others = !writers.writers.iter().all(titles);
         // A walk of the formats `writers`: the finds and the later batch's stop where it refuses
         // a find at a later batch; `Err` where it refuses one of the first batch.
         let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -3954,7 +4000,9 @@ impl QueryBatches {
             ) {
                 Ok(finds) => Ok((finds, None)),
                 Err(refused) => match stop_of(&refused) {
-                    query if query == first.1 => Err(refused.error),
+                    query if query == first.1 || (refused.made_title && others) => {
+                        Err(refused.error)
+                    }
                     query => Ok((refused.found, Some((query, refused.error)))),
                 },
             }

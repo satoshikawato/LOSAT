@@ -1090,12 +1090,16 @@ pub(super) fn check_inputs(
     // meets a reader's error on a query (`CallQueries`); a query that is one record with a
     // subject is marked as one reading of both marks it (`left_reading`), in a call of a
     // query-anchored format (outfmt 1 to 4).
-    let mut reading = CallReading::default();
+    let (mut reading, mut pairs) = (CallReading::default(), None);
     if parse_deflines && !inputs.database && inputs.id_scope.is_none() && !inputs.subject.is_empty()
     {
+        pairs = super::input::subject_pair_scope(search.program(), inputs.subject)?;
         reading = left_reading(search, inputs);
     }
-    Ok(CallQueries::new(inputs.query, reading, numbers))
+    Ok(CallQueries {
+        pairs,
+        ..CallQueries::new(inputs.query, reading, numbers)
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:134,199-200 (`SetOptions` reads
@@ -1133,6 +1137,9 @@ pub(super) struct CallQueries {
     /// Copies of the query records (before the refused query) with the mark of one record with a
     /// subject; `None`: the caller's records.
     marked: Option<Vec<FastaRecord>>,
+    /// The scope of the subjects that left their reading, where two are of one weak family
+    /// (`input::subject_pair_scope`).
+    pairs: Option<Arc<crate::seqid::id_scope::IdScope>>,
 }
 
 impl CallQueries {
@@ -1142,7 +1149,11 @@ impl CallQueries {
         let CallReading { end, shared } = reading;
         let searched = end.as_ref().map_or(query, |(count, _)| &query[..*count]);
         let marked = Self::marked(searched, &shared, numbers);
-        Self { end, marked }
+        Self {
+            end,
+            marked,
+            pairs: None,
+        }
     }
 
     /// Copies of the query records `query` of a call of the formats `numbers`, where those at
@@ -1185,6 +1196,10 @@ impl CallQueries {
     /// `inputs` with these query records and their end in place of the caller's, where the call
     /// gives them.
     pub(super) fn of<'a>(&'a self, inputs: Inputs<'a>) -> Inputs<'a> {
+        let inputs = Inputs {
+            id_scope: self.pairs.as_ref().or(inputs.id_scope),
+            ..inputs
+        };
         let query = self.marked.as_deref().unwrap_or(inputs.query);
         match &self.end {
             Some((count, end)) => Inputs {
@@ -1198,7 +1213,8 @@ impl CallQueries {
 
     /// `inputs` with these query records, and the end that the call gives them, where it ends
     /// them (`of`), for the batches of `run_batches`, which hold the end. Their search writes the
-    /// tabular format, which reads no mark of one record with a subject: the call made no copies.
+    /// tabular format, which reads no mark of one record with a subject (the call made no copies)
+    /// and makes no title (`pairs`).
     pub(super) fn into_parts<'a>(
         self,
         inputs: Inputs<'a>,
@@ -1317,8 +1333,7 @@ fn call_reading(program: Program, inputs: Inputs<'_>) -> CallReading {
 /// before its inputs (`strategy::before_inputs`): the import's warnings, to `diagnostics`, and the
 /// errors that come before the refusal of a value here (`-query_loc`'s, the `-out` file's, which
 /// `open` makes, and an earlier format's), which are then the call's. The call's own refusal of its
-/// records ends it here, without those lines, and no format refuses a subject record that was read
-/// (`check_inputs`). A query that the subjects find as a record with other contents
+/// records ends it here, without those lines (`check_inputs`). A query that the subjects find as a record with other contents
 /// is refused in the search's run, which meets the end of the query records that `CallQueries`
 /// gives after what the run writes after its database arguments (`strategy::after_database`: the
 /// index arguments' error, the warnings of the options that the strategy replaces). A search that

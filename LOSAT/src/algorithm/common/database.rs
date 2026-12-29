@@ -5172,8 +5172,7 @@ impl<'a> HeaderReader<'a> {
     /// (`RecordCopy::OtherTaxids`, which the reports of taxids and their names alone show apart).
     /// Shown apart (`RecordCopy::Apart`): by every report that reads the Bioseq where the
     /// taxonomy database's texts depend on which copy NCBI fetches, whose volume looks its taxids
-    /// up (`LookupTexts::differ`; for the same taxids in another volume, the offset error,
-    /// `LookupTexts::per_volume`), and by the reports that show a generated title where it can
+    /// up (`LookupTexts::differ`), and by the reports that show a generated title where it can
     /// depend on the Bioseq's source (`ParsedSubject::title_reads_source`) and the sources
     /// differ.
     fn copy_of(
@@ -8401,7 +8400,7 @@ impl TitleLoads {
             .run
             .title_loads_write_texts(db, at, self.loads.iter().copied())
         {
-            return Err(prefetch_title_refusal(db, self.ordinal, "a load of the batch's prefetch writes a text of the run's taxonomy database (NCBI writes it in the load that looks a taxid up, after that load's header read and before its decode: the texts of opening the database at the run's first such load, the offset error at a lookup of its taxid that the volume's cache does not hold), among the loads' error messages, which LOSAT does not place among those messages yet", program));
+            return Err(prefetch_title_refusal(db, self.ordinal, "a load of the batch's prefetch writes a text of the run's taxonomy database (NCBI writes it in the load that looks a taxid up, after that load's header read and before its decode: the texts of opening the database at the run's first such load), among the loads' error messages, which LOSAT does not place among those messages yet", program));
         }
         Ok(())
     }
@@ -8833,28 +8832,10 @@ enum RunPrefix {
 /// lookups the volumes have made (`CSeqDBVol::x_GetTaxonomy` caches them per volume), in the
 /// order in which LOSAT records them ([`TaxdbRun::load`]).
 ///
-/// NCBI's cache of a volume has 256 slots, one per `taxid & 255` (`CSeqDBVol::m_TaxCache`,
-/// below): a lookup asks the taxonomy database where its slot holds nothing or another taxid,
-/// and the taxid then takes the slot. Of the texts a lookup can write, those of opening come once per
-/// process and only the offset error of the last entry (`TaxDb::offset_error_taxid`, `L`) comes
-/// again at each lookup that misses, so the record keeps what decides the bytes
-/// ([`VolumeLookups`]): per volume what `L`'s slot holds, which only the lookups of `L` and of
-/// another positive taxid of its slot change; the taxonomy database is asked where `L` misses, and
-/// at every other lookup only where a lookup can fault ([`TaxdbRun::volume_load`]). A run whose
-/// volumes hold no such other taxid looks `L` up once per volume, in any order.
-///
-/// On a database with a volume that holds `L` and another taxid of its slot
-/// ([`TaxdbRun::cache_collision`]), a batch's prefetch follows the slot in NCBI's order of its
-/// loads, by the keys of their Seq-id handles; loads of one key, which NCBI orders by the
-/// addresses of the handles' infos, are refused only where their order changes the texts or
-/// leaves the slot to a later load's texts ([`prefetch_slot_plan`]). The reports' reads where a
-/// prefetch is off ([`subject_read_texts`], [`prefetch_messages`]) and, in the XML2 and JSON
-/// formats, a report with a subject that has a positive taxid ([`read_reported_taxonomy`]) are
-/// refused on such a database where NCBI first fetches a subject. psiblast's PSSM
-/// reads its subjects one by one in a known order after each query's report
-/// ([`pssm_load_texts`]), so its loads follow the slot; there only a read of a sequence that the
-/// run loaded before, which NCBI's scope may keep or load again, is refused where the two give
-/// other bytes ([`VolumeLookups::offset_slot`]).
+/// Of the texts a lookup can write, those of opening come once per process, and LOSAT's warning of
+/// a `taxdb.btd` shorter than `taxdb.bti` says once a run (`LazyTaxDb::lookup`), so NCBI's cache of
+/// a volume (`CSeqDBVol::m_TaxCache`) decides no text; a lookup that can fault is asked each time
+/// ([`TaxdbRun::volume_load`]).
 ///
 /// It lives on the database of the search, so a `run_local` call that writes outfmt 15 and 16
 /// of one `-db` search shares it: the open and the volume-lookup messages are written for the
@@ -9077,8 +9058,8 @@ impl TaxdbRun {
     /// Starts a later search of a held database ([`super::held_database::HeldDatabase::open`]).
     /// NCBI's process reads the taxonomy database's files once (the static `CTaxDBFileInfo` of
     /// `GetTaxNames`), so what the searches before found of the files, and of the database's taxids
-    /// with them, is kept: the run's handle over the files, `found`, `texts`, `load_throws` and
-    /// `collision` (these four until a search looks names up otherwise than the one before,
+    /// with them, is kept: the run's handle over the files, `found`, `texts` and
+    /// `load_throws` (these three until a search looks names up otherwise than the one before,
     /// [`TaxdbRun::set_reads_tax_names`]). The records of the lookups and the loads, and what the program sets where it
     /// opens its database, are the search's own, made again as the opening made them.
     ///
@@ -9171,7 +9152,7 @@ impl TaxdbRun {
     /// first format's run, which reads nothing then, posts at its own read of a later batch).
     /// What a reader met and what the database can write are the search's and stay.
     /// `keeps_scope`: whether the formatter of that answer's formats keeps its scope across the
-    /// batches ([`TaxdbRun::set_keeps_scope`], of the later format, not of the call's first).
+    /// batches (of the later format, not of the call's first).
     pub(crate) fn as_answer_run<T>(
         &self,
         db: &SeqDb,
@@ -9216,8 +9197,7 @@ impl TaxdbRun {
     /// `ErrorAfterBatchReports`: a later batch failed, and the batches before it are searched
     /// again alone): their prefetch and reports write the texts of opening the database
     /// and of each volume's first lookups again, as the first pass made them, before the error.
-    /// What does not depend on the lookups (`found`, the texts the database can write, the
-    /// refusal of its cache) is kept.
+    /// What does not depend on the lookups (`found`, the texts the database can write) is kept.
     /// The run's handle stays and writes the texts of opening again at its next lookup
     /// (`LazyTaxDb::restart`), as a new handle would, unless batches before this search wrote them.
     /// The runs of the other answers' formats ([`TaxdbRun::as_answer_run`]) start again too.
@@ -9677,8 +9657,8 @@ impl TaxdbRun {
     /// (`TaxDb::maps_null`) and the lookup of one of them reads a record (`TaxDb::lookup`'s `Err`,
     /// as the taxid alone decides). Such a lookup never stores its taxid in the volume's cache, so
     /// the load asks it whatever the run looked up before; LOSAT's own load of it fails
-    /// ([`TaxdbRun::volume_load`]). A taxid outside the index, or one whose record is empty or the
-    /// offset error's, is answered (no clause refuses it). The database is read without the
+    /// ([`TaxdbRun::volume_load`]). A taxid outside the index, or one whose record is empty or
+    /// begins past the end of the file, is answered (no clause refuses it). The database is read without the
     /// texts of opening, which stay for the run's first lookup ([`TaxdbRun::check_taxdb`]); one
     /// that does not open is taken to fault. The one rule of such a fault, which the check of a
     /// holder's load in a subject's place ([`PrefetchLookups::apart`], line DBID item pcnc) and
@@ -9969,7 +9949,7 @@ impl TaxdbRun {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1462-1466
     // `GetBioseq` makes the sources of a Bioseq it gives (one with definition lines and, with its
-    // data, letters) through `x_GetTaxonomy` (cited at `SlotHolds::walk`), whose `GetTaxNames`
+    // data, letters) through `x_GetTaxonomy`, whose `GetTaxNames`
     // writes its texts through `ERR_POST` where it reads them.
     /// The `ERR_POST` texts of `CSeqDB::GetBioseq` of NCBI's OID `oid` of `db` in a sequential run
     /// ([`TaxdbRun::sequential`]), whose definition lines are `set` and target `target`: the
@@ -10247,13 +10227,6 @@ fn taxdb_error(error: SeqDbError, program: &str) -> anyhow::Error {
 /// answer after the first `NotFound` nor from the first definition line without a Seq-id on
 /// (NCBI's loop ends there). The volume's lookups are those of
 /// `ParsedSubject::volume_taxids`.
-///
-/// On a database whose volume holds the offset error's taxid and another taxid of its slot
-/// ([`TaxdbRun::cache_collision`]), a secondary XML2/JSON format after a non-XML2 first format
-/// (`TaxdbRun::set_separate_xml2`) is refused (`TaxdbRun::refuse_cache_collision`); otherwise those
-/// loads are the caller's model too: a batch's prefetch in the order of its Seq-id handles
-/// ([`prefetch_slot_plan`]), or with the prefetch off each `Hit`'s read in the report's order
-/// ([`load_read_texts`]), as for the other formats, which refuse what that order does not decide.
 ///
 /// `opens`: whether these lookups are where NCBI makes them. A held report of psiblast's XML2 and
 /// JSON (`report::blast_xml2::HeldArrival`) makes them later, at the next report's arrival, whose
@@ -10687,11 +10660,9 @@ pub(crate) fn request_tabular_names(
 /// taxid in the run, `TaxdbRun`), on standard error. `subjects` are the batch's reported
 /// sequences (ordinal id, and the definition lines of one with parsed Seq-ids, whose volume
 /// lookups are `ParsedSubject::volume_taxids`; the others have one definition line, whose
-/// taxid is read here), in any order: the only text of a lookup is the same offset error, and
-/// a volume looks the taxid of that error up once in the run unless it holds another taxid of
-/// that taxid's slot of NCBI's cache, which is refused (`TaxdbRun::cache_collision`, at the
-/// run's first call, before its subjects are looked at, so also in a first batch that reports
-/// nothing), so the order of the subjects does not change the bytes. The callers decide where
+/// taxid is read here), in any order: a text comes once a run
+/// (of opening, or LOSAT's warning of a short `taxdb.btd`), so the order of the subjects does not
+/// change the bytes. The callers decide where
 /// they ask: BLASTX, which writes each batch's reports before it searches the next, calls it
 /// from its first batch on, unless no batch can fetch a subject (`prefetch_always_off` with
 /// rows that read none); BLASTN, TBLASTN and TBLASTX call it only where NCBI fetches a subject,
@@ -10747,8 +10718,7 @@ pub(crate) fn nothing_found(_: u32) -> bool {
 /// subjects `subjects` (each `(ordinal, parsed Seq-ids)` once, in the order of their first
 /// Seq-align): the loads of one batch's prefetch ([`batch_prefetch`]'s, without a failed lookup:
 /// the caller writes its reports where the prefetch reads every Seq-align), in the order of NCBI's
-/// map of their Seq-id handles ([`batch_map`], [`prefetch_slot_plan`], [`prefetch_loads`]), which
-/// decides the misses in the slot of the offset error's taxid ([`LoadsOrder::Prefetch`]). Where
+/// map of their Seq-id handles ([`batch_map`], [`prefetch_loads`]). Where
 /// the prefetch is off, the reports load the subjects one by one, in the order of their reads
 /// ([`prefetch_messages`]).
 pub(crate) fn formatter_prefetch_texts<'s>(
@@ -11228,8 +11198,7 @@ enum SubjectLoad<'s> {
 /// VisibleString is expected (`ParsedSubject::scope_utf8`) posts NCBI's warning (803.10) where the
 /// run has not: the start of its text (`ReadLoad::lead`), before the texts of its blob's taxonomy,
 /// also without `taxdb.bti` on the search path. The loads come in NCBI's order (the callers': a
-/// report's reads, a prefetch's Seq-id handles, [`prefetch_loads`], [`prefetch_stop`]); `order` says
-/// how that order decides the misses in the slot of the offset error's taxid ([`LoadsOrder`]).
+/// report's reads, a prefetch's Seq-id handles, [`prefetch_loads`], [`prefetch_stop`]).
 fn load_read_texts<'s>(
     db: &SeqDb,
     run: &TaxdbRun,
@@ -11460,12 +11429,10 @@ fn scope_utf8_read(
 /// `ListedTitles::pssm_load_texts`),
 /// which NCBI writes there, after the query's report: the run's loads ([`TaxdbRun::load`], as
 /// [`prefetch_messages`] for the reports' reads) write the texts of opening with the run's first
-/// lookup and ask the taxonomy database where a lookup of the offset error's taxid misses its slot
-/// of the volume's 256-slot cache, which keeps the taxid across the run's queries and rounds, and,
+/// lookup and,
 /// where `taxdb.btd` is mapped as a null pointer, at every lookup of another taxid
 /// ([`TaxdbRun::volume_load`]). The PSSM's reads come in the order of its Seq-aligns, so the first
-/// load of a sequence in the run writes NCBI's texts, a taxid of the slot looked up between two
-/// lookups of that taxid included. NCBI's scope does not keep what a query loaded for its later
+/// load of a sequence in the run writes NCBI's texts. NCBI's scope does not keep what a query loaded for its later
 /// rounds or queries (`ResetScopeHistory` after each query; review 4 of line DBID pssmread: a second
 /// query or round loads a sequence again after 40 other included subjects and not after none): a
 /// sequence loaded before (the query's report, an earlier query or round) is loaded again or not,
@@ -11945,9 +11912,6 @@ impl XmlReportsBefore<'_> {
     /// prefetches of the queries before `query` took (`ReadLoad::placed`), where they are written
     /// in NCBI's order (`report::query_warnings::LoadTexts::left_before`, the writers' model);
     /// `None` where none is left.
-    /// `Err`: LOSAT's refusal of a load that such a report left out and whose lookups took the
-    /// slot of the offset error's taxid on a database whose volume holds that taxid and another of
-    /// its slot (`report::query_warnings::ReadLoad::cut_refusal`).
     fn left_texts(
         &self,
         query: usize,
@@ -12143,13 +12107,10 @@ fn stops_before_failure(
 /// ([`prefetch_gets_no_bioseq`]). A failed lookup ends the loads in NCBI's order of the batch's
 /// Seq-id handles (of a map that counts every Seq-align id of the batch, [`batch_map`]): the loads
 /// before it write their texts, those after it are not made ([`made_before_failure`]), and the
-/// blobs of those made go to NCBI's data source's cache, not to the scope
-/// ([`VolumeLookups::release_failed`]); a load whose place to it LOSAT does not know (a handle of
+/// blobs of those made go to NCBI's data source's cache, not to the scope; a load whose place to it LOSAT does not know (a handle of
 /// its key, a Seq-align id of two subjects, a map that LOSAT does not know) is made or not,
-/// refused where it writes a text, where it reads a header with a UTF8String before a load that
-/// NCBI surely makes does ([`unknown_utf8_load`]), and where it changes what a later lookup of the
-/// slot of the offset error's taxid writes on a database whose volume holds that taxid and
-/// another of its slot ([`prefetch_slot_plan`]). Such a batch asks no flipped Seq-align for its
+/// refused where it writes a text of the taxonomy database or reads a header with a UTF8String
+/// before a load that NCBI surely makes does ([`unknown_utf8_load`]). Such a batch asks no flipped Seq-align for its
 /// length (NCBI's lookup throws before). The caller writes the text
 /// where the batch's prefetch messages go, after the reader's messages of the batch and before the
 /// warnings of its first query.
@@ -13325,9 +13286,7 @@ fn prefetch_stop(
     // The loads before the stop, then those whose order LOSAT does not know, then the sequences
     // that a skipped stopping lookup is given instead (loaded by that stopping id). The bytes of a
     // set of loads do not depend on their order ([`prefetch_messages`]: a text comes with the
-    // run's first open of the taxonomy database or where a lookup asks it, a volume's first
-    // lookup of a taxid, and the lookup of the offset error's taxid that misses its slot needs
-    // another taxid of the slot, whose loads follow NCBI's order below; a lookup that reads a
+    // run's first open of the taxonomy database; a lookup that reads a
     // record of an empty `taxdb.btd`, where NCBI faults, is refused whichever load makes it,
     // `TaxdbRun::volume_load`), so where those of unknown order write nothing after the others, no
     // part of them writes anything before the stop.
@@ -13399,7 +13358,7 @@ fn prefetch_stop(
     // `report::query_warnings::ReadCursor::cut`)
     // A BLAST XML report before the batch that NCBI's stream cuts before its hits makes none of
     // its loads, whose texts (in the model, those of its reads: the texts of opening the taxonomy
-    // database at the run's first ask, a volume's offset error at its first lookup of that taxid)
+    // database at the run's first ask)
     // go to NCBI's next loads that make the same asks (`report::query_warnings::ReadLoad::left_out`;
     // line RG K4h, review 3 H1 = E2): the loads of the reports and prefetches after it, then those
     // of this prefetch before the stop. BLASTX, which writes each batch's reports before it models
@@ -13529,7 +13488,7 @@ fn prefetch_stop(
 /// it loads nothing (a lookup that throws, `ParsedSubject::lookup_throws`, or a read of nothing);
 /// `None` where LOSAT's prefetch refuses the subject. The one answer of the shared check
 /// ([`check_prefetched_parsed`]) and the holder writer (`ShownHolders::shown`) of the load that
-/// NCBI's load of a holder takes the place of ([`PrefetchLookups::same_texts`]), neither of which
+/// NCBI's load of a holder takes the place of ([`PrefetchLookups::load_differs`]), neither of which
 /// asks it for a subject whose Seq-align id a query's scope finds (`seen_by_scope`, where NCBI's
 /// prefetch loads nothing): the check takes that subject's load as its own, and the holder writer
 /// writes no holder for it.
@@ -13636,9 +13595,8 @@ pub(crate) fn prefetch_reads(
 /// texts; the texts are `prefetch_messages`'s), and where NCBI's places give another sequence for
 /// its Seq-align id at the prefetch (`load`, `HitLoad::Shown`: `report::db_subject::ScopeWalk`)
 /// with `taxdb.bti` on the search path, a sequence whose taxonomy texts can differ from the
-/// subject's (`LookupTexts::differ`; any where LOSAT does not name it), unless the two loads
-/// write the same texts ([`PrefetchLookups::same_texts`]: in one volume, or after the run's
-/// lookups before the batch, `lookups`). The holder that the subject's own lookup gives first
+/// subject's (`LookupTexts::differ`; any where LOSAT does not name it)
+/// ([`PrefetchLookups::load_differs`]). The holder that the subject's own lookup gives first
 /// (`ParsedSubject::lookup_gives_holder`) is the prefetch's read of that lookup
 /// ([`prefetch_reads`], whose texts are `prefetch_messages`'s), as before line DBID hr-2a's
 /// review 3 M2 answered it `HitLoad::Shown`. A lookup that fails is not refused: the batch's
@@ -14308,9 +14266,7 @@ const PREPASS_DB_SEQUENCES_MAX: u64 = 1 << 22;
 /// (the prefetch's loads refuse only the second, `TaxdbRun::volume_load`), or a header or the
 /// taxonomy database that cannot be read. A superset of what a search
 /// reports: limits (`-gilist`, `-taxidlist`) and the hits themselves are ignored. `false`
-/// without `taxdb.bti` on the search path and for a database without taxids. The refusal of
-/// NCBI's cache (`TaxdbRun::cache_collision`) is not asked here: it is a property of the run
-/// (`TaxdbRun::cache_may_refuse`), which BLASTX and BLASTP's block search ask apart.
+/// without `taxdb.bti` on the search path and for a database without taxids.
 ///
 /// The answer comes from whichever side is cheaper: the taxonomy side when the entries of
 /// `taxdb.bti` (from its header) number at most [`TAXDB_ENTRIES_PER_SEQUENCE`] times the

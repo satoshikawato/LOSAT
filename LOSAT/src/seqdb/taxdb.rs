@@ -51,7 +51,8 @@
 //! ([`TaxLookup::PastMapping`]). The callers refuse only what they write of it
 //! (PD-LOSAT-NCBI-DEFECTS, rule 3 and approved exception 14). Lookups
 //! that read no record (a taxid outside the index, a record that ends before it
-//! begins, the offset error of the last entry) give NCBI's result.
+//! begins) give NCBI's result; the last taxid of a `taxdb.btd` shorter than
+//! `taxdb.bti` says gets no name and LOSAT's one warning a run ([`SHORT_BTD`]).
 //!
 //! The reader opens nothing until a name is asked for ([`LazyTaxDb`]); it
 //! reads the index by position (about 22 reads of 8 bytes per lookup), so it
@@ -232,7 +233,7 @@ pub enum TaxLookup {
     /// index or not in it): the caller's `info.taxid` is not set.
     NotInIndex,
     /// False after the search found it (`info.taxid` is set to `tax_id`; seqdbtax.cpp:258-259): the
-    /// offset error of the last entry, a record of no positive size or not of four fields.
+    /// last entry of a `taxdb.btd` that is too short, a record of no positive size or not of four fields.
     Unnamed,
     /// True: the names.
     Named(TaxNames),
@@ -1002,9 +1003,7 @@ const TAX_CACHE_SLOTS: usize = 256;
 // NCBI's cache keeps the source of every lookup on the main thread, found or not (a
 // `CSeqDBException` of `GetTaxNames` counts as not found), so a volume asks the taxonomy database
 // again only where the slot of the taxid holds another one; on other threads it asks at every
-// load. The texts that a lookup writes come from `GetTaxNames` and so only where it is asked:
-// `algorithm::common::database::TaxdbRun` keeps that per volume for the texts of the loads (the
-// search's and the readers'). A lookup that faults (a record of an empty `taxdb.btd`, which NCBI
+// load. A lookup that faults (a record of an empty `taxdb.btd`, which NCBI
 // maps as a null pointer) or whose names NCBI reads past its mapping of the file (no defined
 // result) is refused at the first by the reader that writes them: there is nothing to keep.
 /// The sources' names that a reader of a database's Bioseqs looked up, by taxid: NCBI's taxonomy
@@ -1016,8 +1015,7 @@ const TAX_CACHE_SLOTS: usize = 256;
 /// It keeps only a lookup that found its answer without writing a text and without an error,
 /// which every later lookup of that taxid gives again (`TaxDb::names` reads nothing else). A
 /// lookup that writes a text (those of opening the database, which come with the first lookup;
-/// the offset error of the last entry) or fails is asked again each time, as NCBI writes the
-/// offset error at each lookup where it asks: the texts are those of the loads, which
+/// LOSAT's warning of a short `taxdb.btd`) or fails is asked again each time: the texts are those of the loads, which
 /// `algorithm::common::database::TaxdbRun` writes for the search and the readers alike, and the
 /// readers' lookups of names leave them out. So its answers do not depend on what it holds, and
 /// it holds at most 256 of them (nothing until the first lookup).

@@ -3787,9 +3787,7 @@ fn search(
                         // with identities, `database::reads_subject`). NCBI looks the taxonomy up
                         // only where it fetches a subject: in such a report, or in the prefetch of a
                         // batch with Seq-aligns (one without them loads no id, below). Every batch's
-                        // lookups are made here before any report is written, so the run's refusal
-                        // of NCBI's taxonomy cache (`shared::TaxdbRun::cache_collision`) is asked
-                        // only there: a later batch that fetches still refuses before any byte.
+                        // lookups are made here before any report is written.
                         // The reports load the batch's subjects one by one where its prefetch is off
                         // or fails at a subject whose lookup throws on the id (the one answer,
                         // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts

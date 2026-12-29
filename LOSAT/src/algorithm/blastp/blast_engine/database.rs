@@ -6952,21 +6952,16 @@ impl ListedTitles<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1142-1182
-    // (cited at `shared::SlotHolds::walk`)
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513 (cited at
     // `shared::pssm_load_texts`)
     // Where the batch's prefetch is off, the PSSM's read of a Seq-align id loads its blob where
     // no fetch of the run loaded it before, and `x_GetTaxonomy` looks each taxid of its
-    // definition lines up in the volume's 256-slot cache, which asks the taxonomy database at the
-    // volume's first lookup of a taxid and where the slot holds another taxid; the texts of opening
-    // come with the run's first lookup. Such a lookup writes its text between the query's report
+    // definition lines up; the texts of opening come with the run's first lookup. Such a lookup writes its text between the query's report
     // and the PSSM's warnings of the later reads (review 1 of line DBID pssmread, H1; review 2, H1:
     // a report that read the subject before, or any lookup of the run before for the texts of
     // opening, writes them there; review 3, H1: the reads by an ordinal id of the subjects without
-    // parsed Seq-ids load the same way; review 4, H1 and M1: the offset error again at each lookup
-    // that misses its slot, in the order of the reads, also inside one load). It is the volume's
-    // cache that keeps a taxid for the run's later queries and rounds, not NCBI's scope, which may
-    // load a sequence read before again (`shared::pssm_load_texts`).
+    // parsed Seq-ids load the same way). NCBI's scope may load a sequence read before again
+    // (`shared::pssm_load_texts`).
     /// NCBI's taxonomy texts of the PSSM's reads of query `query` (of the call) whose batch reads
     /// one by one, after that query's report read its subjects (`shared::prefetch_messages`):
     /// every read of the query's PSSM, in the order of the reads (`QueryLoads::ranks`, the
@@ -7959,9 +7954,6 @@ pub(super) fn lists_kept<E>(
 // XML2's lookups can (DBID item T): `taxids` then also asks that every sequence's taxid decodes
 // and that no lookup can be refused (`shared::taxdb_may_refuse` without the names, which the
 // prefetch does not ask for), as `x_titles_taxids_allow_blocks` asks for outfmt 15 and 16.
-// The prefetch's refusal of NCBI's taxonomy cache (`shared::TaxdbRun::cache_collision`,
-// `shared::prefetch_slot_plan`) can come at any batch that prefetches: a run that may make it
-// takes the search of all queries (`titles_allowed` in `blast_engine.rs`).
 
 // No NCBI counterpart: the order of LOSAT's own checks; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPDBKEEP): whether `check` holds for every range of

@@ -11752,9 +11752,7 @@ fn run_in_pool(
                 // formatter does not fetch for the identities, so every row reads them or none
                 // does). NCBI looks the taxonomy up only where it fetches a subject: in such a
                 // report, or in the prefetch of a batch with Seq-aligns (one without them loads
-                // no id, below). The run's refusal of NCBI's taxonomy cache
-                // (`shared::TaxdbRun::cache_collision`) is asked only there, so a run that fetches
-                // no subject is not refused. Where the report stream acts (`x_rpt_stream`), a
+                // no id, below). Where the report stream acts (`x_rpt_stream`), a
                 // later batch's refusal comes after the reports of the batches before, as the
                 // stream's other refusals of a batch's reported subjects; without it every
                 // report is written after the loop, so the refusal comes before any report.

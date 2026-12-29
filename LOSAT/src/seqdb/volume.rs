@@ -2643,8 +2643,7 @@ impl Volume {
 
     /// `visit_defline_taxids` with the decoder of `defline_set` (`header::decode_full`), which
     /// reads the definition lines of any Seq-ids, parsed ones too: the taxid of every definition
-    /// line, 0 for none (item T: the check of NCBI's taxonomy cache,
-    /// `algorithm::common::database::TaxdbRun::cache_collision`).
+    /// line, 0 for none.
     pub(super) fn visit_defline_set_taxids(
         &self,
         first: u32,

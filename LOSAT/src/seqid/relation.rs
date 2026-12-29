@@ -739,8 +739,10 @@ pub(crate) struct RecordPlace {
 /// lie in memory that the one before freed). In a request with query Bioseqs the records of one
 /// Bioseq lie in any order: NCBI BLAST+ 2.17.0 put the second of two before the first in 23 of 83
 /// archives (2026-12-30; in none of 273 across Bioseqs). Where the queries are locations they lie
-/// in the order made, but the record of a fourth id before or after that of the third (in 1,344
-/// archives of NCBI's blastp the order made but for the 80 with that pair). A packed
+/// in the order made, but one record after that of the third id can lie before it: it takes the
+/// memory of a list that the Bioseq's fourth id outgrew (in all 80 with that pair of 1,344 archives
+/// of NCBI's blastp, and of the fifth or sixth id where those before make no record). LOSAT gives
+/// that place to each id from the fourth to the first that makes a record here. A packed
 /// accession, whose record is its family's (`mask_info_key`), has no place here: NCBI BLAST+
 /// 2.17.0 put such records out of the order made in 16 of 702 archives (2026-12-29).
 #[derive(Debug, Default)]
@@ -783,20 +785,27 @@ impl RecordPlaces {
             let start = self.ids;
             starts.push(start);
             let list = outgrown_list(at + 1, entry).map(|added| starts[added]);
+            // Whether a record after the third id's was made, which took that list's memory.
+            let mut taken = !ordered;
             for (of_bioseq, id) in ids.into_iter().enumerate() {
                 self.ids += 1;
                 let unpacked = |text| textseq_pack_prefix(text).is_none();
                 if !id.textseq().is_some_and(unpacked) {
                     continue;
                 }
-                let (nth, from) = match of_bioseq {
-                    _ if !ordered => (start, start),
-                    3 => (start + 3, start + 2),
-                    _ => (start + of_bioseq, start + of_bioseq),
+                let nth = if ordered { start + of_bioseq } else { start };
+                let own = if of_bioseq > 2 && !taken {
+                    start + 2
+                } else {
+                    nth
                 };
-                let from = list.unwrap_or(from);
-                let place = RecordPlace { nth, from };
-                with_handle_key(id, |key| self.places.entry(key.into()).or_insert(place));
+                let from = list.unwrap_or(own);
+                with_handle_key(id, |key| {
+                    self.places.entry(key.into()).or_insert_with(|| {
+                        taken |= of_bioseq > 2;
+                        RecordPlace { nth, from }
+                    });
+                });
             }
         }
     }

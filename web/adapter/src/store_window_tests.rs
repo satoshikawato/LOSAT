@@ -204,9 +204,14 @@ fn the_archive_gets_the_defline_that_the_reader_read() {
 fn a_kept_defline_is_held_once() {
     let text = b">a \nAC\n>b\nAC\n>?_c\td\nAC\n>\x01\nAC\n>e \nAC\n";
     let config = reader_config(Program::Blastn, ROLE_SUBJECT, true);
-    let sink = WithDeflines::default();
-    let read = scan::read_scanned(Input::from(text), config, sink, |_| ());
-    let (WithDeflines { lines, .. }, ..) = read.unwrap().unwrap();
+    let kept = |config| {
+        let sink = WithDeflines::of(&config);
+        let read = scan::read_scanned(Input::from(text), config, sink, |_| ());
+        read.unwrap().unwrap().0
+    };
+    let of_ids = kept(config.with_parse_deflines(true));
+    assert_eq!((of_ids.records.len(), of_ids.lines.len()), (5, 0));
+    let lines = kept(config).lines;
     let places = |lines: &DeflineLines| -> Vec<_> {
         let place = |(index, line): &(usize, Box<[u8]>)| (*index, line.as_ptr());
         lines.iter().map(place).collect()
@@ -364,6 +369,38 @@ fn an_input_of_the_host_is_read_once() {
         assert_eq!(kept(query).unwrap().1.len(), 3000);
         assert_eq!(kept(subject).unwrap().1.len(), 3000);
         assert_eq!(reads(), 2 * windows, "{words:?}");
+    }
+    captured::take();
+}
+
+// A record that the scan refuses after other records: an error of the records before it comes
+// first, and the subject's before the query's.
+#[test]
+fn a_record_refused_after_others_gives_the_first_error() {
+    let long = b">z\n>?2147483647\nAC\n";
+    let twice = b">a\nAC\n>a\nAC\n";
+    let one = b">b\nAC\n".to_vec();
+    let (twice_long, long_twice) = ([&twice[..], long].concat(), [&long[..], twice].concat());
+    let one_long = [&one[..], long].concat();
+    let refused = |role| format!("a {role} record longer than 2147483647 letters is not supported");
+    let words = ["blastn", "-query", "q", "-subject", "s", "-parse_deflines"];
+    for (query, subject, error) in [
+        (
+            &one,
+            &twice_long,
+            "two subject records have the Seq-id lcl|a".to_string(),
+        ),
+        (&one, &long_twice, refused("subject")),
+        (&one_long, &one, refused("query")),
+        (&twice_long, &one, refused("query")),
+        (
+            &twice_long,
+            &twice.to_vec(),
+            "two subject records have the Seq-id lcl|a".to_string(),
+        ),
+    ] {
+        let said = super::register_inputs(&words, query, subject).unwrap_err();
+        assert!(said.contains(&error), "{error}: {said}");
     }
     captured::take();
 }

@@ -149,10 +149,12 @@ fn archive_deflines(mut lines: DeflineLines, records: &[FastaRecord]) -> Defline
 /// against the index scan of the same input (plan TD-8), keeps them, writes their columns on stream
 /// 16 (`write_columns`), and returns the handle and the *register* JSON.
 ///
-/// The scan (`scan/ncbi.rs`, with the same reader) comes first: it fails on the reader's refusals,
+/// The scan (`scan/ncbi.rs`, with the same reader) takes the bytes that the engine's reader reads
+/// (`scan::read_scanned`), and its refusal goes before what the reader made: the reader's refusals,
 /// in the CLI's words (a first line that NCBI's data loaders would fetch as a Seq-id, a record
-/// longer than LOSAT reads), before the reader holds such a record, and ends at the reader's own
-/// error (`CheckDataLine`). The engine's reader then reads the records: a subject's every record,
+/// longer than LOSAT reads). It ends at the reader's own error (`CheckDataLine`). An input long
+/// enough for such a record without a gap line is scanned alone first, before the reader holds one.
+/// The engine's reader reads the records: a subject's every record,
 /// or the reader's own error with the CLI's text (`LOSAT query error: ...`), as the CLI reads every
 /// subject before its first query; a query's records as the CLI's query batches read them
 /// (`read_query_records`): the records before the reader's error, and the error (`QueryEnd`),
@@ -185,7 +187,7 @@ pub fn register<'a>(
         let records = read_all(&mut source, &mut |_| Ok(()))?;
         Ok((records, QueryEnd::Input))
     };
-    let (kept, stop, read) = scan::read_scanned(input, config, WithDeflines::default(), read)?
+    let (kept, stop, read) = scan::read_scanned(input, config, WithDeflines::of(&config), read)?
         .map_err(|error| error.message().to_string())?;
     let (records, end) = read.map_err(reader_error)?;
     let WithDeflines {
@@ -196,12 +198,6 @@ pub fn register<'a>(
     let scanned = scan::Scanned {
         records: scanned,
         stop,
-    };
-    // No run takes a handle read with `-parse_deflines` (`with_inputs`): it needs no defline.
-    let lines = if parse_deflines {
-        DeflineLines::new()
-    } else {
-        lines
     };
     check_scan(role_name, &scanned, &records, &end)?;
     let deflines = archive_deflines(lines, &records);
@@ -342,7 +338,7 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> Cow<'_, str> {
 /// run meets it in the batch that reads the record, after the reports of the batches before, as
 /// the CLI does (review of line WQA's D7, L1, 2026-11-19; line WQA's D10). The reader has NCBI's
 /// data loaders on or off as the argv's registry sets them (`run::data_loaders`: `[BLAST]
-/// DATA_LOADERS` of `-conffile`). The scans come first: the reader's refusals, as in `register`.
+/// DATA_LOADERS` of `-conffile`). The scans go before the readings, as in `register`.
 /// A scan that fails gives the error of the reading when the reading fails or ends with an error
 /// (the CLI fails with that error, whatever the scan found), and its own error otherwise; where the
 /// scan refused a record (a Seq-id first line, a record longer than LOSAT reads), the reading stops

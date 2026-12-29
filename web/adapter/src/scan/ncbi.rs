@@ -742,12 +742,26 @@ pub type DeflineLines = Vec<(usize, Box<[u8]>)>;
 
 /// The records, with the deflines that the archive may need besides the titles
 /// (`store::archive_deflines`).
-#[derive(Default)]
 pub struct WithDeflines {
     pub records: Vec<ScanRecord>,
     pub lines: DeflineLines,
+    /// Whether the lines are kept.
+    keep: bool,
     /// The line of the record that comes next.
     line: Vec<u8>,
+}
+
+impl WithDeflines {
+    /// The sink of a reading with `config`. A reading with `-parse_deflines` keeps no line: no run
+    /// takes its handle (`store::with_inputs`).
+    pub fn of(config: &ReaderConfig) -> Self {
+        Self {
+            records: Vec::new(),
+            lines: DeflineLines::new(),
+            keep: !config.parse_deflines,
+            line: Vec::new(),
+        }
+    }
 }
 
 /// Whether the reader's title of the defline `line`, read without its ids, is surely what follows
@@ -784,7 +798,9 @@ impl Sink for WithDeflines {
 
     #[inline]
     fn defline(&mut self, bytes: &[u8]) {
-        self.line.extend_from_slice(bytes);
+        if self.keep {
+            self.line.extend_from_slice(bytes);
+        }
     }
 }
 

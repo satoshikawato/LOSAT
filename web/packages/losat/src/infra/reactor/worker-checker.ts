@@ -128,7 +128,8 @@ export class WorkerInputChecker implements SourceChecker {
       (error: unknown) => {
         this.starting = false;
         this.workers--;
-        // Each start that fails is told to one check, so the starts end with the checks.
+        // The other workers take the checks that wait. Without one, each start that fails is told to one check, so the starts end.
+        if (this.workers > 0) return;
         this.waiting.shift()?.reject(error);
         if (this.waiting.length > 0) this.start();
       },

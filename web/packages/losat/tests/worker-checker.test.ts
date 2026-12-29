@@ -432,28 +432,61 @@ describe('WorkerInputChecker', () => {
     const { checker, created } = checkerOf();
     const stop = new AbortController();
     const checks = [undefined, undefined, stop.signal, undefined].map((signal) => checker.check(READER, source(), signal));
-    const failures = [rejection(checks[1]!), rejection(checks[2]!)];
+    const failures = [rejection(checks[0]!), rejection(checks[2]!)];
     await settled();
     expect(created).toHaveLength(1);
-    created[0]!.answer({ type: 'started' });
-    await settled();
-    // The first check goes on beside the second one's start.
-    expect(created).toHaveLength(2);
-    expect(created[0]!.terminated).toBe(0);
-    stop.abort(DROPPED);
-    expect(await failures[1]).toBe(DROPPED);
-    expect(created).toHaveLength(2);
-    created[1]!.error();
+    // Without another worker the failure of a start is that of the first check that waits.
+    created[0]!.error();
     expect(isUnavailable(await failures[0])).toBe(true);
     await settled();
+    expect(created).toHaveLength(2);
+    created[1]!.answer({ type: 'started' });
+    await settled();
+    // The second check goes on beside the next start.
+    expect(created).toHaveLength(3);
+    expect(created[1]!.checks).toBe(1);
+    stop.abort(DROPPED);
+    expect(await failures[1]).toBe(DROPPED);
     expect(created).toHaveLength(3);
     created[2]!.answer({ type: 'started' });
     await settled();
-    for (const worker of [created[0]!, created[2]!]) worker.accept();
-    expect(await Promise.all([checks[0], checks[3]])).toEqual([{ ok: true, records: { count: 1 } }, { ok: true, records: { count: 1 } }]);
+    for (const worker of [created[1]!, created[2]!]) worker.accept();
+    expect(await Promise.all([checks[1], checks[3]])).toEqual([{ ok: true, records: { count: 1 } }, { ok: true, records: { count: 1 } }]);
     // One of the two stays.
-    expect(created.map((worker) => worker.terminated)).toEqual([0, 1, 1]);
+    expect(created.map((worker) => worker.terminated)).toEqual([1, 0, 1]);
     expect(created[2]!.ended).toBe(true);
+  });
+
+  it('leaves the checks that wait to the other workers when a start fails', async () => {
+    const { worker, check, checker, created } = await begun();
+    const waits = [checker.check(READER, source()), checker.check(READER, source())];
+    await settled();
+    created[1]!.error();
+    await settled();
+    expect(created).toHaveLength(2);
+    worker.accept(1);
+    // The one that is left is tried again.
+    await settled();
+    expect(created).toHaveLength(3);
+    created[2]!.error();
+    await settled();
+    worker.accept(2);
+    worker.accept(3);
+    expect((await Promise.all([check, ...waits])).map((answer) => answer.ok && answer.records.count)).toEqual([1, 2, 3]);
+    expect(created).toHaveLength(3);
+  });
+
+  it('tells each of the checks that wait when no worker starts', async () => {
+    const { checker, created } = checkerOf();
+    const failures = Array.from({ length: 3 }, () => rejection(checker.check(READER, source())));
+    for (let i = 0; i < 3; i++) {
+      await settled();
+      expect(created).toHaveLength(i + 1);
+      created[i]!.error();
+      expect(isUnavailable(await failures[i])).toBe(true);
+    }
+    await settled();
+    expect(created).toHaveLength(3);
   });
 
   it('answers a small check beside a large one, however long that takes', async () => {

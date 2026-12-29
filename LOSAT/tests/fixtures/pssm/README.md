@@ -14,6 +14,12 @@ psiblast -query pn1.faa -db pn1db -num_iterations 1 -out_pssm pn1.asn -save_pssm
 gzip -9 -n pn1.asn
 ```
 
+`d63pv_q_other.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of `psiblast -query ../../db_search/d63pv/psort_q.faa -db
+../../db_search/d63pv/pv6 -num_iterations 2 -outfmt 6` (`BLAST_USAGE_REPORT=false`) with its query's Seq-inst molecule `aa`
+changed to `other` (the one `mol aa,`; ncbistdaa letters), `gzip -9 -n`; the PSSM query of rows `db.d63pv.tblastn.oth_*` and
+`db.d63pv.psiblast.oth_pdb` (line WQA, D63-sh1 r5), whose report cannot read the query, so that NCBI writes its line in place of
+each alignment of a hit of the two pdb records of `../../db_search/d63pv/`.
+
 `ps6c_other_iupacaa.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of `psiblast -in_msa tests/fixtures/msa/ps6b_fa_mol_other.aln -db tests/db_search/paja` (a query whose Seq-inst molecule is `other`, `iupacaa` letters), gzipped; the PSSM query of row `db.ps.inpssm.other.0` (line PS, PS6c).
 
 `ps9_<name>.asnb` (26 files; `ps9_<name>.asnb.gz`, `gzip -9 -n`, when the BER passes 20 KB: `tk_paja tkxbz_paja tk_ratios tk_zr

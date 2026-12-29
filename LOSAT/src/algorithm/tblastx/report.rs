@@ -1940,9 +1940,9 @@ impl TblastxOutputFormat {
     }
 
     /// Whether the format is a table that counts following subjects whose Seq-align ids match as
-    /// one (`TabularNeeds::joins_subjects`: `qcovs`, `qcovus`).
+    /// one (`TabularNeeds::joins_subjects`).
     pub(crate) fn tabular_joins_subjects(self) -> bool {
-        matches!(self, Self::CustomTabular(spec) if spec.needs().joins_subjects())
+        matches!(self, Self::CustomTabular(spec) if spec.needs().joins_subjects(crate::blastinput::app::Program::Tblastx))
     }
 
     /// Whether NCBI prefetches the subjects that each query batch reports before the batch's

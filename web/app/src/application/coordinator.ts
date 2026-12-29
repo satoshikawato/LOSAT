@@ -120,7 +120,7 @@ import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
 
 /** Files made for a blastdbcmd (`databaseFiles`, `volumeStartFiles`), as files of its directory. */
-const madeFiles = (made: readonly MadeFile[]): DirectoryFile[] => made.map(({ name, bytes }) => ({ name, file: new Blob([bytes]), bytes }));
+const madeFiles = (made: readonly MadeFile[]): DirectoryFile[] => made.map(({ name, bytes }) => ({ name, file: new Blob([bytes]) }));
 
 /**
  * One input of a search: dataset revisions of the data layer (the search form's sources,

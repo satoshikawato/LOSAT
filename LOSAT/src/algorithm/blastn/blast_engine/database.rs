@@ -1695,9 +1695,9 @@ fn mask_hard_letters(blastna: &mut [u8], masks: &[(u32, u32)], ranges: &[(usize,
 /// sequence's reference cost megablast's default path 0.3 % of its instructions (ws, SILVA,
 /// ad-M4a-5).
 /// A read error is returned as the reader gives it; the caller reports it (`search_read_error`,
-/// in the running application's name), so that this function stays small. Inlined in the search's
-/// loop over every sequence of every database search, also where the error path calls it too
-/// (`x_db_cut::x_one_thread_error`).
+/// in the running application's name), so that this function stays small. `inline(always)`: the search's
+/// loop calls it for every sequence of every database search, and since
+/// `x_db_cut::x_one_thread_error` calls it too, the compiler no longer inlines it by itself.
 #[inline(always)]
 fn block_subject<'a>(
     block: &'a StageBlock<'a>,

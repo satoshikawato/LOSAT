@@ -1712,12 +1712,16 @@ mod tests {
     // and without a version, are read by every run: each report of NCBI BLAST+ shows each record
     // as its scope reads it, which LOSAT's reports model, the archive's list
     // (`report::db_subject::archive_listed`) and outfmt 0 and 5 among them (line DBID items
-    // s7wk-a11 and s7v, 2026-12-05; the Web writes outfmt 0, 6 and 7 with every run).
+    // s7wk-a11 and s7v, 2026-12-05; the Web writes outfmt 0, 6 and 7 with every run). A pair with
+    // an untitled record is read too: the outputs that make titles refuse it in the run
+    // (`run_start_tests::an_untitled_weak_pair_fails_the_outputs_that_make_titles`).
     #[test]
     fn a_weak_id_family_is_read_by_every_run() {
         let families = [
             ["gb|AB000001.1|LOCN record 0", "gb||LOCN record 2"],
             ["gb|LOCUSV.1| first", "gb|LOCUSV| no version"],
+            ["gb|AB000001.1|LOCN", "gb||LOCN record 2"],
+            ["gb|LOCUSV.1| first", "gb|LOCUSV|"],
         ];
         let strategy = ["-export_search_strategy", "s.asn"];
         let protein = "MKVLAAGIVA";

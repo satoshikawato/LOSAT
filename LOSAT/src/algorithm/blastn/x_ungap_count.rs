@@ -51,10 +51,11 @@
 //! without the walk; any other seed is walked by `extend_counted_seed` with the word it was found
 //! by (`DirectWord`), whose cells the right walk adds without reading them. `=0`: every seed is
 //! walked without a word, as before.
-//! LOSAT_X_BNFLANKS (in the strict set too): `na_scan::scan_na_lookup` asks in two stages on the
-//! same eight letters, the subject's unpacked once a word (`SeedBound::flanks`): what a seed can
-//! reach (`SeedBound::reach`) against the batch's thresholds (`SeedBound::batch_thresholds`), then,
-//! for a seed they leave, against its context's (`SeedBound::thresholds`).
+//! LOSAT_X_BNFLANKS (in the strict set too): both ask in two stages on the same eight letters, the
+//! subject's unpacked once for the seeds of a word that follow each other (`SeedBound::flanks`):
+//! what a seed can reach (`SeedBound::reach`) against the batch's thresholds
+//! (`SeedBound::batch_thresholds`, `batch_rejects`), then, for a seed they leave, against its
+//! context's (`SeedBound::thresholds`, `context_rejects`).
 
 use super::extension::UngappedData;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -266,8 +267,8 @@ static X_SEED_BOUND_REJECTED: AtomicU64 = AtomicU64::new(0);
 /// No NCBI counterpart: the seeds of LOSAT_X_BNFLANKS by their `SeedFate`, counted with the above.
 static X_SEED_FATES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-/// No NCBI counterpart: what became of a seed that `na_scan::scan_na_lookup` asked the bound for
-/// with LOSAT_X_BNFLANKS: rejected by the batch's thresholds, rejected by its context's, or
+/// No NCBI counterpart: what became of a seed that a word finder (`na_scan::scan_na_lookup`,
+/// `x_pair_seed_na::fold_na_t`) asked the bound for with LOSAT_X_BNFLANKS: rejected by the batch's thresholds, rejected by its context's, or
 /// extended.
 #[derive(Clone, Copy)]
 pub(crate) enum SeedFate {
@@ -613,6 +614,32 @@ impl SeedBound {
             gain: i64::from(a) + i64::from(b),
             loss: da.min(db),
         }
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+    /// LOSAT_X_BNFLANKS, the first question for a seed at query offset `q` (in `query`, the buffer
+    /// the extension reads): whether the `batch`'s thresholds reject it on the `flanks` of its word
+    /// (`flanks` of the word's subject offset; `None` rejects nothing), and what it can reach there,
+    /// for `context_rejects`.
+    #[inline(always)]
+    pub(crate) fn batch_rejects(
+        &self,
+        batch: SeedThresholds,
+        query: &[u8],
+        q: usize,
+        flanks: Option<Flanks>,
+    ) -> (bool, SeedReach) {
+        let reach = flanks.map_or(SeedReach::UNKNOWN, |flanks| self.reach(query, q, flanks));
+        (batch.reject(reach), reach)
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+    /// LOSAT_X_BNFLANKS, the second question, for a seed that the batch's thresholds left: whether
+    /// its context's X-drop `x_dropoff` and `cutoff` reject what it can `reach`.
+    #[inline(always)]
+    pub(crate) fn context_rejects(&self, reach: SeedReach, x_dropoff: i32, cutoff: i32) -> bool {
+        self.thresholds(x_dropoff, cutoff)
+            .is_some_and(|thresholds| thresholds.reject(reach))
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752

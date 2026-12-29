@@ -24,7 +24,8 @@
 //! `SubjectChunk` and `UngappedHit`; `scan_subject_kmers_with_ranges`, `select_mb_scan_kind`,
 //! `x_push_ungapped`, `mask_lookup_index` and `packed_kmer_at_seed_mask`). The fold of
 //! LOSAT_X_PAIRPARNA (`x_pair_seed_na.rs` `fold_na_t`) does the steps of one-hit mode with the
-//! diagonal hash, and each seed there looks up its context before the bound.
+//! diagonal hash and asks the bound with the same two functions (`SeedBound::batch_rejects`,
+//! `SeedBound::context_rejects`); its scan has looked up each seed's context before.
 //! What the scan reads is `NaScanInputs` (the batch's word finder, `prelim_subject::ScanBatch` or
 //! `special_subject`'s copy, and the chunk's own values), and what it writes is `NaScanState`, both
 //! built once per chunk. Nothing here runs on the pool.
@@ -328,15 +329,13 @@ fn extend_hit<const OBSERVED: bool>(
     let context_idx = scan.query_context_index.context_for_offset(q_off);
     let cutoff_score = scan.cutoff_scores[context_idx];
     if let (Some(bound), false) = (scan.seed_bound, off_found) {
-        let rejected = bound
-            .thresholds(scan.x_dropoff_scores[context_idx], cutoff_score)
-            .is_some_and(|thresholds| {
-                if scan.seed_batch.is_some() {
-                    thresholds.reject(reach)
-                } else {
-                    seed_rejected(x, q_off, s_off, context_idx, cutoff_score)
-                }
-            });
+        let x_dropoff = scan.x_dropoff_scores[context_idx];
+        let rejected = if scan.seed_batch.is_some() {
+            bound.context_rejects(reach, x_dropoff, cutoff_score)
+        } else {
+            bound.thresholds(x_dropoff, cutoff_score).is_some()
+                && seed_rejected(x, q_off, s_off, context_idx, cutoff_score)
+        };
         if OBSERVED && scan.seed_batch.is_some() {
             bound.note(if rejected {
                 SeedFate::Context
@@ -502,10 +501,8 @@ fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
             if let (Some((bound, batch)), false) = (bound, off_found) {
                 let flanks = *flanks
                     .get_or_insert_with(|| bound.flanks(x.search_seq_packed, s_off, x.s_len));
-                if let Some(flanks) = flanks {
-                    reach = bound.reach(scan.encoded_query_concat_blastna, q_off, flanks);
-                    rejected = batch.reject(reach);
-                }
+                (rejected, reach) =
+                    bound.batch_rejects(batch, scan.encoded_query_concat_blastna, q_off, flanks);
                 if OBSERVED && rejected {
                     bound.note(SeedFate::Batch);
                     if scan.debug_enabled {

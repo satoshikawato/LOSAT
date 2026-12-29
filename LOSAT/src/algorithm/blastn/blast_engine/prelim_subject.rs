@@ -894,6 +894,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     nucl_score_table: scan.nucl_score_table,
                     exact_ungapped: scan.exact_ungapped,
                     seed_bound: scan.seed_bound,
+                    seed_batch: scan.seed_batch,
                     diag_offset,
                     diag_hash_window: diag_hash_insert_window(
                         scan.window_size,

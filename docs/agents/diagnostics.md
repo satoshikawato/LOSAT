@@ -1953,7 +1953,7 @@ Rebuilding less:
   (`blastn/x_ungap_count.rs` `SeedBound::flanks`), and what a seed can reach on them (`reach`) is first held against
   thresholds that hold for every context: the largest X-drop with the smallest cutoff of the batch (`batch_rejects`,
   `ScanBatch::seed_batch`; of the subject where a database's sequences have cutoffs of their own). A seed they reject is
-  one that its context's would, so its context is not looked up; for a seed they leave the context's own X-drop and
+  one that its context's would, so the serial scan does not look up its context (the strips' scan has done so); for a seed they leave the context's own X-drop and
   cutoff decide (`context_rejects`), and a seed they leave too is extended. Where the smallest cutoff is not above the
   word's score the first step rejects nothing and the contexts decide; where no context can reject a seed nothing is unpacked.
   With `=0` each seed's context is looked up and its bound asked for the seed alone, both sides unpacked anew. The seeds

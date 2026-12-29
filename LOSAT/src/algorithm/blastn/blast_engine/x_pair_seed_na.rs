@@ -53,7 +53,9 @@ use super::{
 };
 use crate::algorithm::blastn::extension::UngappedData;
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup};
-use crate::algorithm::blastn::x_ungap_count::{extend_counted_seed, SeedBound};
+use crate::algorithm::blastn::x_ungap_count::{
+    extend_counted_seed, SeedBound, SeedFate, SeedThresholds,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -104,6 +106,8 @@ pub(in super::super) struct NaInputs<'a> {
     pub(in super::super) exact_ungapped: bool,
     /// `ScanBatch::seed_bound` (LOSAT_X_BNSEEDBOUND, `x_ungap_count::SeedBound`).
     pub(in super::super) seed_bound: Option<&'a SeedBound>,
+    /// `ScanBatch::seed_batch` (LOSAT_X_BNFLANKS, `SeedBound::batch_thresholds`).
+    pub(in super::super) seed_batch: Option<SeedThresholds>,
     pub(in super::super) diag_offset: isize,
     pub(in super::super) diag_hash_window: i32,
     pub(in super::super) use_array_indexing: bool,
@@ -378,6 +382,12 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
     // constants of these seeds (`s_end` adds `safe_k`).
     let x_lv = diag_hash.x_lv_on();
     let x_lv_seeds = x_diag_lv::LvSeeds::new(x.window_size > 0, safe_k, x.window_size);
+    // LOSAT_X_BNFLANKS: the subject's letters beside the word of the last seed that asked the bound,
+    // with its offset (none at first: no word starts at `u32::MAX`). Seeds come in scan order, so
+    // those of one word follow each other: all of them without `PT`, and a partition's share of them
+    // (the word's seeds of its buckets) with it.
+    let batch = x.seed_bound.zip(x.seed_batch);
+    let mut word = (u32::MAX, None);
     counts.seeds += seeds.len() as u64;
     for (x_k, seed) in seeds.iter().enumerate() {
         // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
@@ -390,7 +400,6 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
 
         // Use pre-computed cutoff score (computed once per query-subject pair)
         let cutoff_score = x.cutoff_scores[context_idx];
-
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:828-829
         let diag = kmer_start as isize - q_off0 as isize;
 
@@ -431,10 +440,34 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         let s_end_pos = s_end + diag_offset as usize;
         let off_found = false;
 
-        // LOSAT_X_BNSEEDBOUND (`NaInputs::seed_rejected`), as in `scan_na_lookup`: a
-        // seed whose exact extension cannot reach its context's cutoff gets the insert of a
-        // failed extension (below), without the walk.
-        if exact_ungapped && x.seed_rejected(q_off0, kmer_start, context_idx, cutoff_score) {
+        // LOSAT_X_BNSEEDBOUND, as in `scan_na_lookup`: a seed whose exact extension cannot reach its
+        // context's cutoff gets the insert of a failed extension (below), without the walk. With
+        // LOSAT_X_BNFLANKS the thresholds of all contexts are asked first (`batch_rejects`), then the
+        // context's (`context_rejects`); without it, or where no context can reject a seed, the
+        // context's alone (`NaInputs::seed_rejected`).
+        let rejected = if let Some((bound, thresholds)) = batch {
+            if word.0 != seed.s {
+                word = (
+                    seed.s,
+                    bound.flanks(x.search_seq_packed, kmer_start, x.s_len),
+                );
+            }
+            let query = x.encoded_query_concat_blastna;
+            let (by_batch, reach) = bound.batch_rejects(thresholds, query, q_off0, word.1);
+            let x_dropoff = x.x_dropoff_scores[context_idx];
+            let fate = if by_batch {
+                SeedFate::Batch
+            } else if bound.context_rejects(reach, x_dropoff, cutoff_score) {
+                SeedFate::Context
+            } else {
+                SeedFate::Extended
+            };
+            bound.note(fate);
+            !matches!(fate, SeedFate::Extended)
+        } else {
+            exact_ungapped && x.seed_rejected(q_off0, kmer_start, context_idx, cutoff_score)
+        };
+        if rejected {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
             part::insert_t::<PT, false, false, TRACK>(
                 diag_hash,

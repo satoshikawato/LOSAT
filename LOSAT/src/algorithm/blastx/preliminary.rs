@@ -135,6 +135,83 @@ fn save_hsp(hits: &mut Vec<PreliminaryHsp>, h: PreliminaryHsp, max: usize, heap:
     heapify(hits, 0);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:289-323,3826-3831,4107
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1664-1669,1694
+/// No NCBI counterpart (buffer reuse only): the interval tree and the DP memory of a gapped stage,
+/// kept from one subject to the next. NCBI keeps the DP memory so (`dp_mem` of a thread's
+/// `BlastGapAlignStruct`) and makes the tree for each subject. BLASTX's preliminary stage keeps one
+/// in each worker's table (`seed::Diagonals::x_gapped`; tasks that take a table each hand theirs
+/// on, `x_bx_mem::chunk_subjects_on_pool`), its ordinary traceback one for a query batch.
+///
+/// No value in it passes from one use to the next: `tree` empties the tree and its indexes and
+/// gives them the bounds of the next one, and each extension starts by clearing what the last one
+/// wrote in the DP memory (the vector kernels, `XdropScratch::reset`) or writes each cell before it
+/// reads it (the scalar port), as it must between two HSPs of one subject.
+pub(crate) struct XGapped {
+    tree: BlastIntervalTree,
+    dp: GapAlignScratch,
+}
+
+impl XGapped {
+    // No NCBI counterpart: buffer reuse only.
+    /// The scratch in `kept`, made there on first use. With `LOSAT_X_BXGAPKEEP=0` (in the strict
+    /// set: on unless `=0`) a new one in `fresh`, which the caller drops when its stage ends.
+    pub(crate) fn of<'a>(
+        kept: &'a mut Option<Box<Self>>,
+        fresh: &'a mut Option<Box<Self>>,
+    ) -> &'a mut Self {
+        static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let keep = *KEEP.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXGAPKEEP"));
+        Self::in_slot(if keep { kept } else { fresh })
+    }
+
+    // No NCBI counterpart: buffer reuse only.
+    /// The scratch in `slot`, made there on first use.
+    fn in_slot(slot: &mut Option<Box<Self>>) -> &mut Self {
+        slot.get_or_insert_with(|| {
+            if crate::utils::xstats::on() {
+                X_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Box::new(Self {
+                tree: BlastIntervalTree::new(0, 1, 0, 1),
+                dp: GapAlignScratch::new(),
+            })
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:146-170
+    /// The tree emptied, for query offsets up to `q_max` and subject offsets up to `s_max`, its
+    /// grid index of at most `cells` cells, and the DP memory.
+    pub(crate) fn start(
+        &mut self,
+        q_max: i32,
+        s_max: i32,
+        cells: usize,
+    ) -> (&mut BlastIntervalTree, &mut GapAlignScratch) {
+        if crate::utils::xstats::on() {
+            X_STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.tree.reset_with_bounds_cells(0, q_max, 0, s_max, cells);
+        (&mut self.tree, &mut self.dp)
+    }
+}
+
+// No NCBI counterpart: the counts of the line below, kept with `LOSAT_X_STATS` only.
+static X_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The `[X_STATS] BXGAPKEEP started= made=` line `main` prints at exit with `LOSAT_X_STATS`, once a
+/// gapped stage started: the gapped stages and ordinary tracebacks started, and the `XGapped` made
+/// for them (as many with `LOSAT_X_BXGAPKEEP=0`).
+// No NCBI counterpart: prints two counters; it changes no value NCBI computes.
+pub(crate) fn x_gapped_print_summary() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (started, made) = (X_STARTED.load(Relaxed), X_MADE.load(Relaxed));
+    if crate::utils::xstats::on() && started > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] BXGAPKEEP started={started} made={made}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3860-3869
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3900-3953
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4058-4087
@@ -144,7 +221,8 @@ fn save_hsp(hits: &mut Vec<PreliminaryHsp>, h: PreliminaryHsp, max: usize, heap:
 /// `Int4` length of a hard chunk shorter than the word whose seeds lie in the stored letters of
 /// its one word, `search_db_masked.rs`). `None` where NCBI's insertion of an HSP into the interval
 /// tree never ends (`BlastIntervalTree::try_add_hsp`: such a chunk's HSP out of the tree's bounds;
-/// a whole subject's HSPs lie inside them).
+/// a whole subject's HSPs lie inside them). `kept` is the worker's tree and DP memory (`XGapped`),
+/// made at its first subject with an initial hit.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gapped_observed(
     batch: &PreparedQueryBatch,
@@ -154,6 +232,7 @@ pub(crate) fn gapped_observed(
     subject_length: i32,
     initial: &[InitHsp],
     xdrop: i32,
+    kept: &mut Option<Box<XGapped>>,
     observe: &mut dyn FnMut(&PreliminaryHsp, bool),
 ) -> Result<Option<Vec<PreliminaryHsp>>> {
     gapped_observed_with(
@@ -165,6 +244,7 @@ pub(crate) fn gapped_observed(
         subject_length,
         initial,
         xdrop,
+        kept,
         observe,
     )
 }
@@ -182,6 +262,7 @@ pub(crate) fn gapped_observed_of<S: super::seed::BxScoring>(
     subject_length: i32,
     initial: &[InitHsp],
     xdrop: i32,
+    kept: &mut Option<Box<XGapped>>,
     observe: &mut dyn FnMut(&PreliminaryHsp, bool),
 ) -> Result<Option<Vec<PreliminaryHsp>>> {
     gapped_observed_with(
@@ -193,6 +274,7 @@ pub(crate) fn gapped_observed_of<S: super::seed::BxScoring>(
         subject_length,
         initial,
         xdrop,
+        kept,
         observe,
     )
 }
@@ -209,6 +291,7 @@ fn gapped_observed_with<S: super::seed::BxScoring>(
     subject_length: i32,
     initial: &[InitHsp],
     xdrop: i32,
+    kept: &mut Option<Box<XGapped>>,
     observe: &mut dyn FnMut(&PreliminaryHsp, bool),
 ) -> Result<Option<Vec<PreliminaryHsp>>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3707-3708
@@ -225,9 +308,9 @@ fn gapped_observed_with<S: super::seed::BxScoring>(
         (last.offset + last.length + 1) as i32,
         subject_length.saturating_add(1),
     );
-    let mut tree = BlastIntervalTree::new(0, q_max, 0, s_max);
-    tree.reset_with_bounds_cells(0, q_max, 0, s_max, x_grid_cells(initial.len()));
-    let mut scratch = GapAlignScratch::new();
+    let mut fresh = None;
+    let (tree, scratch) =
+        XGapped::of(kept, &mut fresh).start(q_max, s_max, x_grid_cells(initial.len()));
     let mut hits = Vec::new();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:213-227
     // hsp_num_max defaults to zero; max_hsps_per_subject is a later collector filter.
@@ -297,7 +380,7 @@ fn gapped_observed_with<S: super::seed::BxScoring>(
             options.gap_extend,
             xdrop,
             BlastpGappedAlignmentMode::Exact,
-            &mut scratch,
+            scratch,
         );
         if a.score < parameters[context].hit_cutoff {
             continue;

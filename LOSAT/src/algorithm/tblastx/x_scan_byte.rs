@@ -159,7 +159,9 @@
 //! under its own switch of the same values and CPU policy (`x_mode`). Its presence bytes are built
 //! once per table and kept with it (`x_table_presence`; blastx's `Lookup`).
 
-use crate::algorithm::tblastx::blast_aascan::{assert_scan_range_bounds, BlastOffsetPair};
+use crate::algorithm::tblastx::blast_aascan::{
+    assert_scan_range_bounds, BlastOffsetPair, XNoBase, XScanBase,
+};
 use crate::algorithm::tblastx::lookup::{
     BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
@@ -722,10 +724,11 @@ fn x_scan_byte_if_read() -> Option<XScanByte> {
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): `s_blast_aa_scan_subject_one_range` for a table that `fits`
 /// (see the module text). Same arguments, same result, same `s_range`; `presence` is
 /// `presence_bytes(lookup)` and `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
-/// Not inlined: the switch-off scan of `x_scan_unit` keeps its code. Blastx's direct loop calls it
+/// Its body, `x_scan_one_range_byte_at`, is not inlined: the switch-off scan of `x_scan_unit` keeps
+/// its code. Blastx's direct loop calls it
 /// too (LOSAT_X_BXSCANBYTE). The call's held block is made in place, in a variable of its list
 /// entry's type (`x_list_offsets`), and is not moved.
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn x_scan_one_range_byte(
     mode: XScanByte,
     lookup: &BlastAaLookupTable,
@@ -734,6 +737,33 @@ pub(crate) fn x_scan_one_range_byte(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+) -> i32 {
+    x_scan_one_range_byte_at(
+        mode,
+        lookup,
+        presence,
+        subject,
+        offset_pairs,
+        array_size,
+        s_range,
+        XNoBase,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
+/// `x_scan_one_range_byte` with `base` added to every subject offset it writes (`XScanBase`; the
+/// scans of TBLASTX's unit path, `x_scan_bf.rs` `x_scan_subject_byte`).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn x_scan_one_range_byte_at<B: XScanBase>(
+    mode: XScanByte,
+    lookup: &BlastAaLookupTable,
+    presence: &XPresence,
+    subject: &[u8],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: B,
 ) -> i32 {
     let table = XByteTable::new(lookup, presence);
     let mut positions;
@@ -745,7 +775,7 @@ pub(crate) fn x_scan_one_range_byte(
         positions = XScanHeldOf::<u16>::new(table);
         XScanHeldRef::Positions(&mut positions)
     };
-    x_scan_one_range_held(mode, subject, offset_pairs, array_size, s_range, held)
+    x_scan_one_range_held_at(mode, subject, offset_pairs, array_size, s_range, held, base)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
@@ -757,7 +787,7 @@ pub(crate) fn x_scan_one_range_byte(
 /// block was made: `x_list_offsets`) chooses the code of the call, `scan::<u16>` or
 /// `scan::<XOff>`; both give the same values with every form (a `held` made for the AVX2 forms and
 /// scanned with the plain loops runs their code on its subject offsets).
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn x_scan_one_range_held(
     mode: XScanByte,
     subject: &[u8],
@@ -766,10 +796,36 @@ pub(crate) fn x_scan_one_range_held(
     s_range: &mut [i32; 3],
     held: &mut XScanHeldRef<'_, '_>,
 ) -> i32 {
+    x_scan_one_range_held_at(
+        mode,
+        subject,
+        offset_pairs,
+        array_size,
+        s_range,
+        held,
+        XNoBase,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
+/// `x_scan_one_range_held` with `base` added to every subject offset it writes (`XScanBase`). A held
+/// block's list names its words with the base of the call that listed them, so a `held` that goes
+/// from call to call is scanned with one base (`XNoBase`; `x_scan_one_range_byte_at` makes a new
+/// one for each call).
+#[inline(never)]
+fn x_scan_one_range_held_at<B: XScanBase>(
+    mode: XScanByte,
+    subject: &[u8],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    held: &mut XScanHeldRef<'_, '_>,
+    base: B,
+) -> i32 {
     let avx2 = mode == XScanByte::On { avx2: true };
     match (mode, held) {
         (XScanByte::Off, _) => unreachable!("x_scan_one_range_byte with the switch off"),
-        (_, XScanHeldRef::Positions(held)) => scan::<u16>(
+        (_, XScanHeldRef::Positions(held)) => scan::<u16, B>(
             avx2,
             x_chain_run(),
             x_list_step(),
@@ -778,8 +834,9 @@ pub(crate) fn x_scan_one_range_held(
             array_size,
             s_range,
             held,
+            base,
         ),
-        (_, XScanHeldRef::Offsets(held)) => scan::<XOff>(
+        (_, XScanHeldRef::Offsets(held)) => scan::<XOff, B>(
             avx2,
             x_chain_run(),
             x_list_step(),
@@ -788,6 +845,7 @@ pub(crate) fn x_scan_one_range_held(
             array_size,
             s_range,
             held,
+            base,
         ),
     }
 }
@@ -938,9 +996,10 @@ fn x_copy_hold() -> bool {
 /// `run`, LOSAT_X_CHAINRUN; their list by masks when `step`, LOSAT_X_LISTSTEP) on the table and
 /// presence bytes of `held` (`XByteTable`); the block where it stops is kept in `held`, and
 /// copied on from there when this call resumes it. `T` is the list entry (`XCand`;
-/// LOSAT_X_COPYHOLD).
+/// LOSAT_X_COPYHOLD). `base` is added once a block to the subject offset of its first word, from
+/// which both stages name the block's words, so no candidate and no hit pays for it.
 #[allow(clippy::too_many_arguments)]
-fn scan<T: XCand>(
+fn scan<T: XCand, B: XScanBase>(
     avx2: bool,
     run: bool,
     step: bool,
@@ -949,6 +1008,7 @@ fn scan<T: XCand>(
     array_size: i32,
     s_range: &mut [i32; 3],
     held: &mut XScanHeldOf<'_, T>,
+    base: B,
 ) -> i32 {
     if s_range[1] > s_range[2] {
         return 0;
@@ -989,6 +1049,8 @@ fn scan<T: XCand>(
     }
     while block_first <= s_last {
         let block_last = s_last.min(block_first + X_BLOCK - 1);
+        // The block's first word as the list and the pairs name it.
+        let block_named = block_first + base.get() as usize;
         if first == 0 {
             let letters = &subject[block_first..block_last + 3];
             held.n = candidates_any(
@@ -998,7 +1060,7 @@ fn scan<T: XCand>(
                 presence,
                 &mut held.index,
                 &mut held.cand,
-                block_first,
+                block_named,
             );
         }
         // SAFETY: every candidate copied is an index whose byte is 1 in `presence`, the presence
@@ -1017,19 +1079,19 @@ fn scan<T: XCand>(
                 dest,
                 held,
                 first,
-                block_first,
+                block_named,
                 totalhits,
                 array_size,
             )
         };
         if let Some(s_off) = stop {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-            s_range[1] = s_off as i32;
+            s_range[1] = (s_off - base.get()) as i32;
             // The word's place among the block's candidates (which ascend), for the next call.
             // SAFETY: `cand[..n]` was written by the candidate stage.
             let cand = unsafe { &*(&held.cand[..held.n] as *const [MaybeUninit<T>] as *const [T]) };
             held.next =
-                cand.partition_point(|&c| c.word(block_first) < s_off as usize - block_first);
+                cand.partition_point(|&c| c.word(block_named) < s_off as usize - block_named);
             held.block_first = block_first;
             held.at = held_at(subject, s_range);
             return total;

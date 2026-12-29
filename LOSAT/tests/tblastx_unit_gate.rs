@@ -1,18 +1,17 @@
-//! `LOSAT_X_PAIRPARGATE` on whole runs of the binary: the unit path (`x_pair_par.rs`) runs only
-//! for a batch where it is expected to be faster than the reference frame loop
-//! (`units_gain` in `src/algorithm/tblastx/x_pair_par.rs`): a reference diagonal table of 2^18
-//! cells or more, or at one thread a translated batch of 5,000 letters or more
-//! (`LOSAT_X_PAIRPARN1`; at several threads too with `LOSAT_X_TBXFEWGROUPS`), or several threads
-//! and one subject with more than one and a half thread's share of the bases, or a lookup threshold
-//! below the default (13). Other batches run
-//! the reference loop ("fallback: cost").
+//! Which query batches TBLASTX searches on its unit path (`decide` in
+//! `src/algorithm/tblastx/x_pair_par.rs`): every batch, whatever its length, the thread count, the
+//! lookup threshold, the matrix and the subjects, except those of a gate or a guard. The gates
+//! keep the reference frame loop for the diagnostics, for `-window_size 0`, for `-lcase_masking`
+//! with a lower-case subject, for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`), for the two
+//! scan-chunk variables (`LOSAT_TBLASTX_PARALLEL_CHUNKS` at two or more threads) and for threaded
+//! Wasm with a subject of more than one chunk.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-505
-//! The switch is in the strict set (on unless `LOSAT_X_PAIRPARGATE=0`). Both paths give NCBI's list
-//! of each subject (module doc of x_pair_par.rs), so the switch may not change a report. The tests
-//! compare the reports of the default (the gate on) and of `LOSAT_X_PAIRPARGATE=0`, and read
-//! `[X_STATS] PAIRPAR ... fallback_cost=` and `units=` to see which path ran. `LOSAT_X_PAIRPARN1=0`
-//! keeps the one-thread line at a table of 2^18 cells, as before that switch.
+//! Both paths give NCBI's list of each subject (module doc of x_pair_par.rs), so a report may not
+//! depend on the path. The tests compare the default's reports with those of the reference frame
+//! loop (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1`, a gate) and read `[X_STATS] PAIRPAR ... units=` and
+//! `fallback_gate=` to see which path ran. That reports equal NCBI's is the business of the TBLASTX
+//! fixtures.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -93,7 +92,7 @@ fn pieces(dir: &Path) -> PathBuf {
     file
 }
 
-/// The report (`-outfmt 6`) and the counters of `[X_STATS] PAIRPAR`: (units, fallback_cost).
+/// The report (`-outfmt 6`) and the counters of `[X_STATS] PAIRPAR`: (units, fallback_gate).
 fn tblastx(
     query: &Path,
     subject: &Path,
@@ -129,119 +128,185 @@ fn tblastx(
             .parse()
             .unwrap()
     };
-    (output.stdout, field("units="), field("fallback_cost="))
+    (output.stdout, field("units="), field("fallback_gate="))
 }
 
-const GATE_OFF: (&str, &str) = ("LOSAT_X_PAIRPARGATE", "0");
+/// The reference frame loop, for every batch.
+const REFERENCE: (&str, &str) = ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1");
 
-/// The one-thread line of the gate at 2^18 cells, as before `LOSAT_X_PAIRPARN1`.
-const N1_OFF: (&str, &str) = ("LOSAT_X_PAIRPARN1", "0");
-const FEW_OFF: (&str, &str) = ("LOSAT_X_TBXFEWGROUPS", "0");
-
-/// The reports with the gate (the default) and without it (`=0`) are the same; returns
-/// (units, fallback_cost) with it.
-fn with_and_without(query: &Path, subject: &Path, threads: u32, extra: &[&str]) -> (u64, u64) {
-    with_and_without_switches(query, subject, threads, extra, &[])
+/// The report (`-outfmt 6`) of the default, without a diagnostics variable: LOSAT_X_STATS clears the
+/// units' diagonal table before every unit, the default keeps it (`XScratch::table`).
+fn plain(query: &Path, subject: &Path, threads: u32, extra: &[&str]) -> Vec<u8> {
+    let output = losat(&[])
+        .arg("tblastx")
+        .arg("-query")
+        .arg(query)
+        .arg("-subject")
+        .arg(subject)
+        .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
+        .args(extra)
+        .output()
+        .expect("run LOSAT");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "threads {threads}: {stderr}");
+    output.stdout
 }
 
-/// As `with_and_without`, the gate's arm with `switches`.
-fn with_and_without_switches(
+/// The default's report at each of `threads` is the reference frame loop's, with and without
+/// LOSAT_X_STATS, and its units ran. Returns the report.
+fn units_give_the_reference_report(
     query: &Path,
     subject: &Path,
-    threads: u32,
+    threads: &[u32],
     extra: &[&str],
-    switches: &[(&str, &str)],
-) -> (u64, u64) {
-    let (reference, units_without, cost_without) =
-        tblastx(query, subject, threads, extra, &[GATE_OFF]);
-    assert!(
-        reference.iter().filter(|&&b| b == b'\n').count() > 5,
-        "the search finds hits"
-    );
-    assert!(units_without > 0, "without the gate the units run");
-    assert_eq!(cost_without, 0);
-    let (report, units, cost) = tblastx(query, subject, threads, extra, switches);
-    assert!(
-        report == reference,
-        "threads {threads} {}: the report differs with the gate",
-        query.display()
-    );
-    (units, cost)
+) -> Vec<u8> {
+    let (reference, units, gate) = tblastx(query, subject, 1, extra, &[REFERENCE]);
+    assert_eq!((units, gate), (0, 1), "the reference frame loop");
+    for &threads in threads {
+        let what = format!("{} {extra:?} threads {threads}", query.display());
+        let (report, units, gate) = tblastx(query, subject, threads, extra, &[]);
+        assert!(report == reference, "{what}: the report differs");
+        assert!(units > 0, "{what}: no unit ran");
+        assert_eq!(gate, 0, "{what}");
+        let report = plain(query, subject, threads, extra);
+        assert!(report == reference, "{what}: the plain report differs");
+    }
+    reference
 }
 
-// A short query (about 12,000 letters, a diagonal table of 2^14 cells) against many short subjects:
-// the units at one thread (the reference loop with `LOSAT_X_PAIRPARN1=0`), and at several threads
-// (the reference loop with `LOSAT_X_TBXFEWGROUPS=0`).
+// Short queries (600 and 2,000 letters) against many short subjects and against one genome, at the
+// default threshold, below it, and with another matrix.
 #[test]
-fn a_short_query_against_short_subjects_takes_the_units_at_one_thread() {
+fn a_short_query_takes_the_units() {
     let dir = temp_dir("short");
-    let q = query(&dir, "MjeNMV.fasta", 6_000);
     let set = pieces(&dir);
-    let (units, cost) = with_and_without(&q, &set, 1, &[]);
-    assert!(units > 0);
-    assert_eq!(cost, 0);
-    assert_eq!(
-        with_and_without_switches(&q, &set, 1, &[], &[N1_OFF]),
-        (0, 1)
-    );
-    for threads in [2, 4] {
-        let (units, cost) = with_and_without(&q, &set, threads, &[]);
-        assert!(units > 0, "threads {threads}");
-        assert_eq!(cost, 0, "threads {threads}");
+    let genome = fasta("PemoMJNVA.fasta");
+    for length in [300, 1_000] {
+        let q = query(&dir, "MelaMJNV.fasta", length);
+        for extra in [&[][..], &["-threshold", "11"], &["-matrix", "BLOSUM45"]] {
+            for subject in [&set, &genome] {
+                let report = units_give_the_reference_report(&q, subject, &[1, 2, 8], extra);
+                assert!(!report.is_empty(), "{length} {extra:?}: no hits");
+            }
+        }
+    }
+}
+
+// Queries of 6 kb (12,000 letters) and of 70 kb (a reference table of 2^18 cells).
+#[test]
+fn a_longer_query_takes_the_units() {
+    let dir = temp_dir("longer");
+    let set = pieces(&dir);
+    let q = query(&dir, "MjeNMV.fasta", 6_000);
+    for subject in [&set, &fasta("PemoMJNVA.fasta")] {
+        let report = units_give_the_reference_report(&q, subject, &[1, 2, 4], &[]);
+        assert!(!report.is_empty());
+    }
+    let q = query(&dir, "MelaMJNV.fasta", 70_000);
+    assert!(!units_give_the_reference_report(&q, &set, &[1], &[]).is_empty());
+}
+
+// Batches with little or nothing to search: a query with no word of three codons, one of N alone,
+// each by itself and before a query with hits, and a subject too short to search. The exit code
+// and the report are those of the reference frame loop.
+#[test]
+fn a_batch_with_nothing_to_search_ends_as_on_the_reference_loop() {
+    let dir = temp_dir("nothing");
+    let hits = letters("MelaMJNV.fasta")[..300].to_vec();
+    let long = record("hits", &hits);
+    let set = pieces(&dir);
+    let tiny = dir.join("tiny.fna");
+    std::fs::write(&tiny, ">tiny\nACGTACG\n").unwrap();
+    let run = |q: &Path, s: &Path, threads: &str, switches: &[(&str, &str)]| {
+        let output = losat(switches)
+            .arg("tblastx")
+            .arg("-query")
+            .arg(q)
+            .arg("-subject")
+            .arg(s)
+            .args(["-outfmt", "7", "-num_threads", threads])
+            .output()
+            .expect("run LOSAT");
+        (output.status.code(), output.stdout, output.stderr)
+    };
+    let q = dir.join("q.fna");
+    for head in ["ACGTACG", "AC", &"N".repeat(200), &"N".repeat(5)] {
+        for tail in ["", &long] {
+            std::fs::write(&q, format!(">head\n{head}\n{tail}")).unwrap();
+            if !tail.is_empty() {
+                // The units take the batch, not the frame loop.
+                let (_, units, gate) = tblastx(&q, &set, 1, &[], &[]);
+                assert_eq!((units > 0, gate), (true, 0), "{} letters", head.len());
+            }
+            for subject in [&set, &tiny] {
+                let reference = run(&q, subject, "1", &[REFERENCE]);
+                for threads in ["1", "2", "8"] {
+                    assert!(
+                        run(&q, subject, threads, &[]) == reference,
+                        "{} letters {:.1}, {} more, {}, threads {threads}",
+                        head.len(),
+                        head,
+                        tail.len(),
+                        subject.display()
+                    );
+                }
+            }
+        }
+    }
+}
+
+// Two of the gates: the one-hit word finder and a subject with lower-case masking run in the
+// reference frame loop.
+#[test]
+fn the_gates_keep_the_reference_loop() {
+    let dir = temp_dir("gates");
+    let q = query(&dir, "MelaMJNV.fasta", 1_000);
+    let subject = dir.join("lower.fna");
+    let mut bases = letters("MelaMJNV.fasta")[..3_000].to_vec();
+    bases[1_200..1_500].make_ascii_lowercase();
+    std::fs::write(&subject, record("lower", &bases)).unwrap();
+    for extra in [&["-window_size", "0"][..], &["-lcase_masking"]] {
+        for threads in [1, 4] {
+            let (report, units, gate) = tblastx(&q, &subject, threads, extra, &[]);
+            assert!(!report.is_empty(), "{extra:?} threads {threads}: no hits");
+            assert_eq!((units, gate), (0, 1), "{extra:?} threads {threads}");
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1434-1443
+// A database whose alias file says LENGTH 0 has the word cutoffs of each subject. The rows
+// db.cnt.l0txr.tx and .tx.e1 of the database manifest hold NCBI's reports, which the units give
+// now; the two-hit word finder of the frame loop reads the same cutoffs.
+#[test]
+fn the_frame_loop_reads_each_subjects_cutoffs() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let run = |evalue: &str, switches: &[(&str, &str)]| {
+        let output = losat(&[&[("LOSAT_X_STATS", "1")], switches].concat())
+            .arg("tblastx")
+            .arg("-query")
+            .arg(tests.join("taxfilter/q.fna"))
+            .arg("-db")
+            .arg(tests.join("dbcounts/l0txr"))
+            .args(["-evalue", evalue, "-num_threads", "1"])
+            .args(["-outfmt", "6 std score"])
+            .output()
+            .expect("run LOSAT");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{stderr}");
+        let line = stderr
+            .lines()
+            .find(|line| line.starts_with("[X_STATS] PAIRPAR "))
+            .unwrap_or_else(|| panic!("no PAIRPAR counters:\n{stderr}"));
+        (output.stdout, line.contains(" units=0 "))
+    };
+    for evalue in ["10", "1"] {
+        let (report, frame_loop) = run(evalue, &[]);
+        assert!(!report.is_empty() && !frame_loop, "-evalue {evalue}");
         assert_eq!(
-            with_and_without_switches(&q, &set, threads, &[], &[FEW_OFF]),
-            (0, 1),
-            "threads {threads}, =0"
+            run(evalue, &[REFERENCE]),
+            (report, true),
+            "-evalue {evalue}"
         );
     }
-}
-
-// A query of 1,500 bases (about 3,000 letters, below the one-thread line) keeps the reference loop
-// at one thread.
-#[test]
-fn a_query_below_the_one_thread_line_takes_the_reference_loop() {
-    let dir = temp_dir("below");
-    let q = query(&dir, "MjeNMV.fasta", 1_500);
-    let set = pieces(&dir);
-    assert_eq!(with_and_without(&q, &set, 1, &[]), (0, 1));
-}
-
-// Below the default threshold the gate does not act: the same search keeps the units.
-#[test]
-fn a_threshold_below_the_default_keeps_the_units() {
-    let dir = temp_dir("threshold");
-    let q = query(&dir, "MjeNMV.fasta", 6_000);
-    let set = pieces(&dir);
-    let (units, cost) = with_and_without(&q, &set, 1, &["-threshold", "12"]);
-    assert!(units > 0);
-    assert_eq!(cost, 0);
-}
-
-// The same query against one genome: the units at one thread (the reference loop with
-// `LOSAT_X_PAIRPARN1=0`) and at several (where they split the subject over the pool).
-#[test]
-fn one_long_subject_keeps_the_units() {
-    let dir = temp_dir("one");
-    let q = query(&dir, "MjeNMV.fasta", 6_000);
-    let genome = fasta("PemoMJNVA.fasta");
-    assert_eq!(
-        with_and_without_switches(&q, &genome, 1, &[], &[N1_OFF]),
-        (0, 1)
-    );
-    for threads in [1, 2, 4] {
-        let (units, cost) = with_and_without(&q, &genome, threads, &[]);
-        assert!(units > 0, "threads {threads}");
-        assert_eq!(cost, 0, "threads {threads}");
-    }
-}
-
-// A query of 70 kb (a table of 2^18 cells) keeps the units at one thread.
-#[test]
-fn a_long_query_keeps_the_units() {
-    let dir = temp_dir("long");
-    let q = query(&dir, "MelaMJNV.fasta", 70_000);
-    let set = pieces(&dir);
-    let (units, cost) = with_and_without(&q, &set, 1, &[]);
-    assert!(units > 0);
-    assert_eq!(cost, 0);
 }

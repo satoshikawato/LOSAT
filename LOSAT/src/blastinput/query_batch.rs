@@ -1405,7 +1405,7 @@ impl SubjectFinds {
                     return Err(RefusedFind {
                         query: None,
                         error,
-                        found: resolved,
+                        found: Box::new(resolved),
                         made_title: true,
                     });
                 }
@@ -1517,7 +1517,7 @@ impl SubjectFinds {
             return Err(RefusedFind {
                 query: Some(item),
                 error,
-                found: resolved,
+                found: Box::new(resolved),
                 made_title: true,
             });
         }
@@ -1526,7 +1526,7 @@ impl SubjectFinds {
             Some((query, named)) => Err(RefusedFind {
                 query,
                 error: crate::seqid::id_scope::subject_find_refusal(&named, program),
-                found: resolved,
+                found: Box::new(resolved),
                 made_title: false,
             }),
         }
@@ -1593,7 +1593,7 @@ pub(crate) struct RefusedFind {
     /// LOSAT's refusal (`id_scope::subject_find_refusal`).
     pub(crate) error: anyhow::Error,
     /// The records found besides the refused ones.
-    pub(crate) found: SubjectFinds,
+    pub(crate) found: Box<SubjectFinds>,
     /// Whether it is a refusal of a title that a report makes (`FoundWriter::makes_titles`): the
     /// other reports of the call do not refuse it.
     pub(crate) made_title: bool,
@@ -4005,7 +4005,7 @@ impl QueryBatches {
                     query if query == first.1 || (refused.made_title && others) => {
                         Err(refused.error)
                     }
-                    query => Ok((refused.found, Some((query, refused.error)))),
+                    query => Ok((*refused.found, Some((query, refused.error)))),
                 },
             }
         };

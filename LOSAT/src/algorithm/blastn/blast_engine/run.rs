@@ -3253,14 +3253,21 @@ pub(super) fn x_bn_ext_first() -> bool {
 /// every value are the same. `packed`: the table's head is packed (`x_reach!` marks the packed
 /// heads' scans, own side, and the scans of other heads and of tables with chains, reference side,
 /// when the run records, `ScanBatch::x_reach_recording`: a test for every chunk, no call).
-pub(super) fn x_bn_scan_tile(packed: bool, x_reach_recording: bool) -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));
-    if on && x_reach_recording {
+#[inline]
+pub(super) fn x_bn_scan_tile(scan: &prelim_subject::ScanBatch<'_>, packed: bool) -> bool {
+    let on = scan.x_scan_tile;
+    if on && scan.x_reach_recording {
         crate::utils::xreach::x_reach!("LOSAT_X_BNSCANTILE", packed);
     }
     on && packed
 }
+
+/// The switch of `x_bn_scan_tile`, which a batch reads once (`ScanBatch::x_scan_tile`).
+fn x_bn_scan_tile_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"))
+}
+
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
 /// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
 /// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its

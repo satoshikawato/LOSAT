@@ -65,7 +65,6 @@ pub(super) struct PairExtendInputs<'a> {
     pub(super) small_na_word: &'a Option<SmallNaWord<'a>>,
     pub(super) subject_masked: bool,
     pub(super) search_seq_packed: &'a [u8],
-    pub(super) x_hit_prefetch: bool,
     pub(super) s_len: usize,
     pub(super) chunk: &'a SubjectChunk,
     pub(super) diag_offset: isize,
@@ -211,7 +210,6 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         small_na_word,
         subject_masked,
         search_seq_packed,
-        x_hit_prefetch,
         s_len,
         chunk,
         diag_offset,
@@ -302,7 +300,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
     let offset_pairs = &offset_pairs[..hitsfound];
     // EXPERIMENT (LOSAT_X_MBHITPF): the pairs from the one `X_HIT_AHEAD` places on, none without
     // the prefetch: one test per pair, whether its later pair is there.
-    let later_pairs = if x_hit_prefetch {
+    let later_pairs = if scan.x_hit_prefetch {
         offset_pairs.get(X_HIT_AHEAD..).unwrap_or(&[])
     } else {
         &[]

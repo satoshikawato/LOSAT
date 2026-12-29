@@ -10033,6 +10033,7 @@ fn check_batch_found_queries(
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &found_record,
         letters: &other_letters,
+        domain: &crate::report::query_bioseq::no_domain,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -12589,7 +12590,7 @@ fn write_reports_untimed(
                 letters,
                 (
                     subjects.parsed,
-                    database::prefetch_format(output_formats),
+                    database::loads_format(output_formats),
                     &found_writers(output_formats, false),
                 ),
                 (

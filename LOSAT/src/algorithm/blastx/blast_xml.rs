@@ -1214,7 +1214,8 @@ pub(super) type ScopesOfRead<'a> =
 /// batch yet) the read adds the batches to the scopes of the queries, `checks_titles` as
 /// `scan_queries` does. Where the scopes note the run's ids (`shown_ids::ShownIds`) and a query has the id
 /// of one of a batch before, whose ids the read no longer holds, it reads the file a second time, told of
-/// those queries (`QueryScopes::reads_twice`): no other run keeps the ids of its queries for them.
+/// those queries (`QueryScopes::reads_twice`): no other run keeps the ids of its queries for them. A
+/// `-subject` run in which no record is found as a query is not read again.
 ///
 /// `file` is the query file the search reads (`-query`, a regular file, named `query` in NCBI's
 /// error when its position cannot be read or set): the read takes it and gives it back with the

@@ -902,7 +902,7 @@ impl<'r> QueryEntry<'r> {
     /// length `GetLength`'s of an id without a Bioseq (`GetSequenceLength` gives
     /// `kInvalidSeqPos`), its residue type the scope's for an id that nothing holds
     /// (`unheld_id_nucleotide`).
-    fn unresolved(id: &ParsedSeqId, believe: bool, database: Option<&SeqDb>) -> Self {
+    pub(super) fn unresolved(id: &ParsedSeqId, believe: bool, database: Option<&SeqDb>) -> Self {
         let ids = std::slice::from_ref(id);
         QueryEntry {
             sequence: QuerySequence::Unresolved,
@@ -7729,26 +7729,21 @@ pub(crate) fn bioseq_titles(
         .map_err(crate::writedb::asn_source::LoneTitleEnd::reason)
 }
 
-/// Whether two Bioseqs of `index`, which hold the Seq-ids `ids` (one each), share a key otherwise
-/// than as versions of accessions of one type, with nothing but the version beside the accession.
+/// Whether two Bioseqs of `index`, which hold the Seq-ids `ids` (one each), can share a key
+/// otherwise than as versions of one accession: not where every id is an accession with a version
+/// and nothing else, all of one type, and no two are the same.
 fn shares_beyond_versions<'i>(
     index: &ScopeIndex,
-    ids: impl Iterator<Item = &'i ParsedSeqId>,
+    mut ids: impl Iterator<Item = &'i ParsedSeqId>,
 ) -> bool {
-    if !index.shares_key() {
-        return false;
-    }
     let mut types = 0u32;
-    let mut shared = ids.filter(|id| index.shares_key_of(id));
-    shared.any(|id| {
+    let mut version_alone = |id: &ParsedSeqId| {
         types |= 1 << id.alternative();
         let plain =
             |text: &crate::seqid::model::TextseqId| text.name.is_none() && text.release.is_none();
-        !(types.is_power_of_two()
-            && is_acc_ver(id)
-            && id.textseq().is_some_and(plain)
-            && !index.shares_own_key(id))
-    })
+        types.is_power_of_two() && is_acc_ver(id) && id.textseq().is_some_and(plain)
+    };
+    index.shares_key() && (index.shares_own_key() || !ids.all(&mut version_alone))
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1264, 1407-1410, 3928

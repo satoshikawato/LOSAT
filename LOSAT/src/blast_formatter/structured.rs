@@ -1264,8 +1264,12 @@ impl Document {
                 held: &held_rows,
                 own: &rows,
             });
-            let mut rest =
-                held_values.entries(&self.held_iters, &earlier, &subject_bioseqs, believe);
+            let mut rest = held_values.entries(
+                &self.held_iters,
+                &earlier,
+                &subject_bioseqs,
+                (believe, inputs.database.is_some()),
+            );
             rest.extend(earlier.entries(&[], &rest, believe));
             // The query data source of the scope holds the held reports' and the earlier
             // objects' query Bioseqs, which the lookups of the replay ask first (`query_bioseqs`).
@@ -1316,8 +1320,12 @@ impl Document {
                 held: &held_rows,
                 own: &rows,
             });
-            let mut rest =
-                held_values.entries(&self.held_iters, &earlier, &subject_bioseqs, believe);
+            let mut rest = held_values.entries(
+                &self.held_iters,
+                &earlier,
+                &subject_bioseqs,
+                (believe, inputs.database.is_some()),
+            );
             rest.extend(earlier.entries(&entries, &rest, believe));
             rest.extend(unshown);
             (entries, rest, located)
@@ -3728,8 +3736,8 @@ impl HeldValues {
     /// object's scope, after its own ([`HeldQuery`]): of the earlier objects' query Bioseqs
     /// `earlier` or of the `-subject` Bioseqs `subjects` (each that holds the location's Seq-id:
     /// the flush's lookup may take another than its object's did, cells `e1` to `e3` of review 9
-    /// M-9); none for a database's sequence, nor for a query Bioseq that is the flushing object's
-    /// own. A held query location of a `-subject` Bioseq is a query at its location (`QueryEntry::at_location`) whatever the
+    /// M-9) or a location that none holds; none for a database's sequence (`database`), nor for a
+    /// query Bioseq that is the flushing object's own. A held query location of a `-subject` Bioseq is a query at its location (`QueryEntry::at_location`) whatever the
     /// flushing object's queries are (locations, Bioseqs, or none at an Error object): NCBI's
     /// query data source holds no Bioseq of a location, and the lookups find it through the
     /// `-subject` Bioseq that its location took (`ScopeBioseqs::locations_holding`; rows
@@ -3740,7 +3748,7 @@ impl HeldValues {
         held: &[HeldReport<'_>],
         earlier: &EarlierQueries<'v>,
         subjects: &[Bioseq<'v>],
-        believe: bool,
+        (believe, database): (bool, bool),
     ) -> Vec<QueryEntry<'v>> {
         let kept = held.iter().filter_map(|report| match &report.set {
             HeldSet::Kept { query, .. } => Some((query, report.query.location.as_deref())),
@@ -3754,6 +3762,11 @@ impl HeldValues {
                     continue;
                 }
                 HeldQuery::Subject { taken, holders } => (taken, holders),
+                // A location that no `-subject` Bioseq holds.
+                HeldQuery::None if !database => {
+                    entries.extend(location.map(|id| QueryEntry::unresolved(id, believe, None)));
+                    continue;
+                }
                 HeldQuery::None => continue,
             };
             let others = holders.iter().filter(|&at| at != taken);
@@ -5154,11 +5167,12 @@ fn made_at_error<'q>(
     let subject_bioseqs = (head.subjects.as_ref())
         .map(Subject::bioseqs)
         .unwrap_or_default();
-    let mut queries = values.entries(&reports, earlier, &subject_bioseqs, head.believe);
-    queries.extend(earlier.entries(&[], &queries, head.believe));
     // An Error object has no queries and no Seq-aligns of its own.
     let inputs = head.object_inputs(run, false);
     let database = inputs.database.is_some();
+    let believe = (head.believe, database);
+    let mut queries = values.entries(&reports, earlier, &subject_bioseqs, believe);
+    queries.extend(earlier.entries(&[], &queries, head.believe));
     let load_names = super::tabular::load_names(database, &queries, &[], &[], inputs.seq_ids)
         || held_load_names(database, &reports);
     // With the table of the flush's lookups (`table`), whose numbers its binds and the rows of

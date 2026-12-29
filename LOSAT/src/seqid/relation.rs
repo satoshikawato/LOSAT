@@ -737,7 +737,7 @@ pub(crate) struct ScopeIndex {
     held: Box<[u8]>,
     width: u8,
     /// Bit 0: a Bioseq with a name and no accession was added; bit 1: with a name and an
-    /// accession (`name_kind_bit`).
+    /// accession (`name_kind_bit`); bit 2: two with one own key (`shares_own_key`).
     name_kinds: u8,
     /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
     /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
@@ -985,9 +985,14 @@ impl ScopeIndex {
         mut note: impl FnMut(u64),
     ) {
         let held = held_by(item);
+        let mut shared = false;
         for &key in own {
-            self.insert_noting(key, held, &mut note);
+            self.insert_noting(key, held, &mut |key| {
+                shared = true;
+                note(key);
+            });
         }
+        self.name_kinds |= u8::from(shared) << 2;
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
         if name_kind & 1 != 0 {
@@ -1023,18 +1028,9 @@ impl ScopeIndex {
         self.entries().any(|(_, held)| held & 1 == 1)
     }
 
-    /// Whether two Bioseqs added have a key of `id`, own or weak ([`index_keys`]).
-    pub(crate) fn shares_key_of(&self, id: &ParsedSeqId) -> bool {
-        let mut shared = false;
-        index_keys(id, |key| {
-            shared |= self.get(key).is_some_and(|held| held & 1 == 1)
-        });
-        shared
-    }
-
-    /// Whether two Bioseqs added have an own key of `id` ([`OwnKeys`]).
-    pub(crate) fn shares_own_key(&self, id: &ParsedSeqId) -> bool {
-        (OwnKeys::of(id).keys().iter()).any(|&key| self.get(key).is_some_and(|held| held & 1 == 1))
+    /// Whether two Bioseqs added have an own key alike ([`OwnKeys`]), or may (`extend`).
+    pub(crate) fn shares_own_key(&self) -> bool {
+        self.name_kinds & 0b100 != 0
     }
 
     /// Whether a Bioseq other than `item` has a key of `id` ([`met_keys`]).
@@ -1288,7 +1284,8 @@ impl ScopeIndex {
     /// Adds the Bioseqs of `other`, each numbered `offset` after its number there (`offset` not
     /// below a Bioseq of this data source).
     fn extend(&mut self, other: &ScopeIndex, offset: usize) {
-        self.name_kinds |= other.name_kinds;
+        // Whether the two share an own key is not asked: they may.
+        self.name_kinds |= other.name_kinds | 0b100;
         self.only_name_trees |= other.only_name_trees;
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));

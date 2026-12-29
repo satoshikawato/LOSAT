@@ -3469,13 +3469,15 @@ fn search(
             .map(|batch| batch.searched)
             .filter(|searched| !searched.is_empty() && searched.end <= results.len())
             .collect();
-        let mut prefetch_stop = if let Some(database) = database.filter(|_| first_prefetches) {
+        let stopping = prefetch.stopping();
+        let asks_stop = first_number.is_some() && stopping.prefetches_subjects();
+        let mut prefetch_stop = if let Some(database) = database.filter(|_| asks_stop) {
             super::database::prefetch_stop(
                 &database.db,
                 &titles,
                 &results,
                 &spans,
-                (prefetch, resolved.gapped, pssm.is_some()),
+                (stopping, resolved.gapped, pssm.is_some()),
                 &batch_scope,
             )
             .filter(|(span, _)| {
@@ -3486,6 +3488,7 @@ fn search(
         } else {
             None
         };
+        prefetch.refuse_later_stop(database, prefetch_stop.as_ref())?;
         if let Some((span, _)) = &prefetch_stop {
             failed = Some((
                 span.clone(),
@@ -3757,7 +3760,8 @@ fn search(
                         // or fails at a subject whose lookup throws on the id (the one answer,
                         // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts
                         // (below), then the texts of the reads of the loads that it did not make
-                        // (review 1 of line DBID pf7, H1).
+                        // (line DBID pf7, H1). The first format prefetches
+                        // (`first_prefetches`), as all that read do: the walk's batches are its own.
                         let one_by_one = reported.prefetch.loads_one_by_one(span.start) && reports;
                         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                         // A batch without Seq-aligns prefetches no sequence.

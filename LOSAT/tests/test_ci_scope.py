@@ -115,10 +115,11 @@ class RustReadsTests(unittest.TestCase):
 class PullRequestLimitTests(unittest.TestCase):
     """Each long job of a pull request waits in one of five slots (the comment above `jobs` in ci.yml)."""
 
-    # Jobs that take no slot: under about two minutes, or only for a run by hand or a push.
+    # Jobs that take no slot: under about two minutes, or only for a run by hand or a push; and `walk`, which
+    # runs only in a ready pull request that changes the walk itself (the workflow it calls has its own group).
     SHORT = {"ci.yml": {"scope", "public-api", "semver-checks", "workflow-codeql", "review-record", "rust"},
              "web.yml": {"changes", "deploy-tools", "engine-archive", "site-from-archive", "platform-native",
-                         "platforms", "result"}}
+                         "platforms", "result", "walk"}}
     # The job that gives the slot, and the gate that fails when it does (a skipped job passes a ruleset).
     FIRST = {"ci.yml": ("scope", "rust"), "web.yml": ("changes", "result")}
     # The keys of each matrix: a group without one of them would run the jobs of a run one after the other.

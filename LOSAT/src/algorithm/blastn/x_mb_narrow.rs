@@ -132,7 +132,7 @@ fn ascending_offsets(words: &Words<'_>) -> bool {
 
 /// A table's 3-byte heads and chains (`MbLookupTable::x_narrow`).
 pub(super) struct Narrow {
-    /// The heads, one per cell (the batch loop's kept table or a fresh one; it may be longer).
+    /// The heads, one per cell (the batch loop's kept table or a fresh one).
     heads: Vec<u32>,
     /// The links, one per element of NCBI's `next_pos`.
     chain: Vec<u32>,

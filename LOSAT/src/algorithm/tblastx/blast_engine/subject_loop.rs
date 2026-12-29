@@ -26,7 +26,7 @@ use super::{
 use crate::algorithm::common::database::FetchExcluded;
 use crate::algorithm::tblastx::hit_collector::HitCollector;
 use crate::algorithm::tblastx::subjects::XReadFailure;
-use crate::algorithm::tblastx::x_work_board::XBoard;
+use crate::algorithm::tblastx::x_work_board::{XBoard, XTaker};
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -48,8 +48,8 @@ impl<S> WorkerState<S> {
     // (`s_BlastSetUpAuxStructures`) before its iterations of the subject loop.
     /// The state of one thread's iterations of the subject loop: the channel to the writer thread
     /// (`tx`, `None` when the loop keeps the collector), no hits yet, `offset_pairs_len` offset
-    /// pairs, a diagonal table of `diag_cells` cells with its offset at `window`, and the scores
-    /// of the search's matrix.
+    /// pairs, a diagonal table of `diag_cells` cells with its offset at `window`, no unit scratch
+    /// yet, and the scores of the search's matrix.
     fn new(
         tx: Option<std::sync::mpsc::Sender<(usize, Vec<TblastxHsp>)>>,
         offset_pairs_len: usize,
@@ -63,6 +63,7 @@ impl<S> WorkerState<S> {
             offset_pairs: vec![OffsetPair::default(); offset_pairs_len],
             diag_array: vec![DiagStruct::default(); diag_cells],
             diag_offset: window,
+            x_taker: XTaker::default(),
             sc,
         }
     }

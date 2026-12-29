@@ -1,0 +1,7 @@
+# BLASTP 2.17.0+
+# Query: KCDUP01 q finds S2
+# Database: User specified sequence set (Input: tests/db_search/x76/sp_dup.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+KCDUP01	KCDUP01.1	100.000	120	0	0	1	120	1	120	6.80e-94	256
+# BLAST processed 1 queries

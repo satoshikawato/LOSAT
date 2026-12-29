@@ -3390,6 +3390,15 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
     },
+    // Line RG-F3, part of #2021: gb|AB000001.1| and emb|AB000001.1| in one -subject Bioseq.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "subjsetup_sid2_5",
+        kind: "UnreadArchive",
+        ncbi_status: 255,
+        ncbi_err: "duplicate Bioseq id gb|AB000001.1|",
+        losat_err: "two Seq-ids that NCBI BLAST+ takes as one",
+    },
     // Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|`, whose lookup gives `pdb|1ABC|A`
     // first, leaves NCBI's scope an empty Bioseq handle, after which blast_formatter's GenBank
     // loader asks NCBI's servers for the id (a GetRecords request; here it fails, exit 255).
@@ -3478,6 +3487,10 @@ impl RefusedRow {
             "Undecided" => (
                 "a BLAST archive on which NCBI BLAST+ has no defined result (",
                 ") is not supported by LOSAT's ",
+            ),
+            "UnreadArchive" => (
+                "a BLAST archive in a form that LOSAT does not read",
+                " is not supported by LOSAT's ",
             ),
             "Unwritable" => ("output format ", " of a BLAST archive with "),
             kind => panic!("{} {}: no words of the kind {kind}", self.program, self.name),

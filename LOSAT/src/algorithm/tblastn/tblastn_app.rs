@@ -20,7 +20,7 @@ use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::QueryBatches;
+use crate::blastinput::query_batch::{QueryBatches, ScopeQueries};
 use crate::blastinput::seq_range::QueryInput;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::archive::requests::RunRequests;
@@ -1968,6 +1968,57 @@ fn scope_of_batch(
     crate::blastinput::query_batch::index_of_shown_records(&input_records[input])
 }
 
+/// [`scope_of_batch`] of the batch of `batches` with the searched queries `span`, as its titles
+/// (`CallReads::titles`) and, where it stops, its prefetch (`shared::PrefetchQueries`) ask it;
+/// `xml`: a format keeps the scope (outfmt 5).
+fn scope_of_searched(
+    batches: &[crate::blastinput::seq_range::RangedBatch],
+    span: &std::ops::Range<usize>,
+    (pssm, input_records): (
+        Option<&crate::algorithm::pssm_search::PsiSearch>,
+        &[FastaRecord],
+    ),
+    xml: bool,
+) -> crate::seqid::relation::QueryIndex {
+    let input = input_of_searched(batches, span);
+    let xml_end = xml.then_some(input.end);
+    scope_of_batch(pssm, input_records, input, xml_end)
+}
+
+/// The input records of the batch of `batches` with the searched queries `span`.
+fn input_of_searched(
+    batches: &[crate::blastinput::seq_range::RangedBatch],
+    span: &std::ops::Range<usize>,
+) -> std::ops::Range<usize> {
+    batches
+        .iter()
+        .find(|batch| batch.searched == *span)
+        .map_or(0..0, |batch| batch.input.clone())
+}
+
+/// [`scope_of_searched`] as the loads of the batch's titles ask it, where the run's scopes do not
+/// hold it (`ScopeQueries::of_scopes`): in outfmt 5 the run's index `grown`, which takes each batch
+/// once.
+fn loads_scope_of_searched<'g>(
+    batches: &[crate::blastinput::seq_range::RangedBatch],
+    span: &std::ops::Range<usize>,
+    (pssm, input_records): (
+        Option<&crate::algorithm::pssm_search::PsiSearch>,
+        &[FastaRecord],
+    ),
+    (xml, grown): (bool, &'g crate::blastinput::query_batch::GrownScope),
+) -> crate::blastinput::query_batch::ScopeQueries<'g> {
+    match pssm {
+        Some(_) => crate::blastinput::query_batch::ScopeQueries::of_batch(scope_of_searched(
+            batches,
+            span,
+            (pssm, input_records),
+            xml,
+        )),
+        None => grown.of_batch(xml, input_records, input_of_searched(batches, span)),
+    }
+}
+
 /// `-subject` under `-parse_deflines`: the records that NCBI's scope finds as a query with other
 /// contents (`resolve_subject_finds`), which the reports of the batches check
 /// (`SubjectFound::check`; line RG-XT item X7-6).
@@ -2130,8 +2181,8 @@ impl SubjectFound {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 /// The `-subject` records `subjects` of a run under `-parse_deflines` that NCBI's scope finds as a
 /// query of the run's input records `input` with other contents
-/// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where no read
-/// met such a record (`IdScope::differs`, an ordinary run), no batch is searched or no record is
+/// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where the
+/// reads give it nothing to judge (`IdScope::resolves`, an ordinary run), no batch is searched or no record is
 /// found. The `-subject` scope is the run's (`QueryScopeSpan::Run`), and the run reads its queries
 /// before it searches: a refused find stops the run at the batch of its found query, or of the
 /// later query with the record's id (`QueryBatches::resolve_run_finds`).
@@ -2144,7 +2195,7 @@ fn resolve_subject_finds(
     outputs: &mut ReportOutputs<'_>,
     batches: &mut QueryBatches,
 ) -> Option<SubjectFound> {
-    let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
+    let scope = args.id_scope.as_deref().filter(|scope| scope.resolves())?;
     let formats =
         super::stage_e_report::found_formats(outputs.formats.iter().map(|format| format.outfmt));
     let writers = super::stage_e_report::subject_found_writers(&formats);
@@ -3177,7 +3228,9 @@ fn search(
         // the search's batches (`database::fetch_excluded`), and their reads of headers.
         // The first format, whose prefetch each batch asks, at the run's limit (`RunPrefetch`).
         let prefetch = super::database::RunPrefetch::of(&outputs.formats);
-        let reads = CallReads::of(database, prefetch, || query_input.batches(batch_size));
+        let reads = CallReads::of(database, (prefetch, resolved.gapped), || {
+            query_input.batches(batch_size)
+        });
         // Graduated 2026-10-22 (was LOSAT_X_TBNSSIDE, LOSAT_X_TBNBATCH): the batches of the
         // loop below searched ahead (`x_search_batches`), each with its range; `None` when there
         // is none. A batch whose range does not match is searched by the loop.
@@ -3251,6 +3304,22 @@ fn search(
         // The batches, made here only (review 3 of line DBID loadord, M1): the loop's and the
         // prefetch's (`batch_scope`).
         let ranged_batches = query_input.batches(batch_size);
+        let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
+            outputs.formats.iter().map(|format| format.outfmt),
+        );
+        let scope_records = (pssm.as_deref(), input_records);
+        // The query records that NCBI's scope holds for the batch of the searched queries `span`.
+        let batch_scope = |span: &std::ops::Range<usize>| {
+            scope_of_searched(&ranged_batches, span, scope_records, xml_scope)
+        };
+        let grown = Default::default();
+        let loads_scope = |span: &std::ops::Range<usize>| {
+            ScopeQueries::of_scopes(batches.query_scopes.as_ref(), span.start, || {
+                loads_scope_of_searched(&ranged_batches, span, scope_records, (xml_scope, &grown))
+            })
+        };
+        let title_scope: super::database::TitleScope<'_> =
+            (args.parse_deflines || pssm.is_some(), &loads_scope);
         for (range, batch_input) in ranged_batches
             .iter()
             .map(|batch| (batch.searched.clone(), batch.input.clone()))
@@ -3391,7 +3460,7 @@ fn search(
             )?;
             // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
             if let Some(error) = match database {
-                Some(_) => reads.titles(&mut batch_results, &range, &mut titles),
+                Some(_) => reads.titles(&mut batch_results, &range, &mut titles, title_scope),
                 None => subject_remap_stop(queries, subjects, range.start, &batch_results),
             } {
                 failed = Some((range, error));
@@ -3476,24 +3545,6 @@ fn search(
             .first()
             .map(|format| super::stage_e_report::format_number(format.outfmt));
         let first_prefetches = first_number.is_some() && prefetch.prefetches_subjects();
-        // The query records that NCBI's scope holds at the prefetch of the batch of the searched
-        // queries `span` (`shared::PrefetchQueries`, made only where the batch stops): the PSSM's
-        // query of `-in_pssm` (`PsiSearch::query_scope`), else the input records that NCBI's
-        // reader added for the batch (`RangedBatch::input`: the records that `-query_loc` drops
-        // included, numbered in the run, `FastaRecord::local_id`), and in outfmt 5, whose scope
-        // the formatter keeps (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those
-        // of the batches before.
-        let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
-            outputs.formats.iter().map(|format| format.outfmt),
-        );
-        let batch_scope = |span: &std::ops::Range<usize>| {
-            let input = ranged_batches
-                .iter()
-                .find(|batch| batch.searched == *span)
-                .map_or(0..0, |batch| batch.input.clone());
-            let xml_end = xml_scope.then_some(input.end);
-            scope_of_batch(pssm.as_deref(), input_records, input, xml_end)
-        };
         // A batch whose prefetch loads a subject whose lookup fails on a file stops the run in
         // its prefetch (`database::prefetch_stop`): as a batch that a database file failed, it is
         // not reported, nor are the batches after it; its error is made after the prefetches of

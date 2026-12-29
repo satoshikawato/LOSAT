@@ -2080,7 +2080,8 @@ fn csr_on_pool(
         let mut bits = vec![0u64; 2 * blocks];
         // The non-empty cells are at most the cells and the words (bounded by the positions).
         let cap = cells.min(total) + 1;
-        // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+        // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+        // keep or an empty vector.
         let mut starts = super::x_dc_csr::x_offsets_buffer(x_offsets, cap);
         // The counts take the first `cells` bytes of `qs`'s capacity (each owner zeroes its cells'
         // bytes first, and the place phase writes `qs` only after the barrier that follows the last
@@ -2221,7 +2222,8 @@ fn csr_on_pool(
     // `qs` gets one element per word (`total` positions bound them).
     let ascending = words.ascending_cells;
     let shift = super::x_bn_csr::count_shift(ascending);
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut offsets = super::x_dc_csr::x_offsets_buffer(x_offsets, cells + 2);
     let mut qs: Vec<u32> = Vec::with_capacity(total);
     let ob = Shared {

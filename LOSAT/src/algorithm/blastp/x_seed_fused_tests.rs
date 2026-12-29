@@ -285,14 +285,7 @@ fn run_cells(
 ) -> Vec<Call> {
     // As the scan chooses it for a subject that ends after the last cell (`extend` stores 5 past).
     let length = cells.iter().map(|&(s, _)| s).max().unwrap_or(0) as usize + 6;
-    let mode = match mode {
-        XCellTest::Diag(mode) => XCellTest::Diag(mode.in_range(test.diag_offset, length)),
-        #[cfg(any(
-            target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
-        ))]
-        cross => cross,
-    };
+    let mode = mode.in_range(test.diag_offset, length);
     let mut calls = Vec::new();
     let mut counted = 0u32;
     #[cfg(target_arch = "x86_64")]
@@ -639,7 +632,7 @@ fn the_overlapped_batches_equal_the_per_hit_test() {
 }
 
 // No NCBI counterpart: the bound of LOSAT's choice of the cell test.
-/// The AVX2 batch runs where every subject offset plus the diagonal offset is below 2^30.
+/// The AVX2 batches run where every subject offset plus the diagonal offset is below 2^30.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn the_overlapped_batches_run_below_two_to_the_thirtieth() {
@@ -653,9 +646,20 @@ fn the_overlapped_batches_run_below_two_to_the_thirtieth() {
         (-1, 10, false),
         (i32::MAX, usize::MAX, false),
     ] {
-        let mode = XDiagMode::Avx2Defer.in_range(diag_offset, length);
-        assert_eq!(mode == XDiagMode::Avx2Defer, runs, "{diag_offset} {length}");
-        assert!(runs || mode == XDiagMode::PerHit);
+        for mode in [
+            XCellTest::Diag(XDiagMode::Avx2),
+            XCellTest::Diag(XDiagMode::Avx2Defer),
+            XCellTest::Cross { defer: false },
+            XCellTest::Cross { defer: true },
+        ] {
+            let got = mode.in_range(diag_offset, length);
+            let want = if runs { mode } else { PER_HIT };
+            assert_eq!(got, want, "{mode:?} {diag_offset} {length}");
+        }
+    }
+    // The tests that compare every mode reach the batches at their offset just below the limit.
+    for mode in cell_modes() {
+        assert_eq!(mode.in_range(NEAR_LIMIT, 5_000), mode);
     }
 }
 
@@ -1064,7 +1068,7 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
             aa_seq.push(0);
             vec![QueryFrame {
                 frame: 1,
-                aa_seq,
+                aa_seq: aa_seq.into(),
                 aa_seq_nomask: None,
                 aa_len: seq.len(),
                 orig_len: seq.len(),
@@ -1119,14 +1123,7 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
             let runs = cell_runs()
                 .into_iter()
                 // The choice of the mode leaves the others to the per-hit loop.
-                .filter(|(mode, _)| match mode {
-                    XCellTest::Diag(mode) => mode.in_range(start, span) == *mode,
-                    #[cfg(any(
-                        target_arch = "x86_64",
-                        all(target_arch = "wasm32", target_feature = "simd128")
-                    ))]
-                    _ => true,
-                })
+                .filter(|(mode, _)| mode.in_range(start, span) == *mode)
                 .flat_map(|(mode, chunk)| [(mode, chunk, false), (mode, chunk, true)]);
             for (mode, chunk, branch_free) in runs {
                 let mut entries = vec![DiagStruct::clear(window); size];
@@ -1311,7 +1308,7 @@ fn tables_of_both_widths() -> (
             aa_seq.push(0);
             vec![QueryFrame {
                 frame: 1,
-                aa_seq,
+                aa_seq: aa_seq.into(),
                 aa_seq_nomask: None,
                 aa_len: seq.len(),
                 orig_len: seq.len(),
@@ -1627,7 +1624,7 @@ fn the_branch_free_scan_finds_the_cells_of_the_presence_test() {
                 aa_seq.push(0);
                 vec![QueryFrame {
                     frame: 1,
-                    aa_seq,
+                    aa_seq: aa_seq.into(),
                     aa_seq_nomask: None,
                     aa_len: seq.len(),
                     orig_len: seq.len(),
@@ -1684,7 +1681,7 @@ fn the_branch_free_scan_equals_the_presence_test_on_letters_past_the_alphabet() 
         aa_seq.push(0);
         let frames = vec![vec![QueryFrame {
             frame: 1,
-            aa_seq,
+            aa_seq: aa_seq.into(),
             aa_seq_nomask: None,
             aa_len: seq.len(),
             orig_len: seq.len(),
@@ -2057,7 +2054,7 @@ fn scan_cross_with_bounds(w128: bool, query_length: i32, entries: usize, mask: i
     aa_seq.push(0);
     let frames = vec![vec![QueryFrame {
         frame: 1,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: seq.len(),
         orig_len: seq.len(),

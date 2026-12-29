@@ -28,50 +28,58 @@
 //! in the relative order they have in the batch's list, with a tree of its own, gives the HSPs the
 //! batch's loop gives for that query, in the same relative order.
 //!
-//! With the switch on and a search pool of two or more threads, for every subject searched: one
-//! subject at a time on the owner thread (`!use_parallel`: one subject, or several one at a time
-//! under LOSAT_X_BNFEWSUBJ), and with LOSAT_X_BNQGANY (on unless `=0`) also the subjects that the
-//! pool searches in parallel (`use_parallel`: `-db`, `-subject` with several records) and the
-//! chunks of a long subject searched as tasks on the pool; their per-query jobs are taken by the
-//! threads that are idle or wait in a join (with `LOSAT_X_BNQGANY=0` those keep the owner loop):
-//! - Preliminary stage (`prelim_hsp_list::gapped_hsp_list`, which
-//!   `prelim_subject::prelim_chunk_hits` calls for one chunk at a time on the owner): the chunk's
-//!   ungapped hits are split by query in the order the seed stage saved them, each query's hits are
-//!   sorted with the batch's comparator (stable, so in the batch's relative order), looped and
-//!   purged; the purged lists are concatenated in query order. The serial purge's output is ordered
-//!   by context first, so this concatenation is the serial purge's output itself, and the stable
-//!   score sort after it (unchanged) gives the serial `chunk_prelim_hits` element for element: the
-//!   merge of a subject's chunks and `-subject_besthit` see the same list.
+//! With the switch on and a search pool of two or more threads (`subject_env`'s `x_qgroup_batch`):
+//! - Preliminary stage of a subject that its owner searches while the other threads have nothing to
+//!   do (`!use_parallel`: one subject, or several one at a time under LOSAT_X_BNFEWSUBJ; one chunk
+//!   at a time): per query from its first hit. `prelim_hsp_list::sort_ungapped_hits_for_gapped`
+//!   splits the chunk's ungapped hits by query in the order the seed stage saved them;
+//!   `prelim_hsp_list::gapped_hsp_list` sorts each query's hits with the batch's comparator
+//!   (stable, so in the batch's relative order), loops over them and purges the result, and
+//!   concatenates the purged lists in query order. The serial purge's output is ordered by context
+//!   first, so this concatenation is the serial purge's output itself, and the stable score sort
+//!   after it (unchanged) gives the serial `chunk_prelim_hits` element for element: the merge of a
+//!   subject's chunks and `-subject_besthit` see the same list.
+//! - Every other preliminary stage, with LOSAT_X_BNQGANY (on unless `=0`): the subjects that the
+//!   pool searches in parallel (`use_parallel`: `-db`, `-subject` with several records) and the
+//!   chunks of a long subject searched as tasks. The stage asks for a thread of the pool that has
+//!   nothing to do (`x_ask.rs`), first while it numbers its hits, before it sorts them: when one
+//!   came by then, the stage runs per query from its first hit, as above. Otherwise it is the owner
+//!   loop over the whole list until a thread comes; the hits left then run per query, each query's
+//!   tree filled first with the HSPs the loop has kept for it (`prelim_hsp_list::cut_rest`, which
+//!   says why no result depends on where the loop stopped), and the serial purge and sort follow.
+//!   With `LOSAT_X_BNQGANY=0` the owner loop runs to its end.
 //! - Traceback (`traceback_list::traceback_subject_hits`, which
-//!   `traceback_subject::traceback_subject` calls with the kept HSPs): the kept HSPs are the hit
+//!   `traceback_subject::traceback_subject` calls with the kept HSPs), per query from its first
+//!   HSP, with LOSAT_X_BNQGANY also for subjects searched in parallel: the kept HSPs are the hit
 //!   lists of the queries one after another (`prelim_hits_by_subject`), so each query's HSPs are
 //!   one slice. Each slice runs the traceback loop, the first purge (trimmed HSPs at its end), the
 //!   re-evaluation of the trimmed HSPs, the second purge, the score sort, the final tree and the
-//!   e-values; the final lists are concatenated in query order and sorted by score with the same
-//!   stable sort. The first purge leaves the HSPs it keeps in context order, then the HSPs its
-//!   second pass trimmed, then those its first pass trimmed, each group in the reverse order of
-//!   trimming; one query's trims happen in the same relative order in both forms, so its HSPs come
-//!   in the same relative order, and the re-evaluation takes the same HSPs (the trimmed ones). The
-//!   second purge orders by context first and keeps, within a context, the input's relative order
-//!   for its ties, so a query's list after it is the serial list's part for that query; the score
-//!   sort, the tree and the e-values keep that per query; and the serial score sort leaves ties
-//!   between queries in the order of its input, which is query order, as the stable sort of the
-//!   concatenation does. So the subject's final list is the serial one element for element.
+//!   e-values; the final lists go to the hit lists in query order (`SubjectHits::ByQuery`). The
+//!   first purge leaves the HSPs it keeps in context order, then the HSPs its second pass trimmed,
+//!   then those its first pass trimmed, each group in the reverse order of trimming; one query's
+//!   trims happen in the same relative order in both forms, so its HSPs come in the same relative
+//!   order, and the re-evaluation takes the same HSPs (the trimmed ones). The second purge orders
+//!   by context first and keeps, within a context, the input's relative order for its ties, so a
+//!   query's list after it is the serial list's part for that query; the score sort, the tree and
+//!   the e-values keep that per query. The hit lists take the subject's HSPs query by query, so
+//!   each query's final list is the serial one element for element.
 //!
-//! The queries are handed out to the threads from an atomic counter, the query with the most HSPs
-//! first (the counts are known before each stage), each thread with its own tree and alignment
-//! scratch; measured on 5,000 cDNAs, that order keeps 16 threads 0.99 busy where contiguous groups
-//! of queries kept them 0.66-0.79 busy. The owner loop with the look-ahead stays where a batch has
-//! fewer than two queries with HSPs or one query holds more than a quarter of the stage's HSPs (a
-//! long genome query: the loop's helpers then do better than the queries), and on the diagnostic
-//! paths (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, LOSAT_DEBUG_COORDS, the trace of
-//! `utils/blastn_trace`), which print in the loop's order. Each job of `run` makes its state
-//! (tree, alignment scratch) when it takes its first query, so a stage makes at most one state per
-//! job that found work. Each task's tree has the ranges of the tree it stands in for and that
-//! tree's grid once the task's HSPs need that many cells, else a grid sized by its HSPs
-//! (`x_group_grid_cells`: 64 cells per HSP; the grid only answers the tree's question, so its size
-//! changes no answer): a query with many HSPs gets no coarser grid than that tree's, and a query
-//! with few does not zero a grid sized by the batch's range.
+//! The queries are handed out from an atomic counter, the query with the most HSPs first (the
+//! counts are known before each stage), to the owner and the idle threads of the pool, each with
+//! its own tree and alignment scratch, made when it takes its first query (`run`); measured on
+//! 5,000 cDNAs, that order keeps 16 threads 0.99 busy where contiguous groups of queries kept them
+//! 0.66-0.79 busy. The owner loop stays (`plan`) where a stage has fewer than two queries with
+//! HSPs, or where one query holds more than a quarter of the stage's HSPs and the loop can have
+//! look-ahead helpers (a long genome query: the helpers then do better than the queries). A
+//! traceback counts as one that can; a preliminary loop can when it is the owner's serial call over
+//! two look-ahead windows of hits, 32, or more (`x_ahead_window_for`; with `LOSAT_X_BNQGANY=0` the
+//! quarter alone decides). It also stays on the diagnostic paths
+//! (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, BLEMIR_DEBUG_WINDOW, LOSAT_DEBUG_COORDS, the
+//! trace of `utils/blastn_trace`), which print in the loop's order. Each task's tree has the ranges
+//! of the tree it stands in for and that tree's grid once the task's HSPs need that many cells,
+//! else a grid sized by its HSPs (`x_group_grid_cells`: 64 cells per HSP; the grid only answers the
+//! tree's question, so its size changes no answer): a query with many HSPs gets no coarser grid
+//! than that tree's, and a query with few does not zero a grid sized by the batch's range.
 //!
 //! The stages' bookkeeping follows the subject's HSPs, not the batch's queries (`Census`): what a
 //! stage plans, slices, runs and concatenates is its queries with HSPs, counted in a dense scratch
@@ -81,17 +89,23 @@
 //! subject for its HSPs, where a census of every query of the batch cost each subject with hits
 //! time and memory in proportion to the batch.
 //!
-//! A `-db` search's traceback (`database::traceback_listed`) runs these per-query jobs inside its
-//! parallel iterator over the listed sequences. Nesting cannot hang:
-//! a thread waiting in a join of a stage may take any job of the pool, but every job is finite
-//! except the look-ahead helpers (`utils/xahead.rs`), which end when their owner's loop ends, and
-//! that loop never waits on the pool (it only takes values; a per-query task runs without
-//! helpers). So no job waits for one below it on its own thread's stack.
+//! A `-db` search's traceback (`database::traceback_listed`) runs these per-query stages inside its
+//! parallel iterator over the listed sequences. Nesting cannot hang: the owner of a stage (`run`)
+//! and of a loop's look-ahead helpers or speculative batch runs no pool job while it waits; it
+//! blocks until the items other threads took have ended (`utils/xitems.rs`). A query's task runs
+//! without helpers, makes no pool call and waits for nothing, so it ends; so does a slot of a
+//! speculative batch; and a look-ahead helper ends with its owner's loop, which never waits on the
+//! pool.
 //!
-//! With `LOSAT_X_STATS`, `main` prints
-//! `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries= owner=` when a stage
-//! was planned: the stages run per query, the query tasks they ran and the stages with HSPs that
-//! kept the owner loop by the rule. With `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
+//! With `LOSAT_X_STATS`, `main` prints `[X_STATS] QGROUPPAR` when a stage was counted: `prelim=`
+//! and `traceback=` the stages run per query (from the start or after a cut), `prelim_queries=` and
+//! `traceback_queries=` their query tasks, `owner=` the times `plan` kept the owner loop, `uncut=`
+//! the preliminary stages under LOSAT_X_BNQGANY that ran to their end on the owner (those with too
+//! few queries to be cut included), `cut=` those cut for an idle thread whose rest ran per query,
+//! `cut_queries=` their tasks, `posts=` the jobs that asked for an idle thread (`x_ask.rs`) and
+//! `helper_items=` the tasks after a cut in the loop that another thread than the owner ran (a
+//! stage cut before its first hit adds none). With
+//! `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
 //! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries`. In the
 //! per-query form the `[TIMING]` steps inside the stages (alignment, purge passes, re-evaluation,
 //! final tree) are sums over the threads, while `gapped_extend` and `traceback_prune` stay the
@@ -99,9 +113,9 @@
 //! subject's chunk tasks) these are sums over the threads too, since each call adds its own wall
 //! time (`gapped_ns` is added once per call) while other subjects' stages run.
 //!
-//! The chunk's ungapped hits are grouped by query in place (a counting sort's destinations, 4
-//! bytes per hit, applied by swaps; the queries' next destinations in the thread's dense
-//! scratch), so the stage holds no second copy of them.
+//! The chunk's ungapped hits (and at a cut the HSPs kept) are grouped by query in place (a counting
+//! sort's destinations, 4 bytes per hit, applied by swaps; the queries' next destinations in the
+//! thread's dense scratch), so the stage holds no second copy of them.
 //!
 //! Programs that reach it: BLASTN only (megablast, dc-megablast, blastn, blastn-short), from
 //! `search_query_batch` (the subject loop, its subjects searched in parallel, and a `-db`
@@ -116,7 +130,7 @@ use crate::utils::threading::SearchPool;
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use rayon::prelude::*;
+use {crate::utils::xitems::x_each_state, rayon::prelude::*, std::sync::Mutex};
 
 // No NCBI counterpart: reads the switch once (LOSAT_X_QGROUPPAR is a strict-set switch: on
 // unless it is `0`). It chooses between two LOSAT code paths with the same result and changes no
@@ -144,6 +158,40 @@ static PRELIM_QUERIES: AtomicU64 = AtomicU64::new(0);
 static TRACEBACK: AtomicU64 = AtomicU64::new(0);
 static TRACEBACK_QUERIES: AtomicU64 = AtomicU64::new(0);
 static OWNER: AtomicU64 = AtomicU64::new(0);
+static UNCUT: AtomicU64 = AtomicU64::new(0);
+static CUT: AtomicU64 = AtomicU64::new(0);
+static CUT_QUERIES: AtomicU64 = AtomicU64::new(0);
+static HELPER_ITEMS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a preliminary stage under LOSAT_X_BNQGANY that ran to its end on its owner thread: no
+/// thread was idle, or its list has too few queries to ask.
+pub(super) fn count_uncut() {
+    crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
+    UNCUT.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Counts a preliminary stage cut for an idle thread, in its loop or before its first hit (`plan`
+/// counts it as a stage run per query too): its query tasks after the cut, and those of them that
+/// other threads ran (0 for a cut before the first hit, which does not count them).
+pub(super) fn count_cut(queries: usize, helper_items: usize) {
+    CUT.fetch_add(1, Ordering::Relaxed);
+    CUT_QUERIES.fetch_add(queries as u64, Ordering::Relaxed);
+    HELPER_ITEMS.fetch_add(helper_items as u64, Ordering::Relaxed);
+}
+
+/// This thread's index in its pool (`None` outside one or without pools).
+pub(super) fn thread_index() -> Option<usize> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    return rayon::current_thread_index();
+    #[cfg(not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )))]
+    None
+}
 
 /// Which stage a plan or a `run` is for.
 #[derive(Clone, Copy)]
@@ -242,8 +290,7 @@ impl Census {
         self.groups.len()
     }
 
-    /// The query of group `group` (the tasks need only their slices).
-    #[cfg(test)]
+    /// The query of group `group`.
     pub(super) fn query(&self, group: u32) -> u32 {
         self.groups[group as usize].0
     }
@@ -252,6 +299,18 @@ impl Census {
     pub(super) fn range(&self, group: u32) -> std::ops::Range<usize> {
         debug_assert!(self.laid_out(), "a census is laid out before it is sliced");
         self.starts[group as usize]..self.starts[group as usize + 1]
+    }
+
+    /// Where the HSPs of `query` lie in the list grouped by query (laid out); empty when it has
+    /// none.
+    pub(super) fn find(&self, query: u32) -> std::ops::Range<usize> {
+        match self
+            .groups
+            .binary_search_by_key(&query, |&(query, _)| query)
+        {
+            Ok(group) => self.range(group as u32),
+            Err(_) => 0..0,
+        }
     }
 
     /// The number of HSPs.
@@ -264,7 +323,7 @@ impl Census {
     }
 
     /// The groups in ascending query order with their starts (a no-op once laid out).
-    fn lay_out(&mut self) {
+    pub(super) fn lay_out(&mut self) {
         if self.laid_out() {
             return;
         }
@@ -285,13 +344,24 @@ impl Census {
 enum Choice {
     /// No HSPs: nothing to run.
     Empty,
-    /// The owner loop: fewer than two queries with HSPs, or one query with more than a quarter.
+    /// The owner loop: fewer than two queries with HSPs, or one query with more than a quarter
+    /// where the owner loop has look-ahead helpers.
     Owner,
     /// The queries as tasks on the pool.
     Queries,
 }
 
-fn choose(census: &Census) -> Choice {
+/// The fewest queries with HSPs that `choose` can run as tasks: with fewer than four, one has more
+/// than a quarter of the HSPs.
+pub(super) fn least_queries(ahead_possible: bool) -> usize {
+    if ahead_possible {
+        4
+    } else {
+        2
+    }
+}
+
+fn choose(census: &Census, ahead_possible: bool) -> Choice {
     let total = census.total();
     let largest = census
         .groups
@@ -302,7 +372,7 @@ fn choose(census: &Census) -> Choice {
     let with_hsps = census.len();
     if total == 0 {
         Choice::Empty
-    } else if with_hsps < 2 || u64::from(largest) * 4 > total {
+    } else if with_hsps < 2 || (ahead_possible && u64::from(largest) * 4 > total) {
         Choice::Owner
     } else {
         Choice::Queries
@@ -311,10 +381,11 @@ fn choose(census: &Census) -> Choice {
 
 /// The order in which the groups are handed out (most HSPs first, then query order), with the
 /// census laid out, or `None` when the owner loop stays: no HSPs, fewer than two queries with
-/// HSPs, or one query with more than a quarter of the HSPs (counted as `owner=` unless there are
-/// no HSPs).
-pub(super) fn plan(census: &mut Census, stage: Stage) -> Option<Vec<u32>> {
-    match choose(census) {
+/// HSPs, or one query with more than a quarter of the HSPs where the owner loop would have
+/// look-ahead helpers (`ahead_possible`; without them it would leave the pool idle). Counted as
+/// `owner=` unless there are no HSPs.
+pub(super) fn plan(census: &mut Census, stage: Stage, ahead_possible: bool) -> Option<Vec<u32>> {
+    match choose(census, ahead_possible) {
         Choice::Empty => return None,
         Choice::Owner => {
             crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
@@ -388,11 +459,13 @@ pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, c
 }
 
 /// Runs `task` once for every item of `order` (indices below `items`: a stage's groups, the
-/// census's, or a database's listed sequences) on `pool`: the threads take the items from an
-/// atomic counter in the order given, each job with a state of its own that `new_state` makes when
-/// the job takes its first item (a job that finds every item taken makes none; serially one
-/// state, none for an empty `order`). Returns each item's result at its index (`None` for the
-/// items not in `order`), so a stage's results are its groups' in query order.
+/// census's) on `pool`: this thread and the idle threads take the items from an atomic counter in
+/// the order given (`xitems::x_each_state`), each with a state of its own that `new_state` makes
+/// when the thread takes its first item (none for an empty `order`) and that it drops when no item
+/// is left. This thread runs no other job of the pool meanwhile: it blocks until the items other
+/// threads took have run, so a sequence of the `-db` traceback starts no other sequence on top of
+/// itself. Returns each item's result at its index (`None` for the items not in `order`), so a
+/// stage's results are its groups' in query order.
 pub(super) fn run<S, R>(
     pool: &SearchPool<'_>,
     stage: Stage,
@@ -422,27 +495,15 @@ where
             pool.enabled() && workers > 1,
         );
         if pool.enabled() && workers > 1 {
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let parts: Vec<Vec<(u32, R)>> = pool.install(|| {
-                (0..workers)
-                    .into_par_iter()
-                    .map(|_| {
-                        let mut state: Option<S> = None;
-                        let mut done = Vec::new();
-                        loop {
-                            let at = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(&item) = order.get(at) else {
-                                break;
-                            };
-                            let state = state.get_or_insert_with(&new_state);
-                            done.push((item, task(state, item)));
-                        }
-                        done
-                    })
-                    .collect()
+            let slots: Vec<Mutex<Option<R>>> = order.iter().map(|_| Mutex::new(None)).collect();
+            pool.install(|| {
+                x_each_state(order.len(), &new_state, &|state: &mut S, at| {
+                    let result = task(state, order[at]);
+                    *slots[at].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                });
             });
-            for (item, result) in parts.into_iter().flatten() {
-                results[item as usize] = Some(result);
+            for (&item, slot) in order.iter().zip(slots) {
+                results[item as usize] = slot.into_inner().unwrap_or_else(|e| e.into_inner());
             }
             return results;
         }
@@ -476,20 +537,26 @@ pub(super) fn sort_stable<T: Send>(
     items.sort_by(compare);
 }
 
-/// The line `main` prints at exit: the counters (with `LOSAT_X_STATS`, when a stage was planned).
+/// The line `main` prints at exit: the counters (with `LOSAT_X_STATS`, when a stage was counted).
 /// No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub(super) fn print_summary() {
     let planned = PRELIM.load(Ordering::Relaxed)
         + TRACEBACK.load(Ordering::Relaxed)
-        + OWNER.load(Ordering::Relaxed);
+        + OWNER.load(Ordering::Relaxed)
+        + UNCUT.load(Ordering::Relaxed);
     if std::env::var_os("LOSAT_X_STATS").is_some() && planned > 0 {
         crate::report::ostream::diag_line!(
-            "[X_STATS] QGROUPPAR prelim={} prelim_queries={} traceback={} traceback_queries={} owner={}",
+            "[X_STATS] QGROUPPAR prelim={} prelim_queries={} traceback={} traceback_queries={} owner={} uncut={} cut={} cut_queries={} posts={} helper_items={}",
             PRELIM.load(Ordering::Relaxed),
             PRELIM_QUERIES.load(Ordering::Relaxed),
             TRACEBACK.load(Ordering::Relaxed),
             TRACEBACK_QUERIES.load(Ordering::Relaxed),
-            OWNER.load(Ordering::Relaxed)
+            OWNER.load(Ordering::Relaxed),
+            UNCUT.load(Ordering::Relaxed),
+            CUT.load(Ordering::Relaxed),
+            CUT_QUERIES.load(Ordering::Relaxed),
+            super::x_ask::posts(),
+            HELPER_ITEMS.load(Ordering::Relaxed)
         );
     }
 }

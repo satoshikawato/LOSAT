@@ -1,0 +1,70 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/x7s7/v_genes.fa).
+           2 sequences; 822 total letters
+
+
+
+Query= AAA00001.1 v
+
+Length=339
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 v                                                          627     0.0  
+
+
+
+AAA00001.1  1    ATGTCTACCAACCCGAAACCGCAGCGTAAAACCAAACGTAACACCAACCGTCGTCCGCAG  60
+AAA00001.1  1    ............................................................  60
+AAA00001.1  483  ------------------------------------------------------------  424
+
+AAA00001.1  61   GATGTTAAATTCCCGGGTGGTGGTCAGATCGTTGGTGGTGTTTACCTGCTGCCGCGTCGT  120
+AAA00001.1  61   ............................................................  120
+AAA00001.1  423  ------------------------------------------------------------  364
+
+AAA00001.1  121  GGTCCGCGTCTGGGTGTTCGTGCTACCCGTAAAACCTCTGAACGTTCTCAGGGTGATGTT  180
+AAA00001.1  121  ............................................................  180
+AAA00001.1  363  ------------------------------------------------------------  304
+
+AAA00001.1  181  GAAAAAGGTaaaaaaaTCTTCGTTCAGAAATGCGCTCAGTGCCATACCGTTGAAAAAGGT  240
+AAA00001.1  181  ............................................................  240
+AAA00001.1  303  ------------------------------------------------------------  244
+
+AAA00001.1  241  GGTAAACATAAAACCGGTCCGAACCTGCATGGTCTGTTCGGTCGTAAAACCGGTCAGGCT  300
+AAA00001.1  241  ............................................................  300
+AAA00001.1  243  ------------------------------------------------------------  184
+
+AAA00001.1  301  CCGGGTTTCACCTACACCGATGCTAACAAAAACAAAGGT  339
+AAA00001.1  301  .......................................  339
+AAA00001.1  183  ---------------------------------------  145
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 262400
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/x7s7/v_genes.fa).
+    Posted date:  Unknown
+  Number of letters in database: 822
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

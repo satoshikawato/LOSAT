@@ -4509,6 +4509,10 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   (`q0 z`, then that record) and `v_latqu.fa` (`v_latq.fa`'s `q0 z`, then `gb|AAA00001| u` of `v_lat.fa`): the rows
   `db.x7.s7.v.bn.repm.f1`, `.bn.gene.f1`, `.bp.latnb.f11` and `.bp.latu.reject` (line DBID item s7v, #2247, review 17).
   Probes in `blastdb-ids-20261021/R/ad158/s7v/rv17/p/`.
+- `v_lc.fa` (`gb|AAA00001.1| v`, 510 bases, a repeat in it), `v_lcs.fa` (that record, then `gb|AAA00001| u`, its
+  letters and 150 more, bases 1 to 171 in lower case) and `v_lcr.fa` (`u` with bases 511 to 660 in lower case, then `v`
+  with bases 1 to 171 in lower case): the rows `db.x7.s7.v.bn.lcr.loc.f1` and `.bn.lcs.lc.f2`
+  (line DBID item s7v, #2247, review 17). Probes in `blastdb-ids-20261021/R/ad158/s7v/f15/c/r19/`.
 - `s_xy.fa` (`emb||LOCUSY x`, 150 letters that are `v_q.fa`'s part A at 137 places; `gb||LOCUSY y`, part B's last
   50 letters), `s_xy_t.fa` (the same records, both titled `t`), `s_xyt.fa` (`s_xy_t.fa`'s, then `lcl|rnd m`, 30
   letters of part B with one change) and `v_xy.fa` (`s_xy.fa`'s letters as `gb|AAA00001| x` and

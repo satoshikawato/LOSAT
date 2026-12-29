@@ -1208,10 +1208,9 @@ impl ApplicationSettings {
     /// tables' (an ungapped search's: a gapped one refuses the name first), or `None` when it
     /// finds none or cannot open the one it finds (its search then fails with "Unknown error
     /// code -1"). `Err` when a registry file's `[NCBI] Data` decides and LOSAT cannot read it.
-    /// NCBI reads the file as a matrix: 2.17.0 aborts after a matrix that it reads (the length
-    /// adjustment's tables of the name are unset, `UngappedMatrix::IdentityNamed`) and fails with the
-    /// reader's error code on another file; LOSAT reads no matrix file, and a program refuses
-    /// the run in both cases (`matrix_file_refusal`).
+    /// NCBI reads the file as a matrix: 2.17.0 crashes on a query batch with a valid context after
+    /// a matrix that it reads (the length adjustment's tables of the name are unset) and fails with
+    /// the reader's error code on another file (`common::unknown_matrix::batch_error`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:381-387 (the score
     /// block's name of a protein matrix is upper-cased)

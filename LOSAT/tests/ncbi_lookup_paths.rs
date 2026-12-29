@@ -111,8 +111,8 @@ fn matrix_runs() -> [(&'static str, Vec<String>); 2] {
 // (`BlastFindMatrixPath`, cited at `ApplicationSettings::matrix_file`). NCBI BLAST+ 2.17.0
 // (`-matrix mymat`, env parity S4): with the file `MYMAT` in `BLASTMAT`, in `BLASTMAT/nt`, in a
 // directory of `NCBI_DATA_PATH` or `NCBI_CONFIG__NCBI__DATA`, or in `./data`, tblastx reads it
-// (it aborts, rc 134, on a matrix, and fails with "Unknown error code 2", rc 3, on this test's
-// file, which is not one); with `BLASTMAT` naming a file, or no file, it stops with
+// (it crashes, rc 134, on this test's file, a matrix, and fails with "Unknown error code 2", rc 3,
+// on a file that is not one); with `BLASTMAT` naming a file, or no file, it stops with
 // "LOSAT engine error: Error: Unknown error code -1" (rc 3); an empty query reads no matrix
 // (rc 0). blastx `-ungapped -comp_based_stats 0` does the same.
 #[test]
@@ -123,12 +123,13 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
     }
     let bm = dir.join("bm").display().to_string();
     let dp = dir.join("dp").display().to_string();
+    let matrix = fs::read("tests/fixtures/unlisted_matrix/MYMAT").unwrap();
     let file = |at: &str| {
         for place in ["bm/MYMAT", "bm/nt/MYMAT", "dp/MYMAT", "data/MYMAT"] {
             let _ = fs::remove_file(dir.join(place));
         }
         if !at.is_empty() {
-            fs::write(dir.join(at), "# any text\n").unwrap();
+            fs::write(dir.join(at), &matrix).unwrap();
         }
     };
     let data_path = format!("{}{dp}", if cfg!(windows) { ";;" } else { "::" });

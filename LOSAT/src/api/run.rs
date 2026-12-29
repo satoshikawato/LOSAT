@@ -1533,7 +1533,6 @@ pub fn run(
     reports: &mut [(&str, &mut (dyn Write + Send))],
     diagnostics: &mut (dyn Write + Send),
 ) -> Result<(), Error> {
-<<<<<<< HEAD
     run_in(search, inputs, reports, diagnostics, None)
 }
 
@@ -1545,9 +1544,7 @@ pub(super) fn run_in(
     diagnostics: &mut (dyn Write + Send),
     opening: Opening<'_>,
 ) -> Result<(), Error> {
-=======
     super::packed::check_call(search, inputs)?;
->>>>>>> origin/dev
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
     let mut start = CallStart::new(search, inputs, &formats, opening, &mut *diagnostics)?;
     if start.dry_run() {
@@ -2263,12 +2260,8 @@ fn collect(
     (diagnostics, groups, searched): (&mut Vec<u8>, &mut Vec<Vec<usize>>, &mut Vec<Searched>),
     opening: Opening<'_>,
 ) -> Result<Outcome, Error> {
-<<<<<<< HEAD
-    let mut start = CallStart::new(search, inputs, formats, opening, &mut *diagnostics)?;
-=======
     super::packed::check_call(search, inputs)?;
-    let mut start = CallStart::new(search, inputs, formats, &mut *diagnostics)?;
->>>>>>> origin/dev
+    let mut start = CallStart::new(search, inputs, formats, opening, &mut *diagnostics)?;
     if start.dry_run() {
         start.take_log().end()?;
         return Ok(Outcome {

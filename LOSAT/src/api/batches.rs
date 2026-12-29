@@ -329,14 +329,10 @@ pub(super) fn run_batches_written_in<'a>(
         reports: Vec::new(),
         diagnostics: start_messages,
     };
-<<<<<<< HEAD
-    let mut start = match CallStart::new(search, inputs, &[], opening, &mut start_messages) {
-=======
     if let Err(error) = super::packed::check_call(search, inputs) {
         return Err(failed(error, start_messages));
     }
-    let mut start = match CallStart::new(search, inputs, &[], &mut start_messages) {
->>>>>>> origin/dev
+    let mut start = match CallStart::new(search, inputs, &[], opening, &mut start_messages) {
         Ok(start) => start,
         Err(error) => return Err(failed(error, start_messages)),
     };

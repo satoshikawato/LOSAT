@@ -8279,11 +8279,10 @@ fn search_database(
     .ok_or_else(app::missing_subject_error)?;
     let queries = queries.for_search(&args, query_range.as_ref(), outputs, &output_formats, true);
     let no_placements = Placements::default();
-<<<<<<< HEAD
     held.search_opened(database, |database| {
         search(
             args,
-            SearchQueries::Records(query_records),
+            queries.as_search_queries(),
             query_end.reading(),
             Ranges {
                 query: query_range,
@@ -8291,17 +8290,6 @@ fn search_database(
                     placements: &no_placements,
                     records: None,
                 },
-=======
-    let searched = search(
-        args,
-        queries.as_search_queries(),
-        query_end.reading(),
-        Ranges {
-            query: query_range,
-            subjects: SubjectRanges {
-                placements: &no_placements,
-                records: None,
->>>>>>> origin/dev
             },
             Subjects::Database(database),
             outputs,

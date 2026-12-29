@@ -2584,7 +2584,10 @@ impl ScanEnd {
         counted: u64,
     ) -> Self {
         Self {
-            stopped_at: stopped.then(|| range.first_ordinal + read as u32),
+            stopped_at: stopped.then(|| {
+                range.first_ordinal
+                    + u32::try_from(read).expect("the sequences of a block have ordinal ids")
+            }),
             counted,
         }
     }

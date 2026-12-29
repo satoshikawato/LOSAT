@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "at_p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "atprot",
+  "number-of-letters": 585,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-24T22:35:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 3,
+  "bytes-total": 50240,
+  "bytes-to-cache": 701,
+  "files": [
+    "at_p.pdb",
+    "at_p.phr",
+    "at_p.pin",
+    "at_p.pog",
+    "at_p.pos",
+    "at_p.pot",
+    "at_p.psq",
+    "at_p.ptf",
+    "at_p.pto"
+  ]
+}

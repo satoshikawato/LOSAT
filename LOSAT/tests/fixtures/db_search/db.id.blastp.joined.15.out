@@ -1,0 +1,87 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/ids/pfound_v5"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-20,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "pq4 query of pair 4",
+          "query_len": 220,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gb|DDD00004|",
+                  "accession": "DDD00004",
+                  "title": "pair four, unversioned first"
+                }
+              ],
+              "len": 220,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 462.225,
+                  "score": 1188,
+                  "evalue": 3.5088e-172,
+                  "identity": 220,
+                  "positive": 220,
+                  "query_from": 1,
+                  "query_to": 220,
+                  "hit_from": 1,
+                  "hit_to": 220,
+                  "align_len": 220,
+                  "gaps": 0,
+                  "qseq": "MDSFQFIMKMWLQGMPRNDDLQCRTVYNYQIAFIHWFLDWHQCKRVKEPMWLGGGQQMRRVGAPCKCCKYDKCQTLVWQYGFCNFLACCNITAITWDDEDIEPHKVIETHVGWFWCMLWQNNYFDGYKMRYPTGVFYIEEFLPKYICRNNCQCAHSGFGPEASALPPYHLMQLMIYLGKSCCDQWTKVLEVALLMTCEESAIFCHVLVPWYIIPLKQVVD",
+                  "hseq": "MDSFQFIMKMWLQGMPRNDDLQCRTVYNYQIAFIHWFLDWHQCKRVKEPMWLGGGQQMRRVGAPCKCCKYDKCQTLVWQYGFCNFLACCNITAITWDDEDIEPHKVIETHVGWFWCMLWQNNYFDGYKMRYPTGVFYIEEFLPKYICRNNCQCAHSGFGPEASALPPYHLMQLMIYLGKSCCDQWTKVLEVALLMTCEESAIFCHVLVPWYIIPLKQVVD",
+                  "midline": "MDSFQFIMKMWLQGMPRNDDLQCRTVYNYQIAFIHWFLDWHQCKRVKEPMWLGGGQQMRRVGAPCKCCKYDKCQTLVWQYGFCNFLACCNITAITWDDEDIEPHKVIETHVGWFWCMLWQNNYFDGYKMRYPTGVFYIEEFLPKYICRNNCQCAHSGFGPEASALPPYHLMQLMIYLGKSCCDQWTKVLEVALLMTCEESAIFCHVLVPWYIIPLKQVVD"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 456.062,
+                  "score": 1172,
+                  "evalue": 8.56697e-170,
+                  "identity": 217,
+                  "positive": 217,
+                  "query_from": 1,
+                  "query_to": 220,
+                  "hit_from": 1,
+                  "hit_to": 220,
+                  "align_len": 220,
+                  "gaps": 0,
+                  "qseq": "MDSFQFIMKMWLQGMPRNDDLQCRTVYNYQIAFIHWFLDWHQCKRVKEPMWLGGGQQMRRVGAPCKCCKYDKCQTLVWQYGFCNFLACCNITAITWDDEDIEPHKVIETHVGWFWCMLWQNNYFDGYKMRYPTGVFYIEEFLPKYICRNNCQCAHSGFGPEASALPPYHLMQLMIYLGKSCCDQWTKVLEVALLMTCEESAIFCHVLVPWYIIPLKQVVD",
+                  "hseq": "MDSFQFIMKMWLQGMPRNDDLQCRTVYNYQIAFIHWFLDWAQCKRVKEPMWLGGGQQMRRVGAPCKCCKYDKCQTLVWQYGFCNFLACCNITAITWDDEDIEPHKVIETHAGWFWCMLWQNNYFDGYKMRYPTGVFYIEEFLPKYICRNNCQCAHSGFGPEASALPPYHLMQLMIYLGKSACDQWTKVLEVALLMTCEESAIFCHVLVPWYIIPLKQVVD",
+                  "midline": "MDSFQFIMKMWLQGMPRNDDLQCRTVYNYQIAFIHWFLDW QCKRVKEPMWLGGGQQMRRVGAPCKCCKYDKCQTLVWQYGFCNFLACCNITAITWDDEDIEPHKVIETH GWFWCMLWQNNYFDGYKMRYPTGVFYIEEFLPKYICRNNCQCAHSGFGPEASALPPYHLMQLMIYLGKS CDQWTKVLEVALLMTCEESAIFCHVLVPWYIIPLKQVVD"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 10,
+            "db_len": 2200,
+            "hsp_len": 37,
+            "eff_space": 334890,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

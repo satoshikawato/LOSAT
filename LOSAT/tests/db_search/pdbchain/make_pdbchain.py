@@ -183,6 +183,15 @@ for `first` in `pdbdualx`, and BLASTX's prefetch of the batch stops at the dual 
 report catches the dual record's `Hit`, and the later `Hit` of the record with the text tag throws on its id in
 the `catch` too (the length's lookup, outside any `try`), which ends the report where NCBI's ends.
 
+`pdbblank` and `pdbblankb` (line WQA D63-presort-join, M1 and M2) hold two records whose Seq-align ids match (a blank
+chain matches any chain) and that are not copies of one record: `pdb|1AB1| blank` (makeblastdb's own form, not rewritten)
+and `pdbdual`'s `dual` (the Seq-align id `pdb|1AB1|A`, whose Bioseq build throws). With the prefetch off
+(PRE_FETCH_SEQS_LIMIT=0) NCBI's reports join them into one hit, and its XML and JSON look each HSP's subject up by the
+HSP's own Seq-align id (`blastxml_format.cpp` and `blastxml2_format.cpp`, each HSP in its own `try`): the HSPs of `dual`
+are caught (no coordinates, no letters), those of the blank record written in full. In `pdbblank` the dual record's
+letters are the strong ones (the hit's first Seq-align id is the one that throws), in `pdbblankb` the blank record's
+(the joined subject's own lookup throws). The weak letters (`weak_letters`) score below the strong ones.
+
 `pdbnthrow` (line DBID item rf-2, review 1 L1) is a nucleotide database of two records: `lcl|nohit0` (letters
 without a hit, NOHIT_SEED), then `pdbn`'s first record with one definition line of the Seq-ids `pdb|1AB1|B`,
 rewritten to chain 321 without a chain-id (the Seq-align id, whose handle looks up chain 65 = `A`), and
@@ -402,9 +411,16 @@ TITLEV_TAIL = "C" * 12
 TITLEV_FAR, TITLEV_FILLER, TITLEV_FAR_SEED = 207, 180, 9
 TITLEV_SECOND = "pdb|1AB1|A loaded\x01gb|AB700001.3| second"
 
+# The records of `pdbblank` and `pdbblankb` (line WQA D63-presort-join): the blank-chain record `pdb|1AB1| blank`
+# (not rewritten) and `dual` of DUAL; "W" in the letters column is `weak_letters` of the duplicated record.
+BLANK_LINE = "pdb|1AB1| blank"
+BLANK = [(BLANK_LINE, "W", []), DUAL[1]]
+BLANKB = [(BLANK_LINE, 1, []), (DUAL[1][0], "W", DUAL[1][2])]
+
 # The databases whose records are rewritten by `with_pdbs` (their rows' shapes; none for `pdbdualnorm`).
 DUAL_DATABASES = ("pdbdual", "pdbndual", "pdbdualx", "pdbndualx", "pdbtagdual", "pdbntagdual", "pdbtagdualx",
-                  "pdbntagdualx", "pdbdual2x", "pdbdualy", "pdbdualnorm", "pdbdualmh")
+                  "pdbntagdualx", "pdbdual2x", "pdbdualy", "pdbdualnorm", "pdbdualmh", "pdbblank",
+                  "pdbblankb")
 
 # The databases: name -> whether each record has the gb Seq-id before the pdb one.
 DATABASES = {
@@ -429,6 +445,8 @@ DATABASES = {
     "pdbdual2x": False,
     "pdbdualy": False,
     "pdbdualnorm": False,
+    "pdbblank": False,
+    "pdbblankb": False,
     "pdbdualdom": False,
     "pdbdualdoms": False,
     "pdbdualdomn": False,
@@ -682,7 +700,8 @@ def patch(base, db, nucl=False):
     `pdbndualx`, of TAGDUAL for `pdbtagdual` and `pdbntagdual`, of TAGDUALX for `pdbtagdualx` and
     `pdbntagdualx`, of DUAL2X for `pdbdual2x`, of DUALY for `pdbdualy`, of DUAL for `pdbdualdom` and `pdbdualdoms`, of DUALDOMN for
     `pdbdualdomn` and `pdbdualdomh`, of DUALDOMOK for `pdbdualdomok` and `pdbdualdomt`, of DUALNORM for `pdbdualnorm`, of DUALMH for
-    `pdbdualmh`, of DUAL for `pdbdomkh`) and the header offsets of its index file."""
+    `pdbdualmh`, of DUAL for `pdbdomkh`, of BLANK
+    for `pdbblank`, of BLANKB for `pdbblankb`) and the header offsets of its index file."""
     rows = {"pdbnorm": NORMALIZED, "pdbnself": NORMALIZED, "pdbnnorm": NORMALIZED, "pdbnnself": NORMALIZED,
             "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
             "pdbnthrow": [None, None], "pdbdual": DUAL, "pdbndual": DUAL, "pdbdualx": DUALX,
@@ -690,7 +709,7 @@ def patch(base, db, nucl=False):
             "pdbtagdualx": TAGDUALX, "pdbntagdualx": TAGDUALX, "pdbdual2x": DUAL2X,
             "pdbdualy": DUALY, "pdbdualnorm": DUALNORM, "pdbdualdom": DUAL, "pdbdualdoms": DUAL,
             "pdbdualdomn": DUALDOMN, "pdbdualdomok": DUALDOMOK, "pdbdualdomt": DUALDOMOK, "pdbdualdomh": DUALDOMN,
-            "pdbdualmh": DUALMH, "pdbdomkh": DUAL}.get(db, CHAINS)
+            "pdbdualmh": DUALMH, "pdbdomkh": DUAL, "pdbblank": BLANK, "pdbblankb": BLANKB}.get(db, CHAINS)
     idx_ext, hdr_ext = ("nin", "nhr") if nucl else ("pin", "phr")
     index = bytearray(open(f"{base}.{idx_ext}", "rb").read())
     version, = struct.unpack(">I", index[0:4])
@@ -811,6 +830,14 @@ def swapped_letters(seq):
     alignments that no gap joins, so two Seq-aligns of one subject."""
     query = record_letters(seq, 0)
     return query[110:] + alt_letters(40, 4343) + query[:105]
+
+
+def weak_letters(seq):
+    """`seq` with the letters of `record_letters` for k = 2 to 9 changed, one after another: letters that score below
+    those of `record_letters(seq, 1)` against the duplicated record's."""
+    for k in range(2, 10):
+        seq = record_letters(seq, k)
+    return seq
 
 
 def main(ncbi_bin, names):
@@ -972,8 +999,10 @@ def main(ncbi_bin, names):
             nucl = db in ("pdbndual", "pdbndualx", "pdbntagdual", "pdbntagdualx")
             rows, other = {"pdbdualx": (DUALX, alt_x), "pdbndualx": (DUALX, alt_x), "pdbdual2x": (DUAL2X, alt_x),
                            "pdbdualy": (DUALY, alt_x), "pdbdualnorm": (DUALNORM, alt),
-                           "pdbdualmh": (DUALMH, alt)}.get(db, (DUAL, alt))
-            records = [(line, record_letters(seq, k) if isinstance(k, int) else {None: other, "X2": alt_x2, "MH": alt_letters(seed=DUALDOMH_SEED)}[k])
+                           "pdbdualmh": (DUALMH, alt), "pdbblank": (BLANK, alt),
+                           "pdbblankb": (BLANKB, alt)}.get(db, (DUAL, alt))
+            others = {None: other, "X2": alt_x2, "MH": alt_letters(seed=DUALDOMH_SEED), "W": weak_letters(seq)}
+            records = [(line, record_letters(seq, k) if isinstance(k, int) else others[k])
                        for line, k, _ in rows]
             if db in ("pdbtagdual", "pdbntagdual"):
                 records = tags + [(line, record_letters(seq, k)) for line, k, _ in TAGDUAL[3:]]

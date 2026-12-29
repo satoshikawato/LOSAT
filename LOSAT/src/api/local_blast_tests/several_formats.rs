@@ -72,9 +72,9 @@ fn assert_split_later_format_reads_its_own_loads(program: &str) {
 #[test]
 fn a_blastn_format_after_one_without_reads_reads_its_own_loads() {
     assert_split_later_format_reads_its_own_loads("blastn");
-    // A weak id of one database (`PD-LOSAT-NCBI-DEFECTS #2285`, "What stays", item 5). Outfmt 5
-    // alone refuses its two subjects, which follow each other in the hits and whose ids match (as
-    // row `db.id.blastn.joined.5.reject`).
+    // A weak id of one database (`PD-LOSAT-NCBI-DEFECTS #2285`, "What stays", item 5). Its two
+    // subjects follow each other in the hits and their ids match (as in row
+    // `db.id.blastn.joined.5`).
     let weak = [
         "losat",
         "blastn",

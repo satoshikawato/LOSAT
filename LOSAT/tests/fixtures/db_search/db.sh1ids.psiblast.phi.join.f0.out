@@ -11,3 +11,98 @@ protein database search programs", Nucleic Acids Res. 25:3389-3402.
 Database: pho
            3 sequences; 282 total letters
 
+Results from round 1
+
+
+Query= q11 two places of the pattern
+
+Length=188
+2 occurrence(s) of pattern: 
+K-L-[GK] at position(s) 46, 140 of query sequence
+pattern probability=0.000679735
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00005 one                                                          203     4e-61
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CCC00001.1 other                                                      163     3e-49
+
+
+
+Significant alignments for pattern occurrence 1 at position 46
+
+>AAA00005 one
+Length=94
+
+ Score = 203 bits (538),  Expect = 4e-61
+ Identities = 92/94 (98%), Positives = 92/94 (98%), Gaps = 0/94 (0%)
+
+pattern                                                   ***            
+Query    1   LCMRNWDKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIWQDKLGKYYEKDWNYRVE  60
+             LCMR WDKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYI QDKLGKYYEKDWNYRVE
+Sbjct    1   LCMRIWDKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIRQDKLGKYYEKDWNYRVE  60
+
+Query    61  SWFLPYPKIGQGNYITSLPIVNDTFQLCSFRNWY  94
+             SWFLPYPKIGQGNYITSLPIVNDTFQLCSFRNWY
+Sbjct    61  SWFLPYPKIGQGNYITSLPIVNDTFQLCSFRNWY  94
+
+
+ Score = 118 bits (319),  Expect = 1e-35
+ Identities = 64/93 (69%), Positives = 67/93 (72%), Gaps = 0/93 (0%)
+
+pattern                                                   ***            
+Query    1   LCMRNWDKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIWQDKLGKYYEKDWNYRVE  60
+             LC  N DKY  ERNF+N   FRYDG RYYM GRWCIF W  +WQDKLGKY  KD NYRV 
+Sbjct    1   LCTINEDKYELERNFWNAFGFRYDGCRYYMAGRWCIFKWWNMWQDKLGKYNIKDENYRVR  60
+
+Query    61  SWFLPYPKIGQGNYITSLPIVNDTFQLCSFRNW  93
+               F+ YPKIGQ NYITS PIV  T QL SFRNW
+Sbjct    61  KVFVFYPKIGQNNYITSRPIVQYTHQLGSFRNW  93
+
+
+
+
+Significant alignments for pattern occurrence 2 at position 140
+
+>CCC00001.1 other
+Length=94
+
+ Score = 163 bits (436),  Expect = 3e-49
+ Identities = 82/94 (87%), Positives = 83/94 (88%), Gaps = 0/94 (0%)
+
+pattern                                                    ***            
+Query    95   LLKVSYPNNHSNRIYPIMKAPKQVDSREICGMMSNQPMWHCFWHFKLGKKMGCNQCGGAS  154
+              LLK SYPNNHS  IYPIMKA KQVDSRE CGM+SNQPMWHC WHFKLGKKMGCNQ GGAS
+Sbjct    1    LLKNSYPNNHSGCIYPIMKAWKQVDSREGCGMVSNQPMWHCDWHFKLGKKMGCNQHGGAS  60
+
+Query    155  YQHIACFWKVYLCTVRPWMMMMDSMRENEPQDLV  188
+              YQHIACFWK YLC  RPWMMMMDSMRENEPQ LV
+Sbjct    61   YQHIACFWKFYLCYQRPWMMMMDSMRENEPQLLV  94
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 273
+
+
+  Database: pho
+    Posted date:  Dec 28, 2026  10:09 AM
+  Number of letters in database: 282
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

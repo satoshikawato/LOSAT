@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "pdbblank",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pdbblank",
+  "number-of-letters": 440,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-25T15:43:00",
+  "number-of-volumes": 1,
+  "bytes-total": 886,
+  "bytes-to-cache": 531,
+  "files": [
+    "pdbblank.phr",
+    "pdbblank.pin",
+    "pdbblank.pog",
+    "pdbblank.psd",
+    "pdbblank.psi",
+    "pdbblank.psq"
+  ]
+}

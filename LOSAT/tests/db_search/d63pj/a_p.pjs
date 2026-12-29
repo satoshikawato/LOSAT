@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "a_p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "aprot",
+  "number-of-letters": 585,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-24T13:39:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50230,
+  "bytes-to-cache": 701,
+  "files": [
+    "a_p.pdb",
+    "a_p.phr",
+    "a_p.pin",
+    "a_p.pog",
+    "a_p.pos",
+    "a_p.pot",
+    "a_p.psq",
+    "a_p.ptf",
+    "a_p.pto"
+  ]
+}

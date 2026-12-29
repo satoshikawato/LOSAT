@@ -1,0 +1,9 @@
+pq	pdb|1ABC| 	1ABC	255	88	200	3	115	197	85.841	100	28	record one blank chain
+pq	pdb|1ABC| 	1ABC	255	300	400	140	240	171	83.168	100	25	record one blank chain
+pq	pdb|1ABC| 	1ABC	255	328	349	89	110	14.7	36.364	100	6	record one blank chain
+pq	pdb|1ABC|A	1ABC_A	250	1	106	11	116	185	88.679	N/A	27	record one chain A
+pq	pdb|1ABC|A	1ABC_A	250	201	300	136	235	184	88.000	N/A	25	record one chain A
+pq	gb|JHT00002.1|	JHT00002	80	150	216	10	79	132	84.286	31	17	record three
+pq	gb|JHT00002.1|	JHT00002	80	127	146	50	69	18.7	35.000	31	5	record three
+pq	gb|JHT00002.1|	JHT00002	80	328	349	34	55	14.8	31.818	31	6	record three
+pq	gb|JHT00002.1|	JHT00002	80	335	364	32	53	14.4	26.667	31	8	record three

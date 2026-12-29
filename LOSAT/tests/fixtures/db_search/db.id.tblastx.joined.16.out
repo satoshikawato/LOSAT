@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>tblastx</program>
+      <version>TBLASTX 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/ids/njoined</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <filter>L;</filter>
+          <query-gencode>1</query-gencode>
+          <db-gencode>1</db-gencode>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>qn1 query nucleotide one</query-title>
+              <query-len>480</query-len>
+              <query-masking>
+                <Range>
+                  <from>373</from>
+                  <to>415</to>
+                </Range>
+                <Range>
+                  <from>437</from>
+                  <to>476</to>
+                </Range>
+              </query-masking>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gb|AF000040.1|</id>
+                      <accession>AF000040</accession>
+                      <title>joined accession with a version</title>
+                    </HitDescr>
+                  </description>
+                  <len>488</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>160.524</bit-score>
+                      <score>344</score>
+                      <evalue>3.62269e-75</evalue>
+                      <identity>60</identity>
+                      <positive>63</positive>
+                      <query-from>31</query-from>
+                      <query-to>228</query-to>
+                      <query-frame>1</query-frame>
+                      <hit-from>46</hit-from>
+                      <hit-to>243</hit-to>
+                      <hit-frame>1</hit-frame>
+                      <align-len>66</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWIC</qseq>
+                      <hseq>MWMEHSVLEAIFAVLRKVMDDPKIRDGPMAAMKGWENYCWPANISWKVLMKFEFSSDIHPCNLCIC</hseq>
+                      <midline>MWMEHSVL+A FAVLRKVMDDPKIRDGPMA MKGWENYCWPAN+SWKVLMK+EFSSDIHPCNL IC</midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>2</num>
+                      <bit-score>160.524</bit-score>
+                      <score>344</score>
+                      <evalue>3.62269e-75</evalue>
+                      <identity>60</identity>
+                      <positive>63</positive>
+                      <query-from>31</query-from>
+                      <query-to>228</query-to>
+                      <query-frame>1</query-frame>
+                      <hit-from>46</hit-from>
+                      <hit-to>243</hit-to>
+                      <hit-frame>1</hit-frame>
+                      <align-len>66</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWIC</qseq>
+                      <hseq>MWMEHSVLEAIFAVLRKVMDDPKIRDGPMAAMKGWENYCWPANISWKVLMKFEFSSDIHPCNLCIC</hseq>
+                      <midline>MWMEHSVL+A FAVLRKVMDDPKIRDGPMA MKGWENYCWPAN+SWKVLMK+EFSSDIHPCNL IC</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>2</db-num>
+                  <db-len>976</db-len>
+                  <hsp-len>18</hsp-len>
+                  <eff-space>41038</eff-space>
+                  <kappa>0.133956144488482</kappa>
+                  <lambda>0.317605957635731</lambda>
+                  <entropy>0.401214524497119</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>tblastx</program>
+      <version>TBLASTX 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/ids/njoined</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <filter>L;</filter>
+          <query-gencode>1</query-gencode>
+          <db-gencode>1</db-gencode>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_2</query-id>
+              <query-title>qn2 unrelated nucleotide (no hits expected)</query-title>
+              <query-len>90</query-len>
+              <hits></hits>
+              <stat>
+                <Statistics>
+                  <db-num>2</db-num>
+                  <db-len>976</db-len>
+                  <hsp-len>13</hsp-len>
+                  <eff-space>5083</eff-space>
+                  <kappa>0.133956144488482</kappa>
+                  <lambda>0.317605957635731</lambda>
+                  <entropy>0.401214524497119</entropy>
+                </Statistics>
+              </stat>
+              <message>No hits found</message>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

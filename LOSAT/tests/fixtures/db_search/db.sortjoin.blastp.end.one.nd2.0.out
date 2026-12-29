@@ -20,3 +20,15 @@ Database: noacc_v5 (no parsed Seq-ids); pdupe_at (two databases, parsed
 Seq-ids); pfound_v5 (parsed Seq-ids)
            15 sequences; 2,861 total letters
 
+
+
+Query= pdq_pq4 one query
+
+Length=440
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+EEE00006.1 Unknown                                                    467     2e-170
+DDD00004 Unknown                                                      462     2e-168
+
+

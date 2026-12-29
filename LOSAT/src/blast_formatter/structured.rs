@@ -3751,11 +3751,12 @@ impl HeldValues {
         (believe, database): (bool, bool),
     ) -> Vec<QueryEntry<'v>> {
         let kept = held.iter().filter_map(|report| match &report.set {
-            HeldSet::Kept { query, .. } => Some((query, report.query.location.as_deref())),
+            HeldSet::Kept { query, .. } => Some((query, &report.query)),
             _ => None,
         });
         let mut entries = Vec::with_capacity(self.sets.len());
-        for ((query, location), _) in kept.zip(&self.sets) {
+        for ((query, shown), _) in kept.zip(&self.sets) {
+            let location = shown.location.as_deref();
             let (taken, holders) = match query {
                 HeldQuery::Earlier(at) => {
                     entries.extend(earlier.entry(*at, believe));
@@ -3764,7 +3765,8 @@ impl HeldValues {
                 HeldQuery::Subject { taken, holders } => (taken, holders),
                 // A location that no `-subject` Bioseq holds.
                 HeldQuery::None if !database => {
-                    entries.extend(location.map(|id| QueryEntry::unresolved(id, believe, None)));
+                    let id = shown.result_id();
+                    entries.extend(id.map(|id| QueryEntry::unresolved(id, believe, None)));
                     continue;
                 }
                 HeldQuery::None => continue,

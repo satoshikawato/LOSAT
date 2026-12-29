@@ -17,7 +17,7 @@
         "sc_mismatch": -2,
         "gap_open": 0,
         "gap_extend": 0,
-        "filter": "m;"
+        "filter": "L;m;"
       },
       "results": {
         "bl2seq": [
@@ -25,24 +25,30 @@
             "query_id": "KCW99999.1",
             "query_title": "ppn firstheld 1",
             "query_len": 360,
+            "query_masking": [
+              {
+                "from": 258,
+                "to": 321
+              }
+            ],
             "hits": [
               {
                 "num": 1,
                 "description": [
                   {
-                    "id": "gb|KCW99999.1|KCNA",
+                    "id": "gb|KCW99999.1|KCNB",
                     "accession": "KCW99999",
-                    "title": "ppn firstheld 2"
+                    "title": "ppn firstheld 1"
                   }
                 ],
-                "len": 180,
+                "len": 360,
                 "hsps": [
                   {
                     "num": 1,
                     "bit_score": 333.517,
                     "score": 180,
                     "evalue": 4.75178e-96,
-                    "identity": 180,
+                    "identity": 54,
                     "query_from": 181,
                     "query_to": 360,
                     "query_strand": "Plus",
@@ -51,9 +57,9 @@
                     "hit_strand": "Plus",
                     "align_len": 180,
                     "gaps": 0,
-                    "qseq": "CGTCATGATCCGTCTGTTCCGGATAAACATTGTCGTGATTCTCGTGATCCGACTGTTCCGACTTGTGCTCATGGTGAAATTTTTATTTATTCTTATTGTATGCAATTTTCTTATGGTTATCTGAAAAATTATTATGATTTTAAAGATCTGAAAGCTTGTGATTATACTTATCGTCAACAA",
-                    "hseq": "CGTCATGATCCGTCTGTTCCGGATAAACATTGTCGTGATTCTCGTGATCCGACTGTTCCGACTTGTGCTCATGGTGAAATTTTTATTTATTCTTATTGTATGCAATTTTCTTATGGTTATCTGAAAAATTATTATGATTTTAAAGATCTGAAAGCTTGTGATTATACTTATCGTCAACAA",
-                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                    "qseq": "CGTCATGATCCGTCTGTTCCGGATAAACATTGTCGTGATTCTCGTGATCCGACTGTTCCGACTTGTGCTCATGGTGAAatttttatttattcttattgtatgcaattttcttatggttatctgaaaaattattatgattttaAAGATCTGAAAGCTTGTGATTATACTTATCGTCAACAA",
+                    "hseq": "ATGATGATTGATTGGCTGCAAATGTGGGAACATGTTTCTCGTCGTTGTTGTTTTTGGATTCCGCAACAAGAAGTTTCTATTCCGGGTTGTCTGTGTACTACTGTTGATTCTCTGCAACGTGAACTGAAAGGTTTTGATCAACAAGCTTATGCTAATTCTTGTCCGCTGTCTGATGAAGTT",
+                    "midline": "        |   |   | |         |   |  |  |  ||||  |     |       |        | | |   |||     || |   | |  ||       ||||        |      ||   || ||||    ||| |        || |  |      | |  | ||   "
                   }
                 ]
               }
@@ -70,38 +76,13 @@
             "query_id": "KCW99999.1",
             "query_title": "ppn firstheld 1",
             "query_len": 360,
-            "hits": [
+            "query_masking": [
               {
-                "num": 1,
-                "description": [
-                  {
-                    "id": "gb|KCW99999.1|KCNA",
-                    "accession": "KCW99999",
-                    "title": "ppn firstheld 2"
-                  }
-                ],
-                "len": 180,
-                "hsps": [
-                  {
-                    "num": 1,
-                    "bit_score": 333.517,
-                    "score": 180,
-                    "evalue": 2.33524e-96,
-                    "identity": 180,
-                    "query_from": 1,
-                    "query_to": 180,
-                    "query_strand": "Plus",
-                    "hit_from": 1,
-                    "hit_to": 180,
-                    "hit_strand": "Plus",
-                    "align_len": 180,
-                    "gaps": 0,
-                    "qseq": "CGTCATGATCCGTCTGTTCCGGATAAACATTGTCGTGATTCTCGTGATCCGACTGTTCCGACTTGTGCTCATGGTGAAATTTTTATTTATTCTTATTGTATGCAATTTTCTTATGGTTATCTGAAAAATTATTATGATTTTAAAGATCTGAAAGCTTGTGATTATACTTATCGTCAACAA",
-                    "hseq": "CGTCATGATCCGTCTGTTCCGGATAAACATTGTCGTGATTCTCGTGATCCGACTGTTCCGACTTGTGCTCATGGTGAAATTTTTATTTATTCTTATTGTATGCAATTTTCTTATGGTTATCTGAAAAATTATTATGATTTTAAAGATCTGAAAGCTTGTGATTATACTTATCGTCAACAA",
-                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
-                  }
-                ]
+                "from": 258,
+                "to": 321
               }
+            ],
+            "hits": [
             ],
             "stat": {
               "hsp_len": 9,
@@ -109,7 +90,8 @@
               "kappa": 0.46,
               "lambda": 1.28,
               "entropy": 0.85
-            }
+            },
+            "message": "No hits found"
           }
         ]
       }
@@ -133,7 +115,7 @@
         "sc_mismatch": -2,
         "gap_open": 0,
         "gap_extend": 0,
-        "filter": "m;"
+        "filter": "L;m;"
       },
       "results": {
         "bl2seq": [
@@ -203,46 +185,15 @@
         "sc_mismatch": -2,
         "gap_open": 0,
         "gap_extend": 0,
-        "filter": "m;"
+        "filter": "L;m;"
       },
       "results": {
         "bl2seq": [
           {
             "query_id": "KCW99999.1",
-            "query_title": "ppn firstheld 2",
+            "query_title": "ppn firstheld 1",
             "query_len": 180,
             "hits": [
-              {
-                "num": 1,
-                "description": [
-                  {
-                    "id": "gb|KCW99999.1|KCNA",
-                    "accession": "KCW99999",
-                    "title": "ppn firstheld 2"
-                  }
-                ],
-                "len": 180,
-                "hsps": [
-                  {
-                    "num": 1,
-                    "bit_score": 333.517,
-                    "score": 180,
-                    "evalue": 2.33524e-96,
-                    "identity": 180,
-                    "query_from": 1,
-                    "query_to": 180,
-                    "query_strand": "Plus",
-                    "hit_from": 1,
-                    "hit_to": 180,
-                    "hit_strand": "Plus",
-                    "align_len": 180,
-                    "gaps": 0,
-                    "qseq": "CGTCATGATCCGTCTGTTCCGGATAAACATTGTCGTGATTCTCGTGATCCGACTGTTCCGACTTGTGCTCATGGTGAAATTTTTATTTATTCTTATTGTATGCAATTTTCTTATGGTTATCTGAAAAATTATTATGATTTTAAAGATCTGAAAGCTTGTGATTATACTTATCGTCAACAA",
-                    "hseq": "CGTCATGATCCGTCTGTTCCGGATAAACATTGTCGTGATTCTCGTGATCCGACTGTTCCGACTTGTGCTCATGGTGAAATTTTTATTTATTCTTATTGTATGCAATTTTCTTATGGTTATCTGAAAAATTATTATGATTTTAAAGATCTGAAAGCTTGTGATTATACTTATCGTCAACAA",
-                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
-                  }
-                ]
-              }
             ],
             "stat": {
               "hsp_len": 9,
@@ -250,7 +201,8 @@
               "kappa": 0.46,
               "lambda": 1.28,
               "entropy": 0.85
-            }
+            },
+            "message": "No hits found"
           }
         ]
       }

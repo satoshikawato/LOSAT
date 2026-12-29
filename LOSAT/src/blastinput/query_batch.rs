@@ -1178,6 +1178,13 @@ impl UntitledQueries {
         Self::set(&mut self.titled, query);
     }
 
+    /// Whether the handle of the Seq-loc id of `believed`, an accession with a name or a release, was
+    /// there before the query was read: a `-subject` record made it, or a sequence of the database may
+    /// have.
+    fn existed(&self, believed: &BelievedIds) -> bool {
+        self.of_database || believed.marks.named_by_subject()
+    }
+
     /// Whether a report of a batch before writes the title of the query: `None` where it may.
     fn is_titled(&self, query: usize) -> Option<bool> {
         let titled = Self::holds(&self.titled, query);
@@ -1720,10 +1727,7 @@ impl QueryScope {
         };
         let best = believed.ids.iter().position(|id| *id == believed.best);
         let own = best.and_then(|at| AccessionForm::of(handles.get(at)?));
-        let read = |own: &AccessionForm<'_>| {
-            !own.is_named() || believed.marks.named_by_subject() || untitled.of_database
-        };
-        let Some(own) = own.filter(read) else {
+        let Some(own) = own.filter(|own| !own.is_named() || untitled.existed(believed)) else {
             return Some(false);
         };
         let is_of =

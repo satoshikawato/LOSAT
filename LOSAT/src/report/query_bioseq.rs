@@ -1226,6 +1226,14 @@ impl FoundShown {
         }
     }
 
+    /// Whether one of the run's scope's notes (outfmt 5's) and the call's (one batch's) alone finds a
+    /// query for the database sequence `ordinal` of the run's searched query `query`.
+    fn one_scope_finds(&self, query: usize, ordinal: u32) -> bool {
+        (self.run_notes.as_deref()).is_some_and(|run| {
+            run.of(query, ordinal).is_some() != self.notes.of(query, ordinal).is_some()
+        })
+    }
+
     /// Where `check`'s walk notes the finds of the sequence `named` for the reports `writers`
     /// ([`NoteTo`], decision KB-65-PERFMT): a walk that notes each scope apart
     /// (`FoundWriters::split`, of one scope's formats, [`check`]) into its scope's notes, the run's
@@ -6104,6 +6112,11 @@ pub(crate) fn check(
                     return Err(scopes_pssm_refusal(subject, oid(), program, effect));
                 }
             }
+            // The formats of the scope that finds none load the sequence, the others do not: a text of
+            // that load is theirs alone, which a search of all does not tell the formats' receivers.
+            if load_effect(run, subject).is_some() && seen.one_scope_finds(query, ordinal) {
+                return Err(scopes_texts_refusal(subject, oid(), program));
+            }
             return Ok(());
         }
     }
@@ -7043,6 +7056,26 @@ fn scopes_pssm_refusal(
     )
 }
 
+/// `check`'s refusal, as [`scopes_pssm_refusal`], where one of the two scopes alone finds a query for
+/// the sequence ([`FoundShown::one_scope_finds`]) and its load, which the other's formats make, posts a
+/// message ([`load_effect`]): each format's run alone has its own messages.
+fn scopes_texts_refusal(
+    subject: &ParsedSubject,
+    oid: crate::seqdb::Oid,
+    program: &str,
+) -> anyhow::Error {
+    crate::algorithm::common::database::parsed_refusal(
+        oid,
+        &format!(
+            "has the Seq-align id {}, which one alone of the run's scope (outfmt 5) and the scope of \
+             its query batch (the other formats) finds as a query: NCBI BLAST+ loads the sequence, \
+             with a message, for the formats of the other",
+            String::from_utf8_lossy(&subject.alignment_fasta())
+        ),
+        program,
+    )
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
 /// The query, its number in the run's scope and its record, that the run's scope of outfmt 5 finds
@@ -7384,9 +7417,12 @@ pub(crate) fn found_load_effect(
     run: &SeenRun<'_, '_>,
     subject: &ParsedSubject,
 ) -> Option<&'static str> {
-    if !run.loads_found {
-        return None;
-    }
+    load_effect(run, subject).filter(|_| run.loads_found)
+}
+
+/// What a load of the database sequence `subject` posts in the run `run`, in the words of
+/// [`found_load_effect`]; `None` where it posts nothing.
+fn load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&'static str> {
     if run.load_texts && subject.first_source_taxid().is_some() {
         return Some(LOAD_EFFECT);
     }

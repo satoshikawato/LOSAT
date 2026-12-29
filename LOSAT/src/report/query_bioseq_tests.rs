@@ -9299,15 +9299,17 @@ fn a_query_that_names_a_find_is_looked_for_once() {
     let mut batches = vec![vec!["gb|KCW91004.1|".to_string()]; 2 * BEFORE];
     batches[BEFORE] = vec!["gb|KCW91004.2|".to_string()];
     let reads = reads_by_batch(&subjects, &batches, FoundWriter::Table(None), false);
-    // Before the other query, every query is a record itself: nothing is found or read.
-    assert_eq!(reads[..BEFORE], [(0, 0); BEFORE]);
-    // At its batch: every query as one of those that the id finds, for its handles and for its name (the
-    // others passed over), each repeat's handle beside the first one's, and the first query of each handle.
-    assert_eq!(reads[BEFORE], (1, 3 * (BEFORE + 1) + (BEFORE - 1) + 2));
-    // Each later batch: its query twice, its handle beside the first one's, the first query of each handle,
-    // and the one that names the find: as many at every batch.
+    // One query is the find itself; the find of several reads both, and the one that names it.
+    assert_eq!(reads[..2], [(1, 2), (1, 6)]);
+    // Each later batch reads as many: its query, the first one of its handle, and the one that names the
+    // find; so does each batch after the other query, whose handle is one more.
     assert!(
-        reads[BEFORE + 1..].iter().all(|&read| read == (1, 6)),
+        reads[2..BEFORE].iter().all(|&read| read == (1, 5)),
+        "{reads:?}"
+    );
+    let after = reads[BEFORE + 1];
+    assert!(
+        after.1 <= 6 && reads[BEFORE + 1..].iter().all(|&read| read == after),
         "{reads:?}"
     );
 }

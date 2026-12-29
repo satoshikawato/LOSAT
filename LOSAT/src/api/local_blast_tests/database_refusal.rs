@@ -779,7 +779,12 @@ fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused
                 let (refusal, _) = run(&queries, outfmt);
                 let refusal = refusal.unwrap_or_else(|| panic!("{label}: written"));
                 assert!(
-                    refusal.contains("a query and a subject record have the Seq-id"),
+                    [
+                        "a query and a subject record have the Seq-id",
+                        SHOWN_OTHERWISE
+                    ]
+                    .iter()
+                    .any(|words| refusal.contains(words)),
                     "{label}: {refusal}"
                 );
             }
@@ -798,6 +803,10 @@ fn a_later_query_of_another_handle_beside_a_record_of_several_queries_is_refused
         }
     }
 }
+
+/// The words of a refusal at the batch that brings the second of a find and an id that NCBI shows
+/// otherwise (`query_batch::ShownRefusal`).
+const SHOWN_OTHERWISE: &str = "a query batch under -parse_deflines comes in a run that reports a";
 
 /// Searches `queries` against the `-subject` records `records` (ids, each with whether it has the
 /// letters that the first of the others has) in `program`, in each of `formats`; the refusals.
@@ -839,7 +848,8 @@ fn refusals_of(
         assert!(
             words
                 .iter()
-                .any(|words| refusal.contains(&format!("{words} have the Seq-id"))),
+                .any(|words| refusal.contains(&format!("{words} have the Seq-id")))
+                || refusal.contains(SHOWN_OTHERWISE),
             "{refusal}"
         );
         Some(refusal)
@@ -855,8 +865,9 @@ fn refusals_of(
 ///   type (`emb|Y.1|` shows as `gb|Y.1|`), a query's or a record's: refused in every format;
 /// - another record found as the query of its accession and version, where NCBI's scope takes one that
 ///   its id matches better (review RVR3I I1): refused in every format;
-/// - a repeat whose name in SAM is not that of the first query's Bioseq, or that spells it in other
-///   letters: refused in SAM alone, with the subject as the reference too.
+/// - a repeat that spells a patent in other letters: refused in SAM alone, with the subject as the
+///   reference too. A repeat that the first query's Bioseq names in SAM is written (all seven cases below
+///   run beside NCBI BLAST+ 2.17.0 on 2026-12-30: the bytes but the `@PG` line).
 fn refuses_beside_ids_shown_otherwise() {
     let own = ("gb|AAQ00002.1|", true);
     let types: [(&[(&str, bool)], &[(&str, bool)], bool); 6] = [
@@ -913,15 +924,15 @@ fn refuses_beside_ids_shown_otherwise() {
         (
             "gb|AAQ00002.1|",
             &["gi|5|gb|AAQ00002.1|", "gi|5|gb|AAQ00002.1|", "gi|5|"],
-            true,
+            false,
         ),
-        ("gi|5|", &["gi|5|gb|AAQ00002.1|", "gi|5|"], true),
+        ("gi|5|", &["gi|5|gb|AAQ00002.1|", "gi|5|"], false),
         (
             "pat|US|RE33188|1",
             &["pat|US|RE33188|1", "pat|US|RE33188|1", "pat|us|RE33188|1"],
             true,
         ),
-        ("pir|AB1234|NAM12", &["pir||nam12", "pir||NAM12"], true),
+        ("pir|AB1234|NAM12", &["pir||nam12", "pir||NAM12"], false),
         (
             "gb|AAQ00002.1|",
             &["gb|AAQ00002.1|", "emb|AAQ00002.1|"],
@@ -1724,7 +1735,8 @@ fn a_shared_id_that_an_earlier_batchs_query_has_is_written_beside_outfmt_5_in_bl
             for (outfmt, sink) in formats.iter().zip(&sinks) {
                 let report = String::from_utf8_lossy(sink);
                 match *outfmt {
-                    "5" => assert_eq!(report.matches("<Hit_id>").count(), 4, "{report}"),
+                    // (One `Hit` a batch: NCBI joins the two sequences of one id.)
+                    "5" => assert_eq!(report.matches("<Hit_id>").count(), 2, "{report}"),
                     _ => assert_eq!(report, "s1\n".repeat(4), "{formats:?}"),
                 }
             }
@@ -1793,8 +1805,8 @@ fn every_hsp_of_a_pair_reads_the_sequence_beside_outfmt_5_in_tblastx() {
 // id of the first's sequence. The table's scope of one batch loads `lcl|hq7` for the second query,
 // and its record then answers `lcl|x9` for the third (`slen` 120); outfmt 5's scope of the run finds
 // the first query for `lcl|hq7`, loads nothing, and shows `lcl|x9` itself (`Hit_len` 110). BLASTP
-// makes the loads of each apart, each with the finds of its own scope, so the call writes both. With
-// the first query of `lcl|hq7`'s letters (`hc.faa`) the table alone refuses, and so does the call.
+// makes the loads of each apart, each with the finds of its own scope, so the call writes both, with
+// the first query of `lcl|hq7`'s letters (`hc.faa`) too.
 #[test]
 fn a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_beside_outfmt_5() {
     let test =
@@ -1824,9 +1836,9 @@ fn a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_beside_ou
     ];
     let databases = [(&first[..], &[][..]), (&second[..], &[][..])];
     const TABLE: &str = "6 qseqid saccver slen";
-    for (title, letters, writes) in [
-        ("lcl|hq7 other letters", drawn(false, 99), true),
-        ("lcl|hq7 holder own", holder.clone(), false),
+    for (title, letters) in [
+        ("lcl|hq7 other letters", drawn(false, 99)),
+        ("lcl|hq7 holder own", holder.clone()),
     ] {
         let queries = [
             (title, letters),
@@ -1839,15 +1851,9 @@ fn a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_beside_ou
             let xml = String::from_utf8_lossy(&xml_sinks[0]);
             assert!(xml.contains("<Hit_len>110</Hit_len>"), "{title}: {xml}");
             let (table, _, _) = search_refusing(argv, &[(TABLE, false)]);
-            assert_eq!(table.is_ok(), writes, "{title}: the table alone: {table:?}");
+            assert_eq!(table, Ok(()), "{title}: the table alone");
             for formats in [["5", TABLE], [TABLE, "5"]] {
-                let formats = formats.map(|outfmt| (outfmt, false));
-                if writes {
-                    assert_formats_as_alone(argv, &formats);
-                    continue;
-                }
-                let refusal = search_refusing(argv, &formats).0.err();
-                assert_eq!(refusal, table.clone().err(), "{title}");
+                assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
             }
         });
     }

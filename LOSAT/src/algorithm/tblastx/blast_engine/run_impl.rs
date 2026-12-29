@@ -4411,6 +4411,7 @@ fn check_found_queries(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
+            lengths: &|ordinal| crate::report::query_bioseq::found_length(&database.db, ordinal),
             can_show: true,
             known: known.clone(),
             record: &record,
@@ -4554,9 +4555,10 @@ fn resolve_subject_finds(
 fn check_found_records(
     outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
     reports: &BatchReports<'_>,
-    (finds, parsed): (
+    (finds, parsed, lengths): (
         &crate::blastinput::query_batch::SubjectFinds,
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &dyn Fn(u32) -> Option<usize>,
     ),
     (start, end, query_records): (usize, usize, &[FastaRecord]),
     (input_records, skipped, input): (&[FastaRecord], &[bool], std::ops::Range<usize>),
@@ -4615,6 +4617,7 @@ fn check_found_records(
             return Ok(());
         }
         let run = crate::report::query_bioseq::SeenRun {
+            lengths,
             can_show: true,
             known: known.clone(),
             record: &record,
@@ -4739,10 +4742,21 @@ fn check_batch_found(
         lookups.note(&mut seen, parsed, reported, displays);
     }
     if !finds.finds().is_empty() {
+        let lengths = |subject: u32| match subjects {
+            ShownSubjects::Fasta { records, x_stored } => {
+                let subject = subject as usize;
+                let record = records.get(subject).filter(|record| !record.range_cut())?;
+                Some(match x_stored {
+                    Some((stores, _)) => stores.get(subject)?.len(),
+                    None => record.sequence.len(),
+                })
+            }
+            ShownSubjects::Database { .. } => None,
+        };
         check_found_records(
             outputs,
             reports,
-            (finds, parsed.get().map_or(&[][..], Vec::as_slice)),
+            (finds, parsed.get().map_or(&[][..], Vec::as_slice), &lengths),
             (start, end, query_records),
             (input_records, skipped, batch_input.clone()),
             ordered,

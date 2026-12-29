@@ -5260,6 +5260,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
         };
         let no_record = |_: usize| None;
         let run = crate::report::query_bioseq::SeenRun {
+            lengths: crate::report::query_bioseq::NO_LENGTHS,
             can_show: false,
             known: 0..0,
             record: &no_record,

@@ -8886,6 +8886,15 @@ struct PreparedSubjects<'a> {
 }
 
 impl<'a> PreparedSubjects<'a> {
+    /// The number of letters of the record `index`; `None` for one that a range cut.
+    fn whole_length(&self, index: usize) -> Option<usize> {
+        let record = (self.records.get(index)).filter(|record| !record.range_cut())?;
+        Some(match self.stores {
+            Some(stores) => stores.get(index)?.len(),
+            None => record.sequence.len(),
+        })
+    }
+
     /// The subject set `subject_set` prepared once for the run's query batches: its metadata,
     /// which the prolog shows (`write_run_prolog`). `pack_letters` packs its letters for the
     /// search. `None` for a set without records, whose run writes no more.
@@ -10087,6 +10096,7 @@ fn check_batch_found_queries(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
+            lengths: &|ordinal| crate::report::query_bioseq::found_length(&database.db, ordinal),
             can_show: true,
             known: known.clone(),
             record: &record,
@@ -10210,9 +10220,10 @@ fn resolve_subject_finds<'r>(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn check_batch_subject_finds(
-    (finds, parsed): (
+    (finds, parsed, lengths): (
         &crate::blastinput::query_batch::SubjectFinds,
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &dyn Fn(u32) -> Option<usize>,
     ),
     batch_hit_lists: &[Option<BlastnHitList>],
     (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
@@ -10310,16 +10321,12 @@ fn check_batch_subject_finds(
         _ => start..usize::MAX,
     };
     let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
-    let hsps = crate::report::query_bioseq::ReportedHsps {
-        num_ident: 1,
-        ranges: &Vec::new,
-        minus: false,
-    };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
+            lengths,
             can_show: true,
             known: known.clone(),
             record: &record,
@@ -10364,7 +10371,7 @@ fn check_batch_subject_finds(
             (finds, parsed),
             batch_hit_lists,
             start,
-            (&batch_queries, &hsps, &run),
+            (&batch_queries, &run),
             query_bioseqs,
             program,
         )
@@ -10386,9 +10393,8 @@ fn check_subject_find_pairs(
     ),
     batch_hit_lists: &[Option<BlastnHitList>],
     start: usize,
-    (batch_queries, hsps, run): (
+    (batch_queries, run): (
         &crate::blastinput::query_batch::BatchQueries<'_>,
-        &crate::report::query_bioseq::ReportedHsps<'_>,
         &crate::report::query_bioseq::SeenRun<'_, '_>,
     ),
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
@@ -10408,12 +10414,22 @@ fn check_subject_find_pairs(
             else {
                 continue;
             };
+            let ranges = || {
+                let range = |hsp: &BlastnHsp| {
+                    hsp.s_start.min(hsp.s_end).saturating_sub(1)..hsp.s_start.max(hsp.s_end)
+                };
+                hsp_list.hsps.iter().map(range).collect()
+            };
             crate::report::query_bioseq::check(
                 query_bioseqs,
                 subject,
                 named,
                 (start + q_idx, s_idx),
-                hsps,
+                &crate::report::query_bioseq::ReportedHsps {
+                    num_ident: 1,
+                    ranges: &ranges,
+                    minus: false,
+                },
                 batch_queries,
                 run,
                 program,
@@ -10747,7 +10763,10 @@ impl SubjectFindRun {
             &x_query_stream::Kept,
         ),
         (start, input): (usize, std::ops::Range<usize>),
-        query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
+        (query_scopes, lengths): (
+            Option<&crate::blastinput::query_batch::QueryScopes>,
+            &dyn Fn(u32) -> Option<usize>,
+        ),
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
         program: &str,
     ) -> Result<()> {
@@ -10759,7 +10778,7 @@ impl SubjectFindRun {
         match (query_scopes, self.parsed.get()) {
             (Some(scopes), Some(parsed)) if archived || !self.finds.finds().is_empty() => {
                 check_batch_subject_finds(
-                    (&self.finds, parsed),
+                    (&self.finds, parsed, lengths),
                     batch_hit_lists,
                     (output_formats, refusals),
                     hits_collected,
@@ -10934,6 +10953,10 @@ fn check_batch_finds(
             query_bioseqs,
         );
     }
+    let lengths = |subject: u32| match source {
+        SubjectSource::Prepared(prepared) => prepared.whole_length(subject as usize),
+        SubjectSource::Database(_) => None,
+    };
     subject_finds.check(
         (
             batch_hit_lists,
@@ -10947,7 +10970,7 @@ fn check_batch_finds(
         ),
         (queries, run_skipped, kept),
         (start, input),
-        query_scopes,
+        (query_scopes, &lengths),
         query_bioseqs,
         args.app().name(),
     )?;

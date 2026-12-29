@@ -810,8 +810,7 @@ impl InputRecord for FastaRecord {
     }
 
     fn believed_warning_id(&self) -> Option<&[u8]> {
-        self.seq_loc_believed()
-            .map(|ids| ids.warning_id.as_slice())
+        self.seq_loc_believed().map(|ids| ids.warning_id.as_slice())
     }
 }
 

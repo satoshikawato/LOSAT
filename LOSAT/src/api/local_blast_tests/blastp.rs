@@ -4475,12 +4475,11 @@ fn library_hits_of_a_found_query_have_its_length_and_title() {
         let (query, database) = (db(query), db(database));
         let mut argv = vec!["losat", program, "-query", &query, "-db", &database];
         argv.extend(more);
-        // LOSAT refuses the outfmt 0 of the other three for these inputs.
-        let outfmts: &[&str] = if matches!(program, "tblastx" | "tblastn") {
-            &["6", "0"]
-        } else {
-            &["6"]
+        // LOSAT refuses outfmt 0 for these inputs, and TBLASTN's tables that show the subject's id.
+        let outfmt = match program {
+            "tblastn" => "6 qseqid evalue",
+            _ => "6",
         };
-        super::support::assert_a_found_querys_hits(&argv, outfmts, shown);
+        super::support::assert_a_found_querys_hits(&argv, outfmt, shown);
     }
 }

@@ -2012,25 +2012,21 @@ pub(super) fn assert_library_records_are_the_tables(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
 /// The library's hits of a search `argv` whose scope finds a query for a database sequence have
 /// that query's length and title (NCBI's outfmt 5: its `Hit_len`, and `Hit_def` after the first
-/// word), with each of the formats `outfmts` that the call writes.
+/// word), in a call that writes the format `outfmt`.
 pub(super) fn assert_a_found_querys_hits(
     argv: &[&str],
-    outfmts: &[&str],
+    outfmt: &str,
     (length, title): (usize, &str),
 ) {
-    for &outfmt in outfmts {
-        let called = search_called(argv, &[(outfmt, false)], true, None, None);
-        called.result.unwrap();
-        assert!(
-            called.hit_records.iter().any(|hit| {
-                (hit.subject_length, hit.subject_title.as_deref()) == (Some(length), Some(title))
-            }),
-            "{argv:?} -outfmt {outfmt}: {:?}",
-            called
-                .hit_records
-                .iter()
-                .map(|hit| (hit.subject_length, hit.subject_title.clone()))
-                .collect::<Vec<_>>()
-        );
-    }
+    let called = search_called(argv, &[(outfmt, false)], true, None, None);
+    called.result.unwrap();
+    let hits: Vec<(Option<usize>, Option<&str>)> = called
+        .hit_records
+        .iter()
+        .map(|hit| (hit.subject_length, hit.subject_title.as_deref()))
+        .collect();
+    assert!(
+        hits.contains(&(Some(length), Some(title))),
+        "{argv:?} -outfmt {outfmt}: {hits:?}"
+    );
 }

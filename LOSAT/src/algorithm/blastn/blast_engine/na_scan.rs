@@ -180,16 +180,27 @@ fn extend_seed(
 /// move of the two-stage scan ended the register spill this was `#[inline(always)]` for). The
 /// scan's callback stays a function of its own, as it was.
 pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
-    if state.diag_hash.is_spec() {
-        scan_na_lookup_of::<false>(x, state)
-    } else {
-        scan_na_lookup_of::<true>(x, state)
+    let scan = x.scan;
+    let diagnostics = scan.debug_enabled
+        || scan.debug_window.is_some()
+        || scan.blastn_trace_enabled
+        || scan.timing_enabled;
+    match (state.diag_hash.is_spec(), diagnostics) {
+        (false, false) => scan_na_lookup_of::<true, false>(x, state),
+        (false, true) => scan_na_lookup_of::<true, true>(x, state),
+        (true, false) => scan_na_lookup_of::<false, false>(x, state),
+        (true, true) => scan_na_lookup_of::<false, true>(x, state),
     }
 }
 
 /// `scan_na_lookup`, with `HISTORY` on a table that has the one-thread history (every table at one
-/// thread): its hits do not ask for it (`diag_spec.rs`).
-fn scan_na_lookup_of<const HISTORY: bool>(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
+/// thread): its hits do not ask for it (`diag_spec.rs`). `DIAGNOSTICS`: whether the run counts,
+/// traces or times what the scan does (the debug counters and window, LOSAT_TRACE_BLASTN_*,
+/// LOSAT_TIMING); without it no word and no hit reads or tests any of that.
+fn scan_na_lookup_of<const HISTORY: bool, const DIAGNOSTICS: bool>(
+    x: &NaScanInputs<'_>,
+    state: &mut NaScanState<'_>,
+) {
     let &NaScanInputs {
         scan,
         search_seq_packed,
@@ -261,6 +272,12 @@ fn scan_na_lookup_of<const HISTORY: bool>(x: &NaScanInputs<'_>, state: &mut NaSc
         subject_masked,
         mb_scan_kind,
         |kmer_start, _s_range, current_kmer| {
+            // (In the callback, so that they are constants of the instance without `DIAGNOSTICS`.)
+            let debug_enabled = DIAGNOSTICS && debug_enabled;
+            let debug_window = if DIAGNOSTICS { debug_window } else { None };
+            let blastn_trace_enabled = DIAGNOSTICS && blastn_trace_enabled;
+            let timing_enabled = DIAGNOSTICS && timing_enabled;
+
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
             if debug_enabled {
                 *dbg_total_s_positions += 1;

@@ -2639,6 +2639,31 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
     assert!(call(b">emb|KCW91012.1| x\nAC\n").is_err());
 }
 
+// Line RG-XT item qloc-ownid: a type that NCBI read otherwise refuses a description line's find in
+// DELTABLAST alone, whose reports show it under a range in their statistics (NCBI BLAST+ 2.17.0, list `n6` of
+// h/lead155/RVQO and `kb/nofind2.txt` of h/lead156/QM7), and not one that #2498 wrote.
+#[test]
+fn a_type_refuses_a_line_of_deltablast_under_a_range_alone() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let range = Some(crate::blastinput::seq_range::SequenceRange { from: 0, to: 1 });
+    let types = parsed_records(b">gb|KCW91010.1| x\nAC\n>emb|KCW91011.1| y\nCA\n");
+    let pair = parsed_records(b">gb|KCW91010.1|KCNA x\nAC\n>gb|KCW91010.1| y\nCA\n");
+    for (program, records, written, refused) in [
+        ("DELTABLAST", &types, false, true),
+        ("DELTABLAST", &types, true, false),
+        ("BLASTP", &types, false, false),
+        ("DELTABLAST", &pair, true, true),
+        ("BLASTP", &pair, true, true),
+    ] {
+        let scopes = QueryScopes::new(QueryScopeSpan::Run, program);
+        let mut scopes = scopes.with_query_range(range);
+        // A repeated id is no matter here.
+        let _ = scopes.add_batch(records, &[false; 2], 0);
+        let refuses = scopes.refuses_shown_line(written);
+        assert_eq!(refuses, refused, "{program} {written}");
+    }
+}
+
 // The last query of a batch and the first query of the next map to their own batches
 // (`partition_point` of the batches' first searched queries), in the middle of three batches and
 // at the ends.

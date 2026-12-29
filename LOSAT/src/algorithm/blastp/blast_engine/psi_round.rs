@@ -913,6 +913,7 @@ fn round_reports<'r>(
             .as_ref()
             .map(|scopes| scopes.numbered_from(query)),
         all_searched_queries: Some(searched_queries),
+        x_run_queries: None,
         run_batches: Some(batches),
         scope_records: Some(scope_records),
         strategy_next: None,
@@ -924,6 +925,7 @@ fn round_reports<'r>(
         batch_pass: &[],
         pass_made: false,
         batch_others: super::BatchOthers::default(),
+        x_staged: false,
     }
 }
 
@@ -1942,6 +1944,7 @@ impl DomainCall<'_> {
                 .as_ref()
                 .map(|scopes| scopes.numbered_from(self.query)),
             all_searched_queries: Some(searched_queries),
+            x_run_queries: None,
             run_batches: Some(batches),
             scope_records: Some(super::ScopeRecords {
                 dropped: scope_records.dropped.filter(|_| !self.followed),
@@ -1968,6 +1971,7 @@ impl DomainCall<'_> {
             batch_pass: &[],
             pass_made: false,
             batch_others: self.batch_others,
+            x_staged: false,
         }
     }
 }
@@ -2507,6 +2511,9 @@ fn search_delta_batch(
     } else {
         Vec::new()
     };
+    // The loads of the batch's one prefetch in NCBI's cache of header records
+    // (`DeltaResult::title_loads`).
+    let title_loads = std::sync::Mutex::new(Vec::new());
     let phases = if one_round {
         [false, true]
     } else {
@@ -2672,6 +2679,7 @@ fn search_delta_batch(
                 // of its call's subject 0.
                 first_subject: at % results,
                 last: at == last,
+                title_loads: &title_loads,
             });
             let done = prefetch_call(
                 searched,
@@ -2700,6 +2708,15 @@ fn search_delta_batch(
                     )?)
                 }
             }
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-172
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
+        // `CDeltaBlast::Run` has made the Seq-aligns of every query of the batch before the
+        // application's one prefetch of them all: the loads follow all of the calls' reads.
+        if let Some(database) = subject_source.database() {
+            let loads = title_loads.lock().expect("the batch's loads");
+            crate::algorithm::common::database::unsure_title_loads(database.seqdb(), &loads);
         }
     }
     let first_searched = prefetched

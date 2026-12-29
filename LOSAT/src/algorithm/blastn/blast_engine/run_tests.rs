@@ -2854,14 +2854,12 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
         whole.sort_by(score_compare_ungapped_hits);
 
         let mut grouped = hits.clone();
-        let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-        let (census, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+        let (census, order, _, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
             &mut grouped,
             &contexts,
-            true,
-            true,
+            prelim_hsp_list::PerQuery::FromStart,
+            None,
             &queries,
-            &good_init_extends,
         );
         let census = census.expect("grouped by query");
         assert!(order.is_some(), "the plan runs the query tasks: {census:?}");
@@ -2936,14 +2934,12 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
         .map(|index| FastaRecord::new(format!("Query_{index}"), b"q", b"ACGT"))
         .collect();
     let mut grouped = hits[..999].to_vec();
-    let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-    let (census, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+    let (census, order, _, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         &mut grouped,
         &contexts,
-        true,
-        true,
+        prelim_hsp_list::PerQuery::FromStart,
+        None,
         &queries,
-        &good_init_extends,
     );
     assert!(order.is_some(), "the plan runs the query tasks: {census:?}");
     assert_eq!(census.expect("grouped by query").total(), 999);

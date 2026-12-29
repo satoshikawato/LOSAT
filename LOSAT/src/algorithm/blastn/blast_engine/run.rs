@@ -202,6 +202,11 @@ mod x_query_prep_par;
 #[path = "x_qgroup_par.rs"]
 mod x_qgroup_par;
 
+// No NCBI counterpart (scheduling only): whether another thread of the pool has nothing to do,
+// asked by the gapped preliminary loop while it runs on its owner thread.
+#[path = "x_ask.rs"]
+mod x_ask;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1052-1174 (`s_BlastNaExtend`),
 // :1486-1593 (`s_BlastSmallNaExtend`), :631-775 (`s_BlastnDiagTableExtendInitialHit`) and :799-944
 // (`s_BlastnDiagHashExtendInitialHit`).
@@ -3448,6 +3453,14 @@ fn x_sort_ungapped_hits(
 /// buffer of `X_SORT`. Records for `LOSAT_X_REACH` whether the list is mapped (LOSAT_X_BNMAPPED's
 /// own path, `x_push_ungapped`; the scratch of `0`'s sort is as long).
 fn x_sort_chunk_hits(hits: &mut [UngappedHit]) {
+    if x_bn_sort_in_place() {
+        x_number_hits(hits);
+    }
+    x_sort_numbered_chunk_hits(hits);
+}
+
+/// `x_sort_chunk_hits` of hits that `x_number_hits` has numbered where the sort in place needs it.
+fn x_sort_numbered_chunk_hits(hits: &mut [UngappedHit]) {
     let in_place = x_bn_sort_in_place();
     let mapped = x_bn_mapped();
     if mapped {
@@ -3455,9 +3468,6 @@ fn x_sort_chunk_hits(hits: &mut [UngappedHit]) {
             hits.len()
                 .saturating_mul(std::mem::size_of::<UngappedHit>()),
         );
-    }
-    if in_place {
-        x_number_hits(hits);
     }
     x_sort_ungapped_hits(hits, in_place, mapped.then_some(&X_SORT));
 }
@@ -4138,15 +4148,10 @@ struct SubjectScratch {
     ungapped_hits: Vec<UngappedHit>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
     greedy_align_scratch: GreedyAlignScratch,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
-    // Every look-ahead helper has its own scratch, as each NCBI call has the `gap_align` structure
-    // that holds its working memory. A helper never uses the caller's scratch. Reuse only.
-    // No NCBI counterpart: scratch memory of the look-ahead helpers.
-    x_ahead_scratch: Vec<(GapAlignScratch, GreedyAlignScratch)>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:509-512
     // No NCBI counterpart: the scratch of the speculative traceback batches, one pair per thread
     // of the pool, kept with the rest of this scratch so that each subject's traceback reuses it
-    // instead of making it again. Reuse only, as `x_ahead_scratch`.
+    // instead of making it again. Reuse only.
     x_spec_scratch: Vec<(GapAlignScratch, GreedyAlignScratch)>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:184-198
     seq_ranges_scratch: Vec<(i32, i32)>,
@@ -4200,9 +4205,6 @@ impl SubjectScratch {
             ungapped_hits: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
             greedy_align_scratch: GreedyAlignScratch::new(),
-            // No NCBI counterpart: the helper scratch list starts empty and is filled when helpers are used;
-            // it does not change any value NCBI computes.
-            x_ahead_scratch: Vec::new(),
             x_spec_scratch: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:184-198
             seq_ranges_scratch: Vec::new(),
@@ -10219,7 +10221,7 @@ type ParsedSubjectRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubj
 /// run's records before them where the search read them before it (`x_query_stream::Queries`),
 /// or where the loop took them out of a store, those that it kept (`earlier`, `kept_before`: a
 /// record that it read as one without ids is not one of a find).
-/// Called only where a read met such a record (`IdScope::differs`); a refusal stops the run at the
+/// Called only where the reads give it something to judge (`IdScope::resolves`); a refusal stops the run at the
 /// batch, as the read's refusal of such a record did (line RG-XT item X7-6).
 #[cold]
 #[inline(never)]
@@ -10658,8 +10660,8 @@ fn kept_before<'r>(
 
 impl SubjectFindRun {
     /// Resolves the finds of the batch from its first searched query `start` once its queries are
-    /// in the scope (`resolve_subject_finds`), where the read of the `-subject` records `source`
-    /// met a record that the scope finds as a query with other contents (`IdScope::differs`). A
+    /// in the scope (`resolve_subject_finds`), where the reads give it something to judge of the
+    /// `-subject` records `source` (`IdScope::resolves`). A
     /// refusal stops the run where the read's refusal of such a record did. The records of the
     /// batches before are those that the loop kept (`kept_before`: `kept`, or `taken`).
     #[inline]
@@ -10678,7 +10680,7 @@ impl SubjectFindRun {
         if let (SubjectSource::Prepared(prepared), Some(scopes), Some(scope)) = (
             source,
             query_scopes,
-            args.id_scope.as_deref().filter(|scope| scope.differs()),
+            args.id_scope.as_deref().filter(|scope| scope.resolves()),
         ) {
             let (input, input_start, queries) = batch;
             // The first read that met such a record: the records of the batches before are read as

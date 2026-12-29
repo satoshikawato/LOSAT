@@ -38,7 +38,7 @@ fn refused(sequences: &str, queries: &str) -> bool {
     }
     // Without a find no batch is refused.
     assert!(!shown.refuses_batch(true));
-    let refused = shown.refuses_find(FindOf::Reports);
+    let refused = shown.refuses_find(RefusedFormats::Every);
     assert_eq!(shown.refuses_batch(true), refused);
     refused
 }
@@ -96,7 +96,7 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     };
     let shown = ShownIds::default();
     note(&shown, "gb|KCW91010.1|KCNA", read);
-    assert!(!shown.refuses_find(FindOf::Reports));
+    assert!(!shown.refuses_find(RefusedFormats::Every));
     // One batch's scope ends with it: the accession's other handle is no repeat there.
     shown.end_scope();
     note(&shown, "gb|KCW91010.1|", read);
@@ -106,7 +106,7 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
 
     // A sequence that NCBI shows for a query that it dropped.
     let shown = ShownIds::default();
-    assert!(!shown.refuses_find(FindOf::Reports));
+    assert!(!shown.refuses_find(RefusedFormats::Every));
     assert!(!shown.refuses_sequence(query("lcl|a").ids.iter(), false));
     assert!(shown.refuses_sequence(query("lcl|b").ids.iter(), true));
 }
@@ -127,7 +127,11 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
         }
         shown.end_scope();
         assert!(!shown.refuses_batch(true), "{second}");
-        assert_eq!(shown.refuses_find(FindOf::Reports), wanted, "{second}");
+        assert_eq!(
+            shown.refuses_find(RefusedFormats::Every),
+            wanted,
+            "{second}"
+        );
     }
 }
 
@@ -147,7 +151,10 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
         repeats: true,
         ..read
     };
-    for (of, other) in [(FindOf::Lines, false), (FindOf::Reports, true)] {
+    for (of, other) in [
+        (RefusedFormats::Lines, false),
+        (RefusedFormats::Every, true),
+    ] {
         for (first, second, second_read, lines) in [
             ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|", repeat, true),
             ("pat|US|5|1", "pat|us|5|1", read, true),
@@ -231,7 +238,7 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
             }
         }
         assert_eq!(
-            shown.refuses_find(FindOf::Reports),
+            shown.refuses_find(RefusedFormats::Every),
             wanted,
             "{first:?} {second:?}"
         );

@@ -33,9 +33,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::believed::{Apart, BelievedIds, UnlikeLetters};
-use crate::blastinput::query_batch::BatchOfFind;
+use crate::blastinput::query_batch::{BatchOfFind, RefusedFormats};
 use crate::blastinput::seq_range::RecordPlacement;
-use crate::blastinput::shown_ids::FindOf;
 use crate::report::db_subject::{ParsedSubject, SamLookup};
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -3674,6 +3673,20 @@ impl FoundWriter<'_> {
             _ => None,
         }
     }
+
+    /// Whether NCBI's report makes a title for a `-subject` record without one (outfmt 0 to 5, 13
+    /// to 16 and 18), which reads the records that its scope finds for the record's ids.
+    pub(crate) fn makes_titles(&self) -> bool {
+        match self {
+            Self::Pairwise | Self::Anchored | Self::Xml | Self::Structured | Self::TaxReport => {
+                true
+            }
+            Self::Table(spec) => spec.is_some_and(|spec| {
+                matches!(spec.kind, crate::report::tabular::TabularKind::TaxReport)
+            }),
+            Self::Sam { .. } | Self::Annots | Self::SubjectArchive => false,
+        }
+    }
 }
 
 /// Whether the call's round makes psiblast's or deltablast's next or saved PSSM
@@ -4942,8 +4955,11 @@ where
 /// the run's: it fails the call before the batch's search, under `FailsAlone` too, with the error
 /// that `FailsCall` gives (the first live format's alone, step 3 of [`per_format`]; with one live
 /// format or none, the walk's), and no format fails alone by it. A walk of more writers refuses
-/// what a walk of fewer refuses, so every format refuses it alone. Else [`per_format`]; the walk
-/// that finds no refusal is the one walk of the ordinary path.
+/// what a walk of fewer refuses, so every format refuses it alone; but for a refusal that some of
+/// the call's formats do not make (`query_batch::RefusedFormats`: the `-subject` archive shows a
+/// find of a later batch as itself), of which the walk of no writer returns no error, so that each
+/// format is walked alone. Else [`per_format`]; the walk that finds no refusal is the one walk of
+/// the ordinary path.
 pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
     writers: &FoundWriters<'_>,
     refusals: &mut R,
@@ -4983,8 +4999,7 @@ pub(crate) fn refuse_shown_batch<R: FormatRefusals + ?Sized>(
         return Err(refusal.into());
     }
     for (format, writer) in writers.writers.iter().enumerate() {
-        let lines = writer.display_lookup() == Some(DisplayLookup::Lines);
-        if refusal.is_of(lines) && !refusals.refused(format) {
+        if refusal.formats().made_by(writer) && !refusals.refused(format) {
             refusals.check(format, Err(refusal.clone().into()))?;
         }
     }
@@ -6124,7 +6139,7 @@ pub(crate) fn check(
         let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
         let takes = seen.surely_takes(holder, span, held, subject)
             && !(after_drop && takes_query(holder_record(holder, start, &record, run.skipped)));
-        match takes && !ranged.refuses_find(FindOf::Reports) {
+        match takes && !ranged.refuses_find(RefusedFormats::Every) {
             true => {
                 if ranged_kept {
                     seen.ranged.insert(ranged_key(), taken);

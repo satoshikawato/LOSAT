@@ -2597,8 +2597,8 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
 #[test]
 fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
     use super::{QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::RefusedFormats;
     use crate::blastinput::seq_range::SequenceRange;
-    use crate::blastinput::shown_ids::FindOf;
     let range = Some(SequenceRange { from: 0, to: 1 });
     let (batch, run) = (QueryScopeSpan::Batch, QueryScopeSpan::Run);
     // The queries' ids, by batch; the number listed by a caller that holds the records.
@@ -2636,7 +2636,7 @@ fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
             for find_first in [true, false] {
                 let mut scopes = QueryScopes::new(span, "TBLASTX").with_query_range(range);
                 let find = |scopes: &QueryScopes| {
-                    (scopes.ids_under_range().unwrap()).refuses_find(FindOf::Reports)
+                    (scopes.ids_under_range().unwrap()).refuses_find(RefusedFormats::Every)
                 };
                 let mut shown = find_first && find(&scopes);
                 let mut start = 0;
@@ -2730,7 +2730,7 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
             .with_query_range(range);
         call.add_batch(&parsed_records(fasta), &[false], 0)?;
         let shown = call.ids_under_range().unwrap();
-        anyhow::Ok(shown.refuses_find(crate::blastinput::shown_ids::FindOf::Reports))
+        anyhow::Ok(shown.refuses_find(crate::blastinput::query_batch::RefusedFormats::Every))
     };
     assert!(!call(b">gb|KCW91010.1| x\nAC\n").unwrap());
     assert!(!call(b">gb|KCW91011.1| x\nAC\n").unwrap());
@@ -3947,10 +3947,26 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
 fn run_with_subject(
     subject: &str,
     queries: &[&str],
+    read: (usize, bool),
+    program: (crate::blastinput::app::Program, &'static str),
+) -> (super::QueryBatches, Option<super::SubjectFinds>) {
+    let table = vec![crate::report::query_bioseq::FoundWriter::Table(None)];
+    let mut refusals = [crate::api::local_blast::FormatRefusal::FailsCall];
+    run_of_formats(subject, queries, read, program, (table, &mut refusals))
+}
+
+/// [`run_with_subject`] of a call of the reports `writers`, each refused as `refusals` tell.
+fn run_of_formats(
+    subject: &str,
+    queries: &[&str],
     (batch, stops): (usize, bool),
     (program, name): (crate::blastinput::app::Program, &'static str),
+    (writers, refusals): (
+        Vec<crate::report::query_bioseq::FoundWriter<'_>>,
+        &mut [crate::api::local_blast::FormatRefusal],
+    ),
 ) -> (super::QueryBatches, Option<super::SubjectFinds>) {
-    use crate::report::query_bioseq::{FoundWriter, FoundWriters, SearchReads, WrittenFinds};
+    use crate::report::query_bioseq::{FoundWriters, SearchReads, WrittenFinds};
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let fasta = queries.concat();
     let mut batches = scoped_batches(fasta.as_bytes(), batch);
@@ -3971,7 +3987,7 @@ fn run_with_subject(
             scope.add_record(&record.believed().unwrap().ids, Some(mark), role);
         }
     }
-    // A run that finds a record notes its ids, of which none shows another way here.
+    // A run that finds a record notes its ids.
     let scopes = batches.query_scopes.take();
     batches.query_scopes = scopes.map(|scopes| scopes.with_subject_ids(Some(&scope)));
     let parsed = crate::report::db_subject::parsed_records(
@@ -3982,15 +3998,13 @@ fn run_with_subject(
     );
     let writers = FoundWriters {
         program,
-        writers: vec![FoundWriter::Table(None)],
+        writers,
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
         split: false,
     };
-    let mut refusals = [crate::api::local_blast::FormatRefusal::FailsCall];
-    let finds =
-        batches.resolve_run_finds(&scope, &parsed, &input, (&writers, &mut refusals[..]), name);
+    let finds = batches.resolve_run_finds(&scope, &parsed, &input, (&writers, refusals), name);
     (batches, finds)
 }
 

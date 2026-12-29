@@ -9,6 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
+use crate::blastinput::query_batch::RefusedFormats;
 use crate::seqid::mask_handle::{packed_family, PackedFamily};
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::relation::{exact_handle_key, OwnKeys};
@@ -40,10 +41,10 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///   (`report::query_bioseq::FoundShown::wrote_before`), or at a later batch's reading.
 ///
 /// Each format of a library call is refused as its command line alone: the finds that the
-/// description lines alone write ([`FindOf::Lines`]) refuse no other format
+/// description lines alone write ([`RefusedFormats::Lines`]) refuse no other format
 /// (`report::query_bioseq::refuse_shown_batch`), nor their own beside an id that their reports do not
 /// show another way: `emb|X.1|` that NCBI holds as `gb`, but of DELTABLAST under a range
-/// ([`FindOf::refused_lines`]).
+/// ([`RefusedFormats::of_lines`]).
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
 /// `query_batch::QueryScopes::with_subject_ids`), and one that notes its ids keeps nothing of a query
@@ -59,28 +60,6 @@ pub(crate) struct ShownIds {
 pub(crate) const REFUSED: &str =
     "comes in a run that reports a sequence found as a query and that has ids which NCBI BLAST+ \
      shows in the type, name or record that it read first";
-
-/// The reports that write a find which LOSAT refused before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum FindOf {
-    /// The description lines (outfmt 0 to 4) alone.
-    Lines,
-    /// Those of every format.
-    Reports,
-}
-
-impl FindOf {
-    /// Of a find of the description lines that LOSAT refused with #2498, in a run of `program`, with a
-    /// `-query_loc` range or not (`ranged`). Under a range DELTABLAST's reports show the types of the
-    /// queries too: NCBI writes other statistics for `emb|X.1|` after `gb|Y.1|` of one series (NCBI
-    /// BLAST+ 2.17.0, 2026-12-29), so what #2498 refused stays so beside them.
-    pub(crate) fn refused_lines(program: &str, ranged: bool) -> Self {
-        match program == "DELTABLAST" && ranged {
-            true => Self::Reports,
-            false => Self::Lines,
-        }
-    }
-}
 
 #[derive(Debug, Default)]
 struct Noted {
@@ -441,11 +420,11 @@ impl ShownIds {
     }
 
     /// Notes that the reports `of` write a find; whether they are refused there.
-    pub(crate) fn refuses_find(&self, of: FindOf) -> bool {
+    pub(crate) fn refuses_find(&self, of: RefusedFormats) -> bool {
         let mut noted = self.noted();
         match of {
-            FindOf::Reports => noted.found = true,
-            FindOf::Lines => noted.found_lines = true,
+            RefusedFormats::Lines => noted.found_lines = true,
+            _ => noted.found = true,
         }
         noted.read_ids();
         noted.refused(true)

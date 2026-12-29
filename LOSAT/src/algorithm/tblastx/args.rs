@@ -337,12 +337,11 @@ impl TblastxArgs {
     /// block loads, `BlastScoreBlkProteinMatrixLoad`, for the upper-cased name; blast_setup.c:385)
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105, 3136 (the tables of
     /// the length adjustment, found by `strcasecmp`; a name without a table leaves the
-    /// arrays unset, and `sfree` of them aborts)
+    /// arrays unset, and `sfree` of them crashes)
     /// The other names that the loader knows (`blosum` or `pam` and the exact digits) are the
     /// tables' names ignoring the case. A name that the loader does not know is looked for as
-    /// a file (`BlastFindMatrixPath`, blast_stat.c:1631-1660); LOSAT reads no matrix file, and
-    /// NCBI 2.17.0 aborts for a file that it finds (`SURVEY_scoring.md` §1.3), which LOSAT
-    /// refuses (`matrix_file`).
+    /// a file (`BlastFindMatrixPath`, blast_stat.c:1631-1660; `matrix_file`). What becomes of a
+    /// query batch with a name of neither kind: `unknown_matrix::batch_error`.
     pub fn scoring_matrix(&self) -> UngappedMatrix {
         ungapped_matrix(self.matrix_name_bytes())
     }
@@ -351,7 +350,7 @@ impl TblastxArgs {
     /// (`MatrixSearch::file`) into `matrix_file`: the first step of the command line's run
     /// (`run`) and of the library's searches (`run_local_database`, `run_local` with
     /// `matrix_search`), before the options and the outputs, as NCBI's score block, which looks for it
-    /// when it sets up a batch, refuses the run there (`batch_matrix_error`).
+    /// when it sets up a batch, reads it there (`batch_matrix_error`).
     pub(crate) fn find_matrix_file(
         &mut self,
         search: &crate::blastinput::ncbi_environment::MatrixSearch,

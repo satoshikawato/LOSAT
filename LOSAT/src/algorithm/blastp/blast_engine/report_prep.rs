@@ -37,7 +37,7 @@ use super::{
 use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
-use crate::algorithm::common::database::{BatchPrefetch, RankReads};
+use crate::algorithm::common::database::{BatchPrefetch, JoinedHits, RankReads};
 use crate::algorithm::psiblast::pssm::PssmFiles;
 use crate::algorithm::psiblast::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
@@ -1632,6 +1632,7 @@ pub(super) fn prefetch_reported_subjects(
         }),
         found: Default::default(),
         domain: Default::default(),
+        several_results: phi.is_some(),
         held,
         joins: held_joins(held, reports, reported_lists.len()),
         // The epilog makes the held report of the call's last query; a call whose run's calls
@@ -4683,6 +4684,45 @@ fn check_answer_reports(
         (hit_loads, domain_records),
         (words, tables, writers),
     )?;
+    // The empty handles that the reports join in a hit, in the search's order and in that of each
+    // pairwise report (`PairwiseReading::with_later`), of the hits that NCBI's run writes
+    // (`HitLoads::joining_hits`), PHI-BLAST's in each pattern occurrence's result. psiblast hands
+    // no sort to its formatter (`ResolvedBlastpArgs::sort`).
+    let joined = JoinedHits {
+        by_previous: (format_plans.iter())
+            .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),
+        by_first: format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::Xml | BlastpReport::Xml2(_) => true,
+            BlastpReport::CustomTabular(spec) => spec
+                .needs()
+                .joins_subjects(crate::blastinput::app::Program::Blastp),
+            _ => false,
+        }),
+    };
+    if joined.any() {
+        let reading = (format_plans.iter())
+            .filter_map(|&plan| pairwise_reading(args, plan))
+            .reduce(crate::report::pairwise::PairwiseReading::with_later);
+        let found_before = prep
+            .psi_found_before
+            .as_ref()
+            .map(|found| found.found.as_slice());
+        titles.check_joined_hits(
+            (reported_lists, prep.phi),
+            (joined, reading),
+            |query, result, reading| {
+                pairwise_read_order(
+                    &titles.parsed,
+                    std::slice::from_ref(result),
+                    query,
+                    prep.engine_counts,
+                    reading,
+                    found_before,
+                )
+            },
+            (&shown_records, hit_loads),
+        )?;
+    }
     check_holder_titles(prep, &shown_records, title_reads, (domain, scope_next))?;
     refuse_scoped_records(titles, &shown_records, format_plans, args.program_name())?;
     Ok((shown_records, rank_reads))

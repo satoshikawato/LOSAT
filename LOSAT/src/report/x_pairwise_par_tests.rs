@@ -656,6 +656,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         let sort = ReportSort { hits, hsps: None };
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
+            joining_sorts: [None; 2],
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments: 500,
@@ -810,6 +811,7 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
         let matching = |a: u32, b: u32| matches!((a, b), (0, 1 | 2) | (1 | 2, 0));
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort { hits, hsps },
+            joining_sorts: [None; 2],
             shown: Shown {
                 descriptions,
                 alignments,
@@ -918,6 +920,7 @@ fn the_model_of_the_reads_is_the_writers_group() {
                     for tblastx in [false, true] {
                         let reading = crate::report::pairwise::PairwiseReading {
                             sort: super::super::hit_sort::ReportSort { hits, hsps },
+                            joining_sorts: [None; 2],
                             shown: crate::report::db_subject::Shown {
                                 descriptions,
                                 alignments,
@@ -1017,6 +1020,7 @@ fn the_lines_of_a_part_load_the_subjects_of_their_first_hsps() {
         let rows: Vec<PairwiseHit> = subjects.iter().map(|&own| hit(0, own, 100)).collect();
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort::default(),
+            joining_sorts: [None; 2],
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments: 0,
@@ -1586,6 +1590,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let reads_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], alignments: usize| {
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
+            joining_sorts: [None; 2],
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments,
@@ -1730,6 +1735,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     assert_eq!(groups, vec![vec![0], vec![2, 1]]);
     let reading = crate::report::pairwise::PairwiseReading {
         sort,
+        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 1,

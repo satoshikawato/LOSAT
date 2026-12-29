@@ -6228,6 +6228,155 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
     Ok(parsed)
 }
 
+/// A parsed subject of a hit list, for the check of the hits that NCBI's reports join
+/// ([`check_joined_hits`]): its ordinal id; its own record, whose Seq-align id its Seq-aligns hold
+/// and NCBI compares whatever its loads give; and the record that the reports write for it (its
+/// own, or a holder's: `report::shown_bioseq::Written`), which tells copies and whether its Bioseq
+/// handle is empty.
+#[derive(Clone, Copy)]
+pub(crate) struct ListedRecord<'a> {
+    pub(crate) ordinal: u32,
+    pub(crate) own: &'a crate::report::db_subject::ParsedSubject,
+    pub(crate) written: &'a crate::report::db_subject::ParsedSubject,
+}
+
+/// LOSAT's refusal of a hit of query `query` (counted in the run) that NCBI's reports make of an
+/// empty Bioseq handle and another subject ([`empty_handle_join`]), in any order that the call's
+/// formats show the hits in: the search's, for the formats that compare a subject with the hit's
+/// first (`joined.by_first`, `blast_xml::hit_ranges`), and that of each pairwise report, sorted or
+/// not (`PairwiseReading::sorts`). Any other joined hit, and an empty handle that no format joins,
+/// every report writes as NCBI does. Asked of what NCBI's run writes of its report, number
+/// `report` of those of `loads`: nothing of a query whose report the run does not reach, and of a
+/// pairwise report whose load ended the run the hits of the description lines written before
+/// (`HitLoads::joining_hits`).
+///
+/// `keys` gives the key of the subject of each HSP list with HSPs of the query's hit list, in its
+/// order (more than the report shows do no harm); `subject` its records (`None` for a sequence
+/// without parsed Seq-ids). `reading` is that of the call's pairwise reports (`None` where it has
+/// none): `reads` makes the query's reads in the order of one of their sorts, with the subjects
+/// named by `keys`, as the writer reads them (`report::x_pairwise_par::QueryGroup::read_order`),
+/// and the hits of it that show what is joined in them (`JoiningSort::hits`) are asked. `reads` is
+/// called only where a subject of the hit list has an empty handle, so that the other hit lists
+/// build no order. `oids` gives the OIDs, by which the refusal names the subjects.
+pub(crate) fn check_joined_hits<'a>(
+    query: usize,
+    (loads, report, joined): (&crate::report::db_subject::HitLoads, usize, JoinedHits),
+    keys: impl IntoIterator<Item = usize>,
+    subject: impl Fn(usize) -> Option<ListedRecord<'a>>,
+    (reading, reads): (
+        Option<crate::report::pairwise::PairwiseReading>,
+        impl Fn(
+            crate::report::pairwise::PairwiseReading,
+        ) -> Result<crate::report::db_subject::PairwiseReads>,
+    ),
+    (oids, program): (crate::seqdb::OidMap<'_>, &str),
+) -> Result<()> {
+    use crate::report::db_subject::joined_in_reports;
+    if !loads.reaches(report) {
+        return Ok(());
+    }
+    let keys: Vec<usize> = keys.into_iter().collect();
+    let empty = |&key: &usize| {
+        subject(key).is_some_and(|subject| subject.written.scope_finds_none_of_other())
+    };
+    if !keys.iter().any(empty) {
+        return Ok(());
+    }
+    let refusal = |(empty, other): (ListedRecord<'_>, u32), order: &str| {
+        parsed_refusal(
+            oids.oid(empty.ordinal),
+            &format!(
+                "has the Seq-align id {}, {}; the {order} puts it next to database sequence {}, another hit of query {} whose Seq-align id matches it, and the report shows the two as one hit",
+                String::from_utf8_lossy(&empty.own.alignment_fasta()),
+                empty.written.empty_handle_cause(),
+                oids.oid(other),
+                query + 1
+            ),
+            program,
+        )
+    };
+    let search_order = "order of the hits in NCBI BLAST+ 2.17.0's search";
+    if joined.by_first {
+        let hits = crate::report::blast_xml::hit_ranges(
+            &keys,
+            |&key| Some(key),
+            |first, key| {
+                (subject(first).zip(subject(key))).is_some_and(|(first, own)| {
+                    joined_in_reports(first.own.alignment_id(), own.own.alignment_id())
+                })
+            },
+        );
+        let hits = hits.into_iter().map(|range| &keys[range]);
+        if let Some(found) = empty_handle_join(hits, &subject) {
+            return Err(refusal(found, search_order));
+        }
+    }
+    let shown = loads.joining_hits(report);
+    for (reading, joining) in reading.into_iter().flat_map(|reading| {
+        let sorts = reading.sorts().into_iter().flatten();
+        sorts.map(move |joining| (reading, joining))
+    }) {
+        let hits = joining.hits.min(shown);
+        if hits == 0 {
+            continue;
+        }
+        let reads = reads(crate::report::pairwise::PairwiseReading {
+            sort: joining.sort,
+            ..reading
+        })?;
+        let hits = reads.hits.iter().take(hits).map(Vec::as_slice);
+        if let Some(found) = empty_handle_join(hits, &subject) {
+            let order = if joining.sort.sorts_hits() {
+                "-sorthits order of NCBI BLAST+ 2.17.0's outfmt 0 to 4"
+            } else if joining.sort.sorts() {
+                "-sorthsps order of NCBI BLAST+ 2.17.0's outfmt 0 to 4"
+            } else {
+                search_order
+            };
+            return Err(refusal(found, order));
+        }
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3103-3118
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
+/// The first pair of subjects that one hit of `hits` shows (one query's hits as a report shows
+/// them, each the keys of its subjects) whose Seq-align ids match
+/// (`report::db_subject::joined_in_reports`) and that are not copies of one record
+/// (`joins_as_copy`), where one subject's Bioseq handle is empty and the lookup of its Seq-align
+/// id gives another sequence first (`ParsedSubject::scope_finds_none_of_other`): that subject's
+/// records (by `subject` of its key) and the other's ordinal id. `pdb|1ABC|` next to `pdb|1ABC|A`
+/// (`CPDB_seq_id::Match`; rows db.kb12i.blastp.pv4.f0s2 and f0s4 of line DBID item pdbblank, where
+/// -sorthits 2 and 4 make them neighbours). An empty handle whose Seq-align id matches no other
+/// hit's (the not-kept lookups of lines DBID N1, N2a and N2b: `lcl|300` never matches `bbs|300`)
+/// stays alone in any order, and every report writes it (`ParsedSubject::empty_handle`).
+fn empty_handle_join<'a, 'k>(
+    mut hits: impl Iterator<Item = &'k [usize]>,
+    subject: impl Fn(usize) -> Option<ListedRecord<'a>>,
+) -> Option<(ListedRecord<'a>, u32)> {
+    use crate::report::db_subject::{joined_in_reports, joins_as_copy};
+    hits.find_map(|hit| {
+        let subjects = || hit.iter().filter_map(|&key| subject(key));
+        subjects().enumerate().find_map(|(at, a)| {
+            subjects().skip(at + 1).find_map(|b| {
+                if !joined_in_reports(a.own.alignment_id(), b.own.alignment_id())
+                    || joins_as_copy(a.written, b.written)
+                {
+                    None
+                } else if a.written.scope_finds_none_of_other() {
+                    Some((a, b.ordinal))
+                } else if b.written.scope_finds_none_of_other() {
+                    Some((b, a.ordinal))
+                } else {
+                    None
+                }
+            })
+        })
+    })
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
 /// NCBI's count of a cut to `cut` subjects (`PruneSeqalign`; `TrimSeqAlign` counts so too): the
 /// number of the entries at the start of `entries` (one for each HSP list of a hit list, in its
@@ -6539,6 +6688,35 @@ fn described_refusal(
     Ok(None)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
+// `report::db_subject::joined_in_reports`)
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
+/// How a call's formats show the alignments of following hits whose Seq-align ids match as one hit:
+/// with which alignment of the hit NCBI compares the next one (`check_joined_hits`). A call of
+/// several formats may do both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct JoinedHits {
+    /// The pairwise reports (outfmt 0 to 4): with the one before it.
+    pub(crate) by_previous: bool,
+    /// The structured documents (outfmt 5 and 13 to 16) and the tables with `qcovs` or BLASTN's
+    /// `qcovus` (`TabularNeeds::joins_subjects`): with the hit's first.
+    pub(crate) by_first: bool,
+}
+
+impl JoinedHits {
+    pub(crate) fn any(self) -> bool {
+        self.by_previous || self.by_first
+    }
+
+    /// Of the formats of either of two calls.
+    pub(crate) fn or(self, other: Self) -> Self {
+        Self {
+            by_previous: self.by_previous || other.by_previous,
+            by_first: self.by_first || other.by_first,
+        }
+    }
+}
+
 /// What the reports of a run show of their reported database sequences, for LOSAT's refusals of
 /// those with parsed Seq-ids (`check_reported_parsed`).
 #[derive(Clone, Copy, Debug, Default)]
@@ -6554,6 +6732,12 @@ pub(crate) struct ParsedShown {
     /// The structured documents, outfmt 5 and 13 to 16, which read the subject's Bioseq for its
     /// ids and title.
     pub(crate) structured: bool,
+    /// The formats that show the alignments of following hits whose Seq-align ids match as one
+    /// hit, outfmt 0 to 5 and 13 to 16, and the tabular formats that count their coverage as one,
+    /// with `qcovs` or BLASTN's `qcovus` (`TabularNeeds::joins_subjects`; `check_joined_hits`). The
+    /// coverage groups the Seq-aligns by their ids without reading a Bioseq
+    /// (`CBlastFormatUtil::InsertSubjectScores`).
+    pub(crate) joined: JoinedHits,
     /// SAM (outfmt 17), which names a subject by an id of its Bioseq (`ParsedSubject::sam_id`).
     pub(crate) sam: bool,
     /// The formats that write the subjects' taxids or their names: outfmt 13 to 16, the

@@ -285,7 +285,9 @@ pub fn forced_accession<'a>(
 /// ([`ParsedSubject::fetched_with_scope`]): its taxids or their names (`taxonomy`: outfmt 13 to
 /// 16, a table of taxonomy fields, the organism report of outfmt 18). A subject whose handle is
 /// empty (`ParsedSubject::empty_handle`) is written by every report as NCBI writes it, the
-/// organism report leaving its HSPs out (`report::tax_report::TaxSubjects::throws`).
+/// organism report leaving its HSPs out (`report::tax_report::TaxSubjects::throws`); the check of
+/// each query's hits refuses it where NCBI shows it and another hit as one and the two are not
+/// copies of one record (`common::database::check_joined_hits`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BioseqReads {
     pub taxonomy: bool,
@@ -7034,7 +7036,9 @@ impl ParsedSubject {
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
             // The formatters' handle is empty (`empty_handle`): the formats write it as NCBI
-            // does, and the loads read that sequence's blob (line DBID item pdbblank).
+            // does, and the loads read that sequence's blob (line DBID item pdbblank). Where NCBI
+            // shows it with another hit as one, the check of the query's hits refuses it
+            // (`common::database::check_joined_hits`).
             FoundInstead::Sequence(_) if self.scope_finds_none_of_other() => return None,
             FoundInstead::Sequence(other) => format!(
                 "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first (NCBI BLAST+ 2.17.0 writes that sequence's names and letters, or stops)"
@@ -11810,6 +11814,10 @@ pub struct HitLoads {
     /// The number of the reports given that NCBI's run reaches, where a report's load ended it
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
+    /// Where a load of a pairwise report ended the run, how many of the query's first hits hold
+    /// those of the description lines that the report had written ([`HitLoads::joining_hits`]);
+    /// `None` for a report of several results ([`CallReads::several_results`]).
+    ended_lines: Option<usize>,
     /// Whether the run ended at the arrival of report `reached`, after its batch's prefetch: the
     /// held report before it threw (`CallReads::held`; [`HitLoads::prefetches`]); not where it
     /// threw before that prefetch (`CallReads::held_made_first`).
@@ -12083,6 +12091,12 @@ pub struct CallReads {
     /// load (deltablast's one round, its queries' ids local): ties of one packed number resolve in
     /// the order in which their infos were made ([`ScopeWalk::bulk_made`]).
     pub pass_made: bool,
+    /// Whether a report shows several results of its query, one after another (PHI-BLAST's, one per
+    /// pattern occurrence): the places of the hits in its reads are not those in the query's hit
+    /// list, and the results before the one whose load ended the run have their alignments, so the
+    /// lines of such a report do not tell which hits of that list it shows
+    /// ([`HitLoads::joining_hits`]).
+    pub several_results: bool,
 }
 
 /// A subject of another call of a query batch that the batch's one prefetch loads
@@ -12994,6 +13008,9 @@ impl HitLoads {
                         (ended, &mut *walk),
                         (&mut loaded, &mut passed, &mut counted, &mut found_keys),
                     );
+                    if call.several_results {
+                        loads.ended_lines = None;
+                    }
                     continue;
                 }
                 ReportKeys::Entries(subjects) => subjects,
@@ -14523,8 +14540,14 @@ impl HitLoads {
                 .description_end(described.iter().copied(), |load| {
                     matches!(describe(load), Read::Throws)
                 });
-            if description_end.is_some() {
+            // The hits of the lines written before an end (`HitLoads::joining_hits`): psiblast's
+            // two-part table does not show its lines in the order of the hits, hence the last hit.
+            let lines = |written: &[(usize, usize)]| {
+                (written.iter().map(|&(hit, _)| hit).max()).map_or(0, |last| last + 1)
+            };
+            if let Some(end) = description_end {
                 ended.set(true);
+                self.ended_lines = Some(lines(&reads.described[..end]));
             } else {
                 // The description lines that the end above did not read (all, without `-html`; where `-html`
                 // read them all, no line threw, and the loop reads them again, which changes nothing:
@@ -14544,6 +14567,7 @@ impl HitLoads {
                     read(load);
                 }
                 ended.set(end.is_some());
+                self.ended_lines = end.map(|_| lines(&reads.described));
             }
         }
         if rows {
@@ -14693,6 +14717,7 @@ impl HitLoads {
             refused: self.refused,
             mixed: self.mixed.into_iter().filter_map(&key).collect(),
             reached: self.reached,
+            ended_lines: self.ended_lines,
             ended_at_arrival: self.ended_at_arrival,
             prefetched: self.prefetched.renamed(&key),
             read_alone: self.read_alone.into_iter().filter_map(&key).collect(),
@@ -14912,6 +14937,25 @@ impl HitLoads {
     /// the subjects' own records (`held_hits`).
     pub fn holds_reports(&self) -> bool {
         self.scoped.by_making
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+    // `RunLoads`)
+    /// How many of the first hits of the report `report` (counted from 0, in the order that the
+    /// report shows them) NCBI's output can show joined with the next, for the check of the empty
+    /// handles in joined hits (`common::database::check_joined_hits`): every one
+    /// (`usize::MAX`) where the run goes on after the report, none where the run does not reach it
+    /// ([`HitLoads::reaches`]). A pairwise report whose load ended the run wrote its description
+    /// lines up to there and no alignment ([`AfterThrow::alignment_end`]; with `-html` the lines
+    /// before the one that threw, [`AfterThrow::description_end`]), so the hits of those lines;
+    /// every one for a report of several results, which may have written the lines and alignments
+    /// of those before ([`CallReads::several_results`]), and for the other writers' reports.
+    pub(crate) fn joining_hits(&self, report: usize) -> usize {
+        match self.reached {
+            Some(reached) if report >= reached => 0,
+            Some(reached) if report + 1 == reached => self.ended_lines.unwrap_or(usize::MAX),
+            _ => usize::MAX,
+        }
     }
 
     /// Whether NCBI's run reaches the prefetch of the batch of report `report` (or of the

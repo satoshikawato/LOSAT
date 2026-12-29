@@ -1771,6 +1771,16 @@ fn parsed_shown(
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
+        joined: shared::JoinedHits {
+            by_previous: pairwise,
+            by_first: formats.iter().any(|format| {
+                super::stage_e_report::is_structured_xml(format.outfmt)
+                    || super::tabular::tabular_spec(format.outfmt).is_some_and(|spec| {
+                        spec.needs()
+                            .joins_subjects(crate::blastinput::app::Program::Tblastn)
+                    })
+            }),
+        },
         sam: false,
         taxonomy: formats.iter().any(|format| {
             super::stage_e_report::xml2_kind(format.outfmt).is_some()
@@ -2061,8 +2071,8 @@ fn pairwise_hits<'l>(
 /// outfmt 0, the XML family and the tabular rows read them, the other reports the lengths alone).
 /// A reported sequence whose stored title LOSAT does not report as
 /// NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports `reading` do
-/// not write as NCBI (what they show, `parsed_shown`: `check_parsed`; where only the prefetch
-/// reads a subject, a batch of `batches`, the query
+/// not write as NCBI (what they show, `parsed_shown`: `check_parsed`, and where they join hits
+/// `check_joined_hits`; where only the prefetch reads a subject, a batch of `batches`, the query
 /// ranges of the batches of `hitlists`, whose prefetch is on reports it; what the reports load,
 /// the one model of `report_loads`, with `has_nullb`, after the loads of the calls before, whose
 /// loads nothing here records, `TaxdbRun::calls_before`). The packed subjects are read from the
@@ -2370,6 +2380,41 @@ pub(super) fn reported_subjects(
     } else {
         Vec::new()
     };
+    if shown.joined.any() && !parsed.is_empty() {
+        for (query, hitlist) in hitlists.iter().enumerate() {
+            let lists = || {
+                hitlist
+                    .lists()
+                    .iter()
+                    .filter(|list| !list.hsps.hsps.is_empty())
+            };
+            shared::check_joined_hits(
+                query,
+                (&loads, query, shown.joined),
+                lists().map(|list| usize::try_from(list.oid).unwrap_or(usize::MAX)),
+                |rank| {
+                    let ordinal = *ordinals.get(rank)?;
+                    let Some(ReportedHeader::Parsed(own)) = titles.get(&ordinal) else {
+                        return None;
+                    };
+                    Some(shared::ListedRecord {
+                        ordinal,
+                        own,
+                        written: parsed[rank].as_deref()?,
+                    })
+                },
+                (reading.pairwise, |reading| {
+                    pairwise_read_order(
+                        lists(),
+                        |rank| Ok(lengths[rank]),
+                        |rank| parsed.get(rank).and_then(Option::as_deref),
+                        reading,
+                    )
+                }),
+                (database.db.oid_map(), PROGRAM),
+            )?;
+        }
+    }
     let loads = loads.renamed(|ordinal| ordinals.binary_search(&u32::try_from(ordinal).ok()?).ok());
     Ok(ReportedSubjects {
         ordinals,

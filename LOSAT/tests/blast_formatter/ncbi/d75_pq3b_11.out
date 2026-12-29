@@ -1,0 +1,170 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "q1",
+              genbank {
+                name "LOCUSY"
+              }
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q1 query one"
+                  }
+                }
+              },
+              title "query one"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 120,
+              seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE52
+43BC26594FDC88'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "OTHER"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb||OTHER s0 other record"
+                }
+              }
+            },
+            title "s0 other record"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D884214FBAC0
+2F64BEACFB5890D6735F0B211ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB6187BA
+F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
+          }
+        },
+        {
+          id {
+            local str "q1",
+            genbank {
+              name "LOCUSY"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">q1 query one"
+                }
+              }
+            },
+            title "query one"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 120,
+            seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE5243
+BC26594FDC88'H
+          }
+        },
+        {
+          id {
+            local str "q1",
+            genbank {
+              name "LOCUSY"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">q1 query one"
+                }
+              }
+            },
+            title "query one"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 120,
+            seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE5243
+BC26594FDC88'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 128700
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 128700",
+      "Effective search space used: 128700",
+      "Length adjustment: 10"
+    }
+  }
+}

@@ -9,7 +9,7 @@ use super::refusals::ARCHIVE_FORMATS;
 use super::tabular::refused_in;
 use crate::report::archive::read::request::Bioseq;
 use crate::seqid::mask_handle::mask_handle_key;
-use crate::seqid::relation::{AddedHandles, Finds, NameBlockers};
+use crate::seqid::relation::{asks_name_blockers, AddedHandles, Finds, NameBlockers};
 use crate::seqid::ParsedSeqId;
 
 /// What LOSAT refuses where NCBI's choice of a Bioseq follows memory addresses.
@@ -31,19 +31,19 @@ pub(super) struct SharedIds {
 
 impl SharedIds {
     /// Those of `queries` and `subjects`, `None` where no two Bioseqs have a key alike and none has
-    /// a `giim` id: every id then finds its own Bioseq (an ordinary archive).
+    /// a `giim` id or an accession that finds another id's name (`asks_name_blockers`): every id then finds its own Bioseq (an ordinary archive).
     pub(super) fn of(queries: &[Bioseq<'_>], subjects: &[Bioseq<'_>]) -> Option<SharedIds> {
         let mut keys = Vec::with_capacity(2 * (queries.len() + subjects.len()));
-        let mut giim = false;
+        let mut more = false;
         for (at, bioseq) in queries.iter().chain(subjects).enumerate() {
             for id in bioseq.ids() {
-                giim |= matches!(id, ParsedSeqId::Giim(_));
+                more |= matches!(id, ParsedSeqId::Giim(_)) || asks_name_blockers(id);
                 super::archive::alike_key(id, |key| keys.push((key, at as u32)));
             }
         }
         keys.sort_unstable();
         keys.dedup();
-        let shared = giim || keys.windows(2).any(|two| two[0].0 == two[1].0);
+        let shared = more || keys.windows(2).any(|two| two[0].0 == two[1].0);
         shared.then_some(SharedIds { keys })
     }
 
@@ -67,8 +67,6 @@ impl SharedIds {
 struct Source {
     all: AddedHandles,
     found: AddedHandles,
-    /// The Bioseqs found, in the order found: `found` names them by their place here.
-    order: Vec<usize>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1088
@@ -96,28 +94,17 @@ impl Places<'_, '_> {
         }
         let bioseqs = self.bioseqs;
         for source in &mut self.sources {
-            let order = &source.order;
-            let before = source
-                .found
-                .finds_if_any(id, NameBlockers::Unknown, |at| bioseqs[order[at]].ids());
-            let found = match before {
-                Some(Finds::One(at)) => order[at],
+            let ids_of = |at: usize| bioseqs[at].ids();
+            let ask =
+                |handles: &AddedHandles| handles.finds_if_any(id, NameBlockers::Unknown, ids_of);
+            let found = match ask(&source.found).or_else(|| ask(&source.all)) {
+                Some(Finds::One(at)) => at,
                 Some(Finds::Several) => return Err(refused_in(ARCHIVE_FORMATS, SEVERAL_FOUND)),
-                None => match source
-                    .all
-                    .finds_if_any(id, NameBlockers::Unknown, |at| bioseqs[at].ids())
-                {
-                    Some(Finds::One(at)) => {
-                        source.order.push(at);
-                        let (order, place) = (&source.order, source.order.len() - 1);
-                        let ids = bioseqs[at].ids().map(|id| (place, id));
-                        source.found.extend(ids, |at| bioseqs[order[at]].ids());
-                        at
-                    }
-                    Some(Finds::Several) => return Err(refused_in(ARCHIVE_FORMATS, SEVERAL_FOUND)),
-                    None => continue,
-                },
+                None => continue,
             };
+            source
+                .found
+                .extend(ids_of(found).map(|id| (found, id)), ids_of);
             self.bound.insert(handle, found);
             return Ok(Some(found));
         }

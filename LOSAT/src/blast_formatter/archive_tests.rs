@@ -1918,7 +1918,7 @@ fn the_setup_reads_a_subject_from_the_first_added_that_holds_its_best_id() {
             value.expect("a Bioseq")
         });
         let subject = Subject::Sequences(values.collect());
-        let (warnings, end) = setup_subjects(&subject, EProgram::Blastp).expect("no refusal");
+        let (warnings, end) = setup_subjects(&subject, EProgram::Blastp, true).expect("no refusal");
         (String::from_utf8(warnings).unwrap(), end.map(native))
     };
     let warning =

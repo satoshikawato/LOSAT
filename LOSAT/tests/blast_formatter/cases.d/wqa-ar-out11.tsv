@@ -1,0 +1,16 @@
+# The Bioseqs that -outfmt 11 writes in the places of the request (line WQA-AR item D75-OUT11, split from #2182, frozen 2026-12-14 to 2026-12-26). NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, each run twice with identical bytes under unshare -cn, rc 0, stderr empty. NCBI writes each place as the Bioseq that its scope finds for the place's id: a query Bioseq, else the -subject Bioseq found before, else the first added.
+# in/d75_jn.asn is NCBI's own archive of `blastn -subject -parse_deflines` of gb||OTHER, gb||LOCUSY and emb||LOCUSY (the emb record is listed as a second copy of gb||LOCUSY). The others are that file edited by hand. ttl, letr: the second gb||LOCUSY has another title; one other letter, and comes first. threet: a third copy. acc_v3ne, acc_v23: the accession AB000011 as gb and emb of version 3; in versions 2 and 3. xid2: the second copy also has the id lcl|two. lnum: local id 5 and local str "5", which match each other.
+d75_jn_11	-archive in/d75_jn.asn -outfmt 11
+d75_ttl_11	-archive in/d75_ttl.asn -outfmt 11
+d75_letr_11	-archive in/d75_letr.asn -outfmt 11
+d75_threet_11	-archive in/d75_threet.asn -outfmt 11
+d75_acc_v3ne_11	-archive in/d75_acc_v3ne.asn -outfmt 11
+d75_acc_v23_11	-archive in/d75_acc_v23.asn -outfmt 11
+d75_xid2_11	-archive in/d75_xid2.asn -outfmt 11
+d75_lnum_11	-archive in/d75_lnum.asn -outfmt 11
+# The query holds the -subject Bioseqs' id gb||LOCUSY: as its only id (pq1: one -subject Bioseq of it), or after lcl|q1 (pq3b: two). NCBI writes the query in their places.
+d75_pq1_11	-archive in/d75_pq1.asn -outfmt 11
+d75_pq3b_11	-archive in/d75_pq3b.asn -outfmt 11
+# Two ids alike that NCBI does not match to each other, each its own Bioseq: a patent's number and app-number (app), general tags id -5 and str "-5" (neg).
+d75_app_11	-archive in/d75_app.asn -outfmt 11
+d75_neg_11	-archive in/d75_neg.asn -outfmt 11

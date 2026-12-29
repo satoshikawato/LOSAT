@@ -1398,14 +1398,19 @@ impl<S: Copy + Default> HandleKeys<S> {
     /// The first item of `key`, in the order added, for which `holds` is true. `holds` is asked of
     /// each item with the key's tag from the key's slot to the first empty one, items of other
     /// keys of the tag among them.
-    fn holder(&self, key: u64, mut holds: impl FnMut(S) -> bool) -> Option<S> {
+    fn holder(&self, key: u64, holds: impl FnMut(S) -> bool) -> Option<S> {
+        self.slot(key, holds).map(|at| self.slots[at])
+    }
+
+    /// The slot of [`HandleKeys::holder`].
+    fn slot(&self, key: u64, mut holds: impl FnMut(S) -> bool) -> Option<usize> {
         let mask = self.tags.len().checked_sub(1)?;
         let tag = key_tag(key);
         let mut at = key as usize & mask;
         loop {
             match self.tags[at] {
                 0 => return None,
-                full if full == tag && holds(self.slots[at]) => return Some(self.slots[at]),
+                full if full == tag && holds(self.slots[at]) => return Some(at),
                 _ => at = (at + 1) & mask,
             }
         }
@@ -1569,8 +1574,8 @@ impl AddedHandles {
         handles
     }
 
-    /// Adds the handles of the ids `added` of Bioseqs added after the ones here, as
-    /// [`AddedHandles::new`].
+    /// Adds the handles of the ids `added` as [`AddedHandles::new`]; the Bioseqs may come in any
+    /// order: the lowest that holds a handle is its first.
     pub(crate) fn extend<'i, 'j, I>(
         &mut self,
         added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
@@ -1594,9 +1599,9 @@ impl AddedHandles {
         }
     }
 
-    /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
-    /// `mask_handle_key` bytes) under the key `key` (`HandleKeys::add`): where neither `item` nor a
-    /// Bioseq whose ids hold the handle is under the key (the key is new, or another handle has it).
+    /// Adds the Bioseq `item` with the handle `handle` (its `mask_handle_key` bytes) under the key
+    /// `key` (`HandleKeys::add`) where no Bioseq whose ids hold the handle is under the key (the key
+    /// is new, or another handle has it); else the lower of the two Bioseqs keeps the handle.
     fn add_handle<'j, I>(
         &mut self,
         key: u64,
@@ -1606,12 +1611,16 @@ impl AddedHandles {
     ) where
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
-        let taken = self.keys.holder(key, |(other, at)| {
+        let taken = self.keys.slot(key, |(other, at)| {
             other == key
                 && (at == item || ids_of(at).into_iter().any(|held| has_handle(held, handle)))
         });
-        if taken.is_none() {
-            self.keys.add(key, (key, item), |(other, _)| other);
+        match taken {
+            None => self.keys.add(key, (key, item), |(other, _)| other),
+            Some(slot) => {
+                let first = &mut self.keys.slots[slot].1;
+                *first = item.min(*first);
+            }
         }
     }
 

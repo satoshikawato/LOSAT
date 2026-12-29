@@ -1559,10 +1559,7 @@ fn a_failed_post_to_the_logfile_ends_the_run_with_a_failed_write() {
 /// The held start of a call of `search` with `inputs`, which searches nothing.
 fn held_start(search: &Search, inputs: Inputs<'_>) -> HeldStart {
     let start = CallStart::new(search, inputs, &[], None, &mut Vec::new()).unwrap();
-    match start.held.0 {
-        CallHeld::Own(held) => *held,
-        CallHeld::Session(_) => panic!("the call reads a start of its own"),
-    }
+    start.into_held().expect("a start of the call's own")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-148 (cited at

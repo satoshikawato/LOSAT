@@ -182,7 +182,9 @@ impl Search {
         }
         let query = match inputs.query_file {
             Some(file @ QueryFile::Pssm(_)) => (PSSM, file.path().as_os_str()),
-            Some(file @ QueryFile::Alignment(_)) => (MSA, file.path().as_os_str()),
+            Some(file @ (QueryFile::Alignment(_) | QueryFile::LaterAlignment)) => {
+                (MSA, file.path().as_os_str())
+            }
             None => (QUERY, OsStr::new(inputs.query_name)),
         };
         let subject_flag = if inputs.database { DATABASE } else { SUBJECT };
@@ -204,6 +206,17 @@ impl Search {
     /// (`parse`).
     pub(super) fn any_subject(&self) -> Commands {
         parse_for_some_inputs(self.program, &self.argv).expect("validated argv")
+    }
+
+    /// The inputs of the search that opens the database `name` for a session (`api::open_session`):
+    /// no query, given as what the argv's options need, as `validate` checks an argv before its
+    /// inputs are known (`parse_for_some_inputs`): query records, or for psiblast's
+    /// `-msa_master_idx` and `-ignore_msa_master` the alignment of a later call.
+    pub(super) fn opening<'a>(&self, name: &'a str) -> Inputs<'a> {
+        Inputs {
+            query_file: names_alignment(&self.argv).then_some(QueryFile::LaterAlignment),
+            ..Inputs::database(&[], name)
+        }
     }
 
     /// Whether the search's argv has `-parse_deflines` (`read_inputs`).
@@ -261,13 +274,17 @@ impl Search {
         if let Some(file) = inputs.query_file {
             let (programs, what) = match file {
                 QueryFile::Pssm(_) => ("psiblast and tblastn", "a PSSM query (Inputs::pssm)"),
-                QueryFile::Alignment(_) => ("psiblast", "a query alignment (Inputs::msa)"),
+                QueryFile::Alignment(_) | QueryFile::LaterAlignment => {
+                    ("psiblast", "a query alignment (Inputs::msa)")
+                }
             };
             let takes = match file {
                 QueryFile::Pssm(_) => {
                     matches!(self.program, Program::Psiblast | Program::Tblastn)
                 }
-                QueryFile::Alignment(_) => self.program == Program::Psiblast,
+                QueryFile::Alignment(_) | QueryFile::LaterAlignment => {
+                    self.program == Program::Psiblast
+                }
             };
             if !takes {
                 return Err(Error::Argv(
@@ -286,7 +303,7 @@ impl Search {
                         "Inputs::{} reads a file: `-` is the command line's standard input",
                         match file {
                             QueryFile::Pssm(_) => "pssm",
-                            QueryFile::Alignment(_) => "msa",
+                            QueryFile::Alignment(_) | QueryFile::LaterAlignment => "msa",
                         }
                     )
                     .into(),
@@ -308,6 +325,13 @@ impl Search {
         let mut commands = parse(self.program, &self.argv, words, target, checked)?;
         if let (Some(pattern), Commands::Psiblast(args)) = (inputs.phi_pattern, &mut commands) {
             args.phi_pattern_bytes = Some(pattern.into());
+        }
+        // A session's opening reads no query: the parser took the options of the alignment, whose
+        // file each call names (`Search::opening`).
+        if let (Some(QueryFile::LaterAlignment), Commands::Psiblast(args)) =
+            (inputs.query_file, &mut commands)
+        {
+            args.in_msa = None;
         }
         Ok(commands)
     }
@@ -347,15 +371,19 @@ fn option_name(key: &str) -> Option<&str> {
     Some(name.strip_prefix('-').unwrap_or(name))
 }
 
+/// Whether an option of `argv` needs psiblast's alignment query (`ALIGNMENT_ARGUMENTS`).
+fn names_alignment(argv: &[String]) -> bool {
+    argv.iter()
+        .any(|word| option_name(key(word)).is_some_and(|name| ALIGNMENT_ARGUMENTS.contains(&name)))
+}
+
 /// The parsed arguments of an argv that `validate` checks or a search reads before it knows its
 /// inputs: they hold if they hold for one kind of query (`-query`; psiblast's `-in_msa`, which
 /// the options of the alignment need) and one kind of subject (`-subject` or `-db`). The error is
 /// that of the kind the argv's options name (the alignment's, when it has `-msa_master_idx` or
 /// `-ignore_msa_master`), else that of the records.
 fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, Error> {
-    let aligned = argv
-        .iter()
-        .any(|word| option_name(key(word)).is_some_and(|name| ALIGNMENT_ARGUMENTS.contains(&name)));
+    let aligned = names_alignment(argv);
     let records = (QUERY, OsStr::new("query"));
     let alignment = (MSA, OsStr::new("alignment"));
     let queries = match (program, aligned) {

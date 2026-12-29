@@ -45,8 +45,8 @@ enum Got {
     Opened,
 }
 
-/// A search of `name` on `held`: how it got its database, and the database's letters.
-fn search(held: &mut HeldDatabase<TestDatabase>, name: &[u8]) -> (Got, u64) {
+/// The database `name` of a search on `held`, and how the search got it.
+fn open(held: &mut HeldDatabase<TestDatabase>, name: &[u8]) -> (Got, TestDatabase) {
     let mut got = Got::Held;
     let database = held
         .open(name, 0, &mut std::io::sink(), None, |_, handed| {
@@ -62,8 +62,14 @@ fn search(held: &mut HeldDatabase<TestDatabase>, name: &[u8]) -> (Got, u64) {
         })
         .expect("the database opens");
     assert_eq!(database.db_name(), name);
+    (got, database)
+}
+
+/// A search of `name` on `held`: how it got its database, and the database's letters.
+fn search(held: &mut HeldDatabase<TestDatabase>, name: &[u8]) -> (Got, u64) {
+    let (got, database) = open(held, name);
     let letters = database.db().total_length();
-    held.give_back(database);
+    held.search_opened(database, |_| Ok(())).unwrap();
     (got, letters)
 }
 
@@ -89,4 +95,20 @@ fn another_db_value_opens_its_own_database() {
     assert_eq!(search(&mut held, EDGE), (Got::Handed, edge));
     held.hand_opening(RPT, opening(RPT));
     assert_eq!(search(&mut held, EDGE), (Got::Opened, edge));
+}
+
+// No NCBI counterpart: the opening of a library session (`api::open_session`).
+/// A search that only opens its database ends before its search and gives the database back, also
+/// where the database is another than the one held; the next search reads it.
+#[test]
+fn a_search_that_only_opens_leaves_its_database_to_the_next() {
+    let mut held = HeldDatabase::default();
+    search(&mut held, EDGE);
+    held.set_only_opens(true);
+    let (got, database) = open(&mut held, RPT);
+    assert_eq!(got, Got::Opened);
+    held.search_opened(database, |_| panic!("the search starts"))
+        .unwrap();
+    held.set_only_opens(false);
+    assert_eq!(search(&mut held, RPT).0, Got::Held);
 }

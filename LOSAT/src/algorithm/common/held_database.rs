@@ -4,8 +4,8 @@
 //! A run (the command line's, or one library call, `api::held`) opens its `-db` database at its
 //! first search and each later search reads that object. Each program's one open function
 //! (`BlastpDatabase::open_held` and its siblings) opens through [`HeldDatabase::open`], with its
-//! own opening (`open_restricted`) as the closure, and the search gives the database back at its
-//! end ([`HeldDatabase::give_back`]).
+//! own opening (`open_restricted`) as the closure, and searches it in
+//! [`HeldDatabase::search_opened`], which gives the database back at the search's end.
 //!
 //! # Reuse proof
 //!
@@ -84,6 +84,8 @@ pub(crate) struct HeldDatabase<D> {
     /// name records' sum (`names_total_length`: each name opened alone, without the list), the
     /// same for every search of the run.
     total: Option<i64>,
+    /// Whether the search only opens the database ([`HeldDatabase::set_only_opens`]).
+    only_opens: bool,
 }
 
 /// The held database and what a later search starts from ([`HeldDatabase`]).
@@ -106,6 +108,7 @@ impl<D> Default for HeldDatabase<D> {
             opened: None,
             sized: None,
             total: None,
+            only_opens: false,
         }
     }
 }
@@ -117,6 +120,7 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         if self.name != name {
             *self = Self {
                 name: name.to_vec(),
+                only_opens: self.only_opens,
                 ..Self::default()
             };
         }
@@ -176,9 +180,36 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         Ok(database)
     }
 
-    /// Takes the database back after its search ([`HeldDatabase::open`]), for the run's later
-    /// searches.
-    pub(crate) fn give_back(&mut self, database: D) {
+    // No NCBI counterpart: NCBI's application opens its database for its one run; the opening of a
+    // library session (`api::open_session`) is the run of a search up to this point.
+    /// Whether the next searches end once their database is open and given back
+    /// ([`HeldDatabase::search_opened`]): the opening search of a library session
+    /// (`api::open_session`), which alone sets it.
+    pub(crate) fn set_only_opens(&mut self, only: bool) {
+        self.only_opens = only;
+    }
+
+    /// `search` of `database`, which the program's opening gave ([`HeldDatabase::open`]): each
+    /// program's one step from its opened database on. The database is given back for the run's
+    /// later searches, after an error too: what the search changed in it is given back before the
+    /// next, but for a later query batch ([`HeldDatabase::open`]). A session's opening search ends
+    /// here, before `search` ([`HeldDatabase::set_only_opens`]).
+    pub(crate) fn search_opened(
+        &mut self,
+        database: D,
+        search: impl FnOnce(&D) -> Result<()>,
+    ) -> Result<()> {
+        let searched = match self.only_opens {
+            true => Ok(()),
+            false => search(&database),
+        };
+        self.give_back(database);
+        searched
+    }
+
+    /// Takes the database back after its search ([`HeldDatabase::search_opened`]), for the run's
+    /// later searches.
+    fn give_back(&mut self, database: D) {
         if let Some(opened) = self.opened.as_mut() {
             opened.database = Some(database);
         }

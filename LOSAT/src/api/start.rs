@@ -449,6 +449,15 @@ impl<'a> CallStart<'a> {
         }
     }
 
+    /// What outlives the call that made its own start: the held start of the calls of a session
+    /// (`api::open_session`), whose opening this call was. `None` for a call over a held start.
+    pub(super) fn into_held(self) -> Option<HeldStart> {
+        match self.held.0 {
+            CallHeld::Own(held) => Some(*held),
+            CallHeld::Session(_) => None,
+        }
+    }
+
     /// The call's databases, which every search of the call reads (`api::held`).
     pub(crate) fn databases(&mut self) -> &mut HeldDatabases {
         &mut self.held.get_mut().databases

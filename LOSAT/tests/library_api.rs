@@ -4605,8 +4605,8 @@ fn a_blastp_call_that_its_blocks_hand_over_writes_each_byte_once() {
     }
 }
 
-/// The same for a call with one writer, which the blocks write through a count of its bytes
-/// (`x_hand_over::XWritten`) and the search of all queries without them (`XWrittenAgain`). A call
+/// The same for a call with one writer, which the blocks write through a journal of its bytes
+/// (`x_hand_over::XWritten`), with which the bytes of the search of all queries are compared. A call
 /// with several outputs is not searched in blocks (`x_query_block_plan`).
 #[test]
 fn a_blastp_call_with_a_writer_that_its_blocks_hand_over_writes_each_byte_once() {

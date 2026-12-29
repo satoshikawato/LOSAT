@@ -2,7 +2,7 @@
 //! refusal of LOSAT hands the run to the search of all queries (`algorithm::blastp`
 //! `x_hand_over`), which writes the output from its start. A `Journal` of what the blocks wrote
 //! stands for the device meanwhile. It compares the bytes made again by a hash, so that an output
-//! is never joined from two reports that differ.
+//! is not joined from two reports that differ, but for a coincidence of the hash.
 //! No NCBI counterpart.
 
 use std::collections::VecDeque;

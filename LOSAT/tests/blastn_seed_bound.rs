@@ -284,7 +284,7 @@ fn blastn_short_reward_2_gives_the_same_search() {
     );
 }
 
-/// Two-hit mode (`na_scan::scan_na_lookup` with a window above 0, `hit_ready && !off_found`):
+/// Two-hit mode (`na_scan::scan_na_lookup` with a window above 0, a seed without an off-diagonal hit):
 /// a word within the window of its diagonal's last hit (the second word of a pair; no
 /// off-diagonal search) is bounded as a one-hit word is, and blastn-short's 1/-3 rejects 3,229
 /// such seeds on the diagonal hash at one thread (fewer than one-hit mode: most words are the

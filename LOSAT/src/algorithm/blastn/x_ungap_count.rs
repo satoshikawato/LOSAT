@@ -45,7 +45,7 @@
 //! searches whose table is not two-stage: blastn-short and the other word sizes 4 to 8 when the
 //! query block is large enough for a full-width table, `coordination::choose_na_lookup_table`;
 //! a two-stage table, such as blastn-short's of 6 letters for one 24-nt primer, never takes it)
-//! first asks `SeedBound::rejects` whether the walk of a seed can reach its context's cutoff at
+//! first asks the `SeedBound` whether the walk of a seed can reach its context's cutoff at
 //! all, from the eight letters on each side of the word (the proof is at `SeedBound`). A seed that
 //! cannot gets what a failed extension gets (the diagonal's insert of a seed below the cutoff),
 //! without the walk; any other seed is walked by `extend_counted_seed` with the word it was found

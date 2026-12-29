@@ -1147,6 +1147,8 @@ pub(super) fn load_names(
 /// id stay several.
 /// Each id's own keys are made once, for the test and the add.
 pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
+    /// The Bioseqs whose keys tell the size of the index.
+    const SAMPLE: usize = 8;
     let mut index = ScopeIndex::noting_pairs();
     for (at, &bioseq) in subjects.iter().enumerate() {
         let mut ids = bioseq.ids();
@@ -1161,9 +1163,9 @@ pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
                 index.add(at, id);
             }
         }
-        if at == 0 {
+        if at + 1 == SAMPLE {
             // The others mostly have as many keys each.
-            index.reserve_alike(subjects.len() - 1);
+            index.reserve_alike(SAMPLE, subjects.len() - SAMPLE);
         }
     }
     index

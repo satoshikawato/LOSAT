@@ -56,7 +56,8 @@
 //!
 //! - The options are one argv, parsed by the command line's parser ([`validate`]). The inputs
 //!   (`-query`, `-subject`, `-db`), the output file and the output format are not options here:
-//!   the records come from [`read_fasta`] in an [`Inputs`], a database by its name
+//!   the records come from [`read_fasta`] in an [`Inputs`] (or, for blastn, from
+//!   [`PackedRecords`], which hold them in less memory), a database by its name
 //!   ([`Inputs::database`]), the formats are arguments of [`run_collect`] and [`run`](run()).
 //!   [`validate`] holds an argv for either kind of subject; the search of the inputs fails with
 //!   the parser's message on an option of the other kind (`-subject_loc` excludes a database,
@@ -185,7 +186,8 @@
 //! - The program: [`Program`], [`describe`](describe()), [`Description`], [`Parameter`],
 //!   [`ValueKind`]
 //! - The inputs: [`read_input_file`], [`read_fasta`], [`read_inputs`], [`read_input_records`],
-//!   [`Role`], [`FastaRecord`], [`Inputs`], [`InputRecords`], [`QueryEnd`], [`QueryError`]
+//!   [`Role`], [`FastaRecord`], [`PackedRecords`], [`Inputs`], [`InputRecords`], [`QueryEnd`],
+//!   [`QueryError`]
 //! - The options: [`validate`], [`Search`], [`API_OWNED`], [`Strategy`]
 //! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
 //!   [`run_batches`], [`run_batches_written`]

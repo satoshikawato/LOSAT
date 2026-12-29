@@ -5,6 +5,8 @@
 //! No NCBI counterpart: the form of the caller's records in memory. A search of packed records
 //! writes what the search of the same records with their letters writes.
 
+#![warn(missing_docs, unused)]
+
 use super::error::{input_bytes, Error};
 use super::input::{reader_config, Inputs, Role};
 use super::program::Program;
@@ -19,8 +21,11 @@ use crate::blastinput::packed_records::PackedRecordSet;
 /// and can serve searches on several threads at the same time.
 ///
 /// The letters of a query batch are unpacked for the batch's search; those of the subjects are
-/// unpacked where the search and the reports read them. Under `-query_loc` or `-subject_loc` the
-/// search holds the letters of that input until it ends.
+/// unpacked where the search and the reports read them. Some searches hold letters until they end,
+/// beside the packed ones: those of the queries [`run_collect`](super::run_collect), and a call
+/// with several formats of which one shows query letters; those of an input `-query_loc` or
+/// `-subject_loc`; those of the subjects outfmt 11; those of pushed queries outfmt 5 against a
+/// database.
 ///
 /// [`Inputs::packed`]: super::Inputs::packed
 /// [`Inputs::packed_database`]: super::Inputs::packed_database
@@ -86,7 +91,8 @@ fn blastn_only(program: Program) -> Result<(), Error> {
     }
     Err(Error::Argv(
         format!(
-            "Packed records are for blastn searches, not for {}",
+            "Packed records are for blastn searches, not for {}: read the input with read_fasta and \
+             search it with Inputs::new",
             program.name()
         )
         .into(),

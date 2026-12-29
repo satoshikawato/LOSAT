@@ -7931,10 +7931,10 @@ fn run_local_formats(
 /// (`blastinput::packed_records`: the `sequence` of every record is then empty) or in the records
 /// (`None`), against the database of `args` and writes every requested output format from the same
 /// result (the library API's entry; the command line's is `run`). `settings` are the NCBI
-/// application settings, which find the database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
-/// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
-/// ends as the command line's does: an error archive follows a failure and messages that no
-/// archive carried.
+/// application settings, which find the database. The steps are `run`'s and `search_cli`'s, in
+/// their order; what differs is what they read: the records are read already, and the outputs are
+/// the caller's. An archive (outfmt 11) ends as the command line's does: an error archive follows
+/// a failure and messages that no archive carried.
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 /// The searches of one run (a library call or a run of LOSAT Web) share their
@@ -8359,11 +8359,12 @@ fn search_records(queries: SearchQueries<'_>) -> &[FastaRecord] {
     }
 }
 
-/// Whether `queries`, read before the search, has no record.
+/// Whether `queries`, read before the search, has no record; a stream is read by the search.
 fn no_records(queries: SearchQueries<'_>) -> bool {
     match queries {
+        SearchQueries::Records(records) => records.is_empty(),
         SearchQueries::Taken(store) => store.lengths().is_empty(),
-        _ => search_records(queries).is_empty(),
+        SearchQueries::Streamed(_) => false,
     }
 }
 

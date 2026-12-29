@@ -450,7 +450,12 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
     assert!(!subjects.gap_letters(0, 0, 4) && !subjects.gap_letters(0, 5, 8));
     assert!(!subjects.gap_letters(0, 4, 4));
     assert!(!SubjectLetters::new(&records, Some(&plain[..])).gap_letters(0, 0, 8));
-    // A record's letters (the FASTA reader's) hold no `-`.
+    // A library caller's record can hold one in its letters; a range ends at their end.
+    let own = [record(letters)];
+    let own = SubjectLetters::new(&own, None);
+    assert!(own.gap_letters(0, 0, 8) && own.gap_letters(0, 4, 20));
+    assert!(!own.gap_letters(0, 0, 4) && !own.gap_letters(0, 5, 20));
+    assert!(!own.gap_letters(0, 4, 4) && !own.gap_letters(0, 9, 20));
     assert!(!SubjectLetters::new(&[record(b"ACGTAACG")], None).gap_letters(0, 0, 8));
     // An HSP whose subject range misses the `-` does not scan its row.
     let beside = hsp(1, (5, 8), (5, 8), None);

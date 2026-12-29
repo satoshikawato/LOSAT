@@ -246,15 +246,24 @@ impl<'a> SubjectLetters<'a> {
         }
     }
 
-    /// Whether the letters `[from, to)` of subject `index` (`upper_letters`) can hold the gap
-    /// character `-`: those of a packed subject whose runs there hold NCBI4na 0
-    /// (`PackedNucleotide::holds_gap_code_in`), as a database nucleotide's ambiguity run can. A
-    /// record's letters that the FASTA reader read hold none (it drops a `-`,
-    /// `fasta_reader::reader`'s `HyphenToIgnoreAndWarn`).
+    /// Whether the letters `[from, to)` of subject `index` (`upper_letters`) hold the gap
+    /// character `-`: a packed subject's runs of NCBI4na 0 there
+    /// (`PackedNucleotide::holds_gap_code_in`), as a database nucleotide's ambiguity run can be, or
+    /// a record's own letters, up to their end. The FASTA reader drops a `-`
+    /// (`fasta_reader::reader`'s `HyphenToIgnoreAndWarn`), so only a library caller's record
+    /// (`FastaRecord::new`) holds one.
     pub(crate) fn gap_letters(&self, index: usize, from: usize, to: usize) -> bool {
-        self.stores
-            .and_then(|stores| stores.get(index))
-            .is_some_and(|store| store.holds_gap_code_in(from, to))
+        match self.stores {
+            Some(stores) => stores
+                .get(index)
+                .is_some_and(|store| store.holds_gap_code_in(from, to)),
+            None => {
+                let letters = self.records[index].seq();
+                letters
+                    .get(from..to.min(letters.len()))
+                    .is_some_and(|letters| letters.contains(&b'-'))
+            }
+        }
     }
 
     /// The lower-case intervals of subject `index` (`collect_lowercase_masks` of its letters).

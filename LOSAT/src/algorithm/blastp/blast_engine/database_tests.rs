@@ -3217,7 +3217,12 @@ fn loader_answers_records_answer_as_every_batch_ask() {
             let mut reference = EveryBatchAsk::default();
             for _ in 0..24 {
                 if answers.batch == 0 || next(3) == 0 {
-                    answers.next_batch(next(2) == 0, keeps_scope, last_report, false);
+                    let goes_on = answers.batch > 0 && next(2) == 0;
+                    answers.next_batch(next(2) == 0, keeps_scope, last_report, goes_on);
+                    if goes_on {
+                        (reference.0.values_mut().flatten())
+                            .for_each(|entry| entry.go_on(answers.batch));
+                    }
                 }
                 let id = &ids[next(ids.len() as u64) as usize];
                 let pssm_read = next(3) == 0;
@@ -3308,6 +3313,53 @@ impl EveryBatchAsk {
             }
         }
         None
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+/// A held report that goes on through later batches (`AskEntry::go_on`) is made in one scope, in
+/// the order of its results: batch 1's `-db` `pdb|2xyz|B` joins the domain hit `pdb|2XYZ|B` of a
+/// later batch of the report, which NCBI shows as the `-db` sequence (deltablast `-num_iterations
+/// 2 -outfmt 15` of two records `lcl|z1`), not where that batch starts another report. A domain
+/// hit that holds `pdb|2XYZ|B` besides its own id is loaded after batch 1's ask, but where the
+/// prefetch of one round loads it in its batch.
+#[test]
+fn a_report_of_several_batches_asks_in_one_scope_in_the_order_of_its_results() {
+    let (lower, upper) = (test_id(b"pdb|2xyz|B"), test_id(b"pdb|2XYZ|B"));
+    let main2 = test_id(b"sp|P00002.1|MAIN2");
+    let last = |ask| LoaderAsk {
+        last_report: true,
+        ..ask
+    };
+    let main = last(loader_ask(false, false, 0, true));
+    let section = last(loader_ask(true, true, 1, false));
+    let prefetched = LoaderAsk {
+        batch_load: true,
+        ..section
+    };
+    for (goes_on, gap) in [(true, 1), (true, 2), (false, 1), (false, 2)] {
+        let after = |rounds: bool| {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(rounds, false, LastReport::NextBatch, false);
+            assert_eq!(answers.ask_joins(&lower, [], main), None);
+            for _ in 0..gap {
+                answers.next_batch(rounds, false, LastReport::NextBatch, goes_on);
+            }
+            answers
+        };
+        let case = format!("{goes_on} {gap}");
+        assert_eq!(
+            after(true).ask_joins(&upper, [&upper], section),
+            goes_on.then_some((&upper, main, false)),
+            "{case}"
+        );
+        let held = [&main2, &upper];
+        assert_eq!(after(true).ask_joins(&main2, held, section), None, "{case}");
+        assert_eq!(
+            after(false).ask_joins(&main2, held, prefetched),
+            (goes_on || gap == 1).then_some((&upper, main, true)),
+            "{case}"
+        );
     }
 }
 
@@ -3493,6 +3545,16 @@ fn a_version_joins_in_one_scope_in_the_order_of_the_sections() {
             answers.next_batch(true, false, LastReport::NextBatch, joined);
         }
         let asked = answers.version_joins(&bare, [&first], last(section));
+        assert_eq!(asked, found.then_some(last(main)));
+
+        // Refused also where the report asks without a version first.
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(true, false, LastReport::NextBatch, false);
+        assert_eq!(answers.version_joins(&bare, [&first], last(main)), None);
+        for _ in 0..gap {
+            answers.next_batch(true, false, LastReport::NextBatch, joined);
+        }
+        let asked = answers.version_joins(&third, [&third], last(section));
         assert_eq!(asked, found.then_some(last(main)));
     }
 

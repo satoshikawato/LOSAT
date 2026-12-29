@@ -112,8 +112,8 @@ fn a_one_hit_gapped_start_of_negative_length_scores_its_first_window() {
 /// `LOSAT_X_BXGAPKEEP`: the gapped stage (BLOSUM62's function and the other matrices') and the
 /// ordinary traceback give on one kept `XGapped` what they give on a new one, for subjects of mixed
 /// lengths (long after short and short after long) and three query batches in turn, one with
-/// extensions of up to 1,400 residues, for which the DP rows grow, also after a subject that ended
-/// early (`None`: an HSP the tree cannot take), and observe the same HSPs.
+/// extensions of up to 1,400 residues, for which the DP rows move with the band, also after a
+/// subject that ended early (`None`: an HSP the tree cannot take), and observe the same HSPs.
 #[test]
 fn a_kept_scratch_gives_what_a_new_one_gives() {
     use super::super::{

@@ -8663,8 +8663,9 @@ Scheduling (each value computed by one thread with the original function; order 
   to the next instead of making and dropping both for every (query chunk, subject) pair with an initial HSP (NCBI
   keeps the DP memory per thread, `BlastGapAlignStruct`, and makes the tree for each subject); the chunk tasks of
   `LOSAT_X_BXUNITCAP` hand theirs from task to task through one list for the split query, and the ordinary
-  traceback (`-comp_based_stats 0`) keeps one for a query batch. So a search of a query batch or chunk makes at most
-  one per thread. On threaded Wasm, whose allocator has one lock, these two objects took 58-60 % of the lock's waits
+  traceback (`-comp_based_stats 0`) keeps one for a query batch. So a search makes at most one per thread for a query
+  batch that is not split, for each chunk of a split query, and in the capped waves for all chunks of the split query.
+  On threaded Wasm, whose allocator has one lock, these two objects took 58-60 % of the lock's waits
   at 8 and 16 threads (100 genes x Swiss-Prot). The scratch is dropped when the search of the query batch or chunk
   ends, so it is not held through the redo and the traceback. It saves little where a query batch meets few subjects
   with an initial HSP.

@@ -1857,6 +1857,10 @@ fn a_holder_that_one_scope_alone_loads_beside_outfmt_5() {
             one_query_batches(program, &queries, &databases, &[], |argv| {
                 if !xml.is_empty() {
                     assert_apart_beside_outfmt_5(program, argv, xml, table);
+                    // Outfmt 8 loads nothing: the one walk is outfmt 5's, with its scope's finds.
+                    for formats in [["8", "5"], ["5", "8"]] {
+                        assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+                    }
                     return;
                 }
                 for formats in [&["5"][..], &["5", HOLDER_TABLE], &[HOLDER_TABLE, "5"]] {

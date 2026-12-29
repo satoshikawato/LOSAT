@@ -169,14 +169,15 @@ fn a_hard_chunk_finds_its_seeds() {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
 /// The refusal of the first sequence is kept whatever the order of the threads, and where a negative
 /// length stopped the scan of the database only one of a sequence before that place counts; a
-/// volume's own refusal is before the scan and stays.
+/// refused volume comes before its sequences.
 #[test]
 fn a_refusal_of_a_sequence_after_the_scans_stop_does_not_count() {
-    let noted = |order: &[(u32, usize, &str)]| {
+    let noted = |order: &[(u32, usize, &str)], stopped_at: Option<u32>| {
         let mut refusals = Refusals::default();
         for &(ordinal, at, what) in order {
             refusals.note_sequence(ordinal, at, what.to_string());
         }
+        refusals.stopped_at = stopped_at;
         refusals
     };
     let orders = [
@@ -184,22 +185,22 @@ fn a_refusal_of_a_sequence_after_the_scans_stop_does_not_count() {
         [(7, 0, "a"), (70, 1, "c"), (7, 0, "b")],
     ];
     for order in &orders {
-        assert_eq!(noted(order).first().as_deref(), Some("a"));
-        for (end, first) in [(6, None), (7, None), (8, Some("a"))] {
-            let mut refusals = noted(order);
-            refusals.drop_from(end);
-            assert_eq!(refusals.first().as_deref(), first, "stopped at {end}");
+        for (end, first) in [
+            (None, Some("a")),
+            (Some(6), None),
+            (Some(7), None),
+            (Some(8), Some("a")),
+        ] {
+            let refusals = noted(order, end);
+            assert_eq!(refusals.first(None).as_deref(), first, "stopped at {end:?}");
         }
     }
     for (volume, first) in [(0, "volume"), (1, "volume"), (2, "c")] {
-        let mut refusals = noted(&[(70, 1, "c")]);
-        refusals.note_volume(3, "later".to_string());
-        refusals.note_volume(volume, "volume".to_string());
-        assert_eq!(refusals.first().as_deref(), Some(first), "volume {volume}");
-        let mut refusals = noted(&[(70, 1, "c")]);
-        refusals.note_volume(volume, "volume".to_string());
-        refusals.drop_from(70);
-        assert_eq!(refusals.first().as_deref(), Some("volume"));
+        let volume = Some((volume, "volume".to_string()));
+        let refusals = noted(&[(70, 1, "c")], None);
+        assert_eq!(refusals.first(volume.clone()).as_deref(), Some(first));
+        let refusals = noted(&[(70, 1, "c")], Some(70));
+        assert_eq!(refusals.first(volume).as_deref(), Some("volume"));
     }
 }
 

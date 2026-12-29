@@ -129,7 +129,7 @@ where
 {
     let block = x_read_search_block_into(db, range, &mut kit.bytes, program)?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-    let stopped = block.stopped_at_negative();
+    let (read, stopped) = (block.len(), block.stopped_at_negative());
     kit.scratch.prepare_independent_subject(first_diag_offset);
     let mut with_hits = Vec::new();
     let mut subject_result = BlastpSubjectResult::new(0);
@@ -150,7 +150,7 @@ where
     }
     block.x_into_kept(&mut kit.bytes);
     let counted = std::mem::take(&mut kit.scratch.counted);
-    Ok((with_hits, ScanEnd::of_block(range, stopped, counted)))
+    Ok((with_hits, ScanEnd::of_block(range, read, stopped, counted)))
 }
 
 /// No NCBI counterpart (scheduling only): the heap bytes of a block's results while they wait.

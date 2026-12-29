@@ -1195,7 +1195,7 @@ where
                          -> Result<(Vec<BlastpSubjectResult>, ScanEnd)> {
                             let block = read_search_block(db, range, database.program)?;
                             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                            let stopped = block.stopped_at_negative();
+                            let (read, stopped) = (block.len(), block.stopped_at_negative());
                             scratch.prepare_independent_subject(first_diag_offset);
                             let mut with_hits = Vec::new();
                             let mut subject_result = BlastpSubjectResult::new(0);
@@ -1215,7 +1215,7 @@ where
                                 }
                             }
                             let counted = std::mem::take(&mut scratch.counted);
-                            Ok((with_hits, ScanEnd::of_block(range, stopped, counted)))
+                            Ok((with_hits, ScanEnd::of_block(range, read, stopped, counted)))
                         },
                     )
                     .collect()
@@ -1248,7 +1248,7 @@ where
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         let block = read_search_block(db, range, database.program)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = block.stopped_at_negative();
+        let (read, stopped) = (block.len(), block.stopped_at_negative());
         for i in 0..block.len() {
             process_subject(
                 &mut scratch,
@@ -1259,7 +1259,7 @@ where
             sink.add(&mut subject_result);
         }
         let counted = std::mem::take(&mut scratch.counted);
-        if end.extend(ScanEnd::of_block(range, stopped, counted)) {
+        if end.extend(ScanEnd::of_block(range, read, stopped, counted)) {
             break;
         }
         next_ordinal = range.end_ordinal();

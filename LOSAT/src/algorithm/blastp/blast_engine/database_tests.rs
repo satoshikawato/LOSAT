@@ -1469,15 +1469,8 @@ mod x_db_cut_blocks {
     fn a_negative_length_ends_the_scan_and_its_count_in_every_driver() {
         let (dir, database) = stopped_database("negative-end");
         let block_bytes = 4096;
-        let mut stopped_block = database.db.next_block(0, block_bytes).unwrap();
-        while stopped_block.end_ordinal() <= 199 {
-            stopped_block = database
-                .db
-                .next_block(stopped_block.end_ordinal(), block_bytes)
-                .unwrap();
-        }
         let expected = ScanEnd {
-            stopped_at: Some(stopped_block.end_ordinal()),
+            stopped_at: Some(199),
             counted: 199,
         };
         let listed: Vec<u32> = (0..199).filter(|ordinal| ordinal % 3 == 0).collect();

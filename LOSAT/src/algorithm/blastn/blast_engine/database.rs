@@ -1445,7 +1445,12 @@ fn search_block<T, R>(
             found(ordinal, result);
         }
     }
-    let end = ScanEnd::of_block(range, stopped, block.extensions.into_inner());
+    let end = ScanEnd::of_block(
+        range,
+        block.sequences.len(),
+        stopped,
+        block.extensions.into_inner(),
+    );
     x_done_kept_block(block.sequences, bytes);
     Ok(end)
 }

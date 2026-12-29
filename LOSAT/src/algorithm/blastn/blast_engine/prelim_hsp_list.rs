@@ -36,7 +36,7 @@ use super::{
 use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
 
 /// The HSP list of one subject chunk of an ungapped (`-ungapped`) search, made from its initial
-/// hits: the hits sorted by score and counted, then the list in the subject's coordinates, sorted
+/// hits: the hits sorted by score, then the list in the subject's coordinates, sorted
 /// by score.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:503,522-526,560-563
@@ -92,7 +92,7 @@ pub(super) fn ungapped_hsp_list(
 }
 
 /// The initial hits of one subject chunk of a gapped search, sorted by score for the gapped loop
-/// or grouped by query for its query group tasks, and counted: returns `(x_census, x_order,
+/// or grouped by query for its query group tasks: returns `(x_census, x_order,
 /// total_ungapped)`, where `x_census` (the hits of each query with hits, `x_qgroup_par::Census`)
 /// is `Some` when the hits are counted by query (LOSAT_X_QGROUPPAR on: the owner's serial call,
 /// and with LOSAT_X_BNQGANY a chunk task on the pool too), and `x_order` (the order of the tasks,

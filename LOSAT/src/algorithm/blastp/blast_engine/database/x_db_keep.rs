@@ -148,7 +148,7 @@ where
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         let block = x_read_search_block_into(db, range, &mut bytes, database.program)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = block.stopped_at_negative();
+        let (read, stopped) = (block.len(), block.stopped_at_negative());
         for i in 0..block.len() {
             process_subject(
                 &mut scratch,
@@ -161,7 +161,7 @@ where
         next_ordinal = range.end_ordinal();
         block.x_into_kept(&mut bytes);
         let counted = std::mem::take(&mut scratch.counted);
-        if end.extend(ScanEnd::of_block(range, stopped, counted)) {
+        if end.extend(ScanEnd::of_block(range, read, stopped, counted)) {
             break;
         }
     }

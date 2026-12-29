@@ -751,10 +751,7 @@ impl SubjectPasses<'_> {
                     Some(index) if searched.is_err() && index.failure().is_some() => {
                         match database::first_read_error(database, index.end()) {
                             Some(error) => Err(error),
-                            None => Ok(ScanEnd {
-                                stopped_at: Some(index.end()),
-                                counted: 0,
-                            }),
+                            None => Ok(ScanEnd::default()),
                         }
                     }
                     _ => searched,
@@ -771,7 +768,7 @@ impl SubjectPasses<'_> {
                 if let Some(end) = end {
                     drop_errors_from(self.prelim_batch.db_mask_error, end);
                     if let Some(index) = self.prelim_batch.mb_index {
-                        index.drop_refusals_from(end);
+                        index.stopped_at(end);
                     }
                     if let Some(special) = self.special {
                         special.subject_space_overflow.drop_from(end);

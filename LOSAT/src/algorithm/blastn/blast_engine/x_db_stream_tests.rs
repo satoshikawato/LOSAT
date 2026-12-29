@@ -280,12 +280,8 @@ fn a_negative_length_ends_the_scan_and_its_count_in_every_driver() {
     };
     let before: Vec<u32> = (0..negative).collect();
     for block_bytes in [1u64, 40, 1 << 20] {
-        let stopped_block = blocks_of(&database.db, 0, block_bytes, usize::MAX)
-            .into_iter()
-            .find(|block| block.end_ordinal() > negative)
-            .unwrap();
         let expected = ScanEnd {
-            stopped_at: Some(stopped_block.end_ordinal()),
+            stopped_at: Some(negative),
             counted: before.iter().map(|&ordinal| u64::from(ordinal) + 1).sum(),
         };
         for threads in 1..=8 {

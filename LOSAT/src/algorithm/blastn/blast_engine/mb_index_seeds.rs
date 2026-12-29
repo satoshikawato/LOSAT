@@ -56,9 +56,8 @@ use crate::utils::threading::SearchPool;
 /// the index's searches (from 1; 0 for a batch without a valid context, which NCBI does not
 /// search; a query chunk without one has its number), whether the search reaches each volume (a
 /// database sequence of it is searched), each index volume's seeds once searched for this search
-/// (or the refusal of its search, which is kept when a reader reaches the volume), LOSAT's
-/// refusals of the search, and where NCBI's search throws: the ordinal id of the first searched
-/// sequence that it does not reach, and the exception.
+/// (or the refusal of its search), LOSAT's refusals of the sequences, and where NCBI's search throws:
+/// the ordinal id of the first searched sequence that it does not reach, and the exception.
 pub(super) struct IndexSeeds<'a> {
     index: &'a LoadedIndex,
     oids: OidMap<'a>,
@@ -75,23 +74,17 @@ pub(super) struct IndexSeeds<'a> {
     hard_masks: Option<(&'a super::database::BlastnDatabase, i32)>,
 }
 
-/// LOSAT's refusals that a search with the index met, on any thread ([`IndexSeeds::check`]).
+/// LOSAT's refusals of the sequences that a search with the index met, on any thread, and where
+/// the scan of the database stopped ([`IndexSeeds::check`]).
 #[derive(Debug, Default)]
 struct Refusals {
-    /// Of the first volume that did not read or search.
-    volume: Option<(usize, String)>,
     /// Of the first sequence by ordinal id that the index refuses, with its volume.
     sequence: Option<(u32, usize, String)>,
+    /// `ScanEnd::stopped_at`: the ordinal id at which a negative length stopped the scan.
+    stopped_at: Option<u32>,
 }
 
 impl Refusals {
-    /// Keeps the refusal `what` of volume `at` unless one of an earlier volume is kept.
-    fn note_volume(&mut self, at: usize, what: String) {
-        if self.volume.as_ref().is_none_or(|(kept, _)| at < *kept) {
-            self.volume = Some((at, what));
-        }
-    }
-
     /// Keeps the refusal `what` of the database sequence `ordinal`, of volume `at`, unless one of an
     /// earlier sequence is kept. Of two refusals of one sequence, whose chunks several threads can
     /// search, the smaller text stays, so that the refusal does not depend on the threads' order.
@@ -105,16 +98,19 @@ impl Refusals {
         }
     }
 
-    /// Drops the refusal of a sequence that is not before the ordinal id `end`, at which the
-    /// database's scan stopped (`ScanEnd::stopped_at`): NCBI's scan never reads it. A volume's own
-    /// refusal stays: NCBI's search of the index, which is before the scan, meets it too.
-    fn drop_from(&mut self, end: u32) {
-        self.sequence.take_if(|(ordinal, ..)| *ordinal >= end);
+    /// Whether NCBI's scan reads the sequence `ordinal`: every one, or those before the stop.
+    fn reads(&self, ordinal: u32) -> bool {
+        self.stopped_at.is_none_or(|end| ordinal < end)
     }
 
-    /// The first refusal by volume, a volume's own before its sequences'.
-    fn first(self) -> Option<String> {
-        match (self.volume, self.sequence) {
+    /// The first refusal by volume of `volume` (the first refused volume) and of the sequences that
+    /// the scan reads, a volume's own before its sequences'.
+    fn first(self, volume: Option<(usize, String)>) -> Option<String> {
+        let read = self
+            .sequence
+            .as_ref()
+            .is_some_and(|&(ordinal, ..)| self.reads(ordinal));
+        match (volume, self.sequence.filter(|_| read)) {
             (Some((volume, _)), Some((_, at, what))) if at < volume => Some(what),
             (Some((_, what)), _) | (None, Some((.., what))) => Some(what),
             (None, None) => None,
@@ -174,10 +170,10 @@ impl<'a> IndexSeeds<'a> {
         self.refusals.lock().expect("the refusals are not poisoned")
     }
 
-    /// Drops the refusal of a sequence that is not before the ordinal id `end`
-    /// (`Refusals::drop_from`).
-    pub(super) fn drop_refusals_from(&self, end: u32) {
-        self.refusals().drop_from(end);
+    /// A negative length stopped the scan of the database at the ordinal id `end`: a refusal
+    /// ([`Self::check`]) or an exception ([`Self::failure`]) from there on does not count.
+    pub(super) fn stopped_at(&self, end: u32) {
+        self.refusals().stopped_at = Some(end);
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:812-857
@@ -190,13 +186,7 @@ impl<'a> IndexSeeds<'a> {
             self.search_volume(at, &SearchPool::x_serial())
                 .map_err(|unread| unread.why)
         };
-        match self.volumes[at].get_or_init(search) {
-            Ok(seeds) => Some(seeds),
-            Err(what) => {
-                self.refusals().note_volume(at, what.clone());
-                None
-            }
-        }
+        self.volumes[at].get_or_init(search).as_ref().ok()
     }
 
     /// The search of index volume `at` on `pool`: the volume read, searched and unmapped, or
@@ -232,8 +222,8 @@ impl<'a> IndexSeeds<'a> {
     /// first search thread that reaches each volume's first sequence searches it, under its mutex,
     /// before the sequences of the volume): one volume after another, each on the whole of `pool`,
     /// before the stage; none for a batch that NCBI does not search. What a volume's search finds
-    /// does not depend on when it runs, and its refusal is kept only when a reader reaches the
-    /// volume ([`Self::volume`]), as without this step. The volume whose load throws in NCBI ends
+    /// does not depend on when it runs, and its refusal counts only where NCBI loads the
+    /// volume ([`Self::check`]). The volume whose load throws in NCBI ends
     /// the search before its first searched sequence ([`Self::end`]); no later one is read.
     pub(super) fn search_volumes(&mut self, pool: &SearchPool<'_>) {
         if self.search == 0 {
@@ -248,17 +238,24 @@ impl<'a> IndexSeeds<'a> {
                     thrown: Some(thrown),
                     ..
                 }) if !self.index.old_style => {
-                    let reached = self.oids.ordinals_in(
-                        volume.start_oid,
-                        volume.start_oid.saturating_add(volume.n_oids),
-                    );
-                    self.failure = Some((reached.start, *thrown));
+                    self.failure = Some((self.first_of(at), *thrown));
                     return;
                 }
                 searched => searched.map_err(|unread| unread.why),
             };
             self.volumes[at] = OnceLock::from(searched);
         }
+    }
+
+    /// The ordinal id of the first searched sequence of index volume `at`.
+    fn first_of(&self, at: usize) -> u32 {
+        let volume = &self.index.volumes[at];
+        self.oids
+            .ordinals_in(
+                volume.start_oid,
+                volume.start_oid.saturating_add(volume.n_oids),
+            )
+            .start
     }
 
     /// The ordinal id at which NCBI's search ends with an exception ([`Self::failure`]): the
@@ -268,9 +265,14 @@ impl<'a> IndexSeeds<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:229-256
-    /// The exception that ends NCBI's search at [`Self::end`] (`BLAST engine error`).
+    /// The exception that ends NCBI's search at [`Self::end`] (`BLAST engine error`), unless the scan
+    /// stopped before it ([`Self::stopped_at`]).
     pub(super) fn failure(&self) -> Option<&NcbiException> {
-        self.failure.as_ref().map(|(_, thrown)| thrown)
+        let (_, thrown) = self
+            .failure
+            .as_ref()
+            .filter(|&&(at, _)| self.refusals().reads(at))?;
+        Some(thrown)
     }
 
     /// With `-db_hard_mask`: the masked letters of the database sequences of index volume `at`
@@ -433,7 +435,26 @@ impl<'a> IndexSeeds<'a> {
     /// own before its sequences' (an index volume that did not read or search, or an index not made
     /// from the database), naming `program`.
     pub(super) fn check(&self, program: &str) -> anyhow::Result<()> {
-        match std::mem::take(&mut *self.refusals()).first() {
+        let refusals = {
+            let mut met = self.refusals();
+            // The stop stays for [`Self::failure`].
+            Refusals {
+                sequence: met.sequence.take(),
+                stopped_at: met.stopped_at,
+            }
+        };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:812-857
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
+        // NCBI loads every volume of an old-style index before the scan and one of a new-style
+        // index where the scan reaches its first sequence.
+        let refused = |at: usize| match self.volumes[at].get() {
+            Some(Err(what)) if self.index.old_style || refusals.reads(self.first_of(at)) => {
+                Some((at, what.clone()))
+            }
+            _ => None,
+        };
+        let volume = (0..self.volumes.len()).find_map(refused);
+        match refusals.first(volume) {
             Some(what) => Err(super::mb_index::refusal(&what, program)),
             None => Ok(()),
         }

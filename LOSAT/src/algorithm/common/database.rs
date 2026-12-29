@@ -2566,8 +2566,8 @@ impl FetchedUtf8 {
 /// `None` or past the sequence's ordinal id (the `end` of each note's reader).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ScanEnd {
-    /// Where a negative length stopped the scan: the ordinal id after the block that the scan
-    /// stopped in or before. `None`: the scan read every block.
+    /// Where a negative length stopped the scan: the ordinal id after the last sequence that the
+    /// scan read. `None`: the scan read every block.
     pub(crate) stopped_at: Option<u32>,
     /// What the search counted of the sequences of the blocks up to there (BLASTN: the initial
     /// hits; PHI-BLAST: the pattern hits).
@@ -2575,10 +2575,16 @@ pub(crate) struct ScanEnd {
 }
 
 impl ScanEnd {
-    /// The end of the scan of the block `range`, where `stopped` says whether it stopped there.
-    pub(crate) fn of_block(range: crate::seqdb::BlockRange, stopped: bool, counted: u64) -> Self {
+    /// The end of the scan of the block `range`, of which `read` sequences were read, where
+    /// `stopped` says whether it stopped there.
+    pub(crate) fn of_block(
+        range: crate::seqdb::BlockRange,
+        read: usize,
+        stopped: bool,
+        counted: u64,
+    ) -> Self {
         Self {
-            stopped_at: stopped.then(|| range.end_ordinal()),
+            stopped_at: stopped.then(|| range.first_ordinal + read as u32),
             counted,
         }
     }

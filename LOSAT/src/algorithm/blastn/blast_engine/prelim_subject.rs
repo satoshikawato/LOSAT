@@ -933,8 +933,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
 /// sizes the next batch): with the block of a database's sequence, which a scan that stops before it
 /// drops (`ScanEnd`), or with the batch's for a subject set. A chunk without an initial hit ends
 /// with an empty list, as NCBI's chunk loop goes on to the next chunk after its word finder: the
-/// saved hits counted are none, and nothing else runs for the chunk: no sort, no gapped stage and its interval tree, no HSP list, and no merge into
-/// the subject's list or best-hit filter (`collect_subject_prelim` skips both for an empty list,
+/// saved hits counted are none, and nothing else runs for the chunk: no sort, no gapped stage and
+/// its interval tree, no HSP list, and no merge into the subject's list or best-hit filter (`collect_subject_prelim` skips both for an empty list,
 /// as NCBI's `continue` does). The empty list returned is the scratch's own buffer when the owner
 /// reuses it (`collect_subject_prelim` puts it back), as the gapped stage's empty list was.
 /// LOSAT's `-verbose` line of the gapped stage (no NCBI counterpart) is still written for the

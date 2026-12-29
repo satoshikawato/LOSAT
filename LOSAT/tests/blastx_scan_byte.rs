@@ -8,8 +8,8 @@
 //! blastx's tables), so a search with it gives the report of the scans before it
 //! (`LOSAT_X_BXSCANBYTE=0`). That reports equal NCBI's is the business of the BLASTX fixtures.
 //! The switch is on by default: the AVX2 forms where the CPU has AVX2 and POPCNT, the plain loops
-//! for sparse tables (at most three tenths of the backbone cells with hits) on other x86-64 CPUs
-//! and in WebAssembly, nothing on aarch64; `=2` takes the plain loops for every table and `=3` for
+//! for sparse tables (at most three tenths of the backbone cells with hits) on every other
+//! CPU; `=2` takes the plain loops for every table and `=3` for
 //! sparse ones, on any CPU. It acts in the direct loop only, which on x86-64 with AVX2 and POPCNT
 //! scans the subjects of batches with few hits per used cell (a short query) and elsewhere every
 //! batch (also with `LOSAT_X_BXCROSS=0`);
@@ -255,15 +255,12 @@ fn avx2() -> bool {
 }
 
 /// The sides the default records for a run whose direct loop scans a table that is `sparse` or
-/// not: every table where the CPU has AVX2 and POPCNT, sparse ones on other x86-64 CPUs and in
-/// WebAssembly, none on aarch64 (the switch does nothing there).
+/// not: every table where the CPU has AVX2 and POPCNT, sparse ones on every other CPU.
 fn default_sides(sparse: bool) -> (bool, bool) {
     if avx2() {
         (true, false)
-    } else if cfg!(any(target_arch = "x86_64", target_arch = "wasm32")) {
-        (sparse, !sparse)
     } else {
-        (false, false)
+        (sparse, !sparse)
     }
 }
 

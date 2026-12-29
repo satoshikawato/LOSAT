@@ -1929,3 +1929,60 @@ fn a_later_batch_that_refuses_the_description_lines_leaves_the_other_formats_as_
         assert_owned_as_alone(&argv, &formats);
     }
 }
+
+// Line RG-XT item qloc-ownid, merged with line DBID item s7v: a find of a query of a later batch that
+// some of the call's formats refuse (`query_batch::RefusedFormats`) ends no other format, in a program
+// that resolves the run's finds before it searches. Outfmt 0 refuses two later queries of a record's
+// display id beside two queries that LOSAT shows as one, and the archive two that the record's Seq-align
+// id finds weakly, which no report shows; the tables write both runs.
+#[test]
+fn a_find_of_a_later_batch_that_one_format_refuses_leaves_the_others_as_alone() {
+    use super::support::{fixture_letters, TempFasta};
+    let test = "a_find_of_a_later_batch_that_one_format_refuses_leaves_the_others_as_alone";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "100")]) {
+        return;
+    }
+    let other = fixture_letters("tests/db_search/qlo/qpp_ownlater_pair.faa");
+    let weak = TempFasta::new(
+        "two_versions_later.faa",
+        &[
+            ("lcl|other", &other[..100]),
+            ("gb|KCW91004.1|", &other[100..170]),
+            ("gb|KCW91004.2|", &other[170..240]),
+        ],
+    );
+    let weak = weak.0.display().to_string();
+    for (subject, query, refused, written) in [
+        (
+            "tests/db_search/qlo/sp_sevd.fa",
+            "tests/db_search/qlo/qpp_ownlater_pair.faa",
+            "0",
+            ["7", "11"],
+        ),
+        (
+            "tests/db_search/qlo/sp_sevd_one.fa",
+            &weak,
+            "11",
+            ["7", "6 qseqid sseqid slen"],
+        ),
+    ] {
+        let argv = [
+            "losat",
+            "blastp",
+            "-query",
+            query,
+            "-subject",
+            subject,
+            "-parse_deflines",
+            "-evalue",
+            "1e-10",
+        ];
+        assert!(alone(&argv, &[refused])[0].0.is_err(), "{refused}");
+        for outfmt in written {
+            assert!(alone(&argv, &[outfmt])[0].0.is_ok(), "{refused} {outfmt}");
+            for formats in [[outfmt, refused], [refused, outfmt]] {
+                assert_owned_as_alone(&argv, &formats);
+            }
+        }
+    }
+}

@@ -33,9 +33,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::believed::{Apart, BelievedIds, UnlikeLetters};
-use crate::blastinput::query_batch::BatchOfFind;
+use crate::blastinput::query_batch::{BatchOfFind, RefusedFormats};
 use crate::blastinput::seq_range::RecordPlacement;
-use crate::blastinput::shown_ids::{FindOf, NamesIn};
 use crate::report::db_subject::{ParsedSubject, SamLookup};
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -3757,6 +3756,20 @@ impl FoundWriter<'_> {
             _ => None,
         }
     }
+
+    /// Whether NCBI's report makes a title for a `-subject` record without one (outfmt 0 to 5, 13
+    /// to 16 and 18), which reads the records that its scope finds for the record's ids.
+    pub(crate) fn makes_titles(&self) -> bool {
+        match self {
+            Self::Pairwise | Self::Anchored | Self::Xml | Self::Structured | Self::TaxReport => {
+                true
+            }
+            Self::Table(spec) => spec.is_some_and(|spec| {
+                matches!(spec.kind, crate::report::tabular::TabularKind::TaxReport)
+            }),
+            Self::Sam { .. } | Self::Annots | Self::SubjectArchive => false,
+        }
+    }
 }
 
 /// Whether the call's round makes psiblast's or deltablast's next or saved PSSM
@@ -4272,17 +4285,6 @@ impl FoundWriters<'_> {
     pub(crate) fn pairwise_reads_subject_finds(&self) -> bool {
         use crate::blastinput::app::Program;
         matches!(self.program, Program::Blastp | Program::Blastn)
-    }
-
-    /// Which formats of [`NamesIn`] the call's reports are of.
-    pub(crate) fn names(&self) -> NamesIn {
-        let any = |is: fn(&FoundWriter<'_>) -> bool| self.writers.iter().any(is);
-        NamesIn {
-            aligns: any(|writer| {
-                matches!(writer, FoundWriter::Annots | FoundWriter::SubjectArchive)
-            }),
-            sam: any(|writer| matches!(writer, FoundWriter::Sam { .. })),
-        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
@@ -5122,8 +5124,11 @@ where
 /// the run's: it fails the call before the batch's search, under `FailsAlone` too, with the error
 /// that `FailsCall` gives (the first live format's alone, step 3 of [`per_format`]; with one live
 /// format or none, the walk's), and no format fails alone by it. A walk of more writers refuses
-/// what a walk of fewer refuses, so every format refuses it alone. Else [`per_format`]; the walk
-/// that finds no refusal is the one walk of the ordinary path.
+/// what a walk of fewer refuses, so every format refuses it alone; but for a refusal that some of
+/// the call's formats do not make (`query_batch::RefusedFormats`: the `-subject` archive shows a
+/// find of a later batch as itself), of which the walk of no writer returns no error, so that each
+/// format is walked alone. Else [`per_format`]; the walk that finds no refusal is the one walk of
+/// the ordinary path.
 pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
     writers: &FoundWriters<'_>,
     refusals: &mut R,
@@ -5163,9 +5168,7 @@ pub(crate) fn refuse_shown_batch<R: FormatRefusals + ?Sized>(
         return Err(refusal.into());
     }
     for (format, writer) in writers.writers.iter().enumerate() {
-        let lines = writer.display_lookup() == Some(DisplayLookup::Lines);
-        let names = writers.view(|other| other == format).names();
-        if refusal.is_of(lines, names) && !refusals.refused(format) {
+        if refusal.made_by(writer) && !refusals.refused(format) {
             refusals.check(format, Err(refusal.clone().into()))?;
         }
     }
@@ -6137,7 +6140,6 @@ fn check_finds(
 ) -> anyhow::Result<()> {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopes};
     let to = seen.notes_to(named, run.writers);
-    let names = || run.writers.map_or(NamesIn::ALL, FoundWriters::names);
     // A found query whose whole Bioseq's titles LOSAT does not make is noted only where no
     // report of the run writes them (`QueryRecordRef::titles_read`); asked only after a find.
     let titles_read = || run.writers.is_none_or(FoundWriters::reads_found_title);
@@ -6243,7 +6245,8 @@ fn check_finds(
     if let (Named::Database(oid), Some(ranged), false) = (named, ranged_scope, noted_before) {
         let mut ids = subject.deflines().iter().flat_map(|line| &line.ids);
         let takes_query = after_drop && takes_query((run.record)(query));
-        if ranged.refuses_sequence(&mut ids, takes_query, names()) {
+        let verdict = ranged.note_shown_sequence(&mut ids, takes_query);
+        if verdict.refuses_call(run.writers) {
             return Err(crate::algorithm::common::database::parsed_refusal(
                 oid(),
                 crate::blastinput::shown_ids::REFUSED,
@@ -6421,7 +6424,11 @@ fn check_finds(
         let (span, held) = ((span, run.known.clone()), (&record, run.skipped));
         let takes = seen.surely_takes(holder, span, held, subject)
             && !(after_drop && takes_query(holder_record(holder, start, &record, run.skipped)));
-        match takes && !ranged.refuses_find(FindOf::Reports, names()) {
+        match takes
+            && !ranged
+                .note_find(RefusedFormats::Every)
+                .refuses_call(run.writers)
+        {
             true => {
                 if ranged_kept {
                     seen.ranged.insert(ranged_key(), taken);
@@ -6993,7 +7000,11 @@ fn refuse_unposted_synonyms(
     dusted: &DustedQueries,
     scopes: &crate::blastinput::query_batch::QueryScopes,
 ) -> anyhow::Result<()> {
-    match dusted.rebound.iter().any(|family| scopes.has_read(family)) {
+    match dusted
+        .rebound
+        .iter()
+        .any(|family| scopes.has_read_family(family))
+    {
         true => scopes.note_shown_otherwise(),
         false => Ok(()),
     }
@@ -8061,6 +8072,12 @@ pub(crate) struct DroppedQueries {
 }
 
 impl DroppedQueries {
+    /// The run searches its batches again from the first one (BLASTP's `x_hand_over`): no batch is
+    /// open (`batch_loads`). No NCBI counterpart.
+    pub(crate) fn restart_batch_loads(&self) {
+        *(self.batch_loads.lock()).unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
     /// Sets the run's dropped queries (`queries`: each with its number among the run's searched
     /// queries), and whether the run searches one query batch alone (`one_batch`); the searches of
     /// one call (`api::run`'s, of one query set) set the same ones, and the first stays.
@@ -9540,6 +9557,11 @@ impl EarlierQueries {
         crate::blastinput::query_batch::index_of_numbered_records(
             kept.chain(std::iter::once((first, batch))),
         )
+    }
+
+    /// The records kept, in the order read.
+    pub(crate) fn records(&self) -> &[crate::record::FastaRecord] {
+        &self.records
     }
 
     /// The record kept of the run's input record `number` and its input length.

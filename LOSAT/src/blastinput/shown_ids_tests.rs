@@ -1,13 +1,20 @@
 use super::*;
 
-const ALIGNS: NamesIn = NamesIn {
-    aligns: true,
-    sam: false,
-};
-const SAM: NamesIn = NamesIn {
-    aligns: false,
-    sam: true,
-};
+/// A table, a Seq-annot and SAM: the formats of [`NamesIn`] and one that is none of them.
+const WRITERS: [FoundWriter<'static>; 3] = [
+    FoundWriter::Table(None),
+    FoundWriter::Annots,
+    FoundWriter::Sam {
+        subject_reference: false,
+        target_letters: false,
+    },
+];
+
+/// Which of [`WRITERS`] `verdict` refuses.
+fn by_format(verdict: ShownVerdict) -> [bool; 3] {
+    WRITERS.map(|writer| verdict.refuses(&writer))
+}
+
 /// The formats in which a find is refused ([`refused`]): none, all, or those of [`NamesIn`].
 const NONE: [bool; 3] = [false; 3];
 const ALL: [bool; 3] = [true; 3];
@@ -88,15 +95,12 @@ fn refused_where(sequences: &str, queries: &str, late: bool) -> [bool; 3] {
     }
     note_each(&shown, queries, late);
     // Without a find no batch is refused.
-    assert!(!shown.verdict().refuses(true, NamesIn::ALL));
-    let refused =
-        [NamesIn::default(), ALIGNS, SAM].map(|names| shown.refuses_find(FindOf::Reports, names));
-    let verdict = shown.verdict();
-    assert_eq!(
-        [NamesIn::default(), ALIGNS, SAM].map(|names| verdict.refuses(false, names)),
-        refused
-    );
-    refused
+    assert!(!shown.verdict().refuses_some());
+    let refused = shown.note_find(RefusedFormats::Every);
+    assert_eq!(shown.verdict(), refused);
+    assert_eq!(refused.refuses_every(), by_format(refused) == ALL);
+    assert_eq!(refused.refuses_some(), by_format(refused) != NONE);
+    by_format(refused)
 }
 
 // Line RG-XT item qloc-ownid, reviews PN5 (D1) and PPOX (T): NCBI BLAST+ 2.17.0 holds two queries of
@@ -235,8 +239,7 @@ fn a_record_noted_after_the_queries_shows_in_the_letters_of_the_first() {
         let shown = ShownIds::default();
         note_all(&shown, queries);
         shown.note_record(&query(record).ids);
-        let formats = [NamesIn::default(), ALIGNS, SAM];
-        let refused = formats.map(|names| shown.refuses_find(FindOf::Reports, names));
+        let refused = by_format(shown.note_find(RefusedFormats::Every));
         assert_eq!(refused, wanted, "{queries}; {record}");
     }
 }
@@ -244,10 +247,9 @@ fn a_record_noted_after_the_queries_shows_in_the_letters_of_the_first() {
 // The find may come first: the batch or the sequence that brings the id is refused then.
 #[test]
 fn an_id_after_the_find_is_refused_where_it_comes() {
-    let names = NamesIn::default();
-    let refuses_batch = |shown: &ShownIds, names| shown.verdict().refuses(false, names);
-    let refuses_sequence = |shown: &ShownIds, id: &str, takes_query| {
-        shown.refuses_sequence(query(id).ids.iter(), takes_query, names)
+    let find = |shown: &ShownIds| by_format(shown.note_find(RefusedFormats::Every));
+    let note_sequence = |shown: &ShownIds, id: &str, takes_query| {
+        by_format(shown.note_shown_sequence(query(id).ids.iter(), takes_query))
     };
     let read = ReadAs {
         contents: 0,
@@ -257,34 +259,31 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     };
     let shown = ShownIds::default();
     note(&shown, "gb|KCW91010.1|KCNA", read);
-    assert!(!shown.refuses_find(FindOf::Reports, names));
+    assert_eq!(find(&shown), NONE);
     // One batch's scope ends with it: the accession's other handle is no repeat there.
     shown.end_scope();
     note(&shown, "gb|KCW91010.1|", read);
-    assert!(!refuses_batch(&shown, NamesIn::ALL));
-    assert!(refuses_sequence(&shown, "emb|KCW91012.1|", false));
-    assert!(refuses_batch(&shown, names));
+    assert!(!shown.verdict().refuses_some());
+    assert_eq!(note_sequence(&shown, "emb|KCW91012.1|", false), ALL);
+    assert!(shown.verdict().refuses_every());
 
     // A repeat in another spelling refuses the formats that name it so alone.
     let shown = ShownIds::default();
     note(&shown, "gb|KCW91010.1|", read);
-    assert!(!shown.refuses_find(FindOf::Reports, NamesIn::ALL));
+    assert_eq!(find(&shown), NONE);
     let repeat = ReadAs {
         met: true,
         repeats: true,
         ..read
     };
     note(&shown, "emb|KCW91010.1|", repeat);
-    assert_eq!(
-        [names, ALIGNS, SAM].map(|names| refuses_batch(&shown, names)),
-        IN_ALIGNS
-    );
+    assert_eq!(by_format(shown.verdict()), IN_ALIGNS);
 
     // A sequence that NCBI shows for a query that it dropped.
     let shown = ShownIds::default();
-    assert!(!shown.refuses_find(FindOf::Reports, names));
-    assert!(!refuses_sequence(&shown, "lcl|a", false));
-    assert!(refuses_sequence(&shown, "lcl|b", true));
+    assert_eq!(find(&shown), NONE);
+    assert_eq!(note_sequence(&shown, "lcl|a", false), NONE);
+    assert_eq!(note_sequence(&shown, "lcl|b", true), ALL);
 }
 
 // What one batch's scope met is kept for a find of a later batch, also of a query that met none.
@@ -298,8 +297,8 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
         let shown = ShownIds::default();
         note_all(&shown, queries);
         shown.end_scope();
-        assert!(!shown.verdict().refuses(true, NamesIn::ALL), "{queries}");
-        let refused = shown.refuses_find(FindOf::Reports, NamesIn::default());
+        assert!(!shown.verdict().refuses_some(), "{queries}");
+        let refused = shown.note_find(RefusedFormats::Every).refuses_every();
         assert_eq!(refused, wanted, "{queries}");
     }
 }
@@ -309,8 +308,16 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
 // two queries of one title and one sequence.
 #[test]
 fn a_find_of_the_description_lines_refuses_their_formats_alone() {
-    let refuses = |shown: &ShownIds, lines| shown.verdict().refuses(lines, NamesIn::default());
-    for (of, other) in [(FindOf::Lines, false), (FindOf::Reports, true)] {
+    let refuses = |shown: &ShownIds, lines| {
+        shown.verdict().refuses(match lines {
+            true => &FoundWriter::Pairwise,
+            false => &FoundWriter::Table(None),
+        })
+    };
+    for (of, other) in [
+        (RefusedFormats::Lines, false),
+        (RefusedFormats::Every, true),
+    ] {
         for (queries, lines) in [
             ("gb|KCW91010.1|KCNA gb|KCW91010.1|", true),
             ("gb|KCW91010.1| lcl|a", false),
@@ -320,7 +327,7 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
             ("gb|KCW91010.1| emb|KCW91011.1|", other),
         ] {
             let shown = ShownIds::default();
-            assert!(!shown.refuses_find(of, NamesIn::default()));
+            assert!(!shown.note_find(of).refuses_some());
             note_all(&shown, queries);
             assert_eq!(refuses(&shown, true), lines, "{of:?} {queries}");
             let refused = refuses(&shown, false);
@@ -334,7 +341,7 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
         ] {
             let shown = ShownIds::default();
             shown.note_record(&query(sequence).ids);
-            assert!(!shown.refuses_find(of, NamesIn::default()));
+            assert!(!shown.note_find(of).refuses_some());
             note_all(&shown, id);
             assert_eq!(refuses(&shown, true), lines, "{of:?} {id}");
             assert_eq!(refuses(&shown, false), other, "{of:?} {id}");
@@ -347,7 +354,7 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
             ("MKW", "MKV", true),
         ] {
             let shown = ShownIds::default();
-            assert!(!shown.refuses_find(of, NamesIn::default()));
+            assert!(!shown.note_find(of).refuses_some());
             for (id, letters, searched, repeats) in [
                 ("gb|KCW91010.1|KCNA", "MKV", true, false),
                 ("gb|KCW91010.1|", skipped, false, true),
@@ -364,6 +371,54 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
             let refused = refuses(&shown, true);
             assert_eq!(refused, lines, "{of:?} {skipped} {second}");
         }
+    }
+}
+
+// One verdict of both questions: which reports wrote the find, and how each names a query. A find that the
+// archive shows as the record itself (#2247) refuses every other format; a call is refused where one of its
+// formats is, and one of no format, or of formats that are not known, by itself.
+#[test]
+fn a_verdict_joins_the_formats_of_the_find_and_of_the_names() {
+    let archive = FoundWriter::SubjectArchive;
+    let misread = "gb|KCW91010.1|KCNA gb|KCW91010.1|";
+    let spelled = "gb|KCW91010.1| emb|KCW91010.1|";
+    for (of, queries, formats, in_archive) in [
+        (RefusedFormats::Every, misread, ALL, true),
+        (RefusedFormats::ButArchive, misread, ALL, false),
+        (RefusedFormats::Lines, misread, NONE, false),
+        (RefusedFormats::Every, spelled, IN_ALIGNS, true),
+        (RefusedFormats::ButArchive, spelled, IN_ALIGNS, false),
+        (RefusedFormats::Lines, spelled, NONE, false),
+    ] {
+        let shown = ShownIds::default();
+        note_all(&shown, queries);
+        let verdict = shown.note_find(of);
+        assert_eq!(by_format(verdict), formats, "{of:?} {queries}");
+        assert_eq!(verdict.refuses(&archive), in_archive, "{of:?} {queries}");
+        let shown = RefusedFormats::Shown(verdict);
+        assert!(WRITERS
+            .iter()
+            .chain([&archive, &FoundWriter::Pairwise])
+            .all(|writer| { shown.made_by(writer) == verdict.refuses(writer) }));
+        let call = |writers: &[FoundWriter<'static>]| {
+            verdict.refuses_call(Some(&FoundWriters {
+                program: crate::blastinput::app::Program::Blastn,
+                writers: writers.to_vec(),
+                search_reads: crate::report::query_bioseq::SearchReads::None,
+                finds: crate::report::query_bioseq::WrittenFinds::All,
+                alone: false,
+                split: false,
+            }))
+        };
+        let every = of == RefusedFormats::Every && queries == misread;
+        assert_eq!(call(&[]), every, "{of:?} {queries}");
+        assert_eq!(
+            call(&[FoundWriter::Table(None)]),
+            formats[0],
+            "{of:?} {queries}"
+        );
+        assert_eq!(call(&WRITERS), formats != NONE, "{of:?} {queries}");
+        assert!(verdict.refuses_call(None) == verdict.refuses_some());
     }
 }
 
@@ -403,11 +458,11 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
                 note(&shown, id, read);
                 shown.end_scope();
             } else {
-                shown.refuses_sequence(query(id).ids.iter(), false, NamesIn::default());
+                shown.note_shown_sequence(query(id).ids.iter(), false);
             }
         }
         assert_eq!(
-            shown.refuses_find(FindOf::Reports, NamesIn::default()),
+            shown.note_find(RefusedFormats::Every).refuses_every(),
             wanted,
             "{first:?} {second:?}"
         );

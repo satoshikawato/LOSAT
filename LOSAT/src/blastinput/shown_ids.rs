@@ -9,7 +9,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
+use crate::blastinput::query_batch::RefusedFormats;
 use crate::report::db_subject::{is_acc_ver, text_accession};
+use crate::report::query_bioseq::{FoundWriter, FoundWriters};
 use crate::seqid::mask_handle::{
     general_info_id, handle_fasta_is_own, info_spelling, packed_family, PackedFamily,
 };
@@ -54,10 +56,10 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///   (`report::query_bioseq::FoundShown::wrote_before`), or at a later batch's reading.
 ///
 /// Each format of a library call is refused as its command line alone: the finds that the
-/// description lines alone write ([`FindOf::Lines`]) refuse no other format
+/// description lines alone write ([`RefusedFormats::Lines`]) refuse no other format
 /// (`report::query_bioseq::refuse_shown_batch`), nor their own beside an id that their reports do not
 /// show another way: `emb|X.1|` that NCBI holds as `gb`, but of DELTABLAST under a range
-/// ([`FindOf::refused_lines`]).
+/// ([`RefusedFormats::of_lines`]).
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
 /// `query_batch::QueryScopes::with_subject_ids`), and one that notes its ids keeps nothing of a query
@@ -74,33 +76,11 @@ pub(crate) const REFUSED: &str =
     "comes in a run that reports a sequence found as a query and that has ids which NCBI BLAST+ \
      shows in the type, name or record that it read first";
 
-/// The reports that write a find which LOSAT refused before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum FindOf {
-    /// The description lines (outfmt 0 to 4) alone.
-    Lines,
-    /// Those of every format.
-    Reports,
-}
-
-impl FindOf {
-    /// Of a find of the description lines that LOSAT refused with #2498, in a run of `program`, with a
-    /// `-query_loc` range or not (`ranged`). Under a range DELTABLAST's reports show the types of the
-    /// queries too: NCBI writes other statistics for `emb|X.1|` after `gb|Y.1|` of one series (NCBI
-    /// BLAST+ 2.17.0, 2026-12-29), so what #2498 refused stays so beside them.
-    pub(crate) fn refused_lines(program: &str, ranged: bool) -> Self {
-        match program == "DELTABLAST" && ranged {
-            true => Self::Reports,
-            false => Self::Lines,
-        }
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1540-1546, 1855-1860
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:362, 1331-1356
 /// The formats in which NCBI names a query of a `-subject` search that repeats an earlier one's
 /// handle by that one's id where LOSAT writes the query's own (NCBI BLAST+ 2.17.0, 2026-12-28).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct NamesIn {
     /// Outfmt 8, 9, 11 and 12, where the query spells the handle otherwise (`emb|X.1|` after
     /// `gb|X.1|`): the Seq-aligns are rebuilt by the handles, whose id is the first one read.
@@ -111,17 +91,24 @@ pub(crate) struct NamesIn {
 }
 
 impl NamesIn {
-    pub(crate) const ALL: Self = Self {
-        aligns: true,
-        sam: true,
-    };
+    /// Whether the format of `writer` is one of these.
+    fn has(self, writer: &FoundWriter<'_>) -> bool {
+        match writer {
+            FoundWriter::Annots | FoundWriter::SubjectArchive => self.aligns,
+            FoundWriter::Sam { .. } => self.sam,
+            _ => false,
+        }
+    }
 }
 
-/// What the ids and the finds of a run read so far tell ([`ShownIds`]).
-#[derive(Clone, Copy, Debug, Default)]
+/// What the ids and the finds of a run read so far tell ([`ShownIds`]): the one answer to which of a
+/// call's formats is refused, by its find ([`RefusedFormats`]) and by how it names a query ([`NamesIn`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ShownVerdict {
-    /// Whether a report wrote a find, and whether the description lines alone wrote one.
+    /// Whether a find was written that every format writes, every one but the archive, or the
+    /// description lines alone.
     found: bool,
+    found_but_archive: bool,
     found_lines: bool,
     /// Whether an id shows another way in NCBI's reports, in the formats of [`NamesIn`] alone, and in the
     /// description lines: not a type, nor the letters of a name beside an accession, which they do not
@@ -132,11 +119,31 @@ pub(crate) struct ShownVerdict {
 }
 
 impl ShownVerdict {
-    /// Whether a run is refused whose reports are of the formats that `lines` (whether one of them
-    /// writes description lines) and `names` tell.
-    pub(crate) fn refuses(self, lines: bool, names: NamesIn) -> bool {
-        let named = self.names.aligns && names.aligns || self.names.sam && names.sam;
-        self.found && (self.misread || named) || lines && self.found_lines && self.lines
+    /// Whether the format of `writer` is refused, as its command line alone.
+    pub(crate) fn refuses(self, writer: &FoundWriter<'_>) -> bool {
+        let found =
+            self.found || self.found_but_archive && RefusedFormats::ButArchive.made_by(writer);
+        found && (self.misread || self.names.has(writer))
+            || self.found_lines && self.lines && RefusedFormats::Lines.made_by(writer)
+    }
+
+    /// Whether every format is refused, whichever a call writes.
+    pub(crate) fn refuses_every(self) -> bool {
+        self.found && self.misread
+    }
+
+    /// Whether some format is refused.
+    pub(crate) fn refuses_some(self) -> bool {
+        let NamesIn { aligns, sam } = self.names;
+        (self.found || self.found_but_archive) && (self.misread || aligns || sam)
+            || self.found_lines && self.lines
+    }
+
+    /// Whether a format of the call `writers` is refused, or a call of none; without them some format.
+    pub(crate) fn refuses_call(self, writers: Option<&FoundWriters<'_>>) -> bool {
+        writers.map_or(self.refuses_some(), |writers| {
+            self.refuses_every() || writers.writers.iter().any(|writer| self.refuses(writer))
+        })
     }
 
     /// Notes, where `misread`, an id that shows another way, with `lines` in the description lines too.
@@ -520,7 +527,8 @@ impl QueryNotes<'_> {
             best_otherwise: noted.named.shows_first(&query.best),
             named_by_version: is_acc_ver(&query.best),
         });
-        if noted.verdict.found || noted.verdict.found_lines {
+        let verdict = &noted.verdict;
+        if verdict.found || verdict.found_but_archive || verdict.found_lines {
             noted.read_queries();
         }
     }
@@ -560,33 +568,32 @@ impl ShownIds {
     }
 
     /// Notes the ids `ids` of a database sequence that a report shows, and with `takes_query` that
-    /// NCBI shows it for the reporting query, which its scope dropped; whether the run is refused
-    /// there, in the reports of `names`.
-    pub(crate) fn refuses_sequence<'i>(
+    /// NCBI shows it for the reporting query, which its scope dropped; which formats are refused there.
+    pub(crate) fn note_shown_sequence<'i>(
         &self,
         ids: impl Iterator<Item = &'i ParsedSeqId>,
         takes_query: bool,
-        names: NamesIn,
-    ) -> bool {
+    ) -> ShownVerdict {
         let mut noted = self.noted();
         noted.verdict.note(takes_query, true);
         noted.note_sequence(ids);
-        noted.verdict.refuses(true, names)
+        noted.verdict
     }
 
-    /// Notes that the reports `of` write a find; whether they, of `names`, are refused there.
-    pub(crate) fn refuses_find(&self, of: FindOf, names: NamesIn) -> bool {
+    /// Notes that the reports `of` write a find; which formats are refused there.
+    pub(crate) fn note_find(&self, of: RefusedFormats) -> ShownVerdict {
         let mut noted = self.noted();
         match of {
-            FindOf::Reports => noted.verdict.found = true,
-            FindOf::Lines => noted.verdict.found_lines = true,
+            RefusedFormats::Lines => noted.verdict.found_lines = true,
+            RefusedFormats::ButArchive => noted.verdict.found_but_archive = true,
+            _ => noted.verdict.found = true,
         }
         noted.read_queries();
-        noted.verdict.refuses(true, names)
+        noted.verdict
     }
 
     /// Whether the run has read an id of the family `family`.
-    pub(crate) fn has_read(&self, family: &PackedFamily) -> bool {
+    pub(crate) fn has_read_family(&self, family: &PackedFamily) -> bool {
         let noted = self.noted();
         noted.types.contains_key(family) || noted.last.is_some_and(|(last, _)| last == *family)
     }

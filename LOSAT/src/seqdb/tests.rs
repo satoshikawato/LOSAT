@@ -1608,6 +1608,32 @@ fn copy_database(name: &str, exts: &[&str], dir: &Path) {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:369-374
+/// `makeprofiledb -index true` deletes its `.pog`, so a version 5 database of parsed Seq-ids keeps
+/// `.pos` alone, which counts as an index of Seq-ids (`SeqDb::has_seqid_index`); a database without
+/// one has none.
+#[test]
+fn a_version_5_string_index_alone_is_an_index_of_seqids() {
+    let dir = temp_dir("pos");
+    let name = dir.join("psort_h2").to_str().unwrap().to_string();
+    let ids = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let index = || {
+        let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+        db.has_seqid_index()
+    };
+    for ext in ["pin", "psq", "phr", "pdb", "pot", "ptf", "pto"] {
+        let file = format!("psort_h2.{ext}");
+        std::fs::copy(ids.join(&file), dir.join(&file)).unwrap();
+    }
+    assert!(!index());
+    for ext in ["pos", "pog"] {
+        let file = dir.join(format!("psort_h2.{ext}"));
+        std::fs::copy(ids.join(format!("psort_h2.{ext}")), &file).unwrap();
+        assert!(index(), "{ext}");
+        std::fs::remove_file(&file).unwrap();
+    }
+}
+
 #[test]
 fn column_files_and_missing_files() {
     let dir = temp_dir("files");
@@ -4396,15 +4422,89 @@ fn header_reads_go_through_256_slots_per_volume() {
         vol_oid,
         id: vol_oid,
     };
-    assert!(db.read_header_record(at(0, 1)));
-    assert!(!db.read_header_record(at(0, 1)));
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Cached);
     // Another volume has its own slots.
-    assert!(db.read_header_record(at(1, 1)));
-    assert!(!db.read_header_record(at(0, 1)));
+    assert_eq!(db.read_header_record(at(1, 1)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Cached);
     // OIDs 256 apart share a slot; the last read holds it.
-    assert!(db.read_header_record(at(0, 257)));
-    assert!(db.read_header_record(at(0, 1)));
-    assert!(!db.read_header_record(at(0, 1)));
-    assert!(!db.read_header_record(at(1, 1)));
-    assert!(db.read_header_record(at(0, 2)));
+    assert_eq!(db.read_header_record(at(0, 257)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Cached);
+    assert_eq!(db.read_header_record(at(1, 1)), HeaderRead::Cached);
+    assert_eq!(db.read_header_record(at(0, 2)), HeaderRead::Read);
+}
+
+// A load that NCBI may have made or not leaves its slot with what it held or with the load's record:
+// a read of either is open, with the other one named (none where the run's loads are not modelled),
+// a read of a third record is a sure read, and the slot is known after each.
+#[test]
+fn a_load_that_may_not_be_made_leaves_its_header_slot_open() {
+    let db = SeqDb::open(&db_name("prot_mv"), SeqType::Protein).unwrap();
+    let at = |vol_oid| SeqLocation {
+        volume: 0,
+        vol_oid,
+        id: vol_oid,
+    };
+    let after_load = |loaded, read, modelled| {
+        db.restart_header_reads();
+        assert_eq!(db.read_header_record(at(2)), HeaderRead::Read);
+        db.header_load_unsure(at(loaded), modelled);
+        let first = db.read_header_record(at(read));
+        assert_eq!(db.read_header_record(at(read)), HeaderRead::Cached);
+        first
+    };
+    assert_eq!(after_load(258, 2, true), HeaderRead::Unsure(Some(at(258))));
+    assert_eq!(after_load(258, 258, true), HeaderRead::Unsure(Some(at(2))));
+    assert_eq!(after_load(258, 2, false), HeaderRead::Unsure(None));
+    assert_eq!(after_load(258, 514, true), HeaderRead::Read);
+    // A load of the record that the slot holds changes nothing.
+    assert_eq!(after_load(2, 2, true), HeaderRead::Cached);
+    assert_eq!(after_load(2, 258, true), HeaderRead::Read);
+}
+
+// The loads that LOSAT does not model wait for the next read of a header record, which they come
+// before: until then the walk of their batch's reports leaves out those that no load reads.
+#[test]
+fn a_pending_load_opens_its_header_slot_unless_it_is_left_out() {
+    let db = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_big_p");
+    let db = SeqDb::open(db.to_str().unwrap(), SeqType::Protein).unwrap();
+    let read = |ordinal| db.read_header_record(db.location_of(ordinal).unwrap());
+    let pending = || {
+        let mut held = Vec::new();
+        db.narrow_header_loads(|loads| held.clone_from(loads));
+        held
+    };
+    // The next read of the sequence 2 after a batch that read it and 258, of one slot, with the
+    // loads of 2 and of the subject 3, whose lookup gives 258, pending, of which those of the
+    // subjects `kept` are left (all where the walk does not narrow them).
+    let by_lookup = HeaderLoad {
+        read: 258,
+        subject: 3,
+    };
+    let loads = [HeaderLoad::own(2), by_lookup];
+    let next = |kept: Option<&[u32]>| {
+        db.restart_header_reads();
+        assert!(pending().is_empty());
+        assert_eq!(read(2), HeaderRead::Read);
+        assert_eq!(read(258), HeaderRead::Read);
+        db.pend_header_loads(&loads);
+        assert_eq!(pending(), loads);
+        if let Some(kept) = kept {
+            db.narrow_header_loads(|loads| loads.retain(|load| kept.contains(&load.subject)));
+        }
+        let next = read(2);
+        assert!(pending().is_empty());
+        assert_eq!(read(2), HeaderRead::Cached);
+        next
+    };
+    assert_eq!(next(None), HeaderRead::Unsure(None));
+    assert_eq!(next(Some(&[2])), HeaderRead::Unsure(None));
+    // The load that reads 258 finds its record in the slot.
+    assert_eq!(next(Some(&[3])), HeaderRead::Read);
+    assert_eq!(next(Some(&[])), HeaderRead::Read);
+    // A run's start again forgets what is pending.
+    db.pend_header_loads(&[by_lookup]);
+    db.restart_header_reads();
+    assert!(pending().is_empty());
 }

@@ -19,7 +19,9 @@ use crate::blastinput::fasta_reader::{
     read_queries, read_subjects, FastaInputSource, FastaRecord, QueryEnd, QueryRecords,
     ReaderConfig,
 };
-use crate::blastinput::query_batch::{BatchCount, LoopBatchSizes, QueryScopes, ShownRefusal};
+use crate::blastinput::query_batch::{
+    scope_of_input, BatchCount, LoopBatchSizes, QueryScopes, ScopeQueries, ShownRefusal,
+};
 use crate::blastinput::seq_range::{
     cut_queries, cut_subjects, parse_optional_range, subjects_read, Placements, QueryInput,
     RangeRole, SequenceRange,
@@ -4502,8 +4504,8 @@ type ParsedRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>;
 /// query with other contents, resolved once the batch whose first searched query is `start` has
 /// joined the run's scope (`query_batch::SubjectFinds::resolve`, for the reports `formats`):
 /// LOSAT's refusal where NCBI cannot place such a find or LOSAT's writer does not write it, else
-/// the records found. Empty, with nothing made or looked up, where no read found a record as
-/// another (`IdScope::differs`): an ordinary run, a `-db` search. The scope's numbers are the
+/// the records found. Empty, with nothing made or looked up, where the reads give it nothing to
+/// judge (`IdScope::resolves`): an ordinary run, a `-db` search. The scope's numbers are the
 /// run's input records (`input_records`); the records' parsed ids (`parsed`) are made once.
 fn resolve_subject_finds(
     args: &TblastxArgs,
@@ -4517,7 +4519,7 @@ fn resolve_subject_finds(
     else {
         return Ok(Default::default());
     };
-    if !scope.differs() {
+    if !scope.resolves() {
         return Ok(Default::default());
     }
     let query_scopes = reports.query_scopes.borrow();
@@ -5060,11 +5062,18 @@ fn batch_matrix_error(
 /// prefetch does not stop. A part of `run_batch_loop`, whose length the function size limit caps.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
-fn read_batch_titles(
+fn read_batch_titles<'s>(
     args: &TblastxArgs,
     database: &super::super::database::TblastxDatabase,
-    (batch, start, title_prefetch): (&mut TblastxBatch, usize, bool),
-    reports: &BatchReports<'_>,
+    (batch, start, title_reads): (
+        &mut TblastxBatch,
+        usize,
+        crate::algorithm::common::database::TitleReads,
+    ),
+    (reports, scope): (
+        &BatchReports<'_>,
+        &'s dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'s>,
+    ),
     outputs: &mut ReportOutputs<'_>,
     done: &mut SearchedBatches,
     warnings: &mut [Posts],
@@ -5085,12 +5094,13 @@ fn read_batch_titles(
         aligned,
     );
     let ordered = batch.hits.as_slice();
+    let mut subjects = crate::algorithm::common::database::BatchSubjects::default();
     let read = super::super::database::read_titles(
         database,
         ordered,
         start,
         earlier,
-        &mut reports.titles.borrow_mut(),
+        (&mut reports.titles.borrow_mut(), &mut subjects),
     );
     // NCBI's reads of the titles where it makes the batch's Seq-aligns: each run of HSPs
     // of one query and subject is one Seq-align set's subject, in `read_titles`' order.
@@ -5122,7 +5132,13 @@ fn read_batch_titles(
             // (`run_batch_loop`).
             // Whether the batch posted it on the diagnostics (not for the archive alone).
             let utf8_posted = utf8.as_ref().is_some_and(Posts::has_text);
-            let titled = match database.batch_title_parts(aligned(), utf8_posted, title_prefetch) {
+            let titled = database.batch_title_parts(
+                aligned(),
+                utf8_posted,
+                (title_reads, subjects.listed(), &reports.titles.borrow()),
+                &crate::algorithm::common::database::LoadScope::new(args.parse_deflines, scope),
+            );
+            let titled = match titled {
                 Ok(titled) => titled,
                 Err(error) => return refused(outputs, done, warnings, error),
             };
@@ -5300,6 +5316,17 @@ fn read_batch_reported(
     }
 }
 
+/// The scope of the batch of the input records `batch` of `records`, whose first searched query is
+/// `query`, as the loads of its titles ask it: the run's scopes `run` where they hold it
+/// (`ScopeQueries::of_scopes`), else of `grown`, in outfmt 5 (`xml`) one index of the run.
+fn loads_scope<'a>(
+    (run, query): (Option<&'a QueryScopes>, usize),
+    (grown, xml): (&'a crate::blastinput::query_batch::GrownScope, bool),
+    (records, batch): (&[FastaRecord], std::ops::Range<usize>),
+) -> ScopeQueries<'a> {
+    ScopeQueries::of_scopes(run, query, || grown.of_batch(xml, records, batch))
+}
+
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take` (or searches it with `search_records`: the set-up of a refused batch, NCBI's
 /// view of a batch, `BatchReports::note_repeats`), and writes the reports: each batch's when
@@ -5353,28 +5380,18 @@ fn run_batch_loop(
     });
     // The first format, whose prefetch each batch asks (`database::prefetch_format`).
     let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
-    // Whether a batch's prefetch loads the subjects where LOSAT writes the title reads.
-    let title_prefetch =
-        super::super::database::titles_prefetched(&outputs.formats, prefetch_limit);
+    // What the reports read of the subjects' titles (`read_batch_titles`).
+    let title_reads = super::super::database::title_reads(&outputs.formats, prefetch_limit);
     // The query records that NCBI's scope holds at the prefetch of the batch of the input records
-    // `input` (`shared::PrefetchQueries`, made only where the batch stops): those that NCBI's
-    // reader added for the batch (the records that `-query_loc` drops included, numbered in the
-    // run, `FastaRecord::local_id`), and where the format whose prefetch it is keeps its scope
-    // (outfmt 5, `shared::PrefetchFormat::keeps_scope`), those of the batches before.
+    // `input` (`shared::PrefetchQueries`, made only where the batch stops; `scope_of_input`,
+    // `ResetScopeHistory` cited at `shared::stop_lookup_unsure`), `xml`: for a format that keeps its
+    // scope (outfmt 5, `shared::PrefetchFormat::keeps_scope`).
     let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
         outputs.formats.iter().map(|format| format.outfmt),
     );
-    let batch_scope = |input: std::ops::Range<usize>| {
-        crate::blastinput::query_batch::index_of_shown_records(&query_runs.input_records[input])
-    };
-    let prefetch_scope = |format: crate::algorithm::common::database::PrefetchFormat,
-                          input: std::ops::Range<usize>| {
-        batch_scope(if format.keeps_scope() {
-            0..input.end
-        } else {
-            input
-        })
-    };
+    let scope_of = |xml, input| scope_of_input(xml, query_runs.input_records, input);
+    // The same as the loads of the batch's titles ask it (`loads_scope`).
+    let grown = crate::blastinput::query_batch::GrownScope::default();
     // Whether the first format writes the texts of the subjects that a query's report reads one
     // by one where it reads each (`ReportFormat::places_subject_reads`).
     let first_report = outputs
@@ -5808,11 +5825,15 @@ fn run_batch_loop(
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
         let mut title_loads = Ok(Posts::default());
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
+            let run_scopes = query_scopes.borrow();
             title_loads = read_batch_titles(
                 args,
                 database,
-                (&mut batch, start, title_prefetch),
-                reports,
+                (&mut batch, start, title_reads),
+                (reports, &|| {
+                    let input = (query_runs.input_records, input_start..input_end);
+                    loads_scope((run_scopes.as_ref(), start), (&grown, xml_scope), input)
+                }),
                 outputs,
                 &mut done,
                 &mut warnings,
@@ -5842,7 +5863,7 @@ fn run_batch_loop(
             (&subject_finds, &parsed_records),
             (start, end, query_records),
             (query_runs, input_start..input_end, xml_scope),
-            &batch_scope,
+            &|input| scope_of(xml_scope, input),
             batch.hits.as_slice(),
         ));
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
@@ -5908,7 +5929,9 @@ fn run_batch_loop(
             }
             if !run_loads.ended() {
                 let batch = (&outputs.formats[..], start..end);
-                let scope = |format| prefetch_scope(format, input_start..input_end);
+                let scope = |format: crate::algorithm::common::database::PrefetchFormat| {
+                    scope_of(format.keeps_scope(), input_start..input_end)
+                };
                 refused!(reports.refuse_later_stop(database, batch, ordered, &scope));
             }
             if prefetches && !run_loads.ended() && (taxdb_found || database.parsed_seqids()) {
@@ -5968,7 +5991,8 @@ fn run_batch_loop(
                             &xml_cut,
                         );
                         let xml_before = xml_cuts.reports_before(&reads, &prefetched);
-                        let scope = || prefetch_scope(prefetch_format, input_start..input_end);
+                        let scope =
+                            || scope_of(prefetch_format.keeps_scope(), input_start..input_end);
                         // A subject that the batch's scope finds as a query
                         // (`report::query_bioseq::FoundShown`, by the run's searched query) is
                         // neither looked up nor loaded by its prefetch.

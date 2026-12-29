@@ -156,6 +156,89 @@ fn the_scope_of_a_batch_holds_its_input_records() {
     assert!(scope.found(&local_keys("Query_1")).is_none());
 }
 
+// blast_format.cpp:2310-2313 (outfmt 5 keeps the scope of the batches before): the loads of a
+// batch ask the batch's queries and the run's grown index as they would ask one index of all of
+// them: a find by the id itself in either is sure, a weak find in one does not hide it, and the
+// display id may be a query of the other part.
+#[test]
+fn the_grown_scope_answers_as_one_index_of_its_batches() {
+    use super::{index_of_shown_records, GrownScope, QueryScopeSpan, QueryScopes, ScopeQueries};
+    use crate::seqid::relation::ReportedKeys;
+    let records = parsed_records(
+        b">pir||KCPIR7 x\nAC\n>qa x\nAC\n>gb|AAQ00001.1| x\nAC\n>qb x\nAC\n>sp|P0C001| x\nAC\n",
+    );
+    let id = |text: &str| {
+        let line = format!(">{text} x\nAC\n");
+        let record = parsed_records(line.as_bytes()).remove(0);
+        record.believed().expect("a believed id").ids[0].clone()
+    };
+    let texts = [
+        "pir||KCPIR7",
+        "pir|KCPIR7|",
+        "gb|AAQ00001.1|",
+        "gb|AAQ00001|",
+        "gb|AAQ00001.2|",
+        "qa",
+        "qb",
+        "qc",
+        "sp|P0C001|",
+        "gb|P0C001|",
+    ];
+    let mut keys = Vec::new();
+    for text in texts {
+        keys.push(ReportedKeys::of(&id(text), None));
+        for display in texts {
+            keys.push(ReportedKeys::of(&id(text), Some(&id(display))));
+        }
+    }
+    let grown = GrownScope::default();
+    let (mut sure, mut maybe) = (0, 0);
+    // The last call has fewer records than the one before.
+    for batch in [0..1, 1..2, 2..4, 4..5, 1..3] {
+        let one = ScopeQueries::of_batch(index_of_shown_records(&records[..batch.end]));
+        for parts in [
+            grown.of_batch(true, &records, batch.clone()),
+            ScopeQueries::of_batch(index_of_shown_records(&records[batch.clone()]))
+                .and(Some(&index_of_shown_records(&records[..batch.start]))),
+        ] {
+            for keys in &keys {
+                assert_eq!(parts.surely_find_each(keys), one.surely_find_each(keys));
+                assert_eq!(parts.may_find(keys), one.may_find(keys));
+                sure += usize::from(one.surely_find_each(keys));
+                maybe += usize::from(one.may_find(keys) && !one.surely_find_each(keys));
+            }
+        }
+        let alone = grown.of_batch(false, &records, batch.clone());
+        assert!(!alone.may_find(&keys[0]) || batch.start == 0);
+    }
+    assert!(sure > 0 && maybe > 0);
+    // Under `-parse_deflines` the run's scopes, which hold the later batches already, answer the
+    // same without another index: in outfmt 5 as the grown one, else as the batch's own.
+    let batches = [0..1, 1..2, 2..4, 4..5];
+    for (span, xml) in [(QueryScopeSpan::Run, true), (QueryScopeSpan::Batch, false)] {
+        let mut scopes = QueryScopes::new(span, "BLASTN");
+        for batch in &batches {
+            let skipped = vec![false; batch.len()];
+            scopes
+                .add_batch(&records[batch.clone()], &skipped, batch.start)
+                .unwrap();
+        }
+        for batch in &batches {
+            let held = ScopeQueries::of_scopes(Some(&scopes), batch.start, || unreachable!());
+            let one = GrownScope::default();
+            let one = one.of_batch(xml, &records, batch.clone());
+            for keys in &keys {
+                assert_eq!(held.surely_find_each(keys), one.surely_find_each(keys));
+                assert_eq!(held.may_find(keys), one.may_find(keys));
+            }
+        }
+    }
+    assert!(
+        ScopeQueries::of_scopes(None, 0, || grown.of_batch(true, &records, 0..1))
+            .may_find(&keys[0])
+    );
+}
+
 // seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a
 // database sequence `pir|KCPIR7|` finds the queries `pir||KCPIR7` and `gb||KCPIR7` weakly, not
 // `sp||KCPIR7` (a release); a batch's scope finds them (its keys, `ScopeKeySet`) as the scope of
@@ -2597,8 +2680,8 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
 #[test]
 fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
     use super::{QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::RefusedFormats;
     use crate::blastinput::seq_range::SequenceRange;
-    use crate::blastinput::shown_ids::FindOf;
     let range = Some(SequenceRange { from: 0, to: 1 });
     let (batch, run) = (QueryScopeSpan::Batch, QueryScopeSpan::Run);
     // The queries' ids, by batch; the number listed by a caller that holds the records.
@@ -2636,10 +2719,9 @@ fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
             for find_first in [true, false] {
                 let mut scopes = QueryScopes::new(span, "TBLASTX").with_query_range(range);
                 let find = |scopes: &QueryScopes| {
-                    (scopes.ids_under_range().unwrap()).refuses_find(
-                        FindOf::Reports,
-                        crate::blastinput::shown_ids::NamesIn::default(),
-                    )
+                    (scopes.ids_under_range().unwrap())
+                        .note_find(RefusedFormats::Every)
+                        .refuses_every()
                 };
                 let mut shown = find_first && find(&scopes);
                 let mut start = 0;
@@ -2733,8 +2815,8 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
             .with_query_range(range);
         call.add_batch(&parsed_records(fasta), &[false], 0)?;
         let shown = call.ids_under_range().unwrap();
-        use crate::blastinput::shown_ids::{FindOf, NamesIn};
-        anyhow::Ok(shown.refuses_find(FindOf::Reports, NamesIn::default()))
+        let find = shown.note_find(crate::blastinput::query_batch::RefusedFormats::Every);
+        anyhow::Ok(find.refuses_every())
     };
     assert!(!call(b">gb|KCW91010.1| x\nAC\n").unwrap());
     assert!(!call(b">gb|KCW91011.1| x\nAC\n").unwrap());
@@ -3965,10 +4047,26 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
 fn run_with_subject(
     subject: &str,
     queries: &[&str],
+    read: (usize, bool),
+    program: (crate::blastinput::app::Program, &'static str),
+) -> (super::QueryBatches, Option<super::SubjectFinds>) {
+    let table = vec![crate::report::query_bioseq::FoundWriter::Table(None)];
+    let mut refusals = [crate::api::local_blast::FormatRefusal::FailsCall];
+    run_of_formats(subject, queries, read, program, (table, &mut refusals))
+}
+
+/// [`run_with_subject`] of a call of the reports `writers`, each refused as `refusals` tell.
+fn run_of_formats(
+    subject: &str,
+    queries: &[&str],
     (batch, stops): (usize, bool),
     (program, name): (crate::blastinput::app::Program, &'static str),
+    (writers, refusals): (
+        Vec<crate::report::query_bioseq::FoundWriter<'_>>,
+        &mut [crate::api::local_blast::FormatRefusal],
+    ),
 ) -> (super::QueryBatches, Option<super::SubjectFinds>) {
-    use crate::report::query_bioseq::{FoundWriter, FoundWriters, SearchReads, WrittenFinds};
+    use crate::report::query_bioseq::{FoundWriters, SearchReads, WrittenFinds};
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let fasta = queries.concat();
     let mut batches = scoped_batches(fasta.as_bytes(), batch);
@@ -3989,7 +4087,7 @@ fn run_with_subject(
             scope.add_record(&record.believed().unwrap().ids, Some(mark), role);
         }
     }
-    // A run that finds a record notes its ids, of which none shows another way here.
+    // A run that finds a record notes its ids.
     let scopes = batches.query_scopes.take();
     batches.query_scopes = scopes.map(|scopes| scopes.with_subject_ids(Some(&scope)));
     let parsed = crate::report::db_subject::parsed_records(
@@ -4000,15 +4098,13 @@ fn run_with_subject(
     );
     let writers = FoundWriters {
         program,
-        writers: vec![FoundWriter::Table(None)],
+        writers,
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
         split: false,
     };
-    let mut refusals = [crate::api::local_blast::FormatRefusal::FailsCall];
-    let finds =
-        batches.resolve_run_finds(&scope, &parsed, &input, (&writers, &mut refusals[..]), name);
+    let finds = batches.resolve_run_finds(&scope, &parsed, &input, (&writers, refusals), name);
     (batches, finds)
 }
 

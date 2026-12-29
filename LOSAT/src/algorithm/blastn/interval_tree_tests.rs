@@ -227,6 +227,141 @@ fn x_side_indexes_agree_with_tree_walk_on_random_hsps() {
     );
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:577-584,819,931-935,992-994
+/// What `cut_rest` (blast_engine/prelim_hsp_list.rs) relies on: a tree that holds only one query's
+/// HSPs, those kept before the cut added again in their order, answers for that query's later
+/// HSPs as the tree of all queries does. Two queries of two strands; the HSPs often share a start
+/// or an end point, so that adding one unlinks another. In every fourth trial the full tree drops
+/// its grid (more than `X_MAX_OVERFLOW` HSPs of more than `X_MAX_CELLS_PER_HSP` cells) and walks.
+/// Fails if an answer depends on another query's HSPs, on the grid's size or on the unlinked HSPs
+/// having left by another way; the last assertions, if the lists no longer reach those cases.
+#[test]
+fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: i32) -> i32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as i32
+        }
+    }
+    /// An HSP near an earlier one (a piece of it, or one with its start or end point), or a new
+    /// one of `shortest..2 * shortest` letters.
+    fn next_hsp(rng: &mut Rng, made: &[TreeHsp], q_len: i32, s_len: i32, shortest: i32) -> TreeHsp {
+        let kind = rng.below(10);
+        if kind >= 5 || made.is_empty() {
+            let length = shortest + rng.below(shortest);
+            let query_offset = rng.below(q_len - length);
+            let subject_offset = rng.below(s_len - length);
+            let context_offset = rng.below(4) * (q_len + 1);
+            let mut hsp = make_tree_hsp(
+                query_offset,
+                query_offset + length,
+                subject_offset,
+                subject_offset + length,
+                length + rng.below(30),
+                1,
+            );
+            hsp.query_length = q_len;
+            hsp.query_context_offset = context_offset;
+            return hsp;
+        }
+        let mut hsp = made[rng.below(made.len() as i32) as usize];
+        let length = hsp.query_end - hsp.query_offset;
+        let cut = rng.below(length / 8 + 1);
+        if kind != 0 {
+            hsp.query_end -= cut;
+            hsp.subject_end -= cut;
+        }
+        if kind < 2 {
+            hsp.query_offset += cut;
+            hsp.subject_offset += cut;
+        }
+        hsp.score = (hsp.score + rng.below(41) - 20).max(1);
+        hsp
+    }
+
+    let query_of = |hsp: &TreeHsp, q_len: i32| hsp.query_context_offset / (2 * (q_len + 1));
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut task = BlastIntervalTree::new(0, 1, 0, 1);
+    let (mut refused, mut only_by_replay, mut unlinked) = (0usize, 0usize, 0usize);
+    for trial in 0..24 {
+        let past_the_grid = trial % 4 == 3;
+        let (q_len, s_len, shortest, count) = match trial % 4 {
+            0 => (300, 400, 20, 300),
+            1 => (5_000, 9_000, 200, 400),
+            2 => (80_000, 120_000, 1_000, 500),
+            _ => (1_500_000, 2_000_000, 600_000, 1_400),
+        };
+        let separation = [0, 6, 50][trial / 4 % 3];
+        // Long HSPs would nearly all lie in one another at separation 0.
+        let separation = if past_the_grid { 6 } else { separation };
+        let (q_max, s_max) = (4 * (q_len + 1), s_len + 1);
+
+        // The owner loop: an HSP that the tree does not hold is kept.
+        let mut full = BlastIntervalTree::new(0, q_max, 0, s_max);
+        let mut hsps: Vec<TreeHsp> = Vec::new();
+        let mut held: Vec<bool> = Vec::new();
+        for _ in 0..count {
+            let hsp = next_hsp(&mut rng, &hsps, q_len, s_len, shortest);
+            let inside = full.contains_hsp(&hsp, hsp.query_context_offset, separation);
+            if !inside {
+                full.add_hsp(hsp, hsp.query_context_offset, IndexMethod::QueryAndSubject);
+            }
+            hsps.push(hsp);
+            held.push(inside);
+        }
+        assert_eq!(full.x.usable, !past_the_grid, "trial {trial}");
+        refused += held.iter().filter(|&&inside| inside).count();
+        unlinked += full.nodes.iter().filter(|node| node.x_dead).count();
+        let probes: Vec<TreeHsp> = (0..1_000)
+            .map(|_| next_hsp(&mut rng, &hsps, q_len, s_len, shortest))
+            .collect();
+
+        for cut in [0, 1, count / 3, count / 2, count - 1] {
+            for query in 0..2 {
+                let of_query: Vec<usize> = (0..count)
+                    .filter(|&i| query_of(&hsps[i], q_len) == query)
+                    .collect();
+                let cells = x_group_grid_cells(of_query.len());
+                task.reset_with_bounds_cells(0, q_max, 0, s_max, cells);
+                // The same without the replay, to see that the replay decides something.
+                let mut bare = BlastIntervalTree::new(0, q_max, 0, s_max);
+                for &i in &of_query {
+                    let (hsp, offset) = (hsps[i], hsps[i].query_context_offset);
+                    if i >= cut {
+                        let inside = task.contains_hsp(&hsp, offset, separation);
+                        assert_eq!(inside, held[i], "trial {trial}, cut {cut}, {i}: {hsp:?}");
+                        if inside && !bare.contains_hsp(&hsp, offset, separation) {
+                            only_by_replay += 1;
+                        }
+                    }
+                    if !held[i] {
+                        task.add_hsp(hsp, offset, IndexMethod::QueryAndSubject);
+                        if i >= cut {
+                            bare.add_hsp(hsp, offset, IndexMethod::QueryAndSubject);
+                        }
+                    }
+                }
+                for hsp in probes.iter().filter(|hsp| query_of(hsp, q_len) == query) {
+                    assert_eq!(
+                        task.contains_hsp(hsp, hsp.query_context_offset, separation),
+                        full.contains_hsp(hsp, hsp.query_context_offset, separation),
+                        "trial {trial}, cut {cut}: {hsp:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(refused > 1_000, "{refused} HSPs refused");
+    assert!(
+        only_by_replay > 100,
+        "{only_by_replay} refused by the replay"
+    );
+    assert!(unlinked > 100, "{unlinked} HSPs unlinked");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:102-109,603-793 (cited at
 // `try_add_hsp`)
 // Ranges in order inside the tree's bounds never make an inverted node: `try_add_hsp` sends

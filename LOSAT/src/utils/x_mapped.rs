@@ -118,6 +118,43 @@ pub(crate) fn x_advise_no_huge_pages(base: *const u8, bytes: usize) {
     let _ = (base, bytes);
 }
 
+/// No NCBI counterpart: makes `buffer`, a new empty one with room for them, `length` bytes that the
+/// caller writes next, every one of them. The pages that lie whole inside are asked for in one call
+/// instead of a fault for each, and are not cleared a second time: the system gives them as zeros
+/// (a system that takes the first advice and does nothing, as old versions of qemu-user do, leaves
+/// what the room held). All of them are written next, so no more memory is resident than without
+/// it. A kernel before Linux 5.14 refuses the second advice, and the writes then fault as before;
+/// where the first is refused (locked pages) and elsewhere the bytes are cleared one by one.
+pub(crate) fn x_fill_new(buffer: &mut Vec<u8>, length: usize) {
+    debug_assert!(buffer.is_empty() && buffer.capacity() >= length);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        use rustix::mm::{madvise, Advice};
+        let room = &mut buffer.spare_capacity_mut()[..length];
+        let base: *const u8 = room.as_mut_ptr().cast();
+        if let Some((start, len)) = x_whole_pages(base, length) {
+            // SAFETY: the range lies inside the buffer's room, which holds no element, in private
+            // anonymous memory of this process: MADV_DONTNEED drops its pages, which then read as
+            // zeros; where it does nothing they keep their bytes.
+            if unsafe { madvise(start, len, Advice::LinuxDontNeed) }.is_ok() {
+                // SAFETY: the same range; the advice makes its pages resident as a write to each
+                // would, and changes no byte.
+                let _ = unsafe { madvise(start, len, Advice::LinuxPopulateWrite) };
+                let from = start.addr() - base.addr();
+                let to = from + len;
+                room[..from].fill(std::mem::MaybeUninit::new(0));
+                room[to..].fill(std::mem::MaybeUninit::new(0));
+                // SAFETY: `length` is within the capacity (the slice above). The bytes below it are
+                // the system's, which the first advice gave as zeros or left as they were, and the
+                // zeros written here.
+                unsafe { buffer.set_len(length) };
+                return;
+            }
+        }
+    }
+    buffer.resize(length, 0);
+}
+
 /// No NCBI counterpart: returns to the system the pages that lie whole inside the `bytes` bytes at
 /// `base`, part of a block glibc maps (`x_is_mapped`; the caller checks) that is never read or
 /// written there again, and keeps them off transparent huge pages (`x_advise_no_huge_pages`).
@@ -163,7 +200,7 @@ pub(crate) fn x_vm_flags_at(address: usize) -> Vec<String> {
 
 /// No NCBI counterpart: whether the page that holds `address` is resident (bit 63 of its entry in
 /// `/proc/self/pagemap`, which the kernel shows to the process itself; the unit tests of
-/// `x_return_unused`'s callers).
+/// `x_fill_new` and of `x_return_unused`'s callers).
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
 pub(crate) fn x_page_resident(address: usize) -> bool {
     use std::io::{Read, Seek, SeekFrom};
@@ -332,9 +369,9 @@ impl<T: Copy> XPool<T> {
         }
     }
 
-    /// `take` among the idle buffers that touched at most twice
-    /// the bytes of `need`: a buffer lent for as long as it is used (a TBLASTN frame) holds its
-    /// touched pages, which the pool's idle bound no longer counts.
+    /// `take` among the idle buffers that touched at most twice the bytes of `need`: a buffer lent
+    /// for as long as it is used (a TBLASTN plan's residues) holds its touched pages, which the
+    /// pool's idle bound no longer counts.
     pub(crate) fn x_take_near(&self, need: usize) -> Option<Vec<T>> {
         let bytes = need.saturating_mul(std::mem::size_of::<T>().max(1));
         self.take_touched::<false>(need, bytes.saturating_mul(2))

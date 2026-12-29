@@ -1,0 +1,9 @@
+- Library (Rust): a search gives each query's search messages as values, the texts of the query's
+  warning on the command line: a query of no letters or of `N` or `X` only, an `O` replaced by `X`,
+  a database that an ID list left empty. `Outcome::query_messages` and `Batch::query_messages` hold
+  one `QueryMessage` per message (`q_idx`, `round`, `severity`, `text`), whichever formats the call
+  writes; `Outcome::messages_of(&query)` and `Batch::messages_of(&query)` give those of one query or
+  of one psiblast round. With `query_stats` a program can tell a query that could not be searched (no
+  statistics, and a message that says why) from one searched without a hit, and need not read the
+  text of `diagnostics`, which stays as it was. A call that fails gives the messages that came before
+  the error (`Failed::query_messages`, `Batches::failed_query_messages`).

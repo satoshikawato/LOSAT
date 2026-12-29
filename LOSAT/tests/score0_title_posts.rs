@@ -426,6 +426,119 @@ fn a_missing_header_file_ends_a_search_with_score_0_alone_blastx() {
     assert!(output.stdout.is_empty());
 }
 
+/// The profile database `dir/v{volume}` of a profile for each letter of `kinds`, `x{n}` with the
+/// id `p{n}` from `first` on: `z` (whose title posts) and `y` meet the query [`PROFILE_ZERO`] with
+/// score 0 alone, `a` aligns [`PROFILE_ALIGNED`], `m` meets neither.
+fn make_profiles(dir: &Path, volume: usize, kinds: &str, first: usize) {
+    let mut list = String::new();
+    for (n, kind) in (first..).zip(kinds.chars()) {
+        let (title, letters) = match kind {
+            'z' => ("QZQZ a", "GGGGAGAGGGAGGGGAHK"),
+            'y' => ("f", "GGGGAGAGGGAGGGGAHK"),
+            'a' => ("f", PROFILE_ALIGNED),
+            _ => ("f", "MMMMMMMMMMMM"),
+        };
+        let fasta = dir.join(format!("p{n}.fa"));
+        std::fs::write(&fasta, format!(">x{n} {title}\n{letters}\n")).unwrap();
+        let matrix = dir.join(format!("p{n}.smp"));
+        let made = losat("psiblast")
+            .arg("-query")
+            .arg(&fasta)
+            .arg("-subject")
+            .arg(&fasta)
+            .args(["-num_iterations", "2", "-evalue", "10", "-seg", "no"])
+            .args(["-inclusion_ethresh", "10", "-comp_based_stats", "0"])
+            .arg("-out_pssm")
+            .arg(&matrix)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let text = std::fs::read_to_string(&matrix).unwrap();
+        assert!(text.contains("\"Query_1\""), "{text}");
+        let text = text.replace("\"Query_1\"", &format!("\"p{n}\""));
+        std::fs::write(&matrix, text).unwrap();
+        list.push_str(&format!("{}\n", matrix.display()));
+    }
+    let (input, db) = (dir.join("s.pn"), dir.join(format!("v{volume}")));
+    std::fs::write(&input, list).unwrap();
+    let made = losat("makeprofiledb")
+        .args(["-dbtype", "rps", "-title", "t"])
+        .args(["-threshold", "9.82", "-scale", "100"])
+        .arg("-in")
+        .arg(&input)
+        .arg("-out")
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let headers = db.with_extension("phr");
+    let mut bytes = std::fs::read(&headers).unwrap();
+    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
+        bytes[at + 1] = 0xe9;
+        std::fs::write(&headers, bytes).unwrap();
+    }
+}
+
+const PROFILE_ZERO: &str = "GGGDDGGGKGGSS";
+const PROFILE_ALIGNED: &str = "HCDWNNHCWKDEHC";
+
+// rpsblast and rpstblastn open the volumes anew for each batch, so the title posts in each batch
+// that meets it, and read the ids of each volume's subjects before the volumes are merged. NCBI's
+// counts (its 2.17.0 on 2026-12-30, on the databases of its makeprofiledb).
+#[test]
+fn a_profile_with_score_0_alone_posts_its_title_in_each_batch() {
+    let zero = [PROFILE_ZERO; 2];
+    let mixed = [PROFILE_ZERO, PROFILE_ALIGNED, PROFILE_ZERO];
+    let cases: [(&str, &[&str], &[&str], [&[&str]; 2]); 2] = [
+        ("one", &["mza"], &zero, [&[], &["Q1 p0", "Q2 p0"]]),
+        (
+            "two",
+            &["mz", "ya"],
+            &mixed,
+            [&["Q2 p3"], &["Q1 p0", "Q2 p3", "Q3 p0"]],
+        ),
+    ];
+    for (name, volumes, queries, rows) in cases {
+        let dir =
+            std::env::temp_dir().join(format!("losat-score0-rps-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut first = 0;
+        for (volume, kinds) in volumes.iter().enumerate() {
+            make_profiles(&dir, volume, kinds, first);
+            first += kinds.len();
+        }
+        let db = if volumes.len() == 1 {
+            dir.join("v0")
+        } else {
+            std::fs::write(dir.join("s.pal"), "TITLE t\nDBLIST v0 v1\n").unwrap();
+            dir.join("s")
+        };
+        for (program, rows) in ["rpsblast", "rpstblastn"].into_iter().zip(rows) {
+            let translated = program == "rpstblastn";
+            let case = Case {
+                program,
+                options: &["-evalue", "1e6", "-seg", "no"],
+                outfmt: "6",
+                environment: &[],
+                subjects: Vec::new(),
+                queries: (queries.iter())
+                    .map(|query| {
+                        if translated {
+                            codons(query)
+                        } else {
+                            query.to_string()
+                        }
+                    })
+                    .collect(),
+            };
+            let query = case.write_queries(&dir);
+            let posts = (2, 17, "x1 Q?QZ a");
+            case.check_search(name, (&query, db.as_os_str()), rows, posts, None);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// BLASTN in two batches: Q1 meets x1 and aligns x257, whose loads take the slot of x1's record,
 /// and Q2 meets x1 again.
 fn two_batches(outfmt: &'static str, environment: &'static [(&'static str, &'static str)]) -> Case {

@@ -1946,9 +1946,7 @@ impl Document {
                 // after the `-subject` Bioseqs are added again) stay in the scope; a held tail
                 // looks its rows up at its flush (`PrefetchAligns::held`).
                 let tail = query_groups.len().saturating_sub(held_iters.len());
-                if self.bindings.readded {
-                    self.bindings.answers.keep_titled(lookups, tail);
-                } else {
+                if !self.bindings.readded {
                     self.bindings.answers.keep_from(lookups, tail);
                 }
             }
@@ -2731,7 +2729,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
             ids,
             sources,
             bound,
-            readded,
+            readded: readded && !bound.by_source,
         }
     }
 

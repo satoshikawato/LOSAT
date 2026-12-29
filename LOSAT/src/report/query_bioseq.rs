@@ -2329,13 +2329,26 @@ impl FoundWriters<'_> {
         &self,
         subject: &ParsedSubject,
         num_ident: usize,
+        shows: (bool, bool, bool),
+        found: &dyn Fn() -> FoundMatch,
+    ) -> Option<&'static str> {
+        self.generated_effect_beside((subject, false), num_ident, shows, found)
+    }
+
+    /// [`Self::generated_effect`] of reports whose tables write the found query's record where
+    /// `noted` (psiblast's `-phi_pattern` and `-in_pssm` with a lower-case letter, whose rows
+    /// count on the sequence's letters: [`WrittenFinds`]): their `sallgi` is NCBI's.
+    fn generated_effect_beside(
+        &self,
+        (subject, noted): (&ParsedSubject, bool),
+        num_ident: usize,
         (taxdb, spelled, minus): (bool, bool, bool),
         found: &dyn Fn() -> FoundMatch,
     ) -> Option<&'static str> {
         let lines = subject.defline_set().deflines.as_slice();
         let shows = FoundShows {
             // The found query has one line without a GI (`0`).
-            all_gis: !matches!(lines, [line] if line.gi() == 0),
+            all_gis: !noted && !matches!(lines, [line] if line.gi() == 0),
             ..FoundShows::query(subject.first_source_taxid().is_some(), spelled)
         };
         self.found_effect(shows, num_ident, (taxdb, minus), found)
@@ -3081,7 +3094,7 @@ struct FoundFields {
     ids: bool,
     /// `sgi`: `0` for a found query and the sequence alike, a holder's own (`FoundShows::gi`).
     gi: bool,
-    /// `sallgi`: a holder's lines' (`FoundShows::all_gis`).
+    /// `sallgi`: a GI per line, a holder's or a sequence's of several lines (`FoundShows::all_gis`).
     all_gis: bool,
     /// TBLASTN's `sstrand`, which NCBI writes as `N/A` where the found Bioseq is a protein
     /// (`tabular.cpp`'s `subject_is_na`; the `-parse_deflines` substitution writes it so too).
@@ -3908,9 +3921,16 @@ pub(crate) fn check(
                     None => Ok(()),
                 };
             }
+            // The reports' own notes (`note_generated_find`) hold no query whose titles LOSAT does
+            // not make, also where these do: such a report writes the sequence's record.
+            let noted = seen.notes_at(to).of(query, ordinal).is_some()
+                && generated
+                    .found(subject)
+                    .and_then(|found| generated.found_record(found))
+                    .is_some_and(|(record, _)| !record.titles_read(true).reads_unmade_titles());
             let effect = writers
-                .generated_effect(
-                    subject,
+                .generated_effect_beside(
+                    (subject, noted),
                     hsps.num_ident,
                     (run.taxdb, spelled(), hsps.minus),
                     &found,

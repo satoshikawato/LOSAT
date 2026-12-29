@@ -1006,7 +1006,7 @@ fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
         ("no-query-parsed", of_none, &[2, 5, 7], parsed, Some(&[])),
         ("first-parsed", first, &[2], parsed, Some(&["0"])),
         ("first-others-parsed", first, &[11], parsed, None),
-        ("two-lines-parsed", two_lines, &[2], parsed, None),
+        ("two-lines-parsed", two_lines, &[2], parsed, Some(&["0"])),
     ] {
         let mut sequences = record("e1", &query(20));
         for (id, &number) in ids.iter().zip(numbers) {
@@ -1035,6 +1035,8 @@ fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
                 &["5", "6"],
                 &["5", "17"],
                 &["17", "5"],
+                &["5", "17 SQ"],
+                &["5", "17 SQ SR"],
                 &["5", "6 qseqid sseqid slen sseq"],
                 &["6 qseqid sseqid slen sseq", "5"],
                 &["5", "6 qseqid sallgi slen"],

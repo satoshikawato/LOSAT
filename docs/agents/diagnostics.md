@@ -1719,7 +1719,8 @@ Rebuilding less:
   arenas kept the freed space to the end (103 MiB free in them at exit; probe of the live allocations by thread and
   region, v4-B session 10). The order of the merges is the one-thread order, every block is searched once, and a
   thread keeps one scratch for the blocks it claims in increasing order (the hand-over makes each sequence's decisions
-  those of the one-thread loop, whatever the scratch searched before it: `diag_spec.rs`); a failed search returns the first
+  those of the one-thread loop, whatever the scratch searched before it: `diag_spec.rs`; not with two hits where
+  stored soft masks are out of order); a failed search returns the first
   error in ordinal order after merging the blocks before it, as a round does, and blocks not yet claimed are not
   searched. Memory measured on the workstation (node 0, untimed, v4-MEM's `mem_run.py`: VmHWM and RssAnon every 50 ms;
   both arms and NCBI 2.17.0 `-db` in the same run; every output equal to NCBI's `-num_threads 1` output; v4-B

@@ -11938,6 +11938,8 @@ fn run_in_pool(
         // `EarlierQueries::scope_with`, line RG item X7-2c, decision XT-X7-2c-3). Where the
         // records are read batch by batch, the scope numbers them by their input records of the
         // run.
+        let own_batch_scope =
+            || crate::blastinput::query_batch::index_of_shown_records(batch_records.input());
         let batch_scope = |xml_end: usize| match (&queries, &xml_scope) {
             (x_query_stream::Queries::Records { input, .. }, _) if xml => {
                 crate::blastinput::query_batch::index_of_shown_records(
@@ -11946,7 +11948,7 @@ fn run_in_pool(
             }
             (_, Some(kept)) => kept.clone(),
             _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
-            _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
+            _ => own_batch_scope(),
         };
         // LOSAT's refusal of a reported sequence with the id of a query of its scope (line RG
         // item X7: a `-parse_deflines` id, or a generated one; a `-subject` record that the scope
@@ -12025,7 +12027,7 @@ fn run_in_pool(
                 if format.keeps_scope() {
                     batch_scope(input_end)
                 } else {
-                    crate::blastinput::query_batch::index_of_shown_records(batch_records.input())
+                    own_batch_scope()
                 }
             };
             let scope = || scope_of(database::prefetch_format(&output_formats));

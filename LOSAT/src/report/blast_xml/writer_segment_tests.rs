@@ -2,16 +2,22 @@ use super::*;
 
 #[test]
 fn an_empty_edit_script_is_one_segment_like_no_script() {
+    let segment = |start, stop, query| Segment { start, stop, query };
     let mut segments = Vec::new();
     for ops in [None, Some(&[][..])] {
         fill_segments(&mut segments, ops, 7);
-        assert_eq!(segments, [(0, 6)]);
+        assert_eq!(segments, [segment(0, 6, true)]);
     }
     fill_segments(&mut segments, Some(&[][..]), 0);
     assert!(segments.is_empty());
-    let ops = [GapEditOp::Sub(3), GapEditOp::Ins(2), GapEditOp::Sub(4)];
-    fill_segments(&mut segments, Some(&ops), 9);
-    assert_eq!(segments, [(0, 2), (3, 4), (5, 8)]);
+    // The query row has no letters where the subject has some that it lacks (`Del`).
+    use GapEditOp::{Del, Ins, Sub};
+    fill_segments(&mut segments, Some(&[Sub(3), Ins(2), Del(1), Sub(4)]), 10);
+    let of_ops = [(0, 2, true), (3, 4, true), (5, 5, false), (6, 9, true)];
+    assert_eq!(
+        segments,
+        of_ops.map(|(start, stop, query)| segment(start, stop, query))
+    );
 }
 
 /// The XML and JSON rows show a row's end gaps as spaces (`end_gaps_as_spaces`, NCBI's

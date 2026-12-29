@@ -10,6 +10,7 @@
 #![warn(missing_docs, unused)]
 
 use super::error::Error;
+use super::packed::PackedRecords;
 use super::program::Program;
 use super::search::Search;
 use crate::blastinput::fasta_reader::{
@@ -17,6 +18,7 @@ use crate::blastinput::fasta_reader::{
     ReaderConfig,
 };
 use crate::blastinput::input_files::{open_file_input, read_to_failure};
+use crate::blastinput::packed_records::PackedSides;
 use crate::blastinput::query_batch::QueryReading;
 use crate::cli::Commands;
 use crate::report::archive::bioseq::SeqLocStrand;
@@ -127,7 +129,7 @@ impl RecordFiles {
 /// application's settings give them (`data_loaders`, `ApplicationSettings::data_loaders`).
 /// `files` is what the search writes of the records ([`RecordFiles`]), or `None` where its
 /// formats are not known yet (`read_inputs`).
-fn reader_config(
+pub(super) fn reader_config(
     program: Program,
     role: Role,
     files: Option<RecordFiles>,
@@ -852,7 +854,8 @@ pub(super) fn subject_find_end(
 /// `Database:` line of a `-subject` search, `User specified sequence set (Input: NAME)`).
 ///
 /// The records come from [`read_fasta`] with the search's program and the input's role, or
-/// from [`FastaRecord::new`]. A database subject comes from [`Inputs::database`]: the engine
+/// from [`FastaRecord::new`]; blastn also takes records with packed letters ([`Inputs::packed`],
+/// [`Inputs::packed_database`]). A database subject comes from [`Inputs::database`]: the engine
 /// opens it by its name, as the command line opens `-db`. A PSSM query of psiblast and tblastn
 /// comes from [`Inputs::pssm`] and [`Inputs::pssm_database`]: the engine reads the file, as the
 /// command line reads `-in_pssm`. A query alignment of psiblast comes from [`Inputs::msa`] and
@@ -904,6 +907,9 @@ pub struct Inputs<'a> {
     pub(crate) query_read: Option<&'a ReadOptions>,
     /// The options of the reading of the subject records, as `query_read`.
     pub(crate) subject_read: Option<&'a ReadOptions>,
+    /// The packed letters of the query and subject records, whose `sequence` is then empty
+    /// (`Inputs::packed`); none for records that hold their letters.
+    pub(crate) packed: Option<PackedSides<'a>>,
 }
 
 impl<'a> Inputs<'a> {
@@ -947,6 +953,7 @@ impl<'a> Inputs<'a> {
             subject_rows: false,
             query_read: None,
             subject_read: None,
+            packed: None,
         }
     }
 
@@ -971,6 +978,33 @@ impl<'a> Inputs<'a> {
             subject_rows: false,
             query_read: None,
             subject_read: None,
+            packed: None,
+        }
+    }
+
+    /// The query and subject records of two sets with packed letters, or of one set in both roles,
+    /// shown as `query` and `subject`: [`Inputs::new`] for blastn records that hold their letters
+    /// in less memory. Every call gives what it gives for the same records in `Inputs::new`; the
+    /// other programs refuse packed records (`Error::Argv`).
+    pub fn packed(query: &'a PackedRecords, subject: &'a PackedRecords) -> Self {
+        Self {
+            packed: Some(PackedSides {
+                query: Some(query.set().side()),
+                subject: Some(subject.set().side()),
+            }),
+            ..Self::new(query.set().records(), subject.set().records())
+        }
+    }
+
+    /// The query records of a set with packed letters against the BLAST database `name`
+    /// ([`Inputs::packed`], [`Inputs::database`]).
+    pub fn packed_database(query: &'a PackedRecords, name: &'a str) -> Self {
+        Self {
+            packed: Some(PackedSides {
+                query: Some(query.set().side()),
+                subject: None,
+            }),
+            ..Self::database(query.set().records(), name)
         }
     }
 
@@ -1043,6 +1077,7 @@ impl<'a> Inputs<'a> {
             subject_rows: false,
             query_read: None,
             subject_read: None,
+            packed: None,
         }
     }
 
@@ -1091,6 +1126,66 @@ impl<'a> Inputs<'a> {
     pub(crate) fn end(&self) -> &'a QueryEnd {
         static INPUT: QueryEnd = QueryEnd::Input;
         self.query_end.unwrap_or(&INPUT)
+    }
+
+    /// The number of letters of each record of `role`, which the records hold or their packed side.
+    pub(super) fn lengths(self, role: Role) -> impl Iterator<Item = usize> + 'a {
+        let count = match role {
+            Role::Query => self.query.len(),
+            Role::Subject => self.subject.len(),
+        };
+        (0..count).map(move |index| self.length(role, index).unwrap_or(0))
+    }
+
+    /// The number of letters of record `index` of `role`; `None` past the last record.
+    pub(super) fn length(&self, role: Role, index: usize) -> Option<usize> {
+        let (records, packed) = match role {
+            Role::Query => (self.query, self.packed.and_then(|packed| packed.query)),
+            Role::Subject => (self.subject, self.packed.and_then(|packed| packed.subject)),
+        };
+        match packed {
+            Some(side) => side.length(index),
+            None => records.get(index).map(|record| record.seq().len()),
+        }
+    }
+
+    /// The id that the reports show for query record `index` (`report_id`). A packed record holds
+    /// the local ID that it has as a subject (`PackedSide::query_id`).
+    pub(super) fn query_report_id(&self, index: usize) -> Vec<u8> {
+        let record = &self.query[index];
+        let Some(side) = self.packed.and_then(|packed| packed.query) else {
+            return report_id(record, Role::Query, false);
+        };
+        let mut named = record.clone();
+        named.local_id = side.query_id(index, record);
+        report_id(&named, Role::Query, false)
+    }
+
+    /// The same inputs with the query records `range` alone, which keep the IDs that they have in
+    /// the whole (`run_batches`).
+    pub(super) fn query_batch(self, range: std::ops::Range<usize>) -> Self {
+        let packed = self.packed.map(|packed| PackedSides {
+            query: packed.query.map(|side| side.batch(range.clone())),
+            ..packed
+        });
+        Self {
+            query: &self.query[range],
+            packed,
+            ..self
+        }
+    }
+
+    /// The same inputs with the subject records `records`, which hold their letters.
+    pub(super) fn with_subject_letters(self, records: &'a [FastaRecord]) -> Self {
+        let packed = self.packed.map(|packed| PackedSides {
+            subject: None,
+            ..packed
+        });
+        Self {
+            subject: records,
+            packed,
+            ..self
+        }
     }
 
     /// The number of queries: the records, or the one sequence of a PSSM or alignment file.

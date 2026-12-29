@@ -2270,9 +2270,15 @@ impl ReportHandle {
     /// The report is written again from `mark` (the last `written_mark`): the stream is as it was
     /// there. The writes and the posts made since are made again without the device and `cerr`,
     /// and end as they did (`left_out::Journal`); where they are others, they fail
-    /// (`left_out::DIFFERS`), and the stream writes nothing after them.
+    /// (`left_out::DIFFERS`), and the stream writes nothing after them. What the stream holds goes
+    /// to the device first: it stays where the report written again ends before it. The journal
+    /// has a failure of that write.
     pub(crate) fn restart(&self, mark: WrittenMark) {
         let mut core = lock(&self.0);
+        if !core.bad {
+            let held = std::mem::take(&mut core.held);
+            let _ = core.device.write_all(&held);
+        }
         let mut start = mark.start;
         std::mem::swap(&mut start.device, &mut core.device);
         std::mem::swap(&mut start.diagnostics, &mut core.diagnostics);

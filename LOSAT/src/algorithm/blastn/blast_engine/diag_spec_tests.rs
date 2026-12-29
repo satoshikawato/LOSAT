@@ -15,25 +15,42 @@ struct Hit {
     bounded: bool,
 }
 
+/// What the table decided about a hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Decision {
+    Rejected,
+    /// Not rejected, and its word is masked: nothing is written.
+    Masked,
+    Inserted,
+}
+
+/// Which hits were inserted. Whether a masked hit is rejected changes no result, so a first search
+/// that stands may differ there; the second scan compares it too, and can ask for a search again
+/// that only such a hit differs in.
+fn inserted(decisions: &[Vec<Decision>]) -> Vec<Vec<bool>> {
+    let of = |chunk: &Vec<Decision>| chunk.iter().map(|&d| d == Decision::Inserted).collect();
+    decisions.iter().map(of).collect()
+}
+
 /// NCBI's one-hit decision (`s_BlastnDiagHashExtendInitialHit`, na_ungapped.c:832-944, window 0,
-/// word 28) on `h`: `true` when the hit is neither rejected nor masked. (Whether a masked hit is
-/// rejected changes nothing, and may differ: module doc, item 5.)
-fn one_hit(h: &mut DiagHashTable, hit: Hit) -> bool {
+/// word 28) on `h`.
+fn one_hit(h: &mut DiagHashTable, hit: Hit) -> Decision {
     let w = diag_hash_insert_window(0, 0, 28);
     assert_eq!(w, -27);
     let s_off_pos = hit.s_off + h.offset;
     let last_hit = h.retrieve(hit.diag).map_or(0, |c| c.0);
     let last_hit = h.decided::<false>(h.is_verify(), hit.diag, s_off_pos, last_hit);
     if s_off_pos < last_hit {
-        return false;
+        return Decision::Rejected;
     }
-    if !hit.masked {
-        if !hit.bounded {
-            h.note_extended();
-        }
-        h.insert_plain(hit.diag, hit.end + h.offset, 0, true, s_off_pos, w);
+    if hit.masked {
+        return Decision::Masked;
     }
-    !hit.masked
+    if !hit.bounded {
+        h.note_extended();
+    }
+    h.insert_plain(hit.diag, hit.end + h.offset, 0, true, s_off_pos, w);
+    Decision::Inserted
 }
 
 fn hit(diag: i32, s_off: i32, end: i32) -> Hit {
@@ -77,7 +94,8 @@ fn order_case(b: i32) -> Vec<Hit> {
 fn table_after(b: i32, cells: i32) -> DiagHashTable {
     let mut h = DiagHashTable::new(0);
     for k in 0..cells {
-        assert!(one_hit(&mut h, hit(b + 512 * k, 100 + 10 * k, 2000)));
+        let made = one_hit(&mut h, hit(b + 512 * k, 100 + 10 * k, 2000));
+        assert_eq!(made, Decision::Inserted);
     }
     let mut dto = 0i32;
     advance_diag_table_offset(&mut dto, 0, 3000, false, &mut [], &mut [], &mut h);
@@ -91,7 +109,7 @@ type Chunk = (i32, Vec<Hit>);
 /// chunk may be passed over, and only the lookup hits in question are handed to the table, as
 /// `prelim_chunk_hits` and `extend_offset_pairs` do; the others are rejected there. `passed_over`
 /// counts those chunks.
-fn search(h: &mut DiagHashTable, chunks: &[Chunk], passed_over: &mut usize) -> Vec<Vec<bool>> {
+fn search(h: &mut DiagHashTable, chunks: &[Chunk], passed_over: &mut usize) -> Vec<Vec<Decision>> {
     let mut dto = 0i32;
     let mut decisions = Vec::new();
     for (len, hits) in chunks {
@@ -119,7 +137,11 @@ fn search(h: &mut DiagHashTable, chunks: &[Chunk], passed_over: &mut usize) -> V
             h.keep_buffer(asked);
             for &hit in hits {
                 let looked_at = followed(h, &hit);
-                assert!(!one_hit(h, hit) || looked_at, "a hit outside is rejected");
+                let decision = one_hit(h, hit);
+                assert!(
+                    decision == Decision::Rejected || looked_at,
+                    "a hit outside is rejected"
+                );
             }
         } else {
             assert!(h.pairs_in_question(&[]).is_none(), "every pair is searched");
@@ -149,12 +171,12 @@ enum Settled {
 /// The hand-over of `chunks`, for which a worker made the decisions `got` and NCBI's table `want`
 /// (`ncbi` is that table after them): what stands are NCBI's decisions, with its lengths and offset
 /// after them, and the counters keep one search. A sequence is searched again only when its first
-/// search made another decision.
+/// search made another decision (a masked hit's included).
 fn settle(
     check: &mut OrdinalCheck,
     found: HandOver,
     chunks: &[Chunk],
-    (got, want): (&[Vec<bool>], &[Vec<bool>]),
+    (got, want): (&[Vec<Decision>], &[Vec<Decision>]),
     ncbi: &DiagHashTable,
     passed_over: &mut usize,
 ) -> Settled {
@@ -183,7 +205,10 @@ fn settle(
             }
         }
     };
-    assert_eq!(got == want, settled != Settled::Again, "{settled:?}");
+    match settled {
+        Settled::Again => assert_ne!(got, want, "searched again for nothing"),
+        _ => assert_eq!(inserted(got), inserted(want), "{settled:?}"),
+    }
     let taken_back = taken_back.into_inner();
     match settled {
         Settled::Passed => assert!(taken_back.is_empty()),
@@ -244,7 +269,7 @@ fn chain_order_case_checked_against_every_history() {
     spec.begin_spec();
     // In the order the cells were made, C takes X's cell: D is rejected, E is not.
     let got = search(&mut spec, &[(8000, hits.clone())], &mut 0);
-    assert_eq!(got, [[true, true, true, false, true]]);
+    assert_eq!(inserted(&got), [[true, true, true, false, true]]);
     let (record, settled) = against_old_cells(b, &hits);
     assert_eq!(record, (2, 2));
     assert_eq!(settled, [Again, Again, Passed, Passed, Passed]);
@@ -483,9 +508,9 @@ fn a_packed_sequence_comes_back_whole() {
 }
 
 /// What the first search of `chunks`, which made the decisions `got`, adds to the counters.
-fn counts_of(chunks: &[Chunk], got: &[Vec<bool>]) -> ChunkCounts {
-    let extended = |(hits, got): (&Vec<Hit>, &Vec<bool>)| {
-        let kept = |(hit, kept): &(&Hit, &bool)| **kept && !hit.masked && !hit.bounded;
+fn counts_of(chunks: &[Chunk], got: &[Vec<Decision>]) -> ChunkCounts {
+    let extended = |(hits, got): (&Vec<Hit>, &Vec<Decision>)| {
+        let kept = |(hit, d): &(&Hit, &Decision)| **d == Decision::Inserted && !hit.bounded;
         hits.iter().zip(got).filter(kept).count() as u64
     };
     ChunkCounts {
@@ -734,8 +759,9 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
                 for (chunks, got) in &searched[next - first..ordinal - first] {
                     let before = ncbi.offset;
                     let want = search(&mut ncbi, chunks, &mut 0);
-                    assert_eq!(got, &want, "a sequence that passes");
-                    hits_in_a_run += usize::from(got.iter().flatten().any(|&kept| kept));
+                    let made = inserted(got);
+                    assert_eq!(made, inserted(&want), "a sequence that passes");
+                    hits_in_a_run += usize::from(made.iter().flatten().any(|&made| made));
                     resets_in_a_run += usize::from(ncbi.offset < before);
                 }
                 let (chunks, got) = &searched[ordinal - first];

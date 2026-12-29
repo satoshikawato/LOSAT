@@ -1047,8 +1047,9 @@ impl DiagHashTable {
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
-    /// The body of `insert_memo` (`MEMO`) and `insert_plain`, inlined into its caller; the strips fold
-    /// of dc-megablast inlines it with LOSAT_X_FOLDLEAN (`x_pair_seed_disc.rs` `fold_two_hit`).
+    /// The body of `insert_memo` (`MEMO`), `insert_plain` and `insert_history`, inlined into its
+    /// caller; the strips fold of dc-megablast inlines it with LOSAT_X_FOLDLEAN
+    /// (`x_pair_seed_disc.rs` `fold_two_hit`).
     /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
     /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
     #[inline(always)]
@@ -1085,7 +1086,7 @@ impl DiagHashTable {
             }
             // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): this insert is the bucket's latest.
             // No NCBI counterpart; with the switch off `x_last` is empty and this is one length
-            // test (none without `MEMO`: the reference fold's `insert_plain`).
+            // test (none without `MEMO`: the reference fold's `insert_of`).
             if MEMO {
                 if let Some(last) = self.x_last.get_mut(bucket) {
                     last.note(diag, level, hit_len, hit_saved);

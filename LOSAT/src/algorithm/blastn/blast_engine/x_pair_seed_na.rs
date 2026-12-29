@@ -380,8 +380,6 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
     // constants of these seeds (`s_end` adds `safe_k`).
     let x_lv = diag_hash.x_lv_on();
     let x_lv_seeds = x_diag_lv::LvSeeds::new(x.window_size > 0, safe_k, x.window_size);
-    // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
-    debug_assert!(!diag_hash.is_spec());
     counts.seeds += seeds.len() as u64;
     for (x_k, seed) in seeds.iter().enumerate() {
         // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
@@ -740,6 +738,8 @@ pub(in super::super) fn run(
         }
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", true);
+    // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
+    debug_assert!(!diag_hash.is_spec());
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);

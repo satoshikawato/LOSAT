@@ -29,9 +29,9 @@
 //!    decisions in a chunk depend only on that bucket's chain at the chunk's start and on the
 //!    chunk's hits of that bucket.
 //! 2. The cells left by earlier chunks are dead: a level written in an earlier chunk is at most
-//!    that chunk's offset plus its length (a one-hit search refuses a soft range that ends past the
-//!    sequence, `core/subject_split.rs` `ScanData`), and the offset has moved on by that length and
-//!    the window since, so every hit of this chunk has `s_off_pos` at least that level. Such a cell
+//!    that chunk's offset plus its length (a one-hit search refuses to scan a soft range that ends
+//!    past the sequence, `core/subject_split.rs` `ScanData`), and the offset has moved on by that
+//!    length and the window since, so every hit of this chunk has `s_off_pos` at least that level. Such a cell
 //!    rejects no hit (as no cell: `last_hit` 0 rejects none either), and every insert of the chunk
 //!    finds it stale (`s_off - level >= 0 > 1 - word_length`; run.rs `insert_inl`,
 //!    na_ungapped.c:418-420). So at a chunk's start only the number of cells of each bucket's chain
@@ -163,8 +163,9 @@
 //! (`take_over`). A second scan and a search again run on the thread that hands over, chunk after
 //! chunk. The one-hit strips folds (`x_pair_seed.rs`, `x_pair_seed_na.rs`, `x_pair_seed_part.rs`)
 //! never see a table without the history: they run only for a subject's owner outside the pool's
-//! tasks (`one_subject_owner`), whose table has it. A window below 0 has its own table (`neg_window.rs`) and is always searched on one thread (`run.rs`
-//! `search`), so that table has the one-thread history.
+//! tasks (`one_subject_owner`), whose table has it. A window below 0 has its own table
+//! (`neg_window.rs`) and is always searched on one thread (`run.rs` `search`), so that table has
+//! the one-thread history.
 //!
 //! Two-hit tables (a window above 0: dc-megablast, and any contiguous word with `-window_size`)
 //! do not use this when the scan ranges of the chunk ascend: which stale cell an insert writes then

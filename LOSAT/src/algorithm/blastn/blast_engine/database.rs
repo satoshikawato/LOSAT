@@ -1730,15 +1730,17 @@ fn block_subject<'a>(
 /// order with `scratch`: the results that `search` keeps go to `found` with their ordinal ids.
 /// Whether the block stopped at a negative length is returned; the first read error ends the block.
 /// The one loop over a block's sequences, for one thread, the rounds and the window
-/// (`x_db_stream.rs`). The compiler decides on inlining it: `#[inline(never)]` cost 7 instructions
-/// per sequence.
+/// (`x_db_stream.rs`). `found` is a `dyn` so that the three share one instance of this function and
+/// `search` has one call site, where the compiler inlines it: with an instance for each it was a
+/// call per sequence in some builds (25 instructions). `found` runs only for a sequence with a
+/// result.
 fn search_block<T, R>(
     database: &BlastnDatabase,
     range: BlockRange,
     bytes: &mut Vec<u8>,
     scratch: &mut T,
     search: &impl Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
-    mut found: impl FnMut(u32, R),
+    found: &mut dyn FnMut(u32, R),
 ) -> Result<bool> {
     let read_error = |error| search_read_error(error, database.program);
     let block = x_read_block(&database.db, range, bytes).map_err(read_error)?;
@@ -1910,7 +1912,7 @@ where
                             bytes,
                             scratch,
                             search,
-                            |ordinal, result| {
+                            &mut |ordinal, result| {
                                 kept.push((ordinal, result));
                             },
                         )?;
@@ -2002,14 +2004,7 @@ where
     let mut bytes = Vec::new();
     let mut next_ordinal = 0u32;
     while let Some(range) = cut.next_block(db, next_ordinal) {
-        let stopped = search_block(
-            database,
-            range,
-            &mut bytes,
-            &mut scratch,
-            search,
-            &mut *merge,
-        )?;
+        let stopped = search_block(database, range, &mut bytes, &mut scratch, search, merge)?;
         if stopped {
             break;
         }

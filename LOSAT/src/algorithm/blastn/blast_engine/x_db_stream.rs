@@ -262,7 +262,7 @@ where
             bytes,
             scratch,
             search,
-            |ordinal, result| {
+            &mut |ordinal, result| {
                 kept.push((ordinal, result));
             },
         )?;

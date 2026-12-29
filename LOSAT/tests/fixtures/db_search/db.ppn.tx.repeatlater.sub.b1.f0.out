@@ -1,0 +1,191 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/ppn/sn_repeatlater.fna).
+           2 sequences; 360 total letters
+
+
+
+Query= KCW99999.1 ppn repeatlater 1
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+s ppn repeatlater s                                                   164     5e-46  1
+
+
+>s ppn repeatlater s
+Length=180
+
+ Score = 164 bits (353),  Expect = 5e-46
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+ Frame = +1/+1
+
+Query  1    WQVCTAQQGMKSHCTCDCVEMRKRQHYESRWLACTIHHLHKATPIDIWQFFDSINDHAQE  180
+            WQVCTAQQGMKSHCTCDCVEMRKRQHYESRWLACTIHHLHKATPIDIWQFFDSINDHAQE
+Sbjct  1    WQVCTAQQGMKSHCTCDCVEMRKRQHYESRWLACTIHHLHKATPIDIWQFFDSINDHAQE  180
+
+
+ Score = 142 bits (304),  Expect = 3e-39
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+ Frame = -1/-1
+
+Query  180  FLSMIINRIKKLPNINRSSFMQMMNSTSQPTRFIMLTFTHFNTITSTMRFHTLLSSTNLP  1
+            FLSMIINRIKKLPNINRSSFMQMMNSTSQPTRFIMLTFTHFNTITSTMRFHTLLSSTNLP
+Sbjct  180  FLSMIINRIKKLPNINRSSFMQMMNSTSQPTRFIMLTFTHFNTITSTMRFHTLLSSTNLP  1
+
+
+ Score = 141 bits (303),  Expect = 4e-39
+ Identities = 59/59 (100%), Positives = 59/59 (100%), Gaps = 0/59 (0%)
+ Frame = -3/-3
+
+Query  178  LEHDH**NQKIAKYQSE*LYADDE*YKPANEIHNVDVYAFQHNHKYNEISYLVEQYKLA  2
+            LEHDH**NQKIAKYQSE*LYADDE*YKPANEIHNVDVYAFQHNHKYNEISYLVEQYKLA
+Sbjct  178  LEHDH**NQKIAKYQSE*LYADDE*YKPANEIHNVDVYAFQHNHKYNEISYLVEQYKLA  2
+
+
+ Score = 133 bits (285),  Expect = 1e-36
+ Identities = 59/59 (100%), Positives = 59/59 (100%), Gaps = 0/59 (0%)
+ Frame = +2/+2
+
+Query  2    GKFVLLNKV*NLIVLVIVLKCVNVNIMNLVGWLVLFIICIKLLRLIFGNFLILLMIMLK  178
+            GKFVLLNKV*NLIVLVIVLKCVNVNIMNLVGWLVLFIICIKLLRLIFGNFLILLMIMLK
+Sbjct  2    GKFVLLNKV*NLIVLVIVLKCVNVNIMNLVGWLVLFIICIKLLRLIFGNFLILLMIMLK  178
+
+
+ Score = 124 bits (265),  Expect = 7e-34
+ Identities = 59/59 (100%), Positives = 59/59 (100%), Gaps = 0/59 (0%)
+ Frame = -2/-2
+
+Query  179  S*A*SLIESKNCQISIGVALCR**IVQASQRDS*C*RLRISTQSQVQ*DFIPC*AVQTC  3
+            S*A*SLIESKNCQISIGVALCR**IVQASQRDS*C*RLRISTQSQVQ*DFIPC*AVQTC
+Sbjct  179  S*A*SLIESKNCQISIGVALCR**IVQASQRDS*C*RLRISTQSQVQ*DFIPC*AVQTC  3
+
+
+ Score = 123 bits (264),  Expect = 1e-33
+ Identities = 59/59 (100%), Positives = 59/59 (100%), Gaps = 0/59 (0%)
+ Frame = +3/+3
+
+Query  3    ASLYCSTRYEISLYL*LC*NA*TSTL*ISLAGLYYSSSA*SYSD*YLAIF*FY**SCSR  179
+            ASLYCSTRYEISLYL*LC*NA*TSTL*ISLAGLYYSSSA*SYSD*YLAIF*FY**SCSR
+Sbjct  3    ASLYCSTRYEISLYL*LC*NA*TSTL*ISLAGLYYSSSA*SYSD*YLAIF*FY**SCSR  179
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 9752
+
+
+Query= m ppn repeatlater 2
+
+Length=180
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 4608
+
+
+Query= KCW99999 ppn repeatlater 3
+
+Length=180
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+KCW99999 ppn repeatlater 3                                            171     2e-48  1
+
+
+>KCW99999 ppn repeatlater 3
+Length=180
+
+ Score = 171 bits (369),  Expect = 2e-48
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+ Frame = +1/+1
+
+Query  1    RHFMFGKDEHCCWAHAWCFRIEFKNLWAQSENMCNQKDCLMSQPDKMCGCLPDVVCGMHT  180
+            RHFMFGKDEHCCWAHAWCFRIEFKNLWAQSENMCNQKDCLMSQPDKMCGCLPDVVCGMHT
+Sbjct  1    RHFMFGKDEHCCWAHAWCFRIEFKNLWAQSENMCNQKDCLMSQPDKMCGCLPDVVCGMHT  180
+
+
+ Score = 154 bits (331),  Expect = 3e-43
+ Identities = 59/59 (100%), Positives = 59/59 (100%), Gaps = 0/59 (0%)
+ Frame = -3/-3
+
+Query  178  YAYHKQHPADNHTFYPVETSDNLFDYTYFQIEPTDF*IQYENTKHEPNNNVHLYQT*ND  2
+            YAYHKQHPADNHTFYPVETSDNLFDYTYFQIEPTDF*IQYENTKHEPNNNVHLYQT*ND
+Sbjct  178  YAYHKQHPADNHTFYPVETSDNLFDYTYFQIEPTDF*IQYENTKHEPNNNVHLYQT*ND  2
+
+
+ Score = 148 bits (317),  Expect = 2e-41
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+ Frame = -1/-1
+
+Query  180  SMHTTNNIRQTTTHFIRLRHQTIFLITHIFRLSPQIFKFNTKTPSMSPTTMFIFTKHKMT  1
+            SMHTTNNIRQTTTHFIRLRHQTIFLITHIFRLSPQIFKFNTKTPSMSPTTMFIFTKHKMT
+Sbjct  180  SMHTTNNIRQTTTHFIRLRHQTIFLITHIFRLSPQIFKFNTKTPSMSPTTMFIFTKHKMT  1
+
+
+ Score = 138 bits (297),  Expect = 1e-38
+ Identities = 59/59 (100%), Positives = 59/59 (100%), Gaps = 0/59 (0%)
+ Frame = +2/+2
+
+Query  2    VILCLVKMNIVVGLMLGVFVLNLKICGLNLKICVIKKIV*CLNRIKCVVVCRMLFVVCI  178
+            VILCLVKMNIVVGLMLGVFVLNLKICGLNLKICVIKKIV*CLNRIKCVVVCRMLFVVCI
+Sbjct  2    VILCLVKMNIVVGLMLGVFVLNLKICGLNLKICVIKKIV*CLNRIKCVVVCRMLFVVCI  178
+
+
+ Score = 135 bits (289),  Expect = 2e-37
+ Identities = 59/59 (100%), Positives = 59/59 (100%), Gaps = 0/59 (0%)
+ Frame = +3/+3
+
+Query  3    SFYVW*R*TLLLGSCLVFSY*I*KSVGSI*KYV*SKRLSDVSTG*NVWLSAGCCLWYAY  179
+            SFYVW*R*TLLLGSCLVFSY*I*KSVGSI*KYV*SKRLSDVSTG*NVWLSAGCCLWYAY
+Sbjct  3    SFYVW*R*TLLLGSCLVFSY*I*KSVGSI*KYV*SKRLSDVSTG*NVWLSAGCCLWYAY  179
+
+
+ Score = 135 bits (289),  Expect = 2e-37
+ Identities = 59/59 (100%), Positives = 59/59 (100%), Gaps = 0/59 (0%)
+ Frame = -2/-2
+
+Query  179  VCIPQTTSGRQPHILSG*DIRQSF*LHIFSD*AHRFLNSIRKHQA*AQQQCSSLPNIK*  3
+            VCIPQTTSGRQPHILSG*DIRQSF*LHIFSD*AHRFLNSIRKHQA*AQQQCSSLPNIK*
+Sbjct  179  VCIPQTTSGRQPHILSG*DIRQSF*LHIFSD*AHRFLNSIRKHQA*AQQQCSSLPNIK*  3
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 4608
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/ppn/sn_repeatlater.fna).
+    Posted date:  Unknown
+  Number of letters in database: 360
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

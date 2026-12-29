@@ -1,0 +1,238 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
+      "search_target": {
+        "subjects": [
+          "r",
+          "KCW99999.2",
+          "q"
+        ]
+      },
+      "params": {
+        "expect": 1e-10,
+        "sc_match": 1,
+        "sc_mismatch": -2,
+        "gap_open": 0,
+        "gap_extend": 0,
+        "filter": "m;"
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "KCW99999.2",
+            "query_len": 360,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "q",
+                    "title": "ppn heldlookup q"
+                  }
+                ],
+                "len": 180,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 333.517,
+                    "score": 180,
+                    "evalue": 9.57395e-96,
+                    "identity": 180,
+                    "query_from": 1,
+                    "query_to": 180,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 180,
+                    "hit_strand": "Plus",
+                    "align_len": 180,
+                    "gaps": 0,
+                    "qseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "hseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "gb|KCW99999.2|KCNA",
+                    "accession": "KCW99999",
+                    "title": ""
+                  }
+                ],
+                "len": 360,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 333.517,
+                    "score": 180,
+                    "evalue": 9.57395e-96,
+                    "identity": 180,
+                    "query_from": 1,
+                    "query_to": 180,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 180,
+                    "hit_strand": "Plus",
+                    "align_len": 180,
+                    "gaps": 0,
+                    "qseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "hseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              },
+              {
+                "num": 3,
+                "description": [
+                  {
+                    "id": "r",
+                    "title": "ppn heldlookup r"
+                  }
+                ],
+                "len": 180,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 333.517,
+                    "score": 180,
+                    "evalue": 9.57395e-96,
+                    "identity": 180,
+                    "query_from": 1,
+                    "query_to": 180,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 180,
+                    "hit_strand": "Plus",
+                    "align_len": 180,
+                    "gaps": 0,
+                    "qseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "hseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 11,
+              "eff_space": 239763,
+              "kappa": 0.46,
+              "lambda": 1.28,
+              "entropy": 0.85
+            }
+          },
+          {
+            "query_id": "KCW99999.2",
+            "query_len": 360,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "q",
+                    "title": "ppn heldlookup q"
+                  }
+                ],
+                "len": 180,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 333.517,
+                    "score": 180,
+                    "evalue": 9.57395e-96,
+                    "identity": 180,
+                    "query_from": 1,
+                    "query_to": 180,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 180,
+                    "hit_strand": "Plus",
+                    "align_len": 180,
+                    "gaps": 0,
+                    "qseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "hseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "gb|KCW99999.2|KCNA",
+                    "accession": "KCW99999",
+                    "title": ""
+                  }
+                ],
+                "len": 360,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 333.517,
+                    "score": 180,
+                    "evalue": 9.57395e-96,
+                    "identity": 180,
+                    "query_from": 1,
+                    "query_to": 180,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 180,
+                    "hit_strand": "Plus",
+                    "align_len": 180,
+                    "gaps": 0,
+                    "qseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "hseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              },
+              {
+                "num": 3,
+                "description": [
+                  {
+                    "id": "r",
+                    "title": "ppn heldlookup r"
+                  }
+                ],
+                "len": 180,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 333.517,
+                    "score": 180,
+                    "evalue": 9.57395e-96,
+                    "identity": 180,
+                    "query_from": 1,
+                    "query_to": 180,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 180,
+                    "hit_strand": "Plus",
+                    "align_len": 180,
+                    "gaps": 0,
+                    "qseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "hseq": "TGGCAAGTTTGTACTGCTCAACAAGGTATGAAATCTCATTGTACTTGTGATTGTGTTGAAATGCGTAAACGTCAACATTATGAATCTCGTTGGCTGGCTTGTACTATTCATCATCTGCATAAAGCTACTCCGATTGATATTTGGCAATTTTTTGATTCTATTAATGATCATGCTCAAGAA",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 11,
+              "eff_space": 239763,
+              "kappa": 0.46,
+              "lambda": 1.28,
+              "entropy": 0.85
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

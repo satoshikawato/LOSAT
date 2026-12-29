@@ -39,7 +39,8 @@ def command(name):
             env[k] = t[len(k) + 1:]
         else:
             args.append(t)
-    return env, [binary, f[1], "-db", f[3], "-query", f[4], *args, "-outfmt", f[6]]
+    db = ["-subject", f[3][8:]] if f[3].startswith("subject:") else ["-db", f[3]]
+    return env, [binary, f[1], *db, "-query", f[4], *args, "-outfmt", f[6]]
 clean = lambda e: [l for l in e.splitlines() if not l.startswith(b"PROTO_SCOPE")]
 def one(name):
     base, f = rows[name]

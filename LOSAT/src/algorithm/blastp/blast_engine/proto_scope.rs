@@ -459,9 +459,7 @@ pub(super) fn hit_loads(
                 let load = answer
                     .filter(|_| !read.one_by_one || entry.loads)
                     .map(|answer| match answer {
-                        Some(answer) => {
-                            load(database, subject(entry.rank).expect("asked"), answer)
-                        }
+                        Some(answer) => load(database, subject(entry.rank).expect("asked"), answer),
                         None => Ok(HitLoad::Loaded),
                     });
                 (entry.place, entry.rank, load)

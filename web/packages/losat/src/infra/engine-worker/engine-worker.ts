@@ -67,6 +67,18 @@ async function moduleOf(source: ModuleSource) {
   return 'module' in source ? source : loadReactor(source.asset);
 }
 
+/** Gives the module of `source`, loaded once; after a load that failed, the next call loads it again. */
+function keptModule(source: ModuleSource): () => ReturnType<typeof moduleOf> {
+  let kept: ReturnType<typeof moduleOf> | undefined;
+  return () => {
+    if (kept !== undefined) return kept;
+    const loading = moduleOf(source);
+    kept = loading;
+    loading.catch(() => (kept = undefined));
+    return loading;
+  };
+}
+
 // Test builds: a page arms the next search of this worker to stop its instance at its first
 // output, as a trap in the engine would (web/app/tests/e2e/harness/engine.ts, stopDuringSearch).
 let stopAtOutput = false;
@@ -120,13 +132,13 @@ function init(command: EngineInit): void {
   // synchronous call into the engine before the lock was granted, so the Gateway did not wait for the lock during that
   // search, and a worker ended then left it "Searching" for good (line WQA's sweep, D2; its review, H1, 2026-11-19).
   previous = holdLife(webLocks(), command.lifeLock).then((held) => scope.postMessage({ type: 'life', generation: command.generation, held }));
-  let serial: ReturnType<typeof moduleOf> | undefined;
-  let threads: ReturnType<typeof moduleOf> | undefined;
+  const serial = keptModule(command.serial);
+  let threads: ReturnType<typeof keptModule> | undefined;
   const use = command.use === undefined ? undefined : new InstanceUse(command.use);
   runtime = new EngineRuntime({
-    serial: async () => (await (serial ??= moduleOf(command.serial))).module,
+    serial: async () => (await serial()).module,
     // The Gateway posts the threaded module before any command that needs it; without it the runtime runs serially and says why.
-    threads: () => (threadsSource === undefined ? Promise.reject(new Error(NO_THREADED_MODULE)) : (threads ??= moduleOf(threadsSource))),
+    threads: () => (threadsSource === undefined ? Promise.reject(new Error(NO_THREADED_MODULE)) : (threads ??= keptModule(threadsSource))()),
     builds: command.builds,
     use,
     ...(__LOSAT_TEST_HOOKS__ ? { beforeOutput: stopIfArmed, onUse: () => holdIfArmed(use) } : {}),

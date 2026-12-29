@@ -317,10 +317,10 @@ pub struct Outcome {
     pub hsps: Vec<HspRecord>,
     /// One entry per query record of the inputs, in their order (`HspRecord::q_idx`). `None` for
     /// a query that has no statistics: no valid context (no residues, all `N` or all `X`, masked
-    /// whole, or a translated query shorter than 3 letters), or not searched (it ends two letters
-    /// or more before its `-query_loc` interval starts, or NCBI searches no query of its batch).
-    /// With psiblast's rounds, round 1's (`rounds`). The statistics are those of the search that
-    /// `hsps` come from (`QueryStats`).
+    /// whole with `-soft_masking false`, or a translated query shorter than 3 letters), or not
+    /// searched (it ends two letters or more before its `-query_loc` interval starts, or NCBI
+    /// searches no query of its batch). With psiblast's rounds, round 1's (`rounds`). The
+    /// statistics are those of the search that `hsps` come from (`QueryStats`).
     pub query_stats: Vec<Option<QueryStats>>,
     /// One entry per query record of the inputs, in their order: the statistics of each of its
     /// rounds and whether they converged.
@@ -331,8 +331,9 @@ pub struct Outcome {
     /// outfmt 5 alone can have others: with a database and `-parse_deflines`, its search reads a
     /// query of an earlier query batch's id by that earlier record ([`run_collect`]). One text can
     /// stand twice in a query's list, as in its warning: that of a query read past the end of an
-    /// earlier query of the same id, about the message of `-matrix IDENTITY`. A warning that
-    /// belongs to no query (of the reader, an option or the database) is in `diagnostics` only.
+    /// earlier query of the same id, before and after the message of `-matrix IDENTITY`. A warning
+    /// that belongs to no query (of the reader, an option or the database) is in `diagnostics`
+    /// only.
     ///
     /// With `query_stats` they tell a query that was not searched from one searched without a hit:
     /// the first has no statistics, and its message, where NCBI has one, says why; the second has

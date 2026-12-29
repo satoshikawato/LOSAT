@@ -103,13 +103,17 @@ fn a_stop_in_each_word_finder_leaves_no_trace() {
         let a = fixture_sequence("LC738884.fasta");
         let b = fixture_sequence("LC741431.fasta");
         let short = case(&[part(&a, 0, 2_000)], &[part(&a, 0, 4_000)]);
+        // Masked subject letters are ranges that only the reference scan reads.
+        let mut masked = part(&a, 0, 4_000).to_vec();
+        masked[3_000..3_100].make_ascii_lowercase();
+        let masked = case(&[part(&a, 0, 2_000)], &[&masked]);
         let long = case(&[part(&a, 0, 20_000)], &[part(&b, 0, 20_000)]);
         // Batched extensions take a query of 262,144 letters or more in each frame.
         let genomes = [&a[..], &b, &a, &b].concat();
         let mut genomes = case(&[&genomes], &[part(&b, 0, 4_000)]);
         genomes.formats = &["6"];
         for (path, case, options) in [
-            ("reference scan", &short, &[][..]),
+            ("reference scan", &masked, &["-lcase_masking"][..]),
             ("one-hit scan", &short, &["-window_size", "0"][..]),
             ("scan", &long, &[][..]),
             #[cfg(target_arch = "x86_64")]

@@ -8938,6 +8938,11 @@ fn search_after_formatter(
                 if !start.hands_over(&error, &written, outputs) {
                     return Err(error);
                 }
+                #[cfg(test)]
+                {
+                    let signal = crate::utils::stop::current();
+                    crate::utils::stop::Stop::of(&signal).note("handed over");
+                }
                 // The blocks' state goes before the search of all queries.
                 drop((x_xml2_carries, x_records, x_scores));
                 super::x_query_blocks::x_reach_block_search(false);

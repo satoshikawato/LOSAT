@@ -34,7 +34,8 @@ fn cell_modes() -> Vec<XCellTest> {
     }
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if x_cross128_available() {
         modes.push(XDiagMode::W128);
@@ -48,7 +49,8 @@ fn cell_modes() -> Vec<XCellTest> {
     }
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if x_cross128_available() {
         modes.push(XCellTest::Cross128);
@@ -73,7 +75,8 @@ fn cell_runs() -> Vec<(XCellTest, usize)> {
         }
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         if mode == XCellTest::Cross128 {
             runs.push((mode, X_CROSS_TEST_CHUNK));
@@ -107,7 +110,8 @@ fn extend(query_offset: i32, subject_offset: i32, entry: &mut DiagStruct, diag_o
 /// has the kernel's instructions ([`cross_modes`]).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn run_cells_cross<Kn: XCrossKernel, const DEFER: bool, const CHUNK: usize, F>(
     table: &mut XDiagTable<'_>,
@@ -162,7 +166,8 @@ where
 /// candidates and the windows with a repeated entry counted.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn run_cells_cross_in<Kn: XCrossKernel, const DEFER: bool, F>(
     chunk: usize,
@@ -191,7 +196,8 @@ where
 /// LOSAT_X_BXCROSS128's, its calls deferred or not) with the instance of `chunk`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn run_cells_cross_with<F>(
     mode: XCellTest,
@@ -229,7 +235,8 @@ where
 /// each with its calls deferred (LOSAT_X_BXCROSSDEFER) and not.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn cross_modes() -> Vec<XCellTest> {
     cell_modes()
@@ -245,7 +252,8 @@ fn cross_modes() -> Vec<XCellTest> {
 /// ([`CrossCases`]).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn cross_splits(
     entries: &[DiagStruct],
@@ -289,7 +297,8 @@ fn run_cells(
         XCellTest::Diag(mode) => XCellTest::Diag(mode.in_range(test.diag_offset, length)),
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         cross => cross,
     };
@@ -299,7 +308,8 @@ fn run_cells(
     let mut buffer = Vec::new();
     #[cfg(not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )))]
     let _ = chunk;
     let mut table = XDiagTable::new(entries, mask);
@@ -313,13 +323,15 @@ fn run_cells(
         XCellTest::Cross { .. } => None,
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         XCellTest::Cross128 => None,
     };
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if diag_mode.is_none() {
         counted = run_cells_cross_with(mode, chunk, &mut table, test, cells, &mut candidate).0;
@@ -348,7 +360,8 @@ fn run_cells(
             }
             #[cfg(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             ))]
             XDiagMode::W128 => {
                 assert!(x_cross128_available());
@@ -810,7 +823,8 @@ fn run_cells_bf(
 /// ([`x_cell_w128`] with `bf`) over `cells`; checks its count of candidates.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn run_cells_w128_bf(
     entries: &mut [DiagStruct],
@@ -899,7 +913,8 @@ fn the_branch_free_per_hit_loop_equals_the_per_hit_loop() {
                 // hits of each cell.
                 #[cfg(any(
                     target_arch = "x86_64",
-                    all(target_arch = "wasm32", target_feature = "simd128")
+                    all(target_arch = "wasm32", target_feature = "simd128"),
+                    target_arch = "aarch64"
                 ))]
                 if x_cross128_available() {
                     let mut got = entries.clone();
@@ -938,7 +953,8 @@ where
     #[cfg_attr(
         not(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         )),
         expect(
             clippy::infallible_destructuring_match,
@@ -976,7 +992,8 @@ where
         }
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         XCellTest::Cross128 => {
             return match chunk {
@@ -1005,7 +1022,8 @@ where
     };
     #[cfg(not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )))]
     let _ = chunk;
     if branch_free {
@@ -1123,7 +1141,8 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
                     XCellTest::Diag(mode) => mode.in_range(start, span) == *mode,
                     #[cfg(any(
                         target_arch = "x86_64",
-                        all(target_arch = "wasm32", target_feature = "simd128")
+                        all(target_arch = "wasm32", target_feature = "simd128"),
+                        target_arch = "aarch64"
                     ))]
                     _ => true,
                 })
@@ -1382,7 +1401,8 @@ fn scans_of_the_table_of_u16_hits_equal_the_scans_of_the_table_of_i32_hits() {
             #[cfg_attr(
                 not(any(
                     target_arch = "x86_64",
-                    all(target_arch = "wasm32", target_feature = "simd128")
+                    all(target_arch = "wasm32", target_feature = "simd128"),
+                    target_arch = "aarch64"
                 )),
                 expect(
                     irrefutable_let_patterns,
@@ -1520,7 +1540,8 @@ fn scans_of_the_table_of_u16_hits_equal_the_scans_of_the_table_of_i32_hits() {
 // from the start of a list, into the padding at the end of the cells and of the overflow).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[test]
 fn the_cross_cell_test_on_u16_hits_equals_the_cell_tests_on_i32_hits() {
@@ -1746,7 +1767,8 @@ fn the_batch_check_sees_a_repeated_entry() {
 /// and the parts of `x_cross_window`, so that a test can require each case to occur.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[derive(Debug, Default)]
 struct CrossCases {
@@ -1773,7 +1795,8 @@ struct CrossCases {
 
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 impl CrossCases {
     /// Adds the cases of one subject's `cells`, whose reference calls are `calls`, with the
@@ -1851,7 +1874,8 @@ impl CrossCases {
 /// The reference's calls for `cells` from `entries` (the per-hit test).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn reference_calls(
     entries: &[DiagStruct],
@@ -1866,7 +1890,8 @@ fn reference_calls(
 /// the other half, so that every outcome of the test occurs.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn entries_near(seed: &mut u64, size: usize, s0: i32, test: XDiagTest) -> Vec<DiagStruct> {
     (0..size)
@@ -1891,7 +1916,8 @@ fn entries_near(seed: &mut u64, size: usize, s0: i32, test: XDiagTest) -> Vec<Di
 // and left for the end. Later cells hit the entries earlier cells and their candidates wrote.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[test]
 fn cross_batches_equal_the_per_hit_test_on_cells_of_every_size() {
@@ -1967,7 +1993,8 @@ fn cross_batches_equal_the_per_hit_test_on_cells_of_every_size() {
 // call's write is what the third reads). Both chunks run (64 drains every few cells).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[test]
 fn cross_batches_with_hits_of_one_diagonal_in_consecutive_cells() {
@@ -2043,7 +2070,8 @@ fn cross_batches_with_hits_of_one_diagonal_in_consecutive_cells() {
 /// 1` entries (the scan stops at its first assert).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn scan_cross_with_bounds(w128: bool, query_length: i32, entries: usize, mask: i32) {
     use crate::algorithm::tblastx::lookup::build_ncbi_lookup;
@@ -2121,7 +2149,8 @@ fn cross_scan_asserts_that_the_lookup_fits_the_table() {
 // whose panics abort, so this runs natively only).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[test]
 #[should_panic(expected = "needs every query offset at most the diagonal mask")]
@@ -2150,7 +2179,8 @@ fn cross_scan_asserts_that_the_mask_is_a_power_of_two_less_one() {
 // LOSAT_X_BXCROSS128: the 128-bit scan makes the same check (natively only, as above).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[test]
 #[should_panic(expected = "needs a diagonal mask of the form 2^k - 1")]
@@ -2258,7 +2288,8 @@ fn deferred_calls_meet_their_marker_and_a_stored_marker_is_a_value() {
 // from each lane ends at the first later lane whose coordinate a lane of the part holds.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[test]
 fn the_conflict_test_and_the_parts_follow_the_equal_lanes() {
@@ -2368,7 +2399,10 @@ fn the_cell_test_follows_the_cpu_and_the_switches() {
             (sse41, false, true, 2, per_hit),
         ]);
     }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    #[cfg(any(
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
+    ))]
     {
         let simd128 = XCellCpu {
             avx2: false,
@@ -2408,7 +2442,8 @@ fn the_cell_test_follows_the_cpu_and_the_switches() {
 // below, at and past it, up to i32::MAX (the sum wraps).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[test]
 fn the_query_offset_is_recovered_from_the_coordinate() {

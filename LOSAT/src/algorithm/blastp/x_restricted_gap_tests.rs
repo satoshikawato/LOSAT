@@ -10,7 +10,8 @@ fn runs_here(rows: XRows) -> bool {
         XRows::Avx2 => cpu_has_avx2(),
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         XRows::W128 => cpu_has_w128(),
     }
@@ -112,7 +113,8 @@ fn kernels() -> Vec<(XRows, bool)> {
     #[cfg_attr(
         not(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         )),
         expect(
             unused_mut,
@@ -126,7 +128,8 @@ fn kernels() -> Vec<(XRows, bool)> {
     }
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if cpu_has_w128() {
         kernels.push((XRows::W128, true));
@@ -139,7 +142,8 @@ fn kernels() -> Vec<(XRows, bool)> {
 /// start of a row whose best score is past it).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn w128_may_decline(m: BlastpScoreMatrix<'_>, go: i32, ge: i32, x: i32, best: i32) -> bool {
     let tables = x_score_tables(m).expect("tables");
@@ -163,7 +167,8 @@ fn assert_rows_result(
 ) {
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if rows == XRows::W128 && got.is_none() {
         assert!(
@@ -174,7 +179,8 @@ fn assert_rows_result(
     }
     #[cfg(not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )))]
     let _ = (rows, m, go, ge, x);
     assert_eq!(got, Some(want), "{case}");
@@ -299,7 +305,8 @@ const MATRICES: [BlastpScoreMatrix<'static>; 4] = [
 /// and the 128-bit rows (LOSAT_X_BPGAP128: SSSE3 and SSE4.1; wasm32 simd128).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn narrow_kernels() -> Vec<XRows> {
     let mut kernels = Vec::new();
@@ -319,7 +326,8 @@ fn narrow_kernels() -> Vec<XRows> {
 /// stopped at the 16-bit bound. Only for the rows of `narrow_kernels`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn narrow16(
     rows: XRows,
@@ -405,7 +413,8 @@ fn narrow16(
 #[cfg_attr(
     not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )),
     expect(
         unused_variables,
@@ -452,7 +461,8 @@ fn x_bpgap16_falls_back_past_the_16_bit_bound() {
                 );
                 #[cfg(any(
                     target_arch = "x86_64",
-                    all(target_arch = "wasm32", target_feature = "simd128")
+                    all(target_arch = "wasm32", target_feature = "simd128"),
+                    target_arch = "aarch64"
                 ))]
                 {
                     let mut first: Option<Option<(usize, usize, i32)>> = None;
@@ -491,7 +501,8 @@ fn x_bpgap16_falls_back_past_the_16_bit_bound() {
         }
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         if !narrow_kernels().is_empty() {
             assert!(
@@ -510,7 +521,8 @@ fn x_bpgap16_falls_back_past_the_16_bit_bound() {
 #[cfg_attr(
     not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )),
     expect(
         unused_variables,
@@ -540,7 +552,8 @@ fn x_bpgap16_matches_at_the_edges_of_its_costs() {
         check_seed(&q, &s, qs, ss, m, go, ge, x, &mut scratch);
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         ))]
         for rows in narrow_kernels() {
             let got = narrow16(rows, &q, 0, &s, 0, ql, sl, m, go, ge, x, true, &mut scratch);
@@ -556,7 +569,8 @@ fn x_bpgap16_matches_at_the_edges_of_its_costs() {
     }
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if !narrow_kernels().is_empty() {
         assert!(taken > 0 && declined > 0, "{taken} {declined}");
@@ -573,7 +587,8 @@ fn x_bpgap16_matches_at_the_edges_of_its_costs() {
 #[test]
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_bpgap128_rows_match_the_reference_and_the_avx2_rows() {
     if !cpu_has_w128() {
@@ -704,7 +719,8 @@ fn x_bpgap128_rows_match_the_reference_and_the_avx2_rows() {
 #[test]
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_bpgap128_layer_operations_match_their_definitions() {
     use crate::utils::xdrop_simd::arch::*;
@@ -1038,7 +1054,8 @@ fn x_bpgapband_arrays_hold_the_band_not_the_subject() {
         let held = |sc: &XRestrictedScratch| {
             #[cfg(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             ))]
             if rows == XRows::W128 {
                 return sc.h16[0].len();

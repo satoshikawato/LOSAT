@@ -7,7 +7,7 @@ cd "$fuzz"
 # LOSAT/.cargo/config.toml would put this crate's build in LOSAT/target.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$fuzz/target}"
 bin="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/readers"
-targets="seqdb_volume seqdb_lookup seqdb_tax seqdb_lists asn_document asn_pssm asn_archive asn_strategy asn_seq_entry defline_ber"
+targets="seqdb_volume seqdb_lookup seqdb_tax seqdb_lists seqdb_rps seqdb_gi_mask dbindex asn_document asn_pssm asn_archive asn_strategy asn_seq_entry defline_ber"
 # A hang, or an allocation that a damaged count sizes, is a finding. The time is wall time: the slowest
 # sound inputs known are an index file whose damaged count is near 2^31 (a bitmap of that many
 # sequences), 2 to 5 s alone and over 25 s on a machine with three busy threads per CPU, and an ASN.1

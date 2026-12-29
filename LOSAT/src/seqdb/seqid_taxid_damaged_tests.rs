@@ -25,7 +25,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
-use super::damaged_files_tests::{cases, copy_fixtures, name, Rng};
+use super::damaged_files_tests::{cases, cases_of, copy_fixtures, name, Rng, ROUNDS};
 use super::exercise_tests::{
     file_gis, read_isams, read_lists, read_lmdb_files, read_pigs, read_taxdb, read_tx, string_keys,
     taxsqlite_dir, IsamQueries, ID_LIST_FILES,
@@ -218,7 +218,20 @@ fn sqlite_header_page_count_past_the_file_is_an_error() {
 /// directory after each damage. Fails listing every case that panicked, every target with no
 /// seeded round in which all `opens` readers opened and gave something other than the intact
 /// files, and every target whose restored file reads otherwise than the intact one.
-fn sweep(
+pub(super) fn sweep(
+    tag: &str,
+    dir: &TempDir,
+    targets: &[&str],
+    opens: usize,
+    read: impl Fn(&Path, &mut Trace),
+) {
+    sweep_with((256, ROUNDS), tag, dir, targets, opens, read);
+}
+
+/// [`sweep`] with at most `cuts` cut lengths and `rounds` seeded rounds of each target
+/// ([`cases_of`]), for large files.
+pub(crate) fn sweep_with(
+    (cuts, rounds): (usize, usize),
     tag: &str,
     dir: &TempDir,
     targets: &[&str],
@@ -241,7 +254,7 @@ fn sweep(
         let orig = std::fs::read(&path).unwrap();
         let mut rng = Rng::seeded(&format!("{tag}/{target}"));
         let (mut seeded_opened, mut seeded_reached) = (0, 0);
-        for case in cases(&orig, &mut rng) {
+        for case in cases_of(&orig, &mut rng, cuts, rounds) {
             std::fs::write(&path, &case.bytes).unwrap();
             match catch_unwind(AssertUnwindSafe(&read_all)) {
                 Err(_) => problems.push(format!("{target}: {} panicked", case.describe())),

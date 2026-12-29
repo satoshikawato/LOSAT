@@ -320,7 +320,7 @@ fn key_of(ids: &'static [&'static str]) -> impl Fn(u32) -> SetKey {
             &mut |_| {},
         )
         .unwrap();
-        SetKey::Id(ids.into_iter().next().unwrap().unwrap())
+        SetKey::of_id(ids.into_iter().next().unwrap().unwrap())
     }
 }
 

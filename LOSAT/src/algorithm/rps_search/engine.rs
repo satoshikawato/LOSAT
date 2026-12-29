@@ -24,6 +24,7 @@ use super::wordfinder::{RpsWordParams, RpsWordScratch};
 use super::{RpsPastRows, RpsRows, RPS_K_MULT};
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
+use crate::algorithm::pssm_search::redo1::x_frame_seg::FrameSeg;
 use crate::algorithm::pssm_search::redo1::{RedoRun, SCALING_FACTOR};
 use crate::seqdb::rps::RpsVolumeFiles;
 use crate::stats::setup::ContextEffLengths;
@@ -107,6 +108,24 @@ pub(crate) struct RpsQuery<'a> {
     /// score block that the composition-based redo copies, which stays where the profile has no
     /// score frequencies.
     pub(crate) batch_kbp: KarlinParams,
+    /// The SEG intervals of the six frames, by context, for the composition-based redo
+    /// (`FrameSubject::segs`), from the batch's `RpsFrameSegs`. Empty for a protein query.
+    pub(crate) segs: &'a [FrameSeg],
+}
+
+/// The SEG intervals of a query batch's frames (`RpsQuery::segs`), six for each query, found when
+/// a redo first asks for them; the batch keeps them from volume to volume.
+pub(crate) struct RpsFrameSegs(Vec<FrameSeg>);
+
+impl RpsFrameSegs {
+    pub(crate) fn new(contexts: usize) -> Self {
+        Self(FrameSeg::for_contexts(contexts))
+    }
+
+    /// Those of the query `query` of the batch.
+    pub(crate) fn frames_of(&self, query: usize) -> &[FrameSeg] {
+        &self.0[query * NUM_FRAMES..][..NUM_FRAMES]
+    }
 }
 
 /// One context of a user query: a protein query's letters (frame 0) or one frame of a

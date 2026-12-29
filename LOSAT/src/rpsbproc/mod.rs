@@ -1778,6 +1778,8 @@ fn print_cluster_line(report: &mut Report, record: &Record, query: &DomQuery, da
     report.insert(b"\t-");
 }
 
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

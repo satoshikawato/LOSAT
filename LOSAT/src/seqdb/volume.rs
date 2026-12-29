@@ -329,6 +329,13 @@ impl Volume {
         &self.index
     }
 
+    /// Whether the volume has an index of Seq-ids (`SeqDb::has_seqid_index`).
+    pub(super) fn has_seqid_index(&self) -> bool {
+        ["og", "os", "si", "ni"]
+            .iter()
+            .any(|ext| with_extension(&self.base, self.index.seqtype, ext).is_file())
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
     // NCBI gives the volume the OIDs `[start, start + GetNumOIDs())`: none for a negative count
     // (a stored count of 2^31 or more), whose loops `0..GetNumOIDs()` run zero times and whose
@@ -1736,6 +1743,29 @@ impl Volume {
     /// Whether a read of a header of the volume failed since the last `take_header_read_failed`.
     pub(super) fn header_read_failed(&self) -> bool {
         self.header_read_failed.load(Ordering::Relaxed)
+    }
+
+    /// What a search changes in the volume, for a held database's later search
+    /// (`SeqDb::search_state`, `seqdb::held`): whether a read of a header failed. The other fields
+    /// are database data, set at the opening or read from the files at first use. Every field, so
+    /// that a new one is put in one kind before it builds.
+    pub(super) fn search_state(&mut self) -> &mut bool {
+        let Volume {
+            base: _,
+            index: _,
+            seq: _,
+            hdr: _,
+            opening: _,
+            defline_rule: _,
+            exclude_model: _,
+            alias_lines: _,
+            oid_mask_type: _,
+            memb_bit: _,
+            columns: _,
+            read_failure: _,
+            header_read_failed,
+        } = self;
+        header_read_failed.get_mut()
     }
 
     /// `header_read_failed`, cleared.

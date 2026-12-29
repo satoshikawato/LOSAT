@@ -7,8 +7,6 @@
 //! No NCBI counterpart: test plumbing.
 
 use std::collections::BTreeSet;
-use std::fmt::Debug;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use super::alias::SearchPath;
@@ -23,6 +21,7 @@ use super::taxdb::TaxDb;
 use super::volume::SequenceBlock;
 use super::{id_list, seqidlist};
 use super::{RebuildDna, SeqDb, SeqDbError, SeqType};
+use crate::read_trace_tests::{ErrorText, Trace};
 
 /// The most sequences read of a damaged database. The fixtures hold at most 30 (`alias_nested`).
 const MAX_ORDINALS: u32 = 64;
@@ -246,11 +245,6 @@ pub(crate) fn taxsqlite_dir() -> PathBuf {
 /// fixtures hold at most 14 OIDs (`tx`).
 const MAX_OIDS: u64 = 16;
 
-/// The text of an error, with the forms in which LOSAT reports it.
-trait ErrorText {
-    fn text(&self) -> String;
-}
-
 impl ErrorText for SeqDbError {
     fn text(&self) -> String {
         format!(
@@ -258,12 +252,6 @@ impl ErrorText for SeqDbError {
             self.ncbi_message(),
             self.ncbi_search_message()
         )
-    }
-}
-
-impl ErrorText for String {
-    fn text(&self) -> String {
-        self.clone()
     }
 }
 
@@ -283,55 +271,23 @@ impl ErrorText for TaxError {
     }
 }
 
-/// What the readers of one case gave: how many opened, and a digest (`DefaultHasher::new`, whose
-/// keys are fixed) of every value read and every error text.
-#[derive(Default)]
-pub(crate) struct Trace {
-    pub(crate) opened: usize,
-    digest: DefaultHasher,
-}
-
-impl Trace {
-    /// An opened reader, or `None` after adding the error to the digest.
-    fn open<T, E: ErrorText>(&mut self, result: Result<T, E>) -> Option<T> {
-        match result {
-            Ok(value) => {
-                self.opened += 1;
-                Some(value)
-            }
-            Err(error) => {
-                error.text().hash(&mut self.digest);
-                None
-            }
+/// The header record of each sequence of the database at `path` (its name without an extension),
+/// cut by the offsets of the index. The database is a good one.
+pub(crate) fn header_records(path: &Path, protein: bool) -> Vec<Vec<u8>> {
+    let seqtype = if protein {
+        SeqType::Protein
+    } else {
+        SeqType::Nucleotide
+    };
+    let db =
+        SeqDb::open(path.to_str().expect("a UTF-8 path"), seqtype).expect("the database opens");
+    let mut records = Vec::new();
+    for volume in &db.volumes {
+        for oid in 0..volume.num_oids() {
+            records.push(volume.header_bytes(oid).expect("the record reads"));
         }
     }
-
-    /// A reader that may be absent (`Ok(None)`, which is not counted as opened).
-    fn open_some<T, E: ErrorText>(&mut self, result: Result<Option<T>, E>) -> Option<T> {
-        match result {
-            Ok(None) => {
-                "absent".hash(&mut self.digest);
-                None
-            }
-            result => self.open(result).flatten(),
-        }
-    }
-
-    /// A value read, or the error, added to the digest.
-    fn read<T: Debug, E: ErrorText>(&mut self, result: Result<T, E>) {
-        match result {
-            Ok(value) => self.note(&value),
-            Err(error) => error.text().hash(&mut self.digest),
-        }
-    }
-
-    fn note<T: Debug + ?Sized>(&mut self, value: &T) {
-        format!("{value:?}").hash(&mut self.digest);
-    }
-
-    pub(crate) fn finish(&self) -> (usize, u64) {
-        (self.opened, self.digest.finish())
-    }
+    records
 }
 
 /// The ids of the lines of a string ISAM data file (`key 0x02 oid 0x0a`): about eight spread over

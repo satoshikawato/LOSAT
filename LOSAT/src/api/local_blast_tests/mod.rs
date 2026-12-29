@@ -17,6 +17,7 @@ mod outfmt13_14;
 mod phi;
 mod query_messages;
 mod scope_spans;
+mod several_formats;
 mod support;
 mod tblastn;
 mod tblastx;

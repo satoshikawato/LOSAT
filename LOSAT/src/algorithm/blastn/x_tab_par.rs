@@ -1233,7 +1233,6 @@ fn write_lines_on_pool(
 ) -> anyhow::Result<()> {
     let version = report_version();
     let mut lines = TabularLines::new(tab, &version);
-    let needs = tab.spec.needs();
     let budget = cut.window.saturating_mul(pool.threads().max(1));
     let warns = warnings.is_some();
     let mut pieces = field_pieces(tab, &lines, subjects, hit_lists, cut.piece, warns);
@@ -1256,7 +1255,7 @@ fn write_lines_on_pool(
         let Some(first) = window.first() else {
             break;
         };
-        if needs.joins_subjects(crate::blastinput::app::Program::Blastn) {
+        if tab.spec.scores.any() {
             // A query whose pieces began in the window before keeps its coverages.
             let carried = coverages
                 .pop()
@@ -1274,7 +1273,7 @@ fn write_lines_on_pool(
                 .collect();
             spanning.dedup();
             let made = map(pool, &spanning, &|&q_idx: &usize| match &hit_lists[q_idx] {
-                Some(hit_list) => query_coverage(tab, needs, q_idx, hit_list),
+                Some(hit_list) => query_coverage(tab, q_idx, hit_list, &mut Vec::new()),
                 // No hit list: the query's one piece makes no coverage.
                 None => Ok(Vec::new()),
             });

@@ -1022,7 +1022,7 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
             .item(0)
             .expect("one entry");
         let bioseq = Bioseq::of(entry.choice().1);
-        let setup = match check_setup_letters(bioseq, protein) {
+        let setup = match check_setup_letters(bioseq, bioseq, protein) {
             Ok(SubjectSetup::Read) => "ok".to_string(),
             Ok(SubjectSetup::Empty) => "empty".to_string(),
             Err(RenderError::Exception(e)) => String::from_utf8_lossy(e.get_msg()).into_owned(),

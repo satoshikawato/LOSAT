@@ -803,7 +803,7 @@ fn test_blast_redo_one_match_keeps_distinct_alignments_per_query_index() {
     fn test_get_range<'seq>(
         _matching_seq: &BlastCompoMatchingSequence<'seq>,
         subject_range: &BlastCompoSequenceRange,
-        orig_query: &BlastCompoQuerySequence<'_>,
+        orig_query: &BlastCompoQuerySequence,
         query_range: &BlastCompoSequenceRange,
         _query_words: Option<&[u64]>,
         _align: &BlastCompoAlignment,

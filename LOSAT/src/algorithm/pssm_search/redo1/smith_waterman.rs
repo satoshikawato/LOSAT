@@ -18,10 +18,10 @@
 //! (`SwMatchFailure`) live here so the default X-drop and RPS paths never see them.
 
 use super::{
-    early_termination, frame_range, frame_windows, link_redone, old_test_near_identical,
+    early_termination, frame_windows, link_redone, old_test_near_identical,
     preliminary_test_near_identical, range_between_sentinels, reap_contained, score_compare,
-    take_preliminary_matches, window_composition, Align, FrameSubject, PssmRedo1, RedoMatch,
-    RedoRun, Redone, RedoneHeaps, SCALING_FACTOR,
+    take_preliminary_matches, window_composition, window_letters, Align, FrameSubject, PssmRedo1,
+    RedoMatch, RedoRun, Redone, RedoneHeaps, SCALING_FACTOR,
 };
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::{
@@ -572,12 +572,12 @@ impl RedoMatch<'_> {
     /// subject with a position-based matrix, `frame_windows`). Each window is redone alone: the
     /// near-identical test of its first alignment `window->align` (`s_preliminaryTestNearIdentical`
     /// with the window's HSP count; the old test where the cutoff is 0,
-    /// `RedoRun::without_valid_context`), its frame's range (`frame_range`, SEG unless near
+    /// `RedoRun::without_valid_context`), its frame's range (`window_letters`, SEG unless near
     /// identical, NCBI's `NULL` for `subject_maybe_biased`), the composition of the window around
     /// that alignment (`s_GetComposition`, `window_composition`) and the adjustment
     /// (`Blast_AdjustScores`; a window without a true amino acid makes no alignment), the forbidden
     /// ranges cleared and the round loop on the window's letters (`subject.data` after the zero
-    /// byte that `frame_range` writes before the window, `subject.length` its `end - begin`).
+    /// byte before the window, `subject.length` its `end - begin`).
     /// The alignments are shifted by the window's start and take its frame
     /// (`s_NewAlignmentUsingXdrop`). All windows prepend to the match's one
     /// list (`alignments[query_index]`), and the heap is asked only while that list is empty.
@@ -613,16 +613,18 @@ impl RedoMatch<'_> {
                 old_test_near_identical(query_length as i32, hspcnt, &window_align)
             };
             let mut subject_maybe_biased = true;
-            let subject_data = frame_range::<SwFrameRedo>(
+            let subject_data = window_letters::<SwFrameRedo>(
                 run,
                 subject,
+                frames.segs,
                 window,
+                order.iter().map(|&k| &hsps[k]),
                 &window_align,
                 near_identical,
                 &mut subject_maybe_biased,
             );
             let subject_composition =
-                window_composition::<SwFrameRedo>(&subject_data, window, &window_align);
+                window_composition::<SwFrameRedo>(subject_data.bytes(), window, &window_align);
             if run.query_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0 {
                 continue;
             }
@@ -660,12 +662,11 @@ impl RedoMatch<'_> {
             if window.end < window.begin {
                 return Ok(None);
             }
-            // `frame_range`'s buffer holds the frame's letters from byte 1 and a zero byte before
-            // the window (`buffer[begin]`): NCBI's `seqData->data` after the fit, whose byte before
-            // `ALIGN_EX` reads.
+            // The window's letters after a zero byte: NCBI's `seqData->data` after the fit, whose
+            // byte before `ALIGN_EX` reads.
             let rows = &run.matrix.rows;
-            let window_letters = SwWindow {
-                subject_from_sentinel: &subject_data[window.begin as usize..],
+            let sw_window = SwWindow {
+                subject_from_sentinel: subject_data.bytes(),
                 subject_length: (window.end - window.begin) as usize,
                 query_length,
                 rows: |pos| &rows[pos],
@@ -686,14 +687,14 @@ impl RedoMatch<'_> {
             let (matrix, gap, x_dropoff) = (&run.matrix, &mut run.scratch, run.x_dropoff);
             let (gap_open, gap_extend) = (run.gap_open, run.gap_extend);
             let redone = smith_waterman_redo_window(
-                &window_letters,
+                &sw_window,
                 significance,
                 query_had_none,
                 |evalue, score| heap.would_insert(evalue, score, oid),
                 |query, subject_span, score| {
                     pssm_sw_xdrop_traceback(
                         matrix,
-                        window_letters.subject_from_sentinel,
+                        sw_window.subject_from_sentinel,
                         query,
                         subject_span,
                         gap_open,

@@ -18,6 +18,7 @@
 //! with LOSAT's refusal (`refusals::Refusal`) at the point where NCBI meets it.
 
 use std::ffi::OsStr;
+use std::hash::Hasher;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -2003,14 +2004,20 @@ fn setup_subjects(
 }
 
 /// Whether two of the Seq-ids `ids` have one handle (or two of one hash): elsewhere each id has one
-/// holder. The handles are made only of ids that share a key of `CSeq_id::Match`, which is cheaper
-/// to make, as two ids of one handle do; but a PDB id's match key keeps the letter case of the
-/// molecule that its handle leaves out, so its key is its handle's.
+/// holder. The handles are made only of ids that share a cheaper key, as two ids of one handle do:
+/// one of `CSeq_id::Match`, but for a PDB id, whose match key keeps the letter case of the molecule
+/// that its handle leaves out, the molecule without case and the chain.
 fn handles_repeat<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> bool {
     let mut keys = Vec::with_capacity(ids.size_hint().0);
     for id in ids {
-        if matches!(id, ParsedSeqId::Pdb(_)) {
-            with_handle_key(id, |handle| keys.push((hash_handle_bytes(handle), id)));
+        if let ParsedSeqId::Pdb(pdb) = id {
+            let mut key = FxHasher::default();
+            pdb.mol
+                .iter()
+                .for_each(|letter| key.write_u8(letter.to_ascii_uppercase()));
+            let chain = [pdb.chain.unwrap_or_default() as u8];
+            key.write(pdb.chain_id.as_deref().unwrap_or(&chain));
+            keys.push((key.finish(), id));
         } else {
             match_keys_hashed::<FxHasher>(id, |key| keys.push((key, id)));
         }

@@ -98,7 +98,7 @@ Any of `windowmasker`'s four counts formats (optimized binary, binary, optimized
 | `OBJECTS_SEQ_DESCR_ALLOW_EMPTY` (any value, archive input) | `rpsbproc` | Alters object-stream reading. |
 | `NCBI_CONFIG_*` other than `NCBI_CONFIG_PATH` and the entries above | Every program (stops at startup) | Unsupported NCBI configuration entries. |
 
-**Matrix files:** non-built-in `-matrix` names (ungapped `tblastx`, and `blastx`/`blastp`/`tblastn` `-ungapped -comp_based_stats 0`) are checked in upper case under `NCBI_DATA_PATH`, `[NCBI] Data`, `BLASTMAT`, `BLASTMAT/nt` and `./data`: readable files are refused before searching; missing/unreadable files fail with `Unknown error code -1`.
+**Matrix files:** non-built-in `-matrix` names (ungapped `tblastx`, and `blastx`/`blastp`/`tblastn` `-ungapped -comp_based_stats 0`) are checked in upper case under `NCBI_DATA_PATH`, `[NCBI] Data`, `BLASTMAT`, `BLASTMAT/nt` and `./data`. A found file is read as NCBI reads it: a well-formed matrix is refused (exit status 1, after earlier batch reports) for a query batch with a query that can be scored (where NCBI BLAST+ 2.17.0 crashes), while a batch in which no query can be scored gives NCBI's result (no hits and NCBI's warning, exit status 0; XML and JSON formats: `unsupported score matrix`, exit status 3). A file that is not a well-formed matrix gives NCBI's `Unknown error code 2` (exit status 3); missing/unreadable files fail with `Unknown error code -1` (exit status 3).
 
 ## Variables that LOSAT does not read
 

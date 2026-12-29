@@ -45,6 +45,7 @@ pub mod filter;
 pub(crate) mod find;
 pub mod gi_mask;
 pub mod header;
+pub(crate) mod held;
 pub(crate) mod id_list;
 pub mod index;
 pub mod isam;
@@ -1539,8 +1540,9 @@ pub struct NameRecord {
 }
 
 /// The openings of a name alone for its record (`SeqDb::read_name_records`) in this process,
-/// which a test of a call's openings counts in a child process of its own (line RG-XT item X7-2h
-/// V1: a call opens each name of its `-db` list once per search).
+/// which a test of a call's openings counts in a child process of its own: each name of a `-db`
+/// list once per opened database (line RG-XT item X7-2h V1), so once per call where the call's
+/// searches read one held database (line LIB-SESSION `Held`, `seqdb::held`).
 #[cfg(test)]
 pub(crate) static NAME_OPENINGS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -1965,11 +1967,13 @@ pub struct SeqDb {
     /// negative.
     mt_stop_at_negative: bool,
     /// Whether a reader read the title of a reported sequence that holds a byte outside
-    /// ' ' ..= '~' (`SeqDb::note_replaced_title`): only then are the reads of NCBI's caches of
-    /// header records and of released blobs modelled (`title_caches`).
+    /// ' ' ..= '~' (`SeqDb::note_replaced_title`): only then are the reads of NCBI's cache of
+    /// header records modelled, and those of its cache of released blobs asked (`title_caches`).
     replaced_titles: AtomicBool,
-    /// The models of those caches ([`TitleCaches`]), made at their first use, from the first read
-    /// of such a title on: a run without one holds no model, only this pointer.
+    /// The models of those caches ([`TitleCaches`]), made at their first use: the first read of
+    /// such a title, or the first batch whose loads are noted before one (`SeqDb::note_prefetch`,
+    /// not in outfmt 5).
+    /// A run without either holds no model, only this pointer.
     title_caches: std::sync::Mutex<Option<Box<TitleCaches>>>,
     /// Whether a batch's prefetch loaded its subjects before that model started
     /// (`SeqDb::note_unmodelled_prefetch`).
@@ -2033,14 +2037,48 @@ struct Release {
     /// Whether it holds `subjects` all: no release after it pushed out some, which ones LOSAT
     /// does not know, and none of them was asked again while some may be out.
     whole: bool,
+    /// Whether `subjects` may repeat a subject ([`BlobCache::note`]).
+    repeats: bool,
 }
 
 impl BlobCache {
+    /// [`BlobCache::batch`] of the subjects `reads` (repeats allowed), none of whose titles posts,
+    /// for a batch whose answers no one asks: the same releases after it. A release of more
+    /// subjects than the cache keeps pushes out every older one, whichever of its subjects the
+    /// cache held, so such a batch takes no lookup.
+    fn note(&mut self, reads: Vec<u32>) {
+        let mut distinct = Vec::with_capacity(RELEASED_BLOBS + 1);
+        for &ordinal in &reads {
+            if !distinct.contains(&ordinal) {
+                distinct.push(ordinal);
+                if distinct.len() > RELEASED_BLOBS {
+                    self.started = true;
+                    self.unmodelled = 0;
+                    self.releases.clear();
+                    self.releases.push_back(Release {
+                        subjects: reads,
+                        kept: RELEASED_BLOBS,
+                        whole: false,
+                        repeats: true,
+                    });
+                    return;
+                }
+            }
+        }
+        let subjects: Vec<_> = distinct.iter().map(|&ordinal| (ordinal, false)).collect();
+        self.batch(&subjects, false);
+    }
+
     /// [`SeqDb::batch_blobs`]; `unmodelled`: `SeqDb::note_unmodelled_prefetch`.
     fn batch(&mut self, subjects: &[(u32, bool)], unmodelled: bool) -> Vec<BlobHeld> {
         if !self.started {
             self.started = true;
             self.unmodelled = if unmodelled { RELEASED_BLOBS } else { 0 };
+        }
+        for release in self.releases.iter_mut().filter(|release| release.repeats) {
+            release.subjects.sort_unstable();
+            release.subjects.dedup();
+            release.repeats = false;
         }
         let states = subjects
             .iter()
@@ -2054,6 +2092,7 @@ impl BlobCache {
             subjects: subjects.iter().map(|&(ordinal, _)| ordinal).collect(),
             kept: subjects.len(),
             whole: true,
+            repeats: false,
         });
         let mut excess = (self.unmodelled + self.releases.iter().map(|r| r.kept).sum::<usize>())
             .saturating_sub(RELEASED_BLOBS);
@@ -2528,8 +2567,9 @@ impl SeqDb {
     /// (BLASTN's mixer reads them for its first size before the search,
     /// `algorithm::common::database::names_total_length`) keeps the first's records. A `-db` list
     /// of several names is then not opened again: the first read's lines come again (one opening
-    /// of each name per search; line RG-XT item X7-2h V1). The database of one name meets the
-    /// errors of its walks again where a list was applied since. A read of another `name` or
+    /// of each name per opened database; line RG-XT item X7-2h V1), also for each later search
+    /// that reads a held database (`seqdb::held`). The database of one name meets the errors of
+    /// its walks again where a list was applied since. A read of another `name` or
     /// `masks` after one that ended well is LOSAT's internal error (a panic): no search does it.
     ///
     /// The read takes `&self`: NCBI's formatter makes it where the search holds its database
@@ -4286,7 +4326,8 @@ impl SeqDb {
     /// refusal of several volumes (`SearchProfiles::DomainDatabase`).
     /// Blastn's `-filtering_db` repeat database opens after this and before the threads start; its
     /// files and the search's own database's are never open at the same time in the first query
-    /// batch, so the table holds the larger of their two rooms, not their sum
+    /// batch, or lie below the room where an earlier search of a held database opened them, so the
+    /// table holds the larger of their two rooms, not their sum
     /// (`RepeatFilter::open_before_threads`).
     /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
     /// masks' files).
@@ -5937,6 +5978,24 @@ impl SeqDb {
         state.ended = self.scope_utf8_ended.swap(state.ended, Relaxed);
     }
 
+    /// The state that `swap_utf8_run` swaps, as it is now (`SeqDb::search_state`).
+    fn utf8_run_state(&self) -> Utf8RunState {
+        use std::sync::atomic::Ordering::Relaxed;
+        // Every field, so that a new one is decided here; `restart_utf8_loads` clears `answers`.
+        let Utf8Post {
+            posted,
+            claimed,
+            archive_posted,
+            answers: _,
+        } = &*self.utf8_post;
+        Utf8RunState {
+            posted: posted.load(Relaxed),
+            claimed: claimed.load(Relaxed),
+            archive_posted: archive_posted.load(Relaxed),
+            ended: self.scope_utf8_ended.load(Relaxed),
+        }
+    }
+
     /// Notes that a reader read a title that holds a byte outside ' ' ..= '~' (a reported
     /// sequence's, `algorithm::common::database::HeaderReader`; a failed read's,
     /// `ErrorAfterBatchReports::title_posts`): the reads of NCBI's cache of header records are modelled from here
@@ -6069,11 +6128,12 @@ impl SeqDb {
     /// them all at once into the data source's cache of [`RELEASED_BLOBS`], in an order that comes
     /// from the addresses of NCBI's objects (`ResetDS`), and the cache drops its oldest while it
     /// holds more. A subject that the cache held leaves it (`x_SetLock`). The model starts at the
-    /// first batch whose title posts were asked (`replaced_titles`): a subject whose title posts
-    /// was never loaded before it, any other may be held where a batch before prefetched
-    /// (`note_unmodelled_prefetch`). In a run whose formatter keeps its scope
-    /// (`set_formatter_keeps_scope`: BLAST XML), the prefetch links what it loads to that scope,
-    /// which no batch resets: a subject loaded once is held to the run's end.
+    /// first batch whose title posts were asked (`replaced_titles`), or at the first batch noted
+    /// (`note_prefetch`): a subject whose title posts was never loaded before the first asked, any
+    /// other may be held where a batch before prefetched (`note_unmodelled_prefetch`). In a run
+    /// whose formatter keeps its scope (`set_formatter_keeps_scope`: BLAST XML), the prefetch
+    /// links what it loads to that scope, which no batch resets: a subject loaded once is held to
+    /// the run's end.
     pub fn batch_blobs(&self, subjects: &[(u32, bool)]) -> Vec<BlobHeld> {
         let unmodelled = self
             .unmodelled_prefetch
@@ -6086,6 +6146,32 @@ impl SeqDb {
                 caches.blobs.batch(subjects, unmodelled)
             }
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2326-2369
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:622-648
+    /// [`SeqDb::batch_blobs`] of a batch before the first title that posts (`replaced_titles`),
+    /// which asks for no answer: the subjects of its Seq-aligns `reads` (repeats allowed), which
+    /// its prefetch loads. A later batch whose title posts then finds them as NCBI's caches hold
+    /// them. BLASTP's batches come here where a call of the run searches one of them
+    /// (`BlastpArgs::one_query_batch`); the batches of a run that read their titles in one call
+    /// find `replaced_titles` before the first. A run whose formatter keeps its scope
+    /// (`set_formatter_keeps_scope`) would hold every load to its end, and none of its batches asks
+    /// after a noted one (`api::run_batches` writes outfmt 6): its loads are not kept, but noted as
+    /// ones that no model saw (`note_unmodelled_prefetch`).
+    pub fn note_prefetch(&self, reads: impl Iterator<Item = u32>) {
+        if self.formatter_keeps_scope {
+            return self.note_unmodelled_prefetch();
+        }
+        self.with_title_caches(|caches| caches.blobs.note(reads.collect()))
+    }
+
+    /// Whether the models of NCBI's caches are made (`title_caches`).
+    #[cfg(test)]
+    pub(crate) fn has_title_caches(&self) -> bool {
+        (self.title_caches.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
     }
 
     /// Notes that a reader met a reported sequence whose Seq-align id the lookup gives first to

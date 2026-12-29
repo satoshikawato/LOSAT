@@ -511,6 +511,7 @@ export LOSAT_X_QPREPPAR=1
 export LOSAT_X_QSTREAM=1
 export LOSAT_X_REDOCONTAINIDX=1
 export LOSAT_X_RPSPAIR=1
+export LOSAT_X_RPSSEGONCE=1
 export LOSAT_X_RPTSTREAM=1
 export LOSAT_X_SEEDCOMPACT=1
 export LOSAT_X_SEEDPIECE=1
@@ -6824,6 +6825,21 @@ Scheduling (each value computed by one thread with the original function; order 
   and of `=0` equal, the counter above zero by default). Evidence (#2361; instructions against dev, release builds, one
   thread, the first 40 queries of the long inputs): rpsblast x0.936 to x0.957, rpstblastn x0.925 to x0.995, `=0`
   x1.0000 on every row.
+- `LOSAT_X_RPSSEGONCE=1` rpstblastn (speed; in the strict set from the pull request that added it, 2026-12-29; `=0`
+  turns it off) the composition-based redo (X-drop and `-use_sw_tback`) runs SEG once for each frame of a query, over
+  all profiles and database volumes (`pssm_search/redo1/x_frame_seg.rs` `FrameSeg`, kept by the query batch), and a
+  window copies only the letters the redo reads (`window_range`). `=0` runs `frame_range` for each window: a zeroed
+  buffer of the length of all translated frames (six; three with `-strand plus|minus`), the whole frame's letters
+  and SEG on them, as NCBI does. The near-identical test still decides whether a window is masked. Class `always`
+  (no `x_reach!`); with `LOSAT_X_STATS` the line `[X_STATS] RPSSEGONCE seg_runs=N window_copies=M` at exit
+  counts the frames SEG ran on and the copies made for windows (one more each time the near-identical test changes
+  between a window's alignments; no line with `=0`).
+  Tests: unit `a_windows_copy_is_the_frame_ranges_wherever_the_redo_reads`, `seg_finds_the_same_with_o_and_j_as_x`,
+  `a_frames_intervals_are_the_union_of_segs`; `tests/rps_seg_once.rs` (default against `=0`, SEG runs of one and of
+  three volumes). Evidence (#2488; wall time on CDD, default against `=0` of one release build, the same reports):
+  a 1 Mb query at 16 threads 249.8 -> 88.4 s (one run each), a 300 kb query at 16 threads 42.1 -> 29.6 s (two runs
+  each), a 5 kb query at one thread 3.45 -> 3.47 s (no change); peak memory 356,084 -> 338,684 KiB for the 1 Mb query,
+  the same for the others.
 - `LOSAT_X_REDOCONTAINIDX=1` blastp, blastx and tblastn (speed; in the strict set from the pull request that added
   it, 2026-10-25; `=0` turns it off; `core/composition_adjustment/x_align_index.rs` `x_contains`, `x_add_distinct`,
   `x_finish`, used by `redo_alignment.rs` `blast_redo_one_match_with_workspace_queries_and_matrix`): the

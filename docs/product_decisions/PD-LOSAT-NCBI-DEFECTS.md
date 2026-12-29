@@ -6681,12 +6681,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   loaded sequences; it names the first query of the batch that has a holder (rows `db.x72c.dl.r38_sd.f15` and
   `db.x72c.dl.r38_sr_i0.f15`, where two queries whose Seq-ids match share one report and the refusal follows the prolog;
   review 38 A1; decision XT-X7-2c-20). With `-show_domain_hits`, NCBI's scope asks the domain
-  database's loader first, and nothing records its loads or the `-db` sequences that the domain reports load for the
-  Seq-align ids that the domain database's loader does not give: in a run of one batch, before the search, LOSAT
-  refuses a query whose id (or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ) is held by a sequence of the domain
-  database that its loader does not serve (`Unsure::DomainLoaded`; rows `db.x72c.dl.f1d_g2a.f15` and
-  `db.x72c.dl.f1d_g2b.f15`) and one held by a sequence of `-db` that `-db`'s loader does not serve
-  (`Unsure::DomainReports`; no existing row changed); a run of several batches refuses before the search in any case
+  database's loader first. In a run of one batch LOSAT records that loader's loads (the domain sections' kept sequences other than those that every reporting query's scope finds as a query, the `-db` subjects whose ids it kept, the sequences that the batch's asks loaded), but none of the `-db`
+  sequences that the domain reports load for the Seq-align ids that the domain database's loader does not give, and it refuses, at the end of the batch, a query whose id (or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ) is held by a sequence of the domain database that its loader does not serve where those loads hold a domain database sequence, other than the one that the loader gives for the id, that holds the id or one that the search takes as the same (`Unsure::DomainLoaded`; row
+  `db.x72c.dl.f1d_g2a.f15` after the prolog, row `db.x72c.dl.f1d_g2b.f15` after the first query's report, NCBI's first
+  3897 bytes; where they do not, NCBI's scope asks `-db` and LOSAT writes NCBI's output, decision PS-FQBO3-L-2 of
+  `PD-LOSAT-DATABASE-SEARCH`); and, before the reports, after the domain search, one held by a sequence of `-db` that `-db`'s loader does not serve (`Unsure::DomainReports`; no existing row changed); a run of several batches refuses before the search in any case
   (`Unsure::OtherBatch`). These are over-refusals (the whole run's loads count, not only those before the report, and
   the record also holds `-db` sequences that the domain reports show from the domain database): they are refusals, never
   silent output. The follow-up of line DBID (item dlzmid, after `Scope::loads()`) writes NCBI's answer instead.

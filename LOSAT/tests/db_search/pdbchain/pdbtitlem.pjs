@@ -1,0 +1,23 @@
+{
+  "version": "1.2",
+  "dbname": "pdbtitlem",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pdbtitlem",
+  "number-of-letters": 200,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-28T08:22:00",
+  "number-of-volumes": 1,
+  "bytes-total": 534,
+  "bytes-to-cache": 282,
+  "files": [
+    "pdbtitlem.phr",
+    "pdbtitlem.pin",
+    "pdbtitlem.pnd",
+    "pdbtitlem.pni",
+    "pdbtitlem.pog",
+    "pdbtitlem.psd",
+    "pdbtitlem.psi",
+    "pdbtitlem.psq"
+  ]
+}

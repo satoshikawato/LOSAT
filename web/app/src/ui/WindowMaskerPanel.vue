@@ -7,6 +7,8 @@
 import { computed, ref, watch } from 'vue';
 import type { CountsLoader } from '../application/counts';
 import type { Coordinator } from '../application/coordinator';
+import type { EngineDownloads } from '../application/engine-downloads';
+import type { Store } from '../application/store';
 import type { ToolDraft } from '../application/tool-draft';
 import { changedToolOptionsCount, toolValidationSummary } from '../domain/tool-argv';
 import {
@@ -24,6 +26,7 @@ import ParameterForm from './ParameterForm.vue';
 import ToolInputs from './ToolInputs.vue';
 import ToolRunBar from './ToolRunBar.vue';
 import ToolRunFiles from './ToolRunFiles.vue';
+import { useEngineWait } from './useEngineWait';
 import { useStore } from './useStore';
 
 const props = defineProps<{
@@ -32,6 +35,7 @@ const props = defineProps<{
   counts: CountsLoader;
   /** Whether the tab is shown: the tool panels stay in the page, hidden, while another tab is (AppView). */
   shown: boolean;
+  engineDownloads?: Store<EngineDownloads>;
 }>();
 
 const emit = defineEmits<{ submitted: [runId: string] }>();
@@ -45,6 +49,8 @@ const describeState = computed(() => {
   if (state.value.description !== undefined) return 'ready';
   return state.value.descriptionError === undefined ? 'loading' : 'failed';
 });
+/** What the form waits for of the engine, in the row of Run LOSAT that was pressed last, where its message goes. */
+const engineWait = useEngineWait('tool', props, () => describeState.value === 'loading');
 
 const stageSummary = computed(() => windowMaskerStageSummary(state.value.stage, state.value.description));
 
@@ -179,6 +185,7 @@ watch(
       :command-words="commandWords"
       :takes-value="takesValue"
       command-test-id="wm-command"
+      :engine-wait="messageBelow ? undefined : engineWait"
       @run="submit('top')"
     />
 
@@ -230,6 +237,7 @@ watch(
           button-test-id="wm-run-losat-bottom"
           :command-words="commandWords"
           :takes-value="takesValue"
+          :engine-wait="messageBelow ? engineWait : undefined"
           @run="submit('bottom')"
         />
         <p v-if="state.message && messageBelow" class="error" data-testid="wm-message">{{ state.message.text }}</p>

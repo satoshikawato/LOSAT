@@ -46,7 +46,8 @@ fn with_len(mut table: Vec<u32>, len: usize) -> Vec<u32> {
 
 // A keep takes back the table with the most room, gives its start out to builds of no more cells,
 // each cell 0 whatever earlier builds left there, writes nothing past the build's cells, and frees
-// the table for a longer build, which takes a fresh zeroed one (the keep's growth: nothing is copied), with room for a CSR's `offsets`.
+// the table for a longer build, which takes a fresh zeroed one (the keep's growth: nothing is
+// copied), with room for a CSR's `offsets`.
 #[test]
 fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     let keep = Keep::default();
@@ -139,6 +140,7 @@ fn a_csr_build_takes_the_kept_table_where_it_has_room() {
     keep.give_back(table);
     let table = keep.take_buffer(8);
     assert_eq!(table.as_ptr(), ptr, "room for the build: the kept table");
+    assert!(table.is_empty(), "without its old values");
     let mut offsets = super::super::x_dc_csr::x_offsets_buffer(table, 4);
     assert_eq!(offsets.as_ptr(), ptr, "the kept allocation");
     offsets.extend([1, 2, 0, 4]);
@@ -313,10 +315,11 @@ fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
 // a row through one keep, one after another and on pools of 2 and 5 threads (the pool fill
 // with `Kept::Resident` or, on a fresh table, `Kept::Later`; the prefault round has its own
 // tests, `x_mb_lookup_once_tests.rs`): every build equals the same build on a fresh table, every
-// build of no more cells than the kept table has room for takes it (filled by earlier builds). With LOSAT_X_MB24 the newest-first tables of 4^12
-// cells take the words of their 3-byte heads, fewer than 4^12. With LOSAT_X_BNCSRPACK a
-// newest-first table of 4^8 to 4^11 cells is CSR at any size, so those tables are built in
-// reading order here, which keeps their chains (the switch off builds them newest first too).
+// build of no more cells than the kept table has room for takes it (filled by earlier builds). With
+// LOSAT_X_MB24 the newest-first tables of 4^12 cells take the words of their 3-byte heads, fewer
+// than 4^12. With LOSAT_X_BNCSRPACK a newest-first table of 4^8 to 4^11 cells is CSR at any size,
+// so those tables are built in reading order here, which keeps their chains (the switch off builds
+// them newest first too).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

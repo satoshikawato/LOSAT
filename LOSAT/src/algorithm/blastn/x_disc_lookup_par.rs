@@ -1900,9 +1900,10 @@ fn csr_on_pool_steps(
         SharedBuckets::new(&mut set1, parts),
     ];
     // As `csr_on_pool`'s (EXPERIMENT LOSAT_X_MBLUTKEEP: `x_offsets` is the batch loop's kept table,
-    // a fresh buffer of the keep or an empty vector; EXPERIMENT LOSAT_X_CSRQSKEEP: `x_qs` its kept `qs` or `None`, no NCBI
-    // counterpart: the place steps write each of the places `0 .. n_words` once, as there, and
-    // LOSAT_X_DCQSAHEAD's ahead reads only bring lines in, so a kept `qs` needs no zeroing).
+    // a fresh buffer of the keep or an empty vector; EXPERIMENT LOSAT_X_CSRQSKEEP: `x_qs` its kept
+    // `qs` or `None`, no NCBI counterpart: the place steps write each of the places `0 .. n_words`
+    // once, as there, and LOSAT_X_DCQSAHEAD's ahead reads only bring lines in, so a kept `qs` needs
+    // no zeroing).
     let mut offsets = super::x_dc_csr::x_offsets_buffer(x_offsets, cells + 1);
     let mut qs: Vec<u32> = super::x_mb_lut_keep::qs_buffer(x_qs, total);
     let ob = Shared {

@@ -16,12 +16,13 @@
 //! TLBs of every CPU the search ran on. Here the batch loop holds a `Keep`; a table built for the
 //! loop goes to it when its batch drops the table (`MbLookupTable`'s `Drop`), and the next build
 //! takes it: it writes 0 to the cells of its own table (on the search pool when the build runs on a
-//! pool of two threads or more), the start of the kept one. The table with the most room is kept: NCBI's `CBatchSizeMixer`
-//! alternates full batches with small probe batches (megablast of 31,168 D. melanogaster cDNAs: 18
-//! tables of 4^12 cells and 19 of 4^8 or 4^11), and a probe batch's table is the start of the kept
-//! one: its build zeroes its own cells only and leaves the rest of the full batch's cells to the
-//! next build that uses them (a search that ends with probe batches never zeroes them; megablast of
-//! 1,775 cDNAs builds tables of 4^11, 4^8 and 4^12 cells). The keep therefore holds room, not
+//! pool of two threads or more), the start of the kept one. The table with the most room is kept:
+//! NCBI's `CBatchSizeMixer` alternates full batches with small probe batches (megablast of 31,168
+//! D. melanogaster cDNAs: 18 tables of 4^12 cells and 19 of 4^8 or 4^11), and a probe batch's table
+//! is the start of the kept one: its build zeroes its own cells only and leaves the rest of the
+//! full batch's cells to the next build that uses them (a search that ends with probe batches never
+//! zeroes them; megablast of 1,775 cDNAs builds tables of 4^11, 4^8 and 4^12 cells). The keep
+//! therefore holds room, not
 //! values: its table is emptied when it is given out, and every build writes each element it uses
 //! before it reads it. A build whose table is longer than the room of the kept one grows the keep:
 //! it frees the kept table first and allocates its table zeroed (`calloc`, as the loop's first build
@@ -44,13 +45,12 @@
 //! later chains build: glibc maps those zeros, but in WebAssembly the allocator writes them, which
 //! made all of the table resident (16 MiB at 4^11 cells; it would be 64 at 4^12). A discontiguous
 //! table of one template takes its chain heads from the keep as `build_mb_lookup` takes its
-//! hashtable. These arrays do not depend
-//! on the batch's letters, only on its table's cells (4^11 or 4^12), so one kept table serves the
-//! search's batches whichever layout each one takes: `CBatchSizeMixer`'s full batches are laid out
-//! as CSR and its probe batches as chains (dc-megablast of 31,168 cDNAs: 18 CSR builds and 19
-//! chain builds of 4^11 cells; at 4^12 cells LOSAT_X_MBCSR's size rule can take the small batches
-//! and leave the full ones as chains). A fresh table has room for two elements more than its cells, so a
-//! later CSR can take it.
+//! hashtable. These arrays do not depend on the batch's letters, only on its table's cells (4^11 or
+//! 4^12), so one kept table serves the search's batches whichever layout each one takes:
+//! `CBatchSizeMixer`'s full batches are laid out as CSR and its probe batches as chains
+//! (dc-megablast of 31,168 cDNAs: 18 CSR builds and 19 chain builds of 4^11 cells; at 4^12 cells
+//! LOSAT_X_MBCSR's size rule can take the small batches and leave the full ones as chains). A fresh
+//! table has room for two elements more than its cells, so a later CSR can take it.
 //!
 //! Why it matters for memory. glibc maps a block of at least its mmap threshold (128 KiB at the
 //! start) and unmaps it when it is freed, but the `free` of a mapped block also raises the

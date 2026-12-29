@@ -175,8 +175,8 @@ pub(super) fn x_mb12_on() -> bool {
 /// 1.5 Gnt of plasmids, x0.74), so the two meet at about 6 letters per position. A build also costs
 /// about 40 ms whatever its positions (its cells, and the batch loop's kept table it frees: draft200's
 /// batch of 832,276 positions x an 8.7 MB database, x1.06 without this term), the gain of 12.5 M
-/// letters; the rule asks for one letter per cell, 16.8 M. WebAssembly (Node, 1 and 16 threads) gains
-/// 5-27 % of the time just above the rule too (160 and 416 kb x 25 Mb), so it has no rule of its own.
+/// letters; the rule asks for one letter per cell, 16.8 M. WebAssembly (Node) gains 5-7 % of
+/// the time at one thread just above the rule too (160 and 416 kb x 25 Mb), so it has no rule of its own.
 const X_MB12_LETTERS_PER_POSITION: u64 = 8;
 
 /// No NCBI counterpart: whether a table of `lut_word_length` is in the scope (`MIN_LUT`, `MAX_LUT`;

@@ -1945,3 +1945,265 @@ pub(super) fn assert_loads_of_batches_before(program: &str, database: &str, exte
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// The library's records of a search of `query` against `database` by the program `name`, whose
+/// tables write another record than the subject's own for a pair of a query and a subject (`shown`:
+/// a row's `qseqid` and `stitle` that show it): each HSP record gives the id and length that its
+/// row of the table writes, and each hit the row's length and title.
+pub(super) fn assert_library_records_are_the_tables(
+    (program, name): (crate::api::Program, &str),
+    (query, database): (&str, &str),
+    shown: (&str, &str),
+) {
+    let outfmt = "6 qseqid saccver slen stitle";
+    let search = crate::api::validate(program, &[]).unwrap();
+    let text = std::fs::read(query).unwrap();
+    let (records, _) = crate::api::read_inputs(&search, &text, b"").unwrap();
+    let inputs = crate::api::Inputs::database(&records, database);
+    let outcome = crate::api::run_collect(&search, inputs, &[outfmt]).unwrap();
+    let table = String::from_utf8(outcome.reports[0].bytes.clone()).unwrap();
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    assert!(
+        rows.iter().any(|row| (row[0], row[3]) == shown),
+        "a row of {shown:?}: {table}"
+    );
+    let row_records: Vec<[String; 3]> = rows
+        .iter()
+        .map(|row| [row[0], row[1], row[2]].map(str::to_owned))
+        .collect();
+    let hsp_records: Vec<[String; 3]> = outcome
+        .hsps
+        .iter()
+        .map(|hsp| {
+            [
+                hsp.query_id.to_string_lossy().into_owned(),
+                hsp.subject_id.to_string_lossy().into_owned(),
+                hsp.subject_length.to_string(),
+            ]
+        })
+        .collect();
+    assert_eq!(hsp_records, row_records, "the HSP records: {table}");
+    // `PairwiseHit::subject_title` is the title after its first word.
+    let argv = ["losat", name, "-query", query, "-db", database];
+    let called = search_called(&argv, &[(outfmt, false)], true, None, None);
+    called.result.unwrap();
+    let hits: Vec<(Option<String>, Option<String>)> = called
+        .hit_records
+        .iter()
+        .map(|hit| {
+            let length = hit.subject_length.map(|length| length.to_string());
+            (length, hit.subject_title.clone())
+        })
+        .collect();
+    let row_hits: Vec<(Option<String>, Option<String>)> = rows
+        .iter()
+        .map(|row| {
+            let title = row[3].split_once(' ').map(|(_, rest)| rest.to_owned());
+            (Some(row[2].to_owned()), title)
+        })
+        .collect();
+    assert_eq!(hits, row_hits, "the hits' lengths and titles: {table}");
+}
+
+// L9PROBE-BEGIN
+#[derive(Default)]
+struct L9Observer {
+    database: Vec<crate::api::local_blast::ReportedSubject>,
+    found: Vec<crate::api::local_blast::FoundSubject>,
+}
+impl FormatObserver for L9Observer {
+    fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
+    fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
+    fn database_subjects(&mut self, s: Vec<crate::api::local_blast::ReportedSubject>, _l: bool) {
+        self.database = s;
+    }
+    fn found_subjects(&mut self, s: Vec<crate::api::local_blast::FoundSubject>) {
+        self.found = s;
+    }
+}
+#[test]
+#[ignore]
+fn l9_probe_one() {
+    let line = std::env::var("L9_ARGV").unwrap();
+    let argv: Vec<&str> = line.split('\u{1f}').collect();
+    let mut seen = L9Observer::default();
+    let called = search_called(
+        &argv,
+        &[("6 qseqid saccver slen stitle sstart send", false)],
+        true,
+        None,
+        Some(&mut seen),
+    );
+    if let Err(e) = &called.result {
+        let e: String = format!("{e:?}").chars().take(160).collect();
+        println!("L9\tREFUSED\t{e}");
+        return;
+    }
+    let table = String::from_utf8_lossy(&called.sinks[0]).into_owned();
+    let rows: Vec<Vec<&str>> = table.lines().map(|l| l.split('\t').collect()).collect();
+    if rows.len() != called.hit_records.len() {
+        println!(
+            "L9\tCOUNT\t{} rows {} records",
+            rows.len(),
+            called.hit_records.len()
+        );
+        return;
+    }
+    let mut out: std::collections::BTreeSet<String> = Default::default();
+    let mut kinds: std::collections::BTreeSet<&str> = Default::default();
+    for (row, hit) in rows.iter().zip(&called.hit_records) {
+        let (q, s) = (hit.hit.q_idx, hit.hit.s_idx);
+        if (row[4].to_owned(), row[5].to_owned())
+            != (hit.hit.s_start.to_string(), hit.hit.s_end.to_string())
+        {
+            kinds.insert("ORDER");
+        }
+        let found = crate::api::local_blast::FoundSubject::of(&seen.found, q, s);
+        let place = seen.database.get(s as usize);
+        let id = found
+            .map(|f| f.id.to_string_lossy().into_owned())
+            .or(place.map(|p| p.id.to_string_lossy().into_owned()));
+        let length = found.map(|f| f.length).or(place.map(|p| p.length));
+        let mut bad = Vec::new();
+        if id.is_some_and(|id| id != row[1]) {
+            bad.push("id");
+        }
+        if length.is_some_and(|l| l.to_string() != row[2]) {
+            bad.push("length");
+        }
+        if hit.subject_length.is_some_and(|l| l.to_string() != row[2]) {
+            bad.push("hitlength");
+        }
+        let stitle = row[3]
+            .split_once(' ')
+            .map(|(_, r)| r.trim().to_owned())
+            .unwrap_or_default();
+        let title = hit.subject_title.clone().unwrap_or_default();
+        if title.trim() != stitle {
+            bad.push("title");
+        }
+        if !bad.is_empty() {
+            kinds.extend(bad.iter().copied());
+            out.insert(format!(
+                "{} found={} row={}|{}|{} hit={:?}|{:?}",
+                bad.join("+"),
+                found.is_some(),
+                row[1],
+                row[2],
+                row[3],
+                hit.subject_length,
+                hit.subject_title
+            ));
+        }
+    }
+    let kinds: Vec<&str> = kinds.into_iter().collect();
+    let first: String = out.iter().next().cloned().unwrap_or_default();
+    println!(
+        "L9\t{}\t{} rows\t{first}",
+        if kinds.is_empty() {
+            String::from("OK")
+        } else {
+            kinds.join(",")
+        },
+        rows.len()
+    );
+}
+/// The distinct searches (environment, argv) of the frozen database rows that exit with 0.
+fn l9_searches() -> Vec<(String, String)> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir("tests/db_search_manifest")
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|end| end == "tsv"))
+        .collect();
+    files.sort();
+    let files_out = [
+        "-html",
+        "-out",
+        "-out_pssm",
+        "-out_ascii_pssm",
+        "-export_search_strategy",
+        "-remote",
+    ];
+    let mut seen = std::collections::BTreeSet::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut lines = text.lines().filter(|line| !line.starts_with('#'));
+        let Some(header) = lines.next() else { continue };
+        let names: Vec<&str> = header.split('\t').collect();
+        for line in lines {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let cell = |name: &str| {
+                let at = names.iter().position(|&have| have == name);
+                at.and_then(|at| cells.get(at).copied()).unwrap_or("")
+            };
+            let (db, query, extra) = (cell("db"), cell("query"), cell("extra_args"));
+            if cell("kind") != "ncbi"
+                || cell("rc") != "0"
+                || extra.contains(['"', '\'', '\\'])
+                || db.is_empty()
+                || db.contains(':')
+                || query.contains(':')
+            {
+                continue;
+            }
+            let is_env = |word: &&str| {
+                word.split_once('=').is_some_and(|(name, _)| {
+                    name.starts_with(|c: char| c.is_ascii_uppercase())
+                        && name
+                            .chars()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                })
+            };
+            let (env, args): (Vec<&str>, Vec<&str>) = extra.split_whitespace().partition(is_env);
+            if args.iter().any(|arg| files_out.contains(arg)) {
+                continue;
+            }
+            let mut argv = vec!["losat", cell("program"), "-query", query, "-db", db];
+            argv.extend(args);
+            seen.insert((env.join(" "), argv.join("\u{1f}")));
+        }
+    }
+    seen.into_iter().collect()
+}
+#[test]
+#[ignore]
+fn l9_probe_all() {
+    let searches = l9_searches();
+    println!("L9 searches: {}", searches.len());
+    let next = AtomicUsize::new(0);
+    let exe = std::env::current_exe().unwrap();
+    let (_, one) = concat!(module_path!(), "::l9_probe_one")
+        .split_once("::")
+        .unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            scope.spawn(|| loop {
+                let Some((env, argv)) = searches.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                    break;
+                };
+                let mut child = std::process::Command::new("timeout");
+                child
+                    .arg("120")
+                    .arg(&exe)
+                    .args(["--exact", "--ignored", "--nocapture", one]);
+                child.env("L9_ARGV", argv).env("RAYON_NUM_THREADS", "1");
+                for (name, value) in env.split(' ').filter_map(|pair| pair.split_once('=')) {
+                    child.env(name, value);
+                }
+                let output = child.output().unwrap();
+                let text = String::from_utf8_lossy(&output.stdout);
+                let said = text
+                    .lines()
+                    .find_map(|line| line.find("L9\t").map(|at| line[at..].to_owned()))
+                    .unwrap_or_else(|| format!("L9\tNOLINE\t{}\t", output.status));
+                println!("{said}\t{env}\t{}", argv.replace('\u{1f}', " "));
+            });
+        }
+    });
+    println!("L9 END");
+}
+// L9PROBE-END

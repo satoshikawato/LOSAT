@@ -1037,73 +1037,14 @@ fn tblastn_library_records_of_a_query_batchs_holder_are_the_holders() {
     if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
         return;
     }
-    let query_name = "tests/db_search/multidb/pq_12.faa";
-    let database = "tests/db_search/multidb/xnN tests/db_search/multidb/vnN";
-    let outfmt = "6 qseqid saccver slen stitle";
-    let search = crate::api::validate(crate::api::Program::Tblastn, &[]).unwrap();
-    let query = std::fs::read(query_name).unwrap();
-    let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
-    let outcome = crate::api::run_collect(
-        &search,
-        crate::api::Inputs::database(&records, database),
-        &[outfmt],
-    )
-    .unwrap();
-    let table = String::from_utf8(outcome.reports[0].bytes.clone()).unwrap();
-    let rows: Vec<Vec<&str>> = table
-        .lines()
-        .map(|line| line.split('\t').collect())
-        .collect();
-    assert!(
-        rows.iter()
-            .any(|row| row[0] == "qp1" && row[3] == "xtitle holder with the letters of qp1"),
-        "the split writes the holder's record in qp1's batch: {table}"
+    super::support::assert_library_records_are_the_tables(
+        (crate::api::Program::Tblastn, "tblastn"),
+        (
+            "tests/db_search/multidb/pq_12.faa",
+            "tests/db_search/multidb/xnN tests/db_search/multidb/vnN",
+        ),
+        ("qp1", "xtitle holder with the letters of qp1"),
     );
-    // Each HSP record's query, subject id and length, as the rows write them (one row per HSP).
-    let mut written: Vec<(String, String, usize)> = rows
-        .iter()
-        .map(|row| {
-            (
-                row[0].to_owned(),
-                row[1].to_owned(),
-                row[2].parse().unwrap(),
-            )
-        })
-        .collect();
-    let mut recorded: Vec<(String, String, usize)> = outcome
-        .hsps
-        .iter()
-        .map(|hsp| {
-            (
-                hsp.query_id.to_string_lossy().into_owned(),
-                hsp.subject_id.to_string_lossy().into_owned(),
-                hsp.subject_length,
-            )
-        })
-        .collect();
-    written.sort();
-    recorded.sort();
-    assert_eq!(
-        recorded, written,
-        "the HSP records' ids and lengths: {table}"
-    );
-    // Each hit's title (`Hit::subject_title`: the title after its first word), as the rows'
-    // `stitle`.
-    let argv = ["losat", "tblastn", "-query", query_name, "-db", database];
-    let called = super::support::search_called(&argv, &[(outfmt, false)], true, None, None);
-    called.result.unwrap();
-    let mut titles: Vec<Option<String>> = called
-        .hit_records
-        .iter()
-        .map(|hit| hit.subject_title.clone())
-        .collect();
-    let mut stitles: Vec<Option<String>> = rows
-        .iter()
-        .map(|row| row[3].split_once(' ').map(|(_, rest)| rest.to_owned()))
-        .collect();
-    titles.sort();
-    stitles.sort();
-    assert_eq!(titles, stitles, "the hits' titles: {table}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452

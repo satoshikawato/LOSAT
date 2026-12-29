@@ -4284,3 +4284,27 @@ fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
         "5-100",
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// BLASTP with a query batch of its own for each query (rows `db.hlb.bp.o2.b1*`): a pair whose
+// query's batch alone writes a holder's record for the subject is one record in the library too,
+// the holder's (`FormatObserver::found_subjects`, `report_prep::HeldLetters::batch_holder`), not
+// the holder's length with the title of the record in the subject's place.
+#[test]
+fn blastp_library_records_of_a_query_batchs_holder_are_the_holders() {
+    let test = "blastp_library_records_of_a_query_batchs_holder_are_the_holders";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    for query in ["pq_12.faa", "pq_21.faa"] {
+        super::support::assert_library_records_are_the_tables(
+            (crate::api::Program::Blastp, "blastp"),
+            (
+                &format!("tests/db_search/multidb/{query}"),
+                "tests/db_search/multidb/xpP tests/db_search/multidb/vpP",
+            ),
+            ("qp1", "xtitle holder with the letters of qp1"),
+        );
+    }
+}

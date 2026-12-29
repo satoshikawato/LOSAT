@@ -45,12 +45,13 @@ describe('the README and the versions', () => {
     expect(README).toContain(`| ${VERSION} | ${engineVersion()} | `);
   });
 
-  /** The README's examples for a page that typecheck by themselves: "Use", windowmasker's two in a row, makeblastdb's two. */
+  /** The README's examples for a page that typecheck by themselves: "Use", the checker's, windowmasker's two in a row, makeblastdb's two. */
   const pages: Array<[string, () => string]> = [
     ['of "Use"', () => readmeExamples()[0]!],
-    ['of windowmasker, with its sinks', () => readmeExamples().slice(3, 5).join('')],
-    ["of makeblastdb's `onDirectoryFile`", () => readmeExamples()[5]!],
-    ['of makeblastdb', () => readmeExamples()[6]!],
+    ['of `WorkerInputChecker`', () => readmeExamples()[2]!],
+    ['of windowmasker, with its sinks', () => readmeExamples().slice(4, 6).join('')],
+    ["of makeblastdb's `onDirectoryFile`", () => readmeExamples()[6]!],
+    ['of makeblastdb', () => readmeExamples()[7]!],
   ];
   it.each(pages)('has a page example (%s) that typechecks against the package', (_, source) => {
     const page = source();

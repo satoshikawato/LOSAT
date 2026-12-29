@@ -18,17 +18,17 @@ type OnProgress = (progress: EngineDownloadProgress) => void;
  * Loads `asset` in a new loader worker, which ends with its answer: the compiled module; the asset itself where the browser
  * cannot post a compiled module, or the page cannot read the posted one (it was checked, and the Engine worker fetches and
  * compiles it); or the loader's error, an UnavailableError again where it was one (a file that could not be downloaded or is
- * not this release's). A loader whose script cannot be loaded fails with `notStarted`, as an UnavailableError; a
+ * not this release's). A loader whose script cannot be loaded, or does not run in time, fails with `notStarted`, as an UnavailableError; a
  * `createWorker` that throws fails with its own error. `onProgress` is told how much of the file came while it downloads.
  *
  * Loaders start one after the other (startInTurn).
  */
 export function loadInWorker(asset: ReactorAsset, notStarted: string, onProgress?: OnProgress, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
-  return startInTurn((started) => answerOf(createWorker(), asset, notStarted, started, onProgress));
+  return startInTurn((started, over) => answerOf(createWorker(), asset, notStarted, started, over, onProgress));
 }
 
-/** What `worker` answers to `asset`; `started` is called when its script runs. */
-function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, started: () => void, onProgress: OnProgress | undefined): Promise<ModuleSource> {
+/** What `worker` answers to `asset`; `started` is called when its script runs, and `over` ends the wait for that. */
+function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, started: () => void, over: AbortSignal, onProgress: OnProgress | undefined): Promise<ModuleSource> {
   return new Promise<ModuleSource>((resolve, reject) => {
     const end = (): void => {
       worker.onmessage = null;
@@ -60,6 +60,10 @@ function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, start
       reject(new UnavailableError(notStarted));
     };
     worker.onmessageerror = unread;
+    over.addEventListener('abort', () => {
+      end();
+      reject(new UnavailableError(notStarted));
+    });
     const command: LoaderCommand = { asset };
     worker.postMessage(command);
   });

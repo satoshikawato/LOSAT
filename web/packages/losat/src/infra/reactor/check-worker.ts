@@ -45,6 +45,7 @@ const lifeLock = `losat-web:check-life:${crypto.randomUUID()}`;
 holdLife(webLocks(), lifeLock).then((held) => scope.postMessage({ type: 'started', ...(held ? { lifeLock } : {}) })).catch(thrown);
 
 async function answer({ reader, ranges, windowBytes }: Extract<CheckCommand, { type: 'check' }>): Promise<void> {
+  scope.postMessage({ type: 'begun' });
   let source: BlobSource | undefined;
   try {
     source = new BlobSource(new BlobRanges(ranges, windowBytes));

@@ -7,7 +7,7 @@ import { isUnread } from '../../domain/unread.js';
 import { UnavailableError } from '../../ports/engine.js';
 import type { InputCheck } from '../../ports/input-check.js';
 import { watchLife, webLocks, type LifeLocks } from '../worker-life.js';
-import { startInTurn, workerError } from '../worker-start.js';
+import { startInTurn, workerError, WorkerStartTimeout } from '../worker-start.js';
 import { EngineAllocationError, EngineStoppedError } from './abi.js';
 import type { BlobSource, RangeColumns } from './input-source.js';
 import { engineNotStarted, openInstance } from './instance.js';
@@ -35,6 +35,8 @@ export type CheckCommand =
 export type CheckAnswer =
   /** The script runs. The worker holds the lock `lifeLock` until it ends (worker-life.ts); none where it could take none. */
   | { readonly type: 'started'; readonly lifeLock?: string }
+  /** It begins the check that it was given. */
+  | { readonly type: 'begun' }
   /** The worker could not read a command (isUnread, or its `messageerror`). */
   | { readonly type: 'unread' }
   /** `grown`: the engine's memory is larger than at its start. It cannot shrink. */
@@ -53,7 +55,9 @@ interface Check {
   readonly reader: FastaReader;
   readonly source: BlobSource;
   /** The worker that has it; none while it waits. */
-  worker?: CheckWorker;
+  worker?: CheckWorker | undefined;
+  /** Whether a worker ended before it began this check. Another one gets it then, once. */
+  again?: boolean;
   readonly resolve: (check: SourceCheck) => void;
   readonly reject: (error: unknown) => void;
 }
@@ -64,17 +68,20 @@ interface Check {
  * with anything but a verdict. When no check waits, a worker whose engine's memory has grown ends too, as that memory comes back
  * only so, and one worker stays ready, a new one if need be. One that the browser ends while it is ready is not replaced before
  * the next check: a browser short of memory would end the next one too. Where the end of a worker cannot be seen
- * (`CheckWorker.watched`), none stays: the next check would wait for good for one that has ended.
+ * (`CheckWorker.watched`), none stays: the next check would wait for good for one that has ended. So a checker keeps a worker
+ * with its engine: `end` ends it.
  */
 export class WorkerInputChecker implements SourceChecker {
-  /** The checks that wait, in the order of asking. */
+  /** The checks that wait, in the order of asking; one that is given again is the last. */
   private readonly waiting: Check[] = [];
   /** The worker without a check. */
   private ready: CheckWorker | undefined;
-  /** Whether a worker starts now. */
-  private starting = false;
-  /** How many workers there are, with the one that starts. */
-  private workers = 0;
+  /** The start of a worker that goes on: what ends it, and whether a check that waited for it was aborted. */
+  private starting: { readonly stop: AbortController; left: boolean } | undefined;
+  /** The workers that have started, until they end. */
+  private readonly workers = new Set<CheckWorker>();
+  /** What the checks fail with after `end`. */
+  private ended: UnavailableError | undefined;
 
   /** `module` gives the compiled serial module, of which each worker makes its engine. */
   constructor(
@@ -88,13 +95,27 @@ export class WorkerInputChecker implements SourceChecker {
    * Of no use where this thread is refused Web Locks: the worker would not stay.
    */
   prepare(): void {
-    if (this.workers === 0) this.start();
+    if (this.workers.size === 0) this.start();
+  }
+
+  /** Ends every worker. The checks that run or wait, and later ones, reject with an UnavailableError. */
+  end(): void {
+    if (this.ended !== undefined) return;
+    const error = (this.ended = new UnavailableError('The checker of the inputs was ended'));
+    this.starting?.stop.abort(error);
+    this.starting = undefined;
+    for (const check of this.waiting.splice(0)) check.reject(error);
+    for (const worker of [...this.workers]) worker.fail(error);
   }
 
   check(reader: FastaReader, source: BlobSource, stop?: AbortSignal): Promise<SourceCheck> {
     return new Promise((resolve, reject) => {
       if (stop?.aborted === true) {
         reject(stop.reason);
+        return;
+      }
+      if (this.ended !== undefined) {
+        reject(this.ended);
         return;
       }
       const settled = <T>(settle: (value: T) => void) => (value: T): void => {
@@ -106,53 +127,78 @@ export class WorkerInputChecker implements SourceChecker {
       const stopped = (): void => {
         if (check.worker !== undefined) return check.worker.fail(stop!.reason);
         this.waiting.splice(this.waiting.indexOf(check), 1);
+        if (this.starting !== undefined) this.starting.left = true;
         check.reject(stop!.reason);
       };
       stop?.addEventListener('abort', stopped);
-      const { ready } = this;
-      if (ready === undefined) {
-        this.waiting.push(check);
-        this.start();
-      } else {
-        this.ready = undefined;
-        ready.take(check);
+      // The start that an aborted check waited for may never end. This check does not wait for it: an edit starts anew.
+      if (this.starting?.left === true) {
+        this.starting.stop.abort();
+        this.starting = undefined;
       }
+      this.give(check);
     });
+  }
+
+  /** Gives `check` the worker that is ready, or lets it wait for the first that is free. */
+  private give(check: Check): void {
+    const { ready } = this;
+    if (ready === undefined) {
+      this.waiting.push(check);
+      this.start();
+    } else {
+      this.ready = undefined;
+      ready.take(check);
+    }
   }
 
   /** Starts a worker, unless one starts already or there are MAX_CHECKS. */
   private start(): void {
-    if (this.starting || this.workers === MAX_CHECKS) return;
-    this.starting = true;
-    this.workers++;
-    this.open().then(
+    if (this.starting !== undefined || this.workers.size === MAX_CHECKS || this.ended !== undefined) return;
+    const stop = new AbortController();
+    this.starting = { stop, left: false };
+    this.open(stop.signal).then(
       (worker) => {
-        this.starting = false;
+        // Given up after its script ran.
+        if (stop.signal.aborted) return worker.end();
+        this.starting = undefined;
+        this.workers.add(worker);
         this.free(worker);
       },
       (error: unknown) => {
-        this.starting = false;
-        this.workers--;
-        // The other workers take the checks that wait. Without one, each start that fails is told to one check, so the starts end.
-        if (this.workers > 0) return;
-        this.waiting.shift()?.reject(error);
+        if (stop.signal.aborted) return;
+        this.starting = undefined;
+        // The other workers take the checks that wait. Without one, each start that fails is told to one check, so the starts
+        // end; one that took its whole time is told to all, as a start for each would keep the last of many for an hour.
+        if (this.workers.size > 0) return;
+        const told = isTimeout(error) ? this.waiting.length : 1;
+        for (const check of this.waiting.splice(0, told)) check.reject(error);
         if (this.waiting.length > 0) this.start();
       },
     );
   }
 
-  /** A new worker, once its script runs. */
-  private async open(): Promise<CheckWorker> {
+  /** A new worker, once its script runs. `stop` ends the start. */
+  private async open(stop: AbortSignal): Promise<CheckWorker> {
     const module = await openInstance(this.module);
-    return startInTurn((started) =>
-      new Promise<CheckWorker>((resolve, reject) => {
-        const worker = new CheckWorker(this.createWorker, module, this.locks, {
-          started: () => resolve(worker),
-          notStarted: reject,
-          free: () => this.free(worker),
-          lost: () => this.lost(worker),
-        });
-      }).finally(started),
+    return startInTurn(
+      (started, over) =>
+        new Promise<CheckWorker>((resolve, reject) => {
+          const worker = new CheckWorker(this.createWorker, module, this.locks, {
+            started: () => {
+              started();
+              resolve(worker);
+            },
+            notStarted: (error) => {
+              started();
+              reject(error);
+            },
+            free: () => this.free(worker),
+            lost: (check) => this.lost(worker, check),
+          });
+          over.addEventListener('abort', () => worker.fail(engineNotStarted(over.reason)));
+        }),
+      stop,
     );
   }
 
@@ -170,12 +216,13 @@ export class WorkerInputChecker implements SourceChecker {
     }
   }
 
-  /** `worker`, which had started, has ended. */
-  private lost(worker: CheckWorker): void {
-    this.workers--;
+  /** `worker`, which had started, has ended, before it began `check` if that is given. */
+  private lost(worker: CheckWorker, check?: Check): void {
+    this.workers.delete(worker);
     if (this.ready === worker) this.ready = undefined;
     // For the checks that wait, or for the next one.
     else if (this.waiting.length > 0 || (this.ready === undefined && worker.watched)) this.start();
+    if (check !== undefined) this.give(check);
   }
 }
 
@@ -186,13 +233,14 @@ interface CheckWorkerEvents {
   readonly notStarted: (error: Error) => void;
   /** Its check has a verdict. It can take the next one. */
   readonly free: () => void;
-  /** It ended after its start: with the failure of its check, or without a check. */
-  readonly lost: () => void;
+  /** It ended after its start: with the failure of its check, without a check, or before it began `check`, which goes on. */
+  readonly lost: (check?: Check) => void;
 }
 
 /**
- * One worker, with at most one check. The end of a worker that the browser ends before its script runs, or that is not
- * `watched`, is not seen: every later start of a worker (startInTurn), or its check, then waits.
+ * One worker, with at most one check. The end of a worker that the browser ends is not seen before its script runs: its start
+ * fails at its limit (startInTurn), or ends at the check after an aborted one. Nor is that of one that is not `watched`: its
+ * check then waits until it is aborted.
  */
 class CheckWorker {
   /** Whether the engine's memory is larger than at its start. */
@@ -202,6 +250,8 @@ class CheckWorker {
   private readonly worker: Worker;
   private running = false;
   private check: Check | undefined;
+  /** Whether it has begun its check. */
+  private begun = false;
   /** Aborted when the worker is ended here. */
   private readonly over = new AbortController();
 
@@ -220,9 +270,12 @@ class CheckWorker {
           this.running = true;
           if (answer.lifeLock !== undefined && locks !== undefined) {
             this.watched = true;
-            watchLife(locks, answer.lifeLock, this.over.signal, () => this.fail(new EngineStoppedError('The engine stopped: the browser ended its worker')));
+            watchLife(locks, answer.lifeLock, this.over.signal, () => this.stopped(new EngineStoppedError('The engine stopped: the browser ended its worker')));
           }
           return events.started();
+        case 'begun':
+          this.begun = true;
+          return;
         case 'unread':
           return unread();
         case 'checked': {
@@ -242,7 +295,8 @@ class CheckWorker {
     };
     this.worker.onerror = (event) => {
       event.preventDefault();
-      this.fail(this.running ? new EngineStoppedError(`The engine stopped: ${event.message || UNREADABLE_FAILURE}`) : engineNotStarted(new Error(workerError(event))));
+      if (this.running) this.stopped(new EngineStoppedError(`The engine stopped: ${event.message || UNREADABLE_FAILURE}`));
+      else this.fail(engineNotStarted(new Error(workerError(event))));
     };
     this.worker.onmessageerror = unread;
     this.post({ type: 'open', module });
@@ -251,6 +305,7 @@ class CheckWorker {
   /** Gives the worker, which has none, a check. */
   take(check: Check): void {
     this.check = check;
+    this.begun = false;
     check.worker = this;
     const { columns, windowBytes } = check.source.ranges;
     this.post({ type: 'check', reader: check.reader, ranges: columns, windowBytes });
@@ -262,6 +317,16 @@ class CheckWorker {
     } catch (error) {
       this.fail(engineNotStarted(error));
     }
+  }
+
+  /** The worker stopped by itself after its start, with `error`. A check that it had not begun goes to another worker, once. */
+  private stopped(error: Error): void {
+    const { check } = this;
+    if (check === undefined || this.begun || check.again === true) return this.fail(error);
+    check.again = true;
+    check.worker = undefined;
+    this.end();
+    this.events.lost(check);
   }
 
   /** Ends the worker because of `error`, which is the failure of its start or of its check, if it has one. */
@@ -283,6 +348,11 @@ class CheckWorker {
 
 function startWorker(): Worker {
   return new Worker(new URL('./check-worker.js', import.meta.url), { type: 'module', name: 'losat-check' });
+}
+
+/** Whether `error` is that of a start that took its whole time (startInTurn), as `engineNotStarted` gives it. */
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && error.cause instanceof WorkerStartTimeout;
 }
 
 /** The error of a check's worker again, of the class by which its readers know it (isOutOfMemory, isUnavailable, a RangeError). */

@@ -48,13 +48,14 @@ async function start(locks: unknown = { request: async (name: string, _: unknown
   scope.onmessage?.({ data: { type: 'open', module } } as MessageEvent<CheckCommand>);
 }
 
-/** What the worker posts for `command`, which it gets, as its caller sends it, after it said that it runs. */
+/** What the worker answers to `command`, which it gets, as its caller sends it, after it said that it runs; it says first that it begins. */
 async function ask(command: CheckCommand): Promise<CheckAnswer> {
   await vi.waitFor(() => expect(scope.posted[0]).toMatchObject({ type: 'started' }));
   const before = scope.posted.length;
   scope.onmessage?.({ data: command } as MessageEvent<CheckCommand>);
-  await vi.waitFor(() => expect(scope.posted).toHaveLength(before + 1));
-  return scope.posted[before]!;
+  await vi.waitFor(() => expect(scope.posted).toHaveLength(before + 2));
+  expect(scope.posted[before]).toEqual({ type: 'begun' });
+  return scope.posted[before + 1]!;
 }
 
 beforeEach(() => {
@@ -109,7 +110,7 @@ describe("a check's worker", () => {
     const answer = await ask(commandOf(blobOf(TEXT), TEXT.length));
     const { lifeLock } = scope.posted[0] as { lifeLock: string };
     expect(lifeLock).toMatch(/^losat-web:check-life:[-0-9a-f]{36}$/);
-    expect(log).toEqual([`lock ${lifeLock}`, 'started', 'register', 'release', 'checked']);
+    expect(log).toEqual([`lock ${lifeLock}`, 'started', 'begun', 'register', 'release', 'checked']);
     expect(modules).toEqual([MODULE]);
     expect(read).toEqual([TEXT]);
     const check = { ok: true, records: { count: 2 }, readerError: 'the reader stopped' };
@@ -193,7 +194,7 @@ describe("a check's worker", () => {
     });
   });
 
-  it.each(['started', 'failed'] as const)('throws what the browser says of a post of "%s" that it refused, as an error event for its caller', async (refused) => {
+  it.each(['started', 'begun', 'failed'] as const)('throws what the browser says of a post of "%s" that it refused, as an error event for its caller', async (refused) => {
     const full = new DOMException('the message could not be cloned', 'DataCloneError');
     const { postMessage } = scope;
     scope.postMessage = function (message) {

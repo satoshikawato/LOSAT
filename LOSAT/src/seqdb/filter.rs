@@ -156,7 +156,7 @@ impl OidFilter {
     /// The list of the OIDs whose bits are set in `words` (bits at `num_oids` and above
     /// are cleared), with the iteration range of every OID.
     #[cfg(test)]
-    pub(super) fn new(words: Vec<u64>, num_oids: u32) -> Self {
+    pub(crate) fn new(words: Vec<u64>, num_oids: u32) -> Self {
         Self::new_with_bitset_end(words, num_oids, num_oids)
     }
 
@@ -1757,7 +1757,13 @@ impl std::fmt::Display for Oid {
 #[derive(Clone, Copy, Debug)]
 pub struct OidMap<'a>(Option<&'a OidFilter>);
 
-impl OidMap<'_> {
+impl<'a> OidMap<'a> {
+    /// The OIDs of a test's database that `filter` restricts.
+    #[cfg(test)]
+    pub(crate) fn restricted(filter: &'a OidFilter) -> Self {
+        OidMap(Some(filter))
+    }
+
     /// The OIDs of a test's database that is not restricted: each ordinal id's own.
     #[cfg(test)]
     pub(crate) fn unrestricted() -> Self {

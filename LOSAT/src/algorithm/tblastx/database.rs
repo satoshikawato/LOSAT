@@ -83,6 +83,12 @@ impl TblastxDatabase {
         self
     }
 
+    /// Whether the search looks its subjects' names up (`SeqDb::set_reads_tax_names`).
+    pub(crate) fn reading_tax_names(mut self, reads_tax_names: bool) -> Self {
+        self.db.set_reads_tax_names(reads_tax_names);
+        self
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     /// Sets whether the search's scan of the database stops at the first sequence of negative
     /// length (NCBI's multithreaded DB-split scan, `SeqDb::set_mt_stop_at_negative`).
@@ -725,14 +731,14 @@ pub(crate) fn read_ordinals(
 }
 
 /// What one query's pairwise report (outfmt 0 to 4) of the hits `ordered` (in report order, by
-/// ordinal id) reads (`QueryGroup::read_order` of the rows' hits as the writer reads them,
-/// `reading`; a subject with parsed Seq-ids, `parsed` of its key, joins the hit before as NCBI
-/// joins it, `db_subject::read_join`;
-/// the rows' hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the
-/// engine's that the rows' Seq-align identities copy, `report::seqalign_identities`; the rows'
-/// shift to the records of a ranged query moves every HSP of the query alike, which no sort reads,
-/// and the rows name the subjects by rank, in the order of the ordinal ids), for `read_ordinals`
-/// and `hit_loads`, and of a `-subject` record by its index
+/// ordinal id, or by rank after `reported_subjects` renames them) reads (`QueryGroup::read_order`
+/// of the rows' hits as the writer reads them, `reading`; a subject with parsed Seq-ids, `parsed`
+/// of its key, joins the hit before as NCBI joins it before the sort and in the reread after
+/// it, `db_subject::read_joins`; the rows' hits are `report::PairwiseRows::hit`: the HSP's hit,
+/// whose `num_ident` is the engine's that the rows' Seq-align identities copy,
+/// `report::seqalign_identities`; the rows' shift to the records of a ranged query moves every HSP
+/// of the query alike, which no sort reads, and the rows name the subjects by rank, in the order of
+/// the ordinal ids), for `read_ordinals` and `hit_loads`, and of a `-subject` record by its index
 /// (`blast_engine::run_impl::write_tblastx_outputs`'s reads of the records).
 pub(crate) fn pairwise_read_order<'h, 'p>(
     ordered: impl IntoIterator<Item = &'h TblastxHsp>,
@@ -743,18 +749,15 @@ pub(crate) fn pairwise_read_order<'h, 'p>(
     crate::report::x_pairwise_par::QueryGroup::read_order(
         ordered.into_iter().map(|hsp| (hsp.hit.s_idx, hsp)),
         |hsp| pairwise_scores(hsp),
-        |previous, ordinal| match (parsed(previous), parsed(ordinal)) {
-            (Some(earlier), Some(later)) => crate::report::db_subject::read_join(earlier, later),
-            _ => crate::report::db_subject::ReadJoin::Apart,
-        },
+        crate::report::db_subject::read_joins(&parsed),
+        crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
         reading,
         true,
         None,
     )
 }
 
-/// The values of the row of the HSP `hsp` that a pairwise report sorts by (`pairwise_read_order`,
-/// the check of the sort's joins in `reported_subjects`).
+/// The values of the row of the HSP `hsp` that a pairwise report sorts by (`pairwise_read_order`).
 fn pairwise_scores(hsp: &TblastxHsp) -> crate::report::hit_sort::HspScores {
     crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64)
 }
@@ -1083,7 +1086,7 @@ fn hit_loads(
         "the hits of the call's queries, in query order"
     );
     // One report per query of the call, as BLASTP's, BLASTN's and TBLASTN's walks give theirs:
-    // the writers ask a report by its query (`report::pairwise`'s `HitRows`, `RowReads`).
+    // the writers ask a report by its query (`report::pairwise`'s `HitRows`).
     let reports: Vec<&[TblastxHsp]> = (0..queries)
         .map(|query| query_hits(ordered, query..query + 1))
         .collect();
@@ -1831,18 +1834,24 @@ pub(crate) fn reported_subjects(
                 .map(|hsp| hsp.hit.s_idx)
                 .collect();
             ranks.dedup();
-            let subject = |rank: u32| {
-                let rank = rank as usize;
-                Some((ordinals[rank], parsed[rank].as_deref()?))
-            };
             shared::check_joined_hits(
                 q_idx as usize,
                 (&loads, q_idx as usize, shown.joined),
-                || ranks.iter().map(|&rank| subject(rank)),
-                (pairwise.map_or([None; 2], |reading| reading.sorts()), true),
-                || Ok(ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp))),
-                |hsp: &&TblastxHsp| pairwise_scores(hsp),
-                subject,
+                ranks.iter().map(|&rank| rank as usize),
+                |rank| {
+                    Some(shared::ListedRecord {
+                        ordinal: ordinals[rank],
+                        own: titled_parsed(titles, ordinals[rank] as usize)?,
+                        written: parsed[rank].as_deref()?,
+                    })
+                },
+                (pairwise, |reading| {
+                    Ok(pairwise_read_order(
+                        &ordered[start..end],
+                        |rank| parsed.get(rank).and_then(Option::as_deref),
+                        reading,
+                    ))
+                }),
                 (database.db.oid_map(), database.program),
             )?;
             start = end;

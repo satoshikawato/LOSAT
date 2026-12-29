@@ -207,8 +207,8 @@ blastp↔rps_search. Once they are cut, psiblast and pssm_search join the layer 
 rpsblast yet.
 
 The top-level modules (`lib.rs`) have no layer order. On 2026-12-26, 35 of the 40 formed one cycle.
-`LOSAT/tests/module_edges.tsv` lists every edge between two of them (but not a test's use of a module
-that `lib.rs` declares under `#[cfg(test)]`), and
+`LOSAT/tests/module_edges.tsv` lists every edge between two of them (but not what a module
+that `lib.rs` declares under `#[cfg(test)]` or `#[cfg(losat_fuzz)]` names, nor a test's use of it), and
 `LOSAT/tests/check_module_edges.py` (CI job `rust lint`) fails on an edge the list lacks, on a row
 whose edge is gone and, in a pull request, on a row added between two modules that dev has. A new
 module, or one that takes over a removed one, may bring edges. The check's last line

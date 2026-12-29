@@ -14,8 +14,9 @@ module B, A != B:
   A, each leaf of a `use` group and a `pub use` too; a name that lib.rs re-exports is of the module it
   comes from, and an item of lib.rs itself or of another crate is of none;
 - `include!`, `include_str!` or `include_bytes!` of a file in B's directory.
-An edge's scope is `code` when it has a site outside test code, else `test`. Test code that names a
-module lib.rs declares under `#[cfg(test)]` (a helper shared by the tests) makes no edge.
+An edge's scope is `code` when it has a site outside test code, else `test`. A module that lib.rs
+declares under `#[cfg(test)]` (a helper shared by the tests) or `#[cfg(losat_fuzz)]` (the entry of the
+fuzz targets) is in no build of the product: what it names, and test code that names it, makes no edge.
 
 `LOSAT/tests/module_edges.tsv` lists the edges (`src<TAB>dst<TAB>scope`). Delete a row when its edge
 goes. A row may be added only for a module that the same pull request adds, or for the one module
@@ -32,9 +33,9 @@ on dev and an edge comes back whose row one of them deleted, take the new site o
 pull request.
 
 Not seen: a type or trait of B used without its name (inference, method calls); an item of B named
-through a re-export in C (A -> C and C -> B are seen, or C -> B only when a test names a C of test
-builds only); `#[macro_use]` scope; `crate` given to a macro as an argument; code brought in by
-`include!`; an include path built with `concat!`; a file of B declared in A by `#[path]`, and, of a
+through a re-export in C (A -> C and C -> B are seen, but neither when a test names a C that no
+build of the product has); `#[macro_use]` scope; `crate` given to a macro as an argument; code brought
+in by `include!`; an include path built with `concat!`; a file of B declared in A by `#[path]`, and, of a
 file that two modules declare, the second one's edges; files outside `LOSAT/src/`, `main.rs` and
 lib.rs's own code.
 
@@ -94,7 +95,7 @@ class Root:
     """What the names right under `crate::` are."""
 
     modules: frozenset[str]
-    test_modules: frozenset[str]  # those of them that only test builds have
+    test_modules: frozenset[str]  # those of them that only builds of tests or of fuzz targets have
     reexports: dict[str, str]  # name -> the module it comes from
     items: frozenset[str]  # defined in lib.rs, or another crate's
 
@@ -174,7 +175,7 @@ def scan(repository: Path) -> Graph:
 
         def add(at: int, src: str, dst: str | None, target: tuple[str, ...]) -> None:
             test = ctx.test or source.in_test(at)
-            if dst == src or (test and dst in root.test_modules):
+            if dst == src or (test and not root.test_modules.isdisjoint((src, dst))):
                 return
             edge = (opaque.setdefault(src, Edge(src, ROOT_NAME)) if dst is None
                     else edges.setdefault((src, dst), Edge(src, dst)))

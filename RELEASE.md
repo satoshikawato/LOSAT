@@ -208,6 +208,11 @@ git push origin "$source:refs/heads/release-source/v<version>"
    candidate: first `python3 scripts/release_source.py verify HEAD`, then its source checks, the
    certification lineage and `cargo test` on `HEAD^`, and it must build every artifact, the crate
    included, from the candidate.
+   Each native and Wasm artifact loses its table of function names last
+   (`scripts/strip_release_binary.py`, which `prepare_release_candidate_v020.py` runs when it packs a
+   file). The checks that read the names run before that, on the built file
+   (`LOSAT/tests/check_fp_contract.py`), and the certification's hash is the built file's
+   (`binary.names_removed.input_sha256` in the archive's sidecar).
 3. The tag goes on that head as in "Release checklist", step 4. After that the branch can be deleted.
 
 The commit's id depends only on its parent and on the script as it is there, so anyone can make it

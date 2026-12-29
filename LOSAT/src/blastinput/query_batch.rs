@@ -2203,6 +2203,41 @@ pub(crate) fn believed_queries(
     parse_deflines || (pssm_query && records.iter().any(|record| record.believed().is_some()))
 }
 
+/// The query (its number in the run's scope) that the list of the run's first archive finds for the
+/// `-subject` record of the Seq-id `id`: the one that the set-up of its batch resolved the id to
+/// (`QueryScopes::resolved_query`), else the first of `queries` with the id's own handle, else the
+/// one at which NCBI's walk of the handles that the id matches ends. `queries`: the queries read of
+/// a key by which the id is looked up, ascending, with the ids `ids_of`. `None` where LOSAT does
+/// not know which.
+fn listed_query<'q>(
+    scopes: Option<&QueryScopes>,
+    id: &crate::seqid::ParsedSeqId,
+    queries: impl Iterator<Item = usize>,
+    ids_of: &impl Fn(usize) -> Option<&'q BelievedIds>,
+) -> Option<usize> {
+    use crate::seqid::relation::{weak_match_choice, weak_match_holds};
+    use crate::seqid::scope_log::form_of;
+    if let Some(resolved) = scopes.and_then(|scopes| scopes.resolved_query(id)) {
+        return resolved;
+    }
+    let own = form_of(id);
+    let mut forms = rustc_hash::FxHashSet::default();
+    let mut handles = Vec::new();
+    for query in queries {
+        for held in &ids_of(query)?.ids {
+            let form = form_of(held);
+            if form.is_some() && form == own {
+                return Some(query);
+            }
+            // Each handle is the first query's that has it.
+            if weak_match_holds(id, held) && forms.insert(form) {
+                handles.push((held, query));
+            }
+        }
+    }
+    weak_match_choice(&handles)
+}
+
 /// What the resolution of a batch's `-subject` finds asks of the queries read
 /// ([`SubjectFinds::resolve`], [`QueryScopes::read_finds`]).
 #[derive(Clone)]
@@ -2570,16 +2605,28 @@ impl SubjectFinds {
             .unwrap_or(&ids[met])
             .clone();
             // An archive that writes the find (`archived`): one numbered query, taken by NCBI's
-            // exact rule.
-            let archived = own
+            // exact rule; beside another query that the id matches weakly, the one at which the
+            // archive's lookup ends (`listed_query`).
+            let takes = own
                 && archive
                 && writes_archive
-                && item.is_some()
                 && crate::report::query_bioseq::holder_taken(
                     found.is_some_and(|find| find.found.weak()),
                     subject.alignment_id(),
                     query,
                 );
+            let archived = item.filter(|_| takes).and_then(|item| {
+                let beside = queries.found_weakly(keys).is_some_and(
+                    |other| !matches!(other, Found::Query { item: other, .. } if other == item),
+                );
+                if !beside || kept.is_some() {
+                    return Some(item);
+                }
+                let held = [&keys.own[..], &keys.weak[..]].concat();
+                let holders = holders();
+                let holding = holders.holding(&held, 0..read.start);
+                listed_query(scopes, subject.alignment_id(), holding, &ids_of)
+            });
             let refused = unseen
                 || sam_other.is_some()
                 || read.start == 0
@@ -2588,7 +2635,7 @@ impl SubjectFinds {
                     && query.is_some_and(|query| {
                         crate::seqid::relation::mapper_synonyms(subject.alignment_id(), &query.best)
                     }))
-                || (own && ((archive && !archived) || refuses_own))
+                || (own && ((archive && archived.is_none()) || refuses_own))
                 || (!own && refuses_display);
             if refused {
                 keep_earliest(&mut refusal, (item, named));
@@ -2614,8 +2661,11 @@ impl SubjectFinds {
                 }
                 _ => {}
             }
-            if let Some(item) = item.filter(|_| archived) {
-                resolved.archived.push((index, item));
+            if let Some(listed) = archived {
+                resolved.archived.push((index, listed));
+                resolved
+                    .queries
+                    .extend(archived.filter(|_| item != archived));
             }
         }
         match refusal {

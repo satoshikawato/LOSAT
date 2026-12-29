@@ -1047,6 +1047,16 @@ impl QueryScopes {
         })
     }
 
+    /// The query (its number in the run's scope) that the run's scope has resolved the Seq-id `id`
+    /// to: `Some(None)` where that is no query or not known, `None` where nothing resolved it.
+    pub(super) fn resolved_query(&self, id: &ParsedSeqId) -> Option<Option<usize>> {
+        let log = (self.adding.log.as_deref()).filter(|_| self.span == QueryScopeSpan::Run)?;
+        Some(match log.resolved_to(&form_of(id)?)? {
+            Answer::Of(taken) => log.read_as(taken),
+            Answer::Untold => None,
+        })
+    }
+
     /// Whether the run's scope has resolved the Seq-id `id` to another record than the query
     /// `holder`: that query, `None` for one that is no query or not known.
     pub(crate) fn resolved_apart(
@@ -1054,13 +1064,10 @@ impl QueryScopes {
         id: &ParsedSeqId,
         holder: HolderRecord,
     ) -> Option<Option<HolderRecord>> {
-        let log = (self.adding.log.as_deref())
-            .filter(|log| self.span == QueryScopeSpan::Run && log.binds())?;
-        let read = match log.resolved_to(&form_of(id)?)? {
-            Answer::Of(taken) => log.read_as(taken),
-            Answer::Untold => None,
-        };
-        let read = read.map(|query| self.holder_of(query));
+        if !self.adding.log.as_deref().is_some_and(ScopeLog::binds) {
+            return None;
+        }
+        let read = (self.resolved_query(id)?).map(|query| self.holder_of(query));
         (read != Some(holder)).then_some(read)
     }
 

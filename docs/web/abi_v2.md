@@ -954,7 +954,8 @@ and an empty `-subject` came before `-query_loc 9-1`. No field, stream or call c
 `-parse_deflines` (one accession with and without a version, `gb|X|` and `gb|X.1|`; one name with and without an
 accession, `gb|X.1|N` and `gb||N`), which earlier modules refused in `losat_web2_register_inputs` and in the run, before
 any search, for every argv but one of `-outfmt 11`, are read by every run: each output stream holds the CLI's bytes of
-them, the archive of stream 13 included (§5). Where the CLI refuses them (docs/manual/src/refusals.md), the run
+them, the archive of stream 13 included (§5). As before are refused two such records of which one has no title, for an
+argv of `-outfmt 0` to `5`, `13` to `16` or `18`. Where the CLI refuses them (docs/manual/src/refusals.md), the run
 refuses them in that output, as it refuses any output that fails (§5). No field, stream or call changes its form.
 
 2026-12-24 (no ABI version bump): a search strategy file whose import fails (§7; line WPUB, #2155). Where the CLI's run

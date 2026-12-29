@@ -73,3 +73,24 @@ fn the_head_of_an_aux_gives_the_runs_scoring() {
     assert_eq!(of("BLOSUM62\n3\n3\n"), None);
     assert_eq!(of(""), None);
 }
+
+// NCBI reads the file and its search then fails, with other messages (probe `xrt.unk.mat`).
+#[test]
+fn an_unknown_name_with_a_matrix_file_is_refused() {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-rps-scoring-blastmat-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("FOO"), "").unwrap();
+    let search = MatrixSearch::of_blastmat(&dir);
+    let refusal = RpsScoring::named(b"foo", (11, 1), &search, "RPSBLAST").unwrap_err();
+    let text = refusal.to_string();
+    assert!(text.starts_with("the profile database's .aux names the matrix foo,"), "{text}");
+    assert!(text.ends_with("this is not supported by LOSAT's RPSBLAST"), "{text}");
+    assert_eq!(
+        RpsScoring::named(b"BAR", (11, 1), &search, "RPSBLAST").unwrap(),
+        Err(vec![UNKNOWN_MATRIX.to_vec()])
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

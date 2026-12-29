@@ -34,7 +34,7 @@ use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
     RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
 };
-use crate::config::ScoringMatrix;
+use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::core::blast_util::frame_to_context;
 use crate::stats::KarlinParams;
 
@@ -115,7 +115,14 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
         let mut setup = RpsVolumeSetup::new(PROGRAM)
-            .with_matrix_search(&self.search.matrix_search)
+            .with_scoring(
+                &self.search.matrix_search,
+                ProteinScoringSpec {
+                    matrix: options.scoring,
+                    gap_open: options.gap_open,
+                    gap_extend: options.gap_extend,
+                },
+            )
             .with_database(database.name(), volumes.volumes.len(), false);
         // The files open as each batch's set-up opens them (`search_window`'s `reopen`): with
         // composition-based statistics the `.freq` file too, in NCBI's order.

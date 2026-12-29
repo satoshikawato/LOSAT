@@ -28,6 +28,7 @@ pub(crate) enum RpsVolumeError {
 use super::scoring::{RpsScoring, ScoreBlockErrors};
 use crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX;
 use crate::blastinput::ncbi_environment::MatrixSearch;
+use crate::config::ProteinScoringSpec;
 use crate::seqdb::{DbStatistics, SeqDb, Volume};
 
 /// The volumes of a profile database in the order of their search.
@@ -1056,6 +1057,9 @@ pub(crate) struct RpsVolumeSetup {
     checked: std::collections::BTreeSet<Vec<u8>>,
     /// Where NCBI looks for the file of a matrix name that its tables do not have.
     matrix_search: MatrixSearch,
+    /// The scoring that the run searches with (`with_scoring`; BLOSUM62 11/1 without it):
+    /// `check_files` refuses a volume of another.
+    scoring: ProteinScoringSpec,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
@@ -1086,12 +1090,19 @@ impl RpsVolumeSetup {
             opens: SearchOpens::EachVolume,
             checked: std::collections::BTreeSet::new(),
             matrix_search: MatrixSearch::default(),
+            scoring: ProteinScoringSpec::default(),
         }
     }
 
-    /// With the settings by which NCBI looks for the file of an unknown matrix name.
-    pub(crate) fn with_matrix_search(mut self, search: &MatrixSearch) -> Self {
+    /// With the settings by which NCBI looks for the file of an unknown matrix name, and the
+    /// scoring that the run took from the first volume's `.aux` (`RpsScoring::of_database`).
+    pub(crate) fn with_scoring(
+        mut self,
+        search: &MatrixSearch,
+        scoring: ProteinScoringSpec,
+    ) -> Self {
         self.matrix_search = search.clone();
+        self.scoring = scoring;
         self
     }
 
@@ -1281,7 +1292,7 @@ impl RpsVolumeSetup {
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
         // The score block of the `.aux`'s matrix and gap costs, whose values the run's scoring
-        // holds (`rps_hooks::take_scoring`).
+        // holds (`rps_hooks::take_scoring`; `check_files` compares them).
         if let Err(errors) = RpsScoring::of(&files.aux, &self.matrix_search, self.program)? {
             return Ok(Err(RpsVolumeError::ScoreBlock(errors)));
         }
@@ -1298,6 +1309,17 @@ impl RpsVolumeSetup {
         if self.first_costs.get_or_insert_with(|| costs.clone()) != &costs {
             bail!(
                 "a profile database whose volumes differ in the matrix or the gap costs is not supported by LOSAT's {}",
+                self.program
+            );
+        }
+        // The run's scoring was read before the set-up (`RpsScoring::of_database`), which may
+        // have found none in this `.aux`: its search would be another matrix's.
+        let run = self.scoring;
+        if costs.0.parse() != Ok(run.matrix) || (costs.1, costs.2) != (run.gap_open, run.gap_extend)
+        {
+            bail!(
+                "a profile database whose .aux is not a regular file with the matrix name and the gap costs in its first {} bytes is not supported by LOSAT's {}",
+                crate::seqdb::rps::AUX_HEAD_BYTES,
                 self.program
             );
         }

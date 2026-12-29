@@ -1229,6 +1229,15 @@ impl ApplicationSettings {
 }
 
 impl MatrixSearch {
+    /// The settings of `BLASTMAT=dir` alone.
+    #[cfg(test)]
+    pub(crate) fn of_blastmat(dir: &Path) -> Self {
+        Self {
+            blastmat: Some(dir.as_os_str().to_os_string()),
+            ..Self::default()
+        }
+    }
+
     /// `ApplicationSettings::matrix_file` with these settings: the file that NCBI reads for the
     /// matrix `name`, which a search of the library looks up with the settings of its start
     /// (`api::start::CallStart::settings`), as the command line does with its own.

@@ -362,7 +362,7 @@ pub(super) fn rps_set_up(
     };
     let volumes = RpsVolumeSet::with_order(database.seqdb(), units.order().to_vec());
     let setup = RpsVolumeSetup::new(rps.program())
-        .with_matrix_search(&rps.matrix_search)
+        .with_scoring(&rps.matrix_search, args.scoring)
         .with_database(database.name(), volumes.volumes.len(), rps.domain_search);
     match setup.set_up(volumes.first(), cbs_mode(args) > 0, rps.domain_search)? {
         Ok(()) => Ok(()),
@@ -475,7 +475,7 @@ pub(super) fn rps_search(
     let state = &mut *state;
     let setup = state.setup.get_or_insert_with(|| {
         RpsVolumeSetup::new(program)
-            .with_matrix_search(&rps.matrix_search)
+            .with_scoring(&rps.matrix_search, args.scoring)
             .with_database(database.name(), db_volumes.len(), rps.domain_search)
     });
     let workers = RpsWorkers::new(pool.threads());

@@ -579,7 +579,7 @@ pub struct ResolvedOptions {
     /// The matrix of `matrix` (BLOSUM62 for a name that NCBI's matrices do not know, which only an
     /// ungapped search takes: `unknown_matrix`).
     pub scoring: crate::config::ScoringMatrix,
-    /// The matrix that outfmt 0 to 4 and the tabular rows count the positives with: `scoring`,
+    /// The matrix that outfmt 0 counts the positives and draws the middle line with: `scoring`,
     /// or BLOSUM62 for RPSTBLASTN, whose formatter is made before the database's `.aux` gives the
     /// search its matrix (`RpsTblastnSearch::take_scoring`).
     ///

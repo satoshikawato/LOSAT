@@ -257,22 +257,32 @@ pub(crate) fn parse_aux(text: &[u8]) -> Result<RpsAux, AuxFault> {
 /// `parse_aux` reads them; `None` where `head` may end inside one of them.
 pub(crate) fn parse_aux_head(head: &[u8]) -> Option<(Vec<u8>, i32, i32)> {
     // Up to the last white space: the values before it are whole.
-    let end = head.iter().rposition(u8::is_ascii_whitespace)?;
+    let end = head
+        .iter()
+        .rposition(|&byte| crate::ncbi_str::is_space(byte))?;
     let mut stream = AuxStream::new(&head[..end]);
     let word = stream.word()?;
     let name = word.split(|&byte| byte == 0).next()?.to_vec();
     Some((name, stream.int()?, stream.int()?))
 }
 
+/// The bytes that `read_aux_head` reads at most.
+pub(crate) const AUX_HEAD_BYTES: u64 = 4096;
+
 /// The first bytes of the `.aux` of the volume `base`, enough for a name and costs that NCBI's
-/// tables hold (`parse_aux_head`); `None` when it does not open (the set-up's error).
+/// tables hold (`parse_aux_head`); `None` when it does not open (the set-up's error) or is not a
+/// regular file (a pipe gives its bytes once: they are the set-up's).
 pub(crate) fn read_aux_head(base: &Path) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut path = base.as_os_str().to_os_string();
     path.push(".aux");
     let mut head = Vec::new();
-    let file = std::fs::File::open(PathBuf::from(path)).ok()?;
-    file.take(4096).read_to_end(&mut head).ok()?;
+    let path = PathBuf::from(path);
+    if !std::fs::metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    file.take(AUX_HEAD_BYTES).read_to_end(&mut head).ok()?;
     Some(head)
 }
 

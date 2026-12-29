@@ -1782,3 +1782,44 @@ fn only_a_query_row_gap_start_is_refused() {
     assert!(!starts_with_query_gap(&with(vec![Sub(97), Del(3)])));
     assert!(!starts_with_query_gap(&hsp(0, 1e-5, 0, 99)));
 }
+
+/// The set-up refuses a volume of another matrix or other gap costs than the run's: after a volume
+/// of others, and where the read before the set-up (`RpsScoring::of_database`) found none in an
+/// `.aux` that the set-up reads (an edited one: line ends past the bytes read first).
+#[test]
+fn a_volume_of_another_scoring_than_the_runs_is_refused() {
+    use crate::algorithm::rps_search::scoring::RpsScoring;
+    use crate::algorithm::rps_search::volumes::{RpsVolumeSet, RpsVolumeSetup};
+    use crate::blastinput::ncbi_environment::MatrixSearch;
+    let (dir, db) = rps_mini("scoring");
+    let volumes = RpsVolumeSet::of(&db);
+    let volume = volumes.first();
+    let aux = dir.join("rps_mini.aux");
+    let text = std::fs::read_to_string(&aux).unwrap();
+    let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
+    let refusal = |setup: &mut RpsVolumeSetup| setup.check(volume, false).unwrap_err().to_string();
+    let read = || RpsScoring::of_database(&db, "RPSBLAST").map(|scoring| scoring.spec);
+
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    for header in ["BLOSUM45\n14\n2\n", "BLOSUM45\x0b14\x0b2\x0b"] {
+        std::fs::write(&aux, format!("{header}{values}")).unwrap();
+        assert!(refusal(&mut setup).contains("whose volumes differ in the matrix"));
+        let spec = read().unwrap();
+        assert_eq!(spec.matrix, ScoringMatrix::Blosum45);
+        let mut own = RpsVolumeSetup::new("RPSBLAST").with_scoring(&MatrixSearch::default(), spec);
+        assert!(own.check(volume, false).unwrap().is_ok());
+    }
+    for header in ["BLOSUM45\n14\n2\n", "BLOSUM62\n9\n2\n"] {
+        let late = "\n".repeat(5000);
+        std::fs::write(&aux, format!("{late}{header}{values}")).unwrap();
+        assert_eq!(read(), None);
+        assert!(refusal(&mut RpsVolumeSetup::new("RPSBLAST")).contains("in its first 4096 bytes"));
+    }
+    // One of the run's defaults needs no read before the set-up.
+    std::fs::write(&aux, format!("{}{text}", "\n".repeat(5000))).unwrap();
+    assert_eq!(read(), None);
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}

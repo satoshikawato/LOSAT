@@ -600,8 +600,10 @@ impl RpsRun<'_> {
 
     /// The gapped Lambda after NCBI's first e-value at the scale, which divides the stored Lambda
     /// by the scale and multiplies it back: one rounding step away from the table's at some scales
-    /// (0.267 at 531). Every later e-value repeats that step and leaves it there (0.267 at every
-    /// whole scale up to 2^31 - 1), so each reads Lambda over the scale as it was before.
+    /// (BLOSUM62 11/1's 0.267 at 531; BLOSUM45 19/1's at makeprofiledb's own 100). Every later
+    /// e-value repeats that step and leaves it there (0.267 at every whole scale up to 2^31 - 1,
+    /// every Lambda of the tables at 1 to 20,000), so each reads Lambda over the scale as it was
+    /// before.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1862-1895
     fn lambda_after(&self, scale: f64) -> f64 {

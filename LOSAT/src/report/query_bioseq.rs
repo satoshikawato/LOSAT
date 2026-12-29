@@ -2201,7 +2201,7 @@ impl FoundShown {
         let lookups = &lookups[..1 + usize::from(lookups[0] != lookups[1])];
         let mut looked = self.looked_up(find, lookups, (scopes, query), (run, twin));
         if let Ok(Some((picks, bound))) = &mut looked {
-            for (pick, bound) in picks
+            for (pick, _) in picks
                 .iter_mut()
                 .zip(bound)
                 .filter(|(_, bound)| bound.is_none())

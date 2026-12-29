@@ -30,10 +30,10 @@
 //! short subjects the hit lists went from core to core for every one of them. Every thread runs the
 //! loop of the helpers (`Window::participant`): a thread with no item to claim runs a pending job
 //! of the pool whatever `assist` says, else sleeps until the window moves (`Window::sleep`: the
-//! thread that hands items over wakes it, once for a run of results that are there,
-//! `Window::wake_for_items`, and not at all while no thread waits, and the sleep ends after 20 us, doubling up to 1 ms, without a wakeup;
-//! the same wait in native builds and in the threaded Wasm module, `nap`), and a thread that finds
-//! no item left leaves the pass (a free worker of the pool). The items, the window, the order of
+//! thread that hands items over wakes it, once for a run of results that are there, and nobody
+//! while no thread waits, `Window::wake_for_items`; the sleep ends after 20 us, doubling up to
+//! 1 ms, without a wakeup; the same wait in native builds and in the threaded Wasm module, `nap`),
+//! and a thread that finds no item left leaves the pass (a free worker of the pool). The items, the window, the order of
 //! the hand-over and the values handed over are those of the owner's loop; only the thread that
 //! calls `hand_over` changes, which was already whichever thread started its broadcast job first.
 //! With `=0` the owner hands over and waits for the next result by spinning and yielding
@@ -77,8 +77,8 @@ pub(super) struct WaitingBound<'a> {
 /// No NCBI counterpart (scheduling only): items `0..n`, the next one to claim, the count the
 /// pass has handed over, and a ring of `window` slots for the results waiting to be handed over
 /// (item `i` in slot `i % window`). `next` and `handed` are written for every item (and, with
-/// LOSAT_X_BNHANDANY, `handing`; `wakes`, `waiting` and `sleepers` while a thread waits), and every thread reads `n`, `window` and
-/// the addresses of the slots for every item: the counters have cache lines of their own, so that a
+/// LOSAT_X_BNHANDANY, `handing`; `wakes`, `waiting` and `sleepers` while a thread waits), and
+/// every thread reads `n`, `window` and the addresses of the slots for every item: the counters have cache lines of their own, so that a
 /// write does not take those fields from the threads' caches, wherever the window lies on the
 /// stack.
 struct Window<'a, R> {
@@ -325,7 +325,8 @@ impl<'a, R> Window<'a, R> {
     /// the look) came before this read of the count, so a thread this read misses finds the item
     /// itself. `opened`: the window's source came on in this run (`note_moved`), which a thread
     /// that is not `waiting` may sleep for (one that offers itself to a chunk,
-    /// `x_bnunits::XChunkClaims::join`); it stays until a wake.
+    /// `x_bnunits::XChunkClaims::join`); it stays until a wake or the end of the run (a missed
+    /// wake costs that thread at most 1 ms).
     fn wake_for_items(&self, woken: &mut Option<usize>, opened: &mut bool) {
         if !*opened && self.waiting.0.load(Ordering::SeqCst) == 0 {
             return;
@@ -562,11 +563,9 @@ impl<'a, R> Window<'a, R> {
                         continue;
                     }
                     busy = None;
-                    // counted first, then `wakes` and the window are read again (`wake_for_items`)
-                    if waiting.is_none() {
-                        waiting = Some(Waiting::new(&self.waiting.0));
-                        continue;
-                    }
+                    // (counted before the turns below that spin, each of which reads `wakes` and
+                    // looks for an item again before the first sleep: `wake_for_items`)
+                    waiting.get_or_insert_with(|| Waiting::new(&self.waiting.0));
                     if run_pending_job() {
                         idle = 0;
                         micros = 20;

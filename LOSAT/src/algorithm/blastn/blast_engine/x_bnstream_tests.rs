@@ -1,4 +1,4 @@
-use super::{drive, search_in_order, WaitingBound, Window};
+use super::{drive, search_in_order, Waiting, WaitingBound, Window};
 use crate::utils::thread_wait_tests::Signal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1194,6 +1194,42 @@ fn a_run_of_results_wakes_the_sleepers_once() {
         bytes.store(if i == 0 { 100 } else { 0 }, Ordering::SeqCst);
     });
     assert_eq!(wakes, 2, "the bytes went down again");
+}
+
+// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a thread that finds no room to claim is
+// counted as waiting until its next item. Two threads, a window of one item: item 0's search ends
+// once the other thread is counted, its hand-over wakes that thread, which claims item 1 (the first
+// thread is still handing item 0 over) and is counted no more. Catches a thread that sleeps without
+// the count (no hand-over wakes it) and a count that stays (every hand-over wakes).
+#[test]
+fn a_thread_counts_as_waiting_until_its_next_item() {
+    use crate::utils::thread_wait_tests::wait_for;
+    use std::sync::atomic::AtomicBool;
+    let shared = Window::new(2, 1, false, None);
+    let waiting = || shared.waiting.0.load(Ordering::SeqCst);
+    let started_1 = AtomicBool::new(false);
+    let search = |_: &mut (), i: usize| {
+        if i == 0 {
+            wait_for(|| waiting() == 1, "the other thread counted as waiting");
+            return 1;
+        }
+        let now = waiting();
+        started_1.store(true, Ordering::SeqCst);
+        now
+    };
+    let mut handed = Vec::new();
+    let mut each = |i: usize, counted: usize| {
+        if i == 0 {
+            assert_eq!(shared.wakes.0.load(Ordering::SeqCst), 1, "one wake");
+            wait_for(|| started_1.load(Ordering::SeqCst), "item 1's search");
+        }
+        handed.push((i, counted));
+    };
+    let hand_over: std::sync::Mutex<&mut (dyn FnMut(usize, usize) + Send)> =
+        std::sync::Mutex::new(&mut each);
+    pool(2).broadcast(|ctx| shared.participant(ctx.index(), &|| (), &search, &hand_over));
+    assert_eq!(handed, [(0, 1), (1, 0)]);
+    assert_eq!(waiting(), 0, "no thread is counted after the pass");
 }
 
 // EXPERIMENT (LOSAT_X_BNHANDANY, `Window::hands_over`): after a result is stored the hand-over is

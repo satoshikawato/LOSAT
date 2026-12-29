@@ -283,9 +283,9 @@ impl SeedOut for Room {
     }
 }
 
-/// The scan of `x`'s strips (LOSAT_X_BNEXTFIRST's order) gives
-/// `seeds`, the seeds of `seed_of_pair` over the reference scan's pairs, in that order: strip by
-/// strip, and in pieces of any room, each from where the one before stopped.
+/// The scan of `x`'s strips (LOSAT_X_BNEXTFIRST's order) gives `seeds`, the seeds of `seed_of_pair`
+/// over the reference scan's pairs, in that order: strip by strip, and in pieces of any room, each
+/// from where the one before stopped.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

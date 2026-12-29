@@ -9,7 +9,7 @@
 //! `LOSAT_X_REACH` shows which side each run took.
 //!
 //! The query is cut from AP027131, the subject from the related AP027133 (genetic code 4 for
-//! both). `LOSAT_X_PAIRPARGATE=0` sends the batch to the units whatever its length.
+//! both).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -120,7 +120,6 @@ fn tblastx(
     let log = TempPath::keep_on_failure(temp_path("worker.log"));
     let output = command
         .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .env("LOSAT_X_PAIRPARGATE", "0")
         .env("LOSAT_X_REACH", &dir)
         .envs(env.iter().copied())
         .arg("tblastx")
@@ -189,28 +188,26 @@ fn pieces_of(name: &str, total: usize, pieces: usize) -> String {
         .collect()
 }
 
-/// Many queries against many subjects, the gate on (the batches take the units from 5,000 letters
-/// at several threads, one group): the report of `=0` (the reference frame loop's at several
-/// threads), of one thread, of a chromosome-like subject among short ones. The threads differ in
+/// Many queries against many subjects (one group at several threads): the report is that of `=0`,
+/// at one thread too, and with a chromosome-like subject among short ones. The threads differ in
 /// their order of work only.
 #[test]
-fn queries_against_subjects_give_the_same_report_with_the_gate() {
+fn queries_against_subjects_give_the_same_report() {
     let inputs = Inputs::new(12_000, 6_000);
     std::fs::write(&inputs.query, pieces_of("AP027131.fasta", 12_000, 4)).unwrap();
     std::fs::write(&inputs.subject, pieces_of("AP027133.fasta", 12_000, 8)).unwrap();
-    let gate = ("LOSAT_X_PAIRPARGATE", "1");
-    let (expected, sides, _log) = tblastx(&inputs, 4, &[gate, OFF], &[]);
+    let (expected, sides, _log) = tblastx(&inputs, 4, &[OFF], &[]);
     assert!(!expected.is_empty(), "no hits");
     assert_eq!(sides, (false, false), "=0 records nothing");
-    let (report, sides, _log) = tblastx(&inputs, 4, &[gate], &[]);
+    let (report, sides, _log) = tblastx(&inputs, 4, &[], &[]);
     assert_eq!(report, expected, "four threads");
     assert_eq!(sides, (true, false), "one group for the subjects");
-    let (report, _, _log) = tblastx(&inputs, 1, &[gate], &[]);
+    let (report, _, _log) = tblastx(&inputs, 1, &[], &[]);
     assert_eq!(report, expected, "one thread");
     let mut mixed = bases("AP027133.fasta", 12_000);
     mixed.push_str(">short\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n");
     std::fs::write(&inputs.subject, &mixed).unwrap();
-    let (expected, _, _log) = tblastx(&inputs, 4, &[gate, OFF], &[]);
-    let (report, _, _log) = tblastx(&inputs, 4, &[gate], &[]);
+    let (expected, _, _log) = tblastx(&inputs, 4, &[OFF], &[]);
+    let (report, _, _log) = tblastx(&inputs, 4, &[], &[]);
     assert_eq!(report, expected, "one long subject");
 }

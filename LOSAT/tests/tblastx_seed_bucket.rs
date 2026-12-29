@@ -1,14 +1,14 @@
 //! The order of the TBLASTX two-hit stage (`src/algorithm/tblastx/x_seed_bucket.rs`) on a whole
 //! search, against the output of NCBI BLAST+ 2.17.0.
 //!
-//! The bucketed order runs by default where TBLASTX is in its scan loop with a diagonal table of
-//! at least 2^21 cells. The searches of the fixture suites do not get there (the unit path takes
-//! them, and their tables are smaller), so these tests bring a small search there: one thread
-//! with the cost rule of `LOSAT_X_PAIRPARGATE` for the scan loop (`[X_STATS] PAIRPAR units=0
-//! fallback_cost=1`), `LOSAT_X_SEEDBUCKET_MIN_CELLS=0` for any table size, and
-//! `LOSAT_X_SEEDBUCKET_CELLS=256` with `LOSAT_X_SEEDBUCKET_BUDGET=64` for several buckets and
-//! several flushes per scan. Every test reads the `[X_STATS] SEEDBUCKET` line to check which
-//! order ran, not only that the output is equal.
+//! The bucketed order runs by default where TBLASTX is in its scan loop with a diagonal table of at
+//! least 2^21 cells. The searches of the fixture suites do not get there (the unit path takes them,
+//! and their tables are smaller), so these tests bring a small search there: one thread with the
+//! diagnostic chunk scan (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1`, a gate of the unit path) for the
+//! scan loop (`[X_STATS] PAIRPAR units=0 fallback_gate=1`), `LOSAT_X_SEEDBUCKET_MIN_CELLS=0` for
+//! any table size, and `LOSAT_X_SEEDBUCKET_CELLS=256` with `LOSAT_X_SEEDBUCKET_BUDGET=64` for
+//! several buckets and several flushes per scan. Every test reads the `[X_STATS] SEEDBUCKET` line
+//! to check which order ran, not only that the output is equal.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-516
 //! NCBI handles the hits of a scan in scan order. The bucketed order handles them one range of
@@ -27,8 +27,9 @@ fn fixture(name: &str) -> PathBuf {
 
 /// The variables that bring the fixture search to the scan loop with several buckets and
 /// several flushes per scan, and print the counters. The run is at one thread (the default), where
-/// the cost rule leaves the fixture search to the scan loop.
-const SCAN_LOOP: [(&str, &str); 4] = [
+/// the chunk scan's gate leaves the fixture search to the scan loop.
+const SCAN_LOOP: [(&str, &str); 5] = [
+    ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1"),
     ("LOSAT_X_SEEDBUCKET_MIN_CELLS", "0"),
     ("LOSAT_X_SEEDBUCKET_CELLS", "256"),
     ("LOSAT_X_SEEDBUCKET_BUDGET", "64"),
@@ -65,13 +66,13 @@ fn ncbi_report() -> Vec<u8> {
     std::fs::read(fixture("short_hsp.ncbi_2.17.0.fmt6.out")).expect("NCBI output")
 }
 
-/// The counters `units` and `fallback_cost` of the `[X_STATS] PAIRPAR` line.
+/// The counters `units` and `fallback_gate` of the `[X_STATS] PAIRPAR` line.
 fn pair_par(stderr: &str) -> [u64; 2] {
     let line = stderr
         .lines()
         .find(|line| line.starts_with("[X_STATS] PAIRPAR "))
         .unwrap_or_else(|| panic!("no [X_STATS] PAIRPAR line:\n{stderr}"));
-    ["units", "fallback_cost"].map(|name| {
+    ["units", "fallback_gate"].map(|name| {
         let key = format!("{name}=");
         line.split_whitespace()
             .find_map(|field| field.strip_prefix(key.as_str()))

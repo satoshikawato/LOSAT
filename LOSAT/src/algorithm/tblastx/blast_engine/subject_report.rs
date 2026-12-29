@@ -22,7 +22,7 @@ use super::subject_link::{self, SubjectLinkArgs, SubjectStageArgs};
 use super::x_search_timing::XLap;
 use super::{
     calc_bit_score, convert_coords, stage_dump, trace_final_hit_if_match, AtomicOrdering, Hit,
-    QueryFrame, TblastxHsp, TbxScore, UngappedHit, XStage,
+    OwnedFrame, TblastxHsp, TbxScore, UngappedHit, XStage,
 };
 use crate::algorithm::tblastx::x_link_timing::XLinkTimer;
 
@@ -36,7 +36,7 @@ use crate::algorithm::tblastx::x_link_timing::XLinkTimer;
 pub(super) fn linked_hits_to_report<S: TbxScore>(
     sc: S,
     linked: Vec<UngappedHit>,
-    (s_frames, s_frames_report): (&[QueryFrame], &[QueryFrame]),
+    (s_frames, s_frames_report): (&[OwnedFrame], &[OwnedFrame]),
     s_len: usize,
     stage: &SubjectStageArgs<'_>,
     x_lap: &mut XLap<'_>,
@@ -227,8 +227,8 @@ pub(super) struct SubjectReportArgs<'a> {
     pub(super) link: &'a SubjectLinkArgs<'a>,
     pub(super) stage: &'a SubjectStageArgs<'a>,
     pub(super) x_link_timer: &'a XLinkTimer,
-    pub(super) s_frames: &'a [QueryFrame],
-    pub(super) s_frames_report: &'a [QueryFrame],
+    pub(super) s_frames: &'a [OwnedFrame],
+    pub(super) s_frames_report: &'a [OwnedFrame],
     pub(super) s_len: usize,
 }
 

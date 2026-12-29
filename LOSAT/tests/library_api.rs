@@ -2120,6 +2120,46 @@ fn run_batches_of_two_types_child() {
     }
 }
 
+/// The variable that runs [`run_batches_of_two_names_child`] in its child process.
+const TWO_NAMES_CHILD: &str = "LOSAT_TEST_TWO_NAMES_CHILD";
+
+/// Line RG-XT item X7-2g-R3: the calls of `run_batches` of a `-subject` search without a range share
+/// the run's ids too: the first batch's two queries `lcl|kco1` find the record `lcl|kco1`, which is
+/// written as the first of them, and the second batch's `gb|AAQ00009.1|NAMEC` after
+/// `gb|AAQ00009.1|`, which NCBI names by its own id and LOSAT by the first's, is refused, as on the
+/// command line (row `db.x72g.bn.other_later.sub.b2.f6.reject`).
+#[test]
+fn run_batches_of_subjects_share_the_ids_of_the_run() {
+    run_in_child(
+        "run_batches_of_two_names_child",
+        &[("BATCH_SIZE", "400"), (TWO_NAMES_CHILD, "1")],
+    );
+}
+
+/// The run of the test above in its child process; without [`TWO_NAMES_CHILD`] it does nothing.
+#[test]
+fn run_batches_of_two_names_child() {
+    if std::env::var_os(TWO_NAMES_CHILD).is_none() {
+        return;
+    }
+    let read = |path: &str| std::fs::read(engine_tests(path)).unwrap();
+    let options = ["-evalue", "1e-10", "-parse_deflines"];
+    let search = validate(Program::Blastn, &options).unwrap();
+    let (queries, subjects) = (
+        read("db_search/x72g/qnn_other_later.fna"),
+        read("db_search/x76/kcn.fa"),
+    );
+    let records = read_input_records(&search, &queries, &subjects).unwrap();
+    let batches: Vec<_> = run_batches(&search, records.inputs()).unwrap().collect();
+    assert_eq!(batches.len(), 2);
+    let first = batches[0].as_ref().unwrap();
+    assert_eq!(first.query_indices, 0..2);
+    assert!(!first.hsps.is_empty());
+    let refusal = batches[1].as_ref().map(|_| ()).unwrap_err().to_string();
+    let words = "comes in a run that reports a sequence found as a query";
+    assert!(refusal.contains(words), "{refusal}");
+}
+
 /// The variable that runs [`run_archive_of_a_first_batch_find_child`] in its child process.
 const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
 

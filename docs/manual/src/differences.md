@@ -133,7 +133,7 @@ In `psiblast -phi_pattern` with `-parse_deflines` and the query's own record as 
 
 ### `psiblast -outfmt 5`: a long query that an earlier query has reported
 
-In `psiblast -outfmt 5` with several queries, `-parse_deflines` and two or more rounds against a database made with `-parse_seqids`, when a query of more than 1,024 letters is a sequence that an earlier query has reported as a hit, LOSAT writes the complete report (exit status 0); NCBI BLAST+ stops after that query's first round with `Cannot get sequence data` (exit status 3).
+In `psiblast -outfmt 5` with several queries, `-parse_deflines` and two or more rounds against a database made with `-parse_seqids`, when a query of more than 1,024 letters is a sequence that an earlier query has reported as a hit, LOSAT writes the complete report (exit status 0); NCBI BLAST+ stops after that query's first round with `Cannot get sequence data` (exit status 3). Record: [approved exception #2513](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2513.md).
 
 ### Organism report (`-outfmt 18`) for a sequence with a definition line without a Seq-id
 

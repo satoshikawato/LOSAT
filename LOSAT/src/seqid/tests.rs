@@ -2507,11 +2507,11 @@ fn a_query_that_copies_one_subject_is_found_for_another() {
     }
 }
 
-/// Which records are of the reading of a scope (`IdScope::holds`): each id, with all that the
+/// Which records are of the reading of a scope (`IdScope::has_read`): each id, with all that the
 /// other role's lookups ask of it, is one that a record of the role has; and where the other role
 /// has the id too, the mark is that record's, asked for such a record alone.
 #[test]
-fn a_scope_holds_the_records_of_its_reading() {
+fn a_scope_has_read_the_records_of_its_reading() {
     use super::id_scope::{IdScope, RecordMark};
     let ids = |text: &str| -> Vec<ParsedSeqId> {
         super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
@@ -2529,7 +2529,7 @@ fn a_scope_holds_the_records_of_its_reading() {
     let holds = |query: bool, id: &str, letters: Option<&[u8]>| {
         let ids = ids(id);
         let mark = || mark(letters.expect("no mark is asked"));
-        scope.holds(std::iter::once((query, ids.as_slice(), mark)))
+        scope.has_read(std::iter::once((query, ids.as_slice(), mark)))
     };
     // A record of both roles, by its mark.
     for query in [true, false] {

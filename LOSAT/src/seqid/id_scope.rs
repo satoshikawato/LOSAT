@@ -280,7 +280,7 @@ impl IdScope {
     /// held where `gb|X.1|` is); and where a record of the other role has the id too, which the
     /// marks tell apart or not (`met`), the mark is that of the record added. Only then is the mark
     /// asked, which reads the record's letters. One lock for all the records.
-    pub(crate) fn holds<'a, M: FnOnce() -> Option<RecordMark>>(
+    pub(crate) fn has_read<'a, M: FnOnce() -> Option<RecordMark>>(
         &self,
         records: impl Iterator<Item = (bool, &'a [ParsedSeqId], M)>,
     ) -> bool {

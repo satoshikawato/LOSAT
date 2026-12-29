@@ -1107,7 +1107,7 @@ pub(super) fn check_inputs(
             Some(scope) => {
                 let held = !paired
                     && !scope.has_subject_pair()
-                    && scope.holds(call_records(inputs).map(|(role, _, record, ids)| {
+                    && scope.has_read(call_records(inputs).map(|(role, _, record, ids)| {
                         let mark = move || record_mark(program, role, record, ids);
                         (role == Role::Query, ids.ids.as_slice(), mark)
                     }));

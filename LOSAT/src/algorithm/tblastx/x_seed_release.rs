@@ -44,10 +44,10 @@
 //! The worker's diagonal table (`WorkerState.diag_array`) is read and written only by the
 //! reference frame loop. (a) A batch that the unit path takes
 //! never runs that loop, so its workers are created with a table of zero cells
-//! (`XSeedBatch::worker_table_cells`); (b) otherwise the worker whose stage end released the
-//! batch's lookup table drops its own table there (`drop_worker_table`). There is no per-subject
-//! release in the reference loop: a batch of many subjects would pay an allocation of the whole
-//! table per subject.
+//! and no offset pairs (`XSeedBatch::worker_table_cells`); (b) otherwise the worker whose stage end
+//! released the batch's lookup table drops its own table there (`drop_worker_table`). There is no
+//! per-subject release in the reference loop: a batch of many subjects would pay an allocation of
+//! the whole table per subject.
 //!
 //! Known limits, accepted:
 //! - The gain is for the last subject of a batch (the only one of a pairwise search). While
@@ -169,7 +169,8 @@ impl<M: TbxScore> XSeedBatch<M> {
     // LOSAT the unit path scans on tables of its own, so a worker of a batch that never runs the
     // reference frame loop holds a table nobody reads; it is not allocated.
     /// The number of cells a worker's diagonal table is created with: `cells`, or 0 when no
-    /// worker of the batch runs the reference frame loop.
+    /// worker of the batch runs the reference frame loop. The entries of its offset pairs too (the
+    /// units scan with arrays of their own threads, x_pair_par.rs `XKeptPairs`).
     pub(super) fn worker_table_cells(&self, cells: usize) -> usize {
         worker_table_cells(self.units_only, cells)
     }

@@ -91,7 +91,7 @@ use crate::blastinput::fasta_reader::{
 };
 use crate::blastinput::input_files::{open_input, write_empty_subject_warnings_by_length};
 use crate::blastinput::query_batch::{
-    BatchCount, LoopBatchSizes, QueryReading, ScopeRefusal, NO_DATA_MESSAGE,
+    BatchCount, LoopBatchSizes, QueryReading, ScopeQueries, ScopeRefusal, NO_DATA_MESSAGE,
 };
 use crate::blastinput::seq_range::{
     cut_queries, cut_subjects, parse_optional_range, subjects_read, Placements, QueryInput,
@@ -200,6 +200,11 @@ mod x_query_prep_par;
 // pool (a child module, beside the other modules of `search_query_batch`).
 #[path = "x_qgroup_par.rs"]
 mod x_qgroup_par;
+
+// No NCBI counterpart (scheduling only): whether another thread of the pool has nothing to do,
+// asked by the gapped preliminary loop while it runs on its owner thread.
+#[path = "x_ask.rs"]
+mod x_ask;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1052-1174 (`s_BlastNaExtend`),
 // :1486-1593 (`s_BlastSmallNaExtend`), :631-775 (`s_BlastnDiagTableExtendInitialHit`) and :799-944
@@ -910,12 +915,15 @@ struct DiagHashTable {
     max_level: Vec<i32>,
     // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): per bucket, the latest insert and an upper
     // bound of the levels of the bucket's other cells. Empty unless the switch and
-    // LOSAT_X_DIAGLV are on and the table takes two hits. No NCBI counterpart. It is the memo of
-    // the cells only from a dc-megablast strips stage's `x_lv2_reset` to the end of that stage
-    // (and on a new or cleared table): the inserts of the reference fold (`insert_plain`) do not
-    // keep it, so only that stage's folds may read it (`retrieve_below::<true>`) or keep it
-    // (`insert_memo`, `insert_inl::<true>`).
+    // LOSAT_X_DIAGLV are on and the table takes two hits. No NCBI counterpart. The folds of a
+    // dc-megablast strips stage read it (`retrieve_below::<true>`) and keep it (`insert_memo`,
+    // `insert_inl::<true>`), so it stays the memo of the cells from stage to stage; the inserts of
+    // the reference fold (`insert_plain`) do not keep it, and the next stage makes it again
+    // (`x_lv2_begin`).
     x_last: Vec<x_diag_lv::LvLast>,
+    // LOSAT_X_DIAGLV2: whether the reference fold took a discontiguous chunk with this table since
+    // `x_last` was the memo of the cells (`two_stage_scan`, one store per chunk).
+    x_memo_left: bool,
     // Debug builds only (LOSAT_X_DIAGLV2): whether `x_last` is the memo of the cells (set by
     // `new`, the clear and `x_lv2_reset`, ended by an insert that does not keep a memo the table
     // has); the memo's reads and upkeep assert it.
@@ -940,6 +948,7 @@ impl DiagHashTable {
             max_level,
             // EXPERIMENT (LOSAT_X_DIAGLV2): the memo when the switch is on.
             x_last: x_diag_lv::new_last(window),
+            x_memo_left: false,
             #[cfg(debug_assertions)]
             x_last_fresh: true,
         }
@@ -962,7 +971,7 @@ impl DiagHashTable {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:342-449
     // The insert of a dc-megablast strips stage with the memo of LOSAT_X_DIAGLV2 (`x_last`,
-    // valid from the stage's `x_lv2_reset`): the statements of `insert_plain` and the memo's
+    // valid from the stage's `x_lv2_begin`): the statements of `insert_plain` and the memo's
     // upkeep (`insert_inl::<true>`).
     fn insert_memo(
         &mut self,
@@ -981,7 +990,7 @@ impl DiagHashTable {
     /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch): the reference
     /// folds (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup`
     /// for the other tables), which never read the memo (it lives in the strips stages of
-    /// dc-megablast only, rebuilt at each stage's start: `x_diag_lv.rs`), the one-hit strips folds
+    /// dc-megablast only, made again at a stage's start after such a fold: `x_diag_lv.rs`), the one-hit strips folds
     /// (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips fold of
     /// dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
     #[inline(never)]
@@ -3443,6 +3452,14 @@ fn x_sort_ungapped_hits(
 /// buffer of `X_SORT`. Records for `LOSAT_X_REACH` whether the list is mapped (LOSAT_X_BNMAPPED's
 /// own path, `x_push_ungapped`; the scratch of `0`'s sort is as long).
 fn x_sort_chunk_hits(hits: &mut [UngappedHit]) {
+    if x_bn_sort_in_place() {
+        x_number_hits(hits);
+    }
+    x_sort_numbered_chunk_hits(hits);
+}
+
+/// `x_sort_chunk_hits` of hits that `x_number_hits` has numbered where the sort in place needs it.
+fn x_sort_numbered_chunk_hits(hits: &mut [UngappedHit]) {
     let in_place = x_bn_sort_in_place();
     let mapped = x_bn_mapped();
     if mapped {
@@ -3450,9 +3467,6 @@ fn x_sort_chunk_hits(hits: &mut [UngappedHit]) {
             hits.len()
                 .saturating_mul(std::mem::size_of::<UngappedHit>()),
         );
-    }
-    if in_place {
-        x_number_hits(hits);
     }
     x_sort_ungapped_hits(hits, in_place, mapped.then_some(&X_SORT));
 }
@@ -4133,15 +4147,10 @@ struct SubjectScratch {
     ungapped_hits: Vec<UngappedHit>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
     greedy_align_scratch: GreedyAlignScratch,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
-    // Every look-ahead helper has its own scratch, as each NCBI call has the `gap_align` structure
-    // that holds its working memory. A helper never uses the caller's scratch. Reuse only.
-    // No NCBI counterpart: scratch memory of the look-ahead helpers.
-    x_ahead_scratch: Vec<(GapAlignScratch, GreedyAlignScratch)>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:509-512
     // No NCBI counterpart: the scratch of the speculative traceback batches, one pair per thread
     // of the pool, kept with the rest of this scratch so that each subject's traceback reuses it
-    // instead of making it again. Reuse only, as `x_ahead_scratch`.
+    // instead of making it again. Reuse only.
     x_spec_scratch: Vec<(GapAlignScratch, GreedyAlignScratch)>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:184-198
     seq_ranges_scratch: Vec<(i32, i32)>,
@@ -4195,9 +4204,6 @@ impl SubjectScratch {
             ungapped_hits: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
             greedy_align_scratch: GreedyAlignScratch::new(),
-            // No NCBI counterpart: the helper scratch list starts empty and is filled when helpers are used;
-            // it does not change any value NCBI computes.
-            x_ahead_scratch: Vec::new(),
             x_spec_scratch: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:184-198
             seq_ranges_scratch: Vec::new(),
@@ -5849,7 +5855,9 @@ fn drop_hsps_of_score_zero(hit_list: &mut BlastnHitList) {
     // search read as random bases) has no Seq-align, so no format shows it, and a
     // subject without other HSPs has no alignments.
     for hsp_list in &mut hit_list.hsplist_array {
-        hsp_list.hsps.retain(|hsp| hsp.raw_score != 0);
+        hsp_list
+            .hsps
+            .retain(|hsp| crate::core::blast_hits::has_seqalign(hsp.raw_score));
     }
     hit_list
         .hsplist_array
@@ -9318,7 +9326,7 @@ struct BlastnSubjectRef<'a> {
     /// its sequences (`database::BlastnDatabase::seq_ranges_into`) and whose data an `-ungapped`
     /// search re-evaluates the sequence's HSPs on (`database::BlastnDatabase::with_blastna`).
     /// `None` otherwise.
-    block: Option<&'a database::PrelimBlock>,
+    block: Option<&'a database::PrelimBlock<'a>>,
 }
 
 impl<'a> BlastnSubjectRef<'a> {
@@ -10089,7 +10097,7 @@ type ParsedSubjectRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubj
 /// run's records before them where the search read them before it (`x_query_stream::Queries`),
 /// or where the loop took them out of a store, those that it kept (`earlier`, `kept_before`: a
 /// record that it read as one without ids is not one of a find).
-/// Called only where a read met such a record (`IdScope::differs`); a refusal stops the run at the
+/// Called only where the reads give it something to judge (`IdScope::resolves`); a refusal stops the run at the
 /// batch, as the read's refusal of such a record did (line RG-XT item X7-6).
 #[cold]
 #[inline(never)]
@@ -10532,8 +10540,8 @@ fn kept_before<'r>(
 
 impl SubjectFindRun {
     /// Resolves the finds of the batch from its first searched query `start` once its queries are
-    /// in the scope (`resolve_subject_finds`), where the read of the `-subject` records `source`
-    /// met a record that the scope finds as a query with other contents (`IdScope::differs`). A
+    /// in the scope (`resolve_subject_finds`), where the reads give it something to judge of the
+    /// `-subject` records `source` (`IdScope::resolves`). A
     /// refusal stops the run where the read's refusal of such a record did. The records of the
     /// batches before are those that the loop kept (`kept_before`: `kept`, or `taken`).
     #[inline]
@@ -10552,7 +10560,7 @@ impl SubjectFindRun {
         if let (SubjectSource::Prepared(prepared), Some(scopes), Some(scope)) = (
             source,
             query_scopes,
-            args.id_scope.as_deref().filter(|scope| scope.differs()),
+            args.id_scope.as_deref().filter(|scope| scope.resolves()),
         ) {
             let (input, input_start, _) = batch;
             self.finds = resolve_subject_finds(
@@ -10726,6 +10734,32 @@ fn found_check_database<'a>(
     }
 }
 
+/// The scope of a batch (`run_in_pool`'s `batch_scope` up to the batch's last input record,
+/// `input_end`) as the loads of its titles ask it, where the run's scopes do not hold it
+/// (`ScopeQueries::of_scopes`): in outfmt 5 (`xml`) the batches before are not
+/// copied. They are in the scope that the loop keeps of the batches read (`xml_scope`, the
+/// batch's among them); else the run's index `grown` holds the records read before the search, or
+/// those that the loop keeps of the batches before (`earlier`), beside the batch's (`batch`).
+fn loads_scope<'a>(
+    (queries, xml_scope): (
+        &x_query_stream::Queries<'_>,
+        Option<&'a crate::seqid::relation::QueryIndex>,
+    ),
+    (xml, input_end): (bool, usize),
+    (batch, earlier): (&[FastaRecord], &crate::report::query_bioseq::EarlierQueries),
+    grown: &'a crate::blastinput::query_batch::GrownScope,
+) -> crate::blastinput::query_batch::ScopeQueries<'a> {
+    match (queries, xml_scope) {
+        (x_query_stream::Queries::Records { input, .. }, _) if xml => {
+            ScopeQueries::of_run(grown.of(&input[..input_end.min(input.len())]))
+        }
+        (_, Some(kept)) => ScopeQueries::of_run(kept),
+        _ => grown
+            .of_batch(false, batch, 0..batch.len())
+            .and(xml.then(|| grown.of(earlier.records()))),
+    }
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -10774,10 +10808,13 @@ fn run_in_pool(
     } else {
         database::parsed_shown(&output_formats)
     };
-    // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
-    // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
-    let title_prefetch =
-        parsed_shown.titles == crate::algorithm::common::database::TitleReads::Prefetched;
+    // What the run reads of the subjects' titles after a batch's Seq-aligns
+    // (`BlastnDatabase::batch_titles`): the search of the repeats loads none.
+    let title_reads = if args.hits_only {
+        crate::algorithm::common::database::TitleReads::SeqAligns
+    } else {
+        parsed_shown.titles
+    };
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`), added as the
     // loop cuts the batches.
     // With outfmt 5 against a database, every query's ids from the start (`with_whole_run_of`):
@@ -10927,6 +10964,7 @@ fn run_in_pool(
     // (`BlastnDatabase::prefetch_can_stop`, as BLASTX's `BatchScopes`).
     let keeps_xml_scope = xml && !matches!(queries, x_query_stream::Queries::Records { .. });
     let mut xml_scope: Option<crate::seqid::relation::QueryIndex> = None;
+    let grown = crate::blastinput::query_batch::GrownScope::default();
     // The records of the batches before that such a run against a database keeps for a later
     // batch's reports, where the database may hold their ids, whether or not it keeps
     // `xml_scope` (`query_bioseq::EarlierQueries`, line RG item X7-2c, decision XT-X7-2c-3), and
@@ -11500,6 +11538,30 @@ fn run_in_pool(
         let mut title_loads = Ok(crate::report::diag_log::Posts::default());
         // The batch's first read of a UTF8String header (`batch_titles`).
         let mut utf8_read = None;
+        // NCBI's scope of the batch's queries, the one producer for the check of line RG item
+        // X7, the batch's titles, whose subjects that it finds no load reads
+        // (`BlastnDatabase::batch_titles`), and the prefetch (`shared::PrefetchQueries`; review 1 of
+        // X7-1, S1): the batch's input records (those that `-query_loc` drops included, each with
+        // its `Query_N` of the run, `FastaRecord::local_id`), in outfmt 5, whose scope the
+        // formatter keeps, the records
+        // read before them too, up to the record `xml_end` (the prefetch: the batch's last; the
+        // reports: every record of the run, so that a later batch's query, which NCBI's kept
+        // scope searches as the sequence, is found; or the scope kept of the batches read,
+        // `xml_scope`, where the records are read batch by batch; or where it is not kept, the
+        // records of the batches before that the database may hold and the batch's,
+        // `EarlierQueries::scope_with`, line RG item X7-2c, decision XT-X7-2c-3). Where the
+        // records are read batch by batch, the scope numbers them by their input records of the
+        // run.
+        let batch_scope = |xml_end: usize| match (&queries, &xml_scope) {
+            (x_query_stream::Queries::Records { input, .. }, _) if xml => {
+                crate::blastinput::query_batch::index_of_shown_records(
+                    &input[..xml_end.min(input.len())],
+                )
+            }
+            (_, Some(kept)) => kept.clone(),
+            _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
+            _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
+        };
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
             let sorts_results = database.sorts_results();
@@ -11525,8 +11587,18 @@ fn run_in_pool(
                 &mut batch_hit_lists,
                 read,
                 &mut title_loads,
-                title_prefetch,
+                title_reads,
                 args.hits_only,
+                &crate::algorithm::common::database::LoadScope::new(args.parse_deflines, &|| {
+                    ScopeQueries::of_scopes(query_scopes.as_ref(), start, || {
+                        loads_scope(
+                            (&queries, xml_scope.as_ref()),
+                            (xml, input_end),
+                            (batch_records.input(), &earlier),
+                            &grown,
+                        )
+                    })
+                }),
             ) {
                 Ok(read) => utf8_read = read,
                 Err(error) => {
@@ -11578,28 +11650,6 @@ fn run_in_pool(
         // for a refusal of a title (above). A generated id's refusal is held (`found_refusal`)
         // until after the batch's prefetch (`BatchQueries::held`).
         let mut found_refusal = None;
-        // NCBI's scope of the batch's queries, the one producer for the check of line RG item X7
-        // and the prefetch (`shared::PrefetchQueries`; review 1 of X7-1, S1): the batch's input
-        // records (those that `-query_loc` drops included, each with its `Query_N` of the run,
-        // `FastaRecord::local_id`), in outfmt 5, whose scope the formatter keeps, the records
-        // read before them too, up to the record `xml_end` (the prefetch: the batch's last; the
-        // reports: every record of the run, so that a later batch's query, which NCBI's kept
-        // scope searches as the sequence, is found; or the scope kept of the batches read,
-        // `xml_scope`, where the records are read batch by batch; or where it is not kept, the
-        // records of the batches before that the database may hold and the batch's,
-        // `EarlierQueries::scope_with`, line RG item X7-2c, decision XT-X7-2c-3). Where the
-        // records are read batch by batch, the scope numbers them by their input records of the
-        // run.
-        let batch_scope = |xml_end: usize| match (&queries, &xml_scope) {
-            (x_query_stream::Queries::Records { input, .. }, _) if xml => {
-                crate::blastinput::query_batch::index_of_shown_records(
-                    &input[..xml_end.min(input.len())],
-                )
-            }
-            (_, Some(kept)) => kept.clone(),
-            _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
-            _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
-        };
         let found_check = found_check_database(
             source,
             &args,
@@ -13211,7 +13261,7 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
 fn read_db_seq_ranges(
     database: &database::BlastnDatabase,
     mask: &crate::blastinput::db_mask::ResolvedMask,
-    block: Option<&database::PrelimBlock>,
+    block: Option<&database::PrelimBlock<'_>>,
     s_idx: usize,
     s_len_full: usize,
     subject_scratch: &mut SubjectScratch,

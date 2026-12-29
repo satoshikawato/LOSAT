@@ -193,7 +193,7 @@ fn ungapped_word_cutoff_is_the_smallest_of_the_gap_trigger_and_the_hit_cutoff() 
     let context = |is_valid| QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 302],
+        aa_seq: vec![0; 302].into(),
         aa_seq_nomask: None,
         aa_len: 300,
         orig_len: 300,
@@ -243,7 +243,7 @@ fn ungapped_blastp_word_cutoff_is_41_for_the_cases_subject_lengths() {
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 302],
+        aa_seq: vec![0; 302].into(),
         aa_seq_nomask: None,
         aa_len: 300,
         orig_len: 300,
@@ -320,7 +320,7 @@ fn context_block_is_the_gapped_block_or_the_contexts_own() {
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 12],
+        aa_seq: vec![0; 12].into(),
         aa_seq_nomask: None,
         aa_len: 10,
         orig_len: 10,
@@ -916,7 +916,8 @@ fn make_poly_a_query_frame() -> QueryFrame {
             ncbistdaa::A,
             ncbistdaa::A,
             0,
-        ],
+        ]
+        .into(),
         aa_seq_nomask: None,
         aa_len: 6,
         orig_len: 6,
@@ -932,7 +933,7 @@ fn make_query_frame_with_residues(residues: &[u8]) -> QueryFrame {
     aa_seq.push(0);
     QueryFrame {
         frame: 1,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len(),
@@ -1046,7 +1047,7 @@ fn make_query_context(q_idx: u32, frame_base: i32) -> QueryContext {
     QueryContext {
         q_idx,
         frame: 1,
-        aa_seq: vec![0, 1, 2, 3, 0],
+        aa_seq: vec![0, 1, 2, 3, 0].into(),
         aa_seq_nomask: None,
         aa_len: 3,
         orig_len: 3,
@@ -2975,15 +2976,15 @@ fn a_negative_window_is_refused_by_psiblast_and_rpsblast_only() {
     }
 }
 
-// EXPERIMENT (LOSAT_X_BPQBLOCK): a database search without the Gumbel block (`-searchsp`,
-// `OLD_FSC`) keeps its block plan where the setup counts its sequences, and has none where the
-// count is 0 (`call_setup::setup_count_refused`): that search refuses in the call of all
-// queries, after the reports of the batches before its first searched one (review E of line RG
-// D1a-4, N3; line RG item bp-SF1; the bytes are the rows' `db.ak.bp.rej.nseq0.oldfsc.blocks` and
-// `db.ak.bp.nseq0.ssp.allx.7`). Thirty queries of 3,000
+// EXPERIMENT (LOSAT_X_BPQBLOCK): a database search keeps its block plan with or without the
+// Gumbel block (`-searchsp`, `OLD_FSC`) whatever the setup counts, 0 included
+// (`common::database::setup_count_refused`): that refusal comes in the first block that holds a
+// valid query, after the reports of the blocks before, as in the call of all queries (review E of
+// line RG D1a-4, N3; line RG item bp-SF1; the bytes are the rows'
+// `db.ak.bp.rej.nseq0.oldfsc.blocks` and `db.ak.bp.nseq0.ssp.allx.7`). Thirty queries of 3,000
 // letters, three batches, more than one block of the built-in 50,000 letters.
 #[test]
-fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
+fn x_query_block_plan_is_kept_without_the_gumbel_block_and_for_a_count_of_0() {
     let records = x_block_test_records(&[3000; 30]);
     let input = seq_range::QueryInput::whole(&records);
     let batches = crate::blastinput::query_batch::read_query_batches(
@@ -3033,10 +3034,8 @@ fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
     };
     for args in [&searchsp, &old_fsc, &gumbel] {
         assert!(plan(args, &counts).is_some_and(|blocks| blocks > 1));
+        assert!(plan(args, &counts_0).is_some_and(|blocks| blocks > 1));
     }
-    assert_eq!(plan(&searchsp, &counts_0), None);
-    assert_eq!(plan(&old_fsc, &counts_0), None);
-    assert!(plan(&gumbel, &counts_0).is_some_and(|blocks| blocks > 1));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276 (cited at
@@ -3050,7 +3049,7 @@ fn search_space_overflow_names_the_batch_of_its_first_overflowing_context() {
     let context = |q_idx| QueryContext {
         q_idx,
         frame: 0,
-        aa_seq: vec![0; 12],
+        aa_seq: vec![0; 12].into(),
         aa_seq_nomask: None,
         aa_len: 10,
         orig_len: 10,

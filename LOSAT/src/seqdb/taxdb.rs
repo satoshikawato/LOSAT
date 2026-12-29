@@ -846,7 +846,8 @@ impl LazyTaxDb {
     /// Back to a handle of which a lookup has taken the texts of opening where `handed`, and given
     /// the warning of a short `taxdb.btd` where `warned`; else the next lookup does, as a new
     /// handle's would (a run that searches the batches before a failed one again,
-    /// `algorithm::common::database::TaxdbRun::restart`). The database read is kept: a new handle
+    /// `algorithm::common::database::TaxdbRun::restart` and, from a query block's start, its
+    /// `restore`). The database read is kept: a new handle
     /// opens the same files to the same answers.
     pub fn restart(&self, handed: bool, warned: bool) {
         self.handed

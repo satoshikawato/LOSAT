@@ -4818,6 +4818,31 @@ fn a_later_batchs_restart_keeps_the_opening_texts_with_the_batches_before() {
     }
 }
 
+/// A query block's search again (`TaxdbRun::mark`, `TaxdbRun::restore`) gives the warning of a
+/// short `taxdb.btd` again where its first pass gave it, not where a block before did.
+#[test]
+fn a_blocks_search_again_gives_the_short_btds_warning_of_its_own_first_pass() {
+    let db = database("sprot", Some(&variant("offset_last_past_end")));
+    let run = TaxdbRun::default();
+    let warnings = || {
+        let mut messages = Vec::new();
+        let lazy = run.taxdb(&db).unwrap();
+        assert_eq!(lazy.names(99990, &mut messages).unwrap(), None);
+        messages.len()
+    };
+    // The handle opens after the mark, then before it.
+    for pass in ["no handle yet", "a handle"] {
+        let first = run.mark();
+        assert_eq!(warnings(), 1, "{pass}");
+        run.restore(first);
+    }
+    assert_eq!(warnings(), 1, "the first block again");
+    let second = run.mark();
+    assert_eq!(warnings(), 0);
+    run.restore(second);
+    assert_eq!(warnings(), 0, "the second block again");
+}
+
 /// Line LIB-SESSION: the texts of opening kept for the rows (`TaxdbRun::open_for_rows`) that no
 /// row of the batches before wrote stay for a later batch's, and come back where that batch is
 /// searched again (`TaxdbRun::restart`), whether or not its rows took them; those that a batch

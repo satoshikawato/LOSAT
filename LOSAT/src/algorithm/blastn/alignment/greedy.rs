@@ -3975,7 +3975,7 @@ pub(super) struct GreedyGappedCore {
 /// Greedy gapped alignment core (with or without traceback).
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2762-2936 (BLAST_GreedyGappedAlignment)
 // No NCBI counterpart: visible to `x_greedy_prelim`, which calls it on a window of the packed
-// subject, one base per byte, or on the one-byte copy of the whole subject.
+// subject, one base per byte, or on the one-byte copy of the whole chunk.
 //
 // `subject` holds one base per byte: NCBI's form with `compressed_subject` false, which LOSAT always
 // runs (the packed form is not ported). `max_dist_len` is the `subject_length` that sizes

@@ -1,0 +1,370 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 159,
+          strand unknown,
+          id swissprot {
+            name "NAMEX",
+            accession "P00001",
+            release "reviewed"
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            swissprot {
+              name "NAMEX",
+              accession "P00001",
+              release "reviewed"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P00001|NAMEX a"
+                }
+              }
+            },
+            title "a"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 160,
+            seq-data ncbieaa "MKTAYIAKQRQISFVKPHFSRQLEERLGLIEVQADILSRVGDGTQDNL
+SGAEKAVQVKVKALPDASFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWERVMGDG
+ERQFSTLKSTVEAIWAGIKSTEAAVSEEFGLAPF"
+          }
+        },
+        {
+          id {
+            genbank {
+              name "NAMEX",
+              accession "AB000002",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000002.1|NAMEX b"
+                }
+              }
+            },
+            title "b"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 150,
+            seq-data ncbieaa "MKTAYIAKQTQISFYKSHFSRFLQERLGLIEVQAPILSRVGDGTQDNL
+SGAEKAPQVKVKALPDWQFEVVHSLAKWKRKTLGQHDFSAGEGLMTHMKALRPDEDRLSPLHSVYVDQWDWERVMGDG
+ERQFSTLKSTVEAIWAGIKATEAA"
+          }
+        },
+        {
+          id {
+            swissprot {
+              name "NAMEX",
+              accession "P00001",
+              release "reviewed"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P00001|NAMEX a"
+                }
+              }
+            },
+            title "a"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 160,
+            seq-data ncbieaa "MKTAYIAKQRQISFVKPHFSRQLEERLGLIEVQADILSRVGDGTQDNL
+SGAEKAVQVKVKALPDASFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWERVMGDG
+ERQFSTLKSTVEAIWAGIKSTEAAVSEEFGLAPF"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 51408
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 842
+          },
+          {
+            id str "blast_score",
+            value int 842
+          },
+          {
+            id str "e_value",
+            value real { 380847974983518, 10, -136 }
+          },
+          {
+            id str "bit_score",
+            value real { 328946275202455, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 160
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 160
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "NAMEX",
+              accession "P00001",
+              release "reviewed"
+            },
+            swissprot {
+              name "NAMEX",
+              accession "P00001",
+              release "reviewed"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            160
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 714
+          },
+          {
+            id str "blast_score",
+            value int 714
+          },
+          {
+            id str "e_value",
+            value real { 87408534037999, 10, -116 }
+          },
+          {
+            id str "bit_score",
+            value real { 279640729485034, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 138
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 141
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 9425, 10, -2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "NAMEX",
+              accession "P00001",
+              release "reviewed"
+            },
+            genbank {
+              name "NAMEX",
+              accession "AB000002",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            150
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 648
+          },
+          {
+            id str "blast_score",
+            value int 648
+          },
+          {
+            id str "e_value",
+            value real { 93398500988748, 10, -106 }
+          },
+          {
+            id str "bit_score",
+            value real { 254217557474489, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 126
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 128
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 8675, 10, -2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "NAMEX",
+              accession "P00001",
+              release "reviewed"
+            },
+            prf {
+              name "NAMEX"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            138
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 316411610259354, 10, -15 },
+        k { 131105538245446, 10, -15 },
+        h { 383413860695838, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 51408",
+      "Effective search space used: 51408",
+      "Length adjustment: 24"
+    }
+  }
+}

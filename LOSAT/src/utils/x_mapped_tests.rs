@@ -159,6 +159,32 @@ fn pool_fills_only_past_the_kept_bytes() {
     assert_eq!(pool.x_filled(10, 3), vec![3u8; 10]);
 }
 
+// `x_filled_room` (one job's bytes of a long database sequence, `StageWindow`): a buffer with room
+// for the longest read touches only what is read; of the pool's buffers with that room it is the one
+// that touched the fewest bytes among those that touched enough.
+#[test]
+fn pool_touches_only_the_filled_part_of_a_room() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    let (short, room) = (X_MAPPED_FROM / 8, X_MAPPED_FROM + 1);
+    let mut a = pool.x_filled_room(short, room, 3);
+    assert_eq!(a, vec![3u8; short]);
+    assert!(a.capacity() >= room);
+    let mut b = pool.x_filled_room(room, room, 4);
+    let (a_addr, b_addr) = (a.as_ptr(), b.as_ptr());
+    pool.give(&mut b);
+    pool.give(&mut a);
+    if X_MAPPED_ALLOCATOR {
+        let touched: Vec<usize> = pool.x_idle().iter().map(|&(_, _, t)| t).collect();
+        assert_eq!(touched.iter().sum::<usize>(), short + room);
+        let again = pool.x_filled_room(short - 1, room, 0);
+        assert_eq!(again.as_ptr(), a_addr);
+        assert_eq!(again, vec![3u8; short - 1]);
+        let long = pool.x_filled_room(short + 1, room, 0);
+        assert_eq!(long.as_ptr(), b_addr);
+        assert_eq!(long, vec![4u8; short + 1]);
+    }
+}
+
 // `x_filled_kept` and `x_keep` (a worker's database blocks, C4-3): below `X_MAPPED_FROM` the
 // worker's buffer is read again, filled only past its length, grown to exactly the length
 // asked; from `X_MAPPED_FROM` on the pool's buffer, which goes back to the pool, and the

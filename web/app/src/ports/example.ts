@@ -83,16 +83,37 @@ export interface ExampleStore {
    * nothing across sessions; rejects when the storage refused the data (it is then full).
    */
   saveExample(copy: Omit<ExampleCopy, 'bytes' | 'savedAt'>, data: Blob): Promise<SavedExample | undefined>;
-  /** Removes the saved copy of the set, if there is one. */
-  deleteExample(id: DownloadId): Promise<void>;
+  /**
+   * Removes the saved copy of the set, if there is one. `onHeld` is called once the store holds the copy to remove it
+   * (its Web Lock and the removal's own lock), before anything is removed; a store that keeps nothing never calls it.
+   */
+  deleteExample(id: DownloadId, onHeld?: () => void): Promise<void>;
 }
 
 /**
- * Deletions of saved copies between the tabs of the site: a tab that deletes a copy says so, and
- * the others drop the sources made from it (their File can no longer be read).
+ * What a tab tells the others of a saved copy: `deleting` once its Delete holds the copy (the store's `onHeld`),
+ * `deleted` once the copy is removed. `id` is as it came: the set's id from the table, or anything an older or a
+ * newer release sends.
+ */
+export interface ExampleDeletionMessage {
+  readonly kind: 'deleting' | 'deleted';
+  readonly id: string;
+}
+
+/**
+ * Deletions of saved copies between the tabs of the site: a tab whose Delete holds a copy says so, and the others
+ * neither open nor offer it until it is settled; a tab that deleted a copy says so, and the others drop the sources
+ * made from it (their File can no longer be read).
  */
 export interface ExampleDeletions {
   announce(id: DownloadId): void;
-  /** Calls `listener` with each id that another tab deleted; returns the function that stops it. */
-  subscribe(listener: (id: string) => void): () => void;
+  /** Tells the other tabs that this tab's Delete holds the copy of the set and removes it. */
+  deleting(id: DownloadId): void;
+  /** Calls `listener` with each message of another tab; returns the function that stops it. */
+  subscribe(listener: (message: ExampleDeletionMessage) => void): () => void;
+  /**
+   * Resolves once no tab's Delete removes the copy of the set (the one that said `deleting` removed it or failed, or its
+   * tab closed); at once where the browser has no Web Locks. The wait holds no lock that a save waits for.
+   */
+  settled(id: DownloadId): Promise<void>;
 }

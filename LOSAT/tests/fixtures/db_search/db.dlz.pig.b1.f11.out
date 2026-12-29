@@ -1,0 +1,135 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "delta_blast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|q0 no domain"
+                  }
+                }
+              },
+              title "lcl|q0 no domain"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 29,
+              seq-data ncbieaa "MSTNPKPQRKTKRNTNRRPQDVKFPGGGQ"
+            }
+          }
+        }
+      },
+      subject database "tests/db_search/dlz/pc",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "InclusionThreshold",
+          value real { 2, 10, -3 }
+        },
+        {
+          name "PseudoCountWeight",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 1
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "GapTrigger",
+          value real { 22, 10, 0 }
+        },
+        {
+          name "DomainInclusionThreshold",
+          value real { 5, 10, -2 }
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 1189
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 309200318729876, 10, -15 },
+        k { 128973297813599, 10, -15 },
+        h { 386450912629488, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 404233453155263, 10, -16 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 1189",
+      "Effective search space used: 1189",
+      "Length adjustment: 0"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 2,
+      message "Error: NCBI C++ Exception: T0 ""/home/coremake/release_build/bu
+ild/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRele
+ase_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objects/general/Objec
+t_id_.cpp"", line 96: Error: (CInvalidChoiceSelection::eFail)
+ CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str"
+    }
+  }
+}

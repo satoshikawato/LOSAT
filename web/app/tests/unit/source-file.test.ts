@@ -3,8 +3,9 @@ import { sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
 import { ChangedFileError, changedFileMessage, currentFile } from '../../src/domain/chosen-file';
 import { DataService } from '../../src/infra/data/data-service';
+import { SourceFile } from '../../src/infra/data/source-file';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 
 const encoder = new TextEncoder();
@@ -44,6 +45,7 @@ function service(readChunkBytes?: number): DataService {
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
     ...(readChunkBytes === undefined ? {} : { readChunkBytes }),
@@ -57,6 +59,58 @@ const CHANGES = {
   longer: '>x\nGGGGGGGG\n>y\nAAAA\n>z\nCCCC\n>w\nCCCC\n',
   shorter: '>x\nGGGG\n',
 };
+
+describe('the pieces that a check reads of a chosen file', () => {
+  const TEN = 'ACGTACGTAC';
+  const reading = (text: string, digest = sha256Hex) => {
+    const file = new DiskFile(text, 'q.fa');
+    const reads: Array<readonly [number, number]> = [];
+    const slice = file.slice.bind(file);
+    file.slice = (start = 0, end = file.size) => {
+      reads.push([start, end]);
+      return slice(start, end);
+    };
+    return { file, reads, source: new SourceFile(file, 2, digest, true) };
+  };
+  const taken = async (pieces: AsyncIterable<Uint8Array>) => {
+    const texts: string[] = [];
+    for await (const piece of pieces) texts.push(decoder.decode(piece));
+    return texts;
+  };
+
+  it('are as many whole blocks as a piece holds, each read once, and no more than the ranges need', async () => {
+    const { reads, source } = reading(TEN);
+    expect(await taken(source.pieces([[0, 10]], 5))).toEqual(['ACGT', 'ACGT', 'AC']);
+    expect(reads.splice(0)).toEqual([[0, 4], [4, 8], [8, 10]]);
+    // Ranges in the block read last are given from it, and a range ends the reading at its last block.
+    expect(await taken(source.pieces([[1, 2], [2, 3], [3, 4], [7, 9]], 5))).toEqual(['C', 'G', 'T', 'TA']);
+    expect(reads.splice(0)).toEqual([[0, 2], [2, 4], [6, 10]]);
+    // A piece smaller than a block is a block.
+    expect(await taken(source.pieces([[0, 3]], 1))).toEqual(['AC', 'G']);
+  });
+
+  it('end with the changed file where any block of a piece is not the one that was read first', async () => {
+    const { file, source } = reading(TEN);
+    expect(await taken(source.blocks())).toHaveLength(5);
+    file.now = 'ACGTACGAAC';
+    const pieces = source.pieces([[0, 10]], 4);
+    expect(decoder.decode((await pieces.next()).value as Uint8Array)).toBe('ACGT');
+    await pieces.next();
+    await expect(pieces.next()).rejects.toBeInstanceOf(ChangedFileError);
+    // Also where the reader takes no piece after it.
+    const last = source.pieces([[4, 8]], 4);
+    await last.next();
+    await expect(last.return(undefined)).rejects.toBeInstanceOf(ChangedFileError);
+  });
+
+  it('keep no digest that the page had no memory for: the block can be read again', async () => {
+    let full = true;
+    const { source } = reading(TEN, (bytes) => (full ? Promise.reject(new RangeError('Array buffer allocation failed')) : sha256Hex(bytes)));
+    await expect(source.whole()).rejects.toMatchObject({ name: 'InputMemoryError' });
+    full = false;
+    expect(decoder.decode(await source.whole())).toBe(TEN);
+  });
+});
 
 describe.each([
   ['a file of one block', undefined],

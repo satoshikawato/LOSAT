@@ -2807,3 +2807,81 @@ fn a_record_mark_takes_its_letters_in_upper_case() {
     let long: Vec<u8> = (0..10_000).map(|at| b"acgt"[at % 4]).collect();
     assert_eq!(mark(false, &long), mark(false, &long.to_ascii_uppercase()));
 }
+
+// Line RG-XT item X7-6e: a record's mark takes a `>?` gap as the run of `X` (protein) or `N`
+// (nucleotide) of its length that the reader puts in the record there, as NCBI's reader makes one
+// raw Bioseq of a gap and of its run written out: the reader's mark (the letters without the runs,
+// and the gaps) is the mark of the record's letters (the library's records of two readings), and a
+// gap at another place, of another length or a run of the other letter is another record.
+#[test]
+fn a_record_mark_takes_a_gap_as_its_run() {
+    use super::id_scope::RecordMark;
+    let mark = |protein: bool, letters: &[u8], gaps: &[(u32, u32)]| {
+        RecordMark::new(b">lcl|k1 s", protein, letters, gaps.iter().copied())
+    };
+    assert_eq!(
+        mark(true, b"MKTAyiak", &[(4, 3)]),
+        mark(true, b"MKTAXXXYIAK", &[])
+    );
+    // At the start, two at one place, at the end.
+    assert_eq!(
+        mark(false, b"acgUACGT", &[(0, 2), (4, 1), (4, 2), (8, 5)]),
+        mark(false, b"NNACGTNNNACGTNNNNN", &[])
+    );
+    for other in [
+        mark(true, b"MKTAYIAK", &[(5, 3)]),
+        mark(true, b"MKTAYIAK", &[(4, 2)]),
+        mark(true, b"MKTANNNYIAK", &[]),
+        mark(true, b"MKTAYIAK", &[]),
+    ] {
+        assert_ne!(mark(true, b"MKTAYIAK", &[(4, 3)]), other);
+    }
+    // A run longer than one piece of the mark's stream.
+    let run = [&b"AC"[..], &[b'N'; 5_000], b"GT"].concat();
+    assert_eq!(mark(false, b"ACGT", &[(2, 5_000)]), mark(false, &run, &[]));
+    // The letters and the runs take turns in one piece: a short run after more letters than it,
+    // letters after a run longer than the piece, and a run after a longer one.
+    let letters: Vec<u8> = (0..5_000).map(|at| b"acgt"[at % 4]).collect();
+    let gaps = [(5_000, 3), (5_002, 4_500), (5_004, 7), (5_004, 2)];
+    let written = [
+        &letters[..],
+        &[b'N'; 3],
+        b"GG",
+        &[b'N'; 4_500],
+        b"TT",
+        &[b'N'; 9],
+    ]
+    .concat();
+    let read = [&letters[..], b"GGTT"].concat();
+    assert_eq!(mark(false, &read, &gaps), mark(false, &written, &[]));
+    // Gaps out of order or past the letters (no reader gives them) are clamped to the letters.
+    assert_eq!(
+        mark(true, b"MK", &[(9, 1), (0, 1)]),
+        mark(true, b"MKXX", &[])
+    );
+}
+
+// Line RG-XT item X7-6e (#2183 review C1): a reader takes the marks of its records through one
+// piece that it keeps (`RecordMark::new_in`). The mark writes each byte of the piece before it
+// reads it, so a piece of other bytes, and one that a longer record's letters and runs filled
+// before, give the marks of `RecordMark::new`.
+#[test]
+fn a_record_mark_through_a_kept_piece_is_its_mark() {
+    use super::id_scope::RecordMark;
+    let long: Vec<u8> = (0..9_000).map(|at| b"acgu"[at % 4]).collect();
+    let records: [(&[u8], &[(u32, u32)]); 4] = [
+        (&long, &[(3, 5_000), (4_500, 2)]),
+        (b"ACGT", &[(2, 3)]),
+        (b"AC", &[]),
+        (b"", &[(0, 4)]),
+    ];
+    let mut piece = [b'?'; 4096];
+    for protein in [false, true] {
+        for (letters, gaps) in records {
+            let kept =
+                RecordMark::new_in(&mut piece, b">x", protein, letters, gaps.iter().copied());
+            let own = RecordMark::new(b">x", protein, letters, gaps.iter().copied());
+            assert_eq!(kept, own, "protein {protein}, {} letters", letters.len());
+        }
+    }
+}

@@ -12,22 +12,30 @@
 // for writing is EISDIR (line NP WW3a, 2026-11-23: the command line's `windowmasker -in <folder>` says "Is a directory"
 // from the read). The engine reads the files in place: a read takes its bytes from the file's Blob (`File.slice`) with
 // `FileReaderSync`, so a file is never copied whole into the Wasm memory or into the browser's storage. A file read in
-// order is read ahead, as an OS reads ahead (`readBase`): a read of a Blob costs about a millisecond up to a few hundred
-// KiB, whatever it takes (the browser's process reads the file), so makeblastdb's FASTA reader, which asks for 32 KiB at
-// a time, spent 83 to 87 % of its run in those reads (line NP WW4b1, 2026-11-27: 4,474 reads of a 146 MB genome in
-// Chromium; 143 with the read-ahead). The bytes that the reads took are kept, a few MiB for the run, as an OS keeps
-// them in its cache: a search of `-db` reads a file in several places in turn (the index file's offsets of a block of
-// sequences and the last offset, again for every block), begins a block of protein letters one byte before where the
-// last block ended (the NUL before its first sequence), and fetches the sequences that it found more than once; each
-// place then goes on from the bytes kept there (line NP WW4g, 2026-11-28: blastp of 5 proteins against 600,000 made
-// 333 reads of the Blobs in Chromium, 95 with the bytes kept). The kept bytes are one store for the run (kept-store.ts),
-// a buffer that `open` makes for the run's files and threads and that each thread of the run gets with them (line NP
-// WW4m, 2026-11-30): the threads of a search take a database's blocks in turn, and each finds the bytes that any of them
-// read ahead, so that the blocks are read ahead as one stream; a read that does not read ahead stays its thread's own,
-// the Blob's bytes as the read took them, as before WW4m. The store is made at `open`, given to each thread with its
-// start (`take`) and freed with the run; the bytes that it holds go straight into the caller's destination (the guest's
-// vectors, `readInto`), with no copy of a read in between. The Node hosts of LOSAT's tests give the engine the same
-// view from the OS (LOSAT/tests/wasi_thread_worker.js, `preopens: { "/work": directory }`).
+// order is read ahead, as an OS reads ahead (`readBase`): a read of a Blob costs about a millisecond up to 64 KiB (the
+// browser's process reads the file), and past that a file not yet in the computer's cache costs time by its bytes, so a
+// read that goes on in order reads ahead (the reads that follow take those bytes) and a read elsewhere takes its block
+// only where it lies in one block. makeblastdb's FASTA reader, which asks for 32 KiB at a time, spent 83 to 87 % of its
+// run in those reads (line NP WW4b1, 2026-11-27: 4,474 reads of a 146 MB genome in Chromium; 143 with the read-ahead).
+// The bytes that the reads took are kept, at most 8 MiB per thread, as an OS keeps them in its cache: a search of `-db`
+// reads a file in several places in turn (the index file's offsets of a block of sequences and the last offset, again
+// for every block), begins a block of protein letters one byte before where the last block ended (the NUL before its
+// first sequence), and fetches the sequences that it found more than once; each place then goes on from the bytes kept
+// there (line NP WW4g, 2026-11-28: blastp of 5 proteins against 600,000 made 333 reads of the Blobs in Chromium, 95
+// with the bytes kept). A read elsewhere whose bytes lie in one 64 KiB block of the file takes the whole block (one
+// over more blocks reads its own bytes), and the bytes that a run asks for again are kept besides, up to 120 MiB for
+// the whole run, which its threads share (line WPUB-COLTITLE, DECISIONS 80): blast_formatter of a -db archive fetches
+// its subjects' sequences in the order of their scores, each in several reads and passes (line WPUB-COLTITLE M1B,
+// 2026-12-22: 3,749 reads of the Blobs for 500 subjects of the 16S database in Chromium, 5.2 s of the run's 6.2, where
+// a read took only its own bytes). The kept bytes are one store for
+// the run (kept-store.ts), a buffer that `open` makes for the run's files and threads and that each thread of the run
+// gets with them (line NP WW4m, 2026-11-30): the threads of a search take a database's blocks in turn, and each finds
+// the bytes that any of them read ahead, so that the blocks are read ahead as one stream; a read that does not read
+// ahead stays its thread's own, the Blob's bytes as the read took them, as before WW4m. The store is made at `open`,
+// given to each thread with its start (`take`) and freed with the run; the bytes that it holds go straight into the
+// caller's destination (the guest's vectors, `readInto`), with no copy of a read in between. The Node hosts of LOSAT's
+// tests give the engine the same view from the OS (LOSAT/tests/wasi_thread_worker.js,
+// `preopens: { "/work": directory }`).
 //
 // A search's directory is read-only: a call that would make, change or remove a name is EROFS, and a file opens for
 // reading only (a search writes no named file on the Web: its outputs are streams). A tool's directory is writable
@@ -78,7 +86,7 @@ import type { DirectoryFrame } from '../../domain/tool-frames.js';
 import type { InputShare } from './input-share.js';
 import { KeptStore, makeStore, type PiecePut, type PieceRead } from './kept-store.js';
 
-export { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES } from './kept-store.js';
+export { AGAIN_BYTES, AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES } from './kept-store.js';
 
 /** The descriptor of the preopened run directory, the first that WASI's C library asks about. */
 export const PREOPEN_FD = 3;
@@ -375,7 +383,8 @@ export class RunDirectory {
 
   /**
    * The bytes of the user's files that the run's reads keep (`readBase`): the threads' own pieces (their exact bytes) and
-   * the blocks of the pieces that they share, at most KEEP_BYTES per thread.
+   * the blocks of the pieces that they share, at most KEEP_BYTES per thread, and their own pieces asked again, at most
+   * AGAIN_BYTES for the whole run, which its threads share (line WPUB-COLTITLE, DECISIONS 80).
    */
   get keptBytes(): number {
     return this.store?.keptBytes ?? 0;
@@ -632,12 +641,16 @@ export class RunDirectory {
    * took from the Blobs are kept in the run's store, which its threads share (kept-store.ts `KeptStore.read`: a read
    * ahead in the run's blocks for every thread, at most KEEP_BYTES of them; any other read as its thread's own; at most
    * KEEP_BYTES in KEEP_PIECES pieces per thread, those used longest ago going first, and the threads' own pieces with the
-   * blocks ever written at most KEEP_BYTES per thread), as an OS keeps them in its cache:
+   * blocks ever written at most KEEP_BYTES per thread; the own pieces that a read asked again at most AGAIN_BYTES for the
+   * whole run besides, which its threads share: a thread whose piece would pass it lets go of its own pieces asked again
+   * used longest ago, or keeps the piece among those it used once; line WPUB-COLTITLE, DECISIONS 80), as an OS keeps them
+   * in its cache:
    * a read of bytes that are kept, by its own thread or read ahead by any thread of the run, takes them from there, also
    * when they lie in several pieces, and waits for those that another thread is reading ahead. Where the bytes are not all kept, the rest is read from
    * the Blob, and as an OS reads ahead: a read that goes on from kept bytes or begins at the file's start goes on in order
    * (FIRST_AHEAD_BYTES, then twice what the piece it goes on from took, at most AHEAD_BYTES), so that each place of a file,
-   * and the blocks that the run's threads take in turn, are read as streams; a read elsewhere takes only its own bytes.
+   * and the blocks that the run's threads take in turn, are read as streams; a read elsewhere whose bytes lie in one block
+   * of BLOCK_BYTES takes the whole block, one whose bytes lie in more blocks its own bytes.
    * Each part, kept or just read, goes to `put` as it is found, so that a hit is copied once, from the store into the
    * caller's destination. A file's number in the store is its number in the run's list, the same on every thread. The
    * kept bytes are the Blob's, which never changes; what the run writes is read from its chunks before this (`readNode`),

@@ -1,11 +1,15 @@
-<img class="logo-for-light" src="images/losat-logo.svg" alt="LOSAT" width="420">
-<img class="logo-for-dark" src="images/losat-logo-white.svg" alt="LOSAT" width="420">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/losat-logo-white.svg">
+  <img src="images/losat-logo.svg" alt="LOSAT" width="420">
+</picture>
 
 # Introduction
 
-LOSAT is a standalone Rust implementation of NCBI BLAST+ 2.17.0 in one executable (`losat`), requiring no BLAST+ or C/C++ libraries. Run `losat <program> ...` (`losat blastn ...`), or `losat --install-shims` so pipelines calling `blastn` or `makeblastdb` work unchanged ([Coming from NCBI BLAST+](from-ncbi-blast.md)). Search results are identical at every `-num_threads`, `-subject` searches use all requested threads, and searches and `makeblastdb` read `.gz`, `.bz2`, and `.zst` FASTA directly.
+LOSAT is an independent, standalone Rust reimplementation of NCBI BLAST+ 2.17.0 in one executable (`losat`), requiring no BLAST+ installation or NCBI libraries ([System requirements](installation.md#system-requirements)). Run `losat <program> ...` (`losat blastn ...`), or `losat --install-shims` so pipelines calling `blastn` or `makeblastdb` work unchanged ([Coming from NCBI BLAST+](from-ncbi-blast.md)). Search results are identical at every `-num_threads`, `-subject` searches use all requested threads, and searches and `makeblastdb` read `.gz`, `.bz2`, and `.zst` FASTA directly.
 
 On the release test set, output matches NCBI BLAST+ 2.17.0 byte for byte apart from the version line (`BLASTN (LOSAT 0.2.0)` vs. `BLASTN 2.17.0+`), `LOSAT` error prefixes, and the intentional differences on [Differences from NCBI BLAST+](differences.md). `losat makeblastdb` writes NCBI-compatible databases, LOSAT reads NCBI prebuilt databases such as `swissprot` and CDD ([BLAST databases](databases.md)), and `rpsbproc` reads NCBI's CDD data files.
+
+LOSAT is not affiliated with or endorsed by NCBI, and the BLAST+ developers have not reviewed it. See [How correctness is checked](https://github.com/satoshikawato/LOSAT#how-correctness-is-checked).
 
 ## What v0.2.0 provides
 
@@ -28,7 +32,7 @@ Unsupported options stop with an error instead of being ignored ([What LOSAT ref
 
 - **Omitted NCBI tools:** `blast_formatter_vdb`, `blast_vdb_cmd`, `blastn_vdb`, `tblastn_vdb`, `legacy_blast.pl`, `update_blastdb.pl`, `get_species_taxids.sh`.
 - **NCBI-server options:** `-remote`, `-entrez_query`, `blast_formatter -rid`, `windowmasker -mk_counts -infmt seqids`.
-- **Deferred:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` for `psiblast`, `deltablast`, `rpsblast`, `rpstblastn` (and binary/XML strategies); `blast_formatter` archive values (`UTF8String`, `NULL`, `OCTET STRING`) in `-outfmt 11` request/results or `-outfmt 12` results; `psiblast -phi_pattern` in LOSAT Web (supported in CLI and library).
+- **Deferred:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` for `psiblast`, `deltablast`, `rpsblast`, `rpstblastn` (and binary/XML strategies); `blast_formatter` archive values (`UTF8String`, `NULL`, `OCTET STRING`) in `-outfmt 11` request/results or `-outfmt 12` results; `psiblast -phi_pattern` in LOSAT Web (supported in CLI and library; LOSAT Web gained it after v0.2.0).
 
 ## Manual sections
 

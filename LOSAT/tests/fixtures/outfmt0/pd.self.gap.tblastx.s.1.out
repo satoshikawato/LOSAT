@@ -1,0 +1,82 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/pd_self_gap_n.fna).
+           1 sequences; 360 total letters
+
+
+
+Query= kgn1 gapped pair
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+kgn1 gapped pair                                                      263     1e-75  1
+
+
+
+For reading frame +1 of query sequence:
+
+kgn1  1    YTQKQNSGNFDRSRRGAPS*SAWTLAMNL*FTHSAKLQRGQFHHPK*PNNAFALLTTTRS  180
+
+kgn1  181  XXXXXXXSLVGELWNKDAV*D*KTDSAHDRRRRNSICRLTSQCDP*GQRSMPRL*ALSHH  360
+
+For reading frame +2 of query sequence:
+
+kgn1  2    TLRNRTRVILTGHAEARPPEVRGHSL*ISDLPTLPNSSAVSSITLSNRIMRSLY*LRRAX  181
+
+kgn1  182  XXXXXXXPLSESYGTRTLSETRRQIVHTTGVGETLFAA*QVNAIRRGSAVCQDYRHCRI  358
+
+For reading frame +3 of query sequence:
+
+kgn1  3    HSETELG*F*QVTQRRALLKCVDTRYESLIYPLCQTPARSVPSP*VTE*CVRSIDYDALX  182
+
+kgn1  183  XXXXXXFPCRRVMEQGRCLRLEDR*CTRPASEKLYLPPDKSMRSVGAAQYAKTIGTVAS  359
+
+For reading frame -1 of query sequence:
+
+kgn1  360  VMRQCL*SWHTALPLRIALTCQAANRVSPTPVVCTICllvsdsvlvp*lsDKGXXXXXXX  181
+kgn1  360  ......*..............................                         250
+
+kgn1  180  *ARRSQ*SERIIRLLRVMELTALEFGRVGKSEIHSECPRTSGGRASA*PVKITRVLFLSV  1
+
+For reading frame -2 of query sequence:
+
+kgn1  359  *CDSAYSLGILRCPYGSH*LVRRQIEFLRRRSCALSVF*SQTASLFHNSPTREXXXXXXX  180
+
+kgn1  179  ERVVVNRANALFGYLG*WN*PRWSLAEWVNQRFIASVHALQEGAPLRDLSKLPEFCF*V  3
+
+For reading frame -3 of query sequence:
+
+kgn1  358  DATVPIVLAYCAAPTDRIDLSGGK*SFSDAGRVHYLSSSLRQRPCSITLRQGXXXXXXXX  179
+
+kgn1  178  SAS*SIERTHYSVT*GDGTDRAGVWQSG*IRDS*RVSTHFRRARLCVTCQNYPSSVSEC  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 11236
+
+
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/pd_self_gap_n.fna).
+    Posted date:  Unknown
+  Number of letters in database: 360
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

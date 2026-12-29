@@ -303,6 +303,87 @@ fn the_default_directory_is_the_executables_and_the_links_are_relative() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// On Windows the names are hard links: one file on the disk, whichever name reads or writes it.
+/// `--install-shims` makes them so again after `losat.exe` was replaced, also while an old program
+/// runs, and in a copy of the folder, where every name is a file of its own.
+#[cfg(windows)]
+#[test]
+fn the_windows_names_are_one_file_and_follow_a_new_executable() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let append = |path: &Path, byte: u8| {
+        let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(&[byte]).unwrap();
+    };
+    let names = || PROGRAMS.into_iter().chain(["losat"]);
+    // What is written under one name is read under every other, and nothing else is in the folder.
+    let assert_one_file = |dir: &Path, tail: &[u8]| {
+        append(&shim(dir, "blastn"), tail[tail.len() - 1]);
+        for name in names() {
+            let bytes = fs::read(shim(dir, name)).unwrap();
+            assert!(bytes.ends_with(tail), "{name} is another file ({tail:?})");
+        }
+        assert_eq!(fs::read_dir(dir).unwrap().count(), names().count());
+    };
+    let dir = temp_dir("one-file");
+    let exe = shim(&dir, "losat");
+    let install_here = |exe: &Path| {
+        let installed = run(exe, &["--install-shims"]);
+        assert!(installed.status.success(), "{installed:?}");
+    };
+
+    fs::copy(losat(), &exe).unwrap();
+    append(&exe, 1);
+    install_here(&exe);
+    assert_one_file(&dir, &[1, 7]);
+
+    // A new build comes while a program of the first one waits for its input. Windows keeps the
+    // last name of a file that runs: no other name may be missing, and the next run is complete.
+    let mut running = command(shim(&dir, "dustmasker"), &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    fs::remove_file(&exe).unwrap();
+    fs::copy(losat(), &exe).unwrap();
+    append(&exe, 2);
+    let first = run(&exe, &["--install-shims"]);
+    let old = PROGRAMS
+        .into_iter()
+        .filter(|name| !fs::read(shim(&dir, name)).unwrap().ends_with(&[2]))
+        .count();
+    assert_eq!(old, usize::from(!first.status.success()), "{first:?}");
+    drop(running.stdin.take());
+    running.wait().unwrap();
+    install_here(&exe);
+    assert_one_file(&dir, &[2, 7]);
+
+    let copied = temp_dir("one-file-copied");
+    for name in names() {
+        fs::copy(shim(&dir, name), shim(&copied, name)).unwrap();
+    }
+    // Each copy is the last name of its file: the one that runs stays, the names after it are links.
+    let mut running = command(shim(&copied, "dustmasker"), &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let first = run(shim(&copied, "losat"), &["--install-shims"]);
+    append(&shim(&copied, "losat"), 8);
+    let apart = PROGRAMS
+        .into_iter()
+        .filter(|name| !fs::read(shim(&copied, name)).unwrap().ends_with(&[8]))
+        .count();
+    assert_eq!(apart, usize::from(!first.status.success()), "{first:?}");
+    drop(running.stdin.take());
+    running.wait().unwrap();
+    install_here(&shim(&copied, "losat"));
+    assert_one_file(&copied, &[2, 7, 8, 9]);
+    fs::remove_dir_all(&copied).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The top level's `-help` names every program that `losat` runs (the `Commands:` list and the
 /// "Other programs" list, derived from the entry names), and none of the notes that went stale.
 #[test]
@@ -593,9 +674,11 @@ fn blastx_refuses_a_subject_over_5_000_000_residues_in_one_form() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-// The bioconda recipe's tests run `<program> -version` for every program the package links, and
-// its description names them: a program added to `PROGRAMS` goes into the recipe too (makembindex
-// had been left out of it). Not in a crate built from its package, which has no recipe.
+// The bioconda recipe's tests run `losat <program> -version` for every program, and its
+// description names them: a program added to `PROGRAMS` goes into the recipe too (makembindex
+// had been left out of it). The package holds `losat` only, not NCBI's program names, which would
+// clash with Bioconda's `blast` and `rpsbproc` packages (`packaging/bioconda/build.sh`). Not in a
+// crate built from its package, which has no recipe.
 #[test]
 fn the_bioconda_recipe_tests_every_program() {
     let recipe =
@@ -610,14 +693,21 @@ fn the_bioconda_recipe_tests_every_program() {
         );
         return;
     };
-    let description = recipe.split("description:").nth(1).unwrap_or_default();
+    // Whole words: `tblastn` holds `blastn`, so a substring would find a program that is not named.
+    let description: Vec<&str> = recipe
+        .split("description:")
+        .nth(1)
+        .unwrap_or_default()
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | '`'))
+        .map(|word| word.trim_end_matches('.'))
+        .collect();
     for name in PROGRAMS {
         assert!(
-            recipe.contains(&format!("    - {name} -version\n")),
-            "the recipe's tests have no `{name} -version`"
+            recipe.contains(&format!("    - losat {name} -version\n")),
+            "the recipe's tests have no `losat {name} -version`"
         );
         assert!(
-            description.contains(name),
+            description.contains(&name),
             "the recipe's description does not name {name}"
         );
     }

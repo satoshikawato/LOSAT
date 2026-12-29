@@ -1,0 +1,3 @@
+Warning: [blastn] Overriding megablast BLAST DB indexed options in saved strategy
+BLAST query/options error: Failed to read search strategy
+Please refer to the BLAST+ user manual.

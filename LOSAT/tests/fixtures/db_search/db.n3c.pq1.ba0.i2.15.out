@@ -1,0 +1,183 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/n3c/lk_b tests/db_search/n3c/lk_a0"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "pq1",
+              "query_title": "pssm query",
+              "query_len": 220,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "pq1",
+                      "title": "pssm query"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 418.619,
+                      "score": 1075,
+                      "evalue": 1.23334e-155,
+                      "identity": 220,
+                      "positive": 220,
+                      "query_from": 1,
+                      "query_to": 220,
+                      "hit_from": 1,
+                      "hit_to": 220,
+                      "align_len": 220,
+                      "gaps": 0,
+                      "qseq": "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "hseq": "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "midline": "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "ref|NP_300001.1|",
+                      "accession": "NP_300001",
+                      "title": "other b"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 397.818,
+                      "score": 1021,
+                      "evalue": 2.14906e-147,
+                      "identity": 208,
+                      "positive": 211,
+                      "query_from": 1,
+                      "query_to": 220,
+                      "hit_from": 1,
+                      "hit_to": 220,
+                      "align_len": 220,
+                      "gaps": 0,
+                      "qseq": "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "hseq": "MNQDKEFGQDAYDPCEFFINGDCRAWSFHGWHTYDTLKMWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHALPIPGMSHMPFHPPGGGEPAARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPGGTCQHWDCVKFKKCIREVYFLPHTSYAPEDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVLRALTTEVPM",
+                      "midline": "MNQDKEFGQDAY P EFF NGDCR+WSFHGWHTYDTLK WIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHA PIPGMSHMPF PPGGGEP+ARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASP GTCQHWDCVKF+KCIREVYFLPHTSYAP DVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFV RALTTEVPM"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 440,
+                "hsp_len": 27,
+                "eff_space": 74498,
+                "kappa": 0.0421047105504518,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "pq1 pssm query:  pq1 pssm query: Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics "
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "pq1",
+              "query_title": "pssm query",
+              "query_len": 220,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "ref|NP_300001.1|",
+                      "accession": "NP_300001",
+                      "title": "other b"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 436.7,
+                      "score": 1122,
+                      "evalue": 7.83274e-163,
+                      "identity": 208,
+                      "positive": 211,
+                      "query_from": 1,
+                      "query_to": 220,
+                      "hit_from": 1,
+                      "hit_to": 220,
+                      "align_len": 220,
+                      "gaps": 0,
+                      "qseq": "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "hseq": "MNQDKEFGQDAYDPCEFFINGDCRAWSFHGWHTYDTLKMWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHALPIPGMSHMPFHPPGGGEPAARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPGGTCQHWDCVKFKKCIREVYFLPHTSYAPEDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVLRALTTEVPM",
+                      "midline": "MNQDKEFGQDAY P EFF NGDCR+WSFHGWHTYDTLK WIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHA PIPGMSHMPF PPGGGEP+ARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASP GTCQHWDCVKF+KCIREVYFLPHTSYAP DVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFV RALTTEVPM"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "pq1",
+                      "title": "pssm query"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 434.774,
+                      "score": 1117,
+                      "evalue": 4.89392e-162,
+                      "identity": 220,
+                      "positive": 220,
+                      "query_from": 1,
+                      "query_to": 220,
+                      "hit_from": 1,
+                      "hit_to": 220,
+                      "align_len": 220,
+                      "gaps": 0,
+                      "qseq": "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "hseq": "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "midline": "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 440,
+                "hsp_len": 27,
+                "eff_space": 74498,
+                "kappa": 0.0440168504345733,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

@@ -71,6 +71,14 @@ impl Results {
         }
     }
 
+    /// Whether `alignments` holds a Seq-align ([`Results::alignments`] not empty), without
+    /// collecting them.
+    pub(crate) fn has_alignments(&self) -> bool {
+        self.reply()
+            .get(member::blast4_get_search_results_reply::ALIGNMENTS)
+            .is_some_and(|set| set.items().next().is_some())
+    }
+
     /// `GetSeqAlignSets()`: for each query of `queries` in order (its id: `Queries::query_ids`),
     /// the alignments of that query, as a range of [`Results::alignments`]. The alignments are
     /// cut where the id of their first row changes (`CSeq_id::Compare` other than `e_YES`); each

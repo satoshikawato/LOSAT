@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { axeViolations } from './support/axe';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { COUNTS, stubCountsSite } from './support/counts-site';
 import { REPOSITORY } from './support/harness-server';
 import { described, openFiles, openParameters, openSearch, paste, pickRun, program, result, settled, submit, task, waitStatus } from './support/search';
@@ -733,7 +733,7 @@ test('Edit Search says that it stopped the download of the counts of another tax
   const rest = page.getByTestId('counts-continue');
   await openCountsSearch(page);
   // Where the browser keeps nothing across sessions, a download that stopped leaves no part to continue.
-  const keeps = (await page.getByTestId('storage-status').getAttribute('data-backend')) === 'opfs';
+  const keeps = (await storageStarted(page)) === 'opfs';
   await taxid.fill('562');
   await download.click();
   await expect(page.getByTestId('counts-delete')).toBeVisible();

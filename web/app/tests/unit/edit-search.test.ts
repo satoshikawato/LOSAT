@@ -855,7 +855,7 @@ describe('the question of Edit Search', () => {
     // The compressed file opened again, and a file of which a record is left out: no run read them as they are now.
     await change(() => replace(form, 'subject', new File([gzipSync('>z\nGGGGCCCC\n')], 'z.fa.gz')));
     const [alone] = await form.search();
-    expect(alone!.subject.records).toHaveLength(1);
+    expect(alone!.subject.records.count).toBe(1);
     await change(
       () => replace(form, 'subject', new File([gzipSync('>z\nGGGGCCCC\n')], 'z.fa.gz'), fasta('three.fa', `${TWO}>c\nAAAACCCC\n`)),
       () => form.draft.setMode('subject', 'separate'),
@@ -974,7 +974,7 @@ describe('the question of Edit Search', () => {
     replace(form, 'query', fasta('q.fasta', Q));
     await form.draft.idle();
     const [source] = form.sources('query');
-    form.draft.setIncluded('query', source!.key, source!.base!.records.map((_, i) => i), false);
+    form.draft.setIncluded('query', source!.key, Array.from({ length: source!.base!.records.count }, (_, i) => i), false);
     await form.draft.idle();
     await form.files.edit(run!);
     expect(names(form, 'query')).toEqual(['empty.fasta']);

@@ -1,0 +1,188 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/dlz/pc"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "q3",
+              "query_title": "third query",
+              "query_len": 22,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "loc3",
+                      "accession": "loc3",
+                      "title": "dm2 loc3"
+                    }
+                  ],
+                  "len": 20,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 39.0211,
+                      "score": 92,
+                      "evalue": 1.86647e-12,
+                      "identity": 20,
+                      "positive": 20,
+                      "query_from": 1,
+                      "query_to": 20,
+                      "hit_from": 1,
+                      "hit_to": 20,
+                      "align_len": 20,
+                      "gaps": 0,
+                      "qseq": "RLGVNIDHVATLRNARGTNY",
+                      "hseq": "RLGVNIDHVATLRNARGTNY",
+                      "midline": "RLGVNIDHVATLRNARGTNY"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 41,
+                "hsp_len": 0,
+                "eff_space": 1320,
+                "kappa": 0.077064876,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/dlz/pc"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "qa",
+              "query_title": "query A",
+              "query_len": 24,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "pdb|1ABC|A",
+                      "accession": "1ABC_A",
+                      "title": "dm2 A"
+                    }
+                  ],
+                  "len": 22,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 44.5289,
+                      "score": 106,
+                      "evalue": 1.37994e-14,
+                      "identity": 22,
+                      "positive": 22,
+                      "query_from": 1,
+                      "query_to": 22,
+                      "hit_from": 1,
+                      "hit_to": 22,
+                      "align_len": 22,
+                      "gaps": 0,
+                      "qseq": "IVLARIDDRLIHGQVATTWTKE",
+                      "hseq": "IVLARIDDRLIHGQVATTWTKE",
+                      "midline": "IVLARIDDRLIHGQVATTWTKE"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 41,
+                "hsp_len": 0,
+                "eff_space": 1440,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/dlz/pc"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "q3",
+              "query_title": "third query",
+              "query_len": 22,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 41,
+                "hsp_len": 0,
+                "eff_space": 902,
+                "kappa": 0.0606439093745279,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "No hits found"
+            }
+          }
+        ]
+      }
+    }
+  }

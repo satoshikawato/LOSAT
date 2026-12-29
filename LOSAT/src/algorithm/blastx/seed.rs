@@ -220,6 +220,15 @@ impl Diagonals {
         );
         Ok(n)
     }
+    // No NCBI counterpart: `new`'s check of the length without its table. The flow across query
+    // chunks (blastx/x_subject_flow.rs) checks a chunk's length where the serial loop makes its
+    // table, and a thread makes a table of that length when it first searches a task of the chunk
+    // (most chunks have the length of the table the thread has).
+    /// `Err` exactly where `new(query_length, window)` returns one.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn x_check_length(query_length: usize, window: i32) -> Result<()> {
+        Self::array_length(query_length, window).map(drop)
+    }
     // No NCBI counterpart: buffer reuse only (LOSAT_X_BXDIAGKEEP, blastx/x_bx_mem.rs). The entries,
     // offset and window `new(query_length, window)` gives, in this table's own allocation, which
     // `reserve_exact` grows where it is short (a reallocation, as `x_lut_direct::x_zeroed` grows
@@ -381,13 +390,17 @@ pub(crate) enum Lookup {
 // No NCBI counterpart: buffer reuse only (the pooled build, tblastx/lookup/x_lut_direct.rs): a
 // dropped table's vectors are kept for the next build instead of freed, where the table was built
 // pooled (not in diagnostics mode, whose reference builder makes the tables, nor with
-// LOSAT_X_BXPOOLN1 in a search on one thread) and no panic unwinds.
+// LOSAT_X_BXPOOLN1 in a search on one thread) and no panic unwinds. A table not built pooled (the
+// table of 4-letter words, `x_pair_lut_wide.rs`) gives its mapped backbone and overflow to the
+// next build of 4-letter words (`x_wide_give_back`).
 impl Drop for Lookup {
     fn drop(&mut self) {
         match self {
             Self::Standard(table, kept) => {
                 if kept.pooled && !std::thread::panicking() {
                     crate::algorithm::tblastx::lookup::x_give_back_pooled(table);
+                } else {
+                    crate::algorithm::tblastx::lookup::x_wide_give_back(table);
                 }
             }
             Self::Compressed(table) => x_give_back_compressed(table),
@@ -546,7 +559,8 @@ pub(super) fn x_compressed_word_length(table: &XBxCompressedLookup) -> i32 {
 }
 
 /// No NCBI counterpart: `scan_subject` of either form of the compressed table, which give the same
-/// pairs and `s_range`. Not inlined, so that the standard table's loops keep their code.
+/// pairs and `s_range` (the flat forms by blocks, LOSAT_X_CLUTBLOCK). Not inlined, so that the
+/// standard table's loops keep their code.
 #[inline(never)]
 pub(super) fn x_compressed_scan(
     table: &XBxCompressedLookup,
@@ -560,12 +574,21 @@ pub(super) fn x_compressed_scan(
         XBxCompressedLookup::Reference(table) => {
             table.scan_subject(subject, seq_ranges, offset_pairs, array_size, s_range)
         }
-        XBxCompressedLookup::Flat(table) => {
-            table.scan_subject::<X_BLASTX>(subject, seq_ranges, offset_pairs, array_size, s_range)
-        }
-        XBxCompressedLookup::Wide(table) => {
-            table.scan_subject::<X_BLASTX>(subject, seq_ranges, offset_pairs, array_size, s_range)
-        }
+        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with AVX2 and POPCNT, the same pairs.
+        XBxCompressedLookup::Flat(table) => table.x_scan_by_blocks::<X_BLASTX>(
+            subject,
+            seq_ranges,
+            offset_pairs,
+            array_size,
+            s_range,
+        ),
+        XBxCompressedLookup::Wide(table) => table.x_scan_by_blocks::<X_BLASTX>(
+            subject,
+            seq_ranges,
+            offset_pairs,
+            array_size,
+            s_range,
+        ),
     }
 }
 

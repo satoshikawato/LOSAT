@@ -10,6 +10,7 @@ import { regionFromPositions, regionProblem, regionProblemFields, regionRange, s
 import { withUnit } from '../domain/units';
 import { formatCount } from './format';
 import { refusedMark } from './refusal';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{
   draft: SearchDraft;
@@ -23,6 +24,7 @@ const props = defineProps<{
 
 const bar = ref<HTMLElement>();
 const startInput = ref<HTMLInputElement>();
+const fields = ref<HTMLElement>();
 const dragFrom = ref<number>();
 const testid = computed(() => `${props.role}-region`);
 const problem = computed(() => (props.region === undefined ? undefined : regionProblem(props.region, props.record.length)));
@@ -40,6 +42,12 @@ const selection = computed(() => {
   const width = ((Math.abs(value.stop - value.start) + 1) / length) * 100;
   return { left: `${left}%`, width: `${Math.max(width, 0.4)}%` };
 });
+
+/**
+ * "Whole record" goes as it is pressed (the region with it): the focus on it moves to From, where the region is typed
+ * again, and not to the page's body (WA2-AX-04).
+ */
+useKeepFocus(fields, () => startInput.value?.focus());
 
 /** Swaps the fields; the button goes with the problem, so the focus moves to From. */
 function swap(region: RegionText): void {
@@ -105,7 +113,7 @@ function up(): void {
       <span>1</span>
       <span>{{ withUnit(formatCount(record.length), unit) }}</span>
     </div>
-    <div class="region-fields">
+    <div ref="fields" class="region-fields">
       <label>
         From
         <input

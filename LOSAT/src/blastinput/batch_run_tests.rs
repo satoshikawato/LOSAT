@@ -5,13 +5,14 @@
 
 use std::collections::HashSet;
 use std::io::Write;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Result};
 
 use super::*;
 use crate::report::ostream::{ends_at_report_failure, ReportStream, ReportWrite};
+#[cfg(feature = "parallel")]
+use crate::utils::thread_wait_tests::Signal;
 
 /// The table of refusal classes: `program class stage batch case`.
 const CLASSES: &str = include_str!("../../tests/fixtures/batch_run/classes.tsv");
@@ -172,13 +173,6 @@ const PLANS: [Plan; 6] = [
     },
 ];
 
-/// Where a search waits for the batch after its own (`Fake::order`).
-#[derive(Default)]
-struct Order {
-    finished: Mutex<Vec<usize>>,
-    done: Condvar,
-}
-
 /// The fake's search strategy export, under the rule of `StrategyExport::write_with` and
 /// `StrategyExport::note_searched` (report/archive/strategy.rs): a batch's request follows the
 /// requests and the notes of the batches before it and comes before its own note; the notes come
@@ -229,8 +223,10 @@ struct Fake {
     fused: bool,
     /// A search of a unit fails after the results of all its batches.
     late: bool,
-    /// The search of batch 0 waits until the search of batch 1 is done.
-    order: Option<Order>,
+    /// The search of batch 0 waits until the search of batch 1 is done: the batches in the order
+    /// their searches finished.
+    #[cfg(feature = "parallel")]
+    order: Option<Signal<Vec<usize>>>,
     /// The search strategy export, and the stage that notes each batch (search or report).
     export: Option<(Stage, Mutex<Export>)>,
     /// The tape as each search starts.
@@ -252,6 +248,7 @@ impl Fake {
             tape: Tape::default(),
             fused: false,
             late: false,
+            #[cfg(feature = "parallel")]
             order: None,
             export: None,
             seen: None,
@@ -318,25 +315,22 @@ impl Fake {
         }
         Searched::all(found)
     }
+}
 
-    /// The search of batch 0 waits (20 s at most) until the search of batch 1 is done.
+#[cfg(feature = "parallel")]
+impl Fake {
+    /// The search of batch 0 waits until the search of batch 1 is done (`Signal`: it gives up only
+    /// after a minute, and the run's `finished` then fails the test).
     fn wait_turn(&self, unit: &[usize]) {
         let Some(order) = &self.order else { return };
         if unit.contains(&0) {
-            let finished = order.finished.lock().unwrap();
-            let _finished = order
-                .done
-                .wait_timeout_while(finished, Duration::from_secs(20), |finished| {
-                    !finished.contains(&1)
-                })
-                .unwrap();
+            order.wait_until(|finished| finished.contains(&1));
         }
     }
 
     fn finish_turn(&self, unit: &[usize]) {
         let Some(order) = &self.order else { return };
-        order.finished.lock().unwrap().extend_from_slice(unit);
-        order.done.notify_all();
+        order.update(|finished| finished.extend_from_slice(unit));
     }
 }
 
@@ -379,8 +373,10 @@ impl BatchProgram for Fake {
         if let Some(seen) = &self.seen {
             seen.lock().unwrap().push(self.tape.text());
         }
+        #[cfg(feature = "parallel")]
         self.wait_turn(unit);
         let searched = self.search_unit(unit, cx);
+        #[cfg(feature = "parallel")]
         self.finish_turn(unit);
         searched
     }
@@ -489,7 +485,8 @@ struct Ran {
     /// The sizes the input was asked for, one for each read.
     sizes: Vec<u32>,
     setups: Vec<usize>,
-    /// The batches in the order their searches finished (`Fake::order`).
+    /// The batches in the order their searches finished (`Fake::order`; a wait that gave up
+    /// fails the run here).
     #[cfg(feature = "parallel")]
     finished: Vec<usize>,
     /// The search strategy export's requests and notes (`Fake::export`).
@@ -553,7 +550,13 @@ fn ran(mut program: Fake, batches: usize, by_step: bool, pool: &SearchPool<'_>) 
         #[cfg(feature = "parallel")]
         finished: program
             .order
-            .map(|order| order.finished.into_inner().unwrap())
+            .map(|order| {
+                assert!(
+                    !order.gave_up(),
+                    "the search of batch 1 did not finish within a minute"
+                );
+                order.read(Vec::clone)
+            })
             .unwrap_or_default(),
         requests: program
             .export
@@ -1270,7 +1273,7 @@ fn the_size_of_each_read_follows_the_reports_before_it() {
 fn units_that_finish_out_of_order_commit_in_order() {
     let ran = crate::utils::threading::with_search_pool(2, "fake", |pool| {
         let mut program = Fake::new(PLANS[2], None);
-        program.order = Some(Order::default());
+        program.order = Some(Signal::default());
         Ok(ran(program, 2, true, pool))
     })
     .unwrap();

@@ -57,7 +57,7 @@ export function recordsWithin(bytes: Uint8Array, texts: readonly Uint8Array[]): 
 }
 
 /** Whether `row` is in `numbers`, its numbers one after the other (Knuth, Morris and Pratt: equal lengths of reads cost no more). */
-export function hasRow(numbers: readonly number[], row: readonly number[]): boolean {
+export function hasRow(numbers: ArrayLike<number>, row: ArrayLike<number>): boolean {
   if (row.length === 0) return true;
   /** How much of the start of `row` its first i + 1 numbers end with. */
   const again = [0];
@@ -67,7 +67,8 @@ export function hasRow(numbers: readonly number[], row: readonly number[]): bool
     again.push(k);
   }
   let k = 0;
-  for (const number of numbers) {
+  for (let i = 0; i < numbers.length; i++) {
+    const number = numbers[i];
     while (k > 0 && number !== row[k]) k = again[k - 1]!;
     if (number === row[k]) k++;
     if (k === row.length) return true;

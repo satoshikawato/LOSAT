@@ -194,6 +194,18 @@ fn lists_of_joined_subjects_make_one_hit() {
     assert!(hit_ranges(&[None::<usize>], |list| *list, joins).is_empty());
 }
 
+// NCBI compares each id with the `Hit`'s first (`current_id`): 0 (`gb|X|`) matches 1 (`gb|X.1|`)
+// and 2 (`gb|X.2|`), which do not match each other.
+#[test]
+fn a_list_joins_the_hit_whose_first_subject_it_matches() {
+    let joins = |a: usize, b: usize| a != b && (a == 0 || b == 0);
+    let of = |lists: &[usize]| hit_ranges(lists, |&list| Some(list), joins);
+    assert_eq!(of(&[0, 1, 2]), [0..3]);
+    assert_eq!(of(&[0, 1, 0, 2]), [0..4]);
+    // The first is 1, which 2 does not match, though it matches the one before it.
+    assert_eq!(of(&[1, 0, 2]), [0..2, 2..3]);
+}
+
 // Line RG D1c-1c-b PR 2b (NCBI BLAST+ 2.17.0 probe `D/logs/d1c1cb/probe`, rows db.il.bp.x1.*.15):
 // XML2 and JSON stop at the first definition line without a Seq-id, whose `GetHandle` of the null
 // best id throws before its accession, title, taxid and taxonomy: the descriptions before it stay
@@ -274,6 +286,7 @@ fn a_found_query_s_names_have_one_hit_descr_with_the_accession_of_a_best_id_that
         title,
         length: 5,
         letters: b"MKVLA",
+        source: None,
     };
     let accessioned = believed("ref|NP_000001.1|");
     let names = SubjectNames::of_found_query(
@@ -426,6 +439,7 @@ fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
         title,
         length: 148,
         letters: b"HMF",
+        source: None,
     };
     seen.note_generated(
         (0, 7),
@@ -552,6 +566,7 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
                 title,
                 length: *length,
                 letters: b"HMF",
+                source: None,
             })
     };
     let mut seen = FoundShown::default();
@@ -681,6 +696,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
             title: b"query title",
             length: 148,
             letters: b"ACGT",
+            source: None,
         }),
         false,
     );

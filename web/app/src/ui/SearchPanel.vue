@@ -7,13 +7,15 @@
 // the engine's refusal of the options when there is one. "Run LOSAT" starts the search and the
 // page goes to its results (`submitted`), as NCBI's BLAST button does. Explanatory copy follows
 // stop-describing-ui (Owner, 2026-11-02): NCBI's sentences stay, LOSAT's explanations go.
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
 import type { Attention, AttentionState } from '../application/attention';
 import { givenOptions, hasInput, type SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
+import type { EngineDownloads } from '../application/engine-downloads';
 import type { ExampleLoader } from '../application/examples';
 import { leftOutWords, type SearchSettingsFiles, type SettingsMessage as SettingsMessageText } from '../application/search-settings';
+import type { Store } from '../application/store';
 import type { SubjectDatabase } from '../application/subject-database';
 import { changedFields, effectiveValue, placementFlags, sectionsAt } from '../domain/parameters';
 import {
@@ -29,7 +31,10 @@ import { threadLimit } from '../domain/settings-file';
 import { announceMessages } from './announcer';
 import { searchFormModel } from './form-model';
 import { REFUSAL_ID } from './refusal';
+import { useEngineWait } from './useEngineWait';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
+import EngineWait from './EngineWait.vue';
 import ExampleLine from './ExampleLine.vue';
 import HelpTip from './HelpTip.vue';
 import { focusSubjectDatabase } from './focus';
@@ -43,12 +48,13 @@ const props = defineProps<{
   draft: SearchDraft;
   settings: SearchSettingsFiles;
   examples: ExampleLoader;
-  /** Whether runs hold results, which a reload loses. */
-  resultsHeld: boolean;
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
+  engineDownloads: Store<EngineDownloads>;
   attention: Attention;
   attentionState: AttentionState;
+  /** Whether the tab is shown: the form stays in the page, hidden, while another tab is (AppView). */
+  shown: boolean;
 }>();
 /** A search was started, or the user clicked "Make counts…" in BLASTN's repeats row. */
 const emit = defineEmits<{ submitted: [runId: string]; 'make-counts': [] }>();
@@ -89,27 +95,20 @@ const describeState = computed(() => {
   if (state.value.description !== undefined) return 'ready';
   return state.value.descriptionError === undefined ? 'loading' : 'failed';
 });
-/**
- * "Loading the engine…" (DW-43) once the describe has waited 0.4 s: the first describe of a
- * mode fetches its engine, which takes seconds; the next ones end at once and show nothing.
- */
-const engineWaitShown = ref(false);
-let engineWait: ReturnType<typeof setTimeout> | undefined;
-watch(
-  describeState,
-  (now) => {
-    clearTimeout(engineWait);
-    engineWaitShown.value = false;
-    if (now === 'loading') engineWait = setTimeout(() => (engineWaitShown.value = true), 400);
-  },
-  { immediate: true },
-);
-onUnmounted(() => clearTimeout(engineWait));
+/** What the form waits for of the engine, beside Run LOSAT. */
+const engineWait = useEngineWait('search', props, () => describeState.value === 'loading');
 const taskFields = computed(() => sectionsAt(program.value, options.value, 'program').flatMap((section) => section.fields));
 const blastpTaskField = programById('blastp').sections[0]!.fields[0]!;
 const proteinAlgorithmChoices = [...BLASTP_TASK_CHOICES, 'psiblast'] as const;
 const proteinAlgorithmLabel = (choice: string): string =>
   choice === 'psiblast' ? PSIBLAST_ALGORITHM_LABEL : (blastpTaskField.choiceLabels?.[choice] ?? choice);
+const taskSelection = ref<HTMLFieldSetElement>();
+/**
+ * The Algorithm radio that switches between BLASTP and PSI-BLAST (PSI-BLAST in blastp's -task row; BLASTP, -fast or
+ * -short in psiblast's) goes as it is chosen: the fieldset draws the other program's row. The focus on it goes to the
+ * radio chosen in that row, and not to the page's body (WA2-AX-04): the arrow keys and Tab go on from there.
+ */
+useKeepFocus(taskSelection, () => taskSelection.value?.querySelector<HTMLElement>('input[name="param-task"]:checked')?.focus());
 const activeModeTab = computed(() => modeTabOf(state.value.program));
 const summaryParts = computed(() => {
   void state.value; // recompute with the draft
@@ -278,11 +277,16 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       </label>
     </fieldset>
     <p class="program-summary" data-testid="program-summary">{{ program.summary }}</p>
-    <ExampleLine :examples="examples" :program="state.program" :results-held="resultsHeld" />
+    <ExampleLine :examples="examples" :program="state.program" :held="attentionState" />
 
     <InputPanel v-for="role in roles" :key="role" :draft="draft" :state="state" :role="role" :subject-database="subjectDatabase" />
 
-    <fieldset v-if="taskFields.length > 0 || state.program === 'psiblast'" class="search-block" data-testid="program-selection">
+    <fieldset
+      v-if="taskFields.length > 0 || state.program === 'psiblast'"
+      ref="taskSelection"
+      class="search-block"
+      data-testid="program-selection"
+    >
       <legend>Task Selection</legend>
       <template v-if="state.program === 'psiblast'">
         <div class="param-row" data-kind="radio" data-testid="param-task-field">
@@ -335,7 +339,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       <p class="search-summary-line" data-testid="search-summary-line">
         <template v-for="(part, index) in summaryParts" :key="index"><strong v-if="part.strong">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template>
       </p>
-      <p v-if="engineWaitShown" class="muted" role="status" data-testid="engine-loading"><LosatLoader />Loading the engine…</p>
+      <EngineWait :words="engineWait" />
     </div>
 
     <div class="blast-notes">

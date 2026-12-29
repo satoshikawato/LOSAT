@@ -8,7 +8,7 @@ import AppView from './ui/AppView.vue';
 import { createApp } from './composition';
 import { pageMeasurementId, startGoogleTag } from './infra/browser/analytics';
 
-const { coordinator, draft, searchSettings, toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft, examples, counts, subjectDatabase, results, attention, availability, releases, usesFakeEngine } =
+const { coordinator, draft, searchSettings, toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft, examples, counts, subjectDatabase, engineDownloads, results, sequenceFiles, candidates, attention, availability, selfTest, releases, usesFakeEngine } =
   createApp();
 const measurementId = pageMeasurementId();
 createVueApp(AppView, {
@@ -22,9 +22,13 @@ createVueApp(AppView, {
   examples,
   counts,
   subjectDatabase,
+  engineDownloads,
   results,
+  sequenceFiles,
+  candidates,
   attention,
   availability,
+  selfTest,
   releases,
   version: __LOSAT_VERSION__,
   usesFakeEngine,

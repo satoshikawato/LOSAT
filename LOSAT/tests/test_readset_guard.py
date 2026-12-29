@@ -107,6 +107,20 @@ class Allow(unittest.TestCase):
                     {"rows": "r", "path": "p", "ncbi": None, "condition": None}):
             self.assertEqual(len(guard.allow_errors([bad])), 1, bad)
 
+    def test_dir_walk_allows_every_file_of_an_oid_test(self) -> None:
+        # blastdbcheck -dir tests each OID once for the whole walk (NCBI 2.17.0 blastdbcheck.cpp:1083,
+        # :479-483), so a later volume may open none of the files of an OID test, which the prediction
+        # names for every volume: its headers, sequences and each id index whose ids it looks up
+        # (string, GI, trace id; LOSAT/src/seqdb/db_use.rs `IdLookups::Held`). Row blastdbcheck-dir-rec
+        # met it on the GI index of the corpus's database gm. The files the opening reads stay unallowed.
+        allow = guard.read_tsv(guard.ALLOW)
+        for row in ("blastdbcheck-dir", "blastdbcheck-dir-rec"):
+            for kind in "np":
+                for ext in ("hr", "sq", "si", "sd", "ni", "nd", "ti", "td"):
+                    self.assertTrue(guard.allowed(allow, row, f"gm.{kind}{ext}"), (row, kind + ext))
+            for path in ("gm.nal", "gm.nin", "gm.ndb", "dbs/d5.pin", "dbs/d5.pdb", "dbs/da.pal"):
+                self.assertFalse(guard.allowed(allow, row, path), (row, path))
+
 
 class Compare(unittest.TestCase):
     def test_known_findings_pass_and_flip(self) -> None:

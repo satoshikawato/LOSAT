@@ -6,6 +6,7 @@
 //! message in `losat_web2_last_error_ptr/len`. Responses and outputs go to the host
 //! through `losat_host.emit` (`emit.rs`).
 
+pub mod columns;
 pub mod defaults;
 pub mod describe;
 pub mod emit;
@@ -77,7 +78,23 @@ fn words(argv: &str) -> Vec<&str> {
     words
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 21 since a run gives the values of NCBI's
+/// The argv words of a call that takes an argv (`start`, `validate`, `register_inputs`, `run`,
+/// `tool`), read once the process's environment is the one that the host gives at this call
+/// (`run::read_host_environment`, docs/web/abi_v2.md §3): each call of a run finds the files
+/// along the search path of the run's `BLASTDB` and reads the run's `TZ`, not those of an earlier
+/// run of the instance, so `validate` refuses what the run refuses (line WQA D35, 2026-11-30). As
+/// `text`.
+unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, String> {
+    run::read_host_environment();
+    Ok(words(text(ptr, len, "argv")?))
+}
+
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 23 since the *scan*, *register* and *inputs*
+/// answers give their records as columns on stream 16 (`emit::STREAM_RECORD_COLUMNS`,
+/// `columns::ColumnWriter`) and only their number and the reader's error on stream 2 (line
+/// WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22); 22 since a run of `-db` ends with the *database* response, which says
+/// whether the run's list (`-seqidlist`, `-taxids`, ...) restricted the database (line WPUB-SEQDL item SEQDL-DB,
+/// 2026-12-22); 21 since a run gives the values of NCBI's
 /// description table of each subject of its HSP records on stream 15
 /// (`emit::STREAM_SUBJECT_SCORES`; line WPUB, 2026-12-21); 20 since `losat_web2_letters_begin`, `_chunk` and
 /// `_end`, which give the letters of records of a FASTA input on stream 14
@@ -129,7 +146,7 @@ fn words(argv: &str) -> Vec<&str> {
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    21
+    23
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {
@@ -181,7 +198,7 @@ pub unsafe extern "C" fn losat_web2_describe(program_ptr: *const u8, program_len
 #[no_mangle]
 pub unsafe extern "C" fn losat_web2_start(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
-        run::emit_start(&words(text(argv_ptr, argv_len, "argv")?))?;
+        run::emit_start(&call_argv(argv_ptr, argv_len)?)?;
         Ok(0)
     })
 }
@@ -200,7 +217,7 @@ pub unsafe extern "C" fn losat_web2_start(argv_ptr: *const u8, argv_len: usize) 
 #[no_mangle]
 pub unsafe extern "C" fn losat_web2_validate(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
-        let argv = words(text(argv_ptr, argv_len, "argv")?);
+        let argv = call_argv(argv_ptr, argv_len)?;
         // A tool's argv: the command line's checks up to where the tool reads an input past its
         // start, no *validation* (line NP WW3a, D-WW3-7; line NP WW4f).
         if argv.first().is_some_and(|name| tool::TOOLS.contains(name)) {
@@ -236,8 +253,8 @@ fn flag(value: u32, name: &str) -> Result<bool, String> {
 
 /// Reads the FASTA `bytes` of `program`'s input of `role` (`0` query, `1` subject) with NCBI's
 /// data loaders on (`data_loaders` 1) or off (0) and `-parse_deflines` on (`parse_deflines` 1) or
-/// off (0), as the run's *validation* gives them (`store::register`); emits the *register* JSON on
-/// stream 2 and returns the handle.
+/// off (0), as the run's *validation* gives them (`store::register`); emits the records on stream 16
+/// and the *register* JSON on stream 2, and returns the handle.
 ///
 /// # Safety
 /// The pointer arguments must describe readable buffers of the given lengths.
@@ -270,8 +287,8 @@ pub unsafe extern "C" fn losat_web2_register(
 /// Reads the query and the subject FASTA of the run of `argv` together, as the CLI reads its
 /// `-query` and `-subject` files for that argv (`store::register_inputs`): the inputs of a run with
 /// `-parse_deflines`, whose ids are read in one scope for the query and the subjects. Emits the
-/// *inputs* JSON (both handles and their records) on stream 2; only the run of `argv` takes the
-/// handles.
+/// records of both inputs on stream 16 and the *inputs* JSON (both handles) on stream 2; only the
+/// run of `argv` takes the handles.
 ///
 /// # Safety
 /// The pointer arguments must describe readable buffers of the given lengths.
@@ -285,7 +302,7 @@ pub unsafe extern "C" fn losat_web2_register_inputs(
     subject_len: usize,
 ) -> i32 {
     guarded(|| {
-        let argv = words(text(argv_ptr, argv_len, "argv")?);
+        let argv = call_argv(argv_ptr, argv_len)?;
         let (_, _, response) = store::register_inputs(
             &argv,
             bytes(query_ptr, query_len),
@@ -421,7 +438,8 @@ pub extern "C" fn losat_web2_scan_end(scanner: u32) -> i32 {
         let scanned = state
             .finish()
             .map_err(|error| error.message().to_string())?;
-        emit(STREAM_RESPONSE, scan::to_json(&scanned).as_bytes());
+        let response = scan::write_answer(&scanned)?;
+        emit(STREAM_RESPONSE, response.as_bytes());
         Ok(0)
     })
 }
@@ -607,8 +625,7 @@ pub unsafe extern "C" fn losat_web2_run(
     subject_handle: u32,
 ) -> i32 {
     guarded(|| {
-        run::read_host_environment();
-        let argv = words(text(argv_ptr, argv_len, "argv")?);
+        let argv = call_argv(argv_ptr, argv_len)?;
         let program = run::Program::parse(argv.first().copied().unwrap_or(""))?;
         // A run that prints a text in place of a search reads no input, as the command line reads
         // no file for it: its handles are not read (docs/web/abi_v2.md §4; line WQA's D14).
@@ -644,8 +661,7 @@ pub unsafe extern "C" fn losat_web2_run(
 #[no_mangle]
 pub unsafe extern "C" fn losat_web2_tool(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
-        run::read_host_environment();
-        tool::run(&words(text(argv_ptr, argv_len, "argv")?))?;
+        tool::run(&call_argv(argv_ptr, argv_len)?)?;
         Ok(0)
     })
 }

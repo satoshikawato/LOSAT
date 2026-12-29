@@ -23,6 +23,8 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use crate::utils::xahead::Padded;
+
 /// No NCBI counterpart (scheduling only): what narrows a window while many bytes of results wait
 /// for the owner. Past `floor` items after the last one handed over, an item is claimed only
 /// while `waiting_bytes` (kept by the caller) is at most `max_bytes`. The item at the start of the
@@ -35,14 +37,17 @@ pub(super) struct WaitingBound<'a> {
 
 /// No NCBI counterpart (scheduling only): items `0..n`, the next one to claim, the count the
 /// owner has handed over, and a ring of `window` slots for the results waiting for it (item
-/// `i` in slot `i % window`).
+/// `i` in slot `i % window`). `next` and `handed` are written for every item, and every thread
+/// reads `n`, `window` and the addresses of the slots for every item: the two have cache lines of
+/// their own, so that a write does not take those fields from the threads' caches, wherever the
+/// window lies on the stack.
 struct Window<'a, R> {
     n: usize,
     window: usize,
     assist: bool,
     bound: Option<WaitingBound<'a>>,
-    next: AtomicUsize,
-    handed: AtomicUsize,
+    next: Padded<AtomicUsize>,
+    handed: Padded<AtomicUsize>,
     slots: Vec<Mutex<Option<R>>>,
     ready: Vec<AtomicBool>,
     failed: AtomicBool,
@@ -88,8 +93,8 @@ impl<'a, R> Window<'a, R> {
             window,
             assist,
             bound,
-            next: AtomicUsize::new(0),
-            handed: AtomicUsize::new(0),
+            next: Padded(AtomicUsize::new(0)),
+            handed: Padded(AtomicUsize::new(0)),
             slots: (0..window).map(|_| Mutex::new(None)).collect(),
             ready: (0..window).map(|_| AtomicBool::new(false)).collect(),
             failed: AtomicBool::new(false),
@@ -99,7 +104,7 @@ impl<'a, R> Window<'a, R> {
     /// The next item, if it is fewer than `window` items past the `handed` items handed over
     /// (its slot is then empty: the owner emptied it before handing over item `i - window`).
     fn claim(&self, handed: usize) -> Claim {
-        let mut next = self.next.load(Ordering::Relaxed);
+        let mut next = self.next.0.load(Ordering::Relaxed);
         loop {
             if next >= self.n {
                 return Claim::Done;
@@ -114,7 +119,7 @@ impl<'a, R> Window<'a, R> {
                     return Claim::Full;
                 }
             }
-            match self.next.compare_exchange_weak(
+            match self.next.0.compare_exchange_weak(
                 next,
                 next + 1,
                 Ordering::Relaxed,
@@ -149,7 +154,7 @@ impl<'a, R> Window<'a, R> {
             if self.failed.load(Ordering::Acquire) {
                 return;
             }
-            match self.claim(self.handed.load(Ordering::Acquire)) {
+            match self.claim(self.handed.0.load(Ordering::Acquire)) {
                 Claim::Item(i) => {
                     idle = 0;
                     nap = 20;
@@ -196,7 +201,7 @@ impl<'a, R> Window<'a, R> {
                     .take()
                     .expect("search_in_order: a ready slot holds its result");
                 self.ready[slot].store(false, Ordering::Relaxed);
-                self.handed.store(handed + 1, Ordering::Release);
+                self.handed.0.store(handed + 1, Ordering::Release);
                 hand_over(handed, result);
                 handed += 1;
                 idle = 0;

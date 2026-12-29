@@ -2,12 +2,13 @@
 // the program, the options, the database or the tool; the approved difference from NCBI BLAST+ of a local subject's
 // genetic code, in Run details; "Development build" in a build without the engine modules.
 // The runs with the defaults of every mode and task are searched with one thread and with Auto, whose count reads the
-// processors from navigator.hardwareConcurrency in the page (web/packages/losat/src/infra/engine-worker/gateway.ts),
-// which the tests set, so that it is the same on every machine: 6 of 12 processors below 1 MB of input, 32 of 64 from 1 MB.
+// processors of the page, which the tests set (support/processors.ts): 6 of 12 processors below 1 MB of input, 32 of 64 from
+// 1 MB.
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { expectRunMarks } from './support/marks';
+import { reportProcessors } from './support/processors';
 import { checked, chooseRun, described, fasta, openFiles, openParameters, openSearch, openToolTab, paste, pickRun, program, submit, task, waitStatus } from './support/search';
 
 // Engine searches are slower in Firefox and WebKit than in Chromium (results.spec.ts).
@@ -15,7 +16,7 @@ test.setTimeout(600_000);
 
 /** Opens the search form in a page whose navigator reports `processors` logical processors. */
 async function openWithProcessors(page: Page, processors: number): Promise<void> {
-  await page.addInitScript((n) => Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => n }), processors);
+  await reportProcessors(page, processors);
   await openSearch(page);
 }
 

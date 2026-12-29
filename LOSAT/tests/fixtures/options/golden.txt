@@ -966,6 +966,7 @@ first_query_ordinal = 0
 one_query_batch = false
 batch_scope = None
 matrix_file = None
+matrix_search = None
 command_line = None
 [tblastx -import_search_strategy x]
 - given.list = []
@@ -1218,6 +1219,7 @@ subject_taxdb = None
 taxdb_setting = None
 first_query_ordinal = 0
 matrix_file = None
+matrix_search = None
 batch_scope = None
 [tblastn -import_search_strategy x]
 - given.list = []
@@ -1441,6 +1443,7 @@ show_gis = false
 html = false
 parse_deflines = false
 id_scope = None
+taxdb_setting = None
 searchsp = None
 sum_stats = None
 evalue = None

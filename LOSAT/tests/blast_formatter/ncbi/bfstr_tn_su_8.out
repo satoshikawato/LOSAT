@@ -1,0 +1,399 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "tblastn",
+          data int 4
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 513
+        },
+        {
+          id str "blast_score",
+          value int 513
+        },
+        {
+          id str "e_value",
+          value real { 76349361969644, 10, -85 }
+        },
+        {
+          id str "bit_score",
+          value real { 202215614725646, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 97
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 97
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 505, 10, -1 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            local str "Subject_2"
+          },
+          loc {
+            int {
+              from 100,
+              to 199,
+              strand unknown,
+              id local str "Query_1"
+            },
+            int {
+              from 100,
+              to 399,
+              strand unknown,
+              id local str "Subject_2"
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 463
+        },
+        {
+          id str "blast_score",
+          value int 463
+        },
+        {
+          id str "e_value",
+          value real { 40614594916054, 10, -77 }
+        },
+        {
+          id str "bit_score",
+          value real { 182955635929779, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 94
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 96
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 52, 10, 0 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            local str "Subject_2"
+          },
+          loc {
+            int {
+              from 0,
+              to 102,
+              strand unknown,
+              id local str "Query_1"
+            },
+            int {
+              from 31,
+              to 339,
+              strand unknown,
+              id local str "Subject_2"
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 483
+        },
+        {
+          id str "blast_score",
+          value int 483
+        },
+        {
+          id str "e_value",
+          value real { 308985087940354, 10, -81 }
+        },
+        {
+          id str "bit_score",
+          value real { 190659627448126, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 97
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 98
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 52, 10, 0 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            local str "Subject_1"
+          },
+          loc {
+            int {
+              from 0,
+              to 102,
+              strand unknown,
+              id local str "Query_1"
+            },
+            int {
+              from 31,
+              to 339,
+              strand unknown,
+              id local str "Subject_1"
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 464
+        },
+        {
+          id str "blast_score",
+          value int 464
+        },
+        {
+          id str "e_value",
+          value real { 206271111544623, 10, -78 }
+        },
+        {
+          id str "bit_score",
+          value real { 183340835505696, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 91
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 92
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 505, 10, -1 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            local str "Subject_1"
+          },
+          loc {
+            int {
+              from 100,
+              to 199,
+              strand unknown,
+              id local str "Query_1"
+            },
+            int {
+              from 100,
+              to 399,
+              strand unknown,
+              id local str "Subject_1"
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 304
+        },
+        {
+          id str "blast_score",
+          value int 304
+        },
+        {
+          id str "e_value",
+          value real { 506733473845487, 10, -55 }
+        },
+        {
+          id str "bit_score",
+          value real { 121708903358919, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 60
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 61
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 335, 10, -1 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            local str "Subject_3"
+          },
+          loc {
+            int {
+              from 100,
+              to 165,
+              strand unknown,
+              id local str "Query_1"
+            },
+            int {
+              from 2,
+              to 199,
+              strand unknown,
+              id local str "Subject_3"
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 220
+        },
+        {
+          id str "blast_score",
+          value int 220
+        },
+        {
+          id str "e_value",
+          value real { 290883303357783, 10, -42 }
+        },
+        {
+          id str "bit_score",
+          value real { 893521389818617, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 42
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 43
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 235, 10, -1 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            local str "Subject_3"
+          },
+          loc {
+            int {
+              from 57,
+              to 102,
+              strand unknown,
+              id local str "Query_1"
+            },
+            int {
+              from 2,
+              to 139,
+              strand unknown,
+              id local str "Subject_3"
+            }
+          }
+        }
+      }
+    }
+  }
+}

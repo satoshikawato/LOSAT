@@ -32,7 +32,10 @@
 //! turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
 //! and of the reference frame loop (`blast_engine/word_finder.rs`).
 
-use super::blast_aascan::{determine_scanning_offsets, s_blast_aa_scan_subject, BlastOffsetPair};
+use super::blast_aascan::{
+    assert_scan_range_bounds, determine_scanning_offsets, s_blast_aa_scan_subject, BlastOffsetPair,
+    XScanCells,
+};
 use super::lookup::{
     BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
@@ -405,7 +408,8 @@ fn x_scan_subject_compact_in(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (as above `x_scan_one_range_bf`,
 // tblastx/x_aascan_bf.rs)
 /// `x_scan_one_range_bf` on a compacted table: the candidates are the same words (the presence
-/// vector is the table's), and the cell of a candidate's index is found through `rank`.
+/// vector is the table's), and the cell of a candidate's index is found through `rank`. The same
+/// checks of the range and the table as `x_scan_one_range_bf`, once per call.
 #[inline(always)]
 fn x_scan_one_range_compact(
     lookup: &BlastAaLookupTable,
@@ -425,23 +429,22 @@ fn x_scan_one_range_compact(
     );
     assert_eq!(rank.len(), lookup.pv.len(), "one rank per presence word");
 
-    let word_length = lookup.word_length as usize;
-    let charsize = lookup.charsize as usize;
-    let mask = lookup.mask as usize;
-    let pv = lookup.pv.as_ptr();
+    let table = XScanCells::new(lookup);
+    let word_length = table.word_length();
+    let charsize = table.charsize();
+    let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
+    let pv = table.pv_ptr();
     let rank = rank.as_ptr();
+    let kept = lookup.backbone.len();
     let cells = lookup.backbone.as_ptr();
     let overflow = lookup.overflow.as_ptr();
     let dest = offset_pairs.as_mut_ptr();
 
-    let s_first = s_range[1] as usize;
-    let s_last = s_range[2] as usize;
-
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107 (ComputeTableIndex)
     let mut index: usize = 0;
     for i in 0..(word_length - 1) {
-        // SAFETY: as in `x_scan_one_range_bf`: the scan range follows NCBI's sentinel-backed
-        // subject contract.
+        // SAFETY: `s_first <= s_last` (returned above otherwise) and `s_last + word_length <=
+        // subject.len()` (`assert_scan_range_bounds`), so `s_first + i < subject.len()`.
         let ch = unsafe { *subject.get_unchecked(s_first + i) } as usize;
         index = (index << charsize) | ch;
     }
@@ -451,25 +454,33 @@ fn x_scan_one_range_compact(
     let mut block_first = s_first;
     while block_first <= s_last {
         let block_last = s_last.min(block_first + X_BLOCK - 1);
-        let n = x_block_candidates(
-            subject,
-            pv,
-            (word_length, charsize, mask),
-            (block_first, block_last),
-            &mut index,
-            &mut cand,
-        );
+        // SAFETY: `block_first <= block_last < block_first + X_BLOCK`, and `block_last + word_length
+        // <= s_last + word_length <= subject.len()` (`assert_scan_range_bounds`).
+        let n = unsafe {
+            x_block_candidates(
+                subject,
+                table,
+                (block_first, block_last),
+                &mut index,
+                &mut cand,
+            )
+        };
         for c in &cand[..n] {
             // SAFETY: the first `n` candidates were written above.
             let c = unsafe { c.assume_init() };
             let s_off = (c >> 32) as u32;
             let ix = (c & 0xffff_ffff) as usize;
-            // SAFETY: `ix` is a candidate's index, whose presence word the candidate loop read
-            // and whose bit is set: its rank is below the number of kept cells (`x_compact`).
+            // SAFETY: `ix <= table.mask()` (a candidate's masked index), so its word `ix >> 5`
+            // is below `pv.len()` (`XScanCells::new`), which is `rank.len()` (asserted above).
+            // Its bit is set, so its rank is below the number of bits set, the number of kept
+            // cells (`x_compact`, and the compacted builders of `lookup/x_pair_lut.rs`); this
+            // scan reads the cell without a check per hit (debug builds check it).
             let cell = unsafe {
                 let word = ix >> PV_ARRAY_BTS;
                 let below = *pv.add(word) & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
-                &*cells.add(*rank.add(word) as usize + below.count_ones() as usize)
+                let at = *rank.add(word) as usize + below.count_ones() as usize;
+                debug_assert!(at < kept, "rank {at} past the {kept} kept cells");
+                &*cells.add(at)
             };
             let numhits = cell.num_used;
             if numhits > array_size - totalhits {
@@ -477,7 +488,10 @@ fn x_scan_one_range_compact(
                 s_range[1] = s_off as i32;
                 return totalhits;
             }
-            // SAFETY: as in `x_scan_one_range_bf`.
+            // SAFETY: `totalhits + numhits <= array_size` and the array has `X_SCAN_BF_SLACK`
+            // entries after `array_size`, so both copies stay inside it; a cell of more than
+            // `AA_HITS_PER_CELL` hits has its run of `numhits` entries inside the overflow array
+            // (as in `x_scan_one_range_bf`).
             unsafe {
                 let d = dest.add(totalhits as usize);
                 if numhits as usize <= AA_HITS_PER_CELL {
@@ -488,6 +502,7 @@ fn x_scan_one_range_compact(
                         };
                     }
                 } else {
+                    debug_assert!(cell.cursor() + numhits as usize <= lookup.overflow.len());
                     let src = overflow.add(cell.cursor());
                     for i in 0..numhits as usize {
                         *d.add(i) = BlastOffsetPair {

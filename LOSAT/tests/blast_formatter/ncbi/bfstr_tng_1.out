@@ -1,0 +1,105 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12h_tn_o1.fna
+           2 sequences; 1,275 total letters
+
+
+
+Query= first
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p1 first                                                              427     1e-159
+p2 second                                                             414     2e-154
+
+
+
+p1  1    DIHHKEHWGSLRFSPRRPNKHIWTSTYMNPLFADLPLSFTQWMGKQQCFCRETLIGHEVP  60
+p1  1    ............................................................  60
+p2  1    ............................................................  60
+
+p1  61   TSLYDHFIPTKTNHFHVEIKCVVRESYTGWCQLASPNPDDVTRVVPVATNQFAMDTYKLI  120
+p1  61   ........................................--------------------  320
+p2  61   ........................................--------------------  395
+                                                 \                   
+                                                 |                   
+                                                  
+
+p1  121  LQKTPTDCLNLNDECEFDYFFTVGGVNIPAFLRWRMGKALQQHGAYNNLEYSNQNMCWLV  180
+p1  321  ------------------------------------------------------------  380
+p2  396  ------------------------------------------------------------  455
+
+p1  181  TYVALYVMFCMIVHEDDYGQ  200
+p1  381  --------------------  400
+p2  456  --------------------  475
+
+
+Lambda      K        H
+   0.325    0.138    0.472 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 64902
+
+
+Query= second
+
+Length=225
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p2 second                                                             417     6e-155
+p1 first                                                              413     1e-153
+
+
+
+p2  1    DIHHKEHWGSLRFSPRRPNKHIWTSTYMNPLFADLPLSFTQWMGKQQCFCRETLIGHEVP  60
+p2  1    ............................................................  60
+p1  1    ............................................................  60
+
+p2  61   TSLYDHFIPTKTNHFHVEIKCVVRESYTGWCQLASPNPDDPPPPPQQQQQPPPPPQQQQQ  120
+p2  61   ........................................--------------------  320
+p1  61   ........................................--------------------  100
+
+p2  121  SSSSSVTRVVPVATNQFAMDTYKLILQKTPTDCLNLNDECEFDYFFTVGGVNIPAFLRWR  180
+p2  321  ------------------------------------------------------------  430
+p1  301  ------------------------------------------------------------  355
+
+p2  181  MGKALQQHGAYNNLEYSNQNMCWLVTYVALYVMFCMIVHEDDYGQ  225
+p2  431  ---------------------------------------------  475
+p1  356  ---------------------------------------------  400
+
+
+Lambda      K        H
+   0.325    0.138    0.472 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 64902
+
+
+  Database: in/kb12h_tn_o1.fna
+    Posted date:  Dec 5, 2026  12:07 PM
+  Number of letters in database: 1,275
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

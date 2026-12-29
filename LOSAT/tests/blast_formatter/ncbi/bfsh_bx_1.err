@@ -1,0 +1,3 @@
+Error: NCBI C++ Exception:
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/objtools/alnmgr/alnsegments.cpp", line 168: Error: (CAlnException::eMergeFailure) ncbi::objects::CAlnMixSegments::Build() - CAlnMixSegments::Build(): Internal error: Infinite loop detected.
+

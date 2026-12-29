@@ -2,6 +2,7 @@ use super::constants::MAX_DIRECT_LOOKUP_WORD_SIZE;
 use super::disc_lookup::{
     compute_discontiguous_index, get_disc_template_type, DiscTemplateType, DiscWordType,
 };
+use super::x_subject_store::PackedRecords;
 use crate::blastinput::fasta_reader::InputRecord;
 use crate::core::blast_encoding::{
     encode_iupac_to_blastna, encode_subject_ncbi2na_packed, COMPRESSION_RATIO,
@@ -251,7 +252,7 @@ fn packed_kmer_at(packed: &[u8], start: usize, k: usize) -> u64 {
 /// Compute database word counts for lookup filtering (limit_lookup).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1122-1177
-pub fn build_db_word_counts<R: InputRecord>(
+pub(crate) fn build_db_word_counts<R: InputRecord>(
     queries_blastna: &[&[u8]],
     query_masks: &[Vec<MaskedInterval>],
     subjects: &[R],
@@ -259,7 +260,7 @@ pub fn build_db_word_counts<R: InputRecord>(
     full_word_size: usize,
     max_word_count: u8,
     approx_table_entries: usize,
-    subjects_packed: Option<&[Vec<u8>]>,
+    subjects_packed: Option<&PackedRecords>,
 ) -> Vec<u8> {
     if lut_word_length == 0 {
         return Vec::new();
@@ -305,10 +306,8 @@ pub fn build_db_word_counts<R: InputRecord>(
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
         if let Some(packed_cache) = subjects_packed {
-            if let Some(packed) = packed_cache.get(subject_idx) {
-                scan_subject(seq.len(), packed.as_slice());
-                continue;
-            }
+            scan_subject(seq.len(), packed_cache.get(subject_idx));
+            continue;
         }
 
         let packed = encode_subject_ncbi2na_packed(seq);
@@ -1580,6 +1579,7 @@ fn build_mb_lookup(
     approx_table_entries: usize,
     ascending_cells: bool,
     x_keep: Option<&std::sync::Arc<x_mb_lut_keep::Keep>>,
+    x_kept_later: bool,
     x_scan_letters: Option<u64>,
 ) -> MbLookupTable {
     debug_assert_eq!(queries_blastna.len(), query_offsets.len());
@@ -1644,11 +1644,12 @@ fn build_mb_lookup(
         (None, x_keep)
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
-    // Dispatch point of LOSAT_X_MBLUTKEEP: the batch loop's kept table when it has at least
-    // `table_size` cells, with every cell 0 (`x_resident`: its pages are mapped; the table is its
-    // first `table_size` cells, `hashtable[..table_size]` below), otherwise a fresh zeroed table
-    // as before (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words`
-    // words (`hashtable[..x_table_words]`).
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, with every cell 0 (`x_resident`:
+    // its pages are mapped; the table is its first `table_size` cells, `hashtable[..table_size]`
+    // below); a fresh zeroed table, as before, when nothing is kept (the loop's first build), when
+    // the kept one has fewer cells (freed first: the keep's growth) or without a keep
+    // (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words` words
+    // (`hashtable[..x_table_words]`).
     let (mut hashtable, x_resident, x_dirty) = match x_keep {
         Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
         None if x_csr_layout => (Vec::new(), false, 0),
@@ -1686,7 +1687,7 @@ fn build_mb_lookup(
     let x_on_pool = if x_csr_layout {
         None
     } else {
-        x_mb_lookup_par::parts(db_word_counts.is_none() && !debug_mode)
+        x_mb_lookup_par::parts(!debug_mode, db_word_counts.is_some())
     };
     let mut x_filled = x_mb_lookup_par::FillStats::default();
     if x_csr_layout {
@@ -1718,9 +1719,25 @@ fn build_mb_lookup(
         });
         x_csr_on_pool = on_pool;
     } else if let Some(x_parts) = x_on_pool {
+        // What the keep does with the table (`x_mb_lookup_once::Kept`), which decides the
+        // read-once fill's prefault round (LOSAT_X_MBLUTPREFAULT): none on the kept table, no
+        // advice on a fresh one that the keep may give a later build of the loop (`x_kept_later`).
+        // Made here, not beside the table, because the serial fill does not read it: made there, it
+        // cost this function 2 instructions per query at one thread.
+        let x_kept = if x_resident {
+            x_mb_lookup_once::Kept::Resident
+        } else if x_kept_later && x_keep.is_some() {
+            x_mb_lookup_once::Kept::Later
+        } else {
+            x_mb_lookup_once::Kept::No
+        };
         x_filled = x_mb_lookup_par::fill(
             x_parts,
             &x_words,
+            db_word_counts.map(|counts| x_mb_lookup_par::WordCounts {
+                counts,
+                max: max_db_word_count,
+            }),
             x_mb_lookup_par::Tables {
                 hashtable: &mut hashtable[..x_table_words],
                 next_pos: &mut next_pos,
@@ -1730,7 +1747,7 @@ fn build_mb_lookup(
                 x_h24,
             },
             true,
-            x_resident,
+            x_kept,
         );
     } else {
         let x_tables = &mut XMbTables {
@@ -1865,13 +1882,16 @@ pub(crate) fn build_two_stage_lookup(
         approx_table_entries,
         ascending_cells,
         None,
+        false,
         None,
     )
 }
 
 /// `build_two_stage_lookup` with the batch loop's keep of LOSAT_X_MBLUTKEEP (`x_keep`: the
-/// table is built on the kept one when it has the size, and goes back to it when dropped) and the
-/// letters the search scans (`x_scan_letters`, LOSAT_X_MBCSR's size rule).
+/// table is built on the kept one when it has the size, and goes back to it when dropped), whether
+/// a later build of the loop may take the table from it (`x_kept_later`: a fresh table then
+/// gets no advice in the prefault round, `x_mb_lookup_once::Kept::Later`) and the letters the
+/// search scans (`x_scan_letters`, LOSAT_X_MBCSR's size rule).
 pub(crate) fn build_two_stage_lookup_kept(
     queries_blastna: &[&[u8]],
     query_offsets: &[i32],
@@ -1883,6 +1903,7 @@ pub(crate) fn build_two_stage_lookup_kept(
     approx_table_entries: usize,
     ascending_cells: bool,
     x_keep: Option<&std::sync::Arc<x_mb_lut_keep::Keep>>,
+    x_kept_later: bool,
     x_scan_letters: Option<u64>,
 ) -> TwoStageLookup {
     let debug_mode = crate::utils::xdiag::var("BLEMIR_DEBUG").is_ok();
@@ -1906,6 +1927,7 @@ pub(crate) fn build_two_stage_lookup_kept(
         approx_table_entries,
         ascending_cells,
         x_keep,
+        x_kept_later,
         x_scan_letters,
     );
 

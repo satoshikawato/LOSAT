@@ -226,7 +226,9 @@ pub enum TaxTitle {
     /// title's encoding (ncbistr.cpp:4528-4532). The report's `catch` (taxFormat.cpp:1033-1035)
     /// then drops the rest of the HSP's subject before this line widens the columns
     /// (`x_InitTextFormatInfo` comes after the title, taxFormat.cpp:926-927), and the subject is
-    /// not the previous id: its next HSP is read again.
+    /// not the previous id: its next HSP is read again. Also a line at which a string of the
+    /// Seq-align's "use this seqid" list does not convert (`TaxDefline::list_throws`), asked
+    /// before the title.
     Throws,
     /// A title that LOSAT does not write as NCBI: refused where NCBI makes it (a line that the
     /// report reaches), or with `shown_only` where NCBI shows it (a line whose taxid the taxonomy
@@ -245,11 +247,25 @@ pub struct TaxDefline {
 }
 
 impl TaxDefline {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:945-949
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1033-1035
+    /// The line at which `MatchSeqInSeqList` throws (`use_this_seq::shows` is `None`): the walk of
+    /// the subject's lines ends there (`TaxTitle::Throws`).
+    pub(crate) fn list_throws() -> Self {
+        TaxDefline {
+            label: Vec::new(),
+            title: TaxTitle::Throws,
+            taxid: 0,
+        }
+    }
+
     /// The definition line of a `-subject` record read without `-parse_deflines` (or of a Bioseq
-    /// of a blast_formatter request shown as one): its Bioseq has the local id `Subject_N`
-    /// (`local_id`) and no `Blast-def-line`, so its title is its Bioseq's generated title
-    /// `generated` (flags 0: `generate_defline` of a record's title, `BioseqTitles` of a whole
-    /// Bioseq), and its taxid 0: the report never reads a Bioseq's own BioSource or Org-ref.
+    /// of a blast_formatter request shown as one, or of a query Bioseq that NCBI's scope finds for
+    /// a database sequence): its Bioseq has the local id `Subject_N` (`local_id`) and no
+    /// `Blast-def-line`, so its title is its Bioseq's generated title `generated` (flags 0:
+    /// `generate_defline` of a record's title, `BioseqTitles` of a whole Bioseq, a PSSM's query
+    /// Bioseq's among them, `report::query_bioseq::QuerySource::titles`), and its taxid 0: the
+    /// report never reads a taxid of a Bioseq's own BioSource or Org-ref.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:911-929
     pub fn of_record(
@@ -363,10 +379,17 @@ pub trait TaxSubjects {
     /// (`db_subject::HitLoads::thrown`), or at every load where a file of the taxonomy database
     /// does not open and the load looks a positive taxid up
     /// (`SubjectTable::with_loads_that_throw`), or gives an empty handle (a database sequence
-    /// whose Bioseq the scope does not get, `ParsedSubject::scope_finds_none`, also where the
+    /// whose Bioseq the scope does not get, `ParsedSubject::empty_handle`, also where the
     /// lookup gives another sequence first, `ParsedSubject::scope_finds_none_of_other`): the
     /// report leaves its HSPs out (`organism_report`).
     fn throws(&self, _subject: usize) -> bool {
+        false
+    }
+
+    /// Whether every load of a database sequence that looks a positive taxid up throws (a file of
+    /// the run's taxonomy database does not open, `SubjectTable::with_loads_that_throw`): also the
+    /// load of a record that a scope finds in a subject's place (`SeenSubjects`).
+    fn taxid_loads_throw(&self) -> bool {
         false
     }
 
@@ -394,19 +417,127 @@ pub trait TaxSubjects {
     }
 }
 
-/// The subjects of one query's report where NCBI's scope finds a query's Bioseq for some of them
-/// (`report::query_bioseq`, `seen(subject)`): such a subject's one line is the query record's
-/// (`FoundBioseq::tax_deflines`), its read loads nothing and does not throw; its Seq-align id,
-/// which `same` compares, and its name in LOSAT's refusals are its own.
-struct SeenSubjects<'s> {
-    inner: &'s dyn TaxSubjects,
-    seen: &'s dyn Fn(usize) -> Option<&'s crate::report::shown_bioseq::FoundBioseq>,
+/// The record that NCBI's scope of a query's batch finds in a subject's place (`SeenSubjects`):
+/// a query's Bioseq (`report::query_bioseq`), or the record that the reports of that batch only
+/// write for the subject, whose Seq-align id it holds (a batch holder, line DBID hlb:
+/// `blast_engine::report_prep::HeldLetters::batch_holder`), with its definition lines as the
+/// report shows them (`ParsedSubject::tax_deflines`): another database sequence's record, or the
+/// subject's own where only an earlier load of the run registered it (the lookup alone fails).
+#[derive(Clone, Copy)]
+pub enum SeenRecord<'q> {
+    Found(&'q crate::report::shown_bioseq::FoundBioseq),
+    Holder {
+        record: &'q crate::report::db_subject::ParsedSubject,
+        deflines: &'q [TaxDefline],
+    },
 }
 
-impl TaxSubjects for SeenSubjects<'_> {
+/// The records that NCBI's scope finds in subjects' places, by the report's query and the
+/// subject's index (`SeenRecord`). A function of the pair gives the query Bioseqs only
+/// (`report::query_bioseq::FoundFrom`).
+pub trait SeenRecords<'q> {
+    /// The record that the scope of the batch of query `query` finds in the place of `subject`.
+    fn of(&self, query: usize, subject: usize) -> Option<SeenRecord<'q>>;
+
+    /// Whether the walk of a holder's definition lines may meet a line without a Seq-id
+    /// (`ParsedSubject::tax_walk_meets_lineless_line`, `TaxSubjects::may_have_lineless_line`).
+    fn may_have_lineless_holder(&self) -> bool {
+        false
+    }
+}
+
+impl<'q, F> SeenRecords<'q> for F
+where
+    F: Fn(usize, usize) -> Option<&'q crate::report::shown_bioseq::FoundBioseq>,
+{
+    #[inline]
+    fn of(&self, query: usize, subject: usize) -> Option<SeenRecord<'q>> {
+        self(query, subject).map(SeenRecord::Found)
+    }
+}
+
+/// The definition lines of the batch holders of an organism report's reported pairs
+/// (`SeenRecord::Holder`), as the report shows them (`ParsedSubject::tax_deflines`), made once
+/// per holder record (keyed by its address), and whether the walk of one meets a line without a
+/// Seq-id (`SeenRecords::may_have_lineless_holder`). The program's walk of the reported pairs
+/// adds them (blastp: `algorithm::blastp::tabular::holder_tax_lines`).
+#[derive(Default)]
+pub(crate) struct HolderTaxLines {
+    lines:
+        std::collections::HashMap<*const crate::report::db_subject::ParsedSubject, Vec<TaxDefline>>,
+    lineless: bool,
+}
+
+impl HolderTaxLines {
+    /// Adds the lines of the holder `record` (a protein where `protein`), once per record.
+    pub(crate) fn add(&mut self, record: &crate::report::db_subject::ParsedSubject, protein: bool) {
+        let lineless = &mut self.lineless;
+        self.lines
+            .entry(std::ptr::from_ref(record))
+            .or_insert_with(|| {
+                *lineless |= record.tax_walk_meets_lineless_line();
+                record.tax_deflines(protein)
+            });
+    }
+
+    /// Whether no holder was added.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// Whether the walk of an added holder's definition lines meets a line without a Seq-id.
+    pub(crate) fn lineless(&self) -> bool {
+        self.lineless
+    }
+
+    /// The record that the scope finds where it finds the holder `record`, with the lines that
+    /// `add` made of it (a holder not added fails loudly: the walk that adds the holders and the
+    /// report read the same pairs).
+    pub(crate) fn seen<'q>(
+        &'q self,
+        record: &'q crate::report::db_subject::ParsedSubject,
+    ) -> SeenRecord<'q> {
+        let deflines = self
+            .lines
+            .get(&std::ptr::from_ref(record))
+            .expect("the walk of the reported pairs adds every holder that the report reads");
+        SeenRecord::Holder { record, deflines }
+    }
+}
+
+/// The subjects of one query's report where NCBI's scope finds another record for some of them
+/// (`SeenRecords::of`). A query's Bioseq: such a subject's one line is the query record's
+/// (`FoundBioseq::tax_deflines`), its read loads nothing and does not throw. A batch holder: its
+/// lines are the holder's; the batch's scope already holds it (its own read earlier in the batch
+/// loaded it, and the subject's Seq-align id matches it weakly), or an earlier load of the run (of
+/// this batch or one before) registered a record that holds the subject's id, its own or another's,
+/// so the subject's read finds it and reads its definition lines (`Step::Read`); that read throws
+/// where every load that looks a positive taxid up throws and the holder's does, and meets a line
+/// without a Seq-id where the holder's walk does. Either way its Seq-align id, which `same`
+/// compares, and its name in LOSAT's refusals are its own (taxFormat.cpp:989-993 compares the
+/// Seq-aligns' ids), and so are the keys of its reads (`Step::Read`'s subject, whose texts
+/// `ReadCursor::subject_read` and `query_warnings::TitleDecodes::write_read` write). For a holder
+/// these give NCBI's texts because LOSAT refuses the holder pairs whose load texts differ
+/// (`common::database::ShownHolders::shown`) and, in a database with parsed Seq-ids, the titles
+/// with a byte outside ' ' to '~' (`common::database::check_reported_title`).
+struct SeenSubjects<'s, 'q> {
+    inner: &'s dyn TaxSubjects,
+    records: &'s dyn SeenRecords<'q>,
+    query: usize,
+}
+
+impl SeenSubjects<'_, '_> {
+    #[inline]
+    fn of(&self, subject: usize) -> Option<SeenRecord<'_>> {
+        self.records.of(self.query, subject)
+    }
+}
+
+impl TaxSubjects for SeenSubjects<'_, '_> {
     fn deflines(&self, subject: usize) -> &[TaxDefline] {
-        match (self.seen)(subject) {
-            Some(bioseq) => bioseq.tax_deflines(),
+        match self.of(subject) {
+            Some(SeenRecord::Found(bioseq)) => bioseq.tax_deflines(),
+            Some(SeenRecord::Holder { deflines, .. }) => deflines,
             None => self.inner.deflines(subject),
         }
     }
@@ -420,19 +551,37 @@ impl TaxSubjects for SeenSubjects<'_> {
     }
 
     fn throws(&self, subject: usize) -> bool {
-        self.inner.throws(subject) && (self.seen)(subject).is_none()
+        match self.of(subject) {
+            Some(SeenRecord::Found(_)) => false,
+            Some(SeenRecord::Holder { record, .. }) => {
+                self.inner.taxid_loads_throw() && record.first_source_taxid().is_some()
+            }
+            None => self.inner.throws(subject),
+        }
+    }
+
+    fn taxid_loads_throw(&self) -> bool {
+        self.inner.taxid_loads_throw()
     }
 
     fn loads(&self, subject: usize) -> bool {
-        (self.seen)(subject).is_none() && self.inner.loads(subject)
+        match self.of(subject) {
+            Some(SeenRecord::Found(_)) => false,
+            Some(SeenRecord::Holder { .. }) => true,
+            None => self.inner.loads(subject),
+        }
     }
 
     fn meets_lineless_line(&self, subject: usize) -> bool {
-        self.inner.meets_lineless_line(subject) && (self.seen)(subject).is_none()
+        match self.of(subject) {
+            Some(SeenRecord::Found(_)) => false,
+            Some(SeenRecord::Holder { record, .. }) => record.tax_walk_meets_lineless_line(),
+            None => self.inner.meets_lineless_line(subject),
+        }
     }
 
     fn may_have_lineless_line(&self) -> bool {
-        self.inner.may_have_lineless_line()
+        self.inner.may_have_lineless_line() || self.records.may_have_lineless_holder()
     }
 }
 
@@ -472,17 +621,24 @@ impl std::fmt::Display for TaxReportStop {
 
 impl std::error::Error for TaxReportStop {}
 
-/// A subject without parsed Seq-ids as the adapter has it (`TaxSource`).
+/// A subject as the adapter has it apart from its parsed Seq-ids (`TaxSource::parsed`): a
+/// `-subject` record, a request's Bioseq with the definition lines it may carry, or a stored
+/// sequence.
 #[derive(Clone, Copy, Debug)]
 pub enum TaxPlain<'a> {
     /// A `-subject` record: its local id `Subject_N` and title.
     Record { local_id: &'a [u8], title: &'a [u8] },
     /// A Bioseq of a blast_formatter request shown as a `-subject` record: its local id, its title
-    /// descriptor's text and the titles that NCBI generates of the whole Bioseq.
+    /// descriptor's text and the titles that NCBI generates of the whole Bioseq; or, where it
+    /// carries definition lines that the report lists (`lines`, an `ASN1_BlastDefLine` user
+    /// object), as a database sequence's lines. The lines are not the Bioseq's ids: the skip of an
+    /// HSP compares the subject's Seq-align id, which names the Bioseq (`TaxSource::parsed`, its
+    /// own ids).
     Bioseq {
         local_id: &'a [u8],
         title: &'a [u8],
         titles: &'a crate::report::defline::BioseqTitles,
+        lines: Option<&'a crate::report::db_subject::ParsedSubject>,
     },
     /// The database sequence `oid`: its stored title, the name of its source (from which
     /// NCBI makes an empty title, `algorithm::common::database::source_name`) and its taxid.
@@ -492,11 +648,21 @@ pub enum TaxPlain<'a> {
         source: &'a crate::report::defline::SourceTaxname,
         taxid: i32,
     },
+    /// The database sequence `oid` in an HSP whose Seq-align's "use this seqid" list does not name
+    /// its one line (no line is shown), or, `throws`, does not convert (`TaxDefline::list_throws`).
+    StoredUnlisted {
+        oid: crate::seqdb::Oid,
+        taxid: i32,
+        throws: bool,
+    },
 }
 
-/// Where the definition lines of a subject come from: its parsed Seq-ids where it has them (a
-/// database sequence's definition lines, or a `-subject` record read under `-parse_deflines`),
-/// else the record or stored sequence `plain`, which also names the subject in LOSAT's refusals.
+/// Where the definition lines of a subject come from (`listed`): the lines that a request's Bioseq
+/// carries (`TaxPlain::Bioseq`'s `lines`), which come first; else its parsed Seq-ids where it has
+/// them (a database sequence's definition lines, or a `-subject` record read under
+/// `-parse_deflines`); else the record or stored sequence `plain`, which also names the subject in
+/// LOSAT's refusals. `parsed` is also what the skip of an HSP (`SubjectTable::same`) and `throws`
+/// read: for a request's Bioseq, its own record, not the lines it carries.
 #[derive(Clone, Copy, Debug)]
 pub struct TaxSource<'a> {
     pub parsed: Option<&'a crate::report::db_subject::ParsedSubject>,
@@ -504,10 +670,21 @@ pub struct TaxSource<'a> {
 }
 
 impl TaxSource<'_> {
+    /// The parsed definition lines that the report lists of the subject: those a request's Bioseq
+    /// carries (`TaxPlain::Bioseq`'s `lines`), else its parsed subject's.
+    fn listed(&self) -> Option<&crate::report::db_subject::ParsedSubject> {
+        match self.plain {
+            TaxPlain::Bioseq {
+                lines: Some(lines), ..
+            } => Some(lines),
+            _ => self.parsed,
+        }
+    }
+
     /// The definition lines of the subject as the report shows them (`TaxDefline`), of a protein
     /// (`protein`) or nucleotide subject.
     fn deflines(&self, protein: bool) -> Vec<TaxDefline> {
-        match (self.parsed, self.plain) {
+        match (self.listed(), self.plain) {
             (Some(subject), _) => subject.tax_deflines(protein),
             (None, TaxPlain::Record { local_id, title }) => vec![TaxDefline::of_record(
                 local_id,
@@ -531,6 +708,9 @@ impl TaxSource<'_> {
                     taxid,
                 },
             ) => vec![TaxDefline::of_stored(oid, title, source, taxid, protein)],
+            (None, TaxPlain::StoredUnlisted { throws, .. }) => {
+                throws.then(TaxDefline::list_throws).into_iter().collect()
+            }
         }
     }
 
@@ -541,16 +721,22 @@ impl TaxSource<'_> {
     /// A `-subject` record is not loaded from a database.
     fn looks_taxid_up(&self) -> bool {
         match (self.parsed, self.plain) {
+            // A request's Bioseq, with or without definition lines: no database loads it.
+            (_, TaxPlain::Bioseq { .. }) => false,
             (Some(subject), _) => subject.first_source_taxid().is_some(),
-            (None, TaxPlain::Stored { taxid, .. }) => taxid > 0,
-            (None, TaxPlain::Record { .. } | TaxPlain::Bioseq { .. }) => false,
+            (None, TaxPlain::Stored { taxid, .. } | TaxPlain::StoredUnlisted { taxid, .. }) => {
+                taxid > 0
+            }
+            (None, TaxPlain::Record { .. }) => false,
         }
     }
 
     /// How LOSAT's refusals name the subject.
     fn name(&self) -> SubjectName {
-        match (self.parsed, self.plain) {
-            (_, TaxPlain::Stored { oid, .. }) => SubjectName::Database(oid),
+        match (self.listed(), self.plain) {
+            (_, TaxPlain::Stored { oid, .. } | TaxPlain::StoredUnlisted { oid, .. }) => {
+                SubjectName::Database(oid)
+            }
             (Some(subject), TaxPlain::Record { .. } | TaxPlain::Bioseq { .. }) => {
                 SubjectName::Record(
                     String::from_utf8_lossy(&subject.alignment_fasta()).into_owned(),
@@ -574,7 +760,9 @@ enum SubjectName {
 /// definition lines and names, and the parsed subjects, whose Seq-align ids `Match` where they
 /// hold equal ids (`db_subject::joined_in_reports`).
 pub struct SubjectTable<'p> {
-    subjects: std::collections::HashMap<usize, (Vec<TaxDefline>, SubjectName)>,
+    /// Each subject's lines, name and whether the walk of its listed lines meets a line without
+    /// a Seq-id (`ParsedSubject::tax_walk_meets_lineless_line`).
+    subjects: std::collections::HashMap<usize, (Vec<TaxDefline>, SubjectName, bool)>,
     /// The subjects whose load looks a positive taxid up (`TaxSource::looks_taxid_up`).
     taxid_loads: std::collections::HashSet<usize>,
     /// Whether every load of a database sequence that looks a positive taxid up throws
@@ -586,6 +774,8 @@ pub struct SubjectTable<'p> {
     parsed: &'p [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     /// What the reports load of each subject (`db_subject::HitLoads`; `None`: every subject).
     loads: Option<&'p crate::report::db_subject::HitLoads>,
+    /// `with_sources`.
+    source_of: Option<&'p dyn Fn(usize) -> usize>,
     program: String,
 }
 
@@ -614,12 +804,11 @@ impl<'p> SubjectTable<'p> {
                 if source.looks_taxid_up() {
                     taxid_loads.insert(hsp.subject);
                 }
-                if source.parsed.is_some_and(
+                let lineless = source.listed().is_some_and(
                     crate::report::db_subject::ParsedSubject::tax_walk_meets_lineless_line,
-                ) {
-                    any_lineless = true;
-                }
-                (source.deflines(protein), source.name())
+                );
+                any_lineless |= lineless;
+                (source.deflines(protein), source.name(), lineless)
             });
         }
         SubjectTable {
@@ -629,8 +818,16 @@ impl<'p> SubjectTable<'p> {
             any_lineless,
             parsed,
             loads,
+            source_of: None,
             program: program.to_owned(),
         }
+    }
+
+    /// The table where several subjects can be one sequence (blast_formatter's, one per list of
+    /// a hit): `source_of` gives a subject's sequence, whose Seq-align ids all match each other
+    /// (`None`: each subject is a sequence of its own).
+    pub fn with_sources(self, source_of: Option<&'p dyn Fn(usize) -> usize>) -> Self {
+        SubjectTable { source_of, ..self }
     }
 
     /// The table where every load of a database sequence that looks a positive taxid up throws
@@ -653,29 +850,37 @@ impl TaxSubjects for SubjectTable<'_> {
     fn deflines(&self, subject: usize) -> &[TaxDefline] {
         self.subjects
             .get(&subject)
-            .map_or(&[], |(lines, _)| lines.as_slice())
+            .map_or(&[], |(lines, ..)| lines.as_slice())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
     fn same(&self, previous: usize, subject: usize) -> bool {
-        previous == subject
-            || matches!(
-                (self.parsed(previous), self.parsed(subject)),
-                (Some(a), Some(b)) if crate::report::db_subject::joined_in_reports(
-                    a.alignment_id(),
-                    b.alignment_id()
-                )
-            )
+        if previous == subject {
+            return true;
+        }
+        // One sequence under two "use this seqid" lists.
+        if self
+            .source_of
+            .is_some_and(|source_of| source_of(previous) == source_of(subject))
+        {
+            return true;
+        }
+        match (self.parsed(previous), self.parsed(subject)) {
+            (Some(a), Some(b)) => {
+                crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
+            }
+            _ => false,
+        }
     }
 
     fn refused(&self, subject: usize, reason: &str) -> anyhow::Error {
         let program = &self.program;
         anyhow::Error::new(TaxReportRefusal(match self.subjects.get(&subject) {
-            Some((_, SubjectName::Database(oid))) => format!(
+            Some((_, SubjectName::Database(oid), _)) => format!(
                 "database sequence {} {reason}; this is not supported by LOSAT's {program}",
                 oid.get()
             ),
-            Some((_, SubjectName::Record(name))) => format!(
+            Some((_, SubjectName::Record(name), _)) => format!(
                 "the subject record {name} {reason}, which is not supported by LOSAT's {program}"
             ),
             None => format!("a subject {reason}; this is not supported by LOSAT's {program}"),
@@ -683,18 +888,25 @@ impl TaxSubjects for SubjectTable<'_> {
     }
 
     fn throws(&self, subject: usize) -> bool {
+        // The call's one answer (`HitLoads::thrown`) is a report's here: where a report finds the
+        // subject as a query, or a holder in its place, `SeenSubjects` answers before this.
         (self.taxid_loads_throw && self.taxid_loads.contains(&subject))
             || self
                 .loads
                 .is_some_and(|loads| loads.thrown(subject).is_some())
-            || self.parsed(subject).is_some_and(|parsed| {
-                parsed.scope_finds_none() || parsed.scope_finds_none_of_other()
-            })
+            || self
+                .parsed(subject)
+                .is_some_and(crate::report::db_subject::ParsedSubject::empty_handle)
+    }
+
+    fn taxid_loads_throw(&self) -> bool {
+        self.taxid_loads_throw
     }
 
     fn meets_lineless_line(&self, subject: usize) -> bool {
-        self.parsed(subject)
-            .is_some_and(crate::report::db_subject::ParsedSubject::tax_walk_meets_lineless_line)
+        self.subjects
+            .get(&subject)
+            .is_some_and(|&(.., lineless)| lineless)
     }
 
     fn may_have_lineless_line(&self) -> bool {
@@ -1078,16 +1290,17 @@ impl TaxReport {
     }
 
     /// `new`, where `unread[q_idx]` holds the positions of the Seq-aligns of query `q_idx` that do
-    /// not read (`report_batch`), and `seen(q_idx, subject)` gives the query Bioseq that NCBI's
-    /// scope finds for `subject` in the report of query `q_idx` (`report::query_bioseq`,
-    /// `SeenSubjects`). The reports end at the first that throws (`Ending::Throws`).
+    /// not read (`report_batch`), and `seen.of(q_idx, subject)` gives the record that NCBI's
+    /// scope finds in the place of `subject` in the report of query `q_idx` (`SeenRecord`: a
+    /// query Bioseq, `report::query_bioseq`, or a batch holder; `SeenSubjects`). The reports end
+    /// at the first that throws (`Ending::Throws`).
     pub fn with_seen<'q>(
         queries: &[TaxQuery<'_>],
         unread: &[Vec<usize>],
         subjects: &dyn TaxSubjects,
         mut lookups: TaxLookups,
         html: bool,
-        seen: Option<SeenBioseqs<'_, 'q>>,
+        seen: Option<&dyn SeenRecords<'q>>,
     ) -> Result<Self> {
         let mut reports = Vec::with_capacity(queries.len());
         for (q_idx, query) in queries.iter().enumerate() {
@@ -1101,7 +1314,8 @@ impl TaxReport {
                         unread,
                         &SeenSubjects {
                             inner: subjects,
-                            seen: &|subject| seen(q_idx, subject),
+                            records: seen,
+                            query: q_idx,
                         },
                         &mut lookups,
                         html,
@@ -1369,8 +1583,9 @@ pub fn write_report(
 /// `names` carries (`TaxLookups::new`) and the reports (`TaxReport::new`), all made before the
 /// batch's first byte; `loads` what the reports load of each subject (`None`: every subject).
 /// `program` names the program in LOSAT's refusals, and `app` the running application, NCBI's
-/// messages' prefix (`None`: blast_formatter, which sets none); `html`: `-html`; `seen`: the query Bioseqs that NCBI's scope finds for
-/// subjects (`TaxReport::with_seen`).
+/// messages' prefix (`None`: blast_formatter, which sets none); `html`: `-html`; `seen`: the
+/// records that NCBI's scope finds in subjects' places, query Bioseqs and batch holders, and
+/// `unread` (`TaxReport::with_seen`); `source_of`: `SubjectTable::with_sources`.
 #[allow(clippy::too_many_arguments)]
 pub fn report_batch<'a, 'q>(
     queries: &[TaxQuery<'_>],
@@ -1382,10 +1597,12 @@ pub fn report_batch<'a, 'q>(
     program: &str,
     app: Option<&str>,
     html: bool,
-    seen: Option<SeenBioseqs<'_, 'q>>,
+    seen: Option<&dyn SeenRecords<'q>>,
     unread: &[Vec<usize>],
+    source_of: Option<&dyn Fn(usize) -> usize>,
 ) -> Result<TaxReport> {
     let table = SubjectTable::new(queries, parsed, plain, protein, loads, program)
+        .with_sources(source_of)
         .with_loads_that_throw(
             names
                 .and_then(TabularNames::report_db)
@@ -1400,11 +1617,6 @@ pub fn report_batch<'a, 'q>(
         seen,
     )
 }
-
-/// The query Bioseq that NCBI's scope finds for a subject in the report of a query, by the
-/// batch's query and the subject's index (`report::query_bioseq::FoundFrom`).
-pub type SeenBioseqs<'s, 'q> =
-    &'s dyn Fn(usize, usize) -> Option<&'q crate::report::shown_bioseq::FoundBioseq>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1040-1055

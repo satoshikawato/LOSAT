@@ -19,6 +19,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use super::asn_autodef::{
     build_autodef_bioseq_input, find_autodef_options_user, resolve_gene_for_feature, AutoDefTseData,
 };
+use super::asn_source::{FeatureTables, LoneTitleEnd};
 use super::fasta_source::{post_seq_id_warning, Warn};
 use super::WriteDbError;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -41,6 +42,7 @@ use crate::seqid::mask_handle::{
     GiimTree, TreeHandle, UnpackedAccessions,
 };
 use crate::seqid::model::{Date, Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
+use crate::seqid::relation::weak_match_ends;
 
 pub(super) fn as_choice(val: &Value) -> Option<(usize, &Value)> {
     match val {
@@ -457,9 +459,9 @@ pub(crate) struct CompactLoc {
     ids: LocIds,
     /// Whether `strand` waits for the picks of ties (`TseFeatureIndex::loc_strand`).
     deferred: Deferred,
-    /// Whether `sequence::GetLength` throws for the location (`loc_throws`).
+    /// Whether `sequence::GetLength` throws for the location (`LocReads`).
     length_unknown: bool,
-    /// Whether `GetReverseComplement` throws for the location (`loc_throws`).
+    /// Whether `GetReverseComplement` throws for the location (`LocReads`).
     revcomp_unsupported: bool,
     /// What `GetOverlappingFeatures` reads of the location and of its reverse complement
     /// (`query_reads`, `overlap_query`).
@@ -485,9 +487,9 @@ enum QueryReads {
     /// A `whole` top level: the whole range on the unknown strand.
     Whole,
     /// An `int`, `pnt`, `packed-int`, `mix` or `packed-pnt` top level: its start and its stop
-    /// at their positional extremes (`seq_loc_extreme`) and its strand where set.
+    /// at their positional extremes (`LocReads`) and its strand where set.
     At { start: u32, stop: u32, strand: i32 },
-    /// Reading the start, the stop or the strand throws (`seq_loc_extreme`).
+    /// Reading the start, the stop or the strand throws (`LocReads`).
     Throws(LocThrow),
 }
 
@@ -802,6 +804,34 @@ pub(crate) fn annots_record_features(annots: &[Value]) -> bool {
                     feat.member(member::seq_feat::DATA.index())
                         .and_then(as_choice)
                         .is_some_and(|(fchoice, fval)| recorded_kind(fchoice, fval))
+                })
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Whether the Seq-annots `annots` of a Bioseq hold a CDS with a product in a feature table: what
+/// a CDS that `GetCDSForProduct` may find for the Bioseq needs, read before the TSE feature index
+/// tells whether that product is the Bioseq (`TseFeatureIndex::has_cds_for_product`,
+/// `asn_source::TableRows`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2580
+pub(crate) fn annots_hold_product_cds(annots: &[Value]) -> bool {
+    annots.iter().any(|annot| {
+        match annot
+            .member(member::seq_annot::DATA.index())
+            .and_then(as_choice)
+        {
+            Some((choice, feats)) if choice == member::seq_annot::data::FTABLE.index() => {
+                as_list(feats).unwrap_or_default().iter().any(|feat| {
+                    feat.member(member::seq_feat::PRODUCT.index()).is_some()
+                        && feat
+                            .member(member::seq_feat::DATA.index())
+                            .and_then(as_choice)
+                            .is_some_and(|(fchoice, _)| {
+                                fchoice == member::seqfeatdata::CDREGION.index()
+                            })
                 })
             }
             _ => false,
@@ -1276,8 +1306,9 @@ pub(crate) struct TseFeatureIndex {
     /// (its `inst` length; `record_bioseq`, `BioseqFeatureView::zero_frame`).
     data_lengths: HashMap<usize, u64>,
     /// Per `ref` Bioseq whose reference has one Seq-id (`CSeq_loc::GetId`): that Seq-id, which
-    /// `CSeqdesc_CI` resolves at the start of each of its titles.
-    ref_ids: HashMap<usize, IdRef>,
+    /// `CSeqdesc_CI` resolves at the start of each of its titles; by the Bioseq's index, up to
+    /// the last such Bioseq (`ref_of`).
+    ref_ids: Vec<Option<IdRef>>,
     /// Per repr `seg` Bioseq: its ext as `x_GetSegSeqInfoViaCDS` reads it.
     seg_ext: HashMap<usize, SegExt>,
     /// The Bioseqs whose `inst` topology is circular (`record_bioseq`, `overlap_query`).
@@ -1424,7 +1455,7 @@ struct MapEvent {
 
 /// The name matches of one Seq-id tree of a `DynamicName` and the `MapEvent`s of that tree that
 /// may stop them.
-type NameTree = (Vec<Candidate>, Vec<MapEvent>);
+type NameTree = (Vec<KeptCandidate>, Vec<MapEvent>);
 
 /// Whether NCBI holds a handle: after every title before that could make it, or after some.
 #[derive(Clone, Copy, PartialEq)]
@@ -1438,7 +1469,7 @@ enum Made {
 /// once, at the first title that reads it, and keeps that Bioseq.
 struct DynamicName {
     /// The Bioseqs the scope finds for it whatever the name matches.
-    cands: Vec<Candidate>,
+    cands: Vec<KeptCandidate>,
     /// The name matches of each tree that no handle the entry starts with blocks, with the
     /// segments and references (`MapTextId`) of its tree with an accession of its prefix.
     trees: Vec<NameTree>,
@@ -1659,13 +1690,41 @@ enum Deferred {
     Reversed,
 }
 
-/// A Bioseq Seq-id that NCBI's scope finds for another Seq-id (`GetMatchingHandles`): its Bioseq,
-/// its tree and its version (`IsBetterVersion` ranks only within one tree).
+/// A Bioseq Seq-id that NCBI's scope finds for another Seq-id (`GetMatchingHandles`), a handle of
+/// its walk (`relation::weak_match_ends`), and its Bioseq.
 #[derive(Clone, Copy)]
-struct Candidate {
+struct Candidate<'a> {
     bio: u32,
-    tree: u8,
-    version: Option<i32>,
+    id: &'a ParsedSeqId,
+}
+
+impl Candidate<'_> {
+    /// The tree of its handle (`handle_tree`).
+    fn tree(&self) -> u8 {
+        handle_tree(self.id)
+    }
+}
+
+/// A `Candidate` that the index keeps past `resolve_ids` (of a `DynamicName`), with its Seq-id.
+struct KeptCandidate {
+    bio: u32,
+    id: ParsedSeqId,
+}
+
+impl KeptCandidate {
+    fn of(cand: &Candidate<'_>) -> Self {
+        KeptCandidate {
+            bio: cand.bio,
+            id: cand.id.clone(),
+        }
+    }
+
+    fn candidate(&self) -> Candidate<'_> {
+        Candidate {
+            bio: self.bio,
+            id: &self.id,
+        }
+    }
 }
 
 /// Bioseq Seq-ids by the upper-case hash of a text field (accession or name), for the lookups of
@@ -1889,12 +1948,15 @@ impl TseFeatureIndex {
             let mut refs = loc_ids.iter().copied();
             if let Some(first) = refs.next() {
                 if refs.all(|r| r == first) {
-                    self.ref_ids.insert(bio_idx, first);
+                    if self.ref_ids.len() <= bio_idx {
+                        self.ref_ids.resize(bio_idx + 1, None);
+                    }
+                    self.ref_ids[bio_idx] = Some(first);
                 }
             }
         }
         for (r, (tree, accession)) in texts {
-            if is_ref && self.ref_ids.get(&bio_idx) == Some(&r) {
+            if is_ref && self.ref_of(bio_idx) == Some(r) {
                 self.map_text_ids.push(MapTextId {
                     bio,
                     kind: MapKind::RefDesc,
@@ -2470,12 +2532,14 @@ impl TseFeatureIndex {
     /// `reviewed` and `unreviewed`); when X is a `pir` or `prf` accession alone, the Y that are
     /// that text as a name alone, in a tree with no handle of an accession that is not packed and
     /// starts with the prefix of X when X is packed. A PDB X finds the Y of its molecule and
-    /// chain, those with its release date when X has one. Of several Bioseqs, `IsBetter` keeps a
-    /// Y with a version over one without and a higher version, within one tree; the order of the
-    /// handles in memory decides the rest, so each of those Bioseqs is a pick of a tie (`ties`), as
-    /// are both outcomes of a packed `pir` or `prf` X where Seq-ids LOSAT does not intern could
-    /// hold such an accession (`unindexed_ids`). A `local` Seq-id finds the integer of its number
-    /// string and the reverse, a `general` one the same within its database.
+    /// chain, those with its release date when X has one. Of several Bioseqs, the scope walks the
+    /// handles of their Y in order, the packed ones before the others, and skips one that the one
+    /// it took is better than (`IsBetter`: a version over none or a higher one, within one tree;
+    /// `relation::weak_match_ends`); where the order of handles in memory decides, each Bioseq
+    /// the walk may end at is a pick of a tie (`ties`), as are both outcomes of a packed `pir` or
+    /// `prf` X where Seq-ids LOSAT does not intern could hold such an accession
+    /// (`unindexed_ids`). A `local` Seq-id finds the integer of its number string and the reverse,
+    /// a `general` one the same within its database.
     ///
     /// A feature location on a text Seq-id X is under a Bioseq Seq-id Y of the tree of X with its
     /// accession in any letter case when X has no version or the version of Y; on a PDB Seq-id
@@ -2498,7 +2562,7 @@ impl TseFeatureIndex {
         }
         let accessions = FieldIndex::new(bioseq_ids, text_accession);
         let mut names: Option<FieldIndex<'_>> = None;
-        let mut pdbs: Option<PdbIndex> = None;
+        let mut pdbs: Option<PdbIndex<'_>> = None;
         let mut bio_of = Vec::with_capacity(n);
         let mut attach_start = Vec::with_capacity(n + 1);
         let mut attach_bios = Vec::with_capacity(n);
@@ -2510,8 +2574,8 @@ impl TseFeatureIndex {
         self.map_text_ids.sort_unstable_by(|a, b| {
             (a.tree, &a.accession, a.bio).cmp(&(b.tree, &b.accession, b.bio))
         });
-        let mut cands: Vec<Candidate> = Vec::new();
-        let mut name_cands: Vec<Candidate> = Vec::new();
+        let mut cands: Vec<Candidate<'_>> = Vec::new();
+        let mut name_cands: Vec<Candidate<'_>> = Vec::new();
         let bio_with_id = |id: &ParsedSeqId| match mask_handle_key(id) {
             Ok(Some(key)) => self
                 .id_to_bioseq
@@ -2569,15 +2633,11 @@ impl TseFeatureIndex {
                     match own {
                         Some(bio) => Found::One(bio),
                         None => {
-                            for (bio, rel) in
+                            for &(bio, ref rel, y) in
                                 pdbs.stored.get(&pdb_str_key(pdb)).into_iter().flatten()
                             {
                                 if pdb.rel.is_none() || (rel.is_some() && *rel == pdb.rel) {
-                                    cands.push(Candidate {
-                                        bio: *bio,
-                                        tree: 0,
-                                        version: None,
-                                    });
+                                    cands.push(Candidate { bio, id: y });
                                 }
                             }
                             pick_candidate(&cands)
@@ -2598,11 +2658,7 @@ impl TseFeatureIndex {
                                 if y_tree == tree && !attach_bios[start..].contains(&bio) {
                                     attach_bios.push(bio);
                                 }
-                                cands.push(Candidate {
-                                    bio,
-                                    tree: y_tree,
-                                    version: y_text.version,
-                                });
+                                cands.push(Candidate { bio, id: y });
                             }
                         }
                         if let Some(bio) = own {
@@ -2629,11 +2685,7 @@ impl TseFeatureIndex {
                                             continue;
                                         }
                                     }
-                                    cands.push(Candidate {
-                                        bio,
-                                        tree: handle_tree(y),
-                                        version: y_text.version,
-                                    });
+                                    cands.push(Candidate { bio, id: y });
                                 }
                             }
                             name_cands.clear();
@@ -2653,11 +2705,7 @@ impl TseFeatureIndex {
                                         && y_text.version.is_none()
                                         && y_text.release.is_none()
                                     {
-                                        name_cands.push(Candidate {
-                                            bio,
-                                            tree: handle_tree(y),
-                                            version: None,
-                                        });
+                                        name_cands.push(Candidate { bio, id: y });
                                     }
                                 }
                             }
@@ -2676,7 +2724,7 @@ impl TseFeatureIndex {
                                         pick_candidate_unsure(&cands, &unsure)
                                     } else {
                                         dynamic.push(DynamicName {
-                                            cands: cands.clone(),
+                                            cands: cands.iter().map(KeptCandidate::of).collect(),
                                             trees,
                                         });
                                         Found::Dynamic(dynamic.len() - 1)
@@ -2728,8 +2776,13 @@ impl TseFeatureIndex {
             .dynamic
             .iter()
             .map(|d| {
-                let mut all = d.cands.clone();
-                d.trees.iter().for_each(|(c, _)| all.extend_from_slice(c));
+                let named = d.trees.iter().flat_map(|(cands, _)| cands);
+                let all: Vec<Candidate<'_>> = d
+                    .cands
+                    .iter()
+                    .chain(named)
+                    .map(KeptCandidate::candidate)
+                    .collect();
                 found_picks(pick_candidate(&all))
             })
             .collect();
@@ -2823,18 +2876,18 @@ impl TseFeatureIndex {
     /// sequence maps hold one whose handle the entry's start or a title may make (`MapTextId`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200,1438-1490
-    fn accession_name_match(
+    fn accession_name_match<'a>(
         &self,
         held: &UnpackedAccessions,
         prefix: &[u8],
-        name_cands: &mut Vec<Candidate>,
-    ) -> (Vec<Candidate>, Vec<NameTree>) {
+        name_cands: &mut Vec<Candidate<'a>>,
+    ) -> (Vec<Candidate<'a>>, Vec<NameTree>) {
         let prefix = prefix.to_ascii_uppercase();
-        let mut open_trees: Vec<u8> = name_cands.iter().map(|c| c.tree).collect();
+        let mut open_trees: Vec<u8> = name_cands.iter().map(Candidate::tree).collect();
         open_trees.sort_unstable();
         open_trees.dedup();
         open_trees.retain(|&tree| !held.blocks(tree, &prefix));
-        name_cands.retain(|c| open_trees.contains(&c.tree));
+        name_cands.retain(|c| open_trees.contains(&c.tree()));
         if self.unindexed_ids {
             return (std::mem::take(name_cands), Vec::new());
         }
@@ -2856,10 +2909,10 @@ impl TseFeatureIndex {
             }
             events.sort_unstable();
             events.dedup();
-            let (in_tree, rest): (Vec<Candidate>, Vec<Candidate>) =
-                name_cands.drain(..).partition(|c| c.tree == tree);
+            let (in_tree, rest): (Vec<Candidate<'a>>, Vec<Candidate<'a>>) =
+                name_cands.drain(..).partition(|c| c.tree() == tree);
             *name_cands = rest;
-            trees.push((in_tree, events));
+            trees.push((in_tree.iter().map(KeptCandidate::of).collect(), events));
         }
         (Vec::new(), trees)
     }
@@ -3051,7 +3104,7 @@ impl TseFeatureIndex {
             return;
         }
         let mut progress = self.progress.borrow_mut();
-        if let Some(&r) = self.ref_ids.get(&bio_idx) {
+        if let Some(r) = self.ref_of(bio_idx) {
             progress.handles.insert(r, Made::Yes);
         }
         let own = self.title_reach(bio_idx);
@@ -3068,7 +3121,8 @@ impl TseFeatureIndex {
             if progress.fixed[d] == Fixed::Yes {
                 continue;
             }
-            let mut taken = name.cands.clone();
+            let mut taken: Vec<Candidate<'_>> =
+                name.cands.iter().map(KeptCandidate::candidate).collect();
             let mut unsure = Vec::new();
             for (cands, events) in &name.trees {
                 let made = events
@@ -3081,10 +3135,11 @@ impl TseFeatureIndex {
                     })
                     .max()
                     .unwrap_or(0);
+                let cands = cands.iter().map(KeptCandidate::candidate);
                 match made {
                     2 => {}
-                    1 => unsure.extend_from_slice(cands),
-                    _ => taken.extend_from_slice(cands),
+                    1 => unsure.extend(cands),
+                    _ => taken.extend(cands),
                 }
             }
             let now = found_picks(pick_candidate_unsure(&taken, &unsure));
@@ -3283,7 +3338,7 @@ impl TseFeatureIndex {
     fn title_reach(&self, k: usize) -> Vec<IdRef> {
         let mut out = Vec::new();
         let mut seen = vec![idx_u32(k)];
-        if let Some(&r) = self.ref_ids.get(&k) {
+        if let Some(r) = self.ref_of(k) {
             self.reach_from(r, &mut out, &mut seen);
         }
         for p in self.map_pieces.get(&k).into_iter().flatten() {
@@ -3307,7 +3362,7 @@ impl TseFeatureIndex {
                 }
                 seen.push(b);
                 let b = b as usize;
-                if let Some(&rr) = self.ref_ids.get(&b) {
+                if let Some(rr) = self.ref_of(b) {
                     out.push(rr);
                     stack.push(rr);
                 }
@@ -3510,6 +3565,101 @@ impl TseFeatureIndex {
 
     pub(crate) fn has_autodef(&self) -> bool {
         self.autodef.is_some()
+    }
+
+    /// The Bioseqs whose descriptors `CSeqdesc_CI` reads after those of Bioseq `bio_idx` and of
+    /// its sets, in order: the Bioseq of the TSE that its reference finds (`ref_ids`), then the
+    /// one that this Bioseq's reference finds, and so on, up to a Bioseq without a reference or
+    /// whose reference finds no Bioseq of the TSE. `Err(RefChainEnd::Cycle)` where the chain
+    /// comes back to a Bioseq (NCBI's iterator never ends; `resolve_references` refuses it),
+    /// `Err(RefChainEnd::Tie)` where a reference's Seq-id is a tie of the scope, whose Bioseq
+    /// each pass of a title picks (`BioseqFeatureView::resolve_references`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
+    #[inline]
+    pub(crate) fn ref_chain(&self, bio_idx: usize) -> Result<Vec<usize>, RefChainEnd> {
+        let chain = self.walk_ref_chain(bio_idx, &[], |_, r| {
+            if self.scope().tie(r).is_some() {
+                return Err(RefChainEnd::Tie);
+            }
+            Ok(self.bio_of[r as usize].map(|b| b as usize))
+        })?;
+        Ok(chain.unwrap_or_default())
+    }
+
+    /// The reference chain of Bioseq `bio_idx` (`ref_chain`), each reference's Bioseq as `find`
+    /// gives it (from the Bioseq that holds the reference and its Seq-id); `None` where it is
+    /// `known` (a chain walked before), which the walk compares as it goes (`ChainWalk`). Its
+    /// first step, which ends the walk of a Bioseq without a reference, is read in place.
+    #[inline]
+    fn walk_ref_chain(
+        &self,
+        bio_idx: usize,
+        known: &[usize],
+        find: impl FnMut(usize, IdRef) -> Result<Option<usize>, RefChainEnd>,
+    ) -> Result<Option<Vec<usize>>, RefChainEnd> {
+        match self.ref_of(bio_idx) {
+            // The chain reaches no Bioseq: it is `known` only where that is empty.
+            None => Ok((!known.is_empty()).then(Vec::new)),
+            Some(r) => self.walk_ref_chain_from(bio_idx, r, known, find),
+        }
+    }
+
+    /// `walk_ref_chain` of Bioseq `bio_idx`, whose reference's Seq-id is `r`.
+    #[inline(never)]
+    fn walk_ref_chain_from(
+        &self,
+        bio_idx: usize,
+        r: IdRef,
+        known: &[usize],
+        mut find: impl FnMut(usize, IdRef) -> Result<Option<usize>, RefChainEnd>,
+    ) -> Result<Option<Vec<usize>>, RefChainEnd> {
+        let mut walk = ChainWalk::new(bio_idx, known);
+        let (mut at, mut r) = (bio_idx, r);
+        while let Some(next) = find(at, r)? {
+            walk.reach(next)?;
+            at = next;
+            let Some(next_ref) = self.ref_of(at) else {
+                break;
+            };
+            r = next_ref;
+        }
+        Ok(walk.end())
+    }
+
+    /// The Seq-id of the reference of Bioseq `bio_idx` (`ref_ids`).
+    #[inline]
+    fn ref_of(&self, bio_idx: usize) -> Option<IdRef> {
+        self.ref_ids.get(bio_idx).copied().flatten()
+    }
+
+    /// The Bioseqs of the TSE that the reference chain of some Bioseq may reach (`ref_chain`):
+    /// those whose descriptors a title of another Bioseq reads; every Bioseq where a chain meets
+    /// a tie, whose picks the titles make.
+    pub(crate) fn ref_targets(&self) -> std::collections::HashSet<usize> {
+        let mut targets = std::collections::HashSet::new();
+        let refs = self.ref_ids.iter().enumerate();
+        for bio_idx in refs.filter_map(|(bio_idx, r)| r.map(|_| bio_idx)) {
+            match self.ref_chain(bio_idx) {
+                Ok(chain) => targets.extend(chain),
+                Err(RefChainEnd::Cycle) => {}
+                Err(RefChainEnd::Tie) => return (0..self.n_bioseqs).collect(),
+            }
+        }
+        targets
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2580
+    /// Whether a CDS of the TSE has a product on the Bioseq `bio_idx`: one that `GetCDSForProduct`
+    /// may find for it (`first_cds_by_product` picks among them).
+    pub(crate) fn has_cds_for_product(&self, bio_idx: usize) -> bool {
+        self.cds_by_product.contains_key(&bio_idx)
+    }
+
+    /// Whether a source feature of the TSE names the taxname of its organism, which
+    /// `x_GetSourceFeatViaCDS` may give a protein's title (`source_taxname_via_cds`).
+    pub(crate) fn has_source_taxname(&self) -> bool {
+        self.biosrcs.iter().any(|src| src.taxname.is_some())
     }
 
     pub(crate) fn enable_autodef(&mut self) {
@@ -5786,33 +5936,24 @@ impl Scope<'_> {
     }
 }
 
-/// The Bioseqs that `x_GetSeqMatch` may keep among the Bioseq Seq-ids `cands` that the scope
-/// finds for a Seq-id, going through them in the order of their handles (`None` when there are
-/// none): it takes each one unless the one it holds `IsBetter`, which holds only within one tree
-/// for a version over none or a higher version. So within one tree the Bioseqs of the best
-/// version remain; across trees, every one.
+/// Adds to `picks` the Bioseqs at which `x_GetSeqMatch` may end among the Bioseq Seq-ids `cands`
+/// that the scope finds for a Seq-id (`None` when there are none): NCBI's walk of their handles,
+/// whose one owner is `relation::weak_match_ends` (`CScope::GetBioseqHandle` of a feature lookup
+/// reaches it through `CDataSource_ScopeInfo::BestResolve`).
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
-/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
-/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:99-103,1564-1572
-fn pick_set(cands: &[Candidate], picks: &mut Vec<Option<u32>>) {
-    let Some(first) = cands.first() else {
-        if !picks.contains(&None) {
-            picks.push(None);
-        }
-        return;
-    };
-    let across = cands.iter().any(|c| c.tree != first.tree);
-    let best = cands.iter().map(|c| c.version).max().flatten();
-    for c in cands {
-        if (across || c.version == best) && !picks.contains(&Some(c.bio)) {
-            picks.push(Some(c.bio));
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1877,2167
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-835,865-882
+fn pick_set(cands: &[Candidate<'_>], picks: &mut Vec<Option<u32>>) {
+    let held: Vec<(&ParsedSeqId, u32)> = cands.iter().map(|c| (c.id, c.bio)).collect();
+    for pick in weak_match_ends(&held) {
+        if !picks.contains(&pick) {
+            picks.push(pick);
         }
     }
 }
 
 /// What the scope finds among `cands` (`pick_set`).
-fn pick_candidate(cands: &[Candidate]) -> Found {
+fn pick_candidate(cands: &[Candidate<'_>]) -> Found {
     match cands {
         [] => Found::None,
         [one] => Found::One(one.bio),
@@ -5827,22 +5968,22 @@ fn pick_candidate(cands: &[Candidate]) -> Found {
 
 /// What the scope finds among `cands` and any of the trees of `unsure` (whose name matches NCBI
 /// may or may not take, `accession_name_match`).
-fn pick_candidate_unsure(cands: &[Candidate], unsure: &[Candidate]) -> Found {
+fn pick_candidate_unsure(cands: &[Candidate<'_>], unsure: &[Candidate<'_>]) -> Found {
     if unsure.is_empty() {
         return pick_candidate(cands);
     }
-    let mut trees: Vec<u8> = unsure.iter().map(|c| c.tree).collect();
+    let mut trees: Vec<u8> = unsure.iter().map(Candidate::tree).collect();
     trees.sort_unstable();
     trees.dedup();
     let mut picks = Vec::new();
-    let mut all: Vec<Candidate> = Vec::with_capacity(cands.len() + unsure.len());
+    let mut all: Vec<Candidate<'_>> = Vec::with_capacity(cands.len() + unsure.len());
     for mask in 0u64..(1u64 << trees.len()) {
         all.clear();
         all.extend_from_slice(cands);
         all.extend(unsure.iter().copied().filter(|c| {
             let at = trees
                 .iter()
-                .position(|&t| t == c.tree)
+                .position(|&t| t == c.tree())
                 .expect("a tree of unsure");
             (mask >> at) & 1 == 1
         }));
@@ -5915,13 +6056,13 @@ fn pdb_str_key(pdb: &PdbSeqId) -> Vec<u8> {
 /// (`dated`, whose reverse matches add the Seq-ids kept without a date, `FindReverseMatch`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3615
-struct PdbIndex {
-    stored: FxHashMap<Vec<u8>, Vec<(u32, Option<Date>)>>,
+struct PdbIndex<'a> {
+    stored: FxHashMap<Vec<u8>, Vec<(u32, Option<Date>, &'a ParsedSeqId)>>,
     dated: FxHashMap<Vec<u8>, Vec<u32>>,
 }
 
-impl PdbIndex {
-    fn new(bioseq_ids: &[&[ParsedSeqId]]) -> Self {
+impl<'a> PdbIndex<'a> {
+    fn new(bioseq_ids: &[&'a [ParsedSeqId]]) -> Self {
         let mut index = PdbIndex {
             stored: FxHashMap::default(),
             dated: FxHashMap::default(),
@@ -5930,11 +6071,11 @@ impl PdbIndex {
             for id in ids.iter() {
                 if let ParsedSeqId::Pdb(pdb) = id {
                     let stored = pdb_stored(pdb);
-                    index
-                        .stored
-                        .entry(pdb_str_key(&stored))
-                        .or_default()
-                        .push((idx_u32(bio), stored.rel));
+                    index.stored.entry(pdb_str_key(&stored)).or_default().push((
+                        idx_u32(bio),
+                        stored.rel,
+                        id,
+                    ));
                     if pdb.rel.is_some() {
                         let list = index.dated.entry(pdb_str_key(pdb)).or_default();
                         if !list.contains(&idx_u32(bio)) {
@@ -6035,8 +6176,10 @@ impl OwnStrand {
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3541-3630
 pub(super) fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
     let mut out = CompactLoc::default();
-    (out.length_unknown, out.revcomp_unsupported) = loc_throws(root);
-    out.query = [query_reads(root, false), query_reads(root, true)];
+    let reads = loc_reads_both(root);
+    (out.length_unknown, out.revcomp_unsupported) =
+        (reads[0].length_throws, reads[0].revcomp_throws);
+    out.query = [query_reads(root, &reads[0]), query_reads(root, &reads[1])];
     let Some((choice, inner)) = as_choice(root) else {
         return out;
     };
@@ -6089,41 +6232,435 @@ pub(super) fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> Compact
     out
 }
 
-/// Whether `sequence::GetLength` and `GetReverseComplement` throw for the `Seq-loc` `loc`: the
-/// first for a location not set, `feat` or `equiv` (through `mix`), the second for one not set,
-/// `feat` or `bond` (through `mix` and `equiv`).
+/// What NCBI reads of a `Seq-loc` (`loc_reads`), or of the reverse complement that
+/// `GetReverseComplement` makes of it: whether `sequence::GetLength` and `GetReverseComplement`
+/// throw for it, whether it has a `feat` part and names a Seq-id, its `GetStrand` and
+/// `IsSetStrand`, and its `GetStart` and `GetStop` at their positional extremes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LocReads {
+    /// `sequence::GetLength` throws: for a location not set, `feat` or `equiv` (through `mix`).
+    length_throws: bool,
+    /// `GetReverseComplement` throws: for a location not set, `feat` or `bond` (through `mix`
+    /// and `equiv`).
+    revcomp_throws: bool,
+    /// A part is a `feat` (through `mix` and `equiv`).
+    has_feat: bool,
+    /// `CSeq_loc::GetId` is not null for a location on one Seq-id: every `int`, `pnt`, `whole`,
+    /// `empty`, `packed-pnt` and `bond`, a `packed-int` with an interval, a `mix` or `equiv`
+    /// with a part that names one.
+    has_id: bool,
+    /// `CSeq_loc::GetStrand`.
+    strand: Result<i32, LocThrow>,
+    /// `CSeq_loc::IsSetStrand`.
+    set_strand: Result<bool, LocThrow>,
+    /// `CSeq_loc::GetStart` at its positional extreme.
+    start: Result<u32, LocThrow>,
+    /// `CSeq_loc::GetStop` at its positional extreme.
+    stop: Result<u32, LocThrow>,
+}
+
+/// NCBI's invalid position (`kInvalidSeqPos`).
+const INVALID_POS: u32 = u32::MAX;
+
+/// The reads (`LocReads`) of the `Seq-loc` `loc`, or (`rev`) of its reverse complement
+/// (`loc_reads_both`).
+fn loc_reads(loc: &Value, rev: bool) -> LocReads {
+    loc_reads_both(loc)[usize::from(rev)]
+}
+
+/// The reads (`LocReads`) of the `Seq-loc` `loc` and of its reverse complement, in one walk made
+/// from lists on the heap: a `mix` and an `equiv` nest to any depth (the reader reads any depth),
+/// so a read of each part inside the read of the location that holds it would recurse as deep as
+/// they nest. Each location's reads are made once, from those of its parts (`leaf_reads`,
+/// `PartReads`): the reads of the location in the order of its parts, those of its reverse
+/// complement in the reverse order, from its parts' reverse reads kept until it closes.
+fn loc_reads_both(loc: &Value) -> [LocReads; 2] {
+    /// An open `mix` or `equiv`: its parts, how many of them are read, the fold of their reads,
+    /// and where its parts' reverse reads start in `rev_parts`.
+    struct Open<'a> {
+        choice: usize,
+        parts: &'a [Value],
+        read: usize,
+        reads: PartReads,
+        rev_at: usize,
+    }
+    let (mix, equiv) = (member::seq_loc::MIX.index(), member::seq_loc::EQUIV.index());
+    let mut open: Vec<Open<'_>> = Vec::new();
+    // The reverse reads of the parts read of each open location, in the order of its parts.
+    let mut rev_parts: Vec<(Option<usize>, LocReads)> = Vec::new();
+    let mut next = loc;
+    loop {
+        // The reads made (of the location, of its reverse complement), with the choice of the
+        // location they are of.
+        let mut done = match as_choice(next) {
+            Some((choice, inner)) if choice == mix || choice == equiv => {
+                open.push(Open {
+                    choice,
+                    parts: as_list(inner).unwrap_or_default(),
+                    read: 0,
+                    reads: PartReads::default(),
+                    rev_at: rev_parts.len(),
+                });
+                None
+            }
+            node => Some((node.map(|(choice, _)| choice), leaf_reads(node))),
+        };
+        // The reads made go to the location that holds them, until one has a part left.
+        loop {
+            let Some(top) = open.last_mut() else {
+                return done.expect("the reads of the location").1;
+            };
+            if let Some((choice, [reads, rev])) = done.take() {
+                top.reads.add(choice, &reads);
+                rev_parts.push((choice, rev));
+            }
+            if let Some(part) = top.parts.get(top.read) {
+                top.read += 1;
+                next = part;
+                break;
+            }
+            let top = open.pop().expect("an open mix or equiv");
+            let (is_equiv, empty) = (top.choice == equiv, top.parts.is_empty());
+            // The reverse complement reads the parts in the reverse order.
+            let mut rev = PartReads::default();
+            for (choice, reads) in rev_parts[top.rev_at..].iter().rev() {
+                rev.add(*choice, reads);
+            }
+            rev_parts.truncate(top.rev_at);
+            done = Some((
+                Some(top.choice),
+                [
+                    top.reads.close(is_equiv, empty, false),
+                    rev.close(is_equiv, empty, true),
+                ],
+            ));
+        }
+    }
+}
+
+/// The reads (`LocReads`) of a location that is neither a `mix` nor an `equiv` (`node`: its
+/// choice and value, `None` for a location not set), and of its reverse complement, whose
+/// `int`, `pnt` and `packed-pnt` strands are reversed (an unset one reads as unknown) and whose
+/// `packed-int` intervals come in reverse order; its members are read once for both.
+/// `GetStrand` throws for `feat` and a reversed `bond` (`GetReverseComplement` throws for it
+/// first), which are not modeled. `GetStart` and `GetStop`: `INVALID_POS` for `null`, `empty`, a
+/// location not set and a `packed-int` without intervals; a `packed-int` reads its last interval
+/// for the start (its first for the stop) when its strand is a reverse one, a `packed-pnt` its
+/// last point when its own strand is a reverse one; `feat`, a reversed `bond` and a `packed-pnt`
+/// without points are not modeled.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:88-114
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_reverse_complementer.cpp:84-154
-fn loc_throws(loc: &Value) -> (bool, bool) {
-    let Some((c, inner)) = as_choice(loc) else {
-        return (true, true);
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:858-878
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:880-906
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:915-1009
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:78-90,188-210,220-236
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqpnt.cpp:55-62,172-189
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_bond.cpp:56-76
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_interval.cpp:230-241
+/// NCBI reference (598d8ae6): c++/include/objects/seqloc/Na_strand.hpp:90-104
+fn leaf_reads(node: Option<(usize, &Value)>) -> [LocReads; 2] {
+    let Some((c, inner)) = node else {
+        let reads = LocReads {
+            length_throws: true,
+            revcomp_throws: true,
+            has_feat: false,
+            has_id: false,
+            strand: Ok(0),
+            set_strand: Ok(false),
+            start: Ok(INVALID_POS),
+            stop: Ok(INVALID_POS),
+        };
+        return [reads, reads];
     };
-    if c == member::seq_loc::FEAT.index() {
-        return (true, true);
-    }
-    let mix = c == member::seq_loc::MIX.index();
-    let equiv = c == member::seq_loc::EQUIV.index();
-    let (mut length, mut revcomp) = (equiv, c == member::seq_loc::BOND.index());
-    if mix || equiv {
-        for part in as_list(inner).unwrap_or_default() {
-            let (l, r) = loc_throws(part);
-            length |= mix && l;
-            revcomp |= r;
+    // A leaf's strand (unknown where unset), in the location and in its reverse complement,
+    // and its `IsSetStrand` in each.
+    let leaf = |s: Option<i32>| {
+        let s = s.unwrap_or(0);
+        [s, reverse_strand(s)]
+    };
+    let set = |s: Option<i32>| [s.is_some(), true];
+    let pos = |v: Option<&Value>| int_of(v).unwrap_or(0) as u32;
+    // A `Seq-interval`'s start (its `from`) and stop (its `to`, else `from`).
+    let ends = |from: Option<&Value>, to: Option<&Value>| {
+        let from = pos(from);
+        (from, int_of(to).map_or(from, |n| n as u32))
+    };
+    // `ends` of a `Seq-interval`, its members read once.
+    let interval = |iv: &Value| {
+        let [from, to] = iv.members([
+            member::seq_interval::FROM.index(),
+            member::seq_interval::TO.index(),
+        ]);
+        ends(from, to)
+    };
+    let mut reads = [LocReads {
+        length_throws: false,
+        revcomp_throws: false,
+        has_feat: false,
+        has_id: c != member::seq_loc::NULL.index() && c != member::seq_loc::FEAT.index(),
+        strand: Ok(0),
+        set_strand: Ok(false),
+        start: Err(LocThrow::Unmodeled),
+        stop: Err(LocThrow::Unmodeled),
+    }; 2];
+    // Sets the strands and `IsSetStrand` of both reads from a leaf's own strand.
+    let strands = |reads: &mut [LocReads; 2], s: Option<i32>| {
+        let (strand, set) = (leaf(s), set(s));
+        for (k, r) in reads.iter_mut().enumerate() {
+            (r.strand, r.set_strand) = (Ok(strand[k]), Ok(set[k]));
+        }
+    };
+    // Sets the start and the stop of both reads (a leaf's ends do not move in its reverse
+    // complement).
+    let both_ends = |reads: &mut [LocReads; 2], start: u32, stop: u32| {
+        for r in reads.iter_mut() {
+            (r.start, r.stop) = (Ok(start), Ok(stop));
+        }
+    };
+    if c == member::seq_loc::NULL.index() || c == member::seq_loc::EMPTY.index() {
+        both_ends(&mut reads, INVALID_POS, INVALID_POS);
+    } else if c == member::seq_loc::WHOLE.index() {
+        for r in &mut reads {
+            r.strand = Ok(3);
+        }
+        both_ends(&mut reads, 0, INVALID_POS - 1);
+    } else if c == member::seq_loc::INT.index() {
+        let [from, to, strand] = inner.members([
+            member::seq_interval::FROM.index(),
+            member::seq_interval::TO.index(),
+            member::seq_interval::STRAND.index(),
+        ]);
+        strands(&mut reads, strand_of(strand));
+        let (start, stop) = ends(from, to);
+        both_ends(&mut reads, start, stop);
+    } else if c == member::seq_loc::PNT.index() {
+        let [point, strand] = inner.members([
+            member::seq_point::POINT.index(),
+            member::seq_point::STRAND.index(),
+        ]);
+        strands(&mut reads, strand_of(strand));
+        let point = pos(point);
+        both_ends(&mut reads, point, point);
+    } else if c == member::seq_loc::PACKED_PNT.index() {
+        let [strand, points] = inner.members([
+            member::packed_seqpnt::STRAND.index(),
+            member::packed_seqpnt::POINTS.index(),
+        ]);
+        let own = strand_of(strand);
+        strands(&mut reads, own);
+        let (mut first, mut last) = (None, None);
+        if let Some(v) = points {
+            for_each_packed_point(v, |pt| {
+                let pt = pt as u32;
+                first.get_or_insert(pt);
+                last = Some(pt);
+            });
+        }
+        for (r, strand) in reads.iter_mut().zip(leaf(own)) {
+            let (start, stop) = if is_reverse_strand(strand) {
+                (last, first)
+            } else {
+                (first, last)
+            };
+            r.start = start.ok_or(LocThrow::Unmodeled);
+            r.stop = stop.ok_or(LocThrow::Unmodeled);
+        }
+    } else if c == member::seq_loc::PACKED_INT.index() {
+        let ints = as_list(inner).unwrap_or_default();
+        // The strand of each interval, for the folds and for `IsSetStrand` (which asks its
+        // intervals in order: one stated, or any at all for the reverse complement).
+        let strand_of_iv = |iv: &Value| strand_of(iv.member(member::seq_interval::STRAND.index()));
+        let mut folds = [StrandFold::default(); 2];
+        let mut any_set = [false; 2];
+        for iv in ints {
+            let s = strand_of_iv(iv);
+            folds[0].add(leaf(s)[0]);
+            any_set[0] |= set(s)[0];
+            any_set[1] |= set(s)[1];
+        }
+        // The reverse complement reads the intervals in the reverse order.
+        for iv in ints.iter().rev() {
+            folds[1].add(leaf(strand_of_iv(iv))[1]);
+        }
+        for (k, r) in reads.iter_mut().enumerate() {
+            let rev = k == 1;
+            let strand = folds[k].value();
+            r.has_id = !ints.is_empty();
+            r.strand = Ok(strand);
+            r.set_strand = Ok(any_set[k]);
+            let end = |stop: bool| {
+                let last = is_reverse_strand(strand) ^ stop ^ rev;
+                let iv = if last { ints.last() } else { ints.first() };
+                iv.map_or(INVALID_POS, |iv| {
+                    let (start, end) = interval(iv);
+                    if stop {
+                        end
+                    } else {
+                        start
+                    }
+                })
+            };
+            (r.start, r.stop) = (Ok(end(false)), Ok(end(true)));
+        }
+    } else if c == member::seq_loc::BOND.index() {
+        // Each point's members, read once: its strand (unknown where unset) and its point.
+        let point = |p: Option<&Value>| {
+            p.map(|p| {
+                let [point, strand] = p.members([
+                    member::seq_point::POINT.index(),
+                    member::seq_point::STRAND.index(),
+                ]);
+                (pos(point), strand_of(strand).unwrap_or(0))
+            })
+        };
+        let [a, b] = inner.members([member::seq_bond::A.index(), member::seq_bond::B.index()]);
+        let (a, b) = (point(a), point(b));
+        let [fwd, rev] = &mut reads;
+        fwd.strand = Ok(bond_strand(
+            a.map_or(0, |(_, s)| s),
+            b.map_or(0, |(_, s)| s),
+        ));
+        let a = a.map_or(0, |(at, _)| at);
+        let b = b.map_or(a, |(at, _)| at);
+        (fwd.start, fwd.stop) = (Ok(a.min(b)), Ok(a.max(b)));
+        fwd.revcomp_throws = true;
+        rev.revcomp_throws = true;
+        rev.strand = Err(LocThrow::Unmodeled);
+    } else if c == member::seq_loc::FEAT.index() {
+        for r in &mut reads {
+            (r.length_throws, r.revcomp_throws, r.has_feat) = (true, true, true);
+            r.strand = Err(LocThrow::Unmodeled);
         }
     }
-    (length, revcomp)
+    reads
 }
 
-/// What `GetOverlappingFeatures` reads of the `Seq-loc` `loc`, or (`rev`) of the reverse
-/// complement `GetReverseComplement` makes of it, before it makes its feature iterator
-/// (`QueryReads`): for `int`, `pnt`, `packed-int`, `mix` and `packed-pnt`, the start and the
-/// stop at their positional extremes (`seq_loc_extreme`) and the strand where set
-/// (`seq_loc_is_set_strand`, `seq_loc_strand`), or `Throws` when one of these reads throws.
+/// The reads of the parts of a `mix` or `equiv` (`loc_reads`), in the order of the location or
+/// of its reverse complement. A `mix`'s `GetStrand` skips `null` and `empty` parts and is
+/// `other` at a part without a Seq-id, and it throws at a part whose `GetStrand` throws; its
+/// `IsSetStrand` asks its parts in order for a strand other than unknown (`GetStrand`, which
+/// can throw); its `GetStart` and `GetStop` (`INVALID_POS` when it has no part) read its last
+/// part that is not `null` for the start (its first for the stop) when its strand is a reverse
+/// one, and a read of no part (a `mix` of `null` parts only) is not modeled. An `equiv`'s
+/// `GetStrand` and `GetStop` throw; its `GetStart` is not modeled. A `mix` reaches that
+/// `GetStart` only at an `equiv` without one Seq-id (`GetId` is null: it names none, or two
+/// different ones), where the mix's strand is `other` before the equiv's `GetStrand` is read; at
+/// an `equiv` of one Seq-id the mix's `GetStrand` throws first.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:858-878,880-906,915-1009
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-79,105-117,203-216
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:219-255,258-273
+#[derive(Default)]
+struct PartReads {
+    length_throws: bool,
+    revcomp_throws: bool,
+    has_feat: bool,
+    has_id: bool,
+    /// The `GetStrand` fold, and what it gave when it stopped.
+    strand: StrandFold,
+    strand_end: Option<Result<i32, LocThrow>>,
+    /// `IsSetStrand` once a part decides it.
+    set_strand: Option<Result<bool, LocThrow>>,
+    /// The `GetStart` and `GetStop` of the first and the last part read that is not `null`.
+    first: Option<(Result<u32, LocThrow>, Result<u32, LocThrow>)>,
+    last: Option<(Result<u32, LocThrow>, Result<u32, LocThrow>)>,
+}
+
+impl PartReads {
+    /// Adds the reads of the next part (`choice`: its choice, `None` for one not set).
+    fn add(&mut self, choice: Option<usize>, part: &LocReads) {
+        self.length_throws |= part.length_throws;
+        self.revcomp_throws |= part.revcomp_throws;
+        self.has_feat |= part.has_feat;
+        self.has_id |= part.has_id;
+        let null = choice == Some(member::seq_loc::NULL.index());
+        let empty = choice == Some(member::seq_loc::EMPTY.index());
+        if self.strand_end.is_none() && !null && !empty {
+            match part.strand {
+                _ if !part.has_id => self.strand_end = Some(Ok(255)),
+                Ok(s) => self.strand.add(s),
+                Err(e) => self.strand_end = Some(Err(e)),
+            }
+        }
+        if self.set_strand.is_none() {
+            match part.strand {
+                Ok(0) => {}
+                Ok(_) => self.set_strand = Some(Ok(true)),
+                Err(e) => self.set_strand = Some(Err(e)),
+            }
+        }
+        if !null {
+            let ends = (part.start, part.stop);
+            self.first.get_or_insert(ends);
+            self.last = Some(ends);
+        }
+    }
+
+    /// The reads of the `mix` (or `equiv`) whose parts were added (`empty`: it has none), in
+    /// the order of its reverse complement when `rev`.
+    fn close(self, equiv: bool, empty: bool, rev: bool) -> LocReads {
+        let (strand, set_strand, start, stop) = if equiv {
+            (
+                Err(LocThrow::EquivStrand),
+                Ok(false),
+                Err(LocThrow::Unmodeled),
+                Err(LocThrow::EquivStop),
+            )
+        } else {
+            let strand = self.strand_end.unwrap_or(Ok(self.strand.value()));
+            // The first and the last part that is not `null`, in the order of the location.
+            let (first, last) = if rev {
+                (self.last, self.first)
+            } else {
+                (self.first, self.last)
+            };
+            let end = |stop: bool| match strand {
+                _ if empty => Ok(INVALID_POS),
+                Err(e) => Err(e),
+                Ok(s) => {
+                    let part = if is_reverse_strand(s) ^ stop ^ rev {
+                        last
+                    } else {
+                        first
+                    };
+                    let (start, end) = part.ok_or(LocThrow::Unmodeled)?;
+                    if stop {
+                        end
+                    } else {
+                        start
+                    }
+                }
+            };
+            (
+                strand,
+                self.set_strand.unwrap_or(Ok(false)),
+                end(false),
+                end(true),
+            )
+        };
+        LocReads {
+            length_throws: equiv || self.length_throws,
+            revcomp_throws: self.revcomp_throws,
+            has_feat: self.has_feat,
+            has_id: self.has_id,
+            strand,
+            set_strand,
+            start,
+            stop,
+        }
+    }
+}
+
+/// What `GetOverlappingFeatures` reads of the `Seq-loc` `loc` (`reads`: its `loc_reads`, or
+/// those of the reverse complement `GetReverseComplement` makes of it) before it makes its
+/// feature iterator (`QueryReads`): for `int`, `pnt`, `packed-int`, `mix` and `packed-pnt`,
+/// the start and the stop at their positional extremes and the strand where set, or `Throws`
+/// when one of these reads throws.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_reverse_complementer.cpp:61-154
-fn query_reads(loc: &Value, rev: bool) -> QueryReads {
+fn query_reads(loc: &Value, reads: &LocReads) -> QueryReads {
     let Some((c, _)) = as_choice(loc) else {
         return QueryReads::Other;
     };
@@ -6143,17 +6680,13 @@ fn query_reads(loc: &Value, rev: bool) -> QueryReads {
     if !positional.contains(&c) {
         return QueryReads::Other;
     }
-    if loc_has_feat(loc) {
+    if reads.has_feat {
         return QueryReads::Throws(LocThrow::Unmodeled);
     }
     let read = || {
-        let start = seq_loc_extreme(loc, rev, false)?;
-        let stop = seq_loc_extreme(loc, rev, true)?;
-        let strand = if seq_loc_is_set_strand(loc, rev)? {
-            seq_loc_strand(loc, rev)?
-        } else {
-            0
-        };
+        let start = reads.start?;
+        let stop = reads.stop?;
+        let strand = if reads.set_strand? { reads.strand? } else { 0 };
         Ok(QueryReads::At {
             start,
             stop,
@@ -6163,43 +6696,19 @@ fn query_reads(loc: &Value, rev: bool) -> QueryReads {
     read().unwrap_or_else(QueryReads::Throws)
 }
 
-/// Whether `loc` has a `feat` part (through `mix` and `equiv`).
-fn loc_has_feat(loc: &Value) -> bool {
-    match as_choice(loc) {
-        Some((c, _)) if c == member::seq_loc::FEAT.index() => true,
-        Some((c, inner))
-            if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() =>
-        {
-            as_list(inner).unwrap_or_default().iter().any(loc_has_feat)
-        }
-        _ => false,
-    }
-}
-
-/// The integer member `m` of `v` (a position) when set.
-fn int_member(v: &Value, m: usize) -> Option<i64> {
-    match v.member(m) {
+/// An integer member (a position) when set (`Value::member`, `Value::members`).
+fn int_of(v: Option<&Value>) -> Option<i64> {
+    match v {
         Some(Value::Int(n)) => Some(*n),
         _ => None,
     }
 }
 
-/// The strand member `m` of `v` when set.
-fn strand_member(v: &Value, m: usize) -> Option<i32> {
-    match v.member(m) {
+/// A strand member when set (`Value::member`, `Value::members`).
+fn strand_of(v: Option<&Value>) -> Option<i32> {
+    match v {
         Some(Value::Enum(s)) => Some(*s),
         _ => None,
-    }
-}
-
-/// The parts of a `mix` or `packed-int` in the order of the location, or (`rev`) of its reverse
-/// complement.
-fn loc_parts(inner: &Value, rev: bool) -> Vec<&Value> {
-    let parts = as_list(inner).unwrap_or_default();
-    if rev {
-        parts.iter().rev().collect()
-    } else {
-        parts.iter().collect()
     }
 }
 
@@ -6219,227 +6728,9 @@ fn bond_strand(mut a: i32, mut b: i32) -> i32 {
     }
 }
 
-/// `CSeq_loc::GetStrand` of `loc`, or (`rev`) of its reverse complement, whose `int`, `pnt` and
-/// `packed-pnt` strands are reversed (an unset one reads as unknown) and whose `packed-int` and
-/// `mix` parts come in reverse order: a `mix` skips `null` and `empty` parts and is `other` at
-/// a part without a Seq-id (`loc_has_id`). Throws for `equiv`; `feat` and a reversed `bond`
-/// (`GetReverseComplement` throws for it first) are not modeled.
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:880-906
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:219-255
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:188-210
-/// NCBI reference (598d8ae6): c++/include/objects/seqloc/Na_strand.hpp:90-104
+/// `CSeq_loc::GetStrand` of `loc`, or (`rev`) of its reverse complement (`LocReads::strand`).
 pub(super) fn seq_loc_strand(loc: &Value, rev: bool) -> Result<i32, LocThrow> {
-    let leaf = |s: Option<i32>| {
-        let s = s.unwrap_or(0);
-        if rev {
-            reverse_strand(s)
-        } else {
-            s
-        }
-    };
-    let Some((c, inner)) = as_choice(loc) else {
-        return Ok(0);
-    };
-    if c == member::seq_loc::WHOLE.index() {
-        Ok(3)
-    } else if c == member::seq_loc::INT.index() {
-        Ok(leaf(strand_member(
-            inner,
-            member::seq_interval::STRAND.index(),
-        )))
-    } else if c == member::seq_loc::PNT.index() {
-        Ok(leaf(strand_member(
-            inner,
-            member::seq_point::STRAND.index(),
-        )))
-    } else if c == member::seq_loc::PACKED_PNT.index() {
-        Ok(leaf(strand_member(
-            inner,
-            member::packed_seqpnt::STRAND.index(),
-        )))
-    } else if c == member::seq_loc::PACKED_INT.index() {
-        let mut fold = StrandFold::default();
-        for iv in loc_parts(inner, rev) {
-            fold.add(leaf(strand_member(
-                iv,
-                member::seq_interval::STRAND.index(),
-            )));
-        }
-        Ok(fold.value())
-    } else if c == member::seq_loc::MIX.index() {
-        let mut fold = StrandFold::default();
-        for part in loc_parts(inner, rev) {
-            match as_choice(part) {
-                Some((pc, _))
-                    if pc == member::seq_loc::NULL.index()
-                        || pc == member::seq_loc::EMPTY.index() => {}
-                _ if !loc_has_id(part) => return Ok(255),
-                _ => fold.add(seq_loc_strand(part, rev)?),
-            }
-        }
-        Ok(fold.value())
-    } else if c == member::seq_loc::BOND.index() {
-        if rev {
-            return Err(LocThrow::Unmodeled);
-        }
-        let point = |m: usize| {
-            inner.member(m).map_or(0, |p| {
-                strand_member(p, member::seq_point::STRAND.index()).unwrap_or(0)
-            })
-        };
-        Ok(bond_strand(
-            point(member::seq_bond::A.index()),
-            point(member::seq_bond::B.index()),
-        ))
-    } else if c == member::seq_loc::EQUIV.index() {
-        Err(LocThrow::EquivStrand)
-    } else if c == member::seq_loc::FEAT.index() {
-        Err(LocThrow::Unmodeled)
-    } else {
-        Ok(0)
-    }
-}
-
-/// `CSeq_loc::IsSetStrand` of `loc`, or (`rev`) of its reverse complement, whose `int`, `pnt`,
-/// `packed-pnt` and intervals all have their strands set: a `mix` asks its parts in order for a
-/// strand other than unknown (`seq_loc_strand`, which can throw).
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:858-878
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:203-216
-fn seq_loc_is_set_strand(loc: &Value, rev: bool) -> Result<bool, LocThrow> {
-    let Some((c, inner)) = as_choice(loc) else {
-        return Ok(false);
-    };
-    let set = |v: &Value, m: usize| rev || strand_member(v, m).is_some();
-    if c == member::seq_loc::INT.index() {
-        Ok(set(inner, member::seq_interval::STRAND.index()))
-    } else if c == member::seq_loc::PNT.index() {
-        Ok(set(inner, member::seq_point::STRAND.index()))
-    } else if c == member::seq_loc::PACKED_PNT.index() {
-        Ok(set(inner, member::packed_seqpnt::STRAND.index()))
-    } else if c == member::seq_loc::PACKED_INT.index() {
-        Ok(loc_parts(inner, rev)
-            .into_iter()
-            .any(|iv| set(iv, member::seq_interval::STRAND.index())))
-    } else if c == member::seq_loc::MIX.index() {
-        for part in loc_parts(inner, rev) {
-            if seq_loc_strand(part, rev)? != 0 {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    } else {
-        Ok(false)
-    }
-}
-
-/// `CSeq_loc::GetStart` (`stop` false) or `GetStop` (`stop` true) of `loc` at its positional
-/// extreme, or (`rev`) of its reverse complement, whose `packed-int` and `mix` parts come in
-/// reverse order. `u32::MAX` (NCBI's invalid position) for `null`, `empty`, and an empty `mix`
-/// or `packed-int`; a `mix` or `packed-int` reads its last part for the start (its first for
-/// the stop) when its strand is a reverse one, a `mix` skipping `null` parts; a `packed-pnt`
-/// reads its last point for the start when its own strand is a reverse one. Throws for `GetStop`
-/// on an `equiv`; `GetStart` on one (which a `mix` never reaches: its strand throws first),
-/// `feat`, a reversed `bond`, and a read of no part (a `mix` of `null` parts only, a `packed-pnt`
-/// without points) are not modeled.
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:915-1009
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-79,105-117,258-273
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:78-90,220-236
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqpnt.cpp:55-62,172-189
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_bond.cpp:56-76
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_interval.cpp:230-241
-fn seq_loc_extreme(loc: &Value, rev: bool, stop: bool) -> Result<u32, LocThrow> {
-    const INVALID: u32 = u32::MAX;
-    let Some((c, inner)) = as_choice(loc) else {
-        return Ok(INVALID);
-    };
-    let pos = |v: &Value, m: usize| int_member(v, m).unwrap_or(0) as u32;
-    let interval = |iv: &Value| {
-        let from = pos(iv, member::seq_interval::FROM.index());
-        if stop {
-            int_member(iv, member::seq_interval::TO.index()).map_or(from, |n| n as u32)
-        } else {
-            from
-        }
-    };
-    if c == member::seq_loc::NULL.index() || c == member::seq_loc::EMPTY.index() {
-        Ok(INVALID)
-    } else if c == member::seq_loc::WHOLE.index() {
-        Ok(if stop { INVALID - 1 } else { 0 })
-    } else if c == member::seq_loc::INT.index() {
-        Ok(interval(inner))
-    } else if c == member::seq_loc::PNT.index() {
-        Ok(pos(inner, member::seq_point::POINT.index()))
-    } else if c == member::seq_loc::PACKED_INT.index() {
-        let ints = as_list(inner).unwrap_or_default();
-        let last = is_reverse_strand(seq_loc_strand(loc, rev)?) ^ stop ^ rev;
-        let iv = if last { ints.last() } else { ints.first() };
-        Ok(iv.map_or(INVALID, interval))
-    } else if c == member::seq_loc::MIX.index() {
-        let parts = as_list(inner).unwrap_or_default();
-        if parts.is_empty() {
-            return Ok(INVALID);
-        }
-        let last = is_reverse_strand(seq_loc_strand(loc, rev)?) ^ stop ^ rev;
-        let null = member::seq_loc::NULL.index();
-        let not_null = |p: &&Value| as_choice(p).is_none_or(|(pc, _)| pc != null);
-        let part = if last {
-            parts.iter().rev().find(not_null)
-        } else {
-            parts.iter().find(not_null)
-        };
-        let part = part.ok_or(LocThrow::Unmodeled)?;
-        seq_loc_extreme(part, rev, stop)
-    } else if c == member::seq_loc::PACKED_PNT.index() {
-        let strand = strand_member(inner, member::packed_seqpnt::STRAND.index()).unwrap_or(0);
-        let strand = if rev { reverse_strand(strand) } else { strand };
-        let mut points = Vec::new();
-        if let Some(v) = inner.member(member::packed_seqpnt::POINTS.index()) {
-            for_each_packed_point(v, |pt| points.push(pt as u32));
-        }
-        let point = if is_reverse_strand(strand) ^ stop {
-            points.last()
-        } else {
-            points.first()
-        };
-        point.copied().ok_or(LocThrow::Unmodeled)
-    } else if c == member::seq_loc::BOND.index() {
-        if rev {
-            return Err(LocThrow::Unmodeled);
-        }
-        let point = |m: usize| {
-            inner
-                .member(m)
-                .map(|p| pos(p, member::seq_point::POINT.index()))
-        };
-        let a = point(member::seq_bond::A.index()).unwrap_or(0);
-        let b = point(member::seq_bond::B.index()).unwrap_or(a);
-        Ok(if stop { a.max(b) } else { a.min(b) })
-    } else if c == member::seq_loc::EQUIV.index() && stop {
-        Err(LocThrow::EquivStop)
-    } else {
-        Err(LocThrow::Unmodeled)
-    }
-}
-
-/// Whether `loc` names a Seq-id (`CSeq_loc::GetId` is not null for a location on one Seq-id):
-/// every `int`, `pnt`, `whole`, `empty`, `packed-pnt` and `bond`, a `packed-int` with an
-/// interval, a `mix` or `equiv` with a part that names one.
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:219-255
-fn loc_has_id(loc: &Value) -> bool {
-    let Some((c, inner)) = as_choice(loc) else {
-        return false;
-    };
-    if c == member::seq_loc::PACKED_INT.index() {
-        !as_list(inner).unwrap_or_default().is_empty()
-    } else if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() {
-        as_list(inner).unwrap_or_default().iter().any(loc_has_id)
-    } else {
-        c != member::seq_loc::NULL.index() && c != member::seq_loc::FEAT.index()
-    }
+    loc_reads(loc, rev).strand
 }
 
 /// Why NCBI's `CSeqMap` of a Bioseq cannot be built (`map_throw`): the map is built at its first
@@ -7152,6 +7443,9 @@ struct BioseqFeatureView<'a> {
     /// whether a walk resolved the map's length (`Progress::maps`).
     map_uses: RefCell<Vec<(u32, bool)>>,
     autodef_ctx: Option<&'a AutoDefViewCtx<'a>>,
+    /// Whether the generator asked for the AutoDef title (`autodef_title`): it runs `CAutoDef`
+    /// for this Bioseq (`MadeAsnTitle::autodef`).
+    autodef_asked: Cell<bool>,
 }
 
 /// Where a walk of the sequence maps starts (`BioseqFeatureView::walk`): a Bioseq, over its
@@ -8407,25 +8701,24 @@ impl BioseqFeatureView<'_> {
 
     /// `CSeqdesc_CI` on a `ref` Bioseq resolves its reference with the scope when the title
     /// starts; when that finds another `ref` Bioseq, reading on past the Bioseq's descriptors
-    /// resolves that one's reference too, and so on (`note_made`). A chain that comes back to a
-    /// Bioseq never ends in NCBI: LOSAT refuses it.
+    /// resolves that one's reference too, and so on (`note_made`). The chain this pass reads
+    /// (`TseFeatureIndex::ref_chain`, a tie at this pass's pick) where it is not `chain` (the
+    /// title's chain without a tie); `None` where it is, or where it comes back to a Bioseq,
+    /// which never ends in NCBI: LOSAT refuses it.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,129-138,258-283
-    fn resolve_references(&self) {
-        let mut b = self.bio_idx;
-        let mut seen = Vec::new();
-        while let Some(&r) = self.index.ref_ids.get(&b) {
-            if seen.contains(&b) {
-                self.throw(Thrown::Unmodeled(REFERENCE_CYCLE));
-                return;
-            }
-            seen.push(b);
-            if b != self.bio_idx {
+    fn resolve_references(&self, chain: &[usize]) -> Option<Vec<usize>> {
+        let walked = self.index.walk_ref_chain(self.bio_idx, chain, |at, r| {
+            if at != self.bio_idx {
                 self.index.note_made(r);
             }
-            match self.index.bio_of(r) {
-                Some(next) => b = next,
-                None => break,
+            Ok(self.index.bio_of(r))
+        });
+        match walked {
+            Ok(other) => other,
+            Err(_) => {
+                self.throw(Thrown::Unmodeled(REFERENCE_CYCLE));
+                None
             }
         }
     }
@@ -8449,12 +8742,21 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
     #[inline(never)]
     fn autodef_title(&self) -> Option<Vec<u8>> {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+        self.autodef_asked.set(true);
         if self.thrown.borrow().is_some() {
             return None;
         }
         let ctx = self.autodef_ctx?;
         let ad = self.index.autodef.as_deref()?;
-        let opt_val = find_autodef_options_user(ctx.bio_descr, ctx.ancestors)?;
+        // The options are the first `AutodefOptions` user object that `CSeqdesc_CI` reads: on the
+        // Bioseq or its sets, else on a Bioseq that its reference chain reaches
+        // (`TseFeatureIndex::ref_chain`), which is refused (`Thrown::AutoDefOptionsOnChain`).
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3976-3979
+        // NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
+        let Some(opt_val) = find_autodef_options_user(ctx.bio_descr, ctx.ancestors) else {
+            self.throw(Thrown::AutoDefOptionsOnChain);
+            return None;
+        };
         let input = build_autodef_bioseq_input(
             self.index,
             ad,
@@ -8832,6 +9134,10 @@ pub(super) enum Thrown {
     /// An exception thrown by `CAutoDef` while parsing options or building clauses.
     AutoDef(AutoDefError),
     Unmodeled(&'static str),
+    /// LOSAT's refusal of `CAutoDef` with an `AutodefOptions` user object that only the
+    /// reference chain of the Bioseq reaches (none on the Bioseq or its sets): LOSAT's AutoDef
+    /// input reads the descriptors of the Bioseq and of its sets only.
+    AutoDefOptionsOnChain,
 }
 
 const WALK_LONG: &str = "steps through more than 2^20 pieces of sequence maps";
@@ -8885,6 +9191,9 @@ const FEAT_HANDLE_ORDER: &str = "picks a feature for a location on more than one
      memory)";
 const REFERENCE_CYCLE: &str = "follows a chain of references that comes back to a Bioseq (NCBI \
      never ends)";
+const REFERENCE_PICK: &str = "follows a reference whose Seq-id two Bioseqs match alike to the \
+     descriptors of one of them that give an AutodefOptions user object or a descriptor stated as \
+     NULL, which the other does not";
 
 impl Thrown {
     /// The exception NCBI throws, or LOSAT's refusal.
@@ -9073,6 +9382,13 @@ impl Thrown {
                      supported by LOSAT's makeblastdb"
                 ))
             }
+            Thrown::AutoDefOptionsOnChain => {
+                return WriteDbError::Unsupported(
+                    "a title from an AutodefOptions user object that only a Bioseq's reference \
+                     chain reaches is not supported by LOSAT's makeblastdb"
+                        .to_string(),
+                )
+            }
         };
         WriteDbError::Exception(NcbiException::new(site, message))
     }
@@ -9112,31 +9428,16 @@ pub(crate) fn title_pick_refusal(order: Option<&'static str>) -> WriteDbError {
 
 /// Runs full `CDeflineGenerator::GenerateDefline` over a typed ASN.1 Bioseq, its ancestor
 /// descriptors, and the TSE feature index, including `CAutoDef` titles when `AutodefOptions` is
-/// present.
+/// present, with the flags of `bioseq` (makeblastdb's: none).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
-pub(crate) fn generate_asn_bioseq_title(
+pub(crate) fn generate_asn_bioseq_title<'a>(
     bio_idx: usize,
-    ids: &[ParsedSeqId],
-    bio_descr: &[Value],
-    ancestors: &[&[Value]],
-    inst: &Value,
-    is_aa: bool,
-    is_na: bool,
-    repr: i32,
-    length: u64,
+    bioseq: &TitleBioseq<'a, '_>,
     index: Option<&TseFeatureIndex>,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
-    let shape = BioseqShape {
-        is_aa,
-        is_na,
-        repr,
-        length,
-    };
-    let made = make_asn_bioseq_title(
-        bio_idx, ids, bio_descr, ancestors, inst, shape, index, false, warn,
-    )?;
+    let made = make_asn_bioseq_title(bio_idx, bioseq, index, warn)?;
     match made.defline {
         Ok((_, true)) => Err(WriteDbError::Unsupported(
             concat!(
@@ -9176,67 +9477,76 @@ pub(crate) fn generate_asn_bioseq_title(
 /// One title of a Bioseq as `generate_asn_bioseq_title` makes it, before its ends: the text and
 /// whether NCBI's `x_CleanAndCompress` reads past its end (`Err(())` where `NStr::HtmlDecode`
 /// threw), the other texts that NCBI may make (`AsnTitle::alternatives`), the code of their tie,
-/// and the posts that the title writes once it is made.
-pub(super) struct MadeAsnTitle {
-    pub(super) defline: Result<(Vec<u8>, bool), ()>,
-    pub(super) alternatives: Vec<Vec<u8>>,
-    pub(super) pick_order: Option<&'static str>,
-    pub(super) posts: Vec<Vec<u8>>,
+/// the posts that the title writes once it is made, whether a pass of the generator asked the
+/// feature index for the AutoDef title (`DeflineFeatures::autodef_title`, where `GenerateDefline`
+/// runs `CAutoDef`: an `AutodefOptions` user object, no main title, a nucleotide Bioseq that is
+/// neither TLS nor NZ) and whether a title descriptor gave the title (`DeflineInput::main_title`).
+pub(crate) struct MadeAsnTitle {
+    pub(crate) defline: Result<(Vec<u8>, bool), ()>,
+    pub(crate) alternatives: Vec<Vec<u8>>,
+    pub(crate) pick_order: Option<&'static str>,
+    pub(crate) posts: Vec<Vec<u8>>,
+    pub(crate) autodef: bool,
+    pub(crate) titled: bool,
 }
 
-/// `CDeflineGenerator::GenerateDefline` of Bioseq `bio_idx` of a TSE (`generate_asn_bioseq_title`)
-/// with the flags 0 or `fLeavePrefixSuffix` (`leave_prefix_suffix`). The ends that NCBI's
+/// The flags of `CDeflineGenerator::GenerateDefline` that LOSAT's titles of typed ASN.1 Bioseqs
+/// use: `fLeavePrefixSuffix` (the formatters' description table) and `fFastaFormat`
+/// (`CFastaOstream`, the queries of `-import_search_strategy`); none for makeblastdb.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TitleFlags {
+    pub(crate) leave_prefix_suffix: bool,
+    pub(crate) fasta_format: bool,
+}
+
+/// `CDeflineGenerator::GenerateDefline` of Bioseq `bio_idx` of a TSE (`generate_asn_bioseq_title`),
+/// `bioseq`, with its flags; its `refs` gives the descriptors of a Bioseq of the TSE (by its
+/// index) that the reference chain reaches (`TseFeatureIndex::ref_chain`). The ends that NCBI's
 /// generator itself reaches (a descriptor stated as NULL, an exception of its feature walks)
 /// write their posts with `warn` and are `Err`; so are LOSAT's refusals, which write none.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
-pub(super) fn make_asn_bioseq_title(
+pub(crate) fn make_asn_bioseq_title<'a>(
     bio_idx: usize,
-    ids: &[ParsedSeqId],
-    bio_descr: &[Value],
-    ancestors: &[&[Value]],
-    inst: &Value,
-    shape: BioseqShape,
+    bioseq: &TitleBioseq<'a, '_>,
     index: Option<&TseFeatureIndex>,
-    leave_prefix_suffix: bool,
     warn: Warn<'_>,
 ) -> Result<MadeAsnTitle, WriteDbError> {
     // The posts are written once the title is; a refusal writes none.
     let mut posts: Vec<Vec<u8>> = Vec::new();
     let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
+    // The chain without a tie; a pass whose pick of a tie reaches other Bioseqs reads theirs
+    // (`pass_input`). A chain that comes back to a Bioseq is refused by each pass.
+    let chain = index
+        .and_then(|index| index.ref_chain(bio_idx).ok())
+        .unwrap_or_default();
+    // The input of the title through the chain `chain`, filled in place (`inp`).
     let mut inp = DeflineInput::default();
-    match asn_defline_input(
-        ids,
-        bio_descr,
-        ancestors,
-        inst,
-        shape,
-        may_have_autodef,
-        &mut posts,
-        &mut inp,
-    ) {
-        Ok(()) => {}
-        Err(()) => {
-            let muted = crate::ncbi_exception::main_diag_failbit();
-            if muted {
-                for post in &posts {
-                    warn(post);
-                }
+    if asn_defline_input(bioseq, may_have_autodef, &chain, &mut posts, &mut inp).is_err() {
+        let muted = crate::ncbi_exception::main_diag_failbit();
+        if muted {
+            for post in &posts {
+                warn(post);
             }
-            return Err(super::asn_source::null_pointer(muted));
         }
-    };
-    inp.leave_prefix_suffix = leave_prefix_suffix;
-
+        return Err(super::asn_source::null_pointer(muted));
+    }
+    let mut titled_by_pass = None;
+    // Without an index no pass asks for the AutoDef title.
+    let mut autodef = false;
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
         // The maps of Bioseqs of unset length that each pass built (`Progress::maps`).
         let pass_maps: RefCell<Vec<Vec<(u32, bool)>>> = RefCell::new(Vec::new());
         let autodef_ctx = inp.has_autodef.then_some(AutoDefViewCtx {
-            bio_descr,
-            ancestors,
-            ids,
+            bio_descr: bioseq.bio_descr,
+            ancestors: bioseq.ancestors,
+            ids: bioseq.ids,
         });
+        // Whether the first pass's input has a title descriptor (`MadeAsnTitle::titled`).
+        let titled: Cell<Option<bool>> = Cell::new(None);
+        // Whether a pass ran `CAutoDef` (`MadeAsnTitle::autodef`).
+        let autodef_run = Cell::new(false);
         let make = || {
             let view = BioseqFeatureView {
                 index,
@@ -9247,11 +9557,38 @@ pub(super) fn make_asn_bioseq_title(
                 walks: RefCell::new(Vec::new()),
                 map_uses: RefCell::new(Vec::new()),
                 autodef_ctx: autodef_ctx.as_ref(),
+                autodef_asked: Cell::new(false),
             };
-            view.resolve_references();
-            let defline = generate_defline_core(&inp, Some(&view))
+            // A pass whose pick of a tie reaches other Bioseqs reads their descriptors; one that
+            // finds an AutodefOptions user object or a NULL descriptor that the others do not is
+            // refused.
+            let pass_input = match view.resolve_references(&chain) {
+                Some(pass_chain) => {
+                    let mut pass_inp = DeflineInput::default();
+                    match asn_defline_input(
+                        bioseq,
+                        may_have_autodef,
+                        &pass_chain,
+                        &mut Vec::new(),
+                        &mut pass_inp,
+                    ) {
+                        Ok(()) if pass_inp.has_autodef == inp.has_autodef => Some(pass_inp),
+                        _ => {
+                            view.throw(Thrown::Unmodeled(REFERENCE_PICK));
+                            None
+                        }
+                    }
+                }
+                None => None,
+            };
+            let pass_inp = pass_input.as_ref().unwrap_or(&inp);
+            if titled.get().is_none() {
+                titled.set(Some(!pass_inp.main_title.is_empty()));
+            }
+            let defline = generate_defline_core(pass_inp, Some(&view))
                 .map(|d| (d.text, d.reads_past_end))
                 .map_err(|_| ());
+            autodef_run.set(autodef_run.get() || view.autodef_asked.get());
             pass_maps.borrow_mut().push(view.map_uses.into_inner());
             (
                 defline,
@@ -9289,6 +9626,8 @@ pub(super) fn make_asn_bioseq_title(
             ));
         }
         index.end_title();
+        titled_by_pass = titled.get();
+        autodef = autodef_run.get();
         res
     } else {
         let defline = generate_defline_core(&inp, None)
@@ -9299,7 +9638,7 @@ pub(super) fn make_asn_bioseq_title(
     posts.extend(title_posts);
     if let Some(t) = thrown {
         // A refusal writes no posts.
-        if !matches!(t, Thrown::Unmodeled(_)) {
+        if !matches!(t, Thrown::Unmodeled(_) | Thrown::AutoDefOptionsOnChain) {
             for post in &posts {
                 warn(post);
             }
@@ -9314,7 +9653,86 @@ pub(super) fn make_asn_bioseq_title(
             .collect(),
         pick_order,
         posts,
+        autodef,
+        titled: titled_by_pass.unwrap_or(!inp.main_title.is_empty()),
     })
+}
+
+/// A reference chain being walked from Bioseq `start` (`TseFeatureIndex::walk_ref_chain`),
+/// compared as it goes with a chain walked before (`known`): its Bioseqs are copied only once
+/// one differs from `known`'s.
+struct ChainWalk<'k> {
+    start: usize,
+    known: &'k [usize],
+    /// How many of the Bioseqs reached are `known`'s first ones, while none differs.
+    same: usize,
+    /// The Bioseqs reached, once one differs from `known`'s.
+    other: Option<Vec<usize>>,
+}
+
+impl<'k> ChainWalk<'k> {
+    fn new(start: usize, known: &'k [usize]) -> Self {
+        ChainWalk {
+            start,
+            known,
+            same: 0,
+            other: None,
+        }
+    }
+
+    /// Reaches Bioseq `next`; `Err(RefChainEnd::Cycle)` where the chain comes back to `start`
+    /// or to a Bioseq it reached before.
+    fn reach(&mut self, next: usize) -> Result<(), RefChainEnd> {
+        let reached = self.other.as_deref().unwrap_or(&self.known[..self.same]);
+        if next == self.start || reached.contains(&next) {
+            return Err(RefChainEnd::Cycle);
+        }
+        match &mut self.other {
+            Some(chain) => chain.push(next),
+            None if self.known.get(self.same) == Some(&next) => self.same += 1,
+            None => {
+                let mut chain = self.known[..self.same].to_vec();
+                chain.push(next);
+                self.other = Some(chain);
+            }
+        }
+        Ok(())
+    }
+
+    /// The chain reached; `None` where it is `known`.
+    fn end(self) -> Option<Vec<usize>> {
+        let ChainWalk {
+            known, same, other, ..
+        } = self;
+        other.or_else(|| (same < known.len()).then(|| known[..same].to_vec()))
+    }
+}
+
+/// Where `TseFeatureIndex::ref_chain` ends without a chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefChainEnd {
+    /// The chain comes back to a Bioseq.
+    Cycle,
+    /// A reference's Seq-id is a tie of the scope (two Bioseqs of the TSE match it alike).
+    Tie,
+}
+
+/// The descriptors that `CSeqdesc_CI` reads of a Bioseq that a reference chain reaches
+/// (`TseFeatureIndex::ref_chain`): its own, then those of each of its sets, innermost first.
+#[derive(Clone, Debug)]
+pub(crate) struct BioseqDescrs<'a> {
+    pub(crate) own: &'a [Value],
+    pub(crate) sets: Vec<&'a [Value]>,
+}
+
+/// The descriptors `make_asn_bioseq_title` reads for a Bioseq of a TSE without another Bioseq
+/// (a Bioseq that its scope holds as a Seq-entry of its own): its reference chain reaches none
+/// (one that finds itself is a cycle, which the title refuses).
+pub(crate) fn no_ref_chain<'a>(_: usize) -> BioseqDescrs<'a> {
+    BioseqDescrs {
+        own: &[],
+        sets: Vec::new(),
+    }
 }
 
 /// What `make_asn_bioseq_title` reads of a Bioseq's `inst`: its molecule (`is_aa`, `is_na`),
@@ -9341,22 +9759,48 @@ impl BioseqShape {
     }
 }
 
+/// A Bioseq whose title `make_asn_bioseq_title` makes, as its caller holds it: its Seq-ids, its
+/// descriptors and those of its sets, innermost first, its `inst` and what it holds (`shape`),
+/// the descriptors of a Bioseq of the TSE that a reference chain reaches (`refs`, by its index)
+/// and the generator's flags. Passed by reference from the caller to every reader
+/// (`asn_defline_input`), so that a title packs it once.
+#[derive(Clone, Copy)]
+pub(crate) struct TitleBioseq<'a, 'r> {
+    pub(crate) ids: &'a [ParsedSeqId],
+    pub(crate) bio_descr: &'a [Value],
+    pub(crate) ancestors: &'r [&'a [Value]],
+    pub(crate) inst: &'a Value,
+    pub(crate) shape: BioseqShape,
+    pub(crate) refs: &'r dyn Fn(usize) -> BioseqDescrs<'a>,
+    pub(crate) flags: TitleFlags,
+}
+
 /// What `CDeflineGenerator::x_SetFlags` reads of a Bioseq, written into the default input `inp`
 /// (in place: the input is large): its Seq-ids `ids` (each warning of the accession guide in
-/// `posts`), its descriptors `bio_descr` and those of its sets `ancestors`, and its `inst`;
-/// `Err(())` where a descriptor is stated as NULL.
+/// `posts`), its descriptors `bio_descr` and those of its sets `ancestors`, innermost first
+/// (`CSeqdesc_CI`: the Bioseq's own descriptors, then each parent's), then those of the Bioseqs
+/// of its reference chain `chain` (`TseFeatureIndex::ref_chain`, each read with `refs`), and its
+/// `inst`, with the generator's flags (`may_have_autodef`: whether the TSE may have an
+/// `AutodefOptions` descriptor); `Err(())` where a descriptor is stated as NULL. The one
+/// owner of this reading for every program that titles a typed ASN.1 Bioseq: makeblastdb's
+/// ASN.1 input, the Bioseqs of a request (`asn_source::lone_bioseq_titles`) and the queries of
+/// `-import_search_strategy`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1150
 fn asn_defline_input<'a>(
-    ids: &'a [ParsedSeqId],
-    bio_descr: &'a [Value],
-    ancestors: &[&'a [Value]],
-    inst: &'a Value,
-    shape: BioseqShape,
+    bioseq: &TitleBioseq<'a, '_>,
     may_have_autodef: bool,
+    chain: &[usize],
     posts: &mut Vec<Vec<u8>>,
     inp: &mut DeflineInput<'a>,
 ) -> Result<(), ()> {
+    let TitleBioseq {
+        ids,
+        inst,
+        shape,
+        flags,
+        ..
+    } = *bioseq;
     let BioseqShape {
         is_aa,
         is_na,
@@ -9406,7 +9850,7 @@ fn asn_defline_input<'a>(
     // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
     // through its reference (its loop needs the comments, so it ends at the last): one stated as
     // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
-    inp.has_autodef = scan_descriptors_into(bio_descr, ancestors, may_have_autodef, inp)?;
+    inp.has_autodef = scan_descriptors_into(bioseq, may_have_autodef, chain, inp)?;
 
     if is_map {
         if let Some(enz) = extract_map_r_enzyme(inst) {
@@ -9418,6 +9862,8 @@ fn asn_defline_input<'a>(
     if is_delta {
         inp.delta_gap_count = count_seq_map_gaps(inst, repr, length);
     }
+    inp.leave_prefix_suffix = flags.leave_prefix_suffix;
+    inp.fasta_format = flags.fasta_format;
     Ok(())
 }
 
@@ -9425,9 +9871,13 @@ fn asn_defline_input<'a>(
 /// own (`asn_source::lone_bioseq_titles`), without a feature index: the flags 0 and
 /// `fLeavePrefixSuffix` of one input in one pass (`report::defline::generate_defline_titles`).
 /// `Ok(None)` where the index can answer the titles (`index_answers`, given whether the Bioseq
-/// has an `AutodefOptions` descriptor): `make_asn_bioseq_title` makes them then. `Err(())` where
-/// a descriptor is stated as NULL. The accession guide's warnings are not written, as the
-/// formatters' other titles write none (`report::defline::bioseq_facts`).
+/// has an `AutodefOptions` descriptor): `make_asn_bioseq_title` makes them then. The end
+/// `NullDescriptor` where a descriptor is stated as NULL, and `FeatureTable` where its
+/// annotations hold a Seq-table of features (`feature_tables`), which the TSE feature index does
+/// not record, and a title asks the Bioseq's features what its rows can answer
+/// (`titles_ask_features`). The accession
+/// guide's warnings are not written, as the formatters' other titles write none
+/// (`report::defline::bioseq_facts`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
 pub(super) fn lone_titles_without_index(
@@ -9435,48 +9885,234 @@ pub(super) fn lone_titles_without_index(
     bio_descr: &[Value],
     inst: &Value,
     shape: BioseqShape,
+    feature_tables: Option<FeatureTables>,
     index_answers: impl FnOnce(bool) -> bool,
-) -> Result<Option<crate::report::defline::BioseqTitles>, ()> {
+) -> Result<Option<crate::report::defline::BioseqTitles>, LoneTitleEnd> {
     let mut posts = Vec::new();
     let mut inp = DeflineInput::default();
-    asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts, &mut inp)?;
+    // A Bioseq without a sequence map other than its letters has no reference chain.
+    let bioseq = TitleBioseq {
+        ids,
+        bio_descr,
+        ancestors: &[],
+        inst,
+        shape,
+        refs: &no_ref_chain,
+        flags: TitleFlags::default(),
+    };
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
+    asn_defline_input(&bioseq, true, &[], &mut posts, &mut inp)
+        .map_err(|()| LoneTitleEnd::NullDescriptor)?;
+    if let Some(tables) = feature_tables {
+        if titles_ask_features(&inp, tables) {
+            return Err(LoneTitleEnd::FeatureTable);
+        }
+    }
     if index_answers(inp.has_autodef) {
         return Ok(None);
     }
     Ok(Some(crate::report::defline::generate_defline_titles(&inp)))
 }
 
-/// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning
-/// `Err(())` if any descriptor is `Value::Null`, otherwise `Ok(has_autodef)`.
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2097,3263-3300
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3393-3404,3952-3971
+/// Whether NCBI's generator reads, as it makes the title of the Bioseq of `inp` with the flags 0
+/// or `fLeavePrefixSuffix`, a feature that the rows of its Seq-tables `tables` can give.
+/// `generate_defline_core` asks the features through `DeflineFeatures` alone, and reads nothing
+/// of them before its first question, so a run whose questions go unanswered (`AskedFeatures`)
+/// asks where NCBI's first reads them: a Bioseq that keeps its title asks none, but for a
+/// protein heading whose title ends in its organism (`x_AdjustProteinTitleSuffix`), whose
+/// taxname may come from the source feature via the CDS (`x_GetSourceFeatViaCDS`), the last
+/// question of that title, whose answer leads to no other. That question reads the rows only
+/// where they can answer it (`FeatureTables::source_via_cds`); every other question counts
+/// whatever the rows are, as its answer leads to the questions that follow.
+fn titles_ask_features(inp: &DeflineInput<'_>, tables: FeatureTables) -> bool {
+    let asked = AskedFeatures {
+        asked: Cell::new(false),
+        tables,
+    };
+    let mut flagged = inp.clone();
+    [false, true].into_iter().any(|leave_prefix_suffix| {
+        flagged.leave_prefix_suffix = leave_prefix_suffix;
+        let _ = generate_defline_core(&flagged, Some(&asked));
+        asked.asked.get()
+    })
+}
+
+/// Features that answer no question of `DeflineFeatures` and note that one was asked that the
+/// rows of the Seq-tables `tables` can answer (`titles_ask_features`). The walk of a sequence map
+/// (`suffix_map_walk`) reads no feature: it keeps its default answer.
+struct AskedFeatures {
+    asked: Cell<bool>,
+    tables: FeatureTables,
+}
+
+impl AskedFeatures {
+    fn asked<T>(&self) -> Option<T> {
+        self.asked.set(true);
+        None
+    }
+}
+
+impl DeflineFeatures for AskedFeatures {
+    fn has_biosrc_clone_feature(&self) -> bool {
+        self.asked.set(true);
+        false
+    }
+
+    fn nm_single_gene_and_cds(&self) -> Option<(Vec<u8>, Vec<u8>)> {
+        self.asked()
+    }
+
+    fn nr_first_gene_label(&self) -> Option<Vec<u8>> {
+        self.asked()
+    }
+
+    fn longest_protein(&self) -> Option<ProteinFeatInfo> {
+        self.asked()
+    }
+
+    fn cds_for_product(&self) -> Option<CdsForProductInfo> {
+        self.asked()
+    }
+
+    fn gene_via_cds(&self) -> Option<GeneViaCdsInfo> {
+        self.asked()
+    }
+
+    fn source_taxname_via_cds(&self) -> Option<Vec<u8>> {
+        if self.tables.source_via_cds {
+            self.asked()
+        } else {
+            None
+        }
+    }
+
+    fn segseq_info_via_cds(&self) -> Option<SegSeqCdsInfo> {
+        self.asked()
+    }
+
+    fn autodef_title(&self) -> Option<Vec<u8>> {
+        self.asked()
+    }
+}
+
+/// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, then from those
+/// of the Bioseqs of its reference chain `chain` (each read with `refs` when the loop reaches
+/// it), returning `Err(())` if any descriptor is `Value::Null`, otherwise `Ok(has_autodef)`
+/// (`may_have_autodef`: whether the TSE may have an `AutodefOptions` descriptor at all).
+/// The iterator reads no source of a Bioseq of the chain, and no title after a Bioseq (with its
+/// sets) whose descriptors held one.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:840-1150,1264-1406
+/// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:258-283
 fn scan_descriptors_into<'a>(
-    bio_descr: &'a [Value],
-    ancestors: &[&'a [Value]],
+    bioseq: &TitleBioseq<'a, '_>,
     may_have_autodef: bool,
+    chain: &[usize],
     inp: &mut DeflineInput<'a>,
 ) -> Result<bool, ()> {
-    const F_MOLINFO: u8 = 1 << 0;
-    const F_USER: u8 = 1 << 1;
-    const F_SOURCE: u8 = 1 << 2;
-    const F_GENBANK: u8 = 1 << 3;
-    const F_EMBL: u8 = 1 << 4;
-    const F_TITLE: u8 = 1 << 5;
-    const F_PDB: u8 = 1 << 6;
-
-    let mut needed = F_MOLINFO | F_USER | F_SOURCE | F_GENBANK | F_EMBL | F_TITLE;
-    if inp.is_pdb {
-        needed |= F_PDB;
+    let mut st = DescScan::new(inp.is_pdb);
+    // The groups in order: the Bioseq's own descriptors with its sets', then those of each
+    // Bioseq of the chain with its sets' (`scan_chain_descriptors`). The iterator yields no
+    // source after the Bioseq's own group (`x_RemoveChoice`). It yields no title after a group
+    // that held one either, but the first title read clears `F_TITLE`, so a later one changes
+    // nothing.
+    scan_descriptor_group(
+        bioseq.bio_descr,
+        bioseq.ancestors,
+        true,
+        may_have_autodef,
+        inp,
+        &mut st,
+    )?;
+    if !chain.is_empty() {
+        st = scan_chain_descriptors(chain, bioseq.refs, may_have_autodef, inp, st)?;
     }
-    let mut keywords: Option<&'a [Value]> = None;
-    let mut num_sk = 0usize;
-    let mut sk_diff = false;
-    let mut has_autodef = false;
 
-    for (level_idx, level) in std::iter::once(bio_descr)
-        .chain(ancestors.iter().copied())
-        .enumerate()
-    {
+    if let Some(kw_list) = st.keywords {
+        apply_keyword_clauses(
+            inp,
+            kw_list.iter().filter_map(|v| match v {
+                Value::Str(b) => Some(b.as_slice()),
+                _ => None,
+            }),
+        );
+    }
+
+    Ok(st.has_autodef)
+}
+
+/// What `scan_descriptors_into` carries from one group of descriptors to the next: the
+/// descriptors it still reads (`F_*` bits), the keywords of the first GenBank or EMBL block,
+/// the count of the subsources and orgmod kingdoms (`scan_biosource_for_mag_and_kingdom`) and
+/// whether an `AutodefOptions` user object was seen.
+#[derive(Clone, Copy)]
+struct DescScan<'a> {
+    needed: u8,
+    keywords: Option<&'a [Value]>,
+    num_sk: usize,
+    sk_diff: bool,
+    has_autodef: bool,
+}
+
+const F_MOLINFO: u8 = 1 << 0;
+const F_USER: u8 = 1 << 1;
+const F_SOURCE: u8 = 1 << 2;
+const F_GENBANK: u8 = 1 << 3;
+const F_EMBL: u8 = 1 << 4;
+const F_TITLE: u8 = 1 << 5;
+const F_PDB: u8 = 1 << 6;
+
+impl DescScan<'_> {
+    /// The state before the first group: every descriptor still read (the PDB block only for a
+    /// PDB Bioseq).
+    fn new(is_pdb: bool) -> Self {
+        let mut needed = F_MOLINFO | F_USER | F_SOURCE | F_GENBANK | F_EMBL | F_TITLE;
+        if is_pdb {
+            needed |= F_PDB;
+        }
+        DescScan {
+            needed,
+            keywords: None,
+            num_sk: 0,
+            sk_diff: false,
+            has_autodef: false,
+        }
+    }
+}
+
+/// The groups of `scan_descriptors_into` after the Bioseq's own: those of each Bioseq of its
+/// reference chain `chain` (each read with `refs`), with no source. Out of line, so that the
+/// Bioseq's own group, which every title reads, keeps its state in registers.
+#[inline(never)]
+fn scan_chain_descriptors<'a>(
+    chain: &[usize],
+    refs: &dyn Fn(usize) -> BioseqDescrs<'a>,
+    may_have_autodef: bool,
+    inp: &mut DeflineInput<'a>,
+    mut st: DescScan<'a>,
+) -> Result<DescScan<'a>, ()> {
+    for &next in chain {
+        let d = refs(next);
+        scan_descriptor_group(d.own, &d.sets, false, may_have_autodef, inp, &mut st)?;
+    }
+    Ok(st)
+}
+
+/// One group of `scan_descriptors_into`: the descriptors `own` of a Bioseq, then those of its
+/// sets `sets`, innermost first; `sources`: whether the group's sources are read (the Bioseq's
+/// own group only).
+#[inline(always)]
+fn scan_descriptor_group<'a>(
+    own: &'a [Value],
+    sets: &[&'a [Value]],
+    sources: bool,
+    may_have_autodef: bool,
+    inp: &mut DeflineInput<'a>,
+    st: &mut DescScan<'a>,
+) -> Result<(), ()> {
+    for (level_idx, level) in std::iter::once(own).chain(sets.iter().copied()).enumerate() {
         let on_bioseq = level_idx == 0;
         for desc in level {
             let (choice, inner) = match desc {
@@ -9485,7 +10121,7 @@ fn scan_descriptors_into<'a>(
                 _ => continue,
             };
             if choice == member::seqdesc::MOLINFO.index() {
-                if needed & F_MOLINFO == 0 {
+                if st.needed & F_MOLINFO == 0 {
                     continue;
                 }
                 inp.mi_biomol = match inner.member(member::molinfo::BIOMOL.index()) {
@@ -9502,11 +10138,11 @@ fn scan_descriptors_into<'a>(
                 };
                 apply_molinfo_tech(inp);
                 if inp.htgs_unfinished {
-                    needed &= !F_TITLE;
+                    st.needed &= !F_TITLE;
                 }
-                needed &= !F_MOLINFO;
+                st.needed &= !F_MOLINFO;
             } else if choice == member::seqdesc::USER.index() {
-                if !may_have_autodef && needed & F_USER == 0 {
+                if !may_have_autodef && st.needed & F_USER == 0 {
                     continue;
                 }
                 if let Some(ty) = inner
@@ -9517,12 +10153,12 @@ fn scan_descriptors_into<'a>(
                         && ty.len() == 14
                         && ty.eq_ignore_ascii_case(b"AutodefOptions")
                     {
-                        has_autodef = true;
+                        st.has_autodef = true;
                     }
-                    if needed & F_USER != 0 {
+                    if st.needed & F_USER != 0 {
                         if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unverified") {
                             inp.is_unverified = true;
-                            needed &= !F_USER;
+                            st.needed &= !F_USER;
                             let (mut feat, mut mis, mut cont, mut org) =
                                 (false, false, false, false);
                             if let Some(fields) = inner
@@ -9619,42 +10255,45 @@ fn scan_descriptors_into<'a>(
                     }
                 }
             } else if choice == member::seqdesc::SOURCE.index() {
-                if needed & F_SOURCE != 0 {
-                    needed &= !F_SOURCE;
+                if !sources {
+                    continue;
+                }
+                if st.needed & F_SOURCE != 0 {
+                    st.needed &= !F_SOURCE;
                     inp.has_source = true;
                     populate_primary_biosource(inner, inp);
                 }
-                scan_biosource_for_mag_and_kingdom(inner, inp, &mut num_sk, &mut sk_diff);
+                scan_biosource_for_mag_and_kingdom(inner, inp, &mut st.num_sk, &mut st.sk_diff);
             } else if choice == member::seqdesc::TITLE.index() {
-                if needed & F_TITLE != 0 {
+                if st.needed & F_TITLE != 0 {
                     if inp.is_pdb || on_bioseq {
                         if let Value::Str(t) = inner {
                             inp.main_title = t.as_slice();
                         }
                     }
-                    needed &= !F_TITLE;
+                    st.needed &= !F_TITLE;
                 }
             } else if choice == member::seqdesc::GENBANK.index() {
-                if needed & F_GENBANK != 0 {
+                if st.needed & F_GENBANK != 0 {
                     if let Some(kw) = inner
                         .member(member::gb_block::KEYWORDS.index())
                         .and_then(as_list)
                     {
-                        keywords = Some(kw);
+                        st.keywords = Some(kw);
                     }
-                    needed &= !(F_GENBANK | F_EMBL);
+                    st.needed &= !(F_GENBANK | F_EMBL);
                 }
             } else if choice == member::seqdesc::EMBL.index() {
-                if needed & F_EMBL != 0 {
+                if st.needed & F_EMBL != 0 {
                     if let Some(kw) = inner
                         .member(member::embl_block::KEYWORDS.index())
                         .and_then(as_list)
                     {
-                        keywords = Some(kw);
+                        st.keywords = Some(kw);
                     }
-                    needed &= !F_EMBL;
+                    st.needed &= !F_EMBL;
                 }
-            } else if choice == member::seqdesc::PDB.index() && (needed & F_PDB != 0) {
+            } else if choice == member::seqdesc::PDB.index() && (st.needed & F_PDB != 0) {
                 if let Some(compounds) = inner
                     .member(member::pdb_block::COMPOUND.index())
                     .and_then(as_list)
@@ -9663,7 +10302,7 @@ fn scan_descriptors_into<'a>(
                         if inp.pdb_compound.is_empty() {
                             if let Value::Str(text) = cp {
                                 inp.pdb_compound = text.as_slice();
-                                needed &= !F_PDB;
+                                st.needed &= !F_PDB;
                             }
                         }
                     }
@@ -9671,18 +10310,7 @@ fn scan_descriptors_into<'a>(
             }
         }
     }
-
-    if let Some(kw_list) = keywords {
-        apply_keyword_clauses(
-            inp,
-            kw_list.iter().filter_map(|v| match v {
-                Value::Str(b) => Some(b.as_slice()),
-                _ => None,
-            }),
-        );
-    }
-
-    Ok(has_autodef)
+    Ok(())
 }
 
 fn populate_primary_biosource<'a>(bsrc: &'a Value, inp: &mut DeflineInput<'a>) {

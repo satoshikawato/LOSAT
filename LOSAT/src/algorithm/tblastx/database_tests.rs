@@ -1,7 +1,8 @@
 use super::*;
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
-// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI.
+// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
+// NCBI makes its formatter (`read_at_formatter`, line D35-E1): the opening reads no header.
 #[test]
 fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
     let path = |name: &str| {
@@ -11,22 +12,42 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
             .expect("fixture path is UTF-8")
             .to_string()
     };
+    let open_restricted = |name: &str, settings: &ApplicationSettings| {
+        TblastxDatabase::open_restricted(
+            name.as_bytes(),
+            settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+            crate::blastinput::app::Program::Tblastx,
+            None,
+        )
+    };
     let settings = ApplicationSettings {
         seq_id_rank_variable: Some("SEQ_ID_PREFER_ACCESSION_OVER_GI"),
         ..ApplicationSettings::default()
     };
     let parsed = path("tests/db_search/ids/nucl_v5");
-    TblastxDatabase::open(&parsed, &ApplicationSettings::default())
-        .expect("a database with parsed Seq-ids opens");
-    let Err(error) = TblastxDatabase::open(&parsed, &settings) else {
-        panic!("a database with parsed Seq-ids opened with SEQ_ID_PREFER_ACCESSION_OVER_GI")
+    assert!(
+        TblastxDatabase::open(&parsed, &ApplicationSettings::default())
+            .expect("a database with parsed Seq-ids opens")
+            .parsed_seqids()
+    );
+    let database = open_restricted(&parsed, &settings)
+        .expect("the opening of a database with parsed Seq-ids reads no header");
+    let Err(error) = database.read_at_formatter() else {
+        panic!("a database with parsed Seq-ids was read with SEQ_ID_PREFER_ACCESSION_OVER_GI")
     };
     assert_eq!(
         format!("{error:#}"),
         "the environment variable SEQ_ID_PREFER_ACCESSION_OVER_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's TBLASTX"
     );
-    TblastxDatabase::open(path("tests/seqdb/db/nucl_v4"), &settings)
+    let unparsed = open_restricted(&path("tests/seqdb/db/nucl_v4"), &settings)
         .expect("a database without parsed Seq-ids opens with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    unparsed
+        .read_at_formatter()
+        .expect("a database without parsed Seq-ids is read with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    assert!(!unparsed.parsed_seqids());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-911
@@ -72,8 +93,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     )
     .unwrap();
     TblastxDatabase {
-        parsed: db.has_parsed_seqids().unwrap(),
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(
+            db.has_parsed_seqids().unwrap(),
+            db.statistics().unwrap(),
+        ),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
@@ -225,6 +248,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         &queries,
         &subjects,
         SubjectLetters::Records(&subjects),
+        Default::default(),
         &[super::super::blast_engine::TblastxQueryStats::default()],
         &code,
         &code,
@@ -238,28 +262,133 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         None,
     );
     let titles = DatabaseTitles::new();
+    // Line DBID item s7sort, review 2 note a: subjects 0 and 1 as two `-subject` records whose
+    // Seq-align ids match, which the writer joins in one hit (`db_subject::joins_in_hit`), and so
+    // does the model; two hits where it joined copies of one record only.
+    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let in_hit = crate::report::db_subject::rank_search_joins(&parsed);
     for hits in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
         for hsps in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
             for (descriptions, alignments) in [(0, 0), (1, 2), (2, 1), (500, 500)] {
                 let reading = crate::report::pairwise::PairwiseReading {
                     sort: crate::report::hit_sort::ReportSort { hits, hsps },
+                    joining_sorts: [None; 2],
                     shown: crate::report::db_subject::Shown {
                         descriptions,
                         alignments,
                     },
                 };
                 assert_eq!(
-                    pairwise_read_order(&ordered, &titles, reading),
+                    pairwise_read_order(
+                        &ordered,
+                        |ordinal| titled_parsed(&titles, ordinal),
+                        reading
+                    ),
                     crate::report::x_pairwise_par::writer_reads(
                         &rows,
-                        |_, _| false,
+                        (|_, _| false, |_, _| false),
                         reading,
                         true,
                         None
                     ),
                     "{reading:?}"
                 );
+                let joined = pairwise_read_order(
+                    &ordered,
+                    |ordinal| parsed.get(ordinal).and_then(Option::as_deref),
+                    reading,
+                );
+                assert_eq!(
+                    joined,
+                    crate::report::x_pairwise_par::writer_reads(&rows, in_hit, reading, true, None),
+                    "{reading:?}"
+                );
+                // One hit, its subjects in the order of its HSPs, in which the alignments load
+                // their ids.
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3085-3097
+                // 1's HSP has the best score and the best E-value: it is first by score
+                // (`-sorthsps 1`, and `-sorthits 1`, whose comparison sorts the HSPs too, :1303)
+                // and, of the HSPs of one query and subject start, by those starts (2 and 4,
+                // whose ties the E-value decides, :1426, :1453); it has the lowest percent
+                // identity (3).
+                let hit = match (hits, hsps) {
+                    (_, Some(1 | 2 | 4)) | (Some(1), None | Some(0)) => [1, 0],
+                    _ => [0, 1],
+                };
+                assert!(joined.hits.iter().any(|s| s[..] == hit), "{reading:?}");
             }
         }
     }
+}
+
+// Line WPUB SORT22 (review 3 of #2167, B2 and S7): TBLASTX's walk gives one report per query of
+// the call, a query without hits one without entries, so that the number by which the writer asks
+// a query-anchored section's rows (`report::pairwise`'s `HitRows`: the call's query index)
+// names that query's report, as BLASTP's, BLASTN's and TBLASTN's walks do. `ids/nsort_so` holds
+// gb|JHT00001.1| (0) and the held gb|JHT00001| (1); the call's queries are [q0 without hits, q1,
+// q2], each with hits on both, one batch each: q0's and q1's prefetch (0 and 2 Seq-aligns at
+// limit 2), q2's reads one by one (3, as if a third were reported). The held sequence is a Bioseq
+// of its own in q1's report, whose prefetch loaded the subjects, and the hit's in q2's (NCBI
+// 2.17.0, `-db nsort_so` with `PRE_FETCH_SEQS_LIMIT=3`, outfmt 1 and `-out`: two Bioseqs where
+// the batch was prefetched, one where it was read one by one). With the reports of the queries
+// with hits alone ([q1, q2]), report 1 was q2's: q1's held sequence took the hit's row (0).
+#[test]
+fn a_query_without_hits_keeps_the_numbers_of_the_reports_after_it() {
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastx-db-numbers-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("ids/nsort_so", None, &cwd);
+    let ordered: Vec<TblastxHsp> = [(1, 0), (1, 1), (2, 0), (2, 1)]
+        .into_iter()
+        .map(|(query, ordinal)| {
+            let mut hsp = hit_on(ordinal);
+            hsp.hit.q_idx = query;
+            hsp
+        })
+        .collect();
+    let mut titles = DatabaseTitles::new();
+    read_titles(&database, &ordered, 0, Default::default(), &mut titles).unwrap();
+    let counts: [usize; 3] = [0, 2, 3];
+    let prefetch = shared::BatchPrefetch::at(
+        Some(2),
+        shared::PrefetchFormat::of(1, false),
+        counts.len(),
+        0,
+        &[0..1, 1..2, 2..3],
+        (
+            |span: std::ops::Range<usize>| counts[span].iter().sum(),
+            |_| false,
+        ),
+    );
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort {
+            hits: None,
+            hsps: None,
+        },
+        joining_sorts: [None; 2],
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let (loads, _) = hit_loads(
+        &database.db,
+        &ordered,
+        (&prefetch, Default::default()),
+        (
+            after_throw(["1"], &[], false),
+            Some(reading),
+            crate::report::db_subject::LoadsBefore::none(),
+            (counts.len(), 0),
+        ),
+        &titles,
+        &|hsp| hsp.hit.num_ident,
+    );
+    // The row that each report's loads note for the held sequence, its own where they note none.
+    let row = |report| loads.anchored_row_in(report, 1).flatten().unwrap_or(1);
+    assert_eq!([row(1), row(2)], [1, 0]);
+    std::fs::remove_dir_all(&cwd).unwrap();
 }

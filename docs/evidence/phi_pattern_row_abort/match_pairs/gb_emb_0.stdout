@@ -1,0 +1,131 @@
+PHIBLASTP (LOSAT 0.2.0)
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 130 total letters
+
+Results from round 1
+
+
+Query= AB000001 x
+
+Length=130
+2 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 31, 96 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000001.1 y                                                          289     2e-87
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000001.1 y                                                          289     2e-87
+
+
+
+Significant alignments for pattern occurrence 1 at position 31
+
+>AB000001.1 y
+Length=130
+
+ Score = 289 bits (761),  Expect = 2e-87
+ Identities = 130/130 (100%), Positives = 130/130 (100%), Gaps = 0/130 (0%)
+
+pattern                                     *****                         
+Query    1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+              SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII
+Sbjct    1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+pattern                                     *****                         
+
+Query    61   SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA  120
+              SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA
+Sbjct    61   SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA  120
+
+Query    121  DCRIISKYSG  130
+              DCRIISKYSG
+Sbjct    121  DCRIISKYSG  130
+
+
+ Score = 137 bits (368),  Expect = 1e-41
+ Identities = 65/65 (100%), Positives = 65/65 (100%), Gaps = 0/65 (0%)
+
+pattern                                     *****                         
+Query    1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+              SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII
+Sbjct    66   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  125
+
+Query    61   SKYSG  65
+              SKYSG
+Sbjct    126  SKYSG  130
+
+
+
+
+Significant alignments for pattern occurrence 2 at position 96
+
+>AB000001.1 y
+Length=130
+
+ Score = 289 bits (761),  Expect = 2e-87
+ Identities = 130/130 (100%), Positives = 130/130 (100%), Gaps = 0/130 (0%)
+
+Query    1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+              SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII
+Sbjct    1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+
+pattern                                          *****                    
+Query    61   SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA  120
+              SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA
+Sbjct    61   SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA  120
+pattern                                          *****                    
+
+Query    121  DCRIISKYSG  130
+              DCRIISKYSG
+Sbjct    121  DCRIISKYSG  130
+
+
+ Score = 137 bits (368),  Expect = 1e-41
+ Identities = 65/65 (100%), Positives = 65/65 (100%), Gaps = 0/65 (0%)
+
+pattern                                     *****                         
+Query    66   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  125
+              SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII
+Sbjct    1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+
+Query    126  SKYSG  130
+              SKYSG
+Sbjct    61   SKYSG  65
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 125
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 130
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

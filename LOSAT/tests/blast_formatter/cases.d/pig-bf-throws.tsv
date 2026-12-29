@@ -1,0 +1,133 @@
+# Rows of line DBID item pig-bf-throws (session ad-DBID-129, 2026-12-24): an archive whose subjects' Seq-align ids are general ids of the database PIG with a string tag (gnl|PIG|abc, gnl|PIG|xyz), over a database that makeblastdb made with those ids: NCBI's database lookup of such an id throws on the id itself (CObject_id::GetId of a string tag), so the prefetch fails with its warning, outfmt 0 to 4 write the report up to the descriptions and end as an invalid archive (exit status 1), outfmt 5 writes the catch's Hit, XML2 and JSON leave each report whose Hit throws, the tables (6, 7, 10) end at NCBI's null pointer (exit status 255; LOSAT refuses by name, as the other rows of a subject that no Bioseq holds).
+# NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), every run under unshare -rn with NCBI_CONFIG_PATH (this directory) and BLAST_USAGE_REPORT=false. in/rpig.asn: rpsblast -db ../db_search/dlz/dpig -query ../db_search/dlz/qab.faa -outfmt 11 -out in/rpig.asn; in/bpig.asn: blastp, the same arguments (run in this directory, so the archives' database path resolves here; ../db_search/dlz/dpig is the database of the dlz rows, tests/db_search/README.md).
+# Rows pigo_*: the order of NCBI's prefetch loads to the throw does not show (lead decision 2026-12-24 on item 3, Owner-delegated): db/pig_aaa and db/pig_zzz hold gnl|PIG|abc (as dpig) and one more sequence, gnl|AAA|zz or gnl|ZZZ|zz (a name before or after PIG), with the same residues. Whether the prefetch has loaded that sequence before the throw is not decided by the ids: it is the same in each run of one command but changes with the options and the database, and it does not show in these rows; NCBI's outputs are the same bytes but for the database's name. makeblastdb -dbtype prot -parse_seqids -title pig_<x> -out db/pig_<x> from the FASTA ">gnl|PIG|abc dpig A" IVLARIDDRLIHGQVATTWTKE ">gnl|<X>|zz mix B" KTPAIRLLDKAKIPYELH; in/pig_<x>_qab.asn and in/pig_<x>_qba.asn: blastp -db db/pig_<x> -query ../db_search/dlz/qab.faa (qba.faa: the query of the normal hit first) -outfmt 11, run in this directory.
+# Rows pigo_aaa_qm_*: the subject whose lookup throws is not the first alignment (gnl|AAA|zz scores higher): outfmt 0 writes the first alignment, then NCBI's skipped line in place of gnl|PIG|abc's, and ends as usual (exit status 0). in/pig_aaa_qm.asn: blastp -db db/pig_aaa -query of ">lcl|qm mixed query" KTPAIRLLDKAKIPYELHGGGGIVLARIDDRLIHGQ -outfmt 11, run in this directory.
+pig_rps_0	-archive in/rpig.asn -outfmt 0
+pig_rps_5	-archive in/rpig.asn -outfmt 5
+pig_rps_6	-archive in/rpig.asn -outfmt 6
+pig_rps_15	-archive in/rpig.asn -outfmt 15
+pig_rps_16	-archive in/rpig.asn -outfmt 16
+pig_rps_18	-archive in/rpig.asn -outfmt 18
+pig_bp_0	-archive in/bpig.asn -outfmt 0
+pig_bp_5	-archive in/bpig.asn -outfmt 5
+pigo_aaa_qab_0	-archive in/pig_aaa_qab.asn -outfmt 0
+pigo_aaa_qab_5	-archive in/pig_aaa_qab.asn -outfmt 5
+pigo_aaa_qab_15	-archive in/pig_aaa_qab.asn -outfmt 15
+pigo_aaa_qab_18	-archive in/pig_aaa_qab.asn -outfmt 18
+pigo_aaa_qba_0	-archive in/pig_aaa_qba.asn -outfmt 0
+pigo_aaa_qba_15	-archive in/pig_aaa_qba.asn -outfmt 15
+pigo_zzz_qab_0	-archive in/pig_zzz_qab.asn -outfmt 0
+pigo_zzz_qab_5	-archive in/pig_zzz_qab.asn -outfmt 5
+pigo_zzz_qab_15	-archive in/pig_zzz_qab.asn -outfmt 15
+pigo_zzz_qab_18	-archive in/pig_zzz_qab.asn -outfmt 18
+pigo_zzz_qba_0	-archive in/pig_zzz_qba.asn -outfmt 0
+pigo_zzz_qba_15	-archive in/pig_zzz_qba.asn -outfmt 15
+pigo_aaa_qm_0	-archive in/pig_aaa_qm.asn -outfmt 0
+pigo_aaa_qm_5	-archive in/pig_aaa_qm.asn -outfmt 5
+# Rows pigo_aaa_qm_6, 7, 15, 18 (session ad-DBID-130, 2026-12-24): the tables write the throwing subject's row after the first one with the first row's subject ids and zero counts (NCBI's tabular keeps the ids of the handle before the empty one), exit status 0; outfmt 15 leaves the query's report (as pig_rps_15) and outfmt 18 writes the organism report's head without rows (as pigo_aaa_qab_18).
+pigo_aaa_qm_6	-archive in/pig_aaa_qm.asn -outfmt 6
+pigo_aaa_qm_7	-archive in/pig_aaa_qm.asn -outfmt 7
+pigo_aaa_qm_15	-archive in/pig_aaa_qm.asn -outfmt 15
+pigo_aaa_qm_18	-archive in/pig_aaa_qm.asn -outfmt 18
+# Rows piglim_*: PRE_FETCH_SEQS_LIMIT=0 (and 1, below the archive's subjects) turns NCBI's prefetch off: no warning, the reads throw; NCBI's standard output is that of the rows with the prefetch on, its standard error that of those rows without the warning (piglim_rps_0_6: LOSAT refuses by name, as pig_rps_6). Records frozen by R/ad130/pigb/f4/freeze.sh of the line's notes (ORACLE, as above).
+piglim_rps_0_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/rpig.asn -outfmt 0
+piglim_rps_0_5	PRE_FETCH_SEQS_LIMIT=0 -archive in/rpig.asn -outfmt 5
+piglim_rps_0_6	PRE_FETCH_SEQS_LIMIT=0 -archive in/rpig.asn -outfmt 6
+piglim_rps_0_15	PRE_FETCH_SEQS_LIMIT=0 -archive in/rpig.asn -outfmt 15
+piglim_rps_1_0	PRE_FETCH_SEQS_LIMIT=1 -archive in/rpig.asn -outfmt 0
+piglim_aaa_qab_0_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qab.asn -outfmt 0
+piglim_aaa_qab_0_15	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qab.asn -outfmt 15
+piglim_aaa_qm_0_6	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qm.asn -outfmt 6
+# Rows pigf_* and piglimf_* (session ad-DBID-131, 2026-12-24): the tables' fields that read the throwing subject after the subject block end the run there as an invalid archive (exit status 1), after the rows before it: slen without the subject block (sequence::GetLength by the Seq-align id) and the letters of pident, nident, mismatch, positive, sseq and btop (CAlnVec's subject row); with the subject block (sgi sseqid, sacc, outfmt 10) the row after the first one shows the first row's ids, the zero counts and slen 0, exit status 0. Records frozen by R/ad131/pigb/f6/sh/freeze.py of the line's notes (ORACLE, as above).
+pigf_rps_pident	-archive in/rpig.asn -outfmt '6 qseqid pident nident mismatch positive gaps'
+pigf_rps_slen	-archive in/rpig.asn -outfmt '6 qseqid slen'
+pigf_aaa_qm_pident	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid pident nident mismatch positive gaps'
+pigf_aaa_qm_sseq	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid sseq'
+pigf_aaa_qm_btop	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid btop'
+pigf_aaa_qm_slen	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid slen'
+pigf_aaa_qm_sseqid	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid sgi sseqid'
+pigf_aaa_qm_lens	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid qlen slen sacc'
+pigf_aaa_qm_10	-archive in/pig_aaa_qm.asn -outfmt 10
+piglimf_aaa_qm_0_slen	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qm.asn -outfmt '6 qseqid slen'
+piglimf_aaa_qm_0_pident	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qm.asn -outfmt '6 qseqid pident nident mismatch positive gaps'
+# Rows pigt_* and piglimt_* (session ad-DBID-131, 2026-12-24): a tblastn archive whose throwing subject follows a found row, on the plus strand (in/pig_tbn_p.asn, gnl|PIG|abc) and on the minus strand (in/pig_tbn_m.asn, gnl|PIG|xyz). A row that computes the frames (qframe and sframe) reads the subject's Bioseq handle by its Seq-align id for the subject frame (tabular.cpp:1071-1085) on either strand, which throws, and slen throws as in the blastp rows: the run ends there as an invalid archive (exit status 1); a row that does not compute the frames writes the found row's ids and zero counts. db/pig_tbn: makeblastdb -dbtype nucl -parse_seqids -title pig_tbn of gnl|AAA|zz (both queries' coding sequences, plus strand), gnl|PIG|abc (the plus-strand query's with one residue changed) and gnl|PIG|xyz (the minus-strand query's with one residue changed, on the minus strand). in/pig_tbn_p.asn and in/pig_tbn_m.asn: tblastn -db db/pig_tbn -outfmt 11 with the query ">lcl|qtp plus-strand query" MKTPAIRLLDKAKIPYELHGGGGIVLARIDDRLIHGQWAEKLS or ">lcl|qtm minus-strand query" MSEQHLWKVIDGTRYAPLEKQSDNVRTWLHGEAIKPYSFDLCG, run in this directory.
+pigt_p_qs	-archive in/pig_tbn_p.asn -outfmt '6 qseqid qframe sframe'
+pigt_m_qs	-archive in/pig_tbn_m.asn -outfmt '6 qseqid qframe sframe'
+pigt_p_slen	-archive in/pig_tbn_p.asn -outfmt '6 qseqid slen'
+pigt_m_slen	-archive in/pig_tbn_m.asn -outfmt '6 qseqid slen'
+pigt_m_sframe	-archive in/pig_tbn_m.asn -outfmt '6 qseqid sseqid evalue sframe sstart send'
+pigt_m_10	-archive in/pig_tbn_m.asn -outfmt 10
+pigt_p_0	-archive in/pig_tbn_p.asn -outfmt 0
+piglimt_m_0_qs	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_tbn_m.asn -outfmt '6 qseqid qframe sframe'
+# Rows pigs_* (session ad-DBID-135, 2026-12-26; review 1 B1): outfmt 17 of a blastn archive over db/pig_tbn whose subjects gnl|PIG|abc and gnl|PIG|xyz throw at the lookup: NCBI's SAM formatter writes the records before the first of them in its order (sorted by query start; with SR the archive's), posts sequence::GetId()'s exception and ends as an invalid archive (exit status 1); with SR the subject that throws has no @SQ, so an archive whose first record throws writes nothing. in/pig_bn1.asn (gnl|AAA|zz first), pig_bn2.asn (gnl|PIG|abc first) and pig_bn3.asn (gnl|PIG|abc first in the archive, gnl|AAA|zz first in the query): NCBI blastn -task blastn -db db/pig_tbn -query <fasta> -outfmt 11, run in this directory, of the first 153 letters of gnl|AAA|zz, of gnl|PIG|abc, and of the first 60 letters of the one and then the other. Frozen by R/ad135/pigb/f11/freeze.py of the line's notes (ORACLE, as above).
+pigs_bn1_17	-archive in/pig_bn1.asn -outfmt 17
+pigs_bn1_17sq	-archive in/pig_bn1.asn -outfmt '17 SQ'
+pigs_bn1_17sr	-archive in/pig_bn1.asn -outfmt '17 SR'
+pigs_bn2_17	-archive in/pig_bn2.asn -outfmt 17
+pigs_bn2_17sq	-archive in/pig_bn2.asn -outfmt '17 SQ'
+pigs_bn2_17sr	-archive in/pig_bn2.asn -outfmt '17 SR'
+pigs_bn3_17	-archive in/pig_bn3.asn -outfmt 17
+pigs_bn3_17sq	-archive in/pig_bn3.asn -outfmt '17 SQ'
+pigs_bn3_17sr	-archive in/pig_bn3.asn -outfmt '17 SR'
+pigs_bn1_0_17	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_bn1.asn -outfmt 17
+pigs_bn3_0_17sr	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_bn3.asn -outfmt '17 SR'
+# Rows pigj_* (the same session; review 1 B2): outfmt 13 and 14 with -out end the run at the report of a subject whose lookup throws as an invalid archive (exit status 1: the exception is of a serial class, CInvalidChoiceSelection), where outfmt 15 and 16 leave the report.
+pigj_rps_13	-archive in/rpig.asn -outfmt 13 -out @OUT@/o
+pigj_rps_14	-archive in/rpig.asn -outfmt 14 -out @OUT@/o
+pigj_qm_13	-archive in/pig_aaa_qm.asn -outfmt 13 -out @OUT@/o
+pigj_qm_14	-archive in/pig_aaa_qm.asn -outfmt 14 -out @OUT@/o
+pigj_qab_13	-archive in/pig_aaa_qab.asn -outfmt 13 -out @OUT@/o
+pigj_qab_14	-archive in/pig_aaa_qab.asn -outfmt 14 -out @OUT@/o
+# Row pigo_aaa_qm_0_gis (session ad-DBID-136, 2026-12-26): -show_gis prints the description line of the subject whose lookup throws with the GI that NCBI's description info was allocated with (an empty Bioseq handle sets none), as for r_bn_subjlcl_gis0; LOSAT refuses it by name (REFUSED_ROWS in masker_fixtures.rs) and says why no Bioseq holds the subject. NCBI's record: ORACLE, as above.
+pigo_aaa_qm_0_gis	-archive in/pig_aaa_qm.asn -outfmt 0 -show_gis
+# Rows pigt_p_3, pigt_p_0h, pigx_* and pigu_* (session ad-DBID-139, 2026-12-27; review 2 B1 and B2): the pairwise and query-anchored reports of the translated programs end as an invalid archive too (exit status 1): outfmt 0 where the alignment part begins with the subject whose lookup throws, outfmt 3 at any alignment of such a subject (in pigt_p_3 after that of gnl|AAA|zz), and -html inside the description table, before the subject's line. in/pig_bx.asn: blastx -seg no -db db/pig_aaa -outfmt 11 of a coding sequence of gnl|PIG|abc's residues, whose only subject is gnl|PIG|abc. pigu_0: the second query's first subject is gnl|PIG|ABC, another spelling of the first query's gnl|PIG|abc, and throws as it does. db/pig_up: makeblastdb -dbtype prot -parse_seqids -title pig_up of ">gnl|PIG|ABC upper" MSEQHLWKVIDGTRYAPLEKQSDNVR; in/pig_up.asn: blastp -db "db/pig_aaa db/pig_up" -outfmt 11 of the query of in/pig_aaa_qm.asn and that sequence. All run in this directory with the ORACLE above.
+pigt_p_3	-archive in/pig_tbn_p.asn -outfmt 3
+pigt_p_0h	-archive in/pig_tbn_p.asn -outfmt 0 -html
+pigx_0	-archive in/pig_bx.asn -outfmt 0
+pigx_0h	-archive in/pig_bx.asn -outfmt 0 -html
+pigx_3	-archive in/pig_bx.asn -outfmt 3
+pigu_0	-archive in/pig_up.asn -outfmt 0
+# Rows pigl_* (the same session; review 2 S1): what the loads around a throw leave behind for the archive's next object. in/pig_bn2_def_line.asn: in/pig_bn2.asn and the last object of in/db_def_line.asn, whose bad bytes NCBI posts (803.7) only where a definition line was read before. pigl_dl_0_16 (no prefetch): the first hit of the query throws, so NCBI reads none of the later hits and posts nothing. pigl_dl_6e: the prefetch had loaded a database sequence before the throw and NCBI posts; which it loads first is not decided by the archive, so LOSAT refuses the second object by name. pigl_ids_6e: in/pig_two_ids.asn, blastp -db db/pig_two of KTPAIRLLDKAKIPYELHGGGGIVLARIDDRLIHGQ (subjects gnl|ZZZ|zz and gnl|PIG|xyz, which throws) and, as a second object, blastp -evalue 1e-3 of KTPAIRLLDKAKIPYELH, whose subject id gnl|ZZZ|zz was changed by hand to gnl|PIG|abc, the second id of the same sequence: NCBI's data loader gives the sequence only if the first object's prefetch had loaded it (here it had not: a second warning), so LOSAT refuses it by name. db/pig_two: makeblastdb -dbtype prot -parse_seqids -title pig_two of gnl|ZZZ|zz with the second definition line gnl|PIG|abc (the first query's residues) and gnl|PIG|xyz IVLARIDDRLIHGQVATTWTKE.
+pigl_dl_0_16	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_bn2_def_line.asn -outfmt 16
+pigl_dl_6e	-archive in/pig_bn2_def_line.asn -outfmt '6 qseqid evalue'
+pigl_ids_6e	-archive in/pig_two_ids.asn -outfmt '6 qseqid evalue'
+# Row pigl_ids_0 (session ad-DBID-142, 2026-12-27; review 3 S1): the same second id where the first object's report read the sequence for certain: NCBI's data loader gives it, so both objects are whole. in/pig_three.asn: blastp -db db/pig_three -outfmt 11 of two queries (the first finds gnl|AAA|zz and gnl|PIG|xyz, which throws; the second gnl|ZZZ|zz, which its report reads) and, as a second object, blastp -evalue 1e-3 of KTPAIRLLDKAKIPYELH, whose subject id gnl|ZZZ|zz was changed by hand to gnl|PIG|abc. db/pig_three: makeblastdb -dbtype prot -parse_seqids -title pig_three of gnl|AAA|zz MSEQHLWKVIDGTRYAPLEKQSDNVR, gnl|ZZZ|zz with the second definition line gnl|PIG|abc KTPAIRLLDKAKIPYELHWCNMFPYQRS, and gnl|PIG|xyz IVLARIDDRLIHGQVATTWTKE.
+pigl_ids_0	-archive in/pig_three.asn -outfmt 0
+# Rows pigl_unread_* (sessions ad-DBID-142 and 143, 2026-12-27; review 3, part 2, S1): the second id where the first object runs without the prefetch (PRE_FETCH_SEQS_LIMIT) and its rows read nothing of the subject, or its length alone: NCBI loads nothing there, so the id's lookup throws in the second object (a warning of its prefetch; the end of the run at slen; nothing where no prefetch and no field asks for it, row pigl_unread_0_evalue, the same on 08cbe3dbec). in/pig_unread.asn: blastp -db db/pig_three -evalue 1e-3 -outfmt 11 of two queries (MSEQHLWKVIDGTRYAPLEKQSDNVR and KTPAIRLLDKAKIPYELH; subjects gnl|AAA|zz and gnl|ZZZ|zz, no lookup throws) and, as a second object, the second object of in/pig_three.asn.
+pigl_unread_1_evalue	PRE_FETCH_SEQS_LIMIT=1 -archive in/pig_three.asn -outfmt '6 qseqid evalue'
+pigl_unread_0_evalue	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_unread.asn -outfmt '6 qseqid evalue'
+pigl_unread_0_slen	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_unread.asn -outfmt '6 qseqid slen'
+# Rows pigl_row_* (session ad-DBID-143, 2026-12-27): the same where a row's own query id is the database sequence of its subject: qseqid loads it by the query id, so the second object's id gives it (no warning; the same on 08cbe3dbec); evalue alone loads nothing (the warning). db/pig_row: makeblastdb -dbtype prot -parse_seqids -title pig_row of gnl|AAA|zz MSEQHLWKVIDGTRYAPLEKQSDNVR and gb|AAB00011.1| with the second definition line gnl|PIG|abc KTPAIRLLDKAKIPYELHWCNMFPYQRS. in/pig_row.asn: blastp -db db/pig_row -evalue 1e-3 -outfmt 11 of KTPAIRLLDKAKIPYELHMSEQHLWKVIDGTRYAPLEKQSDNVR, whose query id was changed by hand to gb AAB00011 (the second Seq-align's to gb AAB00011.1, which the query Bioseq does not hold), and, as a second object, of KTPAIRLLDKAKIPYELH, whose subject id gb|AAB00011.1 was changed by hand to gnl|PIG|abc.
+pigl_row_1_qseqid	PRE_FETCH_SEQS_LIMIT=1 -archive in/pig_row.asn -outfmt '6 qseqid evalue'
+pigl_row_1_evalue	PRE_FETCH_SEQS_LIMIT=1 -archive in/pig_row.asn -outfmt '6 evalue'
+# Rows pigl_ac_*, pigl_rowac_*, pigl_dsac_*, pigl_n0ac_* (session ad-DBID-143, 2026-12-27; review 4, S1): the second id after a row or a query of the same object loaded the sequence by another id. NCBI's loader reads its map of ids before the database, and the load registered every id of the sequence, so the id gives it; slen of the first row loads nothing, so the second row's lookup throws and the run ends. in/pig_ac.asn: blastp -db db/pig_three -evalue 1e-3 -outfmt 11 of two queries that hit gnl|ZZZ|zz, the second Seq-align's subject id changed by hand to gnl|PIG|abc. in/pig_rowac.asn (db/pig_row, the prefetch as it is by default): the row's own query id gb|AAB00011 loads the sequence. in/pig_dsac.asn: a blastp object, whose rows load no subject here, and a blastx object with the ids gnl|ZZZ|zz and gnl|PIG|abc. in/pig_n0ac.asn: the first object's Seq-aligns have num_ident 0 by hand.
+pigl_ac_0_sseqid	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_ac.asn -outfmt '6 qseqid sseqid evalue'
+pigl_ac_0_qseq	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_ac.asn -outfmt '6 qseqid qseq'
+pigl_ac_0_fmt0	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_ac.asn -outfmt '0'
+pigl_ac_0_fmt5	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_ac.asn -outfmt '5'
+pigl_ac_0_slen	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_ac.asn -outfmt '6 qseqid slen'
+pigl_rowac_sseqid	-archive in/pig_rowac.asn -outfmt '6 qseqid sseqid evalue'
+pigl_dsac_0_sframe	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_dsac.asn -outfmt '6 length sframe'
+pigl_n0ac_0_nident	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_n0ac.asn -outfmt '6 nident'
+# Row pigl_dup_* (session ad-DBID-143, 2026-12-27; review 4, D1): no id that throws. gnl|S|shared is in both databases with other sequences (db/dupa: MSEQHLWKVIDGTRYAPLEKQSDNVR; db/dupb: the second id of gnl|B|y); in/pig_dup.asn: two blastp runs -db 'db/dupa db/dupb' -evalue 1e-3 -outfmt 11, two queries and one. slen loads nothing, so the second object's length is that of the database's own lookup.
+pigl_dup_0_slen	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_dup.asn -outfmt '6 qseqid slen'
+# Rows pigl_rowac_fmt* and pigl_late_* (session ad-DBID-144, 2026-12-27; review 4, S1): the second id in reports where NCBI's order of loads decides and LOSAT refuses by name (refused/, REFUSED_ROWS; dev refuses every id whose lookup throws), but for pigl_late_0_sh3, which it writes since #2271. in/pig_rowac.asn: only the row's own query id loads the sequence. in/pig_late.asn: blastp -db db/pig_row -evalue 1e-3 -outfmt 11 of one query, the two sequences of db/pig_row joined, its hits' ids changed by hand: the first to gnl|PIG|abc, whose lookup throws, the second to gb|AAB00011.1 of the same sequence (and num_ident 28 of the first to 13). NCBI's description table meets the throw (Unknown), and its alignments, after the second hit's load, find the sequence; under -sorthits 3 the second hit comes first, and its load gives the first.
+pigl_rowac_fmt0	-archive in/pig_rowac.asn -outfmt '0'
+pigl_rowac_fmt5	-archive in/pig_rowac.asn -outfmt '5'
+pigl_late_0_fmt0	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_late.asn -outfmt '0'
+pigl_late_0_sh3	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_late.asn -outfmt '0' -sorthits 3
+# Row pigl_fam_0_slen (session ad-DBID-144, 2026-12-27): no id that throws. slen asks the database alone, so NCBI's loader keeps no handle of the first object's subject gb|AAA00001.1, and the second object's query prints as it is, emb|AAA00002.1; with a field that loads (sseq) NCBI prints gb|AAA00002.1, the type of the first id of the accessions' family. in/pig_fam.asn: two blastp runs -db db/pig_fam -parse_deflines -outfmt 11, of a query lcl|q1 with the sequence of gb|AAA00001.1 and of emb|AAA00002.1.
+pigl_fam_0_slen	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_fam.asn -outfmt '6 qseqid slen'
+# Rows pigl_sam_* (session ad-DBID-145, 2026-12-27; review 5, S1): two ids of one sequence in SAM, whose default mode reads a query's Seq-aligns in the order of their starts, SR in the archive's order. db/pig_rn: gnl|AAA|zz and gb|AAB00012.1 ^A gnl|PIG|abc; the archives: blastn -task blastn -dust no -evalue 1e-3 -outfmt 11 of one query, both sequences joined, with ids changed by hand. in/pig_sam_ac.asn: gb|AAB00012.1 (query 79-), then gnl|PIG|abc (query 1-), whose lookup throws: NCBI reads that one first and ends without a record; SR finds it after the load. in/pig_sam_late.asn: the reverse, both records in NCBI. LOSAT refuses the two by name (refused/, REFUSED_ROWS). in/pig_sam_order.asn: the load first in the archive and in the query, both records.
+pigl_sam_ac_0_17	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_sam_ac.asn -outfmt 17
+pigl_sam_ac_0_17sr	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_sam_ac.asn -outfmt '17 SR'
+pigl_sam_late_0_17	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_sam_late.asn -outfmt 17
+pigl_sam_order_0_17	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_sam_order.asn -outfmt 17
+# Row pigl_line_0_slen (session ad-DBID-145, 2026-12-27; review 5, S2): two ids of one definition line of db/pig_line, gnl|PIG|abc|gb|AAB00011.1|: the first row's gb id loads the sequence, but slen asks NCBI's scope for an id that it resolved itself, then the database, whose lookup of gnl|PIG|abc throws. in/pig_line_ac.asn: blastp -db db/pig_line -evalue 1e-3 -outfmt 11 of two queries, the first hit's id changed by hand to the gb id.
+pigl_line_0_slen	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_line_ac.asn -outfmt '6 qseqid slen qseq'
+# Rows pigl_unr_*, pigl_axs_* and pigl_axl_* (session ad-DBID-145, 2026-12-27; review 5, S4 and nits 1, 2): two ids of one sequence of db/pig_abs (gb|AAB00011.1 ^A gnl|PIG|abc) under a sort, or with more descriptions than alignments; blastp -db db/pig_abs -evalue 1e-3 -outfmt 11, ids changed by hand. in/pig_unr.asn: the first query's report does not read its third hit, gb|AAB00011.1, so NCBI does not load it; the second query's hits are that one, then gnl|PIG|abc, which the sort puts first. in/pig_axs_ac.asn: gb|AAB00011.1, then gnl|PIG|abc, which -sorthits 1 may read first, or not at all (two hits). in/pig_axs_late.asn: gnl|PIG|abc, then gb|AAB00011.1: the description table meets the throw and the alignments find the sequence; under -html the table's throw ends the report. LOSAT refuses pigl_unr_* and pigl_axl_0_* by name (refused/, REFUSED_ROWS), and since #2271 writes pigl_axs_*, whose reads it makes in NCBI's order.
+pigl_unr_0_sh3	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_unr.asn -outfmt 0 -sorthits 3 -num_descriptions 2 -num_alignments 2
+pigl_axs_0_sh1	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_axs_ac.asn -outfmt 0 -sorthits 1
+pigl_axs_0_sh1n2	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_axs_ac.asn -outfmt 0 -sorthits 1 -num_descriptions 2 -num_alignments 2
+pigl_axl_0_d3a2	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_axs_late.asn -outfmt 0 -num_descriptions 3 -num_alignments 2
+pigl_axl_0h_d3a2	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_axs_late.asn -outfmt 0 -html -num_descriptions 3 -num_alignments 2

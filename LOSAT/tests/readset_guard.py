@@ -10,9 +10,9 @@ does not find, named by `-logfile`, is created as the log and then read as an in
 a prediction of a file the run never opens refuses a command NCBI runs (over-predictions: D26, D41).
 
 For each row of readset_guard_rows.tsv, in a fresh copy of a corpus that the binary itself builds
-(databases with hash indexes, an alias, lists, counts, a PSSM, a strategy, an archive) and copies of
-test data (a taxdb, a taxonomy database, a domain database, profiles, an rpsblast archive and CDD
-data), the row runs once under `strace -f -y -e trace=%file`:
+(databases with hash indexes, an alias, a database with GI masks, a domain database with taxids, lists,
+counts, a PSSM, a strategy, an archive) and copies of test data (a taxdb, a taxonomy database, a domain
+database, profiles, an rpsblast archive and CDD data), the row runs once under `strace -f -y -e trace=%file`:
 1. the files of the corpus it opened without O_WRONLY, O_DIRECTORY or O_PATH are its reads; the row
    runs once per regular file F of the corpus with `-logfile F` added, and F counts as predicted when
    the run is refused for it. A read not predicted is a leak; a predicted file not read is an
@@ -35,6 +35,7 @@ import argparse
 import concurrent.futures
 import csv
 import fnmatch
+import itertools
 import os
 import random
 import re
@@ -53,6 +54,7 @@ TAXONOMY = TESTS / "db_search/taxfilter/taxonomy4blast.sqlite3"
 DELTA = TESTS / "db_search/delta"
 PROFILES = TESTS / "fixtures/makeprofiledb/in"
 RPSBPROC = TESTS / "fixtures/rpsbproc"
+GI_MASK_IN = TESTS / "seqdb/gi_mask/in"
 REFUSED = b"that is also an input file read by this run"
 STRACE = ["strace", "-f", "-qq", "-y", "-e", "trace=%file"]
 # The `-logfile` of the run that step 2 compares with: a name no row looks for.
@@ -82,18 +84,38 @@ SETUP = [
     "psiblast -db p5 -query pq.fa -num_iterations 2 -out_pssm q.pssm",
     "blastn -db n5 -query nq.fa -export_search_strategy s.asn",
     "blastn -db n5 -query nq.fa -outfmt 11 -out a.asn",
+    # A database whose alias file names GI masks (MASKLIST gm1: gm1.gni, .gno, .gnd; the GI of each
+    # OID in gm.nog), for the masks that a search's mask option reads (row blastn-gimask-13).
+    "makeblastdb -dbtype nucl -in gm.fa -out gm -parse_seqids -mask_data gm.asnb -gi_mask -gi_mask_name gm1",
+    # The sequences of a domain database with taxids (its profiles: `build_corpus`).
+    "makeblastdb -dbtype prot -in dom.fa -out dlt -parse_seqids -blastdb_version 4 -taxid 9606",
 ]
+# The files of a domain database that hold its profiles.
+PROFILE_FILES = ("aux", "freq", "loo", "obsr", "rps", "wcounts")
+# The standard genetic code, and one codon of each amino acid: the queries that hit in a translated search.
+GENETIC_CODE = dict(zip(map("".join, itertools.product("TCAG", repeat=3)),
+                        "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG"))
+CODONS = {letter: codon for codon, letter in GENETIC_CODE.items()}
+
+
+def back_translated(protein: str) -> str:
+    return "".join(CODONS[letter] for letter in protein)
 
 
 def write_inputs(root: Path) -> None:
     rng = random.Random(5)
     nucl = ["".join(rng.choice("ACGT") for _ in range(600)) for _ in range(12)]
     prot = ["".join(rng.choice("ACDEFGHIKLMNPQRSTVWY") for _ in range(200)) for _ in range(12)]
+    # The longest run without a stop codon in the first frame of a nucleotide sequence.
+    frames = ("".join(GENETIC_CODE[s[i:i + 3]] for i in range(0, len(s), 3)) for s in nucl)
+    peptide = max((run for frame in frames for run in frame.split("*")), key=len)
     files = {
         "n.fa": "".join(f">gnl|x|n{i} nucl {i}\n{s}\n" for i, s in enumerate(nucl)),
         "p.fa": "".join(f">gnl|x|p{i} prot {i}\n{s}\n" for i, s in enumerate(prot)),
         "nq.fa": f">q\n{nucl[3][100:400]}\n",
         "pq.fa": f">q\n{prot[3][20:150]}\n",
+        "nqp.fa": f">q\n{back_translated(prot[3][20:150])}\n",
+        "pqn.fa": f">q\n{peptide}\n",
         "nm.fa": f">m\n{nucl[4][:60]}{nucl[4][60:120].lower()}\n",
         "nmap.txt": "".join(f"gnl|x|n{i} 9606\n" for i in range(12)),
         "pmap.txt": "".join(f"gnl|x|p{i} 9606\n" for i in range(12)),
@@ -103,6 +125,9 @@ def write_inputs(root: Path) -> None:
         "ids5.txt": "x:n3\n",
         "gis.txt": "1\n2\n",
         "fa.list": "n.fa\n",
+        # An alias whose total length is 0: the statistics read OID 0's length from n4.nsq, where
+        # the search makes its formatter (line D35-E1, row blastn-l0-13).
+        "n0.nal": "TITLE n0\nDBLIST n4\nLENGTH 0\n",
         ".ncbirc": "[BLAST]\n",
     }
     (root / "dbs").mkdir()
@@ -116,9 +141,17 @@ def write_inputs(root: Path) -> None:
     # NCBI 2.17.0's unit-test domain database (README.md there), for deltablast and the RPS searches.
     for path in sorted(DELTA.glob("deltatest.*")):
         shutil.copyfile(path, root / path.name)
+    # Its sequences under its own ids, and a query of its domains (deltatest itself holds no taxid).
+    domains = (DELTA / "serpin3.faa").read_text()
+    (root / "dom.fa").write_text(re.sub(r"(?m)^>CDD:(\d+) .*$", r">gnl|CDD|\1 domain", domains))
+    serpin = "".join((DELTA / "q_serpin.faa").read_text().split("\n")[1:])
+    (root / "dq.fa").write_text(f">dq\n{serpin}\n")
+    (root / "dqn.fa").write_text(f">dqn\n{back_translated(serpin)}\n")
     (root / "in").mkdir()
     for name in ("l_p3.lst", "pc.smp", "pe.smp", "pf.smp"):
         shutil.copyfile(PROFILES / name, root / "in" / name)
+    shutil.copyfile(GI_MASK_IN / "nucl.fa", root / "gm.fa")
+    shutil.copyfile(GI_MASK_IN / "dust_nucl.asnb", root / "gm.asnb")
     shutil.copytree(RPSBPROC / "data", root / "data")
     shutil.copyfile(RPSBPROC / "arch/three.asn", root / "three.asn")
 
@@ -150,6 +183,8 @@ def build_corpus(losat: str, root: Path) -> None:
         done = run(losat, shlex.split(words), root / where)
         if done.returncode != 0:
             sys.exit(f"corpus: `{line}` exited {done.returncode}: {done.stderr.decode(errors='replace')[-400:]}")
+    for suffix in PROFILE_FILES:
+        shutil.copyfile(DELTA / f"deltatest.{suffix}", root / f"dlt.{suffix}")
     # A version 4 database with its string-id ISAM index and no data file (line WQA D41).
     (root / "h4.nsd").unlink()
 

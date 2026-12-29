@@ -7,7 +7,9 @@
 // Files of the run and Additional options.
 import { computed, ref, watch } from 'vue';
 import type { Coordinator } from '../application/coordinator';
+import type { EngineDownloads } from '../application/engine-downloads';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
+import type { Store } from '../application/store';
 import type { ParameterField as Field } from '../domain/programs';
 import { changedMakeblastdbOptionsCount, toolValidationSummary } from '../domain/tool-argv';
 import { toolTakesValue, toToolParameterField } from '../domain/tools';
@@ -19,11 +21,16 @@ import ParameterField from './ParameterField.vue';
 import ParameterForm from './ParameterForm.vue';
 import ToolRunBar from './ToolRunBar.vue';
 import ToolRunFiles from './ToolRunFiles.vue';
+import { inListRow, useKeepFocus } from './useKeepFocus';
+import { useEngineWait } from './useEngineWait';
 import { useStore } from './useStore';
 
 const props = defineProps<{
   draft: MakeblastdbDraft;
   coordinator: Coordinator;
+  /** Whether the tab is shown: the tool panels stay in the page, hidden, while another tab is (AppView). */
+  shown?: boolean;
+  engineDownloads?: Store<EngineDownloads>;
 }>();
 
 const emit = defineEmits<{ submitted: [runId: string] }>();
@@ -35,6 +42,8 @@ const describeState = computed(() => {
   if (state.value.description !== undefined) return 'ready';
   return state.value.descriptionError === undefined ? 'loading' : 'failed';
 });
+/** What the form waits for of the engine, in the row of Run LOSAT that was pressed last, where its message goes. */
+const engineWait = useEngineWait('tool', props, () => describeState.value === 'loading');
 
 const summary = computed(() => state.value.description?.description || 'Application to create BLAST databases');
 
@@ -63,6 +72,21 @@ const dragging = ref(false);
 const inputFilesInput = ref<HTMLInputElement | null>(null);
 const dbFilesInput = ref<HTMLInputElement | null>(null);
 const dbFolderInput = ref<HTMLInputElement | null>(null);
+const fastaBox = ref<HTMLTextAreaElement | null>(null);
+const pasteTools = ref<HTMLElement | null>(null);
+const openInput = ref<HTMLButtonElement | null>(null);
+const inputList = ref<HTMLElement | null>(null);
+
+/**
+ * Clear goes as it empties the box, and an input's Remove with its row: the focus on Clear goes to the box, and on a
+ * Remove to the Remove of the file now in its place, else of the last file, else to Open FASTA files… (Open files…),
+ * and not to the page's body (WA2-AX-04).
+ */
+const inInputs = inListRow(inputList, 'button', () => openInput.value);
+useKeepFocus(
+  (focus) => (pasteTools.value?.contains(focus) === true ? () => fastaBox.value : inInputs(focus)),
+  (target) => target()?.focus(),
+);
 
 function picked(event: Event): File[] {
   const input = event.target as HTMLInputElement;
@@ -196,6 +220,7 @@ announceMessages(() => state.value.message);
           <div class="param-control fill">
             <textarea
               id="mk-fasta-input"
+              ref="fastaBox"
               rows="5"
               spellcheck="false"
               placeholder="Enter FASTA sequences"
@@ -203,7 +228,7 @@ announceMessages(() => state.value.message);
               data-testid="mk-fasta-input"
               @input="draft.setFastaPaste(($event.target as HTMLTextAreaElement).value)"
             />
-            <div v-if="state.fastaPaste !== ''" class="wm-paste-tools">
+            <div v-if="state.fastaPaste !== ''" ref="pasteTools" class="wm-paste-tools">
               <button type="button" class="link" data-testid="mk-fasta-clear" @click="draft.setFastaPaste('')">Clear</button>
             </div>
           </div>
@@ -215,7 +240,7 @@ announceMessages(() => state.value.message);
             <template v-else>Input files <OptionName class="flag" name="-in" /></template>
           </span>
           <div class="param-control dropzone">
-            <button type="button" data-testid="mk-open-input" @click="inputFilesInput?.click()">
+            <button ref="openInput" type="button" data-testid="mk-open-input" @click="inputFilesInput?.click()">
               {{ inputType === 'fasta' ? 'Open FASTA files…' : 'Open files…' }}
             </button>
             <input
@@ -233,7 +258,7 @@ announceMessages(() => state.value.message);
           </div>
         </div>
 
-        <ul v-if="state.inputFiles.length > 0" class="sources" data-testid="mk-input-list">
+        <ul v-if="state.inputFiles.length > 0" ref="inputList" class="sources" data-testid="mk-input-list">
           <li v-for="(entry, index) in state.inputFiles" :key="entry.key" class="source">
             <div class="source-head">
               <strong class="source-name" :data-testid="`mk-input-name-${index}`">{{ entry.name }}</strong>
@@ -262,6 +287,7 @@ announceMessages(() => state.value.message);
       :command-words="commandWords"
       :takes-value="takesValue"
       command-test-id="mk-command"
+      :engine-wait="messageBelow ? undefined : engineWait"
       @run="submit('top')"
     />
 
@@ -313,6 +339,7 @@ announceMessages(() => state.value.message);
           button-test-id="mk-run-losat-bottom"
           :command-words="commandWords"
           :takes-value="takesValue"
+          :engine-wait="messageBelow ? engineWait : undefined"
           @run="submit('bottom')"
         />
         <p v-if="state.message && messageBelow" class="error" data-testid="mk-message-bottom">{{ state.message.text }}</p>

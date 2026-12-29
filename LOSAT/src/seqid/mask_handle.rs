@@ -579,6 +579,14 @@ pub(crate) fn textseq_pack_prefix(text: &TextseqId) -> Option<&[u8]> {
     textseq_packed_split(acc).map(|(prefix_len, _)| &acc[..prefix_len])
 }
 
+/// Whether the handle of the accession of the text Seq-id `id` alone, of any version, is packed
+/// ([`mask_handle_packed`]), whatever else `id` holds.
+pub(crate) fn accession_packs(id: &ParsedSeqId) -> bool {
+    id.textseq()
+        .and_then(|text| text.accession.as_deref())
+        .is_some_and(|accession| textseq_packed_split(accession).is_some())
+}
+
 /// The tree and upper-case accession of a text Seq-id whose handle is not packed and has an
 /// accession, which NCBI's text tree keeps by its accession (`m_ByAcc`).
 ///
@@ -625,9 +633,9 @@ pub(crate) const TEXT_TREES: [u8; 10] = [4, 6, 7, 9, 13, 15, 16, 17, 18, 19];
 /// a packed accession goes to that tree's accessions alone and returns ([`blocks`]), which skips
 /// a `pir` or `prf` accession's match to an id of that name and nothing else (`eOnlyName`). The
 /// owner of that rule for makeblastdb's titles (`writedb::asn_defline`) and the scope's weak
-/// keys (`seqid::relation::weak_keys_with`); `seqid::relation::loaded_find` still tests a loaded
-/// sequence's own ids by the same rule on its own (`holds_unpacked_prefix`), which line RG-KB
-/// item 12i-d moves here.
+/// keys (`seqid::relation::weak_keys_with`), and of a loaded sequence's find
+/// (`seqid::relation::loaded_find`), which asks it of the sequence's own handles where the run's
+/// are not known (line RG-KB item 12i-d).
 ///
 /// [`blocks`]: UnpackedAccessions::blocks
 ///

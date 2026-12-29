@@ -1,0 +1,196 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastx",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qn test nucleotide query"
+                  }
+                }
+              },
+              user {
+                type str "ASN1_BlastDefLine",
+                data {
+                  {
+                    label str "ASN1_BlastDefLine",
+                    num 1,
+                    data oss {
+                      '30803080A0801A18716E2074657374206E75636C656F746964652071756572790000A1803080A080A1801A0751756572795F310000000000000000A280020100000000000000'H
+                    }
+                  }
+                }
+              },
+              title "qn test nucleotide query"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 300,
+              seq-data ncbi2na '3BF44A00A89C4F1351F60EB6A82F1F43D80C5005570F19
+D33AD4518FA93DB654E99FB3D70FBFE7381427039860E818F34FE4D29516935072315E9C690FA4
+0B4826B3CFD5E2629388D61AB3'H
+            }
+          }
+        }
+      },
+      subject database "in/db/6h_n",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 112240
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+{
+ type diags,
+ segs std {
+{
+ dim 2,
+ ids {
+ local str "Query_1",
+ local str "Query_1"
+ },
+ loc {
+ int {
+ from 0,
+ to 299,
+ strand plus,
+ id local str "Query_1"
+ },
+ int {
+ from 0,
+ to 299,
+ strand plus,
+ id local str "Query_1"
+ }
+ },
+ scores {
+ { id str "score", value int 600 },
+ { id str "blast_score", value int 600 },
+ { id str "e_value", value real { 1, 10, -50 } },
+ { id str "bit_score", value real { 200, 10, 0 } },
+ { id str "num_ident", value int 100 },
+ { id str "num_positives", value int 100 }
+ }
+ }
+ }
+ },
+{
+ type diags,
+ segs std {
+{
+ dim 2,
+ ids {
+ local str "Query_1",
+ local str "Query_1"
+ },
+ loc {
+ int {
+ from 0,
+ to 299,
+ strand minus,
+ id local str "Query_1"
+ },
+ int {
+ from 0,
+ to 299,
+ strand minus,
+ id local str "Query_1"
+ }
+ },
+ scores {
+ { id str "score", value int 590 },
+ { id str "blast_score", value int 590 },
+ { id str "e_value", value real { 1, 10, -50 } },
+ { id str "bit_score", value real { 200, 10, 0 } },
+ { id str "num_ident", value int 100 },
+ { id str "num_positives", value int 100 }
+ }
+ }
+ }
+ }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 673920",
+      "Effective search space used: 673920",
+      "Length adjustment: 12"
+    }
+  }
+}
+
+Blast4-archive ::= { request { body get-request-info { request-id "Error" } }, results { }, messages { :Blast-def-line { title "é" } } }

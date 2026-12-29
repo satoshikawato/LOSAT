@@ -12,3 +12,22 @@ export function siteChannel(name: string): BroadcastChannel | undefined {
     return undefined;
   }
 }
+
+/**
+ * Resolves once no tab holds the Web Lock `name` exclusively (a removal's own lock, infra/data/opfs-files.ts removeHeld):
+ * a request in shared mode, let go at once, so it is granted after the holder's release, whether it ended, failed, or
+ * its tab closed. The grant is held until this page runs it; it is of that lock alone, never of a store's lock, whose
+ * holders in shared mode are runs that read the copy. At once where the browser has no Web Locks or refuses them.
+ */
+export function lockReleased(name: string): Promise<void> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  if (typeof locks?.request !== 'function') return Promise.resolve();
+  try {
+    return locks.request(name, { mode: 'shared' }, () => undefined).then(
+      () => undefined,
+      () => undefined,
+    );
+  } catch {
+    return Promise.resolve();
+  }
+}

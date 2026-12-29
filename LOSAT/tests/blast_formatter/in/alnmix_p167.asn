@@ -1,0 +1,281 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qwrap protein query"
+                  }
+                }
+              },
+              title "qwrap protein query"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 900,
+              seq-data iupacna "CGTCCAACCCTATTTTTCTATCAGTTTAGAATTAAGCATCCAATCC
+TTGGTCCAGGTCGCGGACGCAGGCGATGTGTCTACACCGAATGCTCCTTTTAAGAAAAGCTCACACGTAGGGGATCAA
+CCGTTAACCTTCTAATCTATTGTCACATAACAAGTACCGTCAGGAGTCGATGGGGGACTGTGCGTTGGTCTAGCATGT
+AGGGGGTCGCCTCCCGTAATACTACACGAATTGACGAGAACGACAGCGGGAAGTCCGTCTAACAGCGCAAACCGGCTA
+ACCCGCTCCCTATGTTGTGCGGTCGTGCTCTTAGTAAGGGTACAACTCTAGAGGAGATCCTGGGTGACGAACGTGTCG
+CGATGGTGGTTTATTGCAGTGTTCCCAAGCCTGCAAATCGGAAACGGAACGGATCAACTTATCACGTAGTCAGATGCC
+ATGGGGATCCCATCGCATGTTGCCTACGCCCTCGCGATGCCTAGTGGAATTTATGCAAGGTACAATGAACCAAGGTGT
+CTGATTCATTTCACGGTATCGCGGATGACTTGCTAAGACTAACCTGCCTCTAGGATAATGGGAACTTTACAGCTTGTA
+TTTCACCTCGCCAGGACGTGCCTAACCACCTGTATGATTTTGTCGAAAGTAGGACATAAAAGCCGGGACCCGATACAA
+TGCGCAGGTCGGCAGAAGCGCACACGGTGGGCGTTCGAGAGGAGAATTCAACAGGCTCTTGTTTATGTTTACCCTTGC
+GGAGCTTGTGATCCGCCCCATCACGGACTAGAGACAAGGGGCACTAATTGTCAGTGGTCGTAACGCTATGCGGGTAAA
+TACCAATCCTTAAGGAGAGGGTCCAACTGAATGTACGTGTTTTATGTGTGGTTACAGAACAAACTTGCAGGGTC"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "Subject_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">swrap0 subject 0"
+                }
+              }
+            },
+            title "swrap0 subject 0"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 400,
+            seq-data ncbieaa "YRNKLGPLAEAIQVHWFFYEGKRRGWIPLQYQAGYAREFNREQKECDL
+GQMCQMCTAWFSFRFKSTPKMMWLMAHGPLGDLLCGSKWFYYRQFHVQMLCKTHWQTGRDYHDAEFKVHCQFSNWLQH
+APQQTLAQINRKDRECYRTGMHMFFNKGDATMRDTYCNCFSGFPGVNFNNCVMDHWSSMTGFWYYPSIVPAYYMNFET
+VEQEHCGFPGLEWMAVCSFLWAERYGQLKSQYMNDVSFNPQVFCDRPIPTMTGCFFVELCYNDTGVRHNCVIIIYTLN
+IGPDNGTNEPHCYQDIKFNYGPQDEKVPSYIFVWNGALKAWSSPEKRFTGWPAKFIFWLDDVASLSTPGRMHTQSNSY
+AFKLYLTFYLLVEIHGLQVWKEDGYSPCGPEWIDITQGFR"
+          }
+        },
+        {
+          id {
+            local str "Subject_2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">swrap1 subject 1"
+                }
+              }
+            },
+            title "swrap1 subject 1"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 400,
+            seq-data ncbieaa "HKAMKCMSKVKNGCAVLHLIMDHWLFATWDPGHIFNRMDARYDYPCLE
+QAYRVNWLRVIKEEVILWGDKHTQQQFEDIFTWFIAWVSKCYLVIPTYNMVQPMKEDCHDGGATTVAFITHFPPDTNV
+CLVDVVQELKQFTNLRCWLIVPDSEISDAPRDTAHYTYCIDMTINIHLFMKYRDNDKQGKFPHGFAEWYGMAMYAERK
+GWFAIKMNQVLQTKDDNHIQCNWIPADCPQHFDSMGHAARMHLDFVETTQGAPVMKLGMIEMDVRWSRNDENMMLMDY
+VYQLSILSIFVIENVTKPHWQIHCSWWVVVWNHITTHIIKPRIGDSWTEEIDLNICMWHKSLDLTHDDWHSYPVLQDW
+VWAGTWEIQVKLTEENSGYAPYVGFWDCWCCMSKCIEREL"
+          }
+        },
+        {
+          id {
+            local str "Subject_3"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">swrap2 subject 2"
+                }
+              }
+            },
+            title "swrap2 subject 2"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 400,
+            seq-data ncbieaa "WMSSCFGTRDHFVQLDFLFIPKTFAMQCRCTWNKTTKKRTSQAAGYLY
+APAWWSDPPTEWTNDTLEVAYMTYFRDQIRHYTLTQQACERGMKVIVWELLFKKKMSAAFFVKAFVAKRANGSPECDE
+KPERKQKSHWAEPGPLKALMHRSAFNDYSWKMRDVMFWVHYCVQADTERKSSHLVLWLYSTPLFKYTKKVTPADFKCL
+ELEPLIQWRWEWGQKSKKEKYYLNSTSGCPINNDGIDKGCMRDNKLHPCTFKAFYFRRWCRRDSCQSRQYGICNDANW
+FYWTQLDWYQQQNWSMDDQILVVWQDGQHMIYCMNINYGWFNIRCCSRNWSSQKPFAHDSEFWWIANPINLDWEDNVG
+PFMARGGTVTQIMLSIVVMHFNVIMLAWPDVNPSDFSSVV"
+          }
+        },
+        {
+          id {
+            local str "Subject_4"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">swrap3 subject 3"
+                }
+              }
+            },
+            title "swrap3 subject 3"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 400,
+            seq-data ncbieaa "GFKVACAKVKHIMDSRKKQNRYIRTYPMSEHTKETFAFGYMLCFQHLQ
+TEGIWSVGIMNYGNEINASVVDTGQAGRKILSGLCFIDDNYQGLVLTCNRIEPRASERHPIGLFVDMQDTQKEIERGL
+AVRDLKFPSVSNNCQFMNFLWQDQLNYCIGSPNGNFMAQLGQSIFAPQHTMSETGDCLNCFHQHIMWQVTQHPMGFKV
+PYPPEWNGGCLMLHPCINFTTMDQLILTAEQDISTHIWKREPKKTNDWHQKWIWYWFNFWDCELWFCKMNEFWPTPGN
+GPHFYHLDPIGHRYWAIGPAAPVYTWIIFIYFSQKDLFEHVYDIDVFNVLRQGTWNDVHHFIKPVAMGDFICNRNRKP
+FYQYADSHMKNVHKVLGLYHGMSNVYWVLCRNSCGNDDMG"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 115600
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 900
+          },
+          {
+            id str "blast_score",
+            value int 900
+          },
+          {
+            id str "e_value",
+            value real { 1, 10, -150 }
+          },
+          {
+            id str "bit_score",
+            value real { 45, 10, 1 }
+          },
+          {
+            id str "num_ident",
+            value int 9
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 5,
+          ids {
+            local str "Query_1",
+            local str "Subject_1"
+          },
+          starts {
+            0,
+            0,
+            3,
+            -1,
+            7,
+            3,
+            -1,
+            4,
+            8,
+            5
+          },
+          lens {
+            3,
+            4,
+            1,
+            1,
+            1
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 329327509389097, 10, -15 },
+        k { 142322650174266, 10, -15 },
+        h { 530070301958965, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 115600",
+      "Effective search space used: 115600",
+      "Length adjustment: 30"
+    }
+  }
+}

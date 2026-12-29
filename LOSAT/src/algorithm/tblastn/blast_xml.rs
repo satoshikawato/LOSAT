@@ -189,8 +189,11 @@ pub(super) fn query_stats(
 // (made after the others) take a copy of their own.
 /// The `QueryText` of query `q_idx` of the call (`reports` written, `holds_back`: whether every
 /// document holds back the last query's report) with its `messages`: its labelled text when no
-/// written result shows its names (`query_batch::names_unshown_in`), else its names' text.
+/// written result shows its names (`query_batch::names_unshown_in`), else its names' text, whose
+/// title is that of the whole PSSM's query Bioseq of `-in_pssm` where it holds more than its
+/// title (`titles`, `names::query_text_with_titles`).
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn query_text_of(
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     reports: usize,
@@ -199,6 +202,7 @@ fn query_text_of(
     query: &FastaRecord,
     hitlist: &KappaResultHitList,
     messages: &[String],
+    titles: Option<&crate::report::defline::BioseqTitles>,
 ) -> Result<QueryText> {
     let has_hits = hitlist
         .lists()
@@ -212,7 +216,7 @@ fn query_text_of(
             has_hits,
         ));
     }
-    names::query_text(
+    names::query_text_with_titles(
         PROGRAM,
         query.local_id.as_bytes(),
         query.warning_id(),
@@ -220,6 +224,7 @@ fn query_text_of(
         query.seq_loc_believed(),
         query.title(),
         true,
+        titles,
         messages,
         has_hits,
     )
@@ -274,6 +279,10 @@ pub(super) fn prepare(
         holds_back,
         crate::blastinput::query_batch::held_start_of(scopes, query_records.len()),
     );
+    // The titles of the whole PSSM's query Bioseq of `-in_pssm` (the run's one query).
+    let titles = pssm.and_then(|psi| {
+        crate::report::query_bioseq::QuerySource::titles_of(psi.query_source.as_deref())
+    });
     let mut texts = query_records[..reports]
         .iter()
         .zip(hitlists)
@@ -287,24 +296,31 @@ pub(super) fn prepare(
                 values.filtered_empty && !query_batch_skipped[q_idx],
             );
             query_text_of(
-                scopes, reports, holds_back, q_idx, query, hitlist, &messages,
+                scopes, reports, holds_back, q_idx, query, hitlist, &messages, titles,
             )
         })
         .collect::<Result<Vec<_>>>()?;
     // A query whose ids repeat an earlier record's has the messages of that record's Bioseq
     // (`query_warnings::messages_of`), set after the others.
+    let identity = crate::report::query_warnings::IdentityReset::of_call(
+        values.identity_warned,
+        query_validity,
+        query_batch_skipped.first() == Some(&true),
+        scopes,
+        |query| query_records[query].seq().is_empty(),
+    );
     for (q_idx, repeat) in crate::blastinput::query_batch::call_repeats(scopes, reports) {
         let messages = messages_of(
             query_records[q_idx].seq(),
             QueryRead::Protein,
             Some(repeat),
             query_validity[q_idx],
-            q_idx < values.identity_warned,
+            identity.filter(|_| q_idx < values.identity_warned),
             values.filtered_empty && !query_batch_skipped[q_idx],
         );
         let (query, hitlist) = (&query_records[q_idx], &hitlists[q_idx]);
         texts[q_idx] = query_text_of(
-            scopes, reports, holds_back, q_idx, query, hitlist, &messages,
+            scopes, reports, holds_back, q_idx, query, hitlist, &messages, titles,
         )?;
     }
     // The names of the subjects with hits, made once each.
@@ -662,8 +678,8 @@ impl PreparedXml {
                 let hits = hit_ranges(
                     lists,
                     |list| (!list.hsps.hsps.is_empty()).then_some(list.oid as usize),
-                    |previous, rank| {
-                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, previous, rank)
+                    |first, rank| {
+                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, first, rank)
                     },
                 );
                 for range in hits {

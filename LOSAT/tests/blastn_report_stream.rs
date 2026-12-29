@@ -385,6 +385,56 @@ fn reports_before(
     }
 }
 
+/// `on`'s outfmt 7 report where a batch after the first stops in its rows, as NCBI's does (an
+/// empty Bioseq handle, line DBID item pdbblank): the report of the batches before (`eight`'s,
+/// the search of the queries before without hits, up to its `# BLAST processed ` line) and then
+/// what the stopped batch writes, the report of a search of its queries alone (`alone`, which
+/// stops the same way: `off`'s exit status and standard error). Its standard error is `off`'s
+/// after the beginning of `eight`'s, as in `reports_before`.
+fn stopped_after_batches_before(what: &str, off: &Run, on: &Run, eight: &Run, alone: &Run) {
+    let tail: &[u8] = b"# BLAST processed ";
+    let end = eight
+        .report
+        .windows(tail.len())
+        .rposition(|window| window == tail)
+        .unwrap_or_else(|| panic!("{what}: the eight's last line\n{eight:?}"));
+    assert_eq!(
+        alone.status, off.status,
+        "{what}: the queries alone\n{alone:?}"
+    );
+    assert_eq!(
+        alone.stderr,
+        off.stderr,
+        "{what}: the queries alone: standard error\n{}\n{}",
+        String::from_utf8_lossy(&alone.stderr),
+        String::from_utf8_lossy(&off.stderr)
+    );
+    assert!(
+        !alone.report.is_empty()
+            && !alone
+                .report
+                .windows(tail.len())
+                .any(|window| window == tail),
+        "{what}: the queries alone: the rows before the stop\n{}",
+        String::from_utf8_lossy(&alone.report)
+    );
+    let mut want = eight.report[..end].to_vec();
+    want.extend_from_slice(&alone.report);
+    assert!(
+        on.report == want,
+        "{what}: the reports of the batches before and the stopped batch's rows\n{}\n{}",
+        String::from_utf8_lossy(&on.report),
+        String::from_utf8_lossy(&want)
+    );
+    let head = &on.stderr[..on.stderr.len() - off.stderr.len()];
+    assert!(
+        eight.stderr.starts_with(head),
+        "{what}: the warnings of the batches before\n{}\n{}",
+        String::from_utf8_lossy(head),
+        String::from_utf8_lossy(&eight.stderr)
+    );
+}
+
 /// Every task, outfmt 0, 6 and 7, 1 and 4 threads: the off bytes, with every batch written by
 /// the loop and the warnings of the reader and of the invalid queries on standard error.
 #[test]
@@ -1086,7 +1136,8 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         ("nord_v5", "nord_qall.fna", "gnl|BL_ORD_ID|3", 1),
         ("nlook_v5", "nlook_qall.fna", "lcl|300", 4),
     ] {
-        let queries = hits_late(&dir, &ids(queries));
+        let hit_queries = ids(queries);
+        let queries = hits_late(&dir, &hit_queries);
         let path = ids(db);
         let mut args = [
             "-task",
@@ -1109,14 +1160,27 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         args[3] = nohit;
         let (eight, _) = same_two(&what, &args, threads, &extra, None);
         assert_eq!(eight.status, Some(0), "{what}: {eight:?}");
-        reports_before(
-            &what,
-            &off,
-            &on,
-            &eight.report,
-            &eight.stderr,
-            Some(("# Query: ", 8)),
-        );
+        if db == "nlook_v5" {
+            // `lcl|300` (record 5): the lookup gives record 4 (`bbs|300`) first, which NCBI's
+            // data loader does not keep, so the Bioseq handle is empty (line DBID item
+            // pdbblank): the third batch writes NCBI's bytes up to the stop at its `saccver`
+            // (the rows of records 1 and 0, then `nlookq5\t`), which a search of its queries
+            // alone writes too.
+            args[3] = hit_queries.as_str();
+            let mut with = extra.to_vec();
+            with.push(SWITCH);
+            let alone = blastn(&args, threads, &with, None);
+            stopped_after_batches_before(&what, &off, &on, &eight, &alone);
+        } else {
+            reports_before(
+                &what,
+                &off,
+                &on,
+                &eight.report,
+                &eight.stderr,
+                Some(("# Query: ", 8)),
+            );
+        }
         assert!(batches >= 2, "{what}");
     }
     // `-parse_deflines`: the same queries under ids of their own stream; under their own ids (the

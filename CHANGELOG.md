@@ -7,7 +7,7 @@ pull request, until a release moves them into its list of changes.
 
 ## [Unreleased]
 
-## [v0.2.0] - 2026-12-20
+## [v0.2.0] - 2026-12-22
 
 LOSAT v0.2.0 expands v0.1.0 (FASTA-only `blastn`, `blastp`, and `tblastx`) to the local search
 programs and database utilities of NCBI BLAST+ 2.17.0, and `rpsbproc`, in one `losat` executable

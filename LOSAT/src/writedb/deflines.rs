@@ -9,7 +9,9 @@ use super::bioseq::{Bioseq, ParsedIds};
 use super::fasta_source::{fasta_reader_fasta, post_seq_id_warning, Warn};
 use crate::report::serial::asn_input::{Input, Names, R};
 use crate::report::serial::asn_text_reader::SliceSource;
-use crate::report::serial::asn_types::read::{ObjectStream, TypedReader};
+use crate::report::serial::asn_types::read::{
+    Classes, NoClasses, ObjectStream, PostSink, TypedReader,
+};
 use crate::report::serial::asn_types::seq_id::read_seq_id;
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::{Post, ReadError, Value, M};
@@ -325,12 +327,14 @@ pub(crate) struct DecodedBinaryDeflines {
 // NCBI reference (598d8ae6): c++/src/objects/blastdb/blastdb.asn:32-47
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:722-733,777-808
 /// Decodes `Blast-def-line-set` from `header` through the single shared table-driven BER reader
-/// (`report::serial::asn_types`), using `names` for stream refusal wording.
-pub(crate) fn decode_binary_deflines_with_names(
+/// (`report::serial::asn_types`), using `names` for stream refusal wording, with the program's
+/// registry of classes `classes` (`read::Classes`: makeblastdb's, which its entries built).
+pub(crate) fn decode_binary_deflines_with_names<C: Classes>(
     header: &[u8],
     names: Names,
+    classes: C,
 ) -> (Result<DecodedBinaryDeflines, ReadError>, Vec<Post>) {
-    let (mut decoded, posts) = ObjectStream::binary(SliceSource::new(header), names)
+    let (mut decoded, posts) = ObjectStream::binary_with(SliceSource::new(header), names, classes)
         .read_typed(named::BLAST_DEF_LINE_SET, read_defline_set);
     if let Ok(ref mut inner) = decoded {
         inner.set.utf8 = posts.iter().any(|post| matches!(post, Post::Utf8Tag(_)));
@@ -338,12 +342,15 @@ pub(crate) fn decode_binary_deflines_with_names(
     (decoded, posts)
 }
 
-/// Decodes `Blast-def-line-set` from `header` with `Names::BINARY_DEFLINES`.
+/// Decodes `Blast-def-line-set` from `header` with `Names::BINARY_DEFLINES` (makeprofiledb's, with
+/// no registry of classes).
 fn decode_binary_deflines(header: &[u8]) -> (Result<DecodedBinaryDeflines, ReadError>, Vec<Post>) {
-    decode_binary_deflines_with_names(header, Names::BINARY_DEFLINES)
+    decode_binary_deflines_with_names(header, Names::BINARY_DEFLINES, NoClasses)
 }
 
-fn read_defline_set<I: Input>(r: &mut TypedReader<I>) -> R<DecodedBinaryDeflines> {
+fn read_defline_set<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+) -> R<DecodedBinaryDeflines> {
     let mut deflines = Vec::new();
     let mut null_defline = false;
     let mut null_seqids = Vec::new();
@@ -369,8 +376,8 @@ fn read_defline_set<I: Input>(r: &mut TypedReader<I>) -> R<DecodedBinaryDeflines
     })
 }
 
-fn read_defline<I: Input>(
-    r: &mut TypedReader<I>,
+fn read_defline<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
     ty: u16,
     defline_idx: usize,
     null_seqids: &mut Vec<(usize, usize)>,
@@ -400,7 +407,10 @@ fn read_defline<I: Input>(
     Ok(defline)
 }
 
-fn read_int4_list<I: Input>(r: &mut TypedReader<I>, ty: u16) -> R<Vec<i32>> {
+fn read_int4_list<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+    ty: u16,
+) -> R<Vec<i32>> {
     let mut values = Vec::new();
     r.list(ty, |r, element| {
         if let Some(ty) = element {
@@ -498,7 +508,7 @@ fn object_id_number(value: &Value) -> Option<i64> {
 }
 
 /// The `Object-id` `value`'s `str`, when it is that variant.
-fn object_id_str(value: &Value) -> Option<&[u8]> {
+pub(crate) fn object_id_str(value: &Value) -> Option<&[u8]> {
     match value {
         Value::Choice(index, text) if *index == member::object_id::STR.at => match text.as_ref() {
             Value::Str(text) => Some(text),
@@ -539,6 +549,39 @@ pub(crate) fn descr_taxids(descr: &[Seqdesc]) -> Vec<i32> {
         }
     }
     taxids
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:245-281
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:601-603,654-669
+/// The taxonomy that NCBI's tables read from the descriptors `descr` of a Bioseq without
+/// Blast-def-lines (a query Bioseq that the scope finds for a database sequence): `staxid` is
+/// `sequence::GetTaxId`, the taxid (`COrg_ref::GetTaxId`, the first `taxon` tag whose tag is an
+/// `id`, else 0) of the organism of the first `source` or `org` descriptor; `staxids` the
+/// non-zero taxids of each `source` descriptor's organism, then of each `org` descriptor
+/// (`x_SetTaxInfoAll`), sorted, each once.
+pub(crate) fn descr_taxonomy(descr: &[Seqdesc]) -> crate::report::tabular::TabularTaxonomy {
+    fn source_org(descriptor: &Seqdesc) -> Option<&Value> {
+        seqdesc_variant(descriptor, member::seqdesc::SOURCE)?.member(member::biosource::ORG.index())
+    }
+    fn org(descriptor: &Seqdesc) -> Option<&Value> {
+        seqdesc_variant(descriptor, member::seqdesc::ORG)
+    }
+    let taxid = descr
+        .iter()
+        .find_map(|descriptor| source_org(descriptor).or_else(|| org(descriptor)))
+        .and_then(|org| org_taxids(org).next())
+        .unwrap_or(0);
+    let taxids: std::collections::BTreeSet<i32> = descr
+        .iter()
+        .filter_map(source_org)
+        .chain(descr.iter().filter_map(org))
+        .filter_map(|org| org_taxids(org).next())
+        .filter(|&taxid| taxid != 0)
+        .collect();
+    crate::report::tabular::TabularTaxonomy {
+        taxid,
+        taxids: taxids.into_iter().collect(),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqfeat/Org_ref.cpp:71-90
@@ -602,6 +645,152 @@ fn binary_header(descr: &[Seqdesc]) -> Result<Option<&[u8]>, BioseqDeflinesError
         }
     }
     Ok(None)
+}
+
+/// Why the formatters get no definition lines from a request Bioseq's `ASN1_BlastDefLine` user
+/// object ([`request_deflines_field`], [`decode_request_deflines`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RequestDeflinesError {
+    /// NCBI's serial reader throws on the octets (a stream that it stops on, or a line without
+    /// its mandatory Seq-ids), where a report reads the lines: outfmt 5, XML2 and JSON write their
+    /// `catch`'s names of the subject (`SubjectNames::of_bioseq_deflines`); LOSAT's other reports
+    /// refuse the subject (`refusal`).
+    Throws,
+    /// Octets that LOSAT does not read as NCBI does, or that NCBI crashes on: LOSAT's reason.
+    Refused(&'static str),
+}
+
+impl RequestDeflinesError {
+    /// LOSAT's reason for refusing the subject in a report that writes no `catch` of a throw.
+    pub(crate) fn refusal(self) -> &'static str {
+        match self {
+            Self::Throws => "whose definition lines NCBI BLAST+'s reader throws on",
+            Self::Refused(what) => what,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1259
+/// `CSeqDB::ExtractBlastDefline` of a request's Bioseq (`s_ExtractBlastDefline`) past the walk of
+/// its descriptors: the octet strings `data` that [`request_deflines_field`] found, joined
+/// (`s_OssToDefline`) and decoded as a `Blast-def-line-set`. The formatters' rule differs from
+/// `binary_header`'s (`x_GetBioseqBinaryHeader` of makeblastdb): the field's label is not checked
+/// and every octet string is read, not the first. `Err` where NCBI's reader throws on the octets
+/// (`RequestDeflinesError::Throws`) and where LOSAT does not read them as NCBI does: a line or
+/// Seq-id stated as `NULL`, octets that NCBI's reader posts a message about (a title byte that it
+/// replaces, a `UTF8String` tag), lines none of which holds a Seq-id. A set without a line is
+/// `Ok`: each formatter writes it as NCBI does where a Bioseq has no definition lines, outfmt 5
+/// with an empty `Hit_id`. Bytes after a whole set are not read (`CObjectIStreamAsnBinary` reads
+/// one object). A report decodes the object only where it reads the lines
+/// (`blast_formatter::tabular::BioseqRecords::of`,
+/// `blast_formatter::structured::bioseq_subject_names`).
+pub(crate) fn decode_request_deflines(data: &Value) -> Result<DeflineSet, RequestDeflinesError> {
+    let mut octets = Vec::new();
+    if let Value::List(strings) = data {
+        for string in strings {
+            if let Value::Octets(bytes) = string {
+                octets.extend_from_slice(bytes);
+            }
+        }
+    }
+    let (decoded, posts) = decode_binary_deflines(&octets);
+    match decoded {
+        Ok(decoded) if decoded.null_defline || !decoded.null_seqids.is_empty() => Err(
+            RequestDeflinesError::Refused("whose definition lines hold a NULL line or Seq-id"),
+        ),
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
+        // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1869
+        // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:306-308
+        // NCBI's reader posts a message and goes on: at each read of a title byte that it
+        // replaces (803.7), once per process for a `UTF8String` tag (803.10). blast_formatter
+        // writes neither message: on this path it refuses both. On the database path it refuses
+        // a header that holds a UTF8String in every format that reads the database's headers
+        // (`tabular::database_sequence_of`; all but outfmt 8, 9, 11 and 12, which NCBI also
+        // writes without reading them) and a replaced title byte in outfmt 0 to 4 and 18
+        // (`check_reported_title`); outfmt 5, 6, 7, 10, 15 and 16 are written without NCBI's
+        // 803.7 messages (13, 14 and 17 not probed).
+        Ok(_) if !posts.is_empty() => Err(RequestDeflinesError::Refused(
+            "whose definition lines NCBI BLAST+'s reader posts a message about",
+        )),
+        // A set without a line is the writers' (`DeflineSet` of no line: NCBI's branch of a
+        // Bioseq without definition lines, outfmt 5's empty `Hit_id`).
+        Ok(decoded)
+            if !decoded.set.deflines.is_empty()
+                && decoded
+                    .set
+                    .deflines
+                    .iter()
+                    .all(|defline| defline.ids.is_empty()) =>
+        {
+            Err(RequestDeflinesError::Refused(
+                "whose definition lines hold no Seq-id",
+            ))
+        }
+        Ok(mut decoded) => {
+            strip_empty_lists(&mut decoded.set);
+            Ok(decoded.set)
+        }
+        Err(_) => Err(RequestDeflinesError::Throws),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
+/// The `oss` data of the `ASN1_BlastDefLine` user object of the request's Bioseq `bioseq` that
+/// `CSeqDB::ExtractBlastDefline` deserializes (`s_ExtractBlastDefline`): the first user
+/// descriptor of type string `ASN1_BlastDefLine` whose first field is an `oss`, the field's label
+/// unread. The one walk of that rule: the blast_formatter scope makes it at the first ask for a
+/// Bioseq and keeps what it finds (`tabular::ScopeBioseqs::deflines_field`), which
+/// [`decode_request_deflines`] decodes. `None` where the Bioseq has no such object; `Err` where
+/// LOSAT refuses the walk itself: a descriptor stated as `NULL` before the object (NCBI reads it
+/// through a null reference) and an object without fields (NCBI reads its first field past the
+/// end of the list).
+pub(crate) fn request_deflines_field(
+    bioseq: &Value,
+) -> Option<Result<&Value, RequestDeflinesError>> {
+    let descr = bioseq.member(member::bioseq::DESCR.index());
+    let Some(Value::List(descr)) = descr else {
+        return None;
+    };
+    for descriptor in descr {
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1245
+        // `(*iter)->IsUser()` reads every descriptor before the object, a `NULL` one too.
+        let Value::Choice(index, object) = descriptor else {
+            return Some(Err(RequestDeflinesError::Refused(
+                "whose descriptors hold one stated as NULL, which NCBI BLAST+ reads through a \
+                 null reference",
+            )));
+        };
+        if *index != member::seqdesc::USER.at {
+            continue;
+        }
+        if object
+            .member(member::user_object::TYPE.index())
+            .and_then(object_id_str)
+            != Some(ASN_DEFLINE_OBJ_LABEL)
+        {
+            continue;
+        }
+        let Some(Value::List(fields)) = object.member(member::user_object::DATA.index()) else {
+            continue;
+        };
+        // NCBI reads the first field of an object without fields past the end of its list
+        // (`usf.front()`; the `_ASSERT` is not in release builds): BLAST+ 2.17.0 crashes.
+        let Some(field) = fields.first() else {
+            return Some(Err(RequestDeflinesError::Refused(
+                "whose ASN1_BlastDefLine user object has no field, which NCBI BLAST+ reads past \
+                 the end of its list",
+            )));
+        };
+        let Some(Value::Choice(index, data)) = field.member(member::user_field::DATA.index())
+        else {
+            continue;
+        };
+        if *index != member::user_field::data::OSS.at {
+            continue;
+        }
+        return Some(Ok(data.as_ref()));
+    }
+    None
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:560-589

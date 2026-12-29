@@ -2,11 +2,12 @@
 // The status of a run that has not finished, on its own results page (NCBI's "Status:
 // Searching" page while a job runs): its phase and elapsed time (not progress by query, DW-5),
 // what it waits for, and its Cancel. The run's record (engine path, threads, phases) is in Run
-// details once it completes. A tool run also shows how much of its input it has read. A screen
-// reader is told the phase when it changes (not the elapsed time, the input read, or the phase of a
+// details once it completes. A run that waits for the engine's files shows how much of them came, and
+// a tool run how much of its input it has read. A screen reader is told the phase when it changes, and
+// once that the engine downloads (not the elapsed time, the bytes, the input read, or the phase of a
 // run that the page just shows, unless it waits for another run: that says why it has not started);
 // a run that ends is told by run-announcements.ts.
-import { computed, onBeforeUnmount, onBeforeUpdate, onUnmounted, onUpdated, ref, watch, watchEffect } from 'vue';
+import { computed, onUnmounted, ref, watch, watchEffect } from 'vue';
 import type { AnyRunView, Coordinator } from '../application/coordinator';
 import { isToolRun } from '../application/run-kept';
 import { isTerminal, type RunStatus } from '../domain/run';
@@ -14,7 +15,8 @@ import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatDuration } from './format';
 import LosatLoader from './LosatLoader.vue';
-import { inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
+import { DOWNLOADING_ENGINE, engineDownloadWords, inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{ coordinator: Coordinator; run: AnyRunView; runs: readonly AnyRunView[] }>();
@@ -51,15 +53,30 @@ const inputRead = computed(() => {
   return isToolRun(run) && run.status === 'running' && run.inputRead !== undefined ? inputReadWords(run.inputRead) : undefined;
 });
 
+/** How much came of the engine's files, while the run waits for their download. */
+const engineDownload = computed(() => {
+  const { status, engineDownload: progress } = props.run;
+  return status === 'preparing' && progress !== undefined ? engineDownloadWords(progress) : undefined;
+});
+/** What the line says beside the time: a run waits for the engine before it reads its input. */
+const more = computed(() => {
+  if (engineDownload.value !== undefined) return { id: 'run-status-download', words: engineDownload.value };
+  return inputRead.value === undefined ? undefined : { id: 'run-status-input', words: inputRead.value };
+});
+watch([() => props.run.snapshot.runId, () => engineDownload.value !== undefined], ([runId, downloads], [before]) => {
+  if (downloads && runId === before) announce(DOWNLOADING_ENGINE);
+});
+
 /** Until it ends: a run whose results the Data worker does not commit can be ended too (line WQA's sweep, D2). */
 const cancellable = (run: AnyRunView) => !isTerminal(run.status);
 
 const app = useStore(props.coordinator.state);
 /**
- * What has the engine while this run waits (runs, and the outputs made from runs' archives, take it one at a time;
- * `waitingFor`): `Waiting for run 3`, or `Waiting for outfmt 5 of run 3`.
+ * What has the engine while this run waits (runs, the outputs made from runs' archives and the self-test take it one at a
+ * time; `waitingFor`): `Waiting for run 3`, `Waiting for outfmt 5 of run 3`, `Waiting for the sequences
+ * of run 3` or `Waiting for the self-test`.
  */
-const waiting = computed(() => (props.run.status === 'queued' ? waitingFor(props.runs, app.value.formats) : undefined));
+const waiting = computed(() => (props.run.status === 'queued' ? waitingFor(props.runs, app.value.formats, app.value.letters, app.value.selfTest) : undefined));
 /** A run of a group shows the group's cancel while another of its runs can still be cancelled. */
 const groupCancellable = computed(() => {
   const group = props.run.snapshot.group;
@@ -77,15 +94,7 @@ watch(
   { immediate: true },
 );
 
-const hasFocus = () => root.value?.contains(document.activeElement) === true;
-let focusInside = false;
-onBeforeUpdate(() => (focusInside = hasFocus()));
-onUpdated(() => {
-  if (focusInside && !hasFocus() && (document.activeElement === null || document.activeElement === document.body)) emit('focus-lost');
-});
-onBeforeUnmount(() => {
-  if (hasFocus()) emit('focus-lost');
-});
+useKeepFocus(root, () => emit('focus-lost'), { unmount: true });
 
 const phaseTimes = computed(() => {
   const { startedAt, phaseTimes: times } = props.run.record;
@@ -102,10 +111,11 @@ const phaseTimes = computed(() => {
     <p class="run-status-line">
       <span class="muted">Status:</span>
       <span class="phase" data-testid="run-status-phase"><LosatLoader v-if="!isTerminal(run.status)" />{{ phase }}</span>
-      <!-- One item of the line, so that a narrow screen never starts a line with the "·". -->
-      <span v-if="elapsed" class="elapsed muted">
+      <!-- What comes beside the time while the run goes on takes a row of its own under a narrow line, without the "·", and
+           never moves Cancel (.run-status-more). -->
+      <span v-if="elapsed" class="elapsed muted run-status-time">
         <span data-testid="run-status-elapsed">{{ elapsed }}</span>
-        <template v-if="inputRead"> · <span data-testid="run-status-input">{{ inputRead }}</span></template>
+        <template v-if="more"><span class="run-status-dot"> · </span><span class="run-status-more" :data-testid="more.id">{{ more.words }}</span></template>
       </span>
       <span class="run-status-actions">
         <button v-if="groupCancellable" type="button" class="link" data-testid="run-status-cancel-group" @click="coordinator.cancelGroup(run.snapshot.group!.groupId)">

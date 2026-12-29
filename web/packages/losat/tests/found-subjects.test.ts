@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { withFoundSubjects } from '../src/domain/dataset.ts';
+import { recordIds, shownId, shownIdList, withFoundSubjects } from '../src/domain/dataset.ts';
 import { ABI_VERSION, EngineCallError, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { compileReactor, instantiateSerial } from '../src/infra/reactor/instance.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
@@ -54,20 +54,27 @@ function fakeRun(responses: readonly string[], status = 0) {
 
 describe('the subjects that a run found as queries', () => {
   it('replace the IDs read before the search, and only those, and give their letters', () => {
-    const read = { query: ['KCW91004.1'], subject: ['kco1', 'KCW91004', 'kcb3'] };
+    const read = { query: recordIds(['KCW91004.1']), subject: recordIds(['kco1', 'KCW91004', 'kcb3']) };
     const shown = withFoundSubjects(read, [{ index: 1, shownId: 'KCW91004.1', length: 960 }]);
-    expect(shown).toEqual({ query: ['KCW91004.1'], subject: ['kco1', 'KCW91004.1', 'kcb3'], subjectLengths: { 1: 960 } });
-    expect(read.subject[1]).toBe('KCW91004');
+    expect(shownIdList(shown, 'query')).toEqual(['KCW91004.1']);
+    expect(shownIdList(shown, 'subject')).toEqual(['kco1', 'KCW91004.1', 'kcb3']);
+    expect(shown.subjectLengths).toEqual({ 1: 960 });
+    // A query record has its own ID whatever subject of its index was found; a record that is not there has none.
+    expect(shownId(withFoundSubjects(read, [{ index: 0, shownId: 'x', length: 1 }]), 'query', 0)).toBe('KCW91004.1');
+    expect(shownId(shown, 'subject', 3)).toBeUndefined();
+    // A second answer adds to the first.
+    expect(shownIdList(withFoundSubjects(shown, [{ index: 2, shownId: 'y', length: 5 }]), 'subject')).toEqual(['kco1', 'KCW91004.1', 'y']);
+    expect(shownIdList(read, 'subject')).toEqual(['kco1', 'KCW91004', 'kcb3']);
     expect(read).not.toHaveProperty('subjectLengths');
     expect(withFoundSubjects(read, [])).toBe(read);
     expect(() => withFoundSubjects(read, [{ index: 3, shownId: 'x', length: 1 }])).toThrow(/found subject 3, which is no record of its subject/);
   });
 
   it('come from the found response of the run (ABI v2 §9), none without one', () => {
-    expect(fakeRun([]).run(['blastn'], 1, 2, () => undefined)).toEqual([]);
+    expect(fakeRun([]).run(['blastn'], 1, 2, () => undefined)).toEqual({ found: [] });
     // A response arrives in chunks of at most 1 MiB, which the host joins.
-    const found = fakeRun(['{"subjects":[{"index":6,', '"shown_id":"KCW91004.1","length":960}]}']).run(['blastn'], 1, 2, () => undefined);
-    expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1', length: 960 }]);
+    const response = fakeRun(['{"subjects":[{"index":6,', '"shown_id":"KCW91004.1","length":960}]}']).run(['blastn'], 1, 2, () => undefined);
+    expect(response).toEqual({ found: [{ index: 6, shownId: 'KCW91004.1', length: 960 }] });
     for (const malformed of [
       '{}',
       '{"subjects":[{"index":-1,"shown_id":"a","length":1}]}',
@@ -82,6 +89,18 @@ describe('the subjects that a run found as queries', () => {
   });
 });
 
+describe("the database response of a run of -db (ABI v2 §9, version 22)", () => {
+  it("says whether the run's list restricted the database, and nothing else", () => {
+    expect(fakeRun(['{"list_applied":true}']).run(['blastp'], 1, 0, () => undefined)).toEqual({ found: [], databaseListApplied: true });
+    expect(fakeRun(['{"list_applied":', 'false}']).run(['blastp'], 1, 0, () => undefined)).toEqual({ found: [], databaseListApplied: false });
+    // An engine that sent no response gives no answer on the list.
+    expect(fakeRun([]).run(['blastp'], 1, 0, () => undefined)).not.toHaveProperty('databaseListApplied');
+    for (const malformed of ['{"list_applied":1}', '{"list_applied":"true"}', '{"list_applied":null}']) {
+      expect(() => fakeRun([malformed]).run(['blastp'], 1, 0, () => undefined), malformed).toThrow(EngineCallError);
+    }
+  });
+});
+
 describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, on the serial reactor', () => {
   it("names the subject as every row of outfmt 6 does (NCBI's db.x76.blastn.weak_unver.p2.f6)", async () => {
     const { module } = await compileReactor(readFileSync(join(REACTORS!, 'losat-web-serial.wasm')));
@@ -89,15 +108,17 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     const argv = ['blastn', '-query', 'q', '-subject', 's', '-evalue', '1e-10', '-parse_deflines', '-num_threads', '1'];
     const fixture = (path: string) => readFileSync(join(LOSAT, path));
     const inputs = abi.registerInputs(argv, fixture('tests/db_search/x76/qnn_weak_unver_2.fna'), fixture('tests/db_search/x76/kcn.fa'));
-    expect(inputs.shownIds.subject[6]).toBe('KCW91004');
+    expect(shownId(inputs.shownIds, 'subject', 6)).toBe('KCW91004');
     const streams = new Map<number, Uint8Array[]>();
-    const found = abi.run(argv, inputs.query!.handle, inputs.subject!.handle, (stream, bytes) => {
+    const { found, ...rest } = abi.run(argv, inputs.query!.handle, inputs.subject!.handle, (stream, bytes) => {
       streams.set(stream, [...(streams.get(stream) ?? []), bytes.slice()]);
     });
+    // A run of -subject: no database response.
+    expect(rest).toEqual({});
     abi.release(inputs.query!.handle);
     abi.release(inputs.subject!.handle);
     expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1', length: 960 }]);
-    expect(inputs.subject!.records[6]!.length).toBe(360);
+    expect(inputs.subject!.records.lengths[6]).toBe(360);
     const shown = withFoundSubjects(inputs.shownIds, found);
     const text = (stream: number) => Buffer.concat(streams.get(stream) ?? []).toString();
     const rows = text(6).split('\n').filter(Boolean);
@@ -106,12 +127,12 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     expect(records.length).toBe(rows.length);
     for (const [index, record] of records.entries()) {
       const [qseqid, sseqid] = rows[index]!.split('\t');
-      expect(shown.query[record.q_idx], rows[index]).toBe(qseqid);
-      expect(shown.subject[record.s_idx], rows[index]).toBe(sseqid);
+      expect(shownId(shown, 'query', record.q_idx), rows[index]).toBe(qseqid);
+      expect(shownId(shown, 'subject', record.s_idx), rows[index]).toBe(sseqid);
     }
     // The found record shows the found query's ID; a record that no query finds keeps its own.
-    expect(shown.subject[6]).toBe('KCW91004.1');
-    expect(shown.subject[7]).toBe('kcb3');
+    expect(shownId(shown, 'subject', 6)).toBe('KCW91004.1');
+    expect(shownId(shown, 'subject', 7)).toBe('kcb3');
     // Its letters are the found query's, which the run's table of `saccver slen` shows for it (the format's stream 4).
     expect(shown.subjectLengths).toEqual({ 6: 960 });
     const slenArgv = [...argv, '-outfmt', '6 saccver slen'];
@@ -120,7 +141,7 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     expect(
       abi.run(slenArgv, again.query!.handle, again.subject!.handle, (stream, bytes) => {
         if (stream === 4) table.push(bytes.slice());
-      }),
+      }).found,
     ).toEqual(found);
     abi.release(again.query!.handle);
     abi.release(again.subject!.handle);
@@ -128,7 +149,7 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     expect(slens.length).toBe(rows.length);
     for (const [index, record] of records.entries()) {
       const [saccver, slen] = slens[index]!.split('\t');
-      expect(saccver, slens[index]).toBe(shown.subject[record.s_idx]);
+      expect(saccver, slens[index]).toBe(shownId(shown, 'subject', record.s_idx));
       if (record.s_idx === 6) expect(Number(slen), slens[index]).toBe(shown.subjectLengths?.[6]);
     }
     expect(slens).toContain('KCW91004.1\t960');
@@ -161,8 +182,8 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
       () => undefined,
     );
     runtime.dispose();
-    expect(result.shownIds?.subject[6]).toBe('KCW91004.1');
-    expect(result.shownIds?.subject[7]).toBe('kcb3');
+    expect(shownId(result.shownIds!, 'subject', 6)).toBe('KCW91004.1');
+    expect(shownId(result.shownIds!, 'subject', 7)).toBe('kcb3');
     expect(result.shownIds?.subjectLengths).toEqual({ 6: 960 });
     expect(result.shownIds?.query).toEqual(inputs.shownIds.query);
   });

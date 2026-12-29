@@ -13,6 +13,7 @@ use std::io;
 
 use super::{Denseg, SeqKey, Sequences, DENSEG_GAP};
 use crate::core::subject_pos::{narrow, widen, AlignRow, NARROW_ESCAPE};
+use crate::report::row_letters::ColumnRuns;
 
 /// The positions of a subject row's per-line coordinates and insertions that 32 bits do not
 /// hold (`subject_pos::narrow`; stored as `NARROW_ESCAPE` in its `RowString`), each list in the
@@ -215,13 +216,40 @@ pub(crate) struct MapBuffers {
 
 /// What `GetWholeAlnSeqString` makes besides the per-line coordinates when asked for it
 /// (`AlnMap::aln_seq_string`): the row's letters (`buffer`, read by `GetSeqString` from
-/// `sequences`) and, in an anchored map, its insertions (`insert_aln_starts`, `insert_starts` and
-/// `insert_lens`: `RowString::inserts`).
-struct Letters<'a> {
-    sequences: &'a dyn Sequences,
+/// `sequences`; none read and `buffer` left as it is without `sequences`: `AlnMap::row_inserts`),
+/// in an anchored map its insertions (`insert_aln_starts`, `insert_starts` and `insert_lens`:
+/// `RowString::inserts`), which no read gives, and, where asked (`fills`), the columns of the
+/// row's segments that the gap character fills past the letters that its sequence holds
+/// (`AlnMap::whole_aln_row`).
+struct Letters<'a, F> {
+    sequences: Option<&'a dyn Sequences>,
     buffer: &'a mut Vec<u8>,
     inserts: &'a mut VecDeque<(u32, u32, u32)>,
     wide: &'a mut Option<Box<WideRowCoords>>,
+    fills: F,
+}
+
+/// Where `aln_seq_string` notes the columns of a segment that the gap character fills past the
+/// letters that its sequence holds (`Letters::fills`): nowhere (`()`: every caller but
+/// `AlnMap::whole_aln_row`; theirs is the instance of the body without it), or a row's
+/// `ColumnRuns`.
+trait FillSink {
+    /// Notes the `count` columns from `first` on (counted from the buffer's first byte).
+    fn fill(&mut self, first: u32, count: u32);
+}
+
+impl FillSink for () {
+    #[inline(always)]
+    fn fill(&mut self, _first: u32, _count: u32) {}
+}
+
+impl FillSink for &mut ColumnRuns {
+    // Out of the segment loop's line: a segment is filled only past the end of its record.
+    #[cold]
+    #[inline(never)]
+    fn fill(&mut self, first: u32, count: u32) {
+        self.push_run(first, count);
+    }
 }
 
 /// The letters, insertions and per-line coordinates of one row (`GetWholeAlnSeqString`); a
@@ -321,8 +349,13 @@ impl<'d> AlnMap<'d> {
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:49-60
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-755 (`x_GetSeqLeftSeg`,
     /// `x_GetSeqRightSeg`: the first and the last segment of the row with a start; "Invalid
-    /// Dense-seg: Row ... contains gaps only." for a row of none, which `x_CreateDenseg` removed,
-    /// and which an HSP's own Dense-seg does not have).
+    /// Dense-seg: Row ... contains gaps only." for a row of none, which `x_CreateDenseg` removed).
+    /// A row of none (the converted Std-seg of the Seq-align of a gap's Std-seg that
+    /// `PrepareBlastUngappedSeqalign` makes of a TBLASTX HSP) has 0 for its first and last
+    /// segment, which only the reads that do not search that row see (the other row's, and the
+    /// lengths' chunks of row 1): the reports raise NCBI's exception at each read of the row's
+    /// first or last segment (`tabular_seqalign::GapsOnlyRows::first_read`; the XML and JSON
+    /// reports before, at the Std-seg's range, "Row is empty").
     /// A Dense-seg without segments is an internal error (the merge of an HSP makes at least one,
     /// as does every producer of an HSP's segments, `report::serial::seqalign`, and `GetAlnStop`
     /// would read `m_AlnStarts[-1]`).
@@ -658,17 +691,17 @@ impl<'d> AlnMap<'d> {
 
     /// `GetAlnPosFromSeqPos` of `row` and `seq_pos` with its defaults (`eNone`): the alignment
     /// position of the row's letter `seq_pos`, -1 where no segment of the row holds it (outside
-    /// the row's letters, or between two of its segments). A map without an anchor has no
-    /// insertions, so the letter's segment is its alignment segment.
+    /// the row's letters, or between two of its segments) or where the letter is in an insertion
+    /// of an anchored map (its segment has an offset, `x_GetSegFromRawSeg`). A map without an
+    /// anchor has no insertions, so the letter's segment is its alignment segment.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-541
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-547
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:589-596
     /// `GetRawSeg` with `eNone` (alnmap.cpp:400-524) runs the search of `raw_seg_backwards` and
     /// returns -1 where that search gives a segment that does not hold `seq_pos` (out of the
     /// row's range, or the closest segment of an unaligned letter): the segment it gives where one
     /// holds the letter is the same, as both return from the same loop there.
     pub(crate) fn aln_pos_from_seq_pos_none(&self, row: usize, seq_pos: u64) -> i32 {
-        debug_assert!(self.anchor.is_none(), "a map without an anchor");
         let sseq_pos = seq_pos as i64;
         if sseq_pos < self.seq_start(row) as i64 || sseq_pos > self.seq_stop(row) as i64 {
             return -1;
@@ -681,6 +714,10 @@ impl<'d> AlnMap<'d> {
         if !holds {
             return -1;
         }
+        let seg = self.seg_from_raw_seg(raw_seg);
+        if seg.offset != 0 {
+            return -1;
+        }
         // Below the segment's length: a 32-bit alignment offset.
         let delta = ((seq_pos - start as u64) / u64::from(self.width(row))) as u32;
         let delta = if self.is_positive_strand(row) {
@@ -688,7 +725,7 @@ impl<'d> AlnMap<'d> {
         } else {
             self.ds.lens[raw_seg].wrapping_sub(1).wrapping_sub(delta)
         };
-        self.b.aln_starts[raw_seg].wrapping_add(delta) as i32
+        self.b.aln_starts[seg.aln_seg as usize].wrapping_add(delta) as i32
     }
 
     /// `GetSeg`: the alignment segment of the alignment position `aln_pos`, which is at most
@@ -751,85 +788,120 @@ impl<'d> AlnMap<'d> {
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:234-367
     pub(crate) fn align_lengths(&self) -> (i64, i64, i64) {
         debug_assert!(self.anchor.is_none(), "a map without an anchor");
-        const SEQ: u8 = 1;
-        const UNALIGNED_LEFT: u8 = 2;
-        const UNALIGNED_RIGHT: u8 = 4;
-        let (left, right) = (self.b.left_segs[0], self.b.right_segs[0]);
+        let range = (self.b.left_segs[0], self.b.right_segs[0]);
         let (mut length, mut gaps, mut gap_opens) = (0i64, 0i64, 0i64);
         let mut types = vec![0u8; self.num_segs];
         for row in 0..self.num_rows {
-            let plus = self.is_positive_strand(row);
-            types.fill(0);
-            let mut left_seq_pos: i64 = -1;
-            for (seg, flags) in types.iter_mut().enumerate() {
-                let start = self.raw_start(row, seg);
-                if start >= 0 {
-                    *flags |= SEQ;
-                    let len = self.x_get_len(row, seg);
-                    if left_seq_pos > 0
-                        && if plus {
-                            start > left_seq_pos
-                        } else {
-                            (start as u64).wrapping_add(u64::from(len)) < left_seq_pos as u64
-                        }
-                    {
-                        *flags |= UNALIGNED_LEFT;
-                    }
-                    left_seq_pos = if plus {
-                        (start as u64).wrapping_add(u64::from(len)) as i64
+            let (columns, row_gaps, row_gap_opens) = self.row_chunks(row, range, &mut types);
+            if row == 0 {
+                length += columns;
+            }
+            gaps += row_gaps;
+            gap_opens += row_gap_opens;
+        }
+        (length, gaps, gap_opens)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2576-2598
+    /// The `Gaps` of `x_GetNumGaps` where the first Seq-align is `type global`: the gap letters
+    /// of each row's `GetAlnChunks` in the other row's `GetSeqAlnRange` (row 1's in row 0's, every
+    /// other row's in row 1's), with the default flags (`align_lengths`): a row's end gaps count
+    /// where the other row has letters, and a segment without letters in either row where either
+    /// row's range holds it.
+    pub(crate) fn global_gaps(&self) -> i64 {
+        debug_assert!(self.anchor.is_none(), "a map without an anchor");
+        let mut types = vec![0u8; self.num_segs];
+        (0..self.num_rows)
+            .map(|row| {
+                let antirow = usize::from(row != 1);
+                let range = (self.b.left_segs[antirow], self.b.right_segs[antirow]);
+                self.row_chunks(row, range, &mut types).1
+            })
+            .sum()
+    }
+
+    /// `GetAlnChunks` of `row` over the segments `range.0..=range.1` with the default flags
+    /// (`align_lengths`), `types` a buffer of a flag a segment: the columns of its chunks, those
+    /// of its gap chunks, and its gap chunks.
+    fn row_chunks(
+        &self,
+        row: usize,
+        (left, right): (usize, usize),
+        types: &mut [u8],
+    ) -> (i64, i64, i64) {
+        const SEQ: u8 = 1;
+        const UNALIGNED_LEFT: u8 = 2;
+        const UNALIGNED_RIGHT: u8 = 4;
+        let (mut length, mut gaps, mut gap_opens) = (0i64, 0i64, 0i64);
+        let plus = self.is_positive_strand(row);
+        types.fill(0);
+        let mut left_seq_pos: i64 = -1;
+        for (seg, flags) in types.iter_mut().enumerate() {
+            let start = self.raw_start(row, seg);
+            if start >= 0 {
+                *flags |= SEQ;
+                let len = self.x_get_len(row, seg);
+                if left_seq_pos > 0
+                    && if plus {
+                        start > left_seq_pos
                     } else {
-                        start
-                    };
-                }
-            }
-            let mut right_seq_pos: i64 = -1;
-            for (seg, flags) in types.iter_mut().enumerate().rev() {
-                let start = self.raw_start(row, seg);
-                if start >= 0 {
-                    let len = self.x_get_len(row, seg);
-                    if right_seq_pos > 0
-                        && if plus {
-                            (start as u64).wrapping_add(u64::from(len)) < right_seq_pos as u64
-                        } else {
-                            start > right_seq_pos
-                        }
-                    {
-                        *flags |= UNALIGNED_RIGHT;
+                        (start as u64).wrapping_add(u64::from(len)) < left_seq_pos as u64
                     }
-                    right_seq_pos = if plus {
-                        start
+                {
+                    *flags |= UNALIGNED_LEFT;
+                }
+                left_seq_pos = if plus {
+                    (start as u64).wrapping_add(u64::from(len)) as i64
+                } else {
+                    start
+                };
+            }
+        }
+        let mut right_seq_pos: i64 = -1;
+        for (seg, flags) in types.iter_mut().enumerate().rev() {
+            let start = self.raw_start(row, seg);
+            if start >= 0 {
+                let len = self.x_get_len(row, seg);
+                if right_seq_pos > 0
+                    && if plus {
+                        (start as u64).wrapping_add(u64::from(len)) < right_seq_pos as u64
                     } else {
-                        (start as u64).wrapping_add(u64::from(len)) as i64
-                    };
-                }
-            }
-            let mut seg = left;
-            while seg <= right {
-                let first = types[seg];
-                let mut stop = seg;
-                while stop < right {
-                    let next = types[stop + 1];
-                    if (first & SEQ) != (next & SEQ)
-                        || first & UNALIGNED_RIGHT != 0
-                        || next & UNALIGNED_LEFT != 0
-                    {
-                        break;
+                        start > right_seq_pos
                     }
-                    stop += 1;
+                {
+                    *flags |= UNALIGNED_RIGHT;
                 }
-                let chunk = i64::from(self.seg_aln_stop(stop) as i32)
-                    - i64::from(self.aln_start(seg) as i32)
-                    + 1;
-                let chunk = chunk.max(0);
-                if first & SEQ == 0 {
-                    gap_opens += 1;
-                    gaps += chunk;
-                }
-                if row == 0 {
-                    length += chunk;
-                }
-                seg = stop + 1;
+                right_seq_pos = if plus {
+                    start
+                } else {
+                    (start as u64).wrapping_add(u64::from(len)) as i64
+                };
             }
+        }
+        let mut seg = left;
+        while seg <= right {
+            let first = types[seg];
+            let mut stop = seg;
+            while stop < right {
+                let next = types[stop + 1];
+                if (first & SEQ) != (next & SEQ)
+                    || first & UNALIGNED_RIGHT != 0
+                    || next & UNALIGNED_LEFT != 0
+                {
+                    break;
+                }
+                stop += 1;
+            }
+            let chunk = i64::from(self.seg_aln_stop(stop) as i32)
+                - i64::from(self.aln_start(seg) as i32)
+                + 1;
+            let chunk = chunk.max(0);
+            if first & SEQ == 0 {
+                gap_opens += 1;
+                gaps += chunk;
+            }
+            length += chunk;
+            seg = stop + 1;
         }
         (length, gaps, gap_opens)
     }
@@ -875,14 +947,16 @@ impl<'d> AlnMap<'d> {
     /// and `scrn_lefts` / `scrn_rights` NCBI's `TSeqPos`; a subject's their values.) A row of
     /// width 3 counts its alignment positions and screens in its nucleotides (`scrn_width`
     /// multiplied by `width`). Without `letters` the insert pointers are null (`record_inserts` is
-    /// false) and no letter is read: the coordinates do not depend on them. Inlined into its
-    /// callers, so that the one without letters (`screen_coords`) has no code of theirs.
+    /// false) and no letter is read: the coordinates do not depend on them; with `letters` but
+    /// without their `sequences` (`row_inserts`) the insertions are recorded and no letter is
+    /// read: neither depends on the letters. Inlined into its callers, so that the one without
+    /// letters (`screen_coords`) has no code of theirs, and those with `sequences` no test of it.
     #[inline(always)]
     fn aln_seq_string(
         &self,
         row: usize,
         scrn_width: u32,
-        mut letters: Option<Letters<'_>>,
+        mut letters: Option<Letters<'_, impl FillSink>>,
         mut sink: impl ScreenSink,
     ) -> io::Result<()> {
         let (mut aln_pos, mut scrn_pos, mut prev_len, mut ttl_len) = (0u32, 0u32, 0u32, 0u32);
@@ -898,10 +972,13 @@ impl<'d> AlnMap<'d> {
         let width = self.width(row);
         let scrn_width = self.screen_unit(row, scrn_width);
         let record_coords = scrn_width != 0;
-        if let Some(letters) = letters.as_mut() {
-            letters
-                .buffer
-                .reserve(self.aln_stop().wrapping_add(1) as usize);
+        if let Some(Letters {
+            sequences: Some(_),
+            buffer,
+            ..
+        }) = letters.as_mut()
+        {
+            buffer.reserve(self.aln_stop().wrapping_add(1) as usize);
         }
         let (left_seg, right_seg) = (self.b.left_segs[row], self.b.right_segs[row]);
         let num_rows = self.num_rows;
@@ -958,14 +1035,19 @@ impl<'d> AlnMap<'d> {
                 }
             }
             if rel == DENSEG_GAP {
-                if let Some(letters) = letters.as_mut() {
+                if let Some(Letters {
+                    sequences: Some(_),
+                    buffer,
+                    ..
+                }) = letters.as_mut()
+                {
                     let fill_ch = if seg < left_seg || seg > right_seg {
                         b' '
                     } else {
                         b'-'
                     };
-                    let new_len = letters.buffer.len() + seg_len as usize;
-                    letters.buffer.resize(new_len, fill_ch);
+                    let new_len = buffer.len() + seg_len as usize;
+                    buffer.resize(new_len, fill_ch);
                 }
                 aln_pos = aln_pos.wrapping_add(len);
                 continue;
@@ -977,15 +1059,22 @@ impl<'d> AlnMap<'d> {
             };
             let start = self.ds.wide.decode(row_base + row, rel) as i64;
             let stop = seg_stop(kind, start, len);
-            if let Some(letters) = letters.as_mut() {
+            if let Some(Letters {
+                sequences: Some(sequences),
+                buffer,
+                fills,
+                ..
+            }) = letters.as_mut()
+            {
                 buff.clear();
                 let (from, to) = (kind.seq_pos(start as u64), kind.seq_pos(stop as u64));
-                self.seq_string(row, from, to, letters.sequences, &mut buff)?;
+                self.seq_string(row, from, to, *sequences, &mut buff)?;
                 let buf_len = (buff.len() as u32).min(seg_len);
-                letters.buffer.extend_from_slice(&buff);
+                buffer.extend_from_slice(&buff);
                 if buf_len < seg_len {
-                    let new_len = letters.buffer.len() + (seg_len - buf_len) as usize;
-                    letters.buffer.resize(new_len, fill_ch);
+                    fills.fill(buffer.len() as u32, seg_len - buf_len);
+                    let new_len = buffer.len() + (seg_len - buf_len) as usize;
+                    buffer.resize(new_len, fill_ch);
                 }
             }
             if record_coords {
@@ -1087,10 +1176,11 @@ impl<'d> AlnMap<'d> {
         let mut wide_inserts: Option<Box<WideRowCoords>> = None;
         let mut wide_screens: Option<Box<WideRowCoords>> = None;
         let letters = Letters {
-            sequences,
+            sequences: Some(sequences),
             buffer: &mut buffer,
             inserts: &mut inserts,
             wide: &mut wide_inserts,
+            fills: (),
         };
         let sink = RowScreens {
             row,
@@ -1118,11 +1208,38 @@ impl<'d> AlnMap<'d> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:244-276
+    /// The insertions of row `row` that `GetWholeAlnSeqString` records in an anchored map
+    /// (`RowString::inserts`, as `whole_aln_seq_string` records them; none without an anchor),
+    /// with no letter read and no per-line coordinate (`buffer`, `lefts` and `rights` empty): the
+    /// insertions whose reads the display makes block by block (`super::display_reads`). Their
+    /// positions that 32 bits do not hold are added to `wide` (rows in order).
+    pub(crate) fn row_inserts(&self, row: usize, wide: &mut WideRows) -> io::Result<RowString> {
+        let mut buffer = Vec::new();
+        let mut inserts = VecDeque::new();
+        let mut wide_inserts: Option<Box<WideRowCoords>> = None;
+        let letters = Letters {
+            sequences: None,
+            buffer: &mut buffer,
+            inserts: &mut inserts,
+            wide: &mut wide_inserts,
+            fills: (),
+        };
+        self.aln_seq_string(row, 0, Some(letters), FnScreenSink(|_, _| {}))?;
+        wide.push(row, wide_inserts);
+        Ok(RowString {
+            buffer,
+            inserts,
+            lefts: VecDeque::new(),
+            rights: VecDeque::new(),
+        })
+    }
+
     /// The letters of `GetWholeAlnSeqString` of row `row` without per-line coordinates
     /// (`whole_aln_seq_string`'s `buffer` where `scrn_width` is 0), in place of the bytes `out`
     /// holds (`aln_letters_into` of `out` emptied), which the caller keeps to reuse: the rows of
-    /// the tabular formats and of blast_formatter's pairwise HSPs, which read nothing else of the
-    /// `RowString` (in an anchored map its insertions are not kept).
+    /// the tabular formats, which read nothing else of the `RowString` (in an anchored map its
+    /// insertions are not kept).
     pub(crate) fn whole_aln_letters(
         &self,
         row: usize,
@@ -1142,31 +1259,86 @@ impl<'d> AlnMap<'d> {
         sequences: &dyn Sequences,
         out: &mut Vec<u8>,
     ) -> io::Result<()> {
+        self.letters_into(row, sequences, out, ())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
+    /// `whole_aln_letters` of row `row`, with the columns of its segments where it has letters
+    /// that the gap character fills past the letters that its sequence holds (`GetSeqString`
+    /// gives fewer than the segment's length: a record shorter than the Seq-align's row) added to
+    /// `fills` (columns from the row's first, the first byte of `out`, which it empties; at most
+    /// one run a segment, as a run that starts where the one before ends extends it, after the
+    /// runs that `fills` holds): the rows of `read_aln_rows`, blast_formatter's pairwise HSPs and
+    /// TBLASTN's of a found query, whose `-` there is a residue of the row (blast_formatter's
+    /// stored gaps, `residue_gaps`; the columns where TBLASTN's masks go, `found_query_rows`).
+    pub(crate) fn whole_aln_row(
+        &self,
+        row: usize,
+        sequences: &dyn Sequences,
+        out: &mut Vec<u8>,
+        fills: &mut ColumnRuns,
+    ) -> io::Result<()> {
+        out.clear();
+        self.letters_into(row, sequences, out, fills)
+    }
+
+    /// `aln_letters_into`, with the columns that the gap character fills past the sequence's
+    /// letters noted in `fills` (`whole_aln_row`, whose `out` is empty: its columns count from
+    /// its first byte; `()` notes none): one body, whose instance without fills is
+    /// `aln_letters_into`'s, and whose `fills` is called only where a segment is filled.
+    fn letters_into(
+        &self,
+        row: usize,
+        sequences: &dyn Sequences,
+        out: &mut Vec<u8>,
+        fills: impl FillSink,
+    ) -> io::Result<()> {
         let mut inserts = VecDeque::new();
         let mut wide = None;
         let letters = Letters {
-            sequences,
+            sequences: Some(sequences),
             buffer: out,
             inserts: &mut inserts,
             wide: &mut wide,
+            fills,
         };
         self.aln_seq_string(row, 0, Some(letters), FnScreenSink(|_, _| {}))
     }
 
-    /// The reads of `GetWholeAlnSeqString` of row `row` of a map without an anchor (the tabular
-    /// formats'): `GetSeqString` of each segment that the row is in, in order, from its start to
-    /// its start plus its length less 1 (`seq_from - 1` for a segment of 0 letters, in the
-    /// unsigned `TSeqPos`), in the row's positions (`AlignRow`), given to `read`
-    /// (`aln_seq_string`'s calls of `seq_string`).
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:481-485
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:612-624
+    /// The segments of a map without an anchor where row `row` has letters (`GetStart` is not
+    /// -1), in the map's order: each one's first column (`GetAlnStart`) and its columns
+    /// (`GetLen`).
+    pub(crate) fn letter_segments(&self, row: usize) -> impl Iterator<Item = (u32, u32)> + '_ {
+        debug_assert!(self.anchor.is_none(), "a map without an anchor");
+        (0..self.num_segs)
+            .filter(move |&seg| self.raw_start(row, seg) >= 0)
+            .map(move |seg| (self.aln_start(seg), self.ds.lens[seg]))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:244-283
+    /// The reads of `GetWholeAlnSeqString` of row `row`: `GetSeqString` of each segment that the
+    /// row is in, in order, from its start to its start plus its length less 1 (`seq_from - 1`
+    /// for a segment of 0 letters, in the unsigned `TSeqPos`), in the row's positions
+    /// (`AlignRow`), given to `read` (`aln_seq_string`'s calls of `seq_string`). A map with an
+    /// anchor (`set_anchor`, the anchored query-anchored views) reads no segment where the anchor
+    /// row has none: there the row's letters are an insertion, which `GetWholeAlnSeqString`
+    /// records without reading them.
     pub(crate) fn seq_string_reads<E>(
         &self,
         row: usize,
         mut read: impl FnMut(u64, u64) -> Result<(), E>,
     ) -> Result<(), E> {
-        debug_assert!(self.anchor.is_none(), "a map without an anchor");
         let width = self.width(row);
         let kind = AlignRow::of(row);
         for seg in 0..self.num_segs {
+            if self
+                .anchor
+                .is_some_and(|anchor| self.ds.starts[seg * self.num_rows + anchor] == DENSEG_GAP)
+            {
+                continue;
+            }
             let start = self.raw_start(row, seg);
             if start >= 0 {
                 let len = self.ds.lens[seg].wrapping_mul(width);
@@ -1187,7 +1359,7 @@ impl<'d> AlnMap<'d> {
         scrn_width: u32,
         emit: impl FnMut(u64, u64),
     ) -> io::Result<()> {
-        self.aln_seq_string(row, scrn_width, None, FnScreenSink(emit))
+        self.aln_seq_string(row, scrn_width, None::<Letters<'_, ()>>, FnScreenSink(emit))
     }
 
     /// `GetSeqString` of `buffer`, `row`, `seq_from` and `seq_to`: the letters `seq_from..=seq_to` of the row's
@@ -1224,28 +1396,13 @@ impl<'d> AlnMap<'d> {
     ) -> io::Result<()> {
         let key = self.ds.ids[row];
         let plus = self.is_positive_strand(row);
-        let read = if AlignRow::of(row).seq_pos(seq_to.wrapping_add(1)) == seq_from {
-            None
-        } else {
-            match sequences.size(key) {
-                Some(size) => {
-                    crate::report::row_letters::seq_string_range(size, !plus, seq_from, seq_to)
-                        .map(|(from, end)| (from, end - 1))
-                }
-                None => Some((seq_from, seq_to)),
-            }
-        };
+        let read = letter_range(row, plus, seq_from, seq_to, || sequences.size(key));
         if self.width(row) == 3 {
             let mut nucleotides = Vec::new();
             if let Some((from, to)) = read {
                 sequences.letters(key, from, to, &mut nucleotides);
             }
-            if nucleotides.len() % 3 != 0 {
-                return Err(io::Error::other(TranslateNaToAa));
-            }
-            let Some(code) = sequences.genetic_code(row == 0) else {
-                return Err(io::Error::other(UnknownGeneticCode));
-            };
+            let (_, code) = translation(nucleotides.len(), || sequences.genetic_code(row == 0))?;
             let reversed = !plus && sequences.is_protein(key);
             if reversed {
                 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1150-1158
@@ -1275,6 +1432,57 @@ impl<'d> AlnMap<'d> {
         }
         Ok(())
     }
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+/// The plus-strand letters `from..=to` that `GetSeqString` of row `row` (on the plus strand
+/// where `plus`, else the minus) reads from `seq_from` to `seq_to`: none for a segment of 0
+/// letters (`seq_to + 1` is `seq_from` in the row's positions, `AlignRow`); where the row's
+/// sequence vector has a size (`size()`), those that `GetSeqData` reads of it
+/// (`row_letters::seq_string_range`); else all of them. One owner for the letters' read
+/// (`AlnMap::seq_string`) and the reads of the display that blast_formatter replays before the
+/// report (`LetterCache::display_end`), whose letters' number places the next insertion.
+#[inline(always)]
+pub(crate) fn letter_range(
+    row: usize,
+    plus: bool,
+    seq_from: u64,
+    seq_to: u64,
+    size: impl FnOnce() -> Option<u64>,
+) -> Option<(u64, u64)> {
+    if AlignRow::of(row).seq_pos(seq_to.wrapping_add(1)) == seq_from {
+        None
+    } else {
+        match size() {
+            Some(size) => {
+                crate::report::row_letters::seq_string_range(size, !plus, seq_from, seq_to)
+                    .map(|(from, end)| (from, end - 1))
+            }
+            None => Some((seq_from, seq_to)),
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Genetic_code_table.cpp:554-557
+/// The translation that `GetSeqString` makes of the `nucleotides` letters a row of width 3 reads:
+/// the number of its amino acids and the row's code (`code()`, asked after the length passes),
+/// or its throw: `TranslateNaToAa` where they are not whole codons, `UnknownGeneticCode` without
+/// a code. One owner for the letters' read (`AlnMap::seq_string`) and the reads of the display
+/// that blast_formatter replays before the report (`super::display_reads`,
+/// `LetterCache::display_end`).
+#[inline(always)]
+pub(crate) fn translation<C>(
+    nucleotides: usize,
+    code: impl FnOnce() -> Option<C>,
+) -> io::Result<(usize, C)> {
+    if !nucleotides.is_multiple_of(3) {
+        return Err(io::Error::other(TranslateNaToAa));
+    }
+    let Some(code) = code() else {
+        return Err(io::Error::other(UnknownGeneticCode));
+    };
+    Ok((nucleotides / 3, code))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-283
@@ -1331,3 +1539,38 @@ impl std::fmt::Display for TranslateNaToAa {
 }
 
 impl std::error::Error for TranslateNaToAa {}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1281-1283
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+/// Decodes the two rows of `aln` in order as outfmt 0's `CAlnVec::GetWholeAlnSeqString` over
+/// `letters` (a translated row in the genetic codes that `letters` gives), each with the columns
+/// of its segments that the gap character fills past the letters that its Bioseq holds
+/// (`AlnMap::whole_aln_row`): the row (`Err`) of width 3 that throws `TranslateNAToAA` (a slice
+/// clipped at the end of its Bioseq that is not whole codons, as a protein Bioseq that NCBI's
+/// scope finds for a nucleotide row gives), whose HSP outfmt 0 skips
+/// (`report::pairwise::PairwiseEdge::NullbSkipTranslate`); another error is a row whose letters
+/// do not read. The one reader of such rows: blast_formatter's and those of TBLASTN's subjects
+/// whose Bioseq NCBI's scope finds as a query (line RG item X7-3).
+pub(crate) fn read_aln_rows(
+    aln: &AlnMap<'_>,
+    letters: &dyn Sequences,
+) -> io::Result<Result<AlnRows, usize>> {
+    let mut rows = AlnRows::default();
+    for (row, (out, fills)) in rows.letters.iter_mut().zip(&mut rows.fills).enumerate() {
+        match aln.whole_aln_row(row, letters, out, fills) {
+            Ok(()) => {}
+            Err(error) if TranslateNaToAa::is(&error) => return Ok(Err(row)),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Ok(rows))
+}
+
+/// The two rows of an HSP's map (`read_aln_rows`): each row's letters and the columns of its
+/// segments that the gap character fills past the letters that its Bioseq holds.
+#[derive(Default)]
+pub(crate) struct AlnRows {
+    pub(crate) letters: [Vec<u8>; 2],
+    pub(crate) fills: [ColumnRuns; 2],
+}

@@ -1,0 +1,132 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: tfn
+           16 sequences; 10,937 total letters
+
+
+
+Query= ENST00000320868.9 cdna chromosome:GRCh38:16:176680:177522:1
+gene:ENSG00000206172.10 gene_biotype:protein_coding
+transcript_biotype:protein_coding gene_symbol:HBA1
+description:hemoglobin subunit alpha 1 [Source:HGNC
+Symbol;Acc:HGNC:4823]
+
+Length=577
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ENST00000320868.9 cdna chromosome:GRCh38:16:176680:177522:1 gene:...  1056    0.0  
+ENST00000251595.11 cdna chromosome:GRCh38:16:172876:173710:1 gene...  921     0.0  
+ENSDART00000113098.5 cdna chromosome:GRCz11:3:55100045:55100936:1...  78.1    2e-17
+ENST00000652335.1 cdna chromosome:GRCh38:16:142728:153964:1 gene:...  63.5    5e-13
+ENSDART00000125092.4 cdna chromosome:GRCz11:3:55120330:55121125:-...  58.0    2e-11
+ENSDART00000101709.5 cdna chromosome:GRCz11:3:55093581:55094399:1...  55.2    3e-10
+ENST00000396895.3 cdna chromosome:GRCh38:11:5268345:5269945:-1 ge...  46.1    2e-07
+ENST00000336906.6 cdna chromosome:GRCh38:11:5253188:5254781:-1 ge...  44.3    5e-07
+ENST00000292901.8 cdna chromosome:GRCh38:11:5232678:5234658:-1 ge...  30.5    0.004
+ENSDART00000053077.6 cdna chromosome:GRCz11:3:55091230:55092051:-...  25.1    0.17 
+ENST00000335295.4 cdna chromosome:GRCh38:11:5225464:5227071:-1 ge...  21.4    2.2  
+ENSDART00000066384.5 cdna chromosome:GRCz11:12:20349865:20350629:...  21.4    2.2  
+
+
+
+Query_1               1    ACTCTTCTGGTCCCCACAGACTCAGAGAGAACCCACCATGGTGCTGTCTCCTGCCGACAA  60
+ENST00000320868.9     1    ............................................................  60
+ENST00000251595.11    1    ............................................................  60
+ENST00000292901.8     222                                   ...........                  232
+ENST00000335295.4     47                                    ...........                  57
+
+Query_1               61   GACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGA  120
+ENST00000320868.9     61   ............................................................  120
+ENST00000251595.11    61   ............................................................  120
+ENSDART00000113098.5  146         ..T......AT.....C....A..A..C.CA.G..C.AT..AAT......T..  198
+ENST00000652335.1     461                                                            ..  462
+
+Query_1               121  GGCCCTGGAGAGGATGTTCCTGTCCTTCCCCACCACCAAGACCTACTTCCCGCACTTCGA  180
+ENST00000320868.9     121  ............................................................  180
+ENST00000251595.11    121  ............................................................  180
+ENSDART00000113098.5  199  A.....C.CC..A...C.GACCGT..A...TCAA..............TT.T....      254
+ENST00000652335.1     463  .A.T.........C.C.....CAG.CA...GCAG..........................  522
+ENSDART00000125092.4  185            ........GA.TGT..A....CAG...............T.T....      230
+ENSDART00000066384.5  543                           ...........                          533
+
+Query_1               181  CCTGAGCCACGGCTCTGCCCAGGTTAAGGGCCACGGCAAGAAGGTGGCCGACGCGCTGAC  240
+ENST00000320868.9     181  ............................................................  240
+ENST00000251595.11    181  ............................................................  240
+ENST00000652335.1     523  ....CA..CG..G..C..G...                                        544
+ENST00000396895.3     231                   ..A....C....C...T............                259
+ENST00000336906.6     234                        ..C....CA..T............                257
+ENST00000292901.8     404                      ....G....CT..T............                429
+
+Query_1               241  CAACGCCGTGGCGCACGTGGACGACATGCCCAACGCGCTGTCCGCCCTGAGCGACCTGCA  300
+ENST00000320868.9     241  ............................................................  300
+ENST00000251595.11    241  ............................................................  300
+ENSDART00000113098.5  359                                       ...G.............A..C..  381
+ENSDART00000125092.4  343                                               ...C..T..G..C..  357
+ENSDART00000101709.5  292                                              ..T....T..T..C..  307
+ENST00000396895.3     320                                                .....T..G.....  333
+ENST00000336906.6     318                                                .....T..A.....  331
+
+Query_1               301  CGCGCACAAGCTTCGGGTGGACCCGGTCAACTTCAAGCTCCTAAGCCACTGCCTGCTGGT  360
+ENST00000320868.9     301  ............................................................  360
+ENST00000251595.11    301  ............................................................  360
+ENSDART00000113098.5  382  T..CTT......G..T..T.......C..........A....GTCA...AATG.CA.T..  441
+ENSDART00000125092.4  358  T..TTT.C....G..T........C.C...T......A.T..GTC....AA.A.C..C..  417
+ENSDART00000101709.5  308  T..CAC...A..C..C..A.....T.GA.........A.TT.GTC...TAA.A.C..C..  367
+ENST00000396895.3     334  .TGTG.......G.AT.....T..T.AG..............GG.TA..GTGA..G..A.  393
+ENST00000336906.6     332  .TGTG.......G.AT.....T..T.AG..............                    373
+ENST00000336906.6     382                                                       .......  388
+ENSDART00000053077.6  426                  ..C..T..A.A............                       448
+
+Query_1               361  GACCCTGGCCGCCCACCTCCCCGCCGAGTTCACCCCTGCGGTGCACGCCTCCCTGGACAA  420
+ENST00000320868.9     361  ............................................................  420
+ENST00000251595.11    361  ............................................................  420
+ENSDART00000113098.5  442  .GT.A.C...ATG.T.T....T..A..C..........A...T....TG..AG.C.....  501
+ENSDART00000125092.4  418  .GTT......A.TTTGT..........T.....T....A..CT..T.TTG.AA.......  477
+ENSDART00000101709.5  368  ...A..T..A.TT..TT.......T..C......G.A.AA..A....TGG.TG.......  427
+ENST00000396895.3     394  T.TT.....TA.T...T.TGG.AAG.............AA.....G..              441
+ENST00000336906.6     389  ....                                                          392
+
+Query_1               421  GTTCCTGGCTTCTGTGAGCACCGTGCTGACCTCCAAATACCGTTAAGCTGGAGCCTCGGT  480
+ENST00000320868.9     421  ............................................................  480
+ENST00000251595.11    421  ............................................................  480
+ENSDART00000113098.5  502  ....                                                          505
+ENSDART00000125092.4  478  ......                                                        483
+ENSDART00000101709.5  428  ......C...G..T..                                              443
+
+Query_1               481  GGCCATGCTTCTTGccccttgggcctccccccagcccctcctccccttcctgcacccgta  540
+ENST00000320868.9     481  ............................................................  540
+ENST00000251595.11    481  A...G.T.C..C.....GC..........AA.G.G............C.T......      536
+
+Query_1               541  cccccGTGGTCTTTGAATAAAGTCTGAGTGGGCGGCA  577
+ENST00000320868.9     541  .....................................  577
+ENST00000251595.11    546        ...........................A...  576
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Effective search space used: 6031419
+
+
+  Database: tfn
+    Posted date:  Oct 30, 2026  12:55 PM
+  Number of letters in database: 10,937
+  Number of sequences in database:  16
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 1234567, Extension: 1.23457e+06

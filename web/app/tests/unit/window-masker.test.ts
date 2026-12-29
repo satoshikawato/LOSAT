@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { instantiateSerial, RunDirectory, sha256Hex } from 'losat';
-import { COUNTS_EDGE_BYTES, countsEnds, WINDOW_MASKER_FLAG } from 'losat/domain';
+import { COUNTS_EDGE_BYTES, countsEnds, recordKeys, WINDOW_MASKER_FLAG } from 'losat/domain';
 import type { EngineRunRequest } from 'losat/ports';
 import { findReactors } from '../../build/reactors';
 import { Coordinator, type EnqueueAllResult, type SearchRequest } from '../../src/application/coordinator';
@@ -23,7 +23,7 @@ import { countsKey, WasmEngine } from '../../../packages/losat/src/infra/engine-
 import type { EngineCommand, EngineEvent, WorkerCounts, WorkerRun } from '../../../packages/losat/src/infra/engine-worker/protocol';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
 import {
@@ -37,8 +37,8 @@ import {
   ROLE_SUBJECT,
   type AbiExports,
   type FileInfo,
-  type InputPieces,
 } from '../../../packages/losat/src/infra/reactor/abi';
+import type { InputPieces } from '../../../packages/losat/src/ports/input-check';
 
 // --- the form and the argv ---------------------------------------------------------------------
 
@@ -84,6 +84,7 @@ function draftSetup() {
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });
@@ -220,7 +221,7 @@ describe('the gateway and the counts file', () => {
       loadModule: async (module) => ({ asset: assets[module] }),
     });
     const file = counts();
-    const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
+    const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: recordKeys([{ id: 's', length: 1 }]) };
     const sink = { postMessage: () => undefined };
     const request: EngineRunRequest = {
       runId: 'r1',
@@ -269,14 +270,14 @@ function fakeAbi(options: { failEnd?: boolean; stopOnBegin?: boolean } = {}) {
     memoryBytes: () => 1,
     register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputPieces) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
-      return { handle: ++handle, records: role === ROLE_QUERY ? [{ id: 'q', length: bytes.size }] : [{ id: 's', length: bytes.size }] };
+      return { handle: ++handle, records: recordKeys(role === ROLE_QUERY ? [{ id: 'q', length: bytes.size }] : [{ id: 's', length: bytes.size }]) };
     },
     release: (h: number) => void calls.push(`release ${h}`),
     // The run says where its messages go (stream 10: the diagnostics, 3), as every run of the engine does.
     run: (_argv: readonly string[], _query: number, _subject: number, sink: (stream: number, bytes: Uint8Array) => void) => {
       calls.push('run');
       sink(MESSAGES_STREAM, new Uint8Array([3, 0, 0, 0]));
-      return [];
+      return { found: [] };
     },
     fileBegin: (kind: number, name: string, size: number) => {
       calls.push(`begin ${kind} ${name} ${size}`);
@@ -352,7 +353,7 @@ describe('countsEnds', () => {
 const discardSink = { postMessage: () => undefined };
 let runNumber = 0;
 function workerRun(program: string, windowMasker?: WorkerCounts): WorkerRun {
-  const input = (role: string) => ({ pieces: [new Uint8Array([62, 10, 65])], records: [{ id: role, length: 3 }], key: `k-${role}` });
+  const input = (role: string) => ({ pieces: [new Uint8Array([62, 10, 65])], records: recordKeys([{ id: role, length: 3 }]), key: `k-${role}` });
   // The fake binding answers with the id of the role.
   return {
     type: 'run',

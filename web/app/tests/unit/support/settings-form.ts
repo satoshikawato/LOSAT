@@ -13,7 +13,7 @@ import { DataService } from '../../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeScanner } from '../../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../../src/infra/fake/fake-fasta';
 import type { DatabaseMemory, DatabaseSlot, RememberedDatabase } from '../../../src/ports/db-memory';
 import { NodeInflater } from './node-inflater';
 import { runEnd } from './run-end';
@@ -36,6 +36,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });

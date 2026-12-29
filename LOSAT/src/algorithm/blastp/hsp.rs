@@ -721,6 +721,26 @@ pub(crate) fn hit_list_to_seqalign_order(hit_list: &mut BlastpHitList) {
     hit_list.hsplist_array = kept;
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
+/// A final list's E-values and bit scores as the Seq-aligns that NCBI makes of it carry them
+/// (`seqalign_scores`): every E-value below 1e-180 (a negative one too) is 0, a NaN one stays as
+/// the one the Seq-align lacks (`seqalign_evalue_absent`), and a bit score that the Seq-align
+/// lacks (`seqalign_bit_score_present`: below 0 or a NaN, as a PSSM's gapped Karlin-Altschul block
+/// or an RPS profile's K below 0 gives) is the readers' -1. PSIBLAST's lists and each volume's
+/// lists of the RPS programs take it once they are in their final order: the sorts and cuts before
+/// read the values as the search made them, and the merge of the volumes, the domain search of
+/// deltablast and every report read these.
+pub(crate) fn hit_list_to_seqalign_scores(hit_list: &mut BlastpHitList) {
+    for hsp in hit_list
+        .hsplist_array
+        .iter_mut()
+        .flat_map(|hsp_list| hsp_list.hsps.iter_mut())
+    {
+        (hsp.e_value, hsp.bit_score) =
+            crate::report::serial::seqalign::seqalign_scores(hsp.e_value, hsp.bit_score);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1739-1749
 pub(crate) fn update_best_evalue<H: HitListHsp>(list: &mut BlastpHspList<H>) {
     list.best_evalue = crate::common::best_evalue(list.hsps.iter().map(|hsp| hsp.e_value()));
@@ -810,16 +830,20 @@ fn create_hsplist_heap<H: HitListHsp>(lists: &mut [BlastpHspList<H>]) {
 
 impl BlastCompoHeap {
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:414-424
+    /// An empty heap in its list form. NCBI's `BlastCompo_HeapInitialize` allocates the list's
+    /// records at once (one more than the smaller of 100 and the threshold); LOSAT allocates the
+    /// same records at the heap's first insert (`insert`), so that a heap no match enters holds no
+    /// memory (rpsblast makes one per query and inserts into none; a blastp or psiblast query
+    /// without a redone match leaves its heap untouched). Nothing reads a record before the first
+    /// insert: `would_insert` at `n` 0 answers before the root (`heap_threshold` is the hit list
+    /// size, 1 or more), `records` is empty and `pop` returns at `n` 0.
     pub(crate) fn new(heap_threshold: usize, ecutoff: f64) -> Self {
-        let capacity = COMPO_HEAP_INITIAL_CAPACITY.min(heap_threshold);
-        let mut array = Vec::with_capacity(capacity.saturating_add(1));
-        array.push(BlastCompoHeapRecord::default());
         Self {
             n: 0,
             heap_threshold,
             ecutoff,
             worst_evalue: 0.0,
-            array: Some(array),
+            array: Some(Vec::new()),
             heap_array: None,
             x_ends_early: true,
         }
@@ -964,6 +988,17 @@ impl BlastCompoHeap {
             self.convert_to_heap();
         }
         if let Some(array) = self.array.as_mut() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:421-424
+            // The list's first records, one more than the smaller of 100 and the threshold (the
+            // unused record 0 and the list), as NCBI's initialization allocates them; LOSAT
+            // allocates them here, at the first insert (`new`).
+            if array.capacity() == 0 {
+                array.reserve_exact(
+                    COMPO_HEAP_INITIAL_CAPACITY
+                        .min(self.heap_threshold)
+                        .saturating_add(1),
+                );
+            }
             self.n += 1;
             while array.len() <= self.n {
                 array.push(BlastCompoHeapRecord::default());
@@ -1046,8 +1081,17 @@ impl BlastCompoHeap {
         self.x_ends_early && self.n.saturating_add(more) >= self.heap_threshold
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:443-444
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:443-468
+    /// The worst list of the heap, or `None` on an empty heap. NCBI converts the list to its
+    /// heap form (:448) before it tests `n` (:449); LOSAT returns at `n` 0 first, so that an
+    /// untouched heap (no records allocated, `new`) stays without memory when
+    /// `fill_results_from_compo_heaps` pops it. An empty heap's form is read by nothing after
+    /// it: that function, the only caller, pops every heap, and its callers do not read the
+    /// heaps again.
     pub(crate) fn pop(&mut self) -> Option<BlastpHspList> {
+        if self.n == 0 {
+            return None;
+        }
         if self.heap_array.is_none() {
             self.convert_to_heap();
         }
@@ -1055,9 +1099,6 @@ impl BlastCompoHeap {
             .heap_array
             .as_mut()
             .expect("compo heap storage exists when popping");
-        if self.n == 0 {
-            return None;
-        }
         let results = heap_array[1].hsplist.take();
         let last = std::mem::take(&mut heap_array[self.n]);
         self.n -= 1;
@@ -1135,6 +1176,19 @@ impl<H: HitListHsp> BlastpHitList<H> {
             hsplist_array: Vec::new(),
             hsplist_current: 0,
             num_hits: 0,
+        }
+    }
+
+    /// An empty hit list (`new`) whose lists go into `array`, emptied first: the memory of an
+    /// earlier list kept for reuse (the RPS traceback's, `RpsTraceScratch::lists`). The list
+    /// reads `hsplist_current` and `hsplist_count`, never the array's capacity, and
+    /// `grow_hsplist_array` reserves only past the capacity, so the values are `new`'s.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3125-3133
+    pub(crate) fn on_array(hitlist_size: usize, mut array: Vec<BlastpHspList<H>>) -> Self {
+        array.clear();
+        Self {
+            hsplist_array: array,
+            ..Self::new(hitlist_size)
         }
     }
 

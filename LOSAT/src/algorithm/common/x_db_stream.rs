@@ -879,11 +879,6 @@ impl<'a> XDbStream<'a> {
             if end - first == 1 {
                 return f(None);
             }
-            // LOSAT_X_TBNPLANCUT: the block goes with this thread's chunk.
-            crate::utils::xreach::x_reach!(
-                "LOSAT_X_TBNPLANCUT",
-                X_PLAN_CHUNKS.with(std::cell::Cell::get) > 0
-            );
             kept = Some(XPlanBlock {
                 stream: self.id,
                 first,
@@ -1090,18 +1085,6 @@ struct XPlanBlock {
 thread_local! {
     /// This thread's block.
     static X_PLAN_BLOCK: std::cell::Cell<Option<XPlanBlock>> = const { std::cell::Cell::new(None) };
-    /// The chunks of subjects this thread searches now (`x_plan_chunk`; they nest).
-    static X_PLAN_CHUNKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-// No NCBI counterpart (memory only; every sequence is made from the same bytes): reads the
-// LOSAT_X_TBNPLANCUT variable once.
-/// LOSAT_X_TBNPLANCUT, in the strict set (on unless `=0`): whether a thread's block goes with the
-/// chunk of subjects the thread searches (`x_plan_chunk`).
-#[cfg(any(feature = "parallel", test))]
-fn x_plan_cut() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNPLANCUT"))
 }
 
 /// A thread's search of a chunk of subjects (`x_plan_chunk`), until it is dropped.
@@ -1111,7 +1094,6 @@ pub(crate) struct XPlanChunk(());
 #[cfg(any(feature = "parallel", test))]
 impl Drop for XPlanChunk {
     fn drop(&mut self) {
-        X_PLAN_CHUNKS.with(|chunks| chunks.set(chunks.get() - 1));
         let _ = X_PLAN_BLOCK.try_with(std::cell::Cell::take);
     }
 }
@@ -1125,14 +1107,12 @@ impl Drop for XPlanChunk {
 /// at the same time, take the rest of it from the shared table (`XDbStream::with_block`), where a
 /// block cut at a chunk's end would be the thread's own read. Chunks nest when a thread that waits
 /// runs another flow's loop (query batches side by side): the inner one's end lets the outer block
-/// go, and the outer chunk takes the block of its next sequence again. `None` with
-/// `LOSAT_X_TBNPLANCUT=0`.
+/// go, and the outer chunk takes the block of its next sequence again. TBLASTN's flow takes it
+/// unless `LOSAT_X_TBNLOOPFREE=0` (`x_oid_flow::XOidFlow::search_chunk`; was the switch
+/// `LOSAT_X_TBNPLANCUT`, merged into that one).
 #[cfg(any(feature = "parallel", test))]
-pub(crate) fn x_plan_chunk() -> Option<XPlanChunk> {
-    x_plan_cut().then(|| {
-        X_PLAN_CHUNKS.with(|chunks| chunks.set(chunks.get() + 1));
-        XPlanChunk(())
-    })
+pub(crate) fn x_plan_chunk() -> XPlanChunk {
+    XPlanChunk(())
 }
 
 #[cfg(test)]

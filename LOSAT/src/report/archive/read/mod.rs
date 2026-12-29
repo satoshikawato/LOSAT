@@ -33,7 +33,9 @@ use std::io::Read;
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::serial::asn_input::{Input, R};
-use crate::report::serial::asn_types::read::{ObjectStream, TypedReader};
+use crate::report::serial::asn_types::read::{
+    Built, Classes, ObjectStream, SeqIdsRead, TypedReader,
+};
 use crate::report::serial::asn_types::stream::{BinaryStream, TextStream, XmlStream};
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
@@ -120,14 +122,18 @@ pub(crate) struct Archive {
 pub(crate) struct Search {
     pub(crate) request: Request,
     pub(crate) results: Results,
+    /// What the reader saw of the object's Seq-ids (`ObjectStream::seq_ids_read`): of its request
+    /// and its results, the Seq-aligns' ids among them.
+    pub(crate) seq_ids: SeqIdsRead,
 }
 
 /// The underlying object stream of an archive, by its encoding (`CRemoteBlast::x_Init`,
-/// c++/src/algo/blast/api/remote_blast.cpp:796-818).
+/// c++/src/algo/blast/api/remote_blast.cpp:796-818), with NCBI's registry of classes of the
+/// process that reads it (`Built`, kept from one object to the next).
 enum ArchiveStream<R: Read> {
-    Text(TextStream<R>),
-    Binary(BinaryStream<R>),
-    Xml(XmlStream<R>),
+    Text(TextStream<R, Built>),
+    Binary(BinaryStream<R, Built>),
+    Xml(XmlStream<R, Built>),
 }
 
 /// The objects of an archive stream (the `CRemoteBlast` made of a stream, with its object
@@ -138,7 +144,7 @@ pub(crate) struct ArchiveReader<R: Read> {
 
 impl<R: Read> ArchiveReader<R> {
     /// The archive objects of an ASN.1 text stream.
-    pub(crate) fn new(objects: TextStream<R>) -> Self {
+    pub(crate) fn new(objects: TextStream<R, Built>) -> Self {
         ArchiveReader {
             objects: ArchiveStream::Text(objects),
         }
@@ -146,7 +152,7 @@ impl<R: Read> ArchiveReader<R> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:802-804
     /// The archive objects of an ASN.1 binary stream.
-    pub(crate) fn binary(objects: BinaryStream<R>) -> Self {
+    pub(crate) fn binary(objects: BinaryStream<R, Built>) -> Self {
         ArchiveReader {
             objects: ArchiveStream::Binary(objects),
         }
@@ -154,7 +160,7 @@ impl<R: Read> ArchiveReader<R> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:810-812
     /// The archive objects of an XML stream.
-    pub(crate) fn xml(objects: XmlStream<R>) -> Self {
+    pub(crate) fn xml(objects: XmlStream<R, Built>) -> Self {
         ArchiveReader {
             objects: ArchiveStream::Xml(objects),
         }
@@ -187,19 +193,31 @@ impl<R: Read> ArchiveReader<R> {
             ArchiveStream::Xml(objects) => next_request_from(objects),
         }
     }
+
+    /// NCBI's registry of classes that the stream reads with, kept from one object to the next:
+    /// what the program builds between two objects is noted there (blast_formatter's build point
+    /// after each archive it formats, `read::ClassSet`).
+    pub(crate) fn classes_mut(&mut self) -> &mut Built {
+        match &mut self.objects {
+            ArchiveStream::Text(objects) => objects.classes_mut(),
+            ArchiveStream::Binary(objects) => objects.classes_mut(),
+            ArchiveStream::Xml(objects) => objects.classes_mut(),
+        }
+    }
 }
 
 /// Reads the next `Blast4-archive` from `objects`, or returns `None` at `EndOfData`.
-fn next_from<I: Input>(
-    objects: &mut ObjectStream<I>,
+fn next_from<I: Input, C: Classes>(
+    objects: &mut ObjectStream<I, Vec<Post>, C>,
 ) -> Option<(Result<Archive, ReadError>, Vec<Post>)> {
     if objects.end_of_data() {
         return None;
     }
     let (value, posts) = objects.read_object(named::BLAST4_ARCHIVE);
     let null_element = objects.null_element_read();
+    let seq_ids = objects.seq_ids_read();
     Some((
-        value.map(|value| Archive::from_value(value, null_element)),
+        value.map(|value| Archive::from_value(value, null_element, seq_ids)),
         posts,
     ))
 }
@@ -207,8 +225,8 @@ fn next_from<I: Input>(
 /// Reads the next `Blast4-archive` from `objects`, keeping only the parts of `request` needed by
 /// `archive_databases` while validating and discarding `queries`, non-database `subject`s,
 /// `results`, and `messages` and tracking `NULL` list elements.
-fn next_request_from<I: Input>(
-    objects: &mut ObjectStream<I>,
+fn next_request_from<I: Input, C: Classes>(
+    objects: &mut ObjectStream<I, Vec<Post>, C>,
 ) -> Option<Result<Result<Option<Request>, Stop>, ReadError>> {
     use member::blast4_archive::{MESSAGES, REQUEST, RESULTS};
     if objects.end_of_data() {
@@ -257,7 +275,10 @@ fn next_request_from<I: Input>(
 /// archive's databases and options while discarding `queries` and non-database `subject`s.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2683-2693
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:62-75
-fn read_pruned_request<I: Input>(reader: &mut TypedReader<I>, ty: u16) -> R<(Value, bool)> {
+fn read_pruned_request<I: Input, C: Classes>(
+    reader: &mut TypedReader<I, Vec<Post>, C>,
+    ty: u16,
+) -> R<(Value, bool)> {
     use member::blast4_request::{BODY, IDENT};
     use member::blast4_request_body::{GET_REQUEST_INFO, QUEUE_SEARCH};
     let mut members = Vec::new();
@@ -292,7 +313,10 @@ fn read_pruned_request<I: Input>(reader: &mut TypedReader<I>, ty: u16) -> R<(Val
 /// Reads `Blast4-queue-search-request` through `reader`, validating and discarding `queries`,
 /// non-database `subject`s, and `paramset` without keeping their trees.
 // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:156-168
-fn read_pruned_queue_search<I: Input>(reader: &mut TypedReader<I>, ty: u16) -> R<(Value, bool)> {
+fn read_pruned_queue_search<I: Input, C: Classes>(
+    reader: &mut TypedReader<I, Vec<Post>, C>,
+    ty: u16,
+) -> R<(Value, bool)> {
     use member::blast4_queue_search_request as qs;
     use member::blast4_subject::{DATABASE, SEQ_LOC_LIST};
     let mut members = Vec::new();
@@ -337,9 +361,10 @@ impl Archive {
     /// (`Stop::NullElement`): the messages before any is posted, the search after the checks of
     /// its body and `ident`, the results after the request. The messages and the results are
     /// walked for such an element only when the reader kept one in the object (`null_element`,
-    /// `ObjectStream::null_element_read`).
+    /// `ObjectStream::null_element_read`). The search keeps what the reader saw of the object's
+    /// Seq-ids (`seq_ids`, `ObjectStream::seq_ids_read`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1700-1705
-    pub(crate) fn from_value(mut value: Value, null_element: bool) -> Archive {
+    pub(crate) fn from_value(mut value: Value, null_element: bool, seq_ids: SeqIdsRead) -> Archive {
         use member::blast4_archive::{MESSAGES, REQUEST, RESULTS};
         let messages = value
             .member(MESSAGES.index())
@@ -364,6 +389,7 @@ impl Archive {
             request => Ok(request.map(|request| Search {
                 request,
                 results: Results::from_value(results),
+                seq_ids,
             })),
         });
         Archive { messages, search }

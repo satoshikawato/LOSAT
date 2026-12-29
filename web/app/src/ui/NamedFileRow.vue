@@ -5,10 +5,14 @@ import { computed, ref } from 'vue';
 import { formatBytes } from './format';
 import type { NamedFileField } from './form-model';
 import HelpTip from './HelpTip.vue';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ field: NamedFileField; prefix: string }>();
 const id = computed(() => `${props.prefix}-${props.field.key}`);
+const filePick = ref<HTMLElement>();
 const fileInput = ref<HTMLInputElement | null>(null);
+/** The file's Remove goes as it is pressed: the focus on it goes to Choose file…, and not to the page's body (WA2-AX-04). */
+useKeepFocus(filePick, () => filePick.value?.querySelector('button')?.focus());
 
 function onFile(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -26,7 +30,7 @@ function onFile(event: Event): void {
       <span class="flag">{{ field.flag }}</span> <span :data-testid="`${id}-argv`">{{ field.name }}</span>
     </span>
     <div class="param-control">
-      <span class="file-pick">
+      <span ref="filePick" class="file-pick">
         <button type="button" :aria-describedby="`${id}-label`" :data-testid="`${id}-choose`" @click="fileInput?.click()">
           {{ field.file ? 'Change file…' : 'Choose file…' }}
         </button>

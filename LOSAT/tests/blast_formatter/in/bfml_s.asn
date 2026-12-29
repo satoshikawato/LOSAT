@@ -1,0 +1,313 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 999,
+          strand both,
+          id other {
+            accession "NM_912003",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            other {
+              accession "NM_912003",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">ref|NM_912003.1| x minus"
+                }
+              }
+            },
+            title "x minus"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1000,
+            seq-data ncbi2na '56BF536FB3E4E65FDF02BAE5B563885B07881AB9B937D295
+9EDE55D751E6E67FA277B0E81A3687B66740067A765EDD918B72CE4764DC4B76F2B4A47FE5317D
+2689458F1C2990D059667C60B47F277D736AEB591B6D831217876E4C7D5F7B5E80C8ACC4B45CB2
+21E80DB87F9204B9278627D12F38570F38CC1508734F732F2C6B8F38D973AA8FD6F3648BD3D7AB
+8FAC9601ED60D5AEAAE1ECC5DCFD4A120A82CE462D2B7B3D861B9A145632822702E1F6C2669AF8
+F997CB0DAE9D6782B3A402E5E170621EC8E62E4C721DB9884A62526FFE26612D635BD4F1227502
+6464BA28AA489CE39986CACF27EE370EA3FACB7A9DAAB6E564303E2CBCFE3A'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "DustFiltering",
+          value boolean FALSE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 974169
+        }
+      },
+      program-options {
+        {
+          name "LCaseMask",
+          value query-mask {
+            locations {
+              packed-int {
+                {
+                  from 760,
+                  to 779,
+                  id other {
+                    accession "NM_912003",
+                    version 1
+                  }
+                },
+                {
+                  from 760,
+                  to 779,
+                  id other {
+                    accession "NM_912003",
+                    version 1
+                  }
+                }
+              }
+            },
+            frame plus1
+          }
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1000
+          },
+          {
+            id str "blast_score",
+            value int 1000
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 184776994657159, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 1000
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              accession "NM_912003",
+              version 1
+            },
+            other {
+              accession "NM_912003",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            1000
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 302
+          },
+          {
+            id str "blast_score",
+            value int 302
+          },
+          {
+            id str "e_value",
+            value real { 589545342197767, 10, -177 }
+          },
+          {
+            id str "bit_score",
+            value real { 558808489239755, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 302
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 307, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              accession "NM_912003",
+              version 1
+            },
+            other {
+              accession "NM_912003",
+              version 1
+            }
+          },
+          starts {
+            598,
+            100
+          },
+          lens {
+            302
+          },
+          strands {
+            minus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 302
+          },
+          {
+            id str "blast_score",
+            value int 302
+          },
+          {
+            id str "e_value",
+            value real { 589545342197767, 10, -177 }
+          },
+          {
+            id str "bit_score",
+            value real { 558808489239755, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 302
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 307, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              accession "NM_912003",
+              version 1
+            },
+            other {
+              accession "NM_912003",
+              version 1
+            }
+          },
+          starts {
+            100,
+            598
+          },
+          lens {
+            302
+          },
+          strands {
+            minus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 760,
+              to 779,
+              id other {
+                accession "NM_912003",
+                version 1
+              }
+            }
+          }
+        },
+        frame plus1
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 974169",
+      "Effective search space used: 974169",
+      "Length adjustment: 13"
+    }
+  }
+}

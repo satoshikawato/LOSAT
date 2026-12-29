@@ -62,8 +62,9 @@ pub(crate) struct BlastpXml<'a> {
     pub searched: Vec<bool>,
     /// The program, for the refusals' messages (`BLASTP`).
     pub program: &'static str,
-    /// The app's program type (`BlastpApp::program_type`, `RunRecord::program_type`): psiblast's
-    /// Seq-align of an HSP of 0 identities has no `num_ident` (`serial::seqalign::read_num_ident`).
+    /// The program type of the call's Seq-aligns (`ResolvedBlastpArgs::seqalign_program_type`:
+    /// none for PHI-BLAST's call): psiblast's Seq-align of an HSP of 0 identities has no
+    /// `num_ident` (`serial::seqalign::read_num_ident`).
     pub program_type: Option<crate::report::record::ProgramType>,
     /// The document holds its database reports (psiblast's iterative search, XML2 and JSON with
     /// `-db`): NCBI makes a held report, and its `Hit`s' loads and lookups, at the arrival of the
@@ -112,6 +113,10 @@ pub(crate) struct BlastpXml<'a> {
     /// Override for the query title in `Iteration_message` (`PsiSearch::warning_title`: e.g. empty
     /// for deltablast's CDD PSSM whose query Bioseq has no title).
     pub warning_title: Option<&'a [u8]>,
+    /// The titles of psiblast's whole PSSM query Bioseq of `-in_pssm`, its title in the XML
+    /// family's reports where it holds more than its title (`PsiSearch::query_source`,
+    /// `report::query_bioseq::QuerySource::titles_of`); `None` for queries read from FASTA.
+    pub query_titles: Option<&'a crate::report::defline::BioseqTitles>,
     /// Under `-parse_deflines`, the run's scopes of the call's queries: how NCBI shows each
     /// query's result (`query_batch::QueryScopesFrom::xml_show`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
@@ -301,6 +306,7 @@ fn write_documents<W: StructuredXml>(
             true,
             &xml.messages,
             xml.warning_title,
+            xml.query_titles,
             has_hits,
             |q_idx| {
                 crate::blastinput::query_batch::names_unshown_in(
@@ -588,7 +594,7 @@ fn write_documents<W: StructuredXml>(
                 let ranges = hit_ranges(
                     lists,
                     |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
-                    |previous, s_idx| xml.subjects.joins(previous, s_idx),
+                    |first, s_idx| xml.subjects.joins(first, s_idx),
                 );
                 for range in ranges {
                     let s_idx = lists[range.start].hsps[0].s_idx as usize;
@@ -1016,7 +1022,7 @@ fn call_hits<'c>(
     hit_ranges(
         lists,
         |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
-        |previous, s_idx| subjects.joins(previous, s_idx),
+        |first, s_idx| subjects.joins(first, s_idx),
     )
     .into_iter()
     .map(|range| {

@@ -703,10 +703,12 @@ impl QueryScopes {
     }
 
     /// Whether two queries of the run's scope, in whichever batches, may share an accession: known
-    /// before the first batch where the reads of the queries told it.
+    /// before the first batch where the reads of the queries told it, but in a call after others of
+    /// one run, whose scope holds theirs too.
     fn batches_share(&self, asks: &DustAsks<'_>) -> bool {
         self.span == QueryScopeSpan::Run
             && match (self.whole_run_shares, asks.id_scope) {
+                _ if self.after_calls => true,
                 (Some(shares), _) => shares,
                 (None, Some(scope)) if !asks.subjects.records.is_empty() => scope.queries_share(),
                 _ => true,

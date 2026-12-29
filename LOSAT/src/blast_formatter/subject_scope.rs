@@ -22,17 +22,24 @@ use crate::seqid::defline_set::{compare, match_keys_hashed, ordered_key, Sic};
 use crate::seqid::id_scope::Finds;
 use crate::seqid::mask_handle::{pdb_normalized, UnpackedAccessions};
 use crate::seqid::model::PdbSeqId;
-use crate::seqid::relation::{weak_match_holds_with, AddedHandles, NameBlockers, RecordPlaces};
+use crate::seqid::relation::{
+    weak_match_holds_with, AddedHandles, NameBlockers, RecordPlaces, ScopeIndex,
+};
 use crate::seqid::ParsedSeqId;
 
 /// Whether a Seq-id can match two of the `-subject` Bioseqs `subjects` that are not equal: ids of
 /// two of them share a key of `CSeq_id::Match` (an accession, a name, a number) or a PDB chain
 /// ([`pdb_tree_key`]), or one holds a name alone, which an accession matches too. Elsewhere each
-/// lookup finds the one Bioseq that it can match, whatever was found before.
-pub(super) fn ids_meet(subjects: &[Bioseq<'_>]) -> bool {
-    if subjects.len() < 2 {
-        return false;
-    }
+/// lookup finds the one Bioseq that it can match, whatever was found before. `index`, the
+/// report's index of these Bioseqs, tells most archives apart at no cost.
+pub(super) fn ids_meet(subjects: &[Bioseq<'_>], index: &ScopeIndex) -> bool {
+    let meet = || two_share_an_id(subjects);
+    debug_assert!(index.may_find_several() || !meet());
+    index.may_find_several() && meet()
+}
+
+/// [`ids_meet`], read from the ids alone.
+fn two_share_an_id(subjects: &[Bioseq<'_>]) -> bool {
     let mut keys: Vec<(u64, usize)> = Vec::with_capacity(subjects.len());
     for (at, bioseq) in subjects.iter().enumerate() {
         for id in bioseq.ids() {

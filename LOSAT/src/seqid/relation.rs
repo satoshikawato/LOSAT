@@ -920,6 +920,8 @@ pub(crate) struct ScopeIndex {
     /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
     /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
     only_name_trees: u32,
+    /// Whether a key holds several ([`Self::insert`]).
+    keys_meet: bool,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -1016,8 +1018,10 @@ impl ScopeIndex {
     /// Notes `held` (another index's, or [`held_by`] of a Bioseq not below one added before) for
     /// `key`: a key that another first Bioseq has, or another index's several, holds several.
     fn insert(&mut self, key: u64, held: Held) {
-        let joined = |before: Held| {
+        let mut meets = held & 1 == 1;
+        let mut joined = |before: Held| {
             if before >> 1 != held >> 1 || held & 1 == 1 {
+                meets = true;
                 before | 1
             } else {
                 before
@@ -1028,12 +1032,13 @@ impl ScopeIndex {
             let width = usize::from(self.width);
             let joined = joined(self.held_at(at)).to_le_bytes();
             self.held[at * width..][..width].copy_from_slice(&joined[..width]);
-            return;
+        } else {
+            self.open
+                .entry(key)
+                .and_modify(|before| *before = joined(*before))
+                .or_insert(held);
         }
-        self.open
-            .entry(key)
-            .and_modify(|before| *before = joined(*before))
-            .or_insert(held);
+        self.keys_meet |= meets;
     }
 
     /// Every key with what it holds.
@@ -1162,6 +1167,12 @@ impl ScopeIndex {
     /// (`mask_handle::UnpackedAccessions::in_trees`); 0 where none is.
     pub(crate) fn only_name_trees(&self) -> u32 {
         self.only_name_trees
+    }
+
+    /// Whether one id may find several of the Bioseqs added: two have a key alike, own or weak, or
+    /// one has a name and no accession.
+    pub(crate) fn may_find_several(&self) -> bool {
+        self.keys_meet || self.name_kinds & 1 != 0
     }
 
     /// Whether a Bioseq in the scope has the same name as `id` with the opposite accession

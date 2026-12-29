@@ -1,3 +1,4 @@
+use super::super::tabular::scope_index;
 use super::*;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::table::{member, named};
@@ -48,7 +49,8 @@ const REF: &str = "other { accession \"XP_000002\", version 1 }";
 fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     let meet = |ids: &[&str]| {
         let set = bioseq_set(ids);
-        ids_meet(&bioseqs(&set))
+        let bioseqs = bioseqs(&set);
+        ids_meet(&bioseqs, &scope_index(&bioseqs))
     };
     assert!(!meet(&[GB_1, REF]));
     assert!(!meet(&[GB_1]));
@@ -66,7 +68,7 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     // Equal Bioseqs are one.
     let set = bioseq_set(&[GB_1, REF]);
     let one = bioseqs(&set)[0];
-    assert!(!ids_meet(&[one, one]));
+    assert!(!ids_meet(&[one, one], &scope_index(&[one, one])));
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572

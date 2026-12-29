@@ -5797,20 +5797,22 @@ pub(super) fn print_object(
         blastn,
         ungapped,
     };
-    let plan = lookup_plan(
-        inputs,
-        request,
-        &subject_bioseqs,
-        (sets, alignments),
-        prefetches,
-        (rows, names_subjects),
-    )?;
+    let plan = |index: &ScopeIndex| {
+        lookup_plan(
+            inputs,
+            request,
+            (&subject_bioseqs, index),
+            (sets, alignments),
+            prefetches,
+            (rows, names_subjects),
+        )
+    };
     let (queries, subject_scope) = replayed_queries(
         inputs,
         &request.queries,
         &subject_bioseqs,
         inputs.formats(),
-        plan.as_ref(),
+        Some(&plan),
     )?;
     if commented && !queries.iter().all(QueryEntry::found) {
         return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
@@ -5819,6 +5821,7 @@ pub(super) fn print_object(
         return Err(refused("a result set without its query Bioseq"));
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
+    let plan = plan(&scope.subject_ids)?;
     scope.follow_order(plan.as_ref(), subject_scope, inputs.loaders.first_object());
     let mut subjects = Subjects::default();
 
@@ -6406,6 +6409,9 @@ pub(super) fn object_queries<'r>(
     replayed_queries(inputs, queries, subjects, format, None).map(|(queries, _)| queries)
 }
 
+/// [`lookup_plan`] of an object, by the index of its `-subject` Bioseqs.
+type PlanOf<'f, 'p, 'r> = &'f dyn Fn(&ScopeIndex) -> Result<Option<LookupPlan<'p, 'r>>>;
+
 /// [`object_queries`] of an object whose lookups `plan` gives, where their order decides which
 /// `-subject` Bioseq a Seq-id names: with the scope after them, where the queries are locations.
 fn replayed_queries<'r>(
@@ -6413,7 +6419,7 @@ fn replayed_queries<'r>(
     queries: &'r Queries,
     subjects: &[Bioseq<'r>],
     format: FormatsName,
-    plan: Option<&LookupPlan<'_, 'r>>,
+    plan: Option<PlanOf<'_, '_, 'r>>,
 ) -> Result<(Vec<QueryEntry<'r>>, Option<SubjectScope>)> {
     let mut scope = None;
     let queries = match queries {
@@ -6444,12 +6450,12 @@ fn replayed_queries<'r>(
 fn lookup_plan<'p, 'a>(
     inputs: &ObjectInputs<'_>,
     request: &'a Request,
-    subjects: &[Bioseq<'a>],
+    (subjects, index): (&[Bioseq<'a>], &ScopeIndex),
     (sets, alignments): (&'p [std::ops::Range<usize>], &'p [V<'a>]),
     prefetches: bool,
     (rows, headers): (RowLookups<'p>, bool),
 ) -> Result<Option<LookupPlan<'p, 'a>>> {
-    if inputs.database.is_some() || !ids_meet(subjects) {
+    if inputs.database.is_some() || !ids_meet(subjects, index) {
         return Ok(None);
     }
     let queries = request.queries.bioseqs();
@@ -6529,7 +6535,7 @@ pub(super) fn located_queries<'r>(
     inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],
     queries: &'r Queries,
-    replay: Option<(&LookupPlan<'_, 'r>, &mut Option<SubjectScope>)>,
+    replay: Option<(PlanOf<'_, '_, 'r>, &mut Option<SubjectScope>)>,
 ) -> Result<Located<'r>> {
     let ScopeInputs {
         database,
@@ -6568,7 +6574,9 @@ pub(super) fn located_queries<'r>(
         let blockers = handles.as_ref().map_or(NameBlockers::Unknown, |held| {
             NameBlockers::Known(held, held.now())
         });
-        let replayed = replay.and_then(|(plan, out)| {
+        let plan = (replay.map(|(plan, out)| Ok((plan(&index)?, out)))).transpose()?;
+        let replayed = plan.and_then(|(plan, out)| {
+            let plan = plan?;
             let bioseqs = subjects.iter().copied().map(Bioseq::ids);
             let places = (inputs.loaders.first_object())
                 .then(|| RecordPlaces::of_request(std::iter::empty(), bioseqs));
@@ -6577,7 +6585,7 @@ pub(super) fn located_queries<'r>(
                 subjects,
                 queries_answer: &|_, _| false,
             };
-            let located = scope.replay(&request, plan)?;
+            let located = scope.replay(&request, &plan)?;
             *out = Some(scope);
             Some(located)
         });

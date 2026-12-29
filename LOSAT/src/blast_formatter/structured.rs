@@ -2850,6 +2850,7 @@ impl OwnedHsp {
     /// Writes the HSP, its rows and edit operations in `data`, through `hsp_sink`; as `caught`
     /// writes it where NCBI's scope gets no Bioseq of its query (`conflicted`,
     /// `HeldPlace::conflicted`), which a held report knows only after its HSPs are made.
+    #[inline]
     fn write(
         &self,
         hsp_sink: &mut crate::report::blast_xml::writer::HspSink<'_>,

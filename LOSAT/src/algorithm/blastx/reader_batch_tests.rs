@@ -171,7 +171,6 @@ fn a_unit_of_a_reader_batch_of_several_queries_is_not_split() {
         word_cutoff_min: None,
         redo_cutoff_min: None,
         batch_contexts: Vec::new(),
-        matrix_error: None,
     }));
     assert_eq!(
         split_queries(&records, &full, &options, DEFAULT_SIZES)

@@ -480,6 +480,9 @@ impl OptionsHandle {
     }
 }
 
+/// A run's state between two archives (`ArchiveHandle::mark`).
+pub(crate) struct ArchiveMark(RunState);
+
 #[derive(Clone, Debug, Default)]
 struct RunState {
     log: DiagLog,
@@ -775,6 +778,17 @@ impl ArchiveHandle {
             inner.real.muted = !archive;
             inner.turns.current = archive.then_some(index);
         });
+    }
+
+    /// The run's state, for a run that starts again from here (`restore`; BLASTP's `x_hand_over`).
+    /// No NCBI counterpart.
+    pub(crate) fn mark(&self) -> ArchiveMark {
+        ArchiveMark(self.with_state(|state| state.clone()))
+    }
+
+    /// Back to the state of `mark` (`mark`).
+    pub(crate) fn restore(&self, mark: ArchiveMark) {
+        self.with_state(|state| *state = mark.0);
     }
 
     /// Saves the lines that a write to the diagnostics stream completes.

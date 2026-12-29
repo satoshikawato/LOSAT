@@ -2446,6 +2446,12 @@ impl<'a> FindsAtPrefetch<'a> {
         self.finds.holds_before(&keys.own, self.end)
     }
 
+    /// Whether these queries surely find it by its display id:
+    /// [`QueryIndex::surely_finds_display`] of an index of them.
+    pub(crate) fn surely_finds_display(self, keys: &ReportedKeys) -> bool {
+        self.finds.holds_before(&keys.display, self.end)
+    }
+
     /// Whether these queries find a reported sequence with the keys `keys`, by the id itself or
     /// weakly: whether [`QueryIndex::found`] of an index of them is `Some`.
     pub(crate) fn finds(self, keys: &ReportedKeys) -> bool {
@@ -2613,6 +2619,19 @@ impl QueryIndex {
             self.found(keys),
             Some(Found::Query { weak: false, .. } | Found::Several { weak: false })
         )
+    }
+
+    /// Whether the scope surely finds a query ([`QueryIndex::surely_finds`]) by the display id of a
+    /// reported sequence with the keys `keys`.
+    pub(crate) fn surely_finds_display(&self, keys: &ReportedKeys) -> bool {
+        self.display_found(keys)
+            .is_some_and(|found| !found.weak() && found != Found::Later)
+    }
+
+    /// Whether the scope finds, surely or not, one of these queries by the Seq-align id of a
+    /// reported sequence with the keys `keys` (not a later batch's, [`Found::Later`]).
+    pub(crate) fn may_find(&self, keys: &ReportedKeys) -> bool {
+        self.found(keys).is_some_and(|found| found != Found::Later)
     }
 
     /// What the scope finds among these queries by the display id of a reported sequence with the

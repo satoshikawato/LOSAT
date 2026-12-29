@@ -174,19 +174,26 @@ fn the_waiting_owner_runs_the_parts_of_a_long_subject() {
 }
 
 // LOSAT_X_TBNLOOPFREE: every thread of the pool, and the owner after its reduction, ends its
-// loop over the chunks without the buffers it kept between subjects (here the kept frames); the
-// serial loop keeps them (stage_d_pipeline_tests.rs).
+// loop over the chunks without the buffers it kept between subjects (here a plan's); the serial
+// loop keeps them (stage_d_pipeline_tests.rs).
 #[test]
 fn a_thread_frees_its_kept_frames_when_its_loop_ends() {
-    use crate::algorithm::tblastn::x_subject_translate::{x_kept_frames, x_reuse_frame};
+    use crate::algorithm::tblastn::search_seed::XPlanBuffers;
+    use crate::algorithm::tblastn::x_subject_translate::{x_drop_buffers, x_kept_residues};
     // Nothing to check with LOSAT_X_TBNLOOPFREE=0, as in the gate's arm of the switches off.
     if !x_loop_free_on() {
         return;
     }
     let threads = 4;
     let search = |subject: usize| {
-        x_reuse_frame(vec![0; 64]);
-        assert!(x_kept_frames() > 0);
+        x_drop_buffers(
+            XPlanBuffers {
+                residues: vec![0; 64],
+                ..XPlanBuffers::EMPTY
+            },
+            true,
+        );
+        assert!(x_kept_residues() > 0);
         subject
     };
     let pool = rayon::ThreadPoolBuilder::new()
@@ -210,7 +217,7 @@ fn a_thread_frees_its_kept_frames_when_its_loop_ends() {
         received
     });
     assert_eq!(received, (0..64).collect::<Vec<_>>());
-    assert_eq!(pool.broadcast(|_| x_kept_frames()), vec![0; threads]);
+    assert_eq!(pool.broadcast(|_| x_kept_residues()), vec![0; threads]);
 }
 
 // No NCBI counterpart: when the owner stops early (an error in the reduction) the other

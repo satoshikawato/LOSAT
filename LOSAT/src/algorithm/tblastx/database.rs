@@ -1057,7 +1057,7 @@ fn hit_loads(
         "the hits of the call's queries, in query order"
     );
     // One report per query of the call, as BLASTP's, BLASTN's and TBLASTN's walks give theirs:
-    // the writers ask a report by its query (`report::pairwise`'s `HitRows`, `ReportReads`).
+    // the writers ask a report by its query (`report::pairwise`'s `HitRows`).
     let reports: Vec<&[TblastxHsp]> = (0..queries)
         .map(|query| query_hits(ordered, query..query + 1))
         .collect();

@@ -8260,6 +8260,9 @@ fn the_walk_names_how_each_report_reads_its_subjects() {
             assert_eq!(loads.prefetch_of_report(report), Some(read), "{report}");
         }
         assert_eq!(loads.prefetch_of_report(reads.len()), None);
+        if loads.reads.more.is_empty() {
+            assert_eq!(loads.reads.more.capacity(), 0);
+        }
         (loads.reads.first.iter().chain(&loads.reads.more))
             .map(|run| run.end)
             .collect::<Vec<_>>()
@@ -8290,7 +8293,9 @@ fn the_walk_names_how_each_report_reads_its_subjects() {
 // (`CallReads::domain`) share a row where they are one Bioseq. The prefetch loads a blob for each
 // Seq-align id handle: the copies 0 and 1 of `gb|AB600003.1|` join, `gb|AB600003|` (2) is another.
 // One by one the scope finds the id of 2 in the sequence loaded for 0: one Bioseq by its sequence
-// and line, whatever hit comes between (3, which `-db` serves).
+// and line, whatever hit comes between (3, which `-db` serves) and whichever of them one hit
+// holds. A hit that has a description line and no alignment loads its first subject alone: the
+// other is not read and takes no record of the line.
 #[test]
 fn the_subjects_of_one_domain_sequence_share_a_row() {
     let subjects = [
@@ -8299,26 +8304,25 @@ fn the_subjects_of_one_domain_sequence_share_a_row() {
         sequence(vec![gb_unversioned("AB600003")], 2),
         sequence(vec![gb("AB609998", 1)], 3),
     ];
-    let walk = |one_by_one: bool, line_of_two: u32| {
-        let keys = [0, 3, 1, 2];
+    // A report of the prefetch (`None`), or one read one by one: its hits and how many it aligns.
+    let walk = |pairwise: Option<(&[&[usize]], usize)>, line_of_two: u32| {
         let call = CallReads {
             found: [0, 1, 2].map(|key| (0, key)).into(),
             domain: [(0, (7, 0)), (1, (7, 0)), (2, (7, line_of_two))].into(),
             ..CallReads::default()
         };
         let read = ReportRead {
-            one_by_one,
+            one_by_one: pairwise.is_some(),
             batch: Some(0),
             prefetch_fails: false,
         };
-        let reported = if one_by_one {
-            ReportKeys::Pairwise(PairwiseReads {
-                hits: keys.map(|key| vec![key]).to_vec(),
-                described: [0, 1, 2, 3].map(|hit| (hit, 0)).to_vec(),
-                aligned: 4,
-            })
-        } else {
-            ReportKeys::Entries(keys.map(Some).to_vec())
+        let reported = match pairwise {
+            Some((hits, aligned)) => ReportKeys::Pairwise(PairwiseReads {
+                hits: hits.iter().map(|hit| hit.to_vec()).collect(),
+                described: (0..hits.len()).map(|hit| (hit, 0)).collect(),
+                aligned,
+            }),
+            None => ReportKeys::Entries([0, 3, 1, 2].map(Some).to_vec()),
         };
         HitLoads::of_call(
             LoadsBefore::none(),
@@ -8332,12 +8336,20 @@ fn the_subjects_of_one_domain_sequence_share_a_row() {
         )
     };
     let rows = |loads: &HitLoads| [0, 1, 2, 3].map(|key| loads.anchored_row(key));
-    let bulk = walk(false, 0);
+    let bulk = walk(None, 0);
     assert_eq!(rows(&bulk), [None, Some(Some(0)), None, None]);
-    let single = walk(true, 0);
-    assert_eq!(rows(&single), [None, Some(Some(0)), Some(Some(0)), None]);
+    let apart: Option<(&[&[usize]], usize)> = Some((&[&[0], &[3], &[1], &[2]], 4));
+    let joined = [None, Some(Some(0)), Some(Some(0)), None];
+    assert_eq!(rows(&walk(apart, 0)), joined);
     // Another line of the sequence is another Bioseq.
-    assert_eq!(rows(&walk(true, 1)), [None, Some(Some(0)), None, None]);
+    assert_eq!(rows(&walk(apart, 1)), [None, Some(Some(0)), None, None]);
+    // Two of them in one hit, both aligned.
+    assert_eq!(rows(&walk(Some((&[&[0, 1], &[3], &[2]], 3)), 0)), joined);
+    // The hit of 0 and 2 has a description line and no alignment.
+    let line = walk(Some((&[&[3], &[0, 2]], 1)), 0);
+    assert_eq!(rows(&line), [None; 4]);
+    assert_eq!(line.load(0), HitLoad::Loaded);
+    assert_eq!(line.load(2), HitLoad::Unread);
 }
 
 // Review 1 of line DBID hr-2b, L-3: a copy that loads its own record joins the first copy's row

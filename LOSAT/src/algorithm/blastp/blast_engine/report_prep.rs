@@ -962,7 +962,7 @@ fn pairwise_scores(
 /// `blastinput::report_counts::report_counts_from`): the one answer for a database's loads
 /// (`prefetch_reported_subjects`, the first pairwise format's) and the reads of the `-subject`
 /// records (`format_report_reading`, each format's). `None` for the other formats.
-pub(super) fn pairwise_reading(
+fn pairwise_reading(
     args: &ResolvedBlastpArgs,
     outfmt: BlastpReport,
 ) -> Option<crate::report::pairwise::PairwiseReading> {
@@ -1036,9 +1036,6 @@ pub(super) struct ReportedPrefetch {
     /// The texts of the loads of the held reports that the call makes, where NCBI makes each
     /// (`BlastpDatabase::held_arrival`), for the first format's writer.
     pub(super) held_arrivals: Vec<crate::report::blast_xml2::HeldArrival>,
-    /// The lines of the titles that the reports of a `-subject` run make, for the first format's
-    /// writer (`ReportedPrefetch::place_titles`), the queries' own aside.
-    pub(super) titles: crate::report::made_titles::TitleTexts,
     /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
     /// makes their report, other than those that the calls of their reports wrote
     /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::KeptRecords`).
@@ -2383,7 +2380,6 @@ pub(super) fn prefetch_reported_subjects(
         scoped_records: shown_records.scoped,
         answer_records,
         held_arrivals,
-        titles: Default::default(),
         made_records,
         held_reads,
         domain,

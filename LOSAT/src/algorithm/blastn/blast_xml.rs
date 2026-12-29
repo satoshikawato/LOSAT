@@ -187,10 +187,6 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             warnings.before_query(q_idx, &mut *writer)?;
         }
         let show = shows(q_idx);
-        if !show.joins_held {
-            let warnings = warnings.as_deref();
-            crate::report::query_warnings::arrive_with_titles(&mut *document, warnings, q_idx);
-        }
         if q_idx == reports {
             // The held report that is never written (`written_queries`); the one held before it is
             // written, or fails (`CaughtException`: its post follows), unless this result joins
@@ -412,11 +408,6 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2230
         // The held report of a `-subject` run is written here, or fails (`CaughtException`: its
         // post comes before the document's end).
-        crate::report::query_warnings::arrive_with_titles(
-            &mut *document,
-            warnings.as_deref(),
-            xml.queries.len(),
-        );
         let written = document.finish(&mut buf);
         crate::report::query_warnings::write_document_end(
             written,

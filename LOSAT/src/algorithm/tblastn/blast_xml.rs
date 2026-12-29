@@ -31,8 +31,7 @@ use super::stage_d_pipeline::LocalStageDScoring;
 use super::stage_d_results::KappaResultHitList;
 use super::stage_d_stats::LocalSubjectParameters;
 use super::stage_e_report::{
-    aligned_sequences_into, found_query_rows, record_coordinates, subject_endpoints, ReportRanges,
-    ShownSubjects,
+    aligned_sequences_into, record_coordinates, ReportRanges, ShownSubjects,
 };
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -47,9 +46,7 @@ use crate::report::blast_xml::{
     XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{Xml2Run, Xml2Target};
-use crate::report::query_warnings::{
-    arrive_with_titles, messages_of, query_messages, QueryRead, QueryWarnings,
-};
+use crate::report::query_warnings::{messages_of, query_messages, QueryRead, QueryWarnings};
 use crate::report::serial::seqalign::{
     read_num_ident, reported_std_seg_rows_range, row_range_exception, seqalign_evalue_read,
 };
@@ -111,9 +108,6 @@ pub(super) struct PreparedXml {
     subject_names: Vec<Option<HitNames>>,
     /// By subject index: `Hit_len`, the length of the subject's record.
     subject_lengths: SubjectLengths,
-    /// By (query, subject index): what the `Hit` shows of the record found in the place of a
-    /// `-subject` record (`found_hits`), whose own names and length are not read there.
-    found: rustc_hash::FxHashMap<(usize, usize), FoundHit>,
     /// By rank: the reported database sequences with parsed Seq-ids, or by index the `-subject`
     /// records whose ids `-parse_deflines` read (empty without them; `parsed_subjects`), which
     /// show in one `Hit` the subjects that follow each other as `db_subject::joins_in_hit` says.
@@ -236,117 +230,6 @@ fn query_text_of(
     )
 }
 
-/// What the `Hit` of a `-subject` record shows where NCBI's scope finds another record in its
-/// place by a title that an earlier query batch made (`FoundShown::note_made_titles`).
-struct FoundHit {
-    /// The names of the record found.
-    names: SubjectNames,
-    /// `Hit_len`, the length of the record found.
-    length: SubjectPos,
-    /// By HSP of the subject's list: the subject's row, the letters of the record found; `None`
-    /// where the HSP throws before its rows are read (`KappaHspPayload::nullb`).
-    rows: Vec<Option<Vec<u8>>>,
-}
-
-/// The `Hit`s of `hitlists` (by query, those of the reports written) whose record is shown as
-/// another one (`ShownSubjects::reported_finds`), by (query, subject index), made and refused
-/// before the first byte. A database's `Hit`s show their own sequences.
-fn found_hits(
-    hitlists: &[KappaResultHitList],
-    query_records: &[FastaRecord],
-    subject_letters: SubjectLetters<'_>,
-    shown: &ShownSubjects<'_>,
-    ranges: &ReportRanges<'_>,
-    db_gencode: i32,
-) -> Result<rustc_hash::FxHashMap<(usize, usize), FoundHit>> {
-    let mut hits = rustc_hash::FxHashMap::default();
-    let finds = match shown {
-        ShownSubjects::Fasta { .. } => shown.reported_finds(),
-        ShownSubjects::Database { .. } => return Ok(hits),
-    };
-    if !finds.any() {
-        return Ok(hits);
-    }
-    let code = GeneticCode::try_from_id(u8::try_from(db_gencode)?).map_err(anyhow::Error::msg)?;
-    let display = crate::algorithm::tblastx::report::DisplayCode::new(&code);
-    for (q_idx, hitlist) in hitlists.iter().enumerate() {
-        for list in hitlist.lists() {
-            if list.hsps.hsps.is_empty() {
-                continue;
-            }
-            let oid = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
-            if let Some(found) = finds.of(q_idx, oid) {
-                let query = query_records[q_idx].seq();
-                let searched = subject_letters.length(oid);
-                let hit = found_hit(found, query, list, (q_idx, oid, searched), ranges, display)?;
-                hits.insert((q_idx, oid), hit);
-            }
-        }
-    }
-    Ok(hits)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:280-300
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:895-900
-/// The `Hit` that shows the record `found` for the alignments `list` of the query `query` (index
-/// `q_idx`) with the subject `oid`, of which `searched` letters were searched: the subject's rows
-/// translate the letters of `found` at the record coordinates (`found_query_rows`). A row clipped
-/// at the end of `found` that is not whole codons makes NCBI's translation throw: LOSAT refuses
-/// the report by name.
-fn found_hit(
-    found: &crate::report::shown_bioseq::FoundBioseq,
-    query: &[u8],
-    list: &super::stage_d_results::KappaResultList,
-    (q_idx, oid, searched): (usize, usize, usize),
-    ranges: &ReportRanges<'_>,
-    display: crate::algorithm::tblastx::report::DisplayCode,
-) -> Result<FoundHit> {
-    let names = SubjectNames::of_bioseq_record(&found.record, found.protein())
-        .map_err(|refusal| refusal.error(PROGRAM, "a subject title"))?;
-    let query = (query, ranges.queries.offset(q_idx));
-    let row = |(linked, payload): (
-        &super::stage_d_linking::LinkedHsp,
-        &super::stage_d_results::KappaHspPayload,
-    )|
-     -> Result<Option<Vec<u8>>> {
-        if payload.nullb.is_some_and(|nullb| {
-            nullb.subject_row_empty
-                || nullb.std_seg_lengths_inaccurate
-                || nullb.translate_na_failure
-        }) {
-            return Ok(None);
-        }
-        let hsp = &linked.hsp;
-        let (s_start, s_end) = subject_endpoints(hsp, SubjectPos::try_from(searched)?);
-        let interval = (hsp.q_start + 1, hsp.q_end, s_start, s_end);
-        let record = record_coordinates(ranges, q_idx, oid, interval)?;
-        let ops = &payload.edit_script;
-        match found_query_rows(found, query, record, hsp.frame > 0, ops, display)?.0 {
-            Some(rows) => {
-                let [_, subject] = rows.letters;
-                Ok(Some(subject))
-            }
-            None => Err(crate::algorithm::common::database::parsed_records_refusal(
-                format!(
-                    "a title that a report made for {} puts it in the place of another subject record, and an alignment runs past its end within a codon, where NCBI BLAST+ stops the query's report; this is not supported by LOSAT's {PROGRAM}",
-                    String::from_utf8_lossy(&found.record.alignment_fasta()),
-                ),
-            )),
-        }
-    };
-    Ok(FoundHit {
-        names,
-        length: SubjectPos::try_from(found.length())?,
-        rows: list
-            .hsps
-            .hsps
-            .iter()
-            .zip(&list.payloads)
-            .map(row)
-            .collect::<Result<_>>()?,
-    })
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     values: XmlValues,
@@ -447,14 +330,6 @@ pub(super) fn prepare(
         ShownSubjects::Database { reported, .. } => reported.records.len(),
     };
     subject_names.resize_with(count, || None);
-    let found = found_hits(
-        &hitlists[..reports],
-        query_records,
-        subject_letters,
-        shown,
-        ranges,
-        values.db_gencode,
-    )?;
     let mut subject_lengths = SubjectLengths::zeroed(count);
     // What the reports do at each subject's `Hit` (`database::ReportedSubjects::loads`, the one
     // answer; a subject set's records are always loaded).
@@ -463,16 +338,15 @@ pub(super) fn prepare(
         ShownSubjects::Fasta { .. } => &every_loaded,
         ShownSubjects::Database { reported, .. } => &reported.loads,
     };
-    for (q_idx, list) in hitlists[..reports]
+    for list in hitlists[..reports]
         .iter()
-        .enumerate()
-        .flat_map(|(q_idx, hitlist)| hitlist.lists().iter().map(move |list| (q_idx, list)))
+        .flat_map(KappaResultHitList::lists)
     {
         if list.hsps.hsps.is_empty() {
             continue;
         }
         let s_idx = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
-        if subject_names[s_idx].is_some() || found.contains_key(&(q_idx, s_idx)) {
+        if subject_names[s_idx].is_some() {
             continue;
         }
         let record = subject_records
@@ -561,7 +435,6 @@ pub(super) fn prepare(
         stats,
         subject_names,
         subject_lengths,
-        found,
         parsed: shown.parsed_subjects().to_vec(),
         searched: query_batch_skipped
             .iter()
@@ -718,10 +591,6 @@ impl PreparedXml {
                 ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
                 q_idx,
             );
-            // NCBI makes a `-subject` run's held report now (`made_titles::TitleTexts::held`).
-            if !show.joins_held {
-                arrive_with_titles(&mut *document, warnings.as_deref(), q_idx);
-            }
             if q_idx == self.texts.len() {
                 // The held report that is never written (`prepare`, `written_queries`); the one
                 // held before it is written, or fails (`CaughtException`: its post follows),
@@ -819,17 +688,11 @@ impl PreparedXml {
                 for range in hits {
                     let first = usize::try_from(lists[range.start].oid)
                         .context("negative TBLASTN subject OID")?;
-                    let (names, length) = match self.found.get(&(q_idx, first)) {
-                        Some(found) => (&found.names, found.length),
-                        None => (
-                            self.subject_names[first]
-                                .as_ref()
-                                .context("names of a subject with hits")?
-                                .names()?,
-                            self.subject_lengths.get(first),
-                        ),
-                    };
-                    let hit = XmlHit::of(names, length);
+                    let names = self.subject_names[first]
+                        .as_ref()
+                        .context("names of a subject with hits")?
+                        .names()?;
+                    let hit = XmlHit::of(names, self.subject_lengths.get(first));
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time (nothing for the other formats).
@@ -877,14 +740,10 @@ impl PreparedXml {
                             if hsps.unaligned(unaligned)? {
                                 continue;
                             }
-                            let found = self.found.get(&(q_idx, oid));
-                            let record_length =
-                                found.map_or_else(|| self.subject_lengths.get(oid), |found| found.length);
+                            let record_length = self.subject_lengths.get(oid);
                             let subject_seq = subject_letters.nt(oid);
                             let mut translation = TargetTranslation::of(subject_seq, &code);
-                            for (at, (linked, payload)) in
-                                list.hsps.hsps.iter().zip(&list.payloads).enumerate()
-                            {
+                            for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {
                                 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:280-300
                                 // The rows read the query's letters, which throw for a query of
                                 // the molecule `other`; `s_BlastXMLAddIteration` catches it.
@@ -936,7 +795,8 @@ impl PreparedXml {
                                 // translated coordinates use three nucleotide letters per
                                 // residue and reverse strand endpoints run in descending order.
                                 let subject_len = SubjectPos::try_from(subject_seq.len())?;
-                                let (s_start, s_end) = subject_endpoints(hsp, subject_len);
+                                let (s_start, s_end) =
+                                    super::stage_e_report::subject_endpoints(hsp, subject_len);
                                 // The rows, without the lower case of the masks (a PSSM query's
                                 // Bioseq letters as they are: alnvec.cpp:116-121, cited at
                                 // `in_pssm::query_residues`).
@@ -970,7 +830,6 @@ impl PreparedXml {
                                 let (hit_from, hit_to) = (s_start.min(s_end), s_start.max(s_end));
                                 let invalidated =
                                     payload.nullb.is_some_and(|n| n.scores_invalidated);
-                                let found_row = found.and_then(|found| found.rows[at].as_deref());
                                 hsps.hsp(&XmlHsp {
                                     score: hsp.score,
                                     bit_score: payload.bit_score,
@@ -992,7 +851,7 @@ impl PreparedXml {
                                     ),
                                     framed: [false, true],
                                     qrow: qrow.as_bytes(),
-                                    srow: found_row.unwrap_or(srow.as_bytes()),
+                                    srow: srow.as_bytes(),
                                     ops: Some(&payload.edit_script),
                                     query_first: q_start - 1,
                                     query_step: 1,
@@ -1037,7 +896,6 @@ impl PreparedXml {
             // The held report of a `-subject` or `-in_pssm` run (`Xml2Run::holds_back`) is
             // written here, or fails (`CaughtException`: post before the document's closing bytes,
             // then write the epilog and return Ok).
-            arrive_with_titles(&mut *document, warnings.as_deref(), hitlists.len());
             let written = document.finish(&mut buf);
             crate::report::query_warnings::write_document_end(
                 written,

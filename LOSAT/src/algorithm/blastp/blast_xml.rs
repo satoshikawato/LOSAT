@@ -502,14 +502,6 @@ fn write_documents<W: StructuredXml>(
             if q_idx < reports {
                 made_written = document.write_made(&mut buf);
             }
-        } else if !joins {
-            // A `-subject` run's held report, which the arriving report's writes: NCBI's warnings of
-            // the titles that it makes (`made_titles::TitleTexts::held`).
-            crate::report::query_warnings::arrive_with_titles(
-                &mut *document,
-                warnings.as_deref(),
-                q_idx,
-            );
         }
         if q_idx == reports {
             // The held report that is never written (`written_queries`), and the results that
@@ -711,12 +703,6 @@ fn write_documents<W: StructuredXml>(
                 warnings
                     .as_deref()
                     .and_then(|warnings| warnings.held_arrival(hit_lists.len())),
-            );
-        } else {
-            crate::report::query_warnings::arrive_with_titles(
-                &mut *document,
-                warnings.as_deref(),
-                hit_lists.len(),
             );
         }
         // A held report that fails at the epilog (`CaughtException`) is posted before the

@@ -351,8 +351,7 @@ impl<'a> ShownSubjects<'a> {
     /// `-db`: the finds `seen` of the reported sequences (`reported`'s ordinal ids and records, by
     /// rank), the one owner of what the reports write for a sequence that the scope finds or
     /// describes as a query (`report::pairwise::ReportedFinds`, line RG item X7-3); `-subject`:
-    /// those of the records, by subject index, in whose place it gives another by a title that an
-    /// earlier batch made (`FoundShown::note_made_titles`).
+    /// none.
     pub(super) fn reported_finds(&self) -> crate::report::pairwise::ReportedFinds<'a> {
         match *self {
             Self::Database { reported, seen, .. } => crate::report::pairwise::ReportedFinds::new(
@@ -360,9 +359,7 @@ impl<'a> ShownSubjects<'a> {
                 Some(&reported.ordinals),
                 &reported.parsed,
             ),
-            Self::Fasta { seen, parsed, .. } => {
-                crate::report::pairwise::ReportedFinds::new(seen, None, parsed)
-            }
+            Self::Fasta { .. } => crate::report::pairwise::ReportedFinds::default(),
         }
     }
 }
@@ -561,12 +558,8 @@ pub(super) fn render(
     query_posts: &[crate::report::diag_log::Posts],
     // The texts of the subjects that each query's report reads one by one (its batch's prefetch
     // off), by query, which the first format's writer places where it reads them
-    // (`QueryWarnings::subject_read`), and the lines of the titles that the reports of a `-subject`
-    // run make (`QueryWarnings::with_titles_of_first`).
-    (query_reads, titles): (
-        &[crate::report::query_warnings::QueryReads],
-        &crate::report::made_titles::TitleTexts,
-    ),
+    // (`QueryWarnings::subject_read`).
+    query_reads: &[crate::report::query_warnings::QueryReads],
     ranges: &ReportRanges<'_>,
     xml_values: super::blast_xml::XmlValues,
     xml_taxa: super::database::XmlTaxa,
@@ -870,22 +863,15 @@ pub(super) fn render(
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
         // A database sequence that the scope finds as a query of the report has that query's id
-        // and length in the tables (`common::tabular::TabularSubjects`), and so has a `-subject`
-        // record that of the one shown in its place; one for which the query's batch alone writes
-        // a holder's record has the holder's (`tabular::values_at`); so in the caller's records
-        // (`FormatObserver::found_subjects`), in one call.
-        let (seen, ordinals) = match shown {
-            ShownSubjects::Database { reported, seen, .. } => (seen, Some(&reported.ordinals)),
-            ShownSubjects::Fasta { seen, .. } => (seen, None),
-        };
-        if let Some(observer) = outputs.observer.as_deref_mut() {
+        // and length in the tables (`common::tabular::TabularSubjects`), and one for which the
+        // query's batch alone writes a holder's record has the holder's (`tabular::values_at`);
+        // so in the caller's records (`FormatObserver::found_subjects`), in one call.
+        if let (ShownSubjects::Database { reported, seen, .. }, Some(observer)) =
+            (shown, outputs.observer.as_deref_mut())
+        {
             let mut subjects = if seen.any() {
                 crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, rank| {
-                    let ordinal = match ordinals {
-                        Some(ordinals) => *ordinals.get(rank)?,
-                        None => u32::try_from(rank).ok()?,
-                    };
-                    seen.of(q, ordinal)
+                    seen.of(q, *reported.ordinals.get(rank)?)
                 })
             } else {
                 Vec::new()
@@ -1285,9 +1271,7 @@ pub(super) fn render(
             )
             .with_title_decodes(Some(&tabular.title_decodes));
             let of = (first.is_some(), by_other[format_index]);
-            warnings
-                .with_reads_of_first(query_reads, of)
-                .with_titles_of_first(titles, first.is_some())
+            warnings.with_reads_of_first(query_reads, of)
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
         let side_sink = format.sink.side_files().cloned();
@@ -2334,7 +2318,7 @@ fn pairwise_hits(
 /// gap character fills past its Bioseq's end (`AlnRows::fills`: residues of the map, where the
 /// subject row's masks go): `None` where that translation throws (a slice clipped at `found`'s
 /// end that is not whole codons), whose HSP outfmt 0 skips.
-pub(super) fn found_query_rows(
+fn found_query_rows(
     found: &crate::report::shown_bioseq::FoundBioseq,
     (query, query_offset): (&[u8], usize),
     (q_start, q_end, s_start, s_end): (i32, i32, SubjectPos, SubjectPos),
@@ -2408,12 +2392,12 @@ pub(super) fn found_query_rows(
     );
     let mut buffers = MapBuffers::default();
     let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(anyhow::Error::msg)?;
-    // A Bioseq's letters held from the record's position `offset` on.
-    fn held(letters: &[u8], offset: usize, protein: bool) -> Result<RowSequence<'_>> {
+    // A protein's letters held from the record's position `offset` on.
+    fn held(letters: &[u8], offset: usize) -> Result<RowSequence<'_>> {
         Ok(RowSequence {
             letters: RowSource::Held(letters, u64::try_from(offset)?),
             size: u64::try_from(offset + letters.len())?,
-            protein,
+            protein: true,
             // A protein's letters can hold a stored `-` (`RowSequence::gap_letters`). No reader
             // here asks: the query's row is the search's, and the subject's is a translation
             // (width 3), whose `-` columns are the fills (`AlnRows::fills`).
@@ -2421,10 +2405,8 @@ pub(super) fn found_query_rows(
         })
     }
     let letters = RowLetters {
-        query: held(query, query_offset, true)?,
-        // A query found for the subject is a protein; a `-subject` record found in another's place
-        // is a nucleotide, whose minus strand is complemented.
-        subject: held(found.letters(), 0, found.protein())?,
+        query: held(query, query_offset)?,
+        subject: held(found.letters(), 0)?,
         codes: [None, Some(display)],
     };
     Ok((read_aln_rows(&aln, &letters)?.ok(), frame, length))

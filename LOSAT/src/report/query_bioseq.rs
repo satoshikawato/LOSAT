@@ -65,17 +65,6 @@ pub struct ReadSource<'r> {
 }
 
 impl<'r> QueryRecordRef<'r> {
-    /// The `-subject` record `record` as NCBI's scope holds it, whole where `-subject_loc` cut it
-    /// (`FastaRecord::archive_letters`: a record with parsed ids keeps its letters).
-    pub(crate) fn of_subject(record: &'r crate::record::FastaRecord) -> Self {
-        let letters = record.archive_letters();
-        QueryRecordRef {
-            length: letters.len(),
-            letters,
-            ..QueryRecordRef::of(record)
-        }
-    }
-
     /// The query record `record` as the FASTA reader read it.
     pub fn of(record: &'r crate::record::FastaRecord) -> Self {
         QueryRecordRef {
@@ -630,80 +619,6 @@ impl FoundShown {
     /// [`FoundFrom::of_occurrences`]).
     fn add_pair(&mut self, query: usize, ordinal: u32, found: Arc<FoundBioseq>) {
         self.notes.add_pair(query, ordinal, found);
-    }
-
-    /// Notes the `-subject` records of a call in whose place NCBI's scope gives another record by a
-    /// title that an earlier batch made (`made_titles::MadeTitles`): `formats` by the call's
-    /// formats; `reported` gives the searched queries (the run's numbers) that report the record of
-    /// an index of the run within a format's batch, each with the record's ordinal in the call;
-    /// `record` the run's record of an index (a protein where `protein`). A query that reports the
-    /// record found itself, too, has its pair as well: the query-anchored sections tell Bioseqs
-    /// apart by the records found (`pairwise::section_hsps_of`), and both are one. Every report of
-    /// the call reads these notes: where its formats find different records (a table makes no title), a
-    /// record is found for a query or a query for a record, or LOSAT does not make the record found,
-    /// each format with a find is refused. A find of a description line's title alone
-    /// (`made_titles::ReadBy::Line`) is one of [`FoundFrom::described_query`]'s.
-    #[cold]
-    pub(crate) fn note_made_titles<'r>(
-        &mut self,
-        formats: Vec<super::made_titles::FormatFinds>,
-        refusals: &mut (impl FormatRefusals + ?Sized),
-        reported: impl Fn(std::ops::Range<usize>, usize) -> Vec<(usize, u32)>,
-        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-        protein: bool,
-    ) -> anyhow::Result<()> {
-        use super::made_titles::{Holder, ReadBy};
-        let live = |format: &usize| !refusals.refused(*format);
-        let mut read = (0..formats.len()).filter(live).map(|at| &formats[at].finds);
-        let one = read
-            .next()
-            .is_some_and(|first| read.all(|finds| finds == first));
-        let mut made: rustc_hash::FxHashMap<Holder, Option<Arc<FoundBioseq>>> = Default::default();
-        for (_, find) in formats.iter().flat_map(|format| &format.finds) {
-            made.entry(find.found).or_insert_with(|| {
-                let Holder::Subject(found) = find.found else {
-                    return None;
-                };
-                FoundBioseq::of_query(record(found)?, protein).map(Arc::new)
-            });
-        }
-        let mut finds = formats.iter().flat_map(|format| &format.finds);
-        let for_records = finds.all(|(_, find)| {
-            matches!(find.looked_up, Holder::Subject(_)) && find.read_by != ReadBy::Line(None)
-        });
-        let shown = one && for_records && made.values().all(Option::is_some);
-        for (at, format) in formats.into_iter().enumerate() {
-            if refusals.refused(at) {
-                continue;
-            }
-            if let (false, Some(refusal)) = (shown, format.refusal) {
-                refusals.check(at, Err(refusal))?;
-                continue;
-            }
-            for (queries, find) in format.finds {
-                let (Holder::Subject(subject), Holder::Subject(other), Some(Some(found))) =
-                    (find.looked_up, find.found, made.get(&find.found))
-                else {
-                    continue;
-                };
-                if let ReadBy::Line(at) = find.read_by {
-                    let query = queries.start + at.unwrap_or_default();
-                    for pair in reported(query..query + 1, subject) {
-                        self.notes.described.insert(pair, Arc::clone(found));
-                    }
-                    continue;
-                }
-                for (query, ordinal) in reported(queries.clone(), subject) {
-                    self.add_pair(query, ordinal, Arc::clone(found));
-                }
-                for (query, ordinal) in reported(queries, other) {
-                    if self.notes.of(query, ordinal).is_none() {
-                        self.add_pair(query, ordinal, Arc::clone(found));
-                    }
-                }
-            }
-        }
-        refusals.end_if_all_failed()
     }
 
     /// [`FoundFrom::scope_finds`] of the call's notes, by the run's searched queries `queries`

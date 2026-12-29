@@ -9,7 +9,6 @@ pub mod hit_sort;
 pub(crate) mod html;
 pub(crate) mod html_ids;
 pub(crate) mod log_inputs;
-pub mod made_titles;
 pub mod ostream;
 pub mod outfmt6;
 pub mod pairwise;

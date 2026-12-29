@@ -1072,16 +1072,6 @@ impl ScopeIndex {
         self.own_held(&OwnKeys::of(id)).first()
     }
 
-    /// The first Bioseq of those that [`ScopeIndex::finds`] finds for `id`, also where it finds
-    /// several.
-    pub(crate) fn first_found(&self, id: &ParsedSeqId) -> Option<usize> {
-        self.first_holding(id).or_else(|| {
-            let mut weak = Vec::new();
-            weak_keys(id, &mut weak);
-            weak.iter().filter_map(|&key| self.first_holder(key)).min()
-        })
-    }
-
     /// What NCBI's scope finds for `id` in this data source: a Bioseq with an id that the scope
     /// takes for `id` itself (`x_FindBestTSE`), else one with an id that `id` matches weakly
     /// (`GetMatchingHandles` with `eAllowWeakMatch`: an accession without a version finds every

@@ -8938,9 +8938,6 @@ pub struct RecordHits {
     /// Whether one of the run's calls so far wrote the run's first archive (outfmt 11), whose
     /// lookups fixed each record's listing for the rest of the run (`refuse_archive_reads`).
     archived: bool,
-    /// The ids that the titles made in the run's batches so far hold, by format
-    /// (`made_titles::MadeTitles`).
-    pub(crate) titles: super::made_titles::RunTitles,
 }
 
 impl RecordHits {

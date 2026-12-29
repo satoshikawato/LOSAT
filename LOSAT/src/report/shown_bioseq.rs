@@ -208,12 +208,6 @@ impl FoundBioseq {
         &self.source.letters
     }
 
-    /// [`FoundBioseq::letters`] from the letter `offset` on: those that the rows of a record cut
-    /// to `-subject_loc`, whose HSPs count from its interval's start `offset`, read in its place.
-    pub(crate) fn letters_from(&self, offset: usize) -> &[u8] {
-        self.letters().get(offset..).unwrap_or_default()
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:86-95
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
     /// Whether the Bioseq is a protein (`Seq-inst.mol`, which `CAlnMixSeq::m_IsAA` reads in the

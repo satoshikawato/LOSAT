@@ -280,11 +280,8 @@ fn run_inner(
         for record in &mut subjects {
             let (from, to_exclusive) =
                 crate::blastinput::seq_range::record_cut(range, record.sequence.len())?;
-            // A record with Seq-ids: another's rows read it past its interval where NCBI's scope
-            // finds it in that one's place (`report::RecordsParsed::made_title_finds`).
             let keep_whole = archive.is_some()
                 || strategy.is_some()
-                || record.believed().is_some()
                 || (shows_lower_case && !record.lowercase_masks.is_empty());
             record.cut_in_place(from, to_exclusive, keep_whole);
         }
@@ -448,8 +445,8 @@ fn run_inner(
     // too). Only with outfmt 5 and 13 to 16; the other formats read the file once.
     // The run stops at a batch after this many queries (`blast_xml::QueryScan::stops_after`).
     let mut stops_after = None;
-    // The run's queries that the read before the search counts, and whether it makes a title of one.
-    let (mut scanned_queries, mut makes_titles) = (None, false);
+    // The run's queries that the read before the search counts (`QueryScan::queries`).
+    let mut scanned_queries = None;
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`): with outfmt 5
     // and 13 to 16 the read before the search makes them (`QueryScopes::read_ahead`), else the
     // batches add theirs where the loop takes them (`take`, `add_batch_scope`). Either way LOSAT's
@@ -540,7 +537,7 @@ fn run_inner(
         )?;
         query_file = file;
         stops_after = scan.stops_after;
-        (scanned_queries, makes_titles) = (Some(scan.queries), scan.makes_titles);
+        scanned_queries = Some(scan.queries);
         read_ahead_scopes = scan.query_scopes;
     }
     // A run whose XML format fails for its matrix name holds nothing (`xml_matrix`: no title is
@@ -717,7 +714,12 @@ fn run_inner(
             reported: &no_reported,
         },
         // An imported strategy's subjects have no input file (an empty tag).
-        _ => ShownSubjects::of_records(subject_path.unwrap_or("".as_ref()), &records_parsed),
+        _ => ShownSubjects::Fasta {
+            path: subject_path.unwrap_or(std::path::Path::new("")),
+            parsed: &records_parsed,
+            // Each batch's finds: `check_subject_finds`.
+            seen: Default::default(),
+        },
     };
     super::x_timing::run(XRun::Startup, x_t_run);
     let x_t = super::x_timing::lap();
@@ -1034,13 +1036,16 @@ fn run_inner(
                 let numbered_scopes = held_scopes
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before));
-                let (found, titles) = check_run_finds(
+                let found = check_subject_finds(
                     &subject_finds,
-                    (&records_parsed, subject_records.as_ref()),
+                    (&records_parsed.subjects, subject_records.as_ref()),
                     results,
-                    (queries, queries_before, &subjects),
+                    queries,
                     numbered_scopes,
-                    (&options, makes_titles),
+                    (
+                        &options,
+                        &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
+                    ),
                 )
                 .inspect_err(drop_held)?;
                 report::render_queries(
@@ -1049,9 +1054,7 @@ fn run_inner(
                     &options,
                     queries,
                     &subjects,
-                    &shown_run
-                        .with_seen(found.numbered_from(queries_before))
-                        .with_titles(Some(&titles)),
+                    &shown_run.with_seen(found.numbered_from(queries_before)),
                     results,
                     queries_before,
                     stops,
@@ -1130,7 +1133,6 @@ fn run_inner(
         ),
     }?;
     let x_t = super::x_timing::lap();
-    records_parsed.arrive_at_epilog(0, options.app.name(), xml2.borrow_mut().as_mut());
     report::write_epilog(
         &mut *writer,
         &mut *stderr,
@@ -1517,41 +1519,6 @@ fn skipped_records(
             source: None,
         },
     })
-}
-
-/// What the scope finds in the place of the `-subject` records that the batch `results` of a run
-/// of the one format `options` reports: the queries ([`check_subject_finds`]), and the records
-/// whose titles the earlier batches' reports made (`RecordsParsed::made_title_finds`, of the lists
-/// in the report's order), and the warnings of the titles that the batch's reports make.
-/// `queries`: the batch's, of which `before` are read before it; `makes_titles`: the reports make the
-/// title of a query of the run (`QueryScan::makes_titles`).
-fn check_run_finds(
-    finds: &crate::blastinput::query_batch::SubjectFinds,
-    (parsed, records): (&report::RecordsParsed, Option<&SubjectRecords<'_>>),
-    results: &mut [BatchResults],
-    (queries, before, subjects): (&[FastaRecord], usize, &[FastaRecord]),
-    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
-    (options, makes_titles): (&super::args::ResolvedOptions, bool),
-) -> Result<(
-    crate::report::query_bioseq::FoundShown,
-    crate::report::made_titles::TitleTexts,
-)> {
-    let refusals = &mut [crate::api::local_blast::FormatRefusal::FailsCall][..];
-    let of_records = (&parsed.subjects[..], records);
-    let mut found = check_subject_finds(
-        finds,
-        of_records,
-        results,
-        queries,
-        scopes,
-        (options, &mut *refusals),
-    )?;
-    report::sort_lists(results, super::empty_rows::SubjectLoc::of_run(false));
-    let formats = std::slice::from_ref(options);
-    let of_call = (queries, before, subjects);
-    let run = Err(makes_titles);
-    let titles = parsed.made_title_finds(&mut found, of_call, results, formats, refusals, run)?;
-    Ok((found, titles))
 }
 
 /// Line RG-XT item X7-6: the check of each reported (query, `-subject` record) of the batch

@@ -166,7 +166,7 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
             None,
             false,
             &[],
-            (&[], &Default::default()),
+            &[],
             &ReportRanges {
                 queries: &Default::default(),
                 subjects: &Default::default(),

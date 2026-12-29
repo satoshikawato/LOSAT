@@ -144,7 +144,6 @@ fn search_records(
             // (`x_soft_subject::x_set_subject_row_masks`), and the archive's Bioseqs.
             let keep_whole = archive.is_some()
                 || args.strategy.is_some()
-                || subject.believed().is_some()
                 || (args.lcase_masking && !subject.lowercase_masks.is_empty());
             subject.cut_in_place(from, to_exclusive, keep_whole);
         }
@@ -261,7 +260,6 @@ fn search_records(
         parsed: &records_parsed,
         // Each batch's finds (`write_run`).
         seen: Default::default(),
-        titles: None,
     };
     // The errors of a `-subject` search (`native::run_inner`).
     let search_error = |error: anyhow::Error| -> anyhow::Error {
@@ -1108,7 +1106,7 @@ fn write_run(
             .zip(refusals.iter())
             .all(|(options, refusal)| refusal.refused() || options.outfmt == 11);
         let checks_finds = !archive_alone || query_range.is_some();
-        let mut found = match shown {
+        let found = match shown {
             ShownSubjects::Fasta { parsed, .. } if database.is_none() && checks_finds => {
                 super::native::check_subject_finds(
                     &batch_finds,
@@ -1124,19 +1122,6 @@ fn write_run(
             }
             _ => Default::default(),
         };
-        // The records in whose place the scope gives one whose title was made before, and the
-        // warnings of the titles that the first format's reports make.
-        let mut made_titles = crate::report::made_titles::TitleTexts::default();
-        if let (ShownSubjects::Fasta { parsed, .. }, None) = (shown, database) {
-            made_titles = parsed.made_title_finds(
-                &mut found,
-                (queries, queries_before, subjects),
-                results,
-                resolved,
-                &mut *refusals,
-                Ok(query_records),
-            )?;
-        }
         let shown = shown.with_seen(found.numbered_from(queries_before));
         let hits = match made_hits {
             true => Some(
@@ -1199,7 +1184,6 @@ fn write_run(
             let mut quiet = io::sink();
             let report_format = app::ReportFormat::from_number(i32::from(options.outfmt));
             let warns = !warned;
-            let shown = shown.with_titles(warns.then_some(&made_titles));
             // Each format's standard error of the batch's reports also goes to the caller's
             // receiver of the format (`local_blast::later_receivers`): the first written format's
             // is copied there from the diagnostics, a later format's goes there alone, with its
@@ -1369,10 +1353,8 @@ fn write_run(
         // The run's hit list numbers the queries of the run, and a database's sequences in the
         // order that it first names them. A pair whose sequence the scope finds as a query of the
         // batch has that query's id and length in the tables (`ReportedSubjects::seen_of`), and
-        // so in the caller's records (`FormatObserver::found_subjects`). So has a `-subject`
-        // record in whose place the scope finds another Bioseq, that one's (`found`).
+        // so in the caller's records (`FormatObserver::found_subjects`).
         if wants_hits {
-            let batch_found = found.numbered_from(queries_before);
             let finds = reported
                 .as_ref()
                 .is_some_and(ReportedSubjects::finds_queries);
@@ -1396,7 +1378,7 @@ fn write_run(
             for mut hit in hits.into_iter().flatten() {
                 let q_idx = hit.hit.q_idx as usize;
                 hit.hit.q_idx = u32::try_from(queries_before + q_idx)?;
-                let bioseq = if let (Some(run), Some(reported)) = (database, reported.as_ref()) {
+                if let (Some(run), Some(reported)) = (database, reported.as_ref()) {
                     let rank = hit.hit.s_idx as usize;
                     let ordinal = reported.ordinal(rank);
                     let place = match subject_places.entry(ordinal) {
@@ -1418,17 +1400,14 @@ fn write_run(
                         }
                     };
                     hit.hit.s_idx = u32::try_from(place)?;
-                    finds.then(|| reported.seen_of(q_idx, rank)).flatten()
-                } else {
-                    batch_found.of(q_idx, hit.hit.s_idx)
-                };
-                if let Some(bioseq) = bioseq {
-                    let pair = (hit.hit.q_idx, hit.hit.s_idx);
-                    if run_found
-                        .last()
-                        .is_none_or(|last: &FoundSubject| last.pair != pair)
-                    {
-                        run_found.push(FoundSubject::of_bioseq(pair, bioseq));
+                    if let Some(bioseq) = finds.then(|| reported.seen_of(q_idx, rank)).flatten() {
+                        let pair = (hit.hit.q_idx, hit.hit.s_idx);
+                        if run_found
+                            .last()
+                            .is_none_or(|last: &FoundSubject| last.pair != pair)
+                        {
+                            run_found.push(FoundSubject::of_bioseq(pair, bioseq));
+                        }
                     }
                 }
                 run_hits.push(hit);
@@ -1490,9 +1469,6 @@ fn write_run(
         }
         let place = (&mut *later, index, later_search);
         let mut warnings = run_part_stderr(place, Some(index) == first, &mut **diagnostics);
-        if let ShownSubjects::Fasta { parsed, .. } = &shown {
-            parsed.arrive_at_epilog(index, options.app.name(), documents[index].as_mut());
-        }
         let ended = report::write_epilog(
             writer,
             &mut warnings,

@@ -362,10 +362,6 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             warnings.before_query(q_idx, &mut *writer)?;
         }
         let show = shows(q_idx);
-        if !show.joins_held {
-            let warnings = warnings.as_deref();
-            crate::report::query_warnings::arrive_with_titles(&mut *document, warnings, q_idx);
-        }
         if q_idx == reports {
             // The held report that is never written (`written_queries`).
             document.unwritten(&mut buf, show.joins_held)?;
@@ -578,11 +574,6 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         buf.clear();
     }
     if run.epilog {
-        crate::report::query_warnings::arrive_with_titles(
-            &mut *document,
-            warnings.as_deref(),
-            queries.len(),
-        );
         document.finish(&mut buf)?;
         crate::report::query_warnings::write_document_posts(
             &buf,

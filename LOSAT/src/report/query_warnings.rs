@@ -1064,18 +1064,6 @@ pub fn write_document_posts(
     write_hit_posts(report, &hits, 0, writer, warnings)
 }
 
-/// The making of the held report of a `-subject` run at the call's arrival `at`, where a title that
-/// it makes warns (`QueryWarnings::held_arrival`).
-pub(crate) fn arrive_with_titles<D: crate::report::blast_xml::writer::StructuredXml + ?Sized>(
-    document: &mut D,
-    warnings: Option<&QueryWarnings<'_>>,
-    at: usize,
-) {
-    if let Some(arrival) = warnings.and_then(|warnings| warnings.held_arrival(at)) {
-        document.arrive(Some(arrival));
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2230
 /// Writes `report`, the end of a structured document or a held report written there
 /// (`StructuredXml::finish`, `StructuredXml::unwritten`), whose writing returned `written`, as
@@ -1478,29 +1466,6 @@ impl<'a> QueryWarnings<'a> {
         match by_other.is_none() && (first || self.own_reads.is_some()) {
             true => self.with_subject_reads(reads),
             false => self,
-        }
-    }
-
-    /// These warnings with the lines of the titles that a `-subject` run's reports make (`titles`,
-    /// `made_titles::TitleTexts::of_first_live`: those of the call's first written format alone) at
-    /// the reads and at the held reports' arrivals, where this is that format (`first`). A run
-    /// that has such lines has no texts of its subjects' loads, and its batches' prefetch
-    /// (`with_reads_of_first`) does not ask about them; a later format makes titles of its own.
-    pub(crate) fn with_titles_of_first(
-        self,
-        titles: &'a crate::report::made_titles::TitleTexts,
-        first: bool,
-    ) -> Self {
-        if !first {
-            return self;
-        }
-        let warnings = match titles.reads.queries() {
-            [] => self,
-            reads => self.with_subject_reads(reads),
-        };
-        match &titles.held[..] {
-            [] => warnings,
-            held => warnings.with_held_arrivals(held),
         }
     }
 

@@ -142,7 +142,6 @@ pub(super) fn search_rounds(
                             crate::algorithm::blastp::held_report::HeldCarries::default();
                         let record_hits = super::RunRecords::of_run(
                             subject_source.fasta_records(),
-                            query_records,
                             super::RunRecords::archive_queries(args.app, query_records, &batches),
                             outputs,
                         );
@@ -2479,7 +2478,6 @@ fn search_delta_batch(
             reports.delta_result = Some(super::DeltaResult {
                 batch_seq_aligns,
                 run_believed: &run_believed,
-                run_records: subject_source.fasta_records(),
                 // `held` holds each query's `results` results in order (the first, then its later
                 // subjects'), so the result's index among its query's results is the run's index
                 // of its call's subject 0.
@@ -2825,7 +2823,6 @@ fn run_queries(
     // and the archive's listing of the records, made before the rounds' searches.
     let record_hits = super::RunRecords::of_run(
         subject_source.fasta_records(),
-        query_records,
         super::RunRecords::archive_queries(args.app, query_records, batches),
         outputs,
     );
@@ -3564,7 +3561,6 @@ fn run_queries(
                 batches.query_scopes.as_ref(),
             )
             .is_some_and(|failure| failure.fails_at_end(batches.searched_done)),
-            record_hits: &record_hits,
         };
         write_round_epilogs(args, subject_source, subject_label, outputs, &ends)?;
         // Formats that have all failed alone, at their epilogs or before, end the call here: no
@@ -4070,8 +4066,6 @@ struct RoundEnds<'a> {
     /// that NCBI's XML does not know (`XmlFailingQuery::fails_at_end`: no query of the run made
     /// the report fail before).
     xml_fails_at_end: bool,
-    /// The run's `-subject` records, with the titles that the held report makes at the epilog.
-    record_hits: &'a super::RunRecords,
 }
 
 /// What the epilog's walk gives the held report: its reads (`CallReads`), its loads, the
@@ -4142,26 +4136,6 @@ fn epilog_made_loads(
         (Some(&making), in_scope),
         args.program_name(),
     )
-}
-
-/// NCBI's warnings of the titles that the held report of a `-subject` run makes at the epilog of the
-/// rounds, for the first format (`made_titles::RunTitles::epilog`); `None` where none warns.
-fn title_epilog(
-    args: &ResolvedBlastpArgs,
-    outputs: &ReportOutputs<'_>,
-    records: &super::RunRecords,
-) -> Option<crate::report::blast_xml2::HeldArrival> {
-    records.titles.as_ref()?;
-    if outputs.formats.first()?.refusal.refused() {
-        return None;
-    }
-    let mut hits = records
-        .hits
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let warnings = hits.format(0).titles.epilog(0, 0, args.app.name());
-    let texts = crate::report::made_titles::TitleTexts::of(warnings, |_| None);
-    texts.held.into_iter().next()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
@@ -4266,7 +4240,6 @@ fn write_round_epilogs(
             Default::default()
         }
     };
-    let held_arrival = held_arrival.or_else(|| title_epilog(args, outputs, ends.record_hits));
     // The archive writes no epilog: what the epilogs of the other formats post (outfmt 7's warning
     // of its formatter) is not among its messages, as in the formats' loop of a round.
     let _formats = args.archive.as_ref().map(|handle| {

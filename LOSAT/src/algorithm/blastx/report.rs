@@ -328,9 +328,6 @@ pub(crate) enum ShownSubjects<'a> {
         /// (`native::check_subject_finds`, line RG-XT item X7-6), by the reader batch's query and
         /// the record's index; the default asks nothing.
         seen: crate::report::query_bioseq::FoundFrom<'a>,
-        /// NCBI's warnings of the titles that the batch's reports make, by the reader batch's
-        /// query, for the first format's writer (`RecordsParsed::made_title_finds`).
-        titles: Option<&'a crate::report::made_titles::TitleTexts>,
     },
     Database {
         name: &'a [u8],
@@ -340,75 +337,12 @@ pub(crate) enum ShownSubjects<'a> {
 }
 
 impl<'a> ShownSubjects<'a> {
-    /// The `-subject` records `parsed` of the file `path`, before any batch (each batch's finds:
-    /// `native::check_subject_finds`, `with_seen`; its titles: `with_titles`).
-    pub(crate) fn of_records(path: &'a Path, parsed: &'a RecordsParsed) -> Self {
-        Self::Fasta {
-            path,
-            parsed,
-            seen: Default::default(),
-            titles: None,
-        }
-    }
-
     /// The `-subject` records of the query batch whose finds are `seen` (`ShownSubjects::Fasta`);
     /// a database's subjects as they are.
     pub(crate) fn with_seen(self, seen: crate::report::query_bioseq::FoundFrom<'a>) -> Self {
         match self {
-            Self::Fasta {
-                path,
-                parsed,
-                titles,
-                ..
-            } => Self::Fasta {
-                path,
-                parsed,
-                seen,
-                titles,
-            },
+            Self::Fasta { path, parsed, .. } => Self::Fasta { path, parsed, seen },
             database => database,
-        }
-    }
-
-    /// The `-subject` records of the query batch whose reports write the warnings `titles` of the
-    /// titles that they make; a database's subjects as they are.
-    pub(crate) fn with_titles(
-        mut self,
-        warnings: Option<&'a crate::report::made_titles::TitleTexts>,
-    ) -> Self {
-        if let Self::Fasta { titles, .. } = &mut self {
-            *titles = warnings;
-        }
-        self
-    }
-
-    /// NCBI's warnings of the title that the report of the query `ordinal` makes of the query
-    /// itself (`TitleTexts::queries`); empty for a database.
-    pub(super) fn query_titles(&self, ordinal: usize) -> &[u8] {
-        let ShownSubjects::Fasta {
-            titles: Some(titles),
-            ..
-        } = self
-        else {
-            return &[];
-        };
-        let mut lines = titles.queries.iter();
-        lines
-            .find(|(query, _)| *query == ordinal)
-            .map_or(&[][..], |(_, lines)| &lines[..])
-    }
-
-    /// NCBI's warnings of the titles of the held report that it makes where the result of the query
-    /// `ordinal` arrives (`TitleTexts::held`); `None` for a database.
-    pub(super) fn held_arrival(
-        &self,
-        ordinal: usize,
-    ) -> Option<&'a crate::report::blast_xml2::HeldArrival> {
-        match *self {
-            ShownSubjects::Fasta { titles, .. } => {
-                titles?.held.iter().find(|held| held.at == ordinal)
-            }
-            ShownSubjects::Database { .. } => None,
         }
     }
 
@@ -456,27 +390,13 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
-    /// The records that NCBI's scope finds in the places of the reported subjects, by the reader
-    /// batch's query and the subject's rank or index (`report::pairwise::ReportedFinds`): a
-    /// database's (`ReportedSubjects::reported_finds`) or a `-subject` record's (its query,
-    /// `native::check_subject_finds`, or the record whose title was made,
-    /// `RecordsParsed::made_title_finds`).
-    pub(crate) fn reported_finds(&self) -> crate::report::pairwise::ReportedFinds<'_> {
-        match self {
-            ShownSubjects::Database { reported, .. } => reported.reported_finds(),
-            ShownSubjects::Fasta { parsed, seen, .. } => {
-                crate::report::pairwise::ReportedFinds::new(*seen, None, &parsed.subjects)
-            }
-        }
-    }
-
     /// The taxonomy database's messages of the query `ordinal`'s own fetches, which follow its
     /// warnings where `PRE_FETCH_SEQS_LIMIT` turned its batch's prefetch off
     /// (`ReportedSubjects::fetch_by_query`); empty otherwise.
     pub(crate) fn query_fetches(&self, ordinal: usize) -> &[u8] {
         match self {
             ShownSubjects::Database { reported, .. } => reported.query_fetches(ordinal),
-            ShownSubjects::Fasta { .. } => self.query_titles(ordinal),
+            ShownSubjects::Fasta { .. } => &[],
         }
     }
 
@@ -499,9 +419,7 @@ impl<'a> ShownSubjects<'a> {
         static NONE: crate::report::query_warnings::QueryReads = Vec::new();
         match self {
             ShownSubjects::Database { reported, .. } => reported.query_reads(ordinal),
-            ShownSubjects::Fasta { titles, .. } => titles
-                .and_then(|titles| titles.reads.queries().get(ordinal))
-                .unwrap_or(&NONE),
+            ShownSubjects::Fasta { .. } => &NONE,
         }
     }
 }
@@ -543,24 +461,6 @@ pub(crate) struct RecordTabularIds {
     /// `None` where the lookup throws (`ParsedSubject::tabular_ids`).
     pub(crate) ids: Option<[String; 3]>,
     pub(crate) all_ids: Vec<crate::report::tabular::DeflineIds>,
-}
-
-/// The queries of the results `batches` in order, each with its batch's results.
-fn queries_of(batches: &[BatchResults]) -> Vec<(&BatchResults, usize)> {
-    let queries = |batch: &'_ BatchResults| 0..batch.queries.len();
-    batches
-        .iter()
-        .flat_map(|batch| queries(batch).map(move |query| (batch, query)))
-        .collect()
-}
-
-/// The subjects with HSPs of the queries `queries` (`queries_of`), in the order of their lists.
-fn hits_of<'q>(queries: &'q [(&BatchResults, usize)]) -> impl Iterator<Item = usize> + 'q {
-    queries
-        .iter()
-        .flat_map(|&(batch, query)| batch.queries[query].iter())
-        .filter(|list| !list.hsps.is_empty())
-        .map(|list| list.oid)
 }
 
 impl RecordsParsed {
@@ -608,14 +508,34 @@ impl RecordsParsed {
         // The lists in the reports' order (`BatchResults::put_in_report_order`): the reads in
         // NCBI's order (`db_subject::SeqAlignReads`).
         debug_assert!(batches.iter().all(|batch| batch.in_report_order));
-        let queries = queries_of(batches);
+        let with_hits = || {
+            batches
+                .iter()
+                .flat_map(|batch| batch.queries.iter().flatten())
+                .filter(|list| !list.hsps.is_empty())
+                .map(|list| list.oid)
+        };
         let one_by_one = prefetch.loads_one_by_one();
+        // The batch's queries, each with its batch's results.
+        let queries: Vec<(&BatchResults, usize)> = batches
+            .iter()
+            .flat_map(|batch| (0..batch.queries.len()).map(move |query| (batch, query)))
+            .collect();
         let reads = crate::report::db_subject::SeqAlignReads::of_batch(
             options.pairwise_reading(),
             one_by_one,
             0..queries.len(),
-            hits_of(&queries),
-            |at, reading| self.read_order(queries[at], options, reading),
+            with_hits(),
+            |at, reading| {
+                let (batch, query) = queries[at];
+                super::database::pairwise_read_order(
+                    batch.shown_lists(query, options),
+                    batch.prepared.original_lengths[query],
+                    options.gapped,
+                    |oid| self.subjects.get(oid as usize).and_then(Option::as_deref),
+                    reading,
+                )
+            },
         );
         let mut hits = self.hits.borrow_mut();
         let hits = hits.format(report);
@@ -627,149 +547,8 @@ impl RecordsParsed {
             [(one_by_one, reads)],
             options.app.name(),
         )?;
-        hits.add(hits_of(&queries));
+        hits.add(with_hits());
         Ok(())
-    }
-
-    /// The records that outfmt 0 to 4 of the format `options` read for the query `query` of
-    /// `batch`, in NCBI's order (`database::pairwise_read_order`, as the pairwise report of the run
-    /// reads them, `reading`).
-    fn read_order(
-        &self,
-        (batch, query): (&BatchResults, usize),
-        options: &ResolvedOptions,
-        reading: crate::report::pairwise::PairwiseReading,
-    ) -> Result<crate::report::db_subject::PairwiseReads> {
-        super::database::pairwise_read_order(
-            batch.shown_lists(query, options),
-            batch.prepared.original_lengths[query],
-            options.gapped,
-            |oid| self.subjects.get(oid as usize).and_then(Option::as_deref),
-            reading,
-        )
-    }
-
-    /// The finds `seen` of a reader batch (`native::check_subject_finds`) with the `-subject`
-    /// records in whose place NCBI's scope gives the record whose title an earlier batch's report
-    /// made (`made_titles::RunTitles::call_finds`, `FoundShown::note_made_titles`), as BLASTP's
-    /// `made_title_finds`: of the batch's queries `queries`, the first of them the run's query
-    /// `first`, whose results `batches` are in the reports' order (`sort_lists`), for each of the
-    /// run's formats `formats`. Nothing without `-parse_deflines`. Returns NCBI's warnings of the
-    /// titles that the first of the formats that writes a report makes. `run_queries`: the run's
-    /// queries; where they are read batch by batch, whether the reports make the title of one
-    /// (`Err`, `QueryScan::makes_titles`).
-    pub(super) fn made_title_finds(
-        &self,
-        seen: &mut crate::report::query_bioseq::FoundShown,
-        (queries, first, subjects): (&[FastaRecord], usize, &[FastaRecord]),
-        batches: &[BatchResults],
-        formats: &[ResolvedOptions],
-        refusals: &mut (impl crate::report::query_bioseq::FormatRefusals + ?Sized),
-        run_queries: std::result::Result<&[crate::blastinput::fasta_reader::FastaRecord], bool>,
-    ) -> Result<crate::report::made_titles::TitleTexts> {
-        use crate::report::made_titles::{
-            ids_and_title, FormatFinds, MadeTitles, TitleTexts, TitledBy,
-        };
-        if self.subjects.is_empty() {
-            return Ok(TitleTexts::default());
-        }
-        let start = || {
-            let query_titles = formats.iter().any(|options| {
-                TitledBy::of(i32::from(options.outfmt)).is_some_and(TitledBy::titles_queries)
-            });
-            let subjects = subjects.iter().map(FastaRecord::ids_and_title);
-            match run_queries {
-                Ok(run) => MadeTitles::of_run(
-                    subjects,
-                    (run.iter().map(ids_and_title), query_titles),
-                    true,
-                ),
-                Err(later_titles) => {
-                    let queries = queries.iter().map(FastaRecord::ids_and_title);
-                    MadeTitles::of_open_run(subjects, (queries, query_titles, later_titles), true)
-                }
-            }
-        };
-        debug_assert!(batches.iter().all(|batch| batch.in_report_order));
-        let read = queries_of(batches);
-        let mut finds = Vec::with_capacity(formats.len());
-        for (index, options) in formats.iter().enumerate() {
-            if refusals.refused(index) {
-                finds.push(FormatFinds::default());
-                continue;
-            }
-            finds.push(self.hits.borrow_mut().format(index).titles.call_finds(
-                (0, options.outfmt.to_string()),
-                start,
-                (std::iter::once(0..queries.len()), |at: usize| {
-                    queries[at].ids_and_title()
-                }),
-                |queries| hits_of(&read[queries]),
-                |at| {
-                    let reading = options.pairwise_reading();
-                    let reading = reading.expect("a pairwise report has its reading");
-                    self.read_order(read[at], options, reading)
-                },
-                (true, options.app.name()),
-            )?);
-        }
-        let mut warnings: Vec<_> = finds
-            .iter_mut()
-            .map(|format| std::mem::take(&mut format.warnings))
-            .collect();
-        let mut texts_of = |live: Option<usize>| {
-            let warnings = live.map(|index| std::mem::take(&mut warnings[index]));
-            TitleTexts::of(warnings.unwrap_or_default(), |subject| {
-                u32::try_from(subject).ok()
-            })
-        };
-        if finds.iter().all(|format| format.finds.is_empty()) {
-            let live = (0..formats.len()).find(|&index| !refusals.refused(index));
-            return Ok(texts_of(live));
-        }
-        let reported = |queries: std::ops::Range<usize>, subject: usize| {
-            let with_subject = read[queries.clone()].iter().zip(queries);
-            with_subject
-                .filter(|(query, _)| hits_of(std::slice::from_ref(query)).any(|oid| oid == subject))
-                .filter_map(|(_, query)| Some((first + query, u32::try_from(subject).ok()?)))
-                .collect()
-        };
-        let record = |subject: usize| {
-            let record = subjects.get(subject)?;
-            let letters = record.archive_letters();
-            Some(crate::report::query_bioseq::QueryRecordRef {
-                believed: record.believed(),
-                local_id: &record.internal_id,
-                title: &record.title,
-                length: letters.len(),
-                letters,
-                source: None,
-            })
-        };
-        seen.note_made_titles(finds, &mut *refusals, reported, record, true)?;
-        let live = (0..formats.len()).find(|&index| !refusals.refused(index));
-        Ok(texts_of(live))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
-    /// NCBI makes the report that the format `index` of the run still holds (`document`, outfmt 13
-    /// to 16) at the epilog: its warnings of the titles (`made_titles::RunTitles::epilog`).
-    pub(super) fn arrive_at_epilog(
-        &self,
-        index: usize,
-        program: &str,
-        document: Option<&mut super::blast_xml::RunXml2>,
-    ) {
-        use crate::report::blast_xml::StructuredXml;
-        let Some(document) = document.filter(|_| !self.subjects.is_empty()) else {
-            return;
-        };
-        let mut hits = self.hits.borrow_mut();
-        let warnings = hits.format(index).titles.epilog(0, 0, program);
-        let texts = crate::report::made_titles::TitleTexts::of(warnings, |_| None);
-        if let Some(arrival) = texts.held.first() {
-            document.arrive(Some(arrival));
-        }
     }
 
     /// The subject of record `index` as outfmt 0 shows it, `None` for one shown as a record read
@@ -1489,7 +1268,10 @@ fn write_pairwise(
     // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3c), made once;
     // a reported sequence whose Bioseq NCBI's scope finds as a query reads that query's
     // (`found`, `ReportedFinds`, line RG item X7-3).
-    let finds = shown.reported_finds();
+    let finds = match shown {
+        ShownSubjects::Database { reported, .. } => reported.reported_finds(),
+        ShownSubjects::Fasta { .. } => Default::default(),
+    };
     let anchored = (view != crate::report::pairwise::PairwiseView::Pairwise).then(|| {
         super::anchored::AnchoredSequences {
             queries,
@@ -1603,14 +1385,17 @@ fn write_pairwise(
 /// The records that the pairwise report (outfmt 0) writes in the places of the reported database
 /// sequences of `hits` (`report::pairwise::FoundRecords`, line RG item X7-3), by (query, subject
 /// index), ascending: those of the one owner, `report::pairwise::ReportedFinds::records`, of the
-/// pairs of `hits` (each by its Bioseq's molecule). Empty where the scope finds and describes none,
-/// which costs one test.
+/// pairs of `hits` (each by its query Bioseq's molecule). Empty for a subject set and where the
+/// scope finds and describes none, which costs one test.
 fn found_records(
     shown: &ShownSubjects<'_>,
     hits: &[crate::report::pairwise::PairwiseHit],
     show_gis: bool,
 ) -> Vec<crate::report::pairwise::FoundRecord> {
-    shown.reported_finds().records(
+    let ShownSubjects::Database { reported, .. } = shown else {
+        return Vec::new();
+    };
+    reported.reported_finds().records(
         hits.iter().map(|hit| (hit.hit.q_idx, hit.hit.s_idx)),
         show_gis,
     )
@@ -1634,7 +1419,6 @@ pub(super) fn pairwise_hits(
     use crate::common::Hit;
     use crate::report::pairwise::{PairwiseHit, SumN};
     let mut hits = Vec::new();
-    let finds = shown.reported_finds();
     // The rows' masks, kept from row to row (`query_row_masks`).
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     for batch in batches {
@@ -1657,15 +1441,15 @@ pub(super) fn pairwise_hits(
                 // its Seq-align id (`ReportedSubjects::seen_of`, line RG item X7-3): its rows read
                 // that query's letters, nucleotides as they are in the protein row's place (`-`
                 // past their end), whose identities and positives the counts recount, and
-                // `Length=` that query's length (probe ix73 d3, `m.blastx.*.f0`). A `-subject`
-                // record in whose place the scope gives another reads that one's, whole where
-                // `-subject_loc` cut both: the HSPs' offsets count from the interval's start.
-                let found = finds.of(absolute, list.oid);
+                // `Length=` that query's length (probe ix73 d3, `m.blastx.*.f0`).
+                let found = match shown {
+                    ShownSubjects::Database { reported, .. } => {
+                        reported.seen_of(absolute, list.oid)
+                    }
+                    ShownSubjects::Fasta { .. } => None,
+                };
                 let (subject_letters, subject_length) = match found {
-                    Some(found) => (
-                        found.letters_from(subject.placement().offset),
-                        found.length(),
-                    ),
+                    Some(found) => (found.letters(), found.length()),
                     None => (&subject.sequence[..], subject.placement().length),
                 };
                 // Whether the rows' Seq-ids match (`seqid::relation::row_matches`): a query mask

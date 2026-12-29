@@ -8322,8 +8322,7 @@ fn search_after_formatter(
     // and the archive's listing of the records, made before the search
     // (`RunRecords::archive_queries`: the query records whose handles its lookups know).
     let archive_queries = RunRecords::archive_queries(args.app, query_records, &batches);
-    let record_hits =
-        RunRecords::of_run(&subjects.records, query_records, archive_queries, outputs);
+    let record_hits = RunRecords::of_run(&subjects.records, archive_queries, outputs);
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -11171,10 +11170,6 @@ struct DeltaResult<'a> {
     /// (`BlastpReports::record_hits`), made once for the batch's calls; empty for a database and
     /// for a run whose reads cannot be refused (`RunRecords::refusable`), whose calls read none.
     run_believed: &'a [Option<&'a crate::blastinput::fasta_reader::believed::BelievedIds>],
-    /// The run's `-subject` records, by the same indices (none for a database), one of which a
-    /// report shows in another's place where an earlier batch made its title
-    /// (`made_title_finds`).
-    run_records: &'a [FastaRecord],
     /// The run's index of the call's subject 0: the subject of a later result's call, whose
     /// subject set is that one record (`psi_round::subject_results`); 0 for the first.
     first_subject: usize,
@@ -11375,9 +11370,6 @@ struct RunRecords {
     /// Made once for the run, with `listing`; blastp's block plan asks it too
     /// (`x_query_block_plan`: where a record finds another, no blocks).
     refusable: bool,
-    /// The run's scope before its first batch, where a made title holds another id
-    /// (`made_titles::MadeTitles`): its calls then read their records as where one finds another.
-    titles: Option<crate::report::made_titles::MadeTitles>,
     /// The run's first reports of the sequences that its scope finds as queries
     /// (`query_bioseq::FirstReports`), which each call's walk reads and adds to
     /// (`resolve_seen_queries`): psiblast's and deltablast's rounds search one query a call, and
@@ -11388,11 +11380,9 @@ struct RunRecords {
 
 impl RunRecords {
     /// The records of a run of the `-subject` records `subjects` (none for `-db`), the query
-    /// records `query_records`, those that its archive knows `queries`
-    /// (`db_subject::ArchiveQueries`) and the outputs `outputs`.
+    /// records `queries` (`db_subject::ArchiveQueries`) and the outputs `outputs`.
     fn of_run(
         subjects: &[FastaRecord],
-        query_records: &[FastaRecord],
         queries: crate::report::db_subject::ArchiveQueries<'_>,
         outputs: &ReportOutputs<'_>,
     ) -> Self {
@@ -11402,19 +11392,9 @@ impl RunRecords {
             outputs.writes_archive(),
             queries,
         );
-        let titles = crate::report::made_titles::MadeTitles::of_run_records(
-            subjects,
-            (
-                query_records,
-                crate::report::made_titles::titles_queries(&outputs.formats),
-            ),
-            true,
-        );
         RunRecords {
             hits: std::sync::Mutex::default(),
-            refusable: titles.is_some()
-                || crate::report::db_subject::reads_refusable(believed, &listing),
-            titles,
+            refusable: crate::report::db_subject::reads_refusable(believed, &listing),
             listing,
             first_reports: std::sync::Mutex::default(),
         }
@@ -12922,13 +12902,14 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// pairs are the queries up to the batch's last, `query_batches`), with nothing loaded
 /// (`SeenRun::loads_found`, `load_texts`) and the found letters read by the rows
 /// (`NOT_COMPARED`). The finds, numbered by the run's searched queries, with the run's searched
-/// query of the call's first (`FoundShown::numbered_from`); `None` without finds or scopes. Each
+/// query of the call's first (`FoundShown::numbered_from`); `None` without the run's scopes. Each
 /// format of the call is judged as its command line alone (`query_bioseq::per_format`, line RG
 /// item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn check_subject_finds(
+    finds: &crate::blastinput::query_batch::SubjectFinds,
     records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
     query_records: &[FastaRecord],
@@ -12940,7 +12921,7 @@ fn check_subject_finds(
     ),
     can_show: bool,
 ) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
-    let (Some(finds), Some(scopes)) = (args.subject_finds.as_deref(), reports.query_scopes) else {
+    let Some(scopes) = reports.query_scopes else {
         return Ok(None);
     };
     let all_queries = reports.all_searched_queries;
@@ -13050,154 +13031,6 @@ fn check_subject_finds(
     let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
     Ok(Some((seen, scopes.first())))
-}
-
-/// The finds `seen` of the call (`check_subject_finds`) with the `-subject` records in whose place
-/// NCBI's scope gives the record whose title an earlier batch's report made
-/// (`made_titles::MadeTitles`, `FoundShown::note_made_titles`), in a run with such titles
-/// (`RunRecords::titles`): of each format's batches, by the loads and the titles of its reports.
-/// With them each format's warnings of the titles that the call's reports make
-/// (`ReportedPrefetch::place_titles`; none in a run without such titles).
-#[cold]
-#[inline(never)]
-fn made_title_finds(
-    seen: Option<(crate::report::query_bioseq::FoundShown, usize)>,
-    (reads, batch_prefetch): (
-        Option<&report_prep::FormatReads>,
-        &crate::algorithm::common::database::BatchPrefetch,
-    ),
-    (records_parsed, hit_lists, engine_counts): (
-        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-        &[Option<BlastpHitList>],
-        &super::seqalign::EngineCounts,
-    ),
-    (query_records, subject_records, args): (&[FastaRecord], &[FastaRecord], &ResolvedBlastpArgs),
-    (format_plans, formats, reports): (
-        &[BlastpReport],
-        &mut [crate::api::local_blast::FormatOutput<'_>],
-        &BlastpReports<'_>,
-    ),
-) -> Result<(
-    Option<(crate::report::query_bioseq::FoundShown, usize)>,
-    Vec<Vec<crate::report::made_titles::TitleWarning>>,
-)> {
-    let of_titles = |run: &&RunRecords| run.titles.is_some();
-    let (Some(run), Some(reads)) = (reports.record_hits.filter(of_titles), reads) else {
-        return Ok((seen, Vec::new()));
-    };
-    let (mut seen, first) = seen.unwrap_or_else(|| {
-        let first = reports.query_scopes.map_or(0, |scopes| scopes.first());
-        (Default::default(), first)
-    });
-    let (first_subject, run_records, last) = match reports.delta_result {
-        Some(result) => (result.first_subject, result.run_records, result.last),
-        None => (0, subject_records, true),
-    };
-    let mut held = run
-        .hits
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut finds = Vec::with_capacity(formats.len());
-    for (index, (format, outfmt)) in formats.iter().zip(format_plans).enumerate() {
-        let (batches, reads) = reads.format(index, batch_prefetch);
-        let report_reading = (index > 0)
-            .then(|| report_prep::format_report_reading(outfmt.read_as(args.phi.is_some()), args));
-        let reading = report_prep::pairwise_reading(args, *outfmt);
-        finds.push(held.format(index).titles.call_finds(
-            (0, format.outfmt),
-            || run.titles.clone(),
-            (batches.report_batches().map(|(batch, _)| batch), |at| {
-                crate::report::made_titles::ids_and_title(&query_records[at])
-            }),
-            |queries| reads.format_loads(queries, report_reading),
-            |query| {
-                let mut order = report_prep::pairwise_read_order(
-                    records_parsed,
-                    std::slice::from_ref(&hit_lists[query]),
-                    query,
-                    engine_counts,
-                    reading.expect("a pairwise report has its reading"),
-                    None,
-                );
-                for hit in &mut order.hits {
-                    for subject in hit {
-                        *subject += first_subject;
-                    }
-                }
-                Ok(order)
-            },
-            // deltablast's prefetch loads the records of all of its batch's results, each a call,
-            // before the first one's report.
-            (last, args.app.name()),
-        )?);
-    }
-    let mut warnings: Vec<_> = finds
-        .iter_mut()
-        .map(|format| std::mem::take(&mut format.warnings))
-        .collect();
-    if reports.epilog {
-        for (index, warnings) in warnings.iter_mut().enumerate() {
-            let titles = &mut held.format(index).titles;
-            warnings.extend(titles.epilog(0, hit_lists.len(), args.app.name()));
-        }
-    }
-    drop(held);
-    if finds.iter().all(|format| format.finds.is_empty()) {
-        return Ok((Some((seen, first)), warnings));
-    }
-    let reported = |queries: std::ops::Range<usize>, subject: usize| {
-        let ordinal = subject.checked_sub(first_subject).map(|at| at as u32);
-        let reports = |query: &usize| {
-            hit_lists[*query].as_ref().is_some_and(|hit_list| {
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                let mut lists = hit_list.hsplist_array[..count].iter();
-                lists.any(|hsp_list| Some(hsp_list.oid) == ordinal)
-            })
-        };
-        let pair = |query: usize| Some((first + query, ordinal?));
-        queries.filter(reports).filter_map(pair).collect()
-    };
-    let record = |subject: usize| {
-        let record = run_records.get(subject)?;
-        Some(crate::report::query_bioseq::QueryRecordRef::of_subject(
-            record,
-        ))
-    };
-    seen.note_made_titles(finds, formats, reported, record, true)?;
-    Ok((Some((seen, first)), warnings))
-}
-
-impl report_prep::ReportedPrefetch {
-    /// Gives the first format of `outputs` that writes a report its warnings of the titles that the
-    /// call's reports make (`warnings` by format, [`made_title_finds`]) where NCBI writes each: a
-    /// query's own title after the query's warnings `lines`, a record's where the report first
-    /// reads it, and a held report's where it is made (`made_titles::TitleTexts`).
-    fn place_titles(
-        &mut self,
-        warnings: Vec<Vec<crate::report::made_titles::TitleWarning>>,
-        outputs: &ReportOutputs<'_>,
-        reports: &BlastpReports<'_>,
-        lines: &mut [Vec<u8>],
-    ) {
-        if warnings.iter().all(Vec::is_empty) {
-            return;
-        }
-        let first_subject = reports
-            .delta_result
-            .map_or(0, |result| result.first_subject);
-        let texts = crate::report::made_titles::TitleTexts::of_first_live(
-            warnings,
-            &outputs.formats,
-            |subject| Some(subject.checked_sub(first_subject)? as u32),
-        );
-        for (query, text) in texts.queries {
-            lines[query].extend(text);
-        }
-        self.titles = crate::report::made_titles::TitleTexts {
-            queries: Vec::new(),
-            ..texts
-        };
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
@@ -15048,22 +14881,19 @@ fn prefetch_call<'a>(
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
     // item X7-6, `ResolvedBlastpArgs::subject_finds`): the check of each reported pair
     // (`check_subject_finds`), whose finds the reports read as a database search's.
-    let subject_seen = check_subject_finds(
-        &records_parsed,
-        (&hit_lists, &query_batches),
-        query_records,
-        &args,
-        &requested_formats,
-        (reports, &mut outputs.formats[..]),
-        ranges.query_input.range_length.is_none(),
-    )?;
-    let (subject_seen, title_warnings) = made_title_finds(
-        subject_seen,
-        (record_reads.as_deref(), &batch_prefetch),
-        (&records_parsed, &hit_lists, &engine_counts),
-        (query_records, subject_records, &args),
-        (format_plans, &mut outputs.formats[..], reports),
-    )?;
+    let subject_seen = match args.subject_finds.as_deref() {
+        Some(finds) => check_subject_finds(
+            finds,
+            &records_parsed,
+            (&hit_lists, &query_batches),
+            query_records,
+            &args,
+            &requested_formats,
+            (reports, &mut outputs.formats[..]),
+            ranges.query_input.range_length.is_none(),
+        )?,
+        None => None,
+    };
     let subject_found = subject_seen
         .as_ref()
         .map_or_else(Default::default, |(seen, first)| seen.numbered_from(*first));
@@ -15196,7 +15026,6 @@ fn prefetch_call<'a>(
     })?;
     let refused_alone = refusals.into_alone();
     crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;
-    prefetched.place_titles(title_warnings, outputs, reports, &mut query_warning_lines);
     // deltablast's prefetch posts, after LOSAT's refusals of the call (`write_posts_as_made`).
     write_posts_as_made(&args, &mut prefetched, &mut *outputs.diagnostics)?;
     // The batch whose search throws `subject_start_exception`. A batch after the call's first
@@ -16393,9 +16222,7 @@ fn report_call(
             )
             .with_title_decodes(Some(&prefetched.title_decodes));
             let of = (first_lines.is_some(), by_other);
-            let warnings = warnings
-                .with_reads_of_first(prefetched.subject_reads.queries(), of)
-                .with_titles_of_first(&prefetched.titles, first_lines.is_some());
+            let warnings = warnings.with_reads_of_first(prefetched.subject_reads.queries(), of);
             match of {
                 (true, None) => warnings.with_held_arrivals(&prefetched.held_arrivals),
                 _ => warnings,

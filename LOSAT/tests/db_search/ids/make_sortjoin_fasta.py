@@ -69,6 +69,11 @@ Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
                 matching ids, and the lookup of gb|JHT00001| gives the first record, which is no hit
   psort_q1.faa  Q1 as gb|JHT00001.1|
   psort_qh.faa  gb|JHT00001.3| as in psort_qf.faa, then residues 1-58 of Q1, which find gb|JHT00001.1| alone
+  psort_w0.faa  one record of two definition lines, gb|JHT00001.3| and gb|JHT00001| (review 14b of #2201)
+  psort_w1.faa  one record of two definition lines, gb|JHU00006.1| and gb|JHT00001|
+  psort_w2.faa  gb|JHT00001|; the three share 62 residues and more, and a load of each gives gb|JHT00001| to itself
+  psort_qw.faa  one query four times, which finds the three
+  psort_qx.faa  the same query, one that finds nothing, and the first twice more
 Line WPUB S50:
   psort_qe.faa                residues 101-145 of Q1, then 1-60: the second's alignment comes first in the query
   psort_qm.faa                residues 35-90 of Q1, the end of the first's piece and the start of the second's
@@ -110,6 +115,17 @@ MATCHING = {
            ("gb|JHT00001.1| record one again", "s1")],
     "so": [("gb|JHT00001.1| record one", "s1"), ("gb|JHT00001| record one again", "s1")],
 }
+
+# The records of `psort_w0.faa`, `psort_w1.faa` and `psort_w2.faa`, a query without hits, and the query of `psort_qw.faa`.
+W0 = ("RNNYKSAWCANKRLWYMGNGIWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSD"
+      "NDQFALQQECMNYKLPEAWFLTIKIMGQEE")
+W1 = ("YMMIRGDMHWRKIECTHMWGIWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWKMDYNWFQLTKRNQLQWQCQ")
+W2 = ("FHASYTQVICRTLVMIDWLEIWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSD"
+      "NDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFPICCTHQWCASEGTLIATVQC")
+W_NONE = ("HQNCWAVCAKNADRSEMILGKQVHGEIWVFDFEDVVKYDCRDIGAWFTHNDWIAFAFSAWTSACVRQECTACVYVVWIVQQNGREYNYLMCHIGMLDTVT"
+      "WEWHSDAVRARLTCGVLTCEVKPHNDTYGP")
+WQ = ("IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTI"
+      "CLADEYVCHQLYKFCMMNFPPRTPYVEYTKQILQKTLVMAQWMAPYWFCM")
 
 
 def wrap(seq: str) -> str:
@@ -227,6 +243,14 @@ def main() -> int:
         ("gb|JHT00001.2| record one, new", letters(20) + q1[60:155] + letters(20)),
         ("gb|JHT00001| record one again", letters(20) + q1[:58] + letters(20)),
         ("gb|JHT00001.3| record one, newer", letters(20) + q1[100:125] + letters(20)))))
+    for name, title, record in (
+            ("w0", "gb|JHT00001.3| record a\x01gb|JHT00001| record a", W0),
+            ("w1", "gb|JHU00006.1| record b\x01gb|JHT00001| record b", W1),
+            ("w2", "gb|JHT00001| record c", W2)):
+        (out / f"psort_{name}.faa").write_text(f">{title}\n{wrap(record)}")
+    for name, records_of in (("qw", (WQ, WQ, WQ, WQ)), ("qx", (WQ, W_NONE, WQ, WQ))):
+        (out / f"psort_{name}.faa").write_text("".join(
+            f">k{number} query\n{wrap(record)}" for number, record in enumerate(records_of)))
     (out / "psort_q1.faa").write_text(f">gb|JHT00001.1| whole query\n{wrap(q1)}")
     return 0
 

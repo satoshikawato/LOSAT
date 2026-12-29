@@ -2922,9 +2922,34 @@ const HANDED_OVER_ROWS: [&str; 9] = [
 // and stderr of NCBI BLAST+ 2.17.0 and exits with its status.
 #[test]
 fn a_hit_that_another_batch_of_the_run_decides_is_written_by_the_blocks() {
+    assert_sortjoin_rows_in_blocks(&HANDED_OVER_ROWS);
+}
+
+/// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which a batch's loads change what
+/// the lookup of a subject's id gives in the next batch (review 14b of PR #2201, H1): a query four
+/// times, whose first block loads no blob by the first subject's id though it reports the subject,
+/// alone and with a query without hits between.
+const LOADS_BEFORE_ROWS: [&str; 4] = [
+    "db.sortjoin.blastp.w.b1.5",
+    "db.sortjoin.blastp.w.b1.6",
+    "db.sortjoin.blastp.w.gap.b1.5",
+    "db.sortjoin.blastp.w.gap.b1.6",
+];
+
+// The rows of `LOADS_BEFORE_ROWS` as those of `HANDED_OVER_ROWS`: a block of one batch starts from
+// the state that the walk of the block before ended with, not from the subjects that it reported.
+#[test]
+fn a_block_starts_from_the_loads_that_the_block_before_made() {
+    assert_sortjoin_rows_in_blocks(&LOADS_BEFORE_ROWS);
+}
+
+/// Each of the rows `row_ids` of `blastp.sortjoin.tsv` writes NCBI's frozen stdout and stderr and
+/// exits with its status in the search of all queries, in blocks of one batch and in the default
+/// blocks, at one and four threads.
+fn assert_sortjoin_rows_in_blocks(row_ids: &[&str]) {
     let switches: [&[(&str, &str)]; 3] = [&[SWITCH_OFF], &[("LOSAT_X_BPQBLOCK", "1")], &[]];
     let mut differing = Vec::new();
-    for row_id in HANDED_OVER_ROWS {
+    for &row_id in row_ids {
         let row = manifest_row("blastp.sortjoin.tsv", row_id);
         assert_eq!(row.kind, "ncbi", "{row_id}");
         for switch in switches {

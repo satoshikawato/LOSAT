@@ -280,11 +280,9 @@ use std::ops::RangeInclusive;
 /// in fork-join batches, `blastx/runtime/kappa_batch.rs`) joined the set in the pull request that
 /// added it, after it was verified and timed with it on and off (workstation, 2026-11-24; the
 /// numbers in `docs/agents/diagnostics.md`).
-/// `LOSAT_X_PAIRPARGATE` (TBLASTX's unit path only for the query batches where it is expected to
-/// be faster than the reference frame loop, `tblastx/x_pair_par.rs`) and `LOSAT_X_TBXLUT` (the
-/// reference loop's full lookup table filled in place from per-cell counts,
-/// `tblastx/lookup/x_lut_direct.rs`) were added after the change as switches that are off unless
-/// set and joined the set together once they were verified and timed with them on and off.
+/// `LOSAT_X_TBXLUT` (the reference loop's full lookup table filled in place from per-cell counts,
+/// `tblastx/lookup/x_lut_direct.rs`) was added after the change as a switch that is off unless set
+/// and joined the set once it was verified and timed with it on and off.
 /// `LOSAT_X_BXSCANBF` (BLASTX's seed scans find the subject words with lookup hits by tblastn's
 /// branch-free candidate loop, `blastx/x_seed_scan.rs`) graduated on 2026-10-26: it left
 /// `STRICT_SET` and the scan on the presence test was deleted (the compressed lookup table keeps
@@ -451,10 +449,8 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_PAIRPARDISC",
     "LOSAT_X_PAIRPARDISCARR",
     "LOSAT_X_PAIRPARFOLD",
-    "LOSAT_X_PAIRPARGATE",
     "LOSAT_X_PAIRPARHOME",
     "LOSAT_X_PAIRPARMERGE",
-    "LOSAT_X_PAIRPARN1",
     "LOSAT_X_PAIRPARNA",
     "LOSAT_X_PAIRWISEPAR",
     "LOSAT_X_PSIARCH",
@@ -464,6 +460,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_QSTREAM",
     "LOSAT_X_REDOCONTAINIDX",
     "LOSAT_X_RPSPAIR",
+    "LOSAT_X_RPSSEGONCE",
     "LOSAT_X_RPTSTREAM",
     "LOSAT_X_SEEDCOMPACT",
     "LOSAT_X_SEEDPIECE",

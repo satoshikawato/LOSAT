@@ -872,7 +872,6 @@ fn round_io(
         follows_query: false,
         follows_section: false,
         domain_loads: None,
-        stop_walk: std::sync::Mutex::new(None),
         archive_keys: false,
     }
 }
@@ -1598,48 +1597,20 @@ type SectionDbWalk<'w> = (
     &'w [crate::algorithm::blastp::held_report::MadeRecord],
 );
 
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-375,405-417
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
-/// The walk of `-db` that loads the `-db` `Hit`s of the report that the arrival of the domain
-/// section `section` makes (`DomainResults::db_walk`): that of the `-db` call that the run reports
-/// next (`next`, prefetched), where it is of the section's query. That call's result joins the
-/// section (`PsiRoundIo::follows_section`), so its writer makes no report at its arrival, and its
-/// walk's report there (at the arrival, after the batch's prefetch, with one round; before that
-/// prefetch with rounds, `HeldCarry::made_first`) is the one that the section's writer makes.
-/// `None` where the next call is another query's (a section of a batch of several queries with
-/// rounds, whose report holds no `-db` `Hit`s) or none follows. `next`: that call's query and walk
-/// (`call_db_walk`), or, with rounds where round 1's first call stops at its batch's prefetch, the
-/// stopped call's (`PsiRoundIo::stop_walk`): its walk makes the report before that prefetch.
-fn section_db_walk<'p>(
-    section: &DomainCall<'_>,
-    next: Option<(usize, SectionDbWalk<'p>)>,
-) -> Option<SectionDbWalk<'p>> {
-    next.filter(|(query, _)| *query == section.query)
-        .map(|(_, walk)| walk)
-}
+/// The walk of `-db` of a `-db` call (`SectionDbWalk`), with the call's query: of a prefetched
+/// call (`call_db_walk`), or of one that failed after it made it
+/// (`ErrorAfterBatchReports::made_first_walk`, `phase_error`).
+type NextDbWalk<'w> = (usize, SectionDbWalk<'w>);
 
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
-/// Whether NCBI's run ends with the error `error` of round 1's prefetch of a deltablast batch with
-/// rounds (`search_delta_batch`), after it formatted the batch's domain sections: a failure after
-/// the batch's reports (`ErrorAfterBatchReports`: the stop of the prefetch, LOSAT's refusal where
-/// NCBI crashes on an empty taxonomy database, or its refusal of a sequence that a query's
-/// generated id finds, `report_prep`'s `refuse_generated_ids`, which NCBI's run passes) or NCBI's
-/// own error (`NativeError`). LOSAT's other refusals are neither.
-fn fails_after_sections(error: &anyhow::Error) -> bool {
-    error.is::<ErrorAfterBatchReports>() || error.is::<crate::cli::NativeError>()
-}
-
-/// The query of a prefetched `-db` call `next` and its walk's made reports with their records
-/// (`section_db_walk`).
+/// The walk of `-db` of the prefetched `-db` call `call` (`HitLoads::made`,
+/// `ReportedPrefetch::made_records`), with its query.
 fn call_db_walk<'p>(
-    next: &'p (
+    (call, _, done): &'p (
         DeltaCall<'_>,
         super::SearchedCall<'_>,
         super::CallPrefetch<'_>,
     ),
-) -> (usize, SectionDbWalk<'p>) {
-    let (call, _, done) = next;
+) -> NextDbWalk<'p> {
     (
         call.query,
         (
@@ -1647,6 +1618,194 @@ fn call_db_walk<'p>(
             done.prefetched.made_records.as_slice(),
         ),
     )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-375,405-417
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+/// The walk of `-db` that loads the `-db` `Hit`s of the report that the arrival of the domain
+/// section `section` makes (`DomainResults::db_walk`): that of the `-db` call that the run reports
+/// next (`next`: prefetched, `call_db_walk`; or with rounds the batch's first, which failed after
+/// it made the walk, `phase_error`), where it is of the section's query. That call's result
+/// joins the section (`PsiRoundIo::follows_section`), so its writer makes no report at its arrival,
+/// and its walk's report there (at the arrival, after the batch's prefetch, with one round; before
+/// that prefetch with rounds, `HeldCarry::made_first`) is the one that the section's writer makes.
+/// `None` where the next call is another query's (a section of a batch of several queries with
+/// rounds, whose report holds no `-db` `Hit`s) or none follows.
+fn section_db_walk<'p>(
+    section: &DomainCall<'_>,
+    next: Option<NextDbWalk<'p>>,
+) -> Option<SectionDbWalk<'p>> {
+    next.filter(|(query, _)| *query == section.query)
+        .map(|(_, walk)| walk)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417
+/// The domain sections `sections` of a batch with rounds, which NCBI formats before the batch's
+/// round 1 is prefetched (`search_delta_batch`), each in turn, the batch's first with the walk of
+/// `-db` of the call of its query that the run reports next (`next`, `section_db_walk`); a
+/// section's error is its call's (`domain_call_error`), as NCBI fails there before the prefetch.
+/// `domain`: the sections' calls (`DomainReports`), which `sections` need. Returns the query of
+/// the section reported last.
+fn report_sections_first(
+    sections: Vec<(
+        DomainCall<'_>,
+        super::SearchedCall<'_>,
+        super::CallPrefetch<'_>,
+    )>,
+    next: Option<NextDbWalk<'_>>,
+    (run, domain, scope_records): (
+        &RoundsRun<'_>,
+        Option<&super::delta_hooks::DomainReports>,
+        super::ScopeRecords<'_>,
+    ),
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<Option<usize>> {
+    let mut reported_query = None;
+    for (call, searched, done) in sections {
+        reported_query = Some(call.query);
+        let domain = domain.expect("the domain sections' calls");
+        let reported = report_call(
+            searched,
+            done,
+            std::slice::from_ref(&run.searched_queries[call.query]),
+            domain.subject_source(),
+            outputs,
+            run.pool,
+            &call.ranges(run.query_records),
+            &call.reports(
+                run.batches,
+                run.searched_queries,
+                scope_records,
+                (section_db_walk(&call, next), None),
+            ),
+        );
+        if let Err(error) = reported {
+            return Err(domain_call_error(error, domain, outputs)?);
+        }
+    }
+    Ok(reported_query)
+}
+
+/// The error of a domain section's call: as a round's (`round_call_error`, the posts of the
+/// reads of the domain database; the driver wrote the prologs, `run_queries`).
+fn domain_call_error(
+    error: anyhow::Error,
+    domain: &super::delta_hooks::DomainReports,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<anyhow::Error> {
+    if !error.is::<ErrorAfterBatchReports>() {
+        return Ok(error);
+    }
+    round_call_error(
+        error,
+        &domain.args,
+        1,
+        &[],
+        domain.subject_source(),
+        outputs,
+    )
+}
+
+/// The call of a deltablast batch whose error `phase_error` places: the prefetch of a domain
+/// section's call (its error is the call's, `domain_call_error`), or round 1's of the query at
+/// this index (the round's error, `round_call_error`).
+#[derive(Clone, Copy)]
+enum FailedCall {
+    Section,
+    Round(usize),
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-369,404-417,489-491
+/// The error `error` of a phase of a deltablast batch (`search_delta_batch`), with what NCBI
+/// writes before it: of the prefetch of a domain section's call (`FailedCall::Section`), of round
+/// 1's prefetch's share (`batch_pass`) or of round 1's call of a query (`FailedCall::Round`,
+/// `prefetch_call`). Where NCBI meets it after domain sections (`fails_after_sections`), NCBI has
+/// formatted the batch's sections before the failed call, with rounds each with no prefetch
+/// (`sections`, not yet reported; with one round none, as NCBI prefetches the batch's results and
+/// its domain results before any of its reports): they are reported first
+/// (`report_sections_first`), the batch's first with the walk of `-db` of its query's round-1 call
+/// (`next`, prefetched; else the one that `error` carries, which the failed round-1 call made
+/// before it failed, `ErrorAfterBatchReports::made_first_walk`, also where its batch's prefetch
+/// stopped it before any report, `CallReads::stop_makes_first`; none where a section's call
+/// failed, before any round-1 call), then the failed call's error. Where no walk is there and the
+/// run holds a report with `-db` `Hit`s, the sections are not reported, whatever the error
+/// (`reports_sections`): the failed call's error comes alone. LOSAT's other refusals are returned
+/// as they are, without the sections.
+fn phase_error(
+    error: anyhow::Error,
+    sections: Vec<(
+        DomainCall<'_>,
+        super::SearchedCall<'_>,
+        super::CallPrefetch<'_>,
+    )>,
+    (next, failed): (Option<NextDbWalk<'_>>, FailedCall),
+    (run, domain): (&RoundsRun<'_>, Option<&super::delta_hooks::DomainReports>),
+    scope_records: super::ScopeRecords<'_>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<anyhow::Error> {
+    if !fails_after_sections(&error) {
+        return Ok(error);
+    }
+    let failed_walk = match failed {
+        FailedCall::Section => None,
+        FailedCall::Round(query) => failed_db_walk(&error, query),
+    };
+    let walk = next.or(failed_walk);
+    if reports_sections(walk, run.xml2_carries) {
+        report_sections_first(sections, walk, (run, domain, scope_records), outputs)?;
+    }
+    match failed {
+        FailedCall::Section => {
+            domain_call_error(error, domain.expect("the domain sections' calls"), outputs)
+        }
+        FailedCall::Round(_) => {
+            round_call_error(error, run.args, 1, &[], run.subject_source, outputs)
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+/// Whether a failing phase of a deltablast batch reports the batch's domain sections before its
+/// error (`phase_error`), with the walk `walk` of `-db` that it has for them: the arrival of the
+/// batch's first section makes the XML2 or JSON report of the query before, which the run holds
+/// (`carries`, `HeldCarries::keeps_hits`), and only that walk loads and checks the report's `-db`
+/// `Hit`s. Without a walk such a report would be written with `Hit`s that nothing has checked, so
+/// the sections are left out; a run that holds none (another format, the first batch, a report
+/// without `-db` `Hit`s) needs no walk.
+fn reports_sections(
+    walk: Option<NextDbWalk<'_>>,
+    carries: &crate::algorithm::blastp::held_report::HeldCarries,
+) -> bool {
+    walk.is_some() || !carries.keeps_hits(crate::algorithm::blastp::held_report::HeldOf::Db)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
+/// Whether NCBI meets the error `error` of a phase of a deltablast batch (`phase_error`) after it
+/// formatted the batch's domain sections before the failed call, as it formats each section with
+/// rounds with no prefetch, after the sections before it, and everything of the batch's round 1
+/// after them all (`DoPsiBlastIterations`): a failure after the batch's reports
+/// (`ErrorAfterBatchReports`: the reader's error of a call's prefetch, LOSAT's refusal where NCBI
+/// crashes on an empty taxonomy database, LOSAT's refusals made after a batch's reports), or
+/// NCBI's own error (`NativeError`: its read of `PRE_FETCH_SEQS_LIMIT` at round 1's prefetch,
+/// whose domain sections read none, `BlastpReports::results_prefetched`; the reader's errors of
+/// that prefetch, `batch_pass`; and the domain database's reader's error at the record that its
+/// loader serves for the id of a `-db` `Hit`, `report_prep::call_domain_records`, where NCBI's
+/// prefetch warns and its run goes on but LOSAT's ends). A refusal of LOSAT's that is neither is
+/// returned without the batch's sections.
+fn fails_after_sections(error: &anyhow::Error) -> bool {
+    error.is::<ErrorAfterBatchReports>() || error.is::<crate::cli::NativeError>()
+}
+
+/// The walk of `-db` that the call of the query `failed` made before it failed with `error`
+/// (`ErrorAfterBatchReports::made_first_walk`), with that query; `None` where it made none.
+fn failed_db_walk(error: &anyhow::Error, failed: usize) -> Option<NextDbWalk<'_>> {
+    let walk = error
+        .downcast_ref::<ErrorAfterBatchReports>()?
+        .made_first_walk
+        .as_ref()?;
+    Some((failed, (walk.made.as_slice(), walk.records.as_slice())))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
@@ -1797,6 +1956,9 @@ impl DomainCall<'_> {
                 moved_lengths: self.moved_lengths,
                 scope_next: self.scope_next,
                 before_prefetch: self.before_prefetch,
+                batch_last: batches
+                    .dropped_run(batches.searched_span(self.query))
+                    .contains(self.query),
                 db_walk,
                 prefetch: self.prefetch,
                 db_read,
@@ -1908,24 +2070,6 @@ fn search_delta_batch(
             }
         })
         .collect();
-    // The error of a domain section's call: as a round's (`round_call_error`, the posts of the
-    // reads of the domain database; the driver wrote the prologs, `run_queries`).
-    let domain_call_error = |error: anyhow::Error,
-                             domain: &super::delta_hooks::DomainReports,
-                             outputs: &mut ReportOutputs<'_>|
-     -> Result<anyhow::Error> {
-        if !error.is::<ErrorAfterBatchReports>() {
-            return Ok(error);
-        }
-        round_call_error(
-            error,
-            &domain.args,
-            1,
-            &[],
-            domain.subject_source(),
-            outputs,
-        )
-    };
     // The set-up of the batch's domain search that its search does not run, with the run's scopes
     // (`DeltaRun::batch_set_up`: a stopping batch's, a domain database of several volumes').
     delta.batch_set_up(
@@ -2235,6 +2379,35 @@ fn search_delta_batch(
         let joined = batches.held_lead(batch_queries.end - 1) < batch_queries.start;
         let mut answers = side.answers().lock().expect("deltablast's loader answers");
         answers.next_batch(!one_round, keeps_scope, last_report, joined);
+        // Whether NCBI's run of each format of the call alone, its other searches' too, goes on
+        // after a domain section `Hit` whose `-db` load throws (`ListedTitles::section_shown`):
+        // each format's own answer, not the call's of them together. With rounds NCBI writes the
+        // sections of `-outfmt 11` as pairwise reports, which read their subjects
+        // (`DomainFormatter::skip_archive`).
+        answers.catch_sections(
+            (outputs.formats.iter())
+                .map(|format| format.outfmt)
+                .chain(outputs.other_outfmts.iter().map(|outfmt| outfmt.as_bytes()))
+                .map(|outfmt| {
+                    let pairwise = !one_round && super::blastp_is_archive(outfmt);
+                    let outfmt = if pairwise { b"0".as_slice() } else { outfmt };
+                    crate::report::db_subject::FormatThrow::of_outfmt(
+                        outfmt,
+                        crate::blastinput::app::Program::Blastp,
+                        args.app.request_kind(),
+                        args.html.is_some(),
+                    )
+                }),
+            !one_round || plan.save_last,
+        );
+        // No line, no lookup: with `-num_descriptions 0` the reports have none.
+        let mains = args.num_descriptions > 0
+            && (outputs.formats.iter())
+                .any(|format| crate::report::db_subject::FormatThrow::describes(format.outfmt));
+        let archive = args.num_descriptions > 0
+            && !one_round
+            && (outputs.formats.iter()).any(|format| super::blastp_is_archive(format.outfmt));
+        answers.note_describes(mains || archive, mains);
     }
     let scope_next = scope_side
         .as_deref()
@@ -2342,19 +2515,7 @@ fn search_delta_batch(
     let xml = crate::blastinput::query_batch::outfmts_have_xml(
         outputs.formats.iter().map(|format| format.outfmt),
     );
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
-    // The error of round 1's prefetch (`batch_pass`, `prefetch_call`), which ends the phases, and
-    // the call that met it. With one round it comes before every report of the batch (its prefetch
-    // is the batch's first step after `SavePssmToFile`). With rounds NCBI has formatted the
-    // batch's domain sections before `DoPsiBlastIterations` prefetches round 1's results: where
-    // NCBI's run ends at that prefetch (`fails_after_sections`), the sections' reports come first,
-    // made from what the prefetch made before it stopped (`section_db_walk`: the stopped call is
-    // kept for its walk), and the error after them, with its posts (`round_call_error`). So do
-    // LOSAT's refusals where NCBI crashes on an empty taxonomy database and of a generated id,
-    // errors after the batch's reports too. Any other error, LOSAT's other refusals of the call,
-    // comes before them (`sections_first`, below).
-    let mut round_stop: Option<(anyhow::Error, Option<DeltaCall<'_>>)> = None;
-    'phases: for domain_phase in phases {
+    for domain_phase in phases {
         if domain_phase {
             let Some(domain) = domain_reports.as_ref() else {
                 continue;
@@ -2420,17 +2581,42 @@ fn search_delta_batch(
                 match done {
                     Ok(Some((searched, done))) => domain_prefetched.push((call, searched, done)),
                     Ok(None) => {}
-                    Err(error) => return Err(domain_call_error(error, domain, outputs)?),
+                    Err(error) => {
+                        // The sections that NCBI formats before it (`phase_error`): with rounds
+                        // those before it, each with no prefetch; with one round none, as NCBI's
+                        // prefetch of the batch's domain results fails before any report.
+                        let before = match one_round {
+                            true => Vec::new(),
+                            false => std::mem::take(&mut domain_prefetched),
+                        };
+                        return Err(phase_error(
+                            error,
+                            before,
+                            (None, FailedCall::Section),
+                            (run, Some(domain)),
+                            scope_records,
+                            outputs,
+                        )?);
+                    }
                 }
             }
             continue;
         }
+        // The share of the batch's one prefetch: its failure is the round's (`phase_error`):
+        // the reader's errors of `call_share`'s asks (`common::database::database_error`), NCBI's
+        // own of that prefetch after the batch's sections, or LOSAT's refusals.
         let (pass_call, pass, others) =
             match batch_pass(run, scope_records, &mut held, (xml, &outputs.formats)) {
                 Ok(pass) => pass,
                 Err(error) => {
-                    round_stop = Some((error, None));
-                    break 'phases;
+                    return Err(phase_error(
+                        error,
+                        std::mem::take(&mut domain_prefetched),
+                        (None, FailedCall::Round(batch_queries.start)),
+                        (run, domain_reports.as_ref()),
+                        scope_records,
+                        outputs,
+                    )?)
                 }
             };
         let last = held.len().saturating_sub(1);
@@ -2501,8 +2687,17 @@ fn search_delta_batch(
                 Ok(Some((searched, done))) => prefetched.push((call, searched, done)),
                 Ok(None) => {}
                 Err(error) => {
-                    round_stop = Some((error, Some(call)));
-                    break 'phases;
+                    return Err(phase_error(
+                        error,
+                        std::mem::take(&mut domain_prefetched),
+                        (
+                            prefetched.first().map(call_db_walk),
+                            FailedCall::Round(call.query),
+                        ),
+                        (run, domain_reports.as_ref()),
+                        scope_records,
+                        outputs,
+                    )?)
                 }
             }
         }
@@ -2522,72 +2717,20 @@ fn search_delta_batch(
     // every `-db` report of the batch (`PsiRoundIo::domain_loads`).
     let domain_loads = (one_round && domain_reports.is_some() && scope_next.is_some())
         .then(|| std::sync::Arc::new(section_db_loads(&domain_prefetched)));
-    let mut domain_sections = domain_prefetched.into_iter().peekable();
     // The query of the result reported last, and whether it was a domain section
     // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
     let mut reported_query = None;
-    // The walk of round 1's call that stopped at its batch's prefetch, where no call of the round
-    // was prefetched before it (`PsiRoundIo::stop_walk`), for the sections' held reports.
-    let stop_walk = round_stop
-        .as_ref()
-        .and_then(|(_, call)| call.as_ref())
-        .filter(|_| prefetched.is_empty())
-        .and_then(|call| {
-            let walk = call
-                .io
-                .stop_walk
-                .lock()
-                .expect("the stopped call's walk")
-                .take();
-            Some((call.query, walk?))
-        });
-    // Whether the sections that rounds format before round 1's prefetch are reported: always where
-    // that prefetch did not fail; where it did, only for NCBI's own stop (`fails_after_sections`)
-    // whose walk of `-db` LOSAT has, a call prefetched before it or the stopped call's. The held
-    // report that a section's arrival makes takes its `-db` `Hit`s from that walk, which has
-    // checked them (`BlastpDatabase::check_held_in`): without it the report could show other bytes
-    // than NCBI's before the refusal, in the formats that hold reports, so no section is reported.
-    let sections_first = round_stop.as_ref().is_none_or(|(error, _)| {
-        fails_after_sections(error) && (!prefetched.is_empty() || stop_walk.is_some())
-    });
-    if !one_round && sections_first {
-        for (call, searched, done) in domain_sections.by_ref() {
-            reported_query = Some((call.query, true));
-            let domain = domain_reports.as_ref().expect("the domain sections' calls");
-            // The batch's round 1 follows its sections, which NCBI formats before its prefetch.
-            let next = prefetched.first().map(call_db_walk).or_else(|| {
-                (stop_walk.as_ref())
-                    .map(|(query, (made, records))| (*query, (made.as_slice(), records.as_slice())))
-            });
-            let db_walk = section_db_walk(&call, next);
-            let reported = report_call(
-                searched,
-                done,
-                std::slice::from_ref(&searched_queries[call.query]),
-                domain.subject_source(),
-                outputs,
-                pool,
-                &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records, (db_walk, None)),
-            );
-            if let Err(error) = reported {
-                return Err(domain_call_error(error, domain, outputs)?);
-            }
-        }
-    }
-    // The error of round 1's prefetch: NCBI's stop after the sections that rounds format before it
-    // (one round has none before it), any other error without them (`sections_first`);
-    // `round_call_error` passes on an error that is not `ErrorAfterBatchReports` as it is.
-    if let Some((error, _)) = round_stop {
-        return Err(round_call_error(
-            error,
-            args,
-            1,
-            &[],
-            subject_source,
+    if !one_round {
+        // The batch's round 1 follows its sections, which NCBI formats before its prefetch.
+        reported_query = report_sections_first(
+            std::mem::take(&mut domain_prefetched),
+            prefetched.first().map(call_db_walk),
+            (run, domain_reports.as_ref(), scope_records),
             outputs,
-        )?);
+        )?
+        .map(|query| (query, true));
     }
+    let mut domain_sections = domain_prefetched.into_iter().peekable();
     write_delta_batch_archive(
         args,
         plan,
@@ -3472,18 +3615,21 @@ fn run_queries(
         // The loop of FASTA queries resets the scope after each query; psiblast's PSSM query
         // (`-in_pssm`, `-in_msa`) is added outside it and never reset
         // (`report_write::scope_reset_after_batch`). The batch's end, after its last call has
-        // handed on its loads: the one check of its dropped queries' Seq-ids against them
+        // handed on its loads: the one check of its dropped queries' Seq-ids against them, and
+        // against the loads of deltablast's domain loader of `-show_domain_hits`
         // (`BlastpDatabase::refuse_dropped_loads`), whose reports NCBI makes after this, then the
         // scope's reset.
         if let Some(database) = subject_source
             .database()
             .filter(|_| super::report_write::scope_reset_after_batch(args))
         {
+            let side = args.delta.as_deref().and_then(|delta| delta.scope_domain());
             if let Err(refusal) = database.refuse_dropped_loads(
                 &args.dropped_queries,
                 batches.searched_span(first_query),
                 Vec::new,
                 true,
+                side.as_deref().map(|side| side.database()),
             ) {
                 // The refusal of the XML2 and JSON reports alone (line RG item X7-2h). Formats
                 // that have all failed alone end the call here, as each one's run alone ended
@@ -3996,8 +4142,11 @@ fn later_round_report_contexts<'a>(
     let mut contexts = contexts.to_vec();
     for context in &mut contexts {
         let record = &query_records[context.q_idx as usize];
-        context.aa_seq_nomask =
-            Some(crate::algorithm::blastp::encoding::encode_protein_sequence(record.seq()).aa_seq);
+        context.aa_seq_nomask = Some(
+            crate::algorithm::blastp::encoding::encode_protein_sequence(record.seq())
+                .aa_seq
+                .into(),
+        );
     }
     std::borrow::Cow::Owned(contexts)
 }

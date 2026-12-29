@@ -2285,7 +2285,8 @@ impl ApplicationStart {
 
     /// The registry files that this application start reads or looks up during configuration load
     /// (`.ncbirc` / `ncbi.ini`, `<program>.ini`, `-conffile`), for self-referencing `-logfile`
-    /// checks (`report::log_inputs`).
+    /// checks (`report::log_inputs`). A file can be there more than once: the check keeps one of
+    /// each (`collect_run_inputs`).
     pub(crate) fn registry_inputs(&self) -> &[PathBuf] {
         &self.registry_inputs
     }
@@ -2501,12 +2502,7 @@ fn application_start(
         Ok(path) => path,
         Err(reason) => {
             if !is_version {
-                if let Some(name) = conffile {
-                    crate::report::log_inputs::push_file(
-                        &mut start.registry_inputs,
-                        PathBuf::from(name),
-                    );
-                }
+                start.registry_inputs.extend(conffile.map(PathBuf::from));
             }
             start.settings = Err(environment_refusal.clone().unwrap_or(reason));
             // NCBI's check of the `-conffile` file comes before its load and needs no search
@@ -2535,6 +2531,12 @@ fn application_start(
             )
         })
     };
+    // The program's own file, looked for once: the record below and the load read this answer.
+    let ini_name = format!("{program}.ini");
+    let program_ini = match conffile {
+        None => find_registry(&search_path, OsStr::new(&ini_name), process.files),
+        Some(_) => None,
+    };
     // Record the registry files read by this start (when not a `-version` run: `.ncbirc` /
     // `ncbi.ini`, and `-conffile` or `<program>.ini` along `search_path` up to any existing hit),
     // before any early return so self-referencing `-logfile` checks see them even on malformed or
@@ -2552,10 +2554,7 @@ fn application_start(
         match conffile {
             Some(name) => {
                 let path = Path::new(name);
-                crate::report::log_inputs::push_file(
-                    &mut start.registry_inputs,
-                    path.to_path_buf(),
-                );
+                start.registry_inputs.push(path.to_path_buf());
                 let has_directory = path
                     .parent()
                     .is_some_and(|parent| !parent.as_os_str().is_empty());
@@ -2569,25 +2568,17 @@ fn application_start(
                     );
                 }
             }
-            None => {
-                let ini_name = format!("{program}.ini");
-                let found = find_registry(&search_path, OsStr::new(&ini_name), process.files);
-                push_registry_search_candidates(
-                    &mut start.registry_inputs,
-                    &search_path,
-                    OsStr::new(&ini_name),
-                    found.as_deref(),
-                );
-            }
+            None => push_registry_search_candidates(
+                &mut start.registry_inputs,
+                &search_path,
+                OsStr::new(&ini_name),
+                program_ini.as_deref(),
+            ),
         }
     }
     // The configuration: `<program>.ini` (or the file of `-conffile`), then `.ncbirc`.
     let ini_path = match conffile {
-        None => find_registry(
-            &search_path,
-            OsStr::new(&format!("{program}.ini")),
-            process.files,
-        ),
+        None => program_ini,
         Some(name) => match conf_file_path(name, &search_path, process.files) {
             Ok(path) => path,
             Err(ConfFile::NotFound(post)) => {
@@ -2673,7 +2664,7 @@ fn push_registry_search_candidates(
     for dir in search_path {
         let candidate = dir.join(file_name);
         let hit = found == Some(candidate.as_path());
-        crate::report::log_inputs::push_file(out, candidate);
+        out.push(candidate);
         if hit {
             break;
         }

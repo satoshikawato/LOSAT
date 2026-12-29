@@ -2332,7 +2332,12 @@ impl FoundWriters<'_> {
         (taxdb, spelled, minus): (bool, bool, bool),
         found: &dyn Fn() -> FoundMatch,
     ) -> Option<&'static str> {
-        let shows = FoundShows::query(subject.first_source_taxid().is_some(), spelled);
+        let lines = subject.defline_set().deflines.as_slice();
+        let shows = FoundShows {
+            // The found query has one line without a GI (`0`).
+            all_gis: !matches!(lines, [line] if line.gi() == 0),
+            ..FoundShows::query(subject.first_source_taxid().is_some(), spelled)
+        };
         self.found_effect(shows, num_ident, (taxdb, minus), found)
     }
 
@@ -3053,7 +3058,7 @@ pub(crate) struct FoundShows {
 
 impl FoundShows {
     /// A query found by a generated id for a sequence of a taxid where `taxid` (`generated_effect`),
-    /// which spells the Seq-align id where `spelled`.
+    /// which spells the Seq-align id where `spelled`, and of one definition line without a GI.
     pub(crate) fn query(taxid: bool, spelled: bool) -> Self {
         Self {
             taxid,
@@ -3213,7 +3218,8 @@ pub(crate) fn tabular_shows(
 /// report differs for a subject with a taxid where a taxonomy database is found: without one,
 /// NCBI lists neither (probe `tx.bp.qid.f18`; rows `db.x7.rps.of18coltax` and
 /// `db.x7.rpstbn.of18coltax`). `sgi`, `sallgi` (but where `shows.gi`, `shows.all_gis`: a holder's,
-/// `FoundWriters::held_effect`), the query's letters, the scores and the
+/// `FoundWriters::held_effect`, and a sequence of several lines, `sallgi` `0;0`), the query's
+/// letters, the scores and the
 /// coordinates are NCBI's bytes (review S1 of PS15a-2; probes of line RG item X7, `x71/probe2`:
 /// BLASTN's default fields are where the id is spelled so, its `sallseqid` and `stitle` are not).
 pub(crate) fn tabular_differs_for_generated_id(

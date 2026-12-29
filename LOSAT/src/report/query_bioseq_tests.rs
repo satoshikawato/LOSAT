@@ -1859,6 +1859,19 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         effect(Program::Blastn, FoundWriter::Table(Some(&titled))),
         Some(TABLE_EFFECT)
     );
+    // `sallgi` of a sequence of two lines is `0;0`, the found query's `0` (NCBI 2.17.0's TBLASTN
+    // and BLASTX write that); of one line both are `0`.
+    let two_lines = db_record(&[
+        ("lcl|Query_1", "first line", None),
+        ("lcl|other", "second line", None),
+    ]);
+    let sallgi = spec("6 qseqid sallgi", kind);
+    let of_lines = |sequence: &ParsedSubject| {
+        let writers = writers(Program::Tblastn, vec![FoundWriter::Table(Some(&sallgi))]);
+        writers.generated_effect(sequence, 1, (false, true, false), &same)
+    };
+    assert_eq!(of_lines(&two_lines), Some(TABLE_EFFECT));
+    assert_eq!(of_lines(&found), None);
     // A generated id in another letter case (`lcl|query_1`): the found query's id is `Query_1`,
     // which the default fields' `saccver`, `sseqid`, `sacc` and `saccver` show (review 2 of X7-1,
     // B1: `bn.case.f6`, `bp.case.f6id`); its letters do not change that.

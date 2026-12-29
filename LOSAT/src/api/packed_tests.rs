@@ -366,6 +366,14 @@ impl<'a> Call<'a> {
         expected
     }
 
+    /// The report of the records' `run` of each of `formats` alone, where it ends well.
+    fn alone(&self, argv: &[&str], formats: &[&str]) -> Vec<Option<Vec<u8>>> {
+        let search = validate(Program::Blastn, argv).unwrap();
+        let run = |format| ran(&search, self.records, &[format]);
+        let report = |mut ran: Ran| ran.result.is_ok().then(|| ran.reports.remove(0).1);
+        formats.iter().map(|format| report(run(*format))).collect()
+    }
+
     /// `run` with `argv`, `threads` and `formats`.
     fn same(&self, argv: &[&str], threads: &str, formats: &[&str]) -> Ran {
         let argv = [argv, &["-num_threads", threads]].concat();
@@ -977,6 +985,8 @@ fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
     let of_queries: &[&str] = &["Query_2", "Query_5", "Query_7"];
     let of_none: &[&str] = &["Query_12", "Query_15", "Query_17"];
     let (first, parsed): (&[&str], &[&str]) = (&["Query_2"], &["-parse_seqids"]);
+    // A sequence of two definition lines, whose `sallgi` is not a query's.
+    let two_lines: &[&str] = &["Query_2 first\u{1}other second"];
     // The ids of the sequences after `e1`, the numbers of their letters, makeblastdb's options and
     // the formats that are refused, or `None` where the two calls need only end alike. A parsed
     // database gives a sequence the id that the search makes for a query: outfmt 0 is refused for
@@ -996,6 +1006,7 @@ fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
         ("no-query-parsed", of_none, &[2, 5, 7], parsed, Some(&[])),
         ("first-parsed", first, &[2], parsed, Some(&["0"])),
         ("first-others-parsed", first, &[11], parsed, None),
+        ("two-lines-parsed", two_lines, &[2], parsed, None),
     ] {
         let mut sequences = record("e1", &query(20));
         for (id, &number) in ids.iter().zip(numbers) {
@@ -1026,11 +1037,22 @@ fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
                 &["17", "5"],
                 &["5", "6 qseqid sseqid slen sseq"],
                 &["6 qseqid sseqid slen sseq", "5"],
+                &["5", "6 qseqid sallgi slen"],
             ] {
                 for threads in ["1", "4"] {
                     let what = format!("{what}, {threads} threads, outfmt {formats:?}");
                     cells.cell(&what, || {
                         let ran = call.same(&[], threads, formats);
+                        // Each report is that of its format alone, or where the call fails a
+                        // start of it.
+                        let alone = call.alone(&[], if formats.len() > 1 { formats } else { &[] });
+                        for ((format, report), alone) in ran.reports.iter().zip(alone) {
+                            let same = alone.is_none_or(|alone| match ran.result {
+                                Ok(()) => alone == *report,
+                                Err(_) => alone.starts_with(report),
+                            });
+                            assert!(same, "outfmt {format} alone writes another report");
+                        }
                         match is_refused(formats) {
                             Some(true) => {
                                 assert!(ran.result.as_ref().is_err_and(is_refusal), "{ran:?}");

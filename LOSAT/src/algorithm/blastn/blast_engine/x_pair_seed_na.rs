@@ -256,13 +256,7 @@ fn scan_strip_na<O: SeedOut>(x: &NaInputs<'_>, job: &StripJob, out: &mut O) {
 /// strips kernels of `x_pair_seed.rs`; blastn-short at 16 threads, +3.2 % instructions over the
 /// strips stage, line EB s15b).
 #[inline(always)]
-fn seed_of_pair_na<O: SeedOut>(
-    x: &NaInputs<'_>,
-    q_off_1: u32,
-    kmer_start: usize,
-    s_range: usize,
-    out: &mut O,
-) {
+fn seed_of_pair_na<O: SeedOut>(q_off_1: u32, kmer_start: usize, s_range: usize, out: &mut O) {
     if q_off_1 == 0 {
         return;
     }
@@ -294,14 +288,14 @@ fn scan_strip_na_from<O: SeedOut, const PIECE: bool>(
                 Ok(fit) => run = fit,
                 Err((skip, rest)) => {
                     cut.run_cold(kmer_start, skip, rest, out, |q_off_1, out| {
-                        seed_of_pair_na(x, q_off_1, kmer_start, s_range, out)
+                        seed_of_pair_na(q_off_1, kmer_start, s_range, out)
                     });
                     return cut.go();
                 }
             }
         }
         for &q_off_1 in run {
-            seed_of_pair_na(x, q_off_1, kmer_start, s_range, out);
+            seed_of_pair_na(q_off_1, kmer_start, s_range, out);
         }
         // (a run that fits never stops the cut; after a stop the scan has left)
         true

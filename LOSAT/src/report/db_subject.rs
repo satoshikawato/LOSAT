@@ -8437,6 +8437,21 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     compare(a, b) == Sic::Yes
 }
 
+// No NCBI counterpart: `blast_formatter::pairwise` asks it before it compares records.
+/// Whether any two of the Seq-align ids `ids` match (`joined_in_reports`), wherever they stand.
+/// Two ids that match share a key of the index, and the pass ends at the first match.
+pub(crate) fn any_joined_in_reports(ids: &[&ParsedSeqId]) -> bool {
+    if ids.len() < 2 {
+        return false;
+    }
+    let mut index = crate::seqid::defline_set::MatchIndex::with_capacity(ids.len());
+    ids.iter().enumerate().any(|(at, &id)| {
+        index
+            .add_first(id, at, |earlier| joined_in_reports(ids[earlier], id))
+            .is_some_and(|first| first != at)
+    })
+}
+
 // No NCBI counterpart: before the sort, LOSAT joins the hits that NCBI joins only where they are
 // copies of one record; it refuses the others (`common::database::refuse_joined_hits`). Where a
 // sort makes two other database sequences neighbours, the reread after it joins them as NCBI
@@ -8599,10 +8614,10 @@ pub fn rank_own_bioseq_in_hit(
     shown: usize,
     own: usize,
 ) -> bool {
-    if rank_is_record(parsed, own) {
+    let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
+    if subject(own).is_some_and(|own| own.record.is_some()) {
         return true;
     }
-    let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
     match (subject(shown), subject(own)) {
         (Some(shown), Some(own)) => match (shown.hit, own.hit) {
             (None, None) => shown.alignment_id != own.alignment_id || !joins_as_copy(shown, own),

@@ -29,12 +29,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    bioseq_reads_whole, database_load, formatter_matrix, load_texts_of, prefetch_object,
-    prefetches, row_keys, BioseqKey, BioseqRecords, HitTitle, LetterCache, LetterEnd, LineBioseq,
-    LineBytes, LinesRead, LoadsAt, ObjectInputs, OwnLines, PrefetchRead, QueryEntry, QueryLetters,
-    QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, ShownIds, SubjectRead, SubjectSource,
-    Subjects, TitleOf, TitlesRead, DISPLAY_ELSEWHERE, LINE_FINDS_UNKNOWN, SCOPE_ELSEWHERE,
-    UNREAD_DEFLINES,
+    bioseq_reads_whole, database_load, formatter_matrix, load_texts_of, prefetch_object, row_keys,
+    BioseqKey, BioseqRecords, HitTitle, LetterCache, LetterEnd, LineBioseq, LineBytes, LinesRead,
+    LoadsAt, ObjectInputs, OwnLines, PrefetchRead, QueryEntry, QueryLetters, QueryLookups,
+    ReportSink, ScopeBioseqs, ScopeInputs, ShownIds, SubjectRead, SubjectSource, Subjects, TitleOf,
+    TitlesRead, DISPLAY_ELSEWHERE, LINE_FINDS_UNKNOWN, SCOPE_ELSEWHERE, UNREAD_DEFLINES,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{

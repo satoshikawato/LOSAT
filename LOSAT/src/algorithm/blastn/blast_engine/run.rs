@@ -3254,7 +3254,7 @@ pub(super) fn x_bn_ext_first() -> bool {
 /// heads' scans, own side, and the scans of other heads and of tables with chains, reference side,
 /// when the run records, `ScanBatch::x_reach_recording`: a test for every chunk, no call).
 #[inline]
-pub(super) fn x_bn_scan_tile(scan: &prelim_subject::ScanBatch<'_>, packed: bool) -> bool {
+fn x_bn_scan_tile(scan: &prelim_subject::ScanBatch<'_>, packed: bool) -> bool {
     let on = scan.x_scan_tile;
     if on && scan.x_reach_recording {
         crate::utils::xreach::x_reach!("LOSAT_X_BNSCANTILE", packed);

@@ -21,8 +21,8 @@
 
 use crate::seqdb::DbSequence;
 use crate::seqid::defline_set::{
-    alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id, Sic,
-    TabularId,
+    alignment_line_id, compare, description_id, held_by_own_lines, replaces_an_id, seq_id_list,
+    tabular_id, BioseqLines, Sic, TabularId,
 };
 use crate::seqid::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
 use crate::seqid::model::PatentNumber;
@@ -69,6 +69,13 @@ pub struct ParsedSubject {
     /// record is shared with its maker (a found query's Bioseq, `report::shown_bioseq::FoundBioseq`),
     /// not copied (line RG item X7-3 b-6b P4), and carries that Bioseq's molecule.
     described_other: Option<std::sync::Arc<ParsedSubject>>,
+    /// The Seq-align id of the hit that the description line describes where it is another id than
+    /// the subject's own (`alignment_id`): one Bioseq that NCBI's scope holds for several ids is
+    /// one subject in blast_formatter, whose hits each have the line of their own id
+    /// ([`ParsedSubject::describing`]), and a query's record in a found subject's place has the
+    /// subject's id ([`ParsedSubject::in_place_of`]). Only the description line reads it
+    /// (`described_id`).
+    described_id: Option<Box<ParsedSeqId>>,
     /// Whether this record's Bioseq is a protein where that is not the database's molecule
     /// ([`ParsedSubject::with_molecule`]: a query's record found in a subject's place or written
     /// for its description); `None` for a Bioseq of the database's (or `-subject`'s) molecule,
@@ -98,11 +105,9 @@ pub struct ParsedSubject {
     /// The name of the organism of the subject Bioseq's first source, from which NCBI makes its
     /// title (`with_source`).
     source: SourceTaxname,
-    /// Whether this is a `-subject` record (`of_record`): a Bioseq without definition lines.
-    record: bool,
-    /// Whether it is a record that the reports show as a record without `-parse_deflines`
-    /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
-    local_record: bool,
+    /// What a `-subject` record (`of_record`) is: a Bioseq of the request, its one line its own
+    /// ids and title; `None` for a sequence of a database.
+    record: Option<RequestRecord>,
     /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`), or those that
     /// blast_formatter reads of a hit's Seq-aligns (`under_hit_lists`); empty without a list.
     use_this_seqid: Vec<Vec<u8>>,
@@ -129,7 +134,8 @@ pub struct ParsedSubject {
 // later shows here. `titles` takes 16 and 8 bytes of it (the pointer and length of the one
 // allocation of a request Bioseq's two titles), which every database subject pays without holding
 // a title: one per reported database subject with parsed Seq-ids of a query batch (at most the
-// database's sequences, and at most the batch's queries times `-max_target_seqs`).
+// database's sequences, and at most the batch's queries times `-max_target_seqs`). `described_id`
+// takes 8 bytes on 64-bit targets.
 const _: () = assert!(
     std::mem::size_of::<Option<crate::report::defline::BioseqTitles>>()
         == 2 * std::mem::size_of::<usize>()
@@ -137,9 +143,33 @@ const _: () = assert!(
             == 2 * std::mem::size_of::<usize>()
 );
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 696);
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 704);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 416);
+
+/// A `-subject` record ([`ParsedSubject::of_record`]), in one field of its subject.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RequestRecord {
+    /// Whether the reports show it as a record without `-parse_deflines`
+    /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
+    local: bool,
+    /// How its heading is written.
+    heading: RecordHeading,
+}
+
+/// How the heading of a `-subject` record is written, by the binary definition lines that its
+/// Bioseq holds ([`ParsedSubject::set_binary_lines`]), which `CSeqDB::ExtractBlastDefline` returns
+/// for its handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecordHeading {
+    /// As a Bioseq without Blast-def-lines, which it is (`heading_of_bioseq`).
+    Bioseq,
+    /// As a Bioseq with Blast-def-lines, with its generated title: that of a line without a title,
+    /// and of one whose title is the generated one.
+    Lines,
+    /// As a Bioseq with Blast-def-lines, with its own title, which is that of each line.
+    LinesOwnTitle,
+}
 
 /// Whose "use this seqid" list a subject has, and which parts of a pairwise report read it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -694,6 +724,10 @@ pub struct BlobKeys {
     /// Line index for each entry in `handles`; empty when every line `0..handles.len()` holds
     /// exactly one handle (the common case, where handle `i` belongs to line `i`).
     handle_lines: Box<[u32]>,
+    /// The entries of `handles` (by their index, ascending) by which a load makes the Bioseq of
+    /// another line than the one that holds the handle, with that line ([`NO_LINE`]: the load
+    /// makes none), [`BlobKeys::line_of`]; empty for nearly every sequence.
+    other_lines: Box<[(u32, u32)]>,
     /// The end of each line's ids (as an offset into this slice), then each line's ids as
     /// [`HeldId::add`] writes them: one box for every line (a walk builds one `BlobKeys` for each
     /// load of a sequence that `LoaderIds` holds).
@@ -735,14 +769,39 @@ impl BlobKeys {
                 }
             }
         }
+        let other_lines = match held_by_own_lines(deflines, HeldId::scope_keys_of(&keys[lines..])) {
+            true => Box::default(),
+            false => Self::other_lines(deflines),
+        };
         BlobKeys {
             sequence,
             target,
             handles: handles.into_boxed_slice(),
             handle_lines: handle_lines.into_boxed_slice(),
+            other_lines,
             keys: keys.into_boxed_slice(),
             lines,
         }
+    }
+
+    /// [`BlobKeys::other_lines`] of the definition lines `deflines`.
+    fn other_lines(deflines: &[BlastDefline]) -> Box<[(u32, u32)]> {
+        let bioseq_lines = BioseqLines::new(deflines);
+        let mut other_lines = Vec::new();
+        let mut at = 0;
+        for (line_idx, defline) in deflines.iter().enumerate() {
+            for id in &defline.ids {
+                if handle_key(id).is_none() {
+                    continue;
+                }
+                let line = bioseq_lines.of(&loader_seq_id(id));
+                if line != Some(line_idx) {
+                    other_lines.push((at, line.map_or(NO_LINE, line_number)));
+                }
+                at += 1;
+            }
+        }
+        other_lines.into_boxed_slice()
     }
 
     /// The ids of definition line `line` ([`HeldId::add`]), from the end of the line before or, for
@@ -762,10 +821,26 @@ impl BlobKeys {
         &self.handles
     }
 
-    /// The first line of this sequence that holds an id of the handle `handle`: the line of the
-    /// Bioseq that a load by that handle makes (`GetBioseq` with that target).
+    /// Whether a line of this sequence holds an id of the handle `handle`.
+    fn registers(&self, handle: HandleKey) -> bool {
+        self.handles.contains(&handle)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+    /// The line of the Bioseq that a load by the handle `handle` makes: the first that holds the
+    /// Seq-id of that handle (`GetBioseq` with it as its target, `DeflineSet::bioseq_defline`),
+    /// which can come before the line of the id that has the handle (`gb|X.1|NAME` is found on a
+    /// line `gb||NAME`). `None` where no line of this sequence has the handle, or the load makes
+    /// no Bioseq.
     fn line_of(&self, handle: HandleKey) -> Option<usize> {
         let pos = self.handles.iter().position(|&h| h == handle)?;
+        let other = self
+            .other_lines
+            .binary_search_by_key(&(pos as u32), |&(at, _)| at);
+        if let Ok(other) = other {
+            let (_, line) = self.other_lines[other];
+            return (line != NO_LINE).then_some(line as usize);
+        }
         Some(if self.handle_lines.is_empty() {
             pos
         } else {
@@ -802,12 +877,14 @@ struct HeldId<'k> {
 impl<'k> HeldId<'k> {
     /// The bits of an id's head after its version (32 bits): whether it has a version, whether it
     /// has a handle, whether that is packed (of a text id: whether it is an accession alone, the
-    /// only form that packs), its tree (8 bits) and the number of its keys.
+    /// only form that packs), whether its first key is a scope key (it has at most one), its tree
+    /// (8 bits) and the number of its keys.
     const VERSIONED: u64 = 1 << 32;
     const HANDLE: u64 = 1 << 33;
     const PACKED: u64 = 1 << 34;
-    const TREE: u32 = 35;
-    const COUNT: u32 = 43;
+    const SCOPED: u64 = 1 << 35;
+    const TREE: u32 = 36;
+    const COUNT: u32 = 44;
 
     /// Adds `id` to a line: its handle, where it has one, to the line's `handles`, its head and its
     /// keys to the line's `ids`.
@@ -817,6 +894,7 @@ impl<'k> HeldId<'k> {
         let head = ids.len();
         ids.push(0);
         crate::seqid::defline_set::scope_keys(id, ids);
+        let scoped = ids.len() > head + 1;
         crate::seqid::id_scope::kind_keys(id, ids);
         let text = id.textseq();
         let packed = match text {
@@ -828,8 +906,23 @@ impl<'k> HeldId<'k> {
         ids[head] = version.map_or(0, versioned)
             | handle.map_or(0, |_| Self::HANDLE)
             | (u64::from(packed) * Self::PACKED)
+            | (u64::from(scoped) * Self::SCOPED)
             | (u64::from(handle_tree(id)) << Self::TREE)
             | (((ids.len() - head - 1) as u64) << Self::COUNT);
+    }
+
+    /// The scope keys of the ids that [`HeldId::add`] wrote to `ids`.
+    fn scope_keys_of(mut ids: &[u64]) -> impl Iterator<Item = u64> + '_ {
+        std::iter::from_fn(move || {
+            while let Some((&head, rest)) = ids.split_first() {
+                let (keys, rest) = rest.split_at((head >> Self::COUNT) as usize);
+                ids = rest;
+                if head & Self::SCOPED != 0 {
+                    return keys.first().copied();
+                }
+            }
+            None
+        })
     }
 
     /// The ids of a line whose handles are `handles`, from what [`HeldId::add`] wrote.
@@ -870,7 +963,7 @@ pub struct IdKeys {
 
 impl IdKeys {
     /// The keys of the Seq-id `id`.
-    fn of(id: &ParsedSeqId) -> Self {
+    pub(crate) fn of(id: &ParsedSeqId) -> Self {
         let mut scope = Vec::new();
         crate::seqid::defline_set::scope_keys(id, &mut scope);
         let mut weak = Vec::new();
@@ -879,11 +972,7 @@ impl IdKeys {
             handle: handle_key(id),
             scope,
             weak,
-            packs: id.textseq().is_none_or(|text| {
-                (text.accession.as_ref()).is_some_and(|accession| {
-                    crate::seqid::mask_handle::textseq_packed_split(accession).is_some()
-                })
-            }),
+            packs: id.textseq().is_none() || crate::seqid::mask_handle::accession_packs(id),
         }
     }
 }
@@ -1409,9 +1498,42 @@ pub enum ShownBy {
     Display,
 }
 
+/// What the second lookup of a description line gives in a scope that keeps the order of its loads
+/// ([`ScopeWalk::report_display`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayFound {
+    /// The Bioseq of `sequence` by its definition line `line`; `loaded`: the lookup loaded it.
+    Bioseq {
+        sequence: DbSequence,
+        line: usize,
+        loaded: bool,
+    },
+    /// LOSAT does not know which (an unknown order or line).
+    Unknown,
+    /// None of the scope's Bioseqs nor of the loader's registered ids: NCBI asks the loader anew.
+    Nowhere,
+}
+
+/// Whose title the description line of a hit writes ([`ParsedSubject::describing`]).
+#[derive(Clone, Debug)]
+pub enum DescribedTitle {
+    /// The hit's own Bioseq's: the line by which it was loaded.
+    Own,
+    /// A Bioseq of the same sequence loaded by this definition line.
+    Line(usize),
+    /// Another Bioseq's: its record, with its molecule ([`ParsedSubject::with_molecule`]).
+    Of(std::sync::Arc<ParsedSubject>),
+}
+
 /// The line of a [`ShownInstead`] (and of a `Resolved::Blob`) where LOSAT does not know by which
 /// definition line the holder's blob was loaded (its keys are not held).
 pub const NO_LINE: u32 = u32::MAX;
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+/// What a report's refusal adds of a holder without its line ([`NO_LINE`],
+/// `ParsedSubject::fetched_with_scope`): `GetBioseq` throws where none of its lines is the
+/// target's (`BlobKeys::line_of`; row `db.sh1ids.blastp.twogb.b1`), so NCBI then writes nothing.
+const UNLINED_HOLDER_STOPS: &str = "; where no definition line of that sequence gives its Bioseq for this id, NCBI BLAST+ 2.17.0 stops at the load instead (oid headers do not contain target gi/seq_id)";
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1305-1470
 // The holder's Bioseq (`CSeqDBVol::GetBioseq` with the blob's handle as the target) has the ids
@@ -2814,7 +2936,7 @@ impl ScopeRecord {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
     /// Where `m_Ids` before this note holds the Seq-align id of `subject` for another sequence
     /// than its lookup's blob `blob` (step 3 of [`ScopeWalk::load`], which the lookup follows):
-    /// `Ok(Some)` that sequence's blob by its first line that holds the id, where `m_Ids` surely
+    /// `Ok(Some)` that sequence's blob by the line of a load by the id, where `m_Ids` surely
     /// holds it and LOSAT holds that sequence's keys (a holder that a batch before loaded, which
     /// the reports of the later batches write too: line DBID hr2c2, rows `db.hr2.mb.slH.*`);
     /// `Err` the handle with that sequence where LOSAT does not know whether the load gives it;
@@ -2851,9 +2973,7 @@ impl ScopeRecord {
             return Err((handle, sequence));
         }
         if subject.own(sequence) {
-            let line = subject
-                .line_of_handle(handle)
-                .unwrap_or(subject.target as usize);
+            let line = subject.bioseq_line();
             return Ok(Some(LoadedBlobRef::Own { sequence, line }));
         }
         let keys = self.loader_blobs.get(&sequence.ordinal());
@@ -3195,8 +3315,9 @@ struct AloneResult {
 // scope's cache of the ids it resolved (`m_Seq_idMap`; a lookup that threw is not kept); (2) the
 // scope's index of the Bioseqs it loaded (`m_TSE_BySeqId`), by the ids of the one definition line
 // each was loaded by: the id's exact handle first, then the handles that match it, weak matches
-// included (`GetMatchingHandles` with `eAllowWeakMatch`), of which the one loaded first
-// (`x_IsBetter`, P3.a of that probe: not the lower OID); (3) the BLAST database data loader's
+// included (`GetMatchingHandles` with `eAllowWeakMatch`), of which it takes the highest version
+// of one handle tree (`x_GetSeqMatch`, `IsBetter`), and of one handle's holders the one loaded
+// first (`x_IsBetter`, P3.a of that probe: not the lower OID); (3) the BLAST database data loader's
 // `m_Ids`, the exact handle of every Seq-id of every definition line of each new blob it loaded
 // (`RegisterIds`, which overwrites: the last registered wins, P3.b), kept for the run up to its
 // 1,000 most recently used handles ([`LoaderIds`]; a blob id loaded before registers nothing
@@ -3478,8 +3599,8 @@ impl ScopeWalk {
     }
 
     /// The place that `m_Ids`' registrant `registrant` gives for `handle`: its blob by that
-    /// handle, whose Bioseq's line is the first of its lines that holds the handle
-    /// (`CSeqDBVol::GetBioseq`'s target; [`NO_LINE`] where LOSAT does not hold its keys).
+    /// handle, whose Bioseq's line is that of the load by it ([`BlobKeys::line_of`],
+    /// `CSeqDBVol::GetBioseq`'s target; [`NO_LINE`] where LOSAT does not hold its keys).
     fn place(&self, registrant: Registrant, handle: HandleKey) -> Resolved {
         match registrant.sure {
             true => Resolved::Blob(
@@ -3491,7 +3612,8 @@ impl ScopeWalk {
         }
     }
 
-    /// The first line of `sequence` that holds `handle`, where LOSAT holds its keys.
+    /// The line of the Bioseq that a load of `sequence` by `handle` makes ([`BlobKeys::line_of`]),
+    /// where LOSAT holds its keys.
     fn registered_line(&self, sequence: DbSequence, handle: HandleKey) -> u32 {
         self.blob_of(sequence)
             .and_then(|keys| keys.line_of(handle))
@@ -3702,11 +3824,11 @@ impl ScopeWalk {
     /// before may have registered ([`ScopeHolders::loader`]), else the lookup
     /// ([`ScopeResolution`]): its blob, which registers its lines, a failure (`Throws`), or
     /// nothing (no blob: the lookup gives none). A blob of the subject's own record
-    /// ([`ParsedSubject::own`]) enters the scope by the subject's line of the handle; another
-    /// sequence's, also the holder that the lookup gives, by its first line that holds the handle
-    /// ([`ScopeWalk::held_blob`]). Where `x_GetOid` does not keep the sequence that the lookup
-    /// gives (`kept` false, [`ScopeWalk::report_load`]), the lookup serves nothing: no blob, no
-    /// handle added.
+    /// ([`ParsedSubject::own`]) enters the scope by the line of the Seq-align id
+    /// ([`ParsedSubject::bioseq_line`]); another sequence's, also the holder that the lookup
+    /// gives, by the line of a load by the handle ([`ScopeWalk::held_blob`]). Where `x_GetOid` does
+    /// not keep the sequence that the lookup gives (`kept` false, [`ScopeWalk::report_load`]), the
+    /// lookup serves nothing: no blob, no handle added.
     fn loader(
         &mut self,
         subject: &ParsedSubject,
@@ -3744,13 +3866,11 @@ impl ScopeWalk {
                 }
                 if subject.own(registrant.sequence) {
                     // The subject's own blob, loaded before in the run: its Bioseq enters this
-                    // scope by the line of the handle, where a later load finds it (review 4 of
-                    // line DBID pfoff-4, `pq.zr1.V.U1.b1.0`: a description's load, then a failing
-                    // lookup's alignment that this Bioseq holds weakly); it registers its lines
-                    // only where its blob id is new (`load_subject_blob`).
-                    let line = subject
-                        .line_of_handle(handle)
-                        .unwrap_or(subject.target as usize);
+                    // scope by the line of the Seq-align id, where a later load finds it (review 4
+                    // of line DBID pfoff-4, `pq.zr1.V.U1.b1.0`: a description's load, then a
+                    // failing lookup's alignment that this Bioseq holds weakly); it registers its
+                    // lines only where its blob id is new (`load_subject_blob`).
+                    let line = subject.bioseq_line();
                     self.load_subject_blob(subject, registrant.sequence, line, Some(handle));
                     if subject.lookup_gives_other_than(registrant.sequence) {
                         let keys = subject.blob_keys_as(registrant.sequence);
@@ -3825,7 +3945,7 @@ impl ScopeWalk {
 
     /// Where step 3 gave another sequence than `subject`'s own record, `holder`, for the handle
     /// `handle`: its new blob (by that handle) registers its lines again and puts its Bioseq into
-    /// the scope by its line of the handle ([`ScopeWalk::holder_blob`]), where LOSAT holds its
+    /// the scope by the line of that load ([`ScopeWalk::holder_blob`]), where LOSAT holds its
     /// keys (the lookup's, the walk's or the record's). The blob's keys and that line, where it
     /// loaded it.
     fn held_blob(
@@ -3908,11 +4028,31 @@ impl ScopeWalk {
     /// load of a hit that the report reads asks this; the prefetch, which loads every hit, read
     /// or not, asks `tabular::kept_or_refused`, and without the prefetch a hit that NCBI's report
     /// never reads makes no load (`tabular::Subjects::index_unread`).
-    pub fn report_load(&mut self, subject: &ParsedSubject, kept: bool) -> Option<HitLoad> {
-        match self.load_place(subject, kept) {
-            (HitLoad::Loaded | HitLoad::Placed, None) if !kept => None,
-            (answer, _) => Some(answer),
-        }
+    ///
+    /// The second answer is the Bioseq that the scope held for the id, by the sequence and the line
+    /// of its load ([`NO_LINE`] where LOSAT does not know it): the cache or the scope's index gave
+    /// it, so this load made none (no blob entered the scope). `None` where the loader answered: a
+    /// Bioseq of its own, whose blob id is the sequence and the handle asked
+    /// (bdbloader.cpp:440-449), also where a Bioseq of the same line is loaded. A held Bioseq of
+    /// another sequence comes only where NCBI's places reach it (`ShownBy::Holder`,
+    /// `ShownBy::Weak`). Of a walk of one scope lifetime (blast_formatter's).
+    pub fn report_load(
+        &mut self,
+        subject: &ParsedSubject,
+        kept: bool,
+    ) -> (Option<HitLoad>, Option<(DbSequence, u32)>) {
+        debug_assert!(self.other.is_none());
+        let loads = self.scope.loads.len();
+        let resolved = self.resolve(subject, true, kept);
+        let answer = Self::answer(subject, resolved);
+        let Some(Resolved::Blob(sequence, by, line)) = resolved else {
+            let none = !kept && matches!(answer, HitLoad::Loaded | HitLoad::Placed);
+            return ((!none).then_some(answer), None);
+        };
+        let reached = matches!(by, ShownBy::Holder | ShownBy::Weak)
+            || matches!(answer, HitLoad::Loaded | HitLoad::Placed);
+        let held = reached && self.scope.loads.len() == loads;
+        (Some(answer), held.then_some((sequence, line)))
     }
 
     /// [`ScopeWalk::load`] and the Bioseq that it gives: its sequence (the subject's own, a copy's
@@ -4023,15 +4163,56 @@ impl ScopeWalk {
         one.filter(|_| one == other)
     }
 
+    /// The second lookup by the display id's keys `keys`: the cache, then the scope's index, then
+    /// the loader's `m_Ids`, kept in the cache; and whether a Bioseq of the scope answered (not
+    /// `m_Ids`, by whose answer NCBI loads a blob).
+    fn display_place(&mut self, keys: &IdKeys) -> Option<(Resolved, bool)> {
+        let handle = keys.handle?;
+        let held = self
+            .cached(handle)
+            .or_else(|| self.scope_match(keys).map(|(resolved, _)| resolved));
+        let found = match held {
+            Some(resolved) => (resolved, true),
+            None => (self.registered_place(handle)?, false),
+        };
+        self.scope.cache.insert(handle, CachedAnswer::new(found.0));
+        Some(found)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+    /// The description table's second lookup, by the display id of the keys `keys`, in a walk of
+    /// one scope lifetime (blast_formatter's), whichever sequence it gives; also the lookup of a
+    /// Seq-align id that the database does not have. A lookup that the
+    /// loader answers loads a blob of the display id's handle, whose Bioseq the later lookups of
+    /// the scope find.
+    pub fn report_display(&mut self, keys: &IdKeys) -> DisplayFound {
+        debug_assert!(self.other.is_none());
+        let Some((resolved, held)) = self.display_place(keys) else {
+            return DisplayFound::Nowhere;
+        };
+        let Resolved::Blob(sequence, ShownBy::Holder | ShownBy::Weak, line) = resolved else {
+            return DisplayFound::Unknown;
+        };
+        if line == NO_LINE {
+            return DisplayFound::Unknown;
+        }
+        if !held {
+            let Some(blob) = self.blob_of(sequence) else {
+                return DisplayFound::Unknown;
+            };
+            self.load_blob(&blob, line as usize, keys.handle);
+        }
+        DisplayFound::Bioseq {
+            sequence,
+            line: line as usize,
+            loaded: !held,
+        }
+    }
+
     /// [`ScopeWalk::display_held`] of this walk alone, by the display id's keys `keys`.
     fn display_held_one(&mut self, keys: &IdKeys, holder: DbSequence) -> Option<u32> {
-        let handle = keys.handle?;
-        let resolved = self
-            .cached(handle)
-            .or_else(|| self.scope_match(keys).map(|(resolved, _)| resolved))
-            .or_else(|| self.registered_place(handle))?;
-        self.scope.cache.insert(handle, CachedAnswer::new(resolved));
-        match resolved {
+        match self.display_place(keys)?.0 {
             Resolved::Blob(sequence, ShownBy::Holder | ShownBy::Weak, line)
                 if sequence == holder && line != NO_LINE =>
             {
@@ -4043,13 +4224,7 @@ impl ScopeWalk {
 
     /// [`ScopeWalk::display`] of this walk alone.
     fn display_one(&mut self, subject: &ParsedSubject) -> Option<ShownInstead> {
-        let keys = subject.display_keys()?;
-        let handle = keys.handle?;
-        let resolved = self
-            .cached(handle)
-            .or_else(|| self.scope_match(&keys).map(|(resolved, _)| resolved))
-            .or_else(|| self.registered_place(handle))?;
-        self.scope.cache.insert(handle, CachedAnswer::new(resolved));
+        let (resolved, _) = self.display_place(&subject.display_keys()?)?;
         match Self::answer(subject, Some(resolved)) {
             // The subject's own Bioseq: its own title, as where the load gave it.
             HitLoad::Shown(shown)
@@ -4476,7 +4651,7 @@ impl ScopeWalk {
     /// The blob that a load of `subject` by the loader would give without the scope's index
     /// ([`ScopeWalk::loader`] without its records): none where the scope's cache resolved its
     /// Seq-align id, the blob of the sequence that the loader registered for its handle last (by
-    /// the first line that holds it), else its lookup's.
+    /// the line of a load by it), else its lookup's.
     fn first_blob(&self, subject: &ParsedSubject) -> Option<LoadedBlobRef> {
         if let Some(handle) = subject.id_handle() {
             if self.cached(handle).is_some() {
@@ -4488,10 +4663,9 @@ impl ScopeWalk {
                         // Its Bioseq's build throws again: no blob (`load_throws_by_id`).
                         return None;
                     }
-                    let line = subject.line_of_handle(handle)?;
                     return Some(LoadedBlobRef::Own {
                         sequence: registrant.sequence,
-                        line,
+                        line: subject.bioseq_line(),
                     });
                 }
                 let (blob, line) = self.holder_blob(subject, registrant.sequence, handle)?;
@@ -4537,7 +4711,7 @@ impl ScopeWalk {
     /// handle `handle` of `subject`'s Seq-align id, puts its Bioseq into the scope: for the holder
     /// that `subject`'s lookup gives, the lookup's line (the Bioseq that NCBI's loader builds for
     /// the id, `BlobKeys::target`: the same blob whether `m_Ids` or the lookup gives it, review
-    /// hr2br of line DBID hr-2a, H1), else the first line that holds the handle.
+    /// hr2br of line DBID hr-2a, H1), else that of the load by the handle ([`BlobKeys::line_of`]).
     fn holder_blob(
         &self,
         subject: &ParsedSubject,
@@ -4693,9 +4867,7 @@ impl ScopeWalk {
                     };
                 }
                 let blob_load = if subject.own(registrant.sequence) {
-                    let line = subject
-                        .line_of_handle(handle)
-                        .unwrap_or(subject.target as usize);
+                    let line = subject.bioseq_line();
                     Some(self.plan_alone_blob(registrant.sequence, line, Some(handle), None))
                 } else {
                     self.holder_blob(subject, registrant.sequence, handle)
@@ -4871,7 +5043,7 @@ impl ScopeWalk {
                                 continue;
                             }
                             // The line of that blob's Bioseq does not move the answer: the same
-                            // holder by its first line that holds the handle.
+                            // holder by the line of the load ([`BlobKeys::line_of`]).
                             let later = Self::answer(
                                 subject,
                                 Some(Resolved::Blob(seq, ShownBy::Holder, NO_LINE)),
@@ -5272,6 +5444,7 @@ impl ParsedSubject {
             target: target as u32,
             described: target as u32,
             described_other: None,
+            described_id: None,
             molecule: None,
             unfetchable,
             resolution: ScopeResolution::default(),
@@ -5280,8 +5453,7 @@ impl ParsedSubject {
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
-            record: false,
-            local_record: false,
+            record: None,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5321,6 +5493,7 @@ impl ParsedSubject {
             target: line as u32,
             described: line as u32,
             described_other: None,
+            described_id: None,
             molecule: holder.molecule,
             unfetchable: false,
             resolution: ScopeResolution::default(),
@@ -5329,8 +5502,7 @@ impl ParsedSubject {
             sequence: holder.sequence,
             show_gis: holder.show_gis,
             source: holder.source.clone(),
-            record: false,
-            local_record: false,
+            record: None,
             use_this_seqid: holder.use_this_seqid.clone(),
             listed_by: holder.listed_by,
             saccver: std::sync::OnceLock::new(),
@@ -5384,6 +5556,34 @@ impl ParsedSubject {
     /// heading checks read the molecule.
     pub fn bioseq_protein(&self, protein: bool) -> bool {
         self.molecule.unwrap_or(protein)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// This record as the description line (outfmt 0 to 4) of a hit whose Seq-align id is `id`
+    /// shows it, where NCBI's scope gives this Bioseq for `id`: the id and the GI are those of the
+    /// definition line that `GetDisplayIds` takes for `id` (`display_defline`), the title is
+    /// `title`'s, that of the Bioseq which the second lookup, by the display id, gives. Every other
+    /// reader keeps the subject's own Seq-align id. `Err` for a line that the record does not have
+    /// (LOSAT's internal error).
+    pub fn describing(&self, id: &ParsedSeqId, title: DescribedTitle) -> Result<Self, String> {
+        let mut record = self.clone();
+        record.described_id = (!self.is_alignment_id(id)).then(|| Box::new(id.clone()));
+        let line = match title {
+            DescribedTitle::Own => self.bioseq_line(),
+            DescribedTitle::Line(line) => line,
+            DescribedTitle::Of(titled) => {
+                record.set_described_as(titled);
+                return Ok(record);
+            }
+        };
+        record.described_other = None;
+        record.described_by(line)
+    }
+
+    /// The Seq-align id of the hit that the description line describes: the subject's own but in
+    /// a record of [`ParsedSubject::describing`] or [`ParsedSubject::in_place_of`].
+    pub fn described_id(&self) -> &ParsedSeqId {
+        self.described_id.as_deref().unwrap_or(&self.alignment_id)
     }
 
     /// Whether the description line writes the title of another Bioseq
@@ -5467,6 +5667,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
+            described_id: None,
             molecule: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
@@ -5475,8 +5676,10 @@ impl ParsedSubject {
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
-            record: true,
-            local_record: ids.subject_local(),
+            record: Some(RequestRecord {
+                local: ids.subject_local(),
+                heading: RecordHeading::Bioseq,
+            }),
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5521,6 +5724,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
+            described_id: None,
             molecule: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
@@ -5529,8 +5733,7 @@ impl ParsedSubject {
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
-            record: false,
-            local_record: false,
+            record: None,
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
@@ -5547,7 +5750,35 @@ impl ParsedSubject {
     /// without `-parse_deflines` (a local id `Subject_N`, `BelievedIds::subject_local`); its
     /// `sall*` are still its own ids (`s_ReplaceLocalId` keeps a local id with `parse_local`).
     pub fn shown_as_record(&self) -> bool {
-        self.local_record
+        self.record.is_some_and(|record| record.local)
+    }
+
+    /// Marks this record as one whose Bioseq holds binary definition lines
+    /// (`Bioseq::binary_deflines`), which decides its heading (`heading_of_bioseq`). `own_title`:
+    /// whether the title of every line is this record's own; else its heading generates the title
+    /// (`heading_generates`), and the caller writes only lines that show it.
+    pub fn set_binary_lines(&mut self, own_title: bool) {
+        if let Some(record) = &mut self.record {
+            record.heading = if own_title {
+                RecordHeading::LinesOwnTitle
+            } else {
+                RecordHeading::Lines
+            };
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2368-2377
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1263
+    /// Whether `x_PrintDefLine` writes this subject's heading by its branch of a Bioseq without
+    /// Blast-def-lines (`bdl.empty()`): a `-subject` record (`of_record`) whose Bioseq holds no
+    /// binary definition lines (`set_binary_lines`). `CSeqDB::ExtractBlastDefline` returns those
+    /// that a request Bioseq holds, so the heading of one that holds them takes the branch of the
+    /// Blast-def-lines, as a database sequence's does (`heading`). LOSAT's line of such a record
+    /// is still the Bioseq's own ids and title, not those of its binary lines
+    /// (blast_formatter's `OwnLines` refuses the lines whose bytes are others).
+    pub fn heading_of_bioseq(&self) -> bool {
+        self.record
+            .is_some_and(|record| record.heading == RecordHeading::Bioseq)
     }
 
     /// LOSAT's refusal of this `-subject` record (`of_record`) for `reason`, which names the
@@ -5622,7 +5853,7 @@ impl ParsedSubject {
     /// its lookup gives ([`ParsedSubject::lookup_gives_holder`]), whose blob registers and shows
     /// its own lines (`ScopeWalk::holder_keys`; review hr2br of line DBID hr-2a, H1). The
     /// subject's own record is `HitLoad::Loaded` (or refused by the lookup's answer); another
-    /// sequence's is a holder, by its first line that holds the Seq-align id's handle. Two paths
+    /// sequence's is a holder, by the line of a load by the Seq-align id's handle. Two paths
     /// keep `mine` on purpose (review 2 of line DBID hr-2a phase B, L2): the scope's match by a
     /// failed prefetch's load alone (`ScopeWalk::resolve`), which takes the scope's answer only
     /// where the loader's is the same answer, line included, so the lookup's holder is checked
@@ -5719,12 +5950,9 @@ impl ParsedSubject {
             .filter_map(handle_key)
     }
 
-    /// First definition line of this subject that holds `handle`, without allocation.
-    fn line_of_handle(&self, handle: HandleKey) -> Option<usize> {
-        self.set
-            .deflines
-            .iter()
-            .position(|defline| defline.ids.iter().any(|id| handle_key(id) == Some(handle)))
+    /// Whether a definition line of this subject holds `handle`, without allocation.
+    fn holds_handle(&self, handle: HandleKey) -> bool {
+        self.line_handles().any(|held| held == handle)
     }
 
     /// The exact handle key of this subject's Seq-align id, without allocating `IdKeys`.
@@ -5762,8 +5990,8 @@ impl ParsedSubject {
         let sequence = blob.sequence();
         match self.id_handle() {
             Some(handle) => match blob {
-                LoadedBlobRef::Own { .. } => other.line_of_handle(handle).map(|_| sequence),
-                LoadedBlobRef::External { blob, .. } => blob.line_of(handle).map(|_| sequence),
+                LoadedBlobRef::Own { .. } => other.holds_handle(handle).then_some(sequence),
+                LoadedBlobRef::External { blob, .. } => blob.registers(handle).then_some(sequence),
             },
             None => Some(sequence),
         }
@@ -5829,9 +6057,14 @@ impl ParsedSubject {
     /// is the Seq-align id's own).
     pub fn display_other_id(&self) -> Option<&ParsedSeqId> {
         if self.lists_description() {
-            return line_other_id(self.display_defline()?.0, &self.alignment_id);
+            return line_other_id(self.display_defline()?.0, self.described_id());
         }
-        display_other_id_of(&self.set, &self.alignment_id)
+        self.display_other_id_for(&self.alignment_id)
+    }
+
+    /// [`ParsedSubject::display_other_id`] of a hit of this Bioseq whose Seq-align id is `id`.
+    pub fn display_other_id_for(&self, id: &ParsedSeqId) -> Option<&ParsedSeqId> {
+        display_other_id_of(&self.set, id)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451 (cited at
@@ -6401,7 +6634,13 @@ impl ParsedSubject {
     ) -> Result<(), String> {
         match load {
             HitLoad::Unread | HitLoad::Throws => Ok(()),
-            HitLoad::Shown(shown) => Err(self.shown_reason(shown)),
+            HitLoad::Shown(shown) => {
+                let mut reason = self.shown_reason(shown);
+                if shown.by() == ShownBy::Holder && shown.line == NO_LINE {
+                    reason.push_str(UNLINED_HOLDER_STOPS);
+                }
+                Err(reason)
+            }
             HitLoad::Placed => self.found_fetched(reads, None, seen_by_scope, None),
             HitLoad::Loaded => {
                 self.found_fetched(reads, None, seen_by_scope, self.resolution.found.as_ref())
@@ -6825,11 +7064,10 @@ impl ParsedSubject {
     /// for): the one owner of that compare. blast_formatter keeps one subject per sequence (per
     /// lookup key of a sequence that no Bioseq holds), of the first Seq-align id that found it,
     /// where NCBI's description line and its line in place of an alignment are those of each
-    /// hit's own id: for the subject's own id they are the subject's (`describes_hit_of`); for
-    /// another, `describes_hit_of` compares the lines, blast_formatter's subjects note it
-    /// (`Subjects::found_by_other_ids`, asked before `refuse_hit_of_another_line`) and its pairwise
-    /// report names each Seq-align by its own id (`PlannedQuery::runs_differ`) or gives it a
-    /// subject of its own where no Bioseq holds the sequence (`run_parsed`).
+    /// hit's own id: its pairwise report describes each hit by its own id
+    /// ([`ParsedSubject::describing`]) and names each Seq-align by its own id
+    /// (`PlannedQuery::runs_differ`) or gives it a subject of its own where no Bioseq holds the
+    /// sequence (`run_parsed`).
     #[inline]
     pub fn is_alignment_id(&self, id: &ParsedSeqId) -> bool {
         self.alignment_id == *id
@@ -7095,7 +7333,7 @@ impl ParsedSubject {
             );
         let all =
             printed.all
-                && !self.record
+                && self.record.is_none()
                 && self.set.deflines.iter().any(|defline| {
                     shows_word(&defline.ids, &[TabularId::Full, TabularId::Accession])
                 });
@@ -7207,7 +7445,7 @@ impl ParsedSubject {
     pub fn all_tabular_ids(&self, protein: bool) -> Result<AllTabularIds, &'static str> {
         // `GetSeqIdList` replaces the ids of each definition line, so the word is made when any
         // line has an id to replace, not only the target's.
-        let replaced = !self.record && self.has_replaced_id();
+        let replaced = self.record.is_none() && self.has_replaced_id();
         let word = if replaced {
             self.generated_title_word(protein)?
         } else {
@@ -7370,7 +7608,7 @@ impl ParsedSubject {
         if !self.has_lineless_line() {
             return false;
         }
-        let Some((shown, _)) = self.display_line() else {
+        let Some((shown, _)) = self.display_line_for(self.described_id()) else {
             return false;
         };
         if self.set.deflines[..shown]
@@ -7426,8 +7664,9 @@ impl ParsedSubject {
     /// accession table whose absence throws (review 2 of pfoff-3, L3).
     pub fn thrown_description(&self) -> (Vec<u8>, Defline) {
         let mut start = Vec::new();
-        let gi = self.alignment_id.gi().unwrap_or(0);
-        let wrote_gi = description_id(&self.alignment_id, gi, self.show_gis, &mut start);
+        let id = self.described_id();
+        let gi = id.gi().unwrap_or(0);
+        let wrote_gi = description_id(id, gi, self.show_gis, &mut start);
         let mut title = b"Unknown".to_vec();
         if wrote_gi {
             title.splice(0..0, *b"  ");
@@ -7464,11 +7703,19 @@ impl ParsedSubject {
     }
 
     /// The display id of the description line and its GI (`GetDisplayIds`' `wid` and `gi`: the
-    /// GI of `display_defline` where it holds the Seq-align id, else 0).
+    /// GI of `display_defline` where it holds the Seq-align id, else 0; of a Bioseq without
+    /// Blast-def-lines its own GI whatever the Seq-align id, align_format_util.cpp:4744-4747), of
+    /// the hit's Seq-align id (`described_id`).
     pub fn description_ids(&self) -> Option<(&ParsedSeqId, i64)> {
-        let (defline, found) = self.display_defline()?;
+        let (index, found) = self.display_line_for(self.described_id())?;
+        let defline = &self.set.deflines[index];
         let id = defline.display_id()?;
-        Some((id, if found { defline.gi() } else { 0 }))
+        let gi = if found || self.heading_of_bioseq() {
+            defline.gi()
+        } else {
+            0
+        };
+        Some((id, gi))
     }
 
     /// The ids of the subject Bioseq (`handle.GetBioseqCore()->GetId()` of the Seq-align id: its
@@ -7488,55 +7735,23 @@ impl ParsedSubject {
             .unwrap_or(0)
     }
 
-    /// The definition line whose id the description line shows (`DeflineSet::display_defline`
-    /// of the Seq-align id) and whether it holds the Seq-align id; where the hit's first
+    /// The definition line whose id the description line of the subject's own Seq-align id shows
+    /// (`DeflineSet::display_defline`) and whether it holds that id; where the hit's first
     /// Seq-align gives the description table a "use this seqid" list, the line that it names.
     fn display_defline(&self) -> Option<(&BlastDefline, bool)> {
-        let (index, found) = self.display_line()?;
+        let (index, found) = self.display_line_for(&self.alignment_id)?;
         Some((&self.set.deflines[index], found))
     }
 
-    /// `display_defline` with the index of its line in the set.
-    fn display_line(&self) -> Option<(usize, bool)> {
+    /// The index of the definition line whose id the description line of a hit whose Seq-align id
+    /// is `id` shows, and whether it is the one that the id, or the list, names.
+    fn display_line_for(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
         let shown = if self.lists_description() {
             (self.set).display_defline_by(|defline| self.list_names(defline))?
         } else {
-            self.set.display_defline(&self.alignment_id)?
+            self.set.display_defline(id)?
         };
         Some((shown.index, shown.found))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4741-4785
-    /// Whether this subject's description line is the one of a hit whose own Seq-align id is
-    /// `aln_id`, an id by which the subject's sequence was found too (blast_formatter keeps one
-    /// subject per sequence, of the first Seq-align id that found it; NCBI's
-    /// `x_FillDeflineAndId` reads each hit's own id): the same id, or one for which
-    /// `GetDisplayIds` gives the same line (`DeflineSet::display_defline`: the same display id and
-    /// title) and, where the report shows it (`gi_shown`: `-show_gis` or `-html`), the same GI (the
-    /// line's where it holds the id, else 0), where the description is not the `catch`'s of the id
-    /// itself (`thrown_description`: an unfetchable id, an empty handle or a throwing load).
-    /// NCBI BLAST+ 2.17.0 shows `pir|AB12| other loc` and `AB12 other loc` for the hits
-    /// `pir|AB12|` and `lcl|AB12` of one sequence (line RG-KB item 12i-d2, rows
-    /// `kb12id2_al3_0`), and `ABCDE12 other loc` for both hits `lcl|ABCDE12` and `pir|ABCDE12|` of
-    /// the sequence of the one line `lcl|ABCDE12|gb||ABCDE12 other loc`, which does not hold the
-    /// second id (its last line, without a GI; rows `kb12id2_al10_np0`).
-    pub fn describes_hit_of(&self, aln_id: &ParsedSeqId, gi_shown: bool) -> bool {
-        if self.is_alignment_id(aln_id) {
-            return true;
-        }
-        let shown = |id: &ParsedSeqId| {
-            self.set.display_defline(id).map(|shown| {
-                let gi = if shown.found && gi_shown {
-                    self.set.deflines[shown.index].gi()
-                } else {
-                    0
-                };
-                (shown.index, gi)
-            })
-        };
-        !(self.unfetchable || self.scope_finds_none || self.load_throws)
-            && shown(aln_id) == shown(&self.alignment_id)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
@@ -7568,17 +7783,19 @@ impl ParsedSubject {
     /// The definition-line lines of the outfmt 0 alignment of the subject (each ending with a
     /// newline; `Length=` follows): the definition lines (`heading_shows`), the first after `>`
     /// and the others after a space, with its id (`alignment_line_id`: a `-subject` record's
-    /// as a Bioseq without a Blast-def-line set, which hides a `lcl|Subject_` or `gnl|BL_ORD_ID`
-    /// id and always writes the space) and its title wrapped at
+    /// whose Bioseq holds no binary definition lines as a Bioseq without a Blast-def-line set,
+    /// `heading_of_bioseq`, which hides a `lcl|Subject_` or `gnl|BL_ORD_ID` id, always writes the
+    /// space and always shows the generated title) and its title wrapped at
     /// 60 bytes. `every_line` (of a search's own report: `lists_every_line`): the Seq-align has
-    /// no `ext` when the report is made, so nothing limits the lines: a Seq-align of an ungapped search with two or more HSPs, which the
+    /// no `ext` when the report is made, so nothing limits the lines: a Seq-align of an ungapped
+    /// search with two or more HSPs, which the
     /// formatter splits into new ones (`PrepareBlastUngappedSeqalign` above). The generated title
     /// is made once, for the first line without a title; where it throws, `Err` with the Seq-id
     /// text of NCBI's line in place of each alignment (`heading_skipped_id`).
     ///
     /// With `-html` (`html`): each line's id is its link, the id, `</a>` after a link and its
-    /// anchor (`HtmlHeading::line_id`; a `-subject` record's anchor without the version, as
-    /// `x_PrintDefLine` writes a Bioseq without definition lines), then always a space and the
+    /// anchor (`HtmlHeading::line_id`; the anchor of a record of `heading_of_bioseq` without the
+    /// version, as `x_PrintDefLine` writes a Bioseq without definition lines), then a space and the
     /// HTML-encoded title wrapped; a heading with more than 8 lines (NCBI's `maxNumBdl`: the
     /// definition lines, or the strings of the positive list) hides those after the third in the
     /// "more sequence titles" box (`html_ids::more_titles`, cited there). The id link precedes
@@ -7603,6 +7820,7 @@ impl ParsedSubject {
             self.use_this_seqid.len()
         };
         let (mut shown, mut id_label, mut hides) = (0, Vec::new(), false);
+        let bioseq = self.heading_of_bioseq();
         for defline in &self.set.deflines {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2195-2198
             // `x_FillAlnDispParams` takes the label of each line's best id first, before its
@@ -7618,7 +7836,7 @@ impl ParsedSubject {
             let start = out.len();
             out.push(if first { b'>' } else { b' ' });
             match html {
-                None => alignment_line_id(defline, self.show_gis, self.record, &mut out),
+                None => alignment_line_id(defline, self.show_gis, bioseq, &mut out),
                 Some(html) => {
                     if max_lines > html_ids::MAX_SHOWN_LINES && shown == html_ids::SHOWN_LINES + 1 {
                         let hidden = max_lines - html_ids::SHOWN_LINES;
@@ -7631,8 +7849,8 @@ impl ParsedSubject {
                             display,
                             defline.gi(),
                             defline.taxid.unwrap_or(0),
-                            !self.record,
-                            |out| alignment_line_id(defline, self.show_gis, self.record, out),
+                            !bioseq,
+                            |out| alignment_line_id(defline, self.show_gis, bioseq, out),
                             &mut out,
                         ) {
                             Ok(label) => id_label = label,
@@ -7645,9 +7863,9 @@ impl ParsedSubject {
                 }
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2361, 2461-2463
-            // The line of a Bioseq without definition lines (`self.record`) always has the space,
-            // also after a bare `>` whose id is left out (`alignment_line_id`).
-            if self.record || !first || out.len() - start > 1 {
+            // The line of a Bioseq without definition lines (`heading_of_bioseq`) always has the
+            // space, also after a bare `>` whose id is left out (`alignment_line_id`).
+            if bioseq || !first || out.len() - start > 1 {
                 out.push(b' ');
             }
             first = false;
@@ -7673,11 +7891,17 @@ impl ParsedSubject {
         Ok(Ok(out))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2251-2255, 2273
     /// Whether the heading shows the generated title for a definition line with the title
-    /// `title` (`x_FillDispParams`: an empty one; every line of a `-subject` record, whose
-    /// title is the record's own, as `heading_skipped_id` has it).
+    /// `title` (`x_FillAlnDispParams`: an empty one; every line of a Bioseq without
+    /// Blast-def-lines, `heading_of_bioseq`, whose title is the record's own, as
+    /// `heading_skipped_id` has it; that of a record with binary definition lines whose titles are
+    /// not all the record's own, `set_binary_lines`).
     fn heading_generates(&self, title: &[u8]) -> bool {
-        title.is_empty() || self.record
+        title.is_empty()
+            || self
+                .record
+                .is_some_and(|record| record.heading != RecordHeading::LinesOwnTitle)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
@@ -7720,14 +7944,19 @@ impl ParsedSubject {
         })
     }
 
-    /// This record with `id` as the Seq-id text of the Seq-align id (`skipped_id`): a query's
-    /// record written in the place of a subject that NCBI's scope finds as that query
-    /// (`report::pairwise::found_record`) keeps the subject's Seq-align id, which the line in
-    /// place of each alignment names (`GetSeqIdString` of the alignment's id, not of the Bioseq
-    /// that the scope finds; showalign.cpp:1976-1981, quoted at `heading_skipped_id`).
-    pub(crate) fn with_skipped_id(self, id: Vec<u8>) -> Self {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1580-1604
+    /// This record of a query written in the place of a subject that NCBI's scope finds as that
+    /// query (`report::pairwise::found_record`), by the subject's Seq-align id `id`: the
+    /// description line's `catch` keeps that id (`described_id`: `AAA00001 Unknown` where the
+    /// query `gb|AAA00001.1|` has a title that throws), and the line in place of each alignment
+    /// names it (`skipped_id`: `GetSeqIdString` of the alignment's id, not of the Bioseq that the
+    /// scope finds; showalign.cpp:1976-1981, quoted at `heading_skipped_id`).
+    pub(crate) fn in_place_of(self, id: &ParsedSeqId) -> Self {
+        let mut text = Vec::new();
+        label::content(id, false, &mut text);
         Self {
-            skipped_id: std::sync::OnceLock::from(id),
+            described_id: (!self.is_alignment_id(id)).then(|| Box::new(id.clone())),
+            skipped_id: std::sync::OnceLock::from(text),
             ..self
         }
     }
@@ -7736,16 +7965,14 @@ impl ParsedSubject {
     /// The Seq-ids of a query record's Bioseq where this is one (`of_record`): the key by which
     /// a report's query-anchored section tells apart the query Bioseqs that NCBI's scope finds in
     /// its subjects' places (`report::pairwise::found_record` copies one query's record for each
-    /// such subject, with that subject's skipped id), as `CAlnMix` tells them by their Bioseq
+    /// such subject, with that subject's Seq-align id), as `CAlnMix` tells them by their Bioseq
     /// handles. Subjects found with the same Seq-ids are one Bioseq: a Seq-align id that several
     /// queries of one scope hold finds the first added of them alone
     /// (`query_bioseq::OfSeveral::FirstAdded`), so no two queries that share all their Seq-ids are
     /// both found. `None` for a database sequence's record (also a
     /// holder's and one that only writes a query's title, `set_described_as`).
     pub(crate) fn record_bioseq_ids(&self) -> Option<&[ParsedSeqId]> {
-        if !self.record {
-            return None;
-        }
+        self.record?;
         self.set
             .deflines
             .first()
@@ -7927,7 +8154,7 @@ impl ParsedSubject {
             // The title of the whole Bioseq where the record has its titles (`bioseq_title`).
             title_of(self.bioseq_title(protein, false), protein)
         };
-        if self.record {
+        if self.record.is_some() {
             return vec![TaxDefline {
                 label: label_of(find_best(&self.target().ids, text_score)),
                 title: generated(),
@@ -7974,7 +8201,7 @@ impl ParsedSubject {
     /// the subject shown (`previousId`), so NCBI reads the subject again at its next HSP
     /// (`tax_report::organism_report`). A `-subject` record has no definition lines to walk.
     pub fn tax_walk_meets_lineless_line(&self) -> bool {
-        !self.record && self.has_lineless_line()
+        self.record.is_none() && self.has_lineless_line()
     }
 
     /// The FASTA form of the Seq-align id (`CSeq_id::AsFastaString`): the id of the `HitDescr`
@@ -8169,24 +8396,10 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     compare(a, b) == Sic::Yes
 }
 
-// No NCBI counterpart: the first pass of `common::database::check_joined_hits`.
-/// Whether any two of the Seq-align ids `ids` match (`joined_in_reports`), wherever they stand:
-/// where none do, no order of the subjects puts two next to each other that the reports join.
-/// Two ids that match share a key of the index, and the pass ends at the first match.
-pub(crate) fn any_joined_in_reports(ids: &[&ParsedSeqId]) -> bool {
-    if ids.len() < 2 {
-        return false;
-    }
-    let mut index = crate::seqid::defline_set::MatchIndex::with_capacity(ids.len());
-    ids.iter().enumerate().any(|(at, &id)| {
-        index
-            .add_first(id, at, |earlier| joined_in_reports(ids[earlier], id))
-            .is_some_and(|first| first != at)
-    })
-}
-
-// No NCBI counterpart: LOSAT joins the hits that NCBI joins only where they are copies of one
-// record; it refuses the others (`common::database::refuse_joined_hits`).
+// No NCBI counterpart: before the sort, LOSAT joins the hits that NCBI joins only where they are
+// copies of one record; it refuses the others (`common::database::refuse_joined_hits`). Where a
+// sort makes two other database sequences neighbours, the reread after it joins them as NCBI
+// does (`rejoins_in_hit`).
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
 /// reports that join following hits (`joined_in_reports`) as LOSAT writes them: the two are
 /// copies of one record (the same definition lines but for their taxids). NCBI shows that hit
@@ -8214,64 +8427,19 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
 /// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
 /// records (`of_record`), or copies of one database record (`joins_as_copy`).
-/// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
-/// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
-/// record (`pairwise::section_hsps`). Two subjects of blast_formatter's hits
-/// ([`ParsedSubject::in_hit`]): whether the hits are one.
+/// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`) where
+/// they follow each other before the sort; where a sort makes them neighbours, the reread after
+/// it joins them (`rejoins_in_hit`). Only copies are one Bioseq for NCBI's scope: two records are
+/// two, each alignment showing its own record (`pairwise::section_hsps`). Two subjects of
+/// blast_formatter's hits ([`ParsedSubject::in_hit`]): whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
         return earlier == later;
     }
-    (earlier.record
-        && later.record
+    (earlier.record.is_some()
+        && later.record.is_some()
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
         || joins_as_copy(earlier, later)
-}
-
-/// How the model of a pairwise report's reads (`x_pairwise_par::QueryGroup::read_order`) takes a
-/// subject whose alignments follow another's, before the loads tell which sequence each shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReadJoin {
-    /// Two hits.
-    Apart,
-    /// One hit of NCBI's, since the ids match, of sequences that are not known to be one: each is
-    /// looked up by its own Seq-align id.
-    Matching,
-    /// One hit, read with the subject before it (`joins_in_hit`).
-    Shared,
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757 (cited
-// at `joined_in_reports`)
-/// The [`ReadJoin`] of `later`, which follows `earlier`, by the subjects' own records: NCBI joins
-/// the two where their Seq-align ids match (`joined_in_reports`), whatever sequences its scope
-/// finds for them; two subjects of blast_formatter's hits where the hits are one.
-pub fn read_join(earlier: &ParsedSubject, later: &ParsedSubject) -> ReadJoin {
-    if joins_in_hit(earlier, later) {
-        ReadJoin::Shared
-    } else if !(earlier.hit.is_some() && later.hit.is_some())
-        && joined_in_reports(&earlier.alignment_id, &later.alignment_id)
-    {
-        ReadJoin::Matching
-    } else {
-        ReadJoin::Apart
-    }
-}
-
-/// `read_join` of the subjects of ranks (or subject indices) `earlier` and `later` of `parsed`
-/// (the subjects with parsed Seq-ids): `Apart` where either has none.
-pub fn rank_read_join(
-    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
-    earlier: usize,
-    later: usize,
-) -> ReadJoin {
-    match (
-        parsed.get(earlier).and_then(Option::as_deref),
-        parsed.get(later).and_then(Option::as_deref),
-    ) {
-        (Some(earlier), Some(later)) => read_join(earlier, later),
-        _ => ReadJoin::Apart,
-    }
 }
 
 /// `joins_in_hit` of the subjects of ranks (or subject indices) `earlier` and `later` of `parsed`
@@ -8286,6 +8454,120 @@ pub fn rank_joins_in_hit(
         parsed.get(later).and_then(Option::as_deref),
     ) {
         (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+        _ => false,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1980
+/// Whether `later`, which a sort (`-sorthits`, `-sorthsps`) puts right after `earlier` in a
+/// search's hit list, continues `earlier`'s hit when the reports read the sorted Seq-aligns again
+/// as hits (`x_pairwise_par::hit_continues`): their Seq-align ids match (`joined_in_reports`),
+/// as NCBI's description table and alignments compare each Seq-align's subject id with the one
+/// before. Unlike the grouping before the sort (`joins_in_hit`), two database sequences that are
+/// not copies of one record join: the sort may make two such neighbours (such as `pdb|1ABC|` and
+/// `pdb|1ABC|A`, a blank chain matching any chain), which LOSAT refuses before it, and after it
+/// only where NCBI's scope gives an empty handle for one of them
+/// (`common::database::check_joined_hits`); each is its own Bioseq for NCBI's scope (its own
+/// letters in its alignments, its own row in a query-anchored section,
+/// `pairwise::section_hsps`), as two `-subject` records of one hit are. Two subjects of
+/// blast_formatter's hits ([`ParsedSubject::in_hit`]), whose Bioseq's ids are not the
+/// Seq-aligns' own: `joins_in_hit` (blast_formatter reads its sorted hits again by its Seq-aligns'
+/// ids, `QuerySections::reread`, and never asks this).
+pub fn rejoins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    match (earlier.hit, later.hit) {
+        (None, None) => joined_in_reports(&earlier.alignment_id, &later.alignment_id),
+        _ => joins_in_hit(earlier, later),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+/// The joins (before a sort, and in the reread after it) of the models of what a pairwise report
+/// reads (each program's `pairwise_read_order`, for the loads of a database's subjects and the
+/// reads of the `-subject` records, `SeqAlignReads::of_batch` and BLASTP's
+/// `report_prep::RecordReads::add_report_reads`) and of the description table's values
+/// (`report::subject_scores`, which read no record of the subjects), of the keys whose subjects with
+/// parsed Seq-ids `parsed` gives (a key without parsed Seq-ids joins nothing): both NCBI's, by the
+/// Seq-align ids alone (`rejoins_in_hit`). The writer joins two database sequences before the sort
+/// only where they are copies of one record (`rank_search_joins`); a model that parted others
+/// there would load the second one's id at a description line that NCBI does not write, before
+/// the alignments load the first one's again. Which record the loads give each of them decides
+/// after that whether the writer joins them too (`common::database::refuse_joined_hits`).
+pub fn read_joins<'p, P>(
+    parsed: P,
+) -> (
+    impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
+    impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
+)
+where
+    P: Fn(u32) -> Option<&'p ParsedSubject> + Copy,
+{
+    let joins = move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
+        (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
+        _ => false,
+    };
+    (joins, joins)
+}
+
+// No NCBI counterpart: LOSAT's writers join before the sort only what they can show in one hit.
+/// The two joins of a search's subjects that its pairwise report makes (`QueryGroup::sorted`; the
+/// described subjects; the writers' `QuerySections::joins` and `QuerySections::rejoins`), of the
+/// subjects of ranks (or subject indices) of `parsed` (the records that the report writes; one
+/// without parsed Seq-ids joins nothing): before the sort, a subject joins the hit before as the
+/// writer shows it (`joins_in_hit`: two `-subject` records whose Seq-align ids match, line DBID
+/// item s7sort; copies of one database record); in the reread after it, a subject whose Seq-align
+/// id matches continues the hit before (`rejoins_in_hit`: for `-subject` records the same join, for
+/// database sequences also two that are no copies of one record, line WQA item D63-sh1).
+pub fn rank_search_joins(
+    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
+) -> (
+    impl Fn(u32, u32) -> bool + Copy + '_,
+    impl Fn(u32, u32) -> bool + Copy + '_,
+) {
+    let subject = move |at: u32| parsed.get(at as usize).and_then(Option::as_deref);
+    (
+        move |earlier: u32, later: u32| match (subject(earlier), subject(later)) {
+            (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+            _ => false,
+        },
+        move |earlier: u32, later: u32| match (subject(earlier), subject(later)) {
+            (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
+            _ => false,
+        },
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+/// Whether subject `own`, whose HSPs the hit of subject `shown` shows (ranks or subject indices
+/// of `parsed`, the subjects with parsed Seq-ids), is a Bioseq of its own for NCBI's scope, which
+/// a query-anchored section gives its own row (`CAlnMix` tells its sequences apart by Bioseq
+/// handle; `pairwise::section_hsps`): a `-subject` record (`ParsedSubject::of_record`), a
+/// database sequence (no `hit`) of another Seq-align id or that is no copy of `shown`'s record
+/// (`joins_as_copy`; `parsed` holds one record for two Seq-align ids whose lookups give one
+/// sequence, but each id loads by itself, and the section takes the row that the loads give,
+/// [`HitLoads::anchored_row_in`]), which only the reread after a sort shows in that hit
+/// (`rejoins_in_hit` of a search; blast_formatter's reread by the Seq-align ids: its Seq-id is
+/// another, whose Bioseq the scope gives), or another subject of blast_formatter's hits
+/// ([`ParsedSubject::in_hit`]), which makes one subject of each
+/// Bioseq that the Seq-align ids find: also each definition line's of one database sequence
+/// (`bioseq_line`; NCBI BLAST+ 2.17.0 labels the rows of `gb|AAA00001.1|` and `gb|AAA00001|` of
+/// one sequence `AAA00001.1` and `AAA00001.2`, blast_formatter row `sh1_ids_one_hs2_3`). Copies of
+/// one record are one Bioseq; subjects without parsed Seq-ids keep their hit's row.
+pub fn rank_own_bioseq_in_hit(
+    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
+    shown: usize,
+    own: usize,
+) -> bool {
+    if rank_is_record(parsed, own) {
+        return true;
+    }
+    let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
+    match (subject(shown), subject(own)) {
+        (Some(shown), Some(own)) => match (shown.hit, own.hit) {
+            (None, None) => shown.alignment_id != own.alignment_id || !joins_as_copy(shown, own),
+            (Some(_), Some(_)) => true,
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -8325,7 +8607,7 @@ pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: u
     parsed
         .get(index)
         .and_then(Option::as_deref)
-        .is_some_and(|subject| subject.record)
+        .is_some_and(|subject| subject.record.is_some())
 }
 
 /// Where NCBI's scope looks the `-subject` records up by their ids one by one, which
@@ -8396,10 +8678,12 @@ impl RecordLookups {
 /// (`refuse_weak_batches`, `refuse_weak_reads`), whose rule is in order (`refuse_batch_reads`: a
 /// read finds the records held before it, never one read after it). Each program makes it from
 /// the hit lists that its writers write, after its last step that orders or cuts them
-/// (`SeqAlignReads::of_batch`), never in another order than its reports': line DBID item
-/// s7wk-pscut, combined review B1 (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): tblastx's sorted
-/// (query, subject) pairs and blastn's hit lists before their final sort gave the file's order,
-/// and the in-order rule wrote a weakly found record's bytes where NCBI shows the other.
+/// (`SeqAlignReads::of_batch`; blastp, psiblast and deltablast by each format's reads, whose
+/// pairwise ones are in the writer's order, `report_prep::RecordReads::format_loads`), never in
+/// another order than its reports': line DBID item s7wk-pscut, combined review B1
+/// (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): tblastx's sorted (query, subject) pairs and blastn's
+/// hit lists before their final sort gave the file's order, and the in-order rule wrote a weakly
+/// found record's bytes where NCBI shows the other.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SeqAlignReads(Vec<usize>);
 
@@ -9628,22 +9912,6 @@ fn weak_refusal(
     ))
 }
 
-/// `joins_as_copy` of the subjects of ranks `earlier` and `later` of `parsed` (the subjects with
-/// parsed Seq-ids by rank): false where either has none.
-pub fn rank_joins_as_copy(
-    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
-    earlier: usize,
-    later: usize,
-) -> bool {
-    match (
-        parsed.get(earlier).and_then(Option::as_deref),
-        parsed.get(later).and_then(Option::as_deref),
-    ) {
-        (Some(earlier), Some(later)) => joins_as_copy(earlier, later),
-        _ => false,
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:476-506
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:357-360, 412-417
 // (cited at `ParsedSubject::lookup_throws`: the `Hit` loads its subject by the Seq-align id of
@@ -9797,35 +10065,69 @@ pub struct Shown {
 }
 
 /// What one query's pairwise report (outfmt 0 to 4) reads where its batch's prefetch is off, as
-/// its writer reads it (`report::x_pairwise_par::QueryGroup::read_order`, for [`HitLoads::of_call`] and
-/// the texts of its reads): its hits in its order, each the subjects that are read with its first
-/// Seq-align's (that one first, then those of the copies of its record shown in it, each once; a
-/// hit of NCBI's that shows sequences whose ids match but that are no copies is one of `hits` for
-/// each of them, in the order of its Seq-aligns, [`ReadJoin::Matching`]), the hits whose
-/// description lines it shows (indices of `hits`, in the order of the lines, then those of a hit
-/// with a line that neither the line nor an alignment reads), and the number of its first hits
-/// whose alignments it shows. Where its lines or alignments end the run is the run's answer
+/// its writer reads it (`report::x_pairwise_par::QueryGroup::read_order`, for
+/// [`HitLoads::of_call`] and the texts of its reads): its hits in its order, each the subjects that
+/// it shows (each once, in the order of its HSPs, also where a sort orders those), its description
+/// lines in their order (`x_pairwise_par::described_subjects`), each as its hit (an index of
+/// `hits`) and which of that hit's subjects the line names and loads (0, the first, but in
+/// psiblast's table of two parts, where a line takes the subject of the first HSP of its part and
+/// a hit can have a line in each), and the number of its first hits whose alignments it shows
+/// (`QueryGroup::aligned`). Where its lines or alignments end the run is the run's answer
 /// ([`AfterThrow::description_end`] with `-html`, [`AfterThrow::alignment_end`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PairwiseReads {
     pub hits: Vec<Vec<usize>>,
-    pub described: Vec<usize>,
+    pub described: Vec<(usize, usize)>,
     pub aligned: usize,
 }
 
 impl PairwiseReads {
-    /// The subjects in the order that the report reads them, each once: those of its description
-    /// lines, then those of its alignments (the texts of the reads one by one,
-    /// `common::database::subject_read_texts`). A subject of a hit that neither shows is never read.
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700 (cited at
+    // `HitLoads::pairwise_report`)
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984 (cited at
+    // `report::x_pairwise_par::AlignmentDisplay`)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:525-548
+    // (`x_SplitSeqAlign`: each Seq-align goes to a part by its own subject id, and each part is a
+    // table of its own)
+    /// The subjects in the order that the report reads them, each hit's once: that of each
+    /// description line (a line loads one Seq-align id alone, that of its first HSP), then those
+    /// of its alignments, which load the id of each Seq-align (the texts of the reads one by one,
+    /// `common::database::subject_read_texts`). A subject that a sort splits into two hits
+    /// (`blast_formatter`'s, `x_pairwise_par::read_sorted_hits`) comes once per hit; a subject of
+    /// a hit that neither shows is never read.
     pub fn subjects(&self) -> Vec<usize> {
-        let mut read = vec![false; self.hits.len()];
-        let mut subjects = Vec::new();
-        for hit in self.described.iter().copied().chain(0..self.aligned) {
-            if !std::mem::replace(&mut read[hit], true) {
-                subjects.extend(&self.hits[hit]);
+        let (loads, places, aligned) = self.loads();
+        let mut read = vec![false; loads.len()];
+        (places.into_iter().chain(aligned))
+            .filter(|&place| !std::mem::replace(&mut read[place], true))
+            .filter_map(|place| loads[place])
+            .collect()
+    }
+
+    /// The loads of the report by its Seq-align ids, one per subject and hit: the first subject of
+    /// hit `h` (`None` of a hit without subjects) at `h`, the later subjects of all hits after
+    /// those, in the order of the hits; and the places of those that the description lines load,
+    /// one per line, and of those that the alignments load, each in their order (`described`,
+    /// `aligned`).
+    fn loads(&self) -> (Vec<Option<usize>>, Vec<usize>, Vec<usize>) {
+        let firsts = self.hits.iter().map(|subjects| subjects.first().copied());
+        let mut loads: Vec<Option<usize>> = firsts.collect();
+        let mut later = Vec::with_capacity(self.hits.len());
+        let mut order = Vec::with_capacity(self.aligned);
+        for (hit, subjects) in self.hits.iter().enumerate() {
+            let start = loads.len();
+            later.push(start);
+            loads.extend(subjects.iter().skip(1).copied().map(Some));
+            if hit < self.aligned {
+                order.push(hit);
+                order.extend(start..loads.len());
             }
         }
-        subjects
+        let place = |&(hit, nth): &(usize, usize)| match nth {
+            0 => hit,
+            _ => later[hit] + nth - 1,
+        };
+        (loads, self.described.iter().map(place).collect(), order)
     }
 }
 
@@ -9926,10 +10228,12 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// format), so that a sequence that NCBI's scope finds for a subject whose lookup fails holds it
 /// in a later batch too ([`ScopeHolders::scope`]; review 2 of line DBID pfoff-4, M1). The formats
 /// of one search of a call of the library, outfmt 5 and another, take the scope of the outfmt 5
-/// run for all ([`FormatThrow::and`]): a subject that that run holds is refused whatever the other
-/// format (LOSAT does not write the holder's record for it), and one that it does not hold is held
-/// in no run of those formats, whose scope holds no more, so each run throws where the search
-/// throws. The call's searches by hit list size each walk with their own formats' answer
+/// run for all ([`FormatThrow::and`]), whose loads may give a subject another record than the
+/// other format's own run does, whose scope holds no more: another sequence that an earlier batch
+/// loaded, or the subject's own that one loaded before a holder. TBLASTN walks the other formats'
+/// scope too and refuses such a subject (`tblastn::database::refuse_scopes_apart`: the library
+/// then runs each format alone); BLASTP walks once for each answer ([`FormatAnswers`]). The
+/// call's searches by hit list size each walk with their own formats' answer
 /// ([`FormatThrow::of_search`] keeps it where the call does not refuse), each format's own NCBI
 /// run (review 3 of line DBID pfoff-4, L1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10933,7 +11237,7 @@ struct CallScopes {
     /// Whether the walk entered a second scope (`entries` then holds each scope's record).
     split: bool,
     /// Each scope's record of a subject, by scope and key. Its order reaches nothing: each walk
-    /// over it rewrites or tests an entry by its own value (`join_copies`, `renamed`'s keys are
+    /// over it rewrites or tests an entry by its own value (`share_row`, `renamed`'s keys are
     /// distinct, `HitLoads::note_scope_reads`) or collects its keys in a set
     /// (`HitLoads::next_scope`).
     entries: rustc_hash::FxHashMap<(u32, usize), ScopeEntry>,
@@ -11039,8 +11343,25 @@ impl CallScopes {
         }
     }
 
-    /// [`HitLoads::join_copies`] in the current scope's record.
-    fn join_copies(&mut self, key: usize, row: usize) {
+    /// [`HitLoads::note_row`] in the current scope's record.
+    fn note_row(&mut self, key: usize, row: Option<usize>) {
+        let current = self.current;
+        let noted = self
+            .entries
+            .get(&(current, key))
+            .and_then(|entry| entry.row);
+        match (noted, row) {
+            (Some(Some(_)), Some(row)) => self.share_row(key, row),
+            (Some(None), _) => {}
+            (_, row) => {
+                let row = row.map(|row| self.row_in(current, row));
+                self.entry(key).row = Some(row);
+            }
+        }
+    }
+
+    /// [`HitLoads::join_rows`] in the current scope's record.
+    fn share_row(&mut self, key: usize, row: usize) {
         let current = self.current;
         let refused = |key: usize| {
             self.entries
@@ -11226,12 +11547,9 @@ pub struct HitLoads {
     /// The subject whose row of outfmt 1 to 4 a subject's HSPs join where its loads give a Bioseq
     /// that another row has (another sequence's, or a copy's of its record), by key
     /// ([`HitLoads::anchored_row`]): `None` where LOSAT does not merge it as NCBI does. Its order
-    /// reaches nothing: each walk over it rewrites a row by its own value (`join_copies`), fills
+    /// reaches nothing: each walk over it rewrites a row by its own value (`join_rows`), fills
     /// distinct keys (`next_scope`) or renames them to distinct keys (`renamed`).
     rows: rustc_hash::FxHashMap<usize, Option<usize>>,
-    /// How the reports read the subjects of their rows of outfmt 1 to 4: which reports' rows their
-    /// batch's prefetch noted ([`HitLoads::anchored_bioseq_in`]).
-    row_reads: RowReads,
     /// Whether the run's formats write the record of the sequence that a load gives for a subject
     /// (`ShownInstead::written`, the record writers of line DBID hr-2a: the tables of outfmt 6,
     /// 7, 10 and 20, BLAST XML, outfmt 13 to 16 and 18; of hr-2b: the pairwise reports, outfmt 0
@@ -11258,54 +11576,6 @@ pub struct HitLoads {
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
-/// How a call's reports read the subjects of their query-anchored rows (outfmt 1 to 4,
-/// [`HitLoads::anchored_bioseq_in`]): the reports whose batch's prefetch loaded the subjects and
-/// noted the rows ([`HitLoads::note_rows`] with `bulk`), as runs of reports (first, end) in their
-/// order, and whether some report of the call reads its subjects one by one
-/// (`ReportRead::one_by_one`: its prefetch off or failed). The reports of the batches that
-/// prefetch one after another are one run, so most calls have the first run alone and allocate
-/// nothing.
-#[derive(Clone, Debug, Default)]
-struct RowReads {
-    /// The first run.
-    first: Option<(u32, u32)>,
-    /// The runs after it.
-    more: Vec<(u32, u32)>,
-    one_by_one: bool,
-}
-
-impl RowReads {
-    /// The reports `reports` (one batch's) whose rows their batch's prefetch noted.
-    fn note_prefetched(&mut self, reports: std::ops::Range<usize>) {
-        let (first, end) = (reports.start as u32, reports.end as u32);
-        match self.more.last_mut().or(self.first.as_mut()) {
-            Some(last) if last.1 == first => last.1 = end,
-            Some(_) => self.more.push((first, end)),
-            None => self.first = Some((first, end)),
-        }
-    }
-
-    /// Whether the batch's prefetch of report `report` loaded its subjects and noted its rows:
-    /// for every report of a call whose prefetch noted rows and none of whose reports reads one
-    /// by one (the number by which a writer names the section's query is not read there), else
-    /// for the reports of those runs, by the call's report numbers (as [`HitLoads::scope_of`]
-    /// reads them).
-    fn prefetched(&self, report: usize) -> bool {
-        let Some(first) = self.first else {
-            return false;
-        };
-        if !self.one_by_one {
-            return true;
-        }
-        let after = self
-            .more
-            .partition_point(|&(start, _)| start as usize <= report);
-        let (start, end) = after.checked_sub(1).map_or(first, |at| self.more[at]);
-        (start as usize..end as usize).contains(&report)
-    }
 }
 
 /// The definition lines of a database sequence as the database holds them (its header), which a
@@ -11741,7 +12011,7 @@ impl HitLoads {
     /// of each of its HSP lists (or HSPs) in the report's order (`None` for an entry that shows
     /// nothing). There is one report per query of the call, numbered by it (a query without hits
     /// gives one without entries), as the writers number the queries: the `_in` answers
-    /// ([`HitLoads::anchored_row_in`]) and `RowReads` read that number. Each load asks NCBI's
+    /// ([`HitLoads::anchored_row_in`]) read that number. Each load asks NCBI's
     /// places ([`ScopeWalk`], after the loads `before` of the run: its record of the batches,
     /// rounds and calls before these reports; [`LoadsBefore::none`] for the run's first reports),
     /// which give the subject itself, another sequence (`HitLoad::Shown`) or a lookup that throws.
@@ -11795,11 +12065,13 @@ impl HitLoads {
     /// batch's prefetch after the reports; `holders` reads the database's lines of a holder that
     /// no report names ([`HolderLines`]).
     ///
-    /// The call's record alone (no scope's, `CallScopes`), for TBLASTN until line DBID hlb step 2e:
-    /// its checks read [`HitLoads::merged`], and its writer's query-anchored rows
-    /// (`report::pairwise`'s `TblastnSections::alignments`, `section_hsps` with these loads) read
-    /// [`HitLoads::anchored_row_in`] by report, which a call without scope records answers with
-    /// the call's row (as before line DBID hlb). [`HitLoads::of_noted`] keeps each scope's record.
+    /// With each scope's record (`CallScopes`), as [`HitLoads::of_noted`] without the walk's
+    /// `m_Ids`: TBLASTN's checks make a subject's record in each scope whose reports read it
+    /// ([`HitLoads::record_scopes`], line DBID hlb step 2e), and its writers read the rows and
+    /// lines of each report's scope ([`HitLoads::anchored_row_in`],
+    /// [`HitLoads::describes_thrown_in`]): two subjects of one Bioseq in a batch read one by one
+    /// are two in a batch that the prefetch loaded. A call whose reports are of one scope keeps
+    /// none.
     pub fn of_call<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         before: LoadsBefore,
         run: impl Into<FormatThrow>,
@@ -11815,7 +12087,7 @@ impl HitLoads {
             parsed,
             identities,
             (call, holders),
-            (false, false),
+            (false, true),
         )
         .0
     }
@@ -11921,9 +12193,9 @@ impl HitLoads {
     /// [`HitLoads::of_call`] of the reports `reports` that follow those whose loads ended the run where
     /// `ended` holds true (an `EndsRun` subject that threw), which it holds after these reports
     /// too, with the walk `walk` of the loads before ([`RunLoads::loads`]). The call's record
-    /// alone, as `of_call`'s: the reports of a `RunLoads` walk are those of one batch (BLASTN's
-    /// and TBLASTX's `report_loads` give each the batch of their `LoadsBefore`), whose readers
-    /// read that one scope's record ([`HitLoads::merged`]).
+    /// alone, unlike `of_call`, which keeps each scope's: the reports of a `RunLoads` walk are
+    /// those of one batch (BLASTN's and TBLASTX's `report_loads` give each the batch of their
+    /// `LoadsBefore`), whose readers read that one scope's record ([`HitLoads::merged`]).
     fn after<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         ended: &std::cell::Cell<bool>,
         walk: &mut ScopeWalk,
@@ -11949,8 +12221,7 @@ impl HitLoads {
 
     /// [`HitLoads::after`] of the reports `reports`: with each scope's record where `scopes` is
     /// `Some`, whose subjects are those whose own loads the scopes after the first record
-    /// (`CallScopes::watched`), else the call's record alone (a caller that reads only
-    /// [`HitLoads::merged`], `HitLoads::of_call`, or the one scope of a `RunLoads` walk,
+    /// (`CallScopes::watched`), else the call's record alone (the one scope of a `RunLoads` walk,
     /// `HitLoads::after`).
     fn after_in<'p>(
         ended: &std::cell::Cell<bool>,
@@ -12182,7 +12453,6 @@ impl HitLoads {
                             }),
                             true,
                         );
-                        loads.row_reads.note_prefetched(report..end);
                     }
                 }
                 if !ended.get() {
@@ -12214,10 +12484,6 @@ impl HitLoads {
                 if !call.held {
                     continue;
                 }
-            } else {
-                // Some report of the call reads its subjects one by one (`RowReads`): every report
-                // reaches this test, and nothing in this walk reads the flag.
-                loads.row_reads.one_by_one = true;
             }
             if call.held {
                 // The arrival of this report's results: NCBI makes the held report before it,
@@ -13256,16 +13522,23 @@ impl HitLoads {
     /// answer too; then nothing after it loads), then its alignments those of its first
     /// `reads.aligned` hits up to the one whose load ends the run (`AfterThrow::alignment_end`),
     /// each in that order in the walk `walk` ([`ScopeWalk::load`]); `ended` records either end. A
-    /// hit whose load throws (`lookup_throws`) loads nothing there, nor do the copies in it, and is
-    /// loaded again at its next read; one for which a load gives another sequence is shown
-    /// (`HitLoad::Shown`: an alignment of it ends nothing); every subject that neither loads is
-    /// passed. A hit's first subject that a read gives is `loaded` (its holder noted, or none where
-    /// it loads itself: `note_shown`, `note_own`), the copies in its hit `counted`, as the other
-    /// reports' (`HitLoads::after`). A hit with parsed Seq-ids whose first subject the scope of the
-    /// report's batch finds as a query (`found`, [`CallReads::found`]) is read from that query's
-    /// Bioseq: it loads nothing, throws nothing, looks no title up and notes no row, and its
-    /// subjects are `found_keys`, as in the walk's other reports (line DBID dlz-thr-f0: the hit of
-    /// a subject whose lookup throws on its id had thrown where NCBI writes the query's record).
+    /// description line loads one subject of its hit alone, the first (in psiblast's table of two
+    /// parts that of its part's first HSP); the alignments load each subject of the hit
+    /// (`PairwiseReads::loads`), copies of one record too: each Seq-align's id is looked
+    /// up by itself, so that a Bioseq that the scope holds for it is shown for every one of them.
+    /// Each has an answer and a row of its own. A subject whose load throws (`lookup_throws`) loads
+    /// nothing there and is loaded again at its next read; one for which a load gives another
+    /// sequence is shown (`HitLoad::Shown`: an alignment of it ends nothing). A subject that a read
+    /// gives is `loaded` (its holder noted, or none where it loads itself: `note_shown`,
+    /// `note_own`). One that neither the lines nor the alignments load is passed, but for the other
+    /// subjects of a hit that has one description line and no alignment: NCBI never reads them, and
+    /// the line is the record of its own subject, which each of them takes (`counted`, not
+    /// `loaded`), so that the writer joins them to the line (`rank_search_joins`). A
+    /// subject with parsed Seq-ids that the scope of the report's batch finds as a query (`found`,
+    /// [`CallReads::found`]) is read from that query's Bioseq: it loads nothing, throws nothing,
+    /// looks no title up and notes no row, and is one of the `found_keys`, as in the walk's other
+    /// reports (line DBID dlz-thr-f0: the hit of a subject whose lookup throws on its id had thrown
+    /// where NCBI writes the query's record).
     fn pairwise_report<'p>(
         &mut self,
         run: RunThrow,
@@ -13286,7 +13559,7 @@ impl HitLoads {
             &mut rustc_hash::FxHashSet<usize>,
         ),
     ) {
-        /// What the report's reads of a hit gave so far: its own record, with the load's answer
+        /// What the report's reads of a subject gave so far: its own record, with the load's answer
         /// (`HitLoad::Loaded`, or `HitLoad::Placed` from a place before the lookup), a throw,
         /// another sequence, or the query Bioseq that the batch's scope finds for its id.
         #[derive(Clone, Copy)]
@@ -13296,31 +13569,35 @@ impl HitLoads {
             Shown(ShownInstead),
             Found,
         }
-        let first = |hit: usize| reads.hits[hit].first().copied().and_then(parsed);
-        let state = std::cell::RefCell::new(vec![None::<Read>; reads.hits.len()]);
-        // The hits whose read threw before a later one gave a sequence: the description line
+        // The subject of each load: `subjects[hit]` is the first of the hit `hit`; those after
+        // `reads.hits.len()` are the others; the loads of the description lines and those of the
+        // alignments (`PairwiseReads::loads`).
+        let (subjects, described, order) = reads.loads();
+        let subject_of = |load: usize| subjects[load].and_then(parsed);
+        let state = std::cell::RefCell::new(vec![None::<Read>; subjects.len()]);
+        // The loads whose read threw before a later one gave a sequence: the description line
         // wrote the line of NCBI's `catch`, the alignment the other sequence's record
-        // (`Described::Thrown`). Few hits throw or show another sequence: sets, not a slot per hit.
+        // (`Described::Thrown`). Few throw or show another sequence: sets, not a slot per load.
         let threw = std::cell::RefCell::new(std::collections::HashSet::new());
         let walk = std::cell::RefCell::new(walk);
-        // The Bioseq of each hit's load: its sequence and line (`ScopeWalk::load_place`), kept
+        // The Bioseq of each load: its sequence and line (`ScopeWalk::load_place`), kept
         // only where the report notes its rows (`EndsAtAlignment`, `note_rows` below).
         let rows = matches!(run.after, AfterThrow::EndsAtAlignment { .. });
-        let places = std::cell::RefCell::new(vec![None; if rows { reads.hits.len() } else { 0 }]);
-        // A read of the hit `hit` where the report reaches it, in the report's order: a hit that
+        let places = std::cell::RefCell::new(vec![None; if rows { subjects.len() } else { 0 }]);
+        // A read of the load `at` where the report reaches it, in the report's order: one that
         // threw at a read before is looked up again (a holder may have been loaded since).
-        let read = |hit: usize| {
+        let read = |at: usize| {
             let mut state = state.borrow_mut();
-            if let Some(done @ (Read::Loads(_) | Read::Shown(_) | Read::Found)) = state[hit] {
+            if let Some(done @ (Read::Loads(_) | Read::Shown(_) | Read::Found)) = state[at] {
                 return done;
             }
-            let key = reads.hits[hit].first().copied();
+            let key = subjects[at];
             let now = match key.and_then(parsed) {
-                // The scope finds a query for the hit's id before the data loader is asked.
+                // The scope finds a query for the subject's id before the data loader is asked.
                 Some(_) if key.is_some_and(found) => Read::Found,
                 Some(subject) => {
                     let (load, place) = walk.borrow_mut().load_place(subject, true);
-                    if let Some(slot) = places.borrow_mut().get_mut(hit) {
+                    if let Some(slot) = places.borrow_mut().get_mut(at) {
                         *slot = place;
                     }
                     match load {
@@ -13332,55 +13609,57 @@ impl HitLoads {
                 None => Read::Loads(HitLoad::Loaded),
             };
             if matches!(now, Read::Throws) {
-                threw.borrow_mut().insert(hit);
+                threw.borrow_mut().insert(at);
             }
-            state[hit] = Some(now);
+            state[at] = Some(now);
             now
         };
         // A description line's reads: its load, then the second lookup by its display id, once:
         // where the load gave the subject itself `ScopeWalk::display`, where it gave another
         // sequence `ScopeWalk::display_held` (`titles`: the line whose title it writes).
-        let displayed = std::cell::RefCell::new(vec![false; reads.hits.len()]);
+        let displayed = std::cell::RefCell::new(vec![false; subjects.len()]);
         let titles =
             std::cell::RefCell::new(std::collections::HashMap::<usize, Option<u32>>::new());
-        let describe = |hit: usize| {
-            let now = read(hit);
-            if let (Read::Shown(shown), Some(subject)) = (now, first(hit)) {
-                if !titles.borrow().contains_key(&hit) {
+        let describe = |load: usize| {
+            let now = read(load);
+            if let (Read::Shown(shown), Some(subject)) = (now, subject_of(load)) {
+                if !titles.borrow().contains_key(&load) {
                     let line =
                         described_line(&mut walk.borrow_mut(), subject, shown, holder_record);
                     if let Some(line) = line {
-                        titles.borrow_mut().insert(hit, line);
+                        titles.borrow_mut().insert(load, line);
                     }
                 }
                 return now;
             }
             if !matches!(now, Read::Loads(_))
-                || std::mem::replace(&mut displayed.borrow_mut()[hit], true)
+                || std::mem::replace(&mut displayed.borrow_mut()[load], true)
             {
                 return now;
             }
-            match first(hit).and_then(|subject| walk.borrow_mut().display(subject)) {
+            match subject_of(load).and_then(|subject| walk.borrow_mut().display(subject)) {
                 Some(shown) => {
-                    state.borrow_mut()[hit] = Some(Read::Shown(shown));
+                    state.borrow_mut()[load] = Some(Read::Shown(shown));
                     Read::Shown(shown)
                 }
                 None => now,
             }
         };
-        // The alignments that the report writes (outfmt 1 to 4: their rows, `note_rows`).
-        let mut aligned = 0..0;
+        // The loads whose alignments the report writes (outfmt 1 to 4: their rows, `note_rows`).
+        let mut aligned: &[usize] = &[];
         if !ended.get() {
             // With `-html` the description lines end the run at the first whose load throws
             // (`AfterThrow::description_end`, the writer's answer): nothing after it loads.
             let description_end = run
                 .after
-                .description_end(reads.described.iter().copied(), |hit| {
-                    matches!(describe(hit), Read::Throws)
+                .description_end(described.iter().copied(), |load| {
+                    matches!(describe(load), Read::Throws)
                 });
             // The hits of the lines written before an end (`HitLoads::joining_hits`): psiblast's
             // two-part table does not show its lines in the order of the hits, hence the last hit.
-            let lines = |written: &[usize]| written.iter().max().map_or(0, |&last| last + 1);
+            let lines = |written: &[(usize, usize)]| {
+                (written.iter().map(|&(hit, _)| hit).max()).map_or(0, |last| last + 1)
+            };
             if let Some(end) = description_end {
                 ended.set(true);
                 self.ended_lines = Some(lines(&reads.described[..end]));
@@ -13388,19 +13667,19 @@ impl HitLoads {
                 // The description lines that the end above did not read (all, without `-html`; where `-html`
                 // read them all, no line threw, and the loop reads them again, which changes nothing:
                 // `read` keeps `Loads` and `Shown`).
-                for &hit in &reads.described {
-                    describe(hit);
+                for &load in &described {
+                    describe(load);
                 }
                 let end = run.after.alignment_end(
-                    0..reads.aligned,
-                    |hit| matches!(read(hit), Read::Throws),
-                    |hit| first(hit).is_some_and(ParsedSubject::alignment_id_is_local),
+                    order.iter().copied(),
+                    |load| matches!(read(load), Read::Throws),
+                    |load| subject_of(load).is_some_and(ParsedSubject::alignment_id_is_local),
                 );
                 // The alignments that the report reaches, each read once more where the end above
                 // did not read it (`SkipsAlignment` reads the first alone there).
-                aligned = 0..end.unwrap_or(reads.aligned);
-                for hit in 0..end.map_or(reads.aligned, |end| end + 1) {
-                    read(hit);
+                aligned = &order[..end.unwrap_or(order.len())];
+                for &load in &order[..end.map_or(order.len(), |end| end + 1)] {
+                    read(load);
                 }
                 ended.set(end.is_some());
                 self.ended_lines = end.map(|_| lines(&reads.described));
@@ -13410,14 +13689,14 @@ impl HitLoads {
             let state = state.borrow();
             let places = places.borrow();
             self.note_rows(
-                aligned.filter_map(|hit| {
-                    let key = *reads.hits[hit].first()?;
-                    let subject = first(hit)?;
-                    let row = match state[hit]? {
+                aligned.iter().filter_map(|&load| {
+                    let key = subjects[load]?;
+                    let subject = parsed(key)?;
+                    let row = match state[load]? {
                         Read::Shown(shown) => AnchoredRow::of_shown(shown, subject),
                         Read::Loads(_) => AnchoredRow::Own {
-                            sequence: places[hit].map(|(sequence, _)| sequence),
-                            line: places[hit].map_or(NO_LINE, |(_, line)| line),
+                            sequence: places[load].map(|(sequence, _)| sequence),
+                            line: places[load].map_or(NO_LINE, |(_, line)| line),
                             target: subject.target,
                         },
                         Read::Throws | Read::Found => return None,
@@ -13427,37 +13706,99 @@ impl HitLoads {
                 false,
             );
         }
+        let state = state.into_inner();
+        // The hits with one description line and no alignment: the line's place in its hit and its
+        // load. No load reads their other subjects. A hit with two lines in psiblast's table (one in
+        // each part, or two in one part around an HSP of the other: `two_part_lines`) gives them no
+        // record (`None`): which line such a subject continues is not known here. A search sorts no
+        // round with that table, so its hits are those of the hit list, and where such a subject's
+        // own record is no copy of its neighbour's there, the search refuses the two
+        // (`common::database::refuse_joined_hits`).
+        let mut lines_alone: std::collections::HashMap<usize, Option<(usize, usize)>> =
+            std::collections::HashMap::new();
+        for (&(hit, nth), &load) in reads.described.iter().zip(&described) {
+            if hit >= reads.aligned {
+                (lines_alone.entry(hit))
+                    .and_modify(|line| *line = None)
+                    .or_insert(Some((nth, load)));
+            }
+        }
+        let mut next = reads.hits.len();
         for (hit, keys) in reads.hits.iter().enumerate() {
-            let now = state.borrow()[hit];
-            match (now, keys.split_first()) {
-                (Some(Read::Throws), Some((&first, copies))) => {
-                    let exception = parsed(first)
-                        .and_then(ParsedSubject::lookup_throws)
-                        .expect("a subject that throws");
-                    self.throws.insert(first, exception);
-                    passed.extend(copies);
-                }
-                (Some(Read::Shown(shown)), Some((&first, copies))) => {
-                    self.show(first, shown);
-                    self.note_shown(first, shown, loaded);
-                    if let Some(&line) = titles.borrow().get(&hit) {
-                        self.note_described(first, line.map(Described::Line));
+            for (nth, &key) in keys.iter().enumerate() {
+                let load = if nth == 0 {
+                    hit
+                } else {
+                    next += 1;
+                    next - 1
+                };
+                let read = state[load];
+                let now = read.or_else(|| {
+                    // No load reads it. The line is the record that the load of its own subject
+                    // gave, by which the writer joins every other one to it
+                    // (`rank_search_joins`), copies too.
+                    let (line_nth, line_load) = (*lines_alone.get(&hit)?)?;
+                    match state[line_load]? {
+                        Read::Shown(shown) => Some(Read::Shown(shown)),
+                        Read::Loads(_) => {
+                            let described = parsed(keys[line_nth])?;
+                            let own = described.database_sequence()?;
+                            let line = described.target;
+                            Some(Read::Shown(ShownInstead::new(
+                                Some(own),
+                                ShownBy::Holder,
+                                line,
+                            )))
+                        }
+                        Read::Throws | Read::Found => None,
                     }
-                    if threw.borrow().contains(&hit) {
-                        self.note_described(first, Some(Described::Thrown));
+                    .filter(|given| {
+                        // The line's record is this subject's own: nothing to write in its place.
+                        let own = parsed(key).and_then(ParsedSubject::database_sequence);
+                        !matches!(given, Read::Shown(shown) if shown.holder() == own)
+                    })
+                });
+                match now {
+                    Some(Read::Throws) => {
+                        match parsed(key).and_then(ParsedSubject::lookup_throws) {
+                            Some(exception) => {
+                                self.throws.insert(key, exception);
+                            }
+                            None => {
+                                passed.insert(key);
+                            }
+                        }
+                        continue;
                     }
-                    loaded.insert(first);
-                    counted.extend(copies);
-                }
-                (Some(Read::Loads(answer)), Some((&first, copies))) => {
-                    if let Some(subject) = parsed(first) {
-                        self.note_own(first, answer, subject);
+                    Some(Read::Found) => {
+                        found_keys.insert(key);
+                        continue;
                     }
-                    loaded.insert(first);
-                    counted.extend(copies);
+                    None => {
+                        passed.insert(key);
+                        continue;
+                    }
+                    Some(Read::Shown(shown)) => {
+                        self.show(key, shown);
+                        self.note_shown(key, shown, loaded);
+                        if let Some(&line) = titles.borrow().get(&load) {
+                            self.note_described(key, line.map(Described::Line));
+                        }
+                        if threw.borrow().contains(&load) {
+                            self.note_described(key, Some(Described::Thrown));
+                        }
+                    }
+                    Some(Read::Loads(answer)) => {
+                        if let Some(subject) = parsed(key) {
+                            self.note_own(key, answer, subject);
+                        }
+                    }
                 }
-                (Some(Read::Found), Some(_)) => found_keys.extend(keys.iter().copied()),
-                _ => passed.extend(keys),
+                if read.is_some() {
+                    loaded.insert(key);
+                } else {
+                    counted.insert(key);
+                }
             }
         }
     }
@@ -13522,8 +13863,6 @@ impl HitLoads {
                 .into_iter()
                 .filter_map(|(old, row)| Some((key(old)?, row.and_then(&key))))
                 .collect(),
-            // By report: no key to rename.
-            row_reads: self.row_reads,
             writes_shown: self.writes_shown,
             // Only psiblast holds a database search's reports, and its walk is by rank: the
             // renamed walks (BLASTN's, TBLASTX's) make none.
@@ -13972,18 +14311,16 @@ impl HitLoads {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:441-449
     /// The subject whose row the HSPs of the subject `key` join in the query-anchored sections of
     /// outfmt 1 to 4 (`CAlnMix` tells its sequences apart by Bioseq handle, and NCBI's places give
-    /// the Bioseq of a held subject's Seq-align id): `None` where its loads note no row (its own
-    /// Bioseq where its report's batch's prefetch noted the rows, a subject shown in another
-    /// subject's hit read one by one that hit's, [`HitLoads::anchored_bioseq_in`]), `Some(Some(other))`
-    /// where its loads give the Bioseq of the subject `other`'s row ([`HitLoads::note_rows`]; one
-    /// `other` for every subject of that Bioseq, whose first in a section holds the row there,
-    /// `pairwise::HitRows::row`), `Some(None)` where LOSAT does not merge its rows as NCBI
-    /// does (no one row of that Bioseq, or a subject that joins another row in one query or batch
-    /// than in another): only a subject whose loads give another sequence (its own record, which
-    /// an earlier load of the run holds, is an own row, [`AnchoredRow::of_shown`]), which the
+    /// the Bioseq of a held subject's Seq-align id): `None` where its loads note no row (a Bioseq
+    /// of its own, or none loaded: `pairwise::HitRows::bioseq`), `Some(Some(other))` where its
+    /// loads give the Bioseq of the subject `other`'s row ([`HitLoads::note_rows`]; one `other` for
+    /// every subject of that Bioseq, whose first in a section holds the row there,
+    /// `pairwise::HitRows::row`), `Some(None)` where LOSAT does not merge its rows as NCBI does (no
+    /// one row of that Bioseq): only a subject whose loads give another sequence (its own record,
+    /// which an earlier load of the run holds, is an own row, [`AnchoredRow::of_shown`]), which the
     /// programs refuse before any report (`common::database::ShownHolders::shown`,
-    /// `ParsedSubject::shown_reason`); a copy that loads its own record joins its rows of every
-    /// query ([`HitLoads::note_row`]).
+    /// `ParsedSubject::shown_reason`); the rows that a subject takes in several queries are one
+    /// Bioseq's and join ([`HitLoads::note_row`], [`HitLoads::join_copies`]).
     pub fn anchored_row(&self, key: usize) -> Option<Option<usize>> {
         self.rows.get(&key).copied()
     }
@@ -14117,29 +14454,25 @@ impl HitLoads {
         (one_handle && by_line).then_some(first)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
     /// One query's answer `row` for the subject `key` whose load gives another sequence
-    /// ([`HitLoads::anchored_row`], the row's subject as [`HitLoads::row_of`] names it): where two
-    /// queries give other rows, `None`.
+    /// ([`HitLoads::anchored_row`], the row's subject as [`HitLoads::row_of`] names it). Where
+    /// another query gave it another row, both are of one Bioseq, the holder's: a query that shows
+    /// the holder names the row by it, one that does not by its first held subject, so the two
+    /// join as a copy's do ([`HitLoads::join_rows`]). A subject for which two loads give two
+    /// Bioseqs has no written holder ([`HitLoads::note_shown`]) and is refused whatever its row.
+    /// `None`, a row that LOSAT does not name, stays.
     fn note_row(&mut self, key: usize, row: Option<usize>) {
-        let scope_row = row
-            .filter(|_| self.scoped.split)
-            .map(|row| self.scoped.row_in(self.scoped.current, row));
-        let row = row.map(|row| self.row_of(row));
-        self.rows
-            .entry(key)
-            .and_modify(|rows| {
-                if *rows != row {
-                    *rows = None;
-                }
-            })
-            .or_insert(row);
         if self.scoped.split {
-            let entry = self.scoped.entry(key);
-            entry.row = Some(match entry.row {
-                Some(rows) if rows != scope_row => None,
-                Some(rows) => rows,
-                None => scope_row,
-            });
+            self.scoped.note_row(key, row);
+        }
+        match (self.rows.get(&key), row) {
+            (Some(Some(_)), Some(row)) => self.join_rows(key, row),
+            (Some(None), _) => {}
+            (_, row) => {
+                let row = row.map(|row| self.row_of(row));
+                self.rows.insert(key, row);
+            }
         }
     }
 
@@ -14150,12 +14483,18 @@ impl HitLoads {
     /// are of that one Bioseq: they join, every subject of the later of the two taking the
     /// earlier (the row of its first subject in a section is the section's,
     /// `pairwise::HitRows::row`). So a copy's row is always one that LOSAT names. The
-    /// scope's record joins them apart from the call's ([`CallScopes::join_copies`]): rows that
+    /// scope's record joins them apart from the call's ([`CallScopes::share_row`]): rows that
     /// the call's record joined in an earlier scope are not yet joined in this one.
     fn join_copies(&mut self, key: usize, row: usize) {
         if self.scoped.split {
-            self.scoped.join_copies(key, row);
+            self.scoped.share_row(key, row);
         }
+        self.join_rows(key, row);
+    }
+
+    /// The call's record of the rows of the subjects `key` and `row`, which are of one Bioseq,
+    /// joined: every subject of the later of the two takes the earlier.
+    fn join_rows(&mut self, key: usize, row: usize) {
         if [key, row]
             .iter()
             .any(|key| self.rows.get(key) == Some(&None))
@@ -14196,16 +14535,6 @@ impl HitLoads {
         for &(key, row) in held {
             loads.note_row(key, Some(row));
         }
-        loads
-    }
-
-    /// [`HitLoads::with_held_rows`] of a call of one report whose batch's prefetch loaded its
-    /// subjects and noted their rows ([`HitLoads::note_rows`] with `bulk`): a subject whose loads
-    /// note no row is a Bioseq of its own there ([`HitLoads::anchored_bioseq_in`]).
-    #[cfg(test)]
-    pub(crate) fn with_prefetched_rows(held: &[(usize, usize)]) -> Self {
-        let mut loads = Self::with_held_rows(held);
-        loads.row_reads.note_prefetched(0..1);
         loads
     }
 
@@ -14450,28 +14779,6 @@ impl HitLoads {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
-    /// The Bioseq of the HSPs of the subject `own` shown in the hit of the subject `head` in the
-    /// query-anchored section of report `report` (outfmt 1 to 4; `own` is `head` for the hit's
-    /// own HSPs; `head` is the first subject of the hit that the scope does not find as a query,
-    /// `pairwise::section_hsps_of`), as the subject whose row holds them: the row that its loads note
-    /// ([`HitLoads::anchored_row_in`]); where they note none, its own where it is the hit's
-    /// subject or where the report's batch's prefetch loaded the subjects and noted their rows
-    /// (each Seq-align id handle loads a blob of its own, so a subject that shares no handle with
-    /// another is a Bioseq of its own, [`HitLoads::note_rows`]: a held sequence's rows after the
-    /// hit's), else the hit's (read one by one, NCBI's scope loads a hit by its first Seq-align
-    /// id, and the other subjects shown in the hit are that Bioseq: their HSPs share its rows).
-    /// The one answer of the rows of a section (`pairwise::HitRows::bioseq`).
-    pub fn anchored_bioseq_in(&self, report: usize, head: usize, own: usize) -> usize {
-        let noted = |key| self.anchored_row_in(report, key).flatten();
-        match noted(own) {
-            Some(row) => row,
-            None if own == head || self.row_reads.prefetched(report) => own,
-            None => noted(head).unwrap_or(head),
-        }
-    }
-
     /// The answers of the scope of report `report` ([`HitLoads::scope_of`]), for a check of a
     /// subject's record there.
     pub fn in_report(&self, report: usize) -> ScopeLoads<'_> {
@@ -14483,10 +14790,12 @@ impl HitLoads {
 
     /// The answers of the call's record, every scope's loads merged (the per-subject answers):
     /// those of the one scope of a call whose reports are of one query batch (BLASTX's, and
-    /// BLASTN's and TBLASTX's `RunLoads::loads`); TBLASTN's checks read them until line DBID hlb
-    /// step 2e, and its writer's query-anchored rows read the same call's rows by report
-    /// (`TblastnSections::alignments` -> [`HitLoads::anchored_row_in`]: `HitLoads::of_call` keeps
-    /// no scope's record).
+    /// BLASTN's and TBLASTX's `RunLoads::loads`), the throws of TBLASTN's reports, which LOSAT
+    /// takes as the same in every scope that they read (its walk leaves out a subject that the scope
+    /// finds as a query, and a found one whose lookup throws is refused before the reports,
+    /// `FoundWriters::reads_found_loads`; NCBI's differ where a load between two batches registers
+    /// the sequence: the open item hlb-throw-later of line DBID hlb), and the one answer that
+    /// [`HitLoads::record_scopes`] gives a subject whose record is the same in every scope.
     pub fn merged(&self) -> ScopeLoads<'_> {
         ScopeLoads {
             loads: self,
@@ -14575,6 +14884,25 @@ impl<'l> ScopeLoads<'l> {
             Some(report) => self.loads.thrown_in(report, key),
             None => self.loads.thrown(key),
         }
+    }
+
+    /// Whether the writers write the same record of the subject `key` by these answers as by
+    /// `other`'s, those of another walk of the same reports: the same holder's by the same line,
+    /// read alike by the checks of its lines (`common::database::ShownHolders::holder_lines`: by a
+    /// weak match or not, and loaded for the id or not), or no holder's and the same answer of the
+    /// load. Not of what the pairwise reports alone read ([`ScopeLoads::described_line`],
+    /// [`ScopeLoads::anchored_row`]).
+    pub fn reads_alike(&self, other: ScopeLoads<'_>, key: usize) -> bool {
+        let holder = self.written_holder(key);
+        if holder != other.written_holder(key) {
+            return false;
+        }
+        let (load, other_load) = (self.load(key), other.load(key));
+        if holder.is_none() {
+            return load == other_load && self.thrown(key).is_some() == other.thrown(key).is_some();
+        }
+        let weak = |load| matches!(load, HitLoad::Shown(shown) if shown.by() == ShownBy::Weak);
+        weak(load) == weak(other_load) && self.loaded_for_id(key) == other.loaded_for_id(key)
     }
 
     /// [`HitLoads::stops_report`] (or [`HitLoads::stops_report_in`]).

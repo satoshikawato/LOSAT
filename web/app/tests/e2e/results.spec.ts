@@ -607,8 +607,9 @@ function cutValues(page: Page, table: 'subject-table' | 'hsp-table'): Promise<st
  * a header or a cell of the rows drawn that reaches past the table's box; of these and the columns of
  * numbers, a word of a header that breaks or reaches past its header, a sort mark that is not on the
  * line of its header's last word, and a value that its column cuts. The Descriptions' key columns are
- * the first five (#, Subject ID, Max Score, E value, Per. Ident); the Subject ID column holds 12ch (the
- * caller checks it), and a longer ID ends in an ellipsis.
+ * #, Subject ID, Max Score, E value and Per. Ident, after the check box that every run's rows have; on a
+ * phone the Subject ID column holds 12ch where the mark, #, Max Score and E value leave it room and at
+ * least 8ch otherwise (the callers check it), and a longer ID ends in an ellipsis.
  */
 const keyColumnsCut = (page: Page) => columnsCut(page, 'subject-table', ['order', 'sseqid', 'maxscore', 'evalue', 'pident']);
 async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key: readonly string[]): Promise<string[]> {
@@ -777,9 +778,10 @@ for (const c of PROGRAM_CASES) {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('results-download-menu')).toHaveCount(0);
 
-    // The Descriptions: NCBI's heading and order of columns, the Subject ID last.
+    // The Descriptions: NCBI's heading and order of columns, the check box first and the Subject ID last.
     await expect(page.getByTestId('subject-table').locator('.tool-band h3')).toContainText('Sequences producing significant alignments');
     expect(await page.getByTestId('subject-table').locator('.table-head > *').evaluateAll((cells) => cells.map((cell) => (cell as HTMLElement).dataset['col']))).toEqual([
+      'mark',
       'order',
       'description',
       'maxscore',
@@ -1028,24 +1030,27 @@ for (const c of PROGRAM_CASES) {
     // where its room holds the note with the unit (BLASTX's short subject axis may not).
     const drawnAt = (unit: Unit, other: Unit) => (codon(unit, other) === 3 && toScale ? '(?:; drawn at 3\u00a0nt per aa)?' : '');
     // Where the room is short, the ID is cut with an ellipsis and the unit kept.
-    const subjectTitle = (await titles())[1];
-    const shown = new RegExp(`^Subject (.+) \\((${c.units.subject === 'aa' ? 'aa|kaa' : 'bp|kbp'})${drawnAt(c.units.subject, c.units.query)}\\)$`).exec(subjectTitle);
-    expect(shown, subjectTitle).not.toBeNull();
-    const shownId = shown![1]!;
-    expect(shownId === fields[1] || (shownId.endsWith('…') && fields[1]!.startsWith(shownId.slice(0, -1))), subjectTitle).toBe(true);
+    // The titles of the pair drawn before may still be there: they are read until they are this pair's.
+    await expect(async () => {
+      const subjectTitle = (await titles())[1];
+      const shown = new RegExp(`^Subject (.+) \\((${c.units.subject === 'aa' ? 'aa|kaa' : 'bp|kbp'})${drawnAt(c.units.subject, c.units.query)}\\)$`).exec(subjectTitle);
+      expect(shown, subjectTitle).not.toBeNull();
+      const shownId = shown![1]!;
+      expect(shownId === fields[1] || (shownId.endsWith('…') && fields[1]!.startsWith(shownId.slice(0, -1))), subjectTitle).toBe(true);
+    }).toPass({ timeout: 10_000 });
     if (c.id === 'tblastn') {
       // TBLASTN's pair is to scale at 1280 px, its protein axis drawn at 3 nt per aa, which its title
       // says; on a phone the 120 px minimum changes the scale, and the note says so instead (W4b
       // screen review finding 4).
       await expect(page.getByTestId('dotplot-scale-note')).toHaveCount(0);
-      expect((await titles())[0]).toBe(`Query ${fields[0]} (aa; drawn at 3\u00a0nt per aa)`);
+      await expect.poll(async () => (await titles())[0]).toBe(`Query ${fields[0]} (aa; drawn at 3\u00a0nt per aa)`);
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.getByTestId('dotplot-scale-note')).toBeVisible();
       await expect.poll(async () => (await titles())[0]).toBe(`Query ${fields[0]} (aa)`);
       await page.setViewportSize({ width: 1280, height: 900 });
       await expect(page.getByTestId('dotplot-scale-note')).toHaveCount(0);
     } else {
-      expect((await titles())[0]).toMatch(new RegExp(`^Query ${literal(fields[0]!)} \\((${c.units.query === 'aa' ? 'aa|kaa' : 'bp|kbp'})\\)$`));
+      await expect.poll(async () => (await titles())[0]).toMatch(new RegExp(`^Query ${literal(fields[0]!)} \\((${c.units.query === 'aa' ? 'aa|kaa' : 'bp|kbp'})\\)$`));
     }
 
     // Run details: the run's own command (default outfmt 0) matches Outputs, and nothing marks the run but a development build.
@@ -1911,6 +1916,8 @@ const focusedInRange = (page: Page) =>
     const focus = document.activeElement as HTMLElement | null;
     return `${focus?.dataset['testid'] ?? focus?.tagName}@${focus?.closest('section.range-block')?.getAttribute('data-n') ?? ''}`;
   });
+/** `focusedInRange` of Range `n`'s first button, that of the candidates (`range-add-` and the HSP's label). */
+const addOfRange = (n: number) => new RegExp(`^range-add-[\\w-]+@${n}$`);
 
 // A Range's Try again leaves as it is pressed: the section is read again, and "Reading the alignment…" comes in its
 // place. The focus stays with the Range, on its label, and not on the page's body (WA2-AX-04); Tab goes on to its
@@ -1955,8 +1962,8 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   const ring = (held: HTMLElement) => `${getComputedStyle(held).outlineStyle} ${getComputedStyle(held).outlineOffset}`;
   expect.soft(await label.evaluate(ring), 'the ring of the label that holds the focus').toBe('auto 2px');
   await page.keyboard.press('Tab');
-  // The second Range is the last: its Next Match is disabled.
-  expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toBe('range-previous@2');
+  // The Range's first button is that of the candidates.
+  expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toMatch(addOfRange(2));
   await expect.soft(label, 'the label once the focus moved on').not.toHaveAttribute('tabindex');
   const box = (await label.boundingBox())!;
   await page.mouse.click(box.x + 20, box.y + box.height / 2);
@@ -2284,7 +2291,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(later).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show later pressed, the last Range brought').toBe(`range-label@${shown + 1}`);
   await page.keyboard.press('Tab');
-  expect.soft(await focusedInRange(page), 'Tab after Show later left').toBe(`range-next@${shown + 1}`);
+  expect.soft(await focusedInRange(page), 'Tab after Show later left').toMatch(addOfRange(shown + 1));
 
   // The second subject, and its last Range chosen in the HSP table: the window moves to it. Show earlier, with Space, until
   // the first comes.
@@ -2309,7 +2316,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(earlier).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show earlier pressed, the first Range brought').toBe('range-label@1');
   await page.keyboard.press('Tab');
-  expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
+  expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toMatch(addOfRange(1));
 });
 
 // A press of "Show later matches" or "Show earlier matches" from the keyboard keeps the focused button where it was
@@ -2422,7 +2429,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
       if (press === 1) {
         const scroll = await scrollOf(page);
         await page.keyboard.press('Tab');
-        expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toBe(`range-next@${start + 1}`);
+        expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toMatch(addOfRange(start + 1));
         samePlace(await scrollOf(page), scroll, 'Tab after Show earlier pressed: the page');
         await page.keyboard.press('Shift+Tab');
         expect(await focusedInRange(page)).toBe('alignments-show-earlier@');
@@ -2435,7 +2442,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     expect.soft(Math.abs(label - top), `the first Range's label (${label}) where the button was (${top})`).toBeLessThanOrEqual(tall);
     const scroll = await scrollOf(page);
     await page.keyboard.press('Tab');
-    expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
+    expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toMatch(addOfRange(1));
     samePlace(await scrollOf(page), scroll, 'Tab after Show earlier left: the page');
   });
 
@@ -3041,12 +3048,15 @@ async function openRepeats(page: Page, subjects = 1): Promise<void> {
 /** Where an element's top is in the window. */
 const topIn = async (locator: Locator): Promise<number> => (await locator.boundingBox())!.y;
 /**
- * Where an element's top is drawn in the window: at the px nearest its top in the layout (a device px, at the scale these
- * tests run at). A change above the plot by a fraction of a px leaves it up to a px from its place in the layout, drawn
- * where it was (press-hold.ts's scrollToDraw); before, WebKit drew it a px lower, and each change's fraction was added
- * to the last's: 1.25 px down in the layout (dev run 48221752632; review of #2013, 2026-12-09).
+ * Where a canvas's top is drawn in the window: at the px nearest its top in the layout, in WebKit too, whose pages here have
+ * two device px to a px (a box: drawnBoxTop). A change above the plot by a fraction of a px leaves it up to a px from its
+ * place in the layout, drawn where it was (press-hold.ts's scrollToDraw); before, WebKit drew it a px lower, and each
+ * change's fraction was added to the last's: 1.25 px down in the layout (dev run 48221752632; review of #2013, 2026-12-09).
  */
 const drawnTop = async (locator: Locator): Promise<number> => Math.round(await topIn(locator));
+/** Where a box's top is drawn in the window: at the device px nearest its top in the layout. */
+const drawnBoxTop = (locator: Locator): Promise<number> =>
+  locator.evaluate((element) => Math.round(element.getBoundingClientRect().top * devicePixelRatio) / devicePixelRatio);
 /**
  * Scrolls the page so that `locator`'s top is `y` in the window, to a whole px, which every browser draws at the px nearest
  * the layout (Firefox goes to a fraction of a px too, where it drew a canvas a px off).
@@ -3131,14 +3141,14 @@ test("the table of the HSPs stays under the pointer as its subject's heading com
   await expect(page.getByTestId('detail-heading')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __jobs: unknown[] }).__jobs.length)).toBeGreaterThan(0);
   const rows = page.getByTestId('hsp-list');
-  // The table with its heading is what is kept (HspTable.vue). Its rows are at another fraction of a px: a scroll by whole px
-  // draws the table where it was, and leaves the rows less than a px from where they were.
+  // The table with its heading is what is kept (HspTable.vue). Its rows are at another fraction of a px: a scroll that
+  // keeps the table leaves the rows less than a px from where they were.
   const table = page.getByTestId('hsp-table').getByRole('grid');
   await scrollTopTo(rows, 300);
   const box = (await rows.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + 10);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const before = await drawnTop(table);
+  const before = await drawnBoxTop(table);
   const rowsBefore = await topIn(rows);
   const above = async () => (await rows.boundingBox())!.y - (await page.getByTestId('section-alignments').boundingBox())!.y;
   const height = await above();
@@ -3152,7 +3162,10 @@ test("the table of the HSPs stays under the pointer as its subject's heading com
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect((await above()) - height, 'the heading is higher than the line in its place').toBeGreaterThan(12);
-  expect(await drawnTop(table)).toBe(before);
+  // Drawn where it was, or at the device px next to it: WebKit scrolls by whole px, so after a change of 43.5 px above the
+  // table no scroll draws it closer than half a px. With one device px to a px (Chromium, Firefox) that is where it was.
+  const after = await drawnBoxTop(table);
+  expect(Math.abs(after - before), `the table drawn at ${before} px, then at ${after} px`).toBeLessThanOrEqual(0.5);
   expect(Math.abs((await topIn(rows)) - rowsBefore)).toBeLessThan(1);
 });
 
@@ -3399,7 +3412,7 @@ async function expectFocusLeft(page: Page, prefix: string): Promise<void> {
   expect(id).not.toBe('BODY');
 }
 
-test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys between rows, Enter or Space selects; axe finds nothing in them', async ({
+test('the Descriptions and HSP tables are grids: one row is a Tab stop, with its check box, arrow keys between rows, Enter or Space selects; axe finds nothing in them', async ({
   page,
 }) => {
   // WA2-AX-01 (a Tab stop per row), WA2-AX-02 (rows without a table), WA2-SC-04 (the HSP count).
@@ -3411,20 +3424,36 @@ test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys b
   expect(count).toBeGreaterThanOrEqual(2);
   await expect(grid).toHaveAttribute('aria-rowcount', String(count + 1));
   const columns = await grid.getByRole('columnheader').count();
-  expect(columns).toBe(9);
+  expect(columns).toBe(10);
   for (const [i, row] of (await rows.all()).entries()) {
     await expect(row).toHaveAttribute('aria-rowindex', String(i + 2));
     await expect(row.getByRole('gridcell')).toHaveCount(columns);
   }
 
-  // One Tab stop: from the last sort button to the selected row, and on out of the table.
+  // One row takes the Tab key: from the last sort button to the selected row, its check box, and on out of the table.
   const selected = rows.and(page.locator('[aria-selected="true"]'));
   const first = await subjectIndex(selected);
+  const firstMark = page.getByTestId(`subject-mark-${first}`);
   await page.getByTestId('subject-sort-length').focus();
   await tabForward(page);
   await expect(selected).toBeFocused();
   await tabForward(page);
-  await expectFocusLeft(page, 'subject-row-');
+  await expect(firstMark).toBeFocused();
+  await tabForward(page);
+  await expectFocusLeft(page, 'subject-(row|mark)-');
+  await tabBack(page);
+  await expect(firstMark).toBeFocused();
+  // The arrow keys go from check box to check box; Space marks the row's sequence and does not select the row.
+  await page.keyboard.press('ArrowDown');
+  const secondMark = page.getByTestId(`subject-mark-${await subjectIndex(rows.nth(1))}`);
+  await expect(secondMark).toBeFocused();
+  await page.keyboard.press(' ');
+  await expect(secondMark).toBeChecked();
+  await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press(' ');
+  await expect(secondMark).not.toBeChecked();
+  await page.keyboard.press('ArrowUp');
+  await expect(firstMark).toBeFocused();
   await tabBack(page);
   await expect(selected).toBeFocused();
   // Down moves the focus, not the selection; Enter selects; Home and Space select the first again.
@@ -3636,6 +3665,12 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await expect(byOrder(1100)).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('grid', { name: 'Subjects' })).toHaveAttribute('aria-rowcount', '1101');
   await expect(byOrder(1100)).toHaveAttribute('aria-rowindex', '1101');
+  // The same on a phone.
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(byOrder(1100).locator('[data-field="order"]')).toHaveText('1100');
+  await expect.poll(() => cutValues(page, 'subject-table')).toEqual([]);
+  await page.setViewportSize(desktop);
 
   // The list scrolled to rows 500 to 509, the Dot Plot and back, the selection unchanged: the same rows.
   await list.evaluate((element) => (element.scrollTop = 499 * 28));
@@ -3767,6 +3802,50 @@ test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, a
       await button.click();
       await expect(button.locator('..')).toHaveAttribute('aria-sort', sort);
       expect(await columnsCut(page, 'hsp-table', []), `${width} px, sorted by ${key}`).toEqual([]);
+    }
+  }
+});
+
+test('phones: the Descriptions show the E value without a sideways scroll, whatever the width of the letters', async ({ page }) => {
+  const c = PROGRAM_CASES.find((programCase) => programCase.id === 'blastn')!;
+  await openFiles(page, 'query', [{ name: basename(c.query), text: fasta(c.query) }]);
+  await openFiles(page, 'subject', [{ name: basename(c.subject), text: fasta(c.subject) }]);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await show(page, 'hits');
+  const scroll = tableLocator(page, 'subject-table').locator('.table-scroll');
+  // The width of "0" (1ch) is 8.0 px or 8.28 px here, by whether the browser rounds it to whole pixels.
+  for (const [width, letters] of [[390, [7, 8, 8.28, 9, 9.5]], [360, [7, 8, 8.28, 8.5]]] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const letter of letters) {
+      const one = await scroll.evaluate((element, wanted) => {
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;width:100ch';
+        // The browser may round the letter's width: the largest type size whose letter is no wider than the one wanted.
+        const ch = () => {
+          element.append(probe);
+          const one = probe.getBoundingClientRect().width / 100;
+          probe.remove();
+          return one;
+        };
+        element.style.fontSize = '20px';
+        for (let size = (20 * wanted) / ch() + 0.5; size > 8; size -= 0.05) {
+          element.style.fontSize = `${size}px`;
+          if (ch() <= wanted) break;
+        }
+        return ch();
+      }, letter);
+      // #, Max Score and E value are as wide as their values in the new type once the table has measured them again:
+      // useColumnWidths looks at its samples' new sizes in the animation callbacks of the frame after they changed, so
+      // the third frame from here has the new widths.
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+      const subject = await scroll.evaluate(
+        (element, one) => element.querySelector('.table-row [data-field="sseqid"]')!.getBoundingClientRect().width / one,
+        one,
+      );
+      const at = `${width} px, 1ch = ${letter} px`;
+      expect((await columnsInView(page, 'subject-table')).slice(0, 5), at).toEqual(['mark', 'order', 'sseqid', 'maxscore', 'evalue']);
+      expect(subject, `${at}: Subject`).toBeGreaterThan(7.95);
     }
   }
 });
@@ -4006,7 +4085,7 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
   await expectNoSideScroll(page, 'descriptions');
 
   // The key values first; the tables say that they scroll sideways.
-  expect((await columnsInView(page, 'subject-table')).slice(0, 4)).toEqual(['order', 'sseqid', 'maxscore', 'evalue']);
+  expect((await columnsInView(page, 'subject-table')).slice(0, 5)).toEqual(['mark', 'order', 'sseqid', 'maxscore', 'evalue']);
   // The Subject column is at least 12ch wide, so that IDs with a common prefix stay apart.
   const subjectWidth = await page
     .getByTestId('subject-table')

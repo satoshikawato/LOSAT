@@ -96,8 +96,8 @@ pub(crate) fn is_taxdb_file(path: &[u8]) -> bool {
 // `Q-D23=A`). The command line (`report::log_inputs`) and LOSAT Web's receiver
 // (`web_adapter::search_database_read_files`, `report::log_inputs::tool_read_files` and
 // `tool_database_files`) read a name against the taxonomy files that the run checks or opens (line
-// WQA D35, WQA DECISIONS 62), as the native open trace shows them: every run that searches or reads
-// the sequences of a database looks for `taxdb.bti` along its search path whatever its report (a
+// WQA D35, WQA DECISIONS 62), as the native open trace shows them: every run that loads the
+// subjects of a database or reads its sequences looks for `taxdb.bti` along its search path (a
 // `-logfile taxdb.bti` would be found first, in the working directory, in place of the user's
 // database), and so does a search whose report looks every taxid up without a database.
 /// The taxonomy files that a run of `db_use`, whose databases' reading reads of them `database`
@@ -353,7 +353,7 @@ impl TaxDb {
     }
 
     /// Whether NCBI treats the database as missing (`IsMissingTaxInfo`): every lookup finds nothing.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn is_missing(&self) -> bool {
         self.files.is_none()
     }
@@ -777,9 +777,10 @@ pub struct LazyTaxDb {
     files: std::sync::Arc<TaxDbFiles>,
     /// Whether a lookup ([`LazyTaxDb::open`], [`LazyTaxDb::names`], [`LazyTaxDb::lookup`]) has
     /// taken the texts of opening since the handle was made or restarted
-    /// ([`LazyTaxDb::restart`]). The reads that are no lookup of NCBI's ([`LazyTaxDb::database`],
-    /// and every read of the shared files, [`TaxDbFiles::database`]) open the database without
-    /// taking them, so they stay for the first lookup.
+    /// ([`LazyTaxDb::restart`]), in the run whose state the handle holds
+    /// ([`LazyTaxDb::swap_handed`]). The reads that are no lookup of NCBI's
+    /// ([`LazyTaxDb::database`], and every read of the shared files, [`TaxDbFiles::database`]) open
+    /// the database without taking them, so they stay for the first lookup.
     handed: std::sync::atomic::AtomicBool,
 }
 
@@ -806,6 +807,15 @@ impl LazyTaxDb {
     pub fn restart(&self) {
         self.handed
             .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a lookup of this handle's run has taken the texts of opening, swapped with `handed`,
+    /// that of another run of the same search over the same files (NCBI's run alone of the formats
+    /// of another answer, `algorithm::common::database::TaxdbRun::as_answer_run`): from here on the
+    /// next lookup takes them unless `handed`.
+    pub fn swap_handed(&self, handed: bool) -> bool {
+        self.handed
+            .swap(handed, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Opens the database if no reader of its files has (`CTaxDBFileInfo`, at the first

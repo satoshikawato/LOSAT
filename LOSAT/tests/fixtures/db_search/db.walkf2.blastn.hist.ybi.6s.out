@@ -1,0 +1,4 @@
+qi1	gb|AAA00002.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	0.0
+qih	gb|AAA00002.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	0.0
+qih	pdb|1ABC| 	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	2.00e-128
+qh	pdb|1ABC| 	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	7.06e-129

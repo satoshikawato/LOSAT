@@ -19,7 +19,7 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeFileDownloader, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { newRuns } from './support/runs';
 import { settle } from './support/wait';
@@ -57,6 +57,7 @@ function setup(
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });
@@ -815,16 +816,22 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
 describe('the remedy', () => {
   it('ends the message as a sentence, and says what a reload loses', () => {
     expect(withRemedy(SERIAL)).toBe(`${SERIAL}. Reload the page.`);
-    expect(withRemedy('The part of LOSAT that keeps the results stopped.', true)).toBe(
+    expect(withRemedy('The part of LOSAT that keeps the results stopped.', { resultsHeld: false, candidatesHeld: false })).toBe(
+      'The part of LOSAT that keeps the results stopped. Reload the page.',
+    );
+    expect(withRemedy('The part of LOSAT that keeps the results stopped.', { resultsHeld: true, candidatesHeld: false })).toBe(
       'The part of LOSAT that keeps the results stopped. Reload the page; the results of this session are then lost.',
+    );
+    expect(withRemedy('The part of LOSAT that keeps the results stopped.', { resultsHeld: true, candidatesHeld: true })).toBe(
+      'The part of LOSAT that keeps the results stopped. Reload the page; the results, candidates and notes of this session are then lost.',
     );
   });
 
   it('comes after a first step that costs nothing, when there is one', () => {
-    expect(withRemedy('It could not be loaded', false, 'Press it again.')).toBe(
+    expect(withRemedy('It could not be loaded', undefined, 'Press it again.')).toBe(
       'It could not be loaded. Press it again. If that does not help, reload the page.',
     );
-    expect(withRemedy('It could not be loaded', true, 'Press it again.')).toBe(
+    expect(withRemedy('It could not be loaded', { resultsHeld: true, candidatesHeld: false }, 'Press it again.')).toBe(
       'It could not be loaded. Press it again. If that does not help, reload the page; the results of this session are then lost.',
     );
   });

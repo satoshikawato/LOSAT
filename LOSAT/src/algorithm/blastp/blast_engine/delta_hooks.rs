@@ -58,6 +58,9 @@ pub(crate) struct DeltaRun {
     /// (`open_shown_database`: `-rpsdb` does not name `-db`), which it asks before `-db`'s
     /// (`DeltaRun::scope_domain`).
     own_loader: std::sync::atomic::AtomicBool,
+    /// Whether the run looks the names of its subjects' taxids up (`looks_tax_names_up`), which the
+    /// domain database does with `-show_domain_hits` (`open_side`).
+    looks_tax_names_up: std::sync::atomic::AtomicBool,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -303,12 +306,16 @@ impl DeltaRun {
             shown_database: Mutex::new(None),
             shown_scope_cerr: Arc::default(),
             own_loader: std::sync::atomic::AtomicBool::new(false),
+            looks_tax_names_up: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    /// The application's settings, given by the command line before the first domain search.
-    pub(super) fn set_settings(&self, settings: ApplicationSettings) {
+    /// The application's settings and whether the run looks the names of its subjects' taxids up
+    /// (`looks_tax_names_up`), given by the command line before the first domain search.
+    pub(super) fn set_settings(&self, settings: ApplicationSettings, looks_tax_names_up: bool) {
         *self.settings.lock().expect("deltablast's settings") = Some(settings);
+        self.looks_tax_names_up
+            .store(looks_tax_names_up, std::sync::atomic::Ordering::Relaxed);
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
@@ -487,8 +494,9 @@ impl DeltaRun {
         &self,
         diagnostics: &mut (dyn std::io::Write + Send),
         archive: Option<&crate::report::archive::ArchiveHandle>,
+        main_database: Option<&database::BlastpDatabase>,
     ) -> Result<()> {
-        let _ = self.side(diagnostics, archive)?;
+        let _ = self.side(diagnostics, archive, main_database)?;
         Ok(())
     }
 
@@ -520,8 +528,9 @@ impl DeltaRun {
         ),
         stop: bool,
         diagnostics: &mut (dyn std::io::Write + Send),
+        main_database: Option<&database::BlastpDatabase>,
     ) -> Result<()> {
-        let side = self.side(&mut *diagnostics, args.archive.as_ref())?;
+        let side = self.side(&mut *diagnostics, args.archive.as_ref(), main_database)?;
         if !stop && !side.several_volumes() {
             return Ok(());
         }
@@ -535,6 +544,7 @@ impl DeltaRun {
         &self,
         diagnostics: &mut (dyn std::io::Write + Send),
         archive: Option<&crate::report::archive::ArchiveHandle>,
+        main_database: Option<&database::BlastpDatabase>,
     ) -> Result<Arc<DomainSide>> {
         let mut side = self.side.lock().expect("deltablast's domain database");
         if let Some(side) = side.as_ref() {
@@ -548,7 +558,7 @@ impl DeltaRun {
             .ok_or_else(|| {
                 anyhow!("LOSAT internal error: deltablast has no application settings")
             })?;
-        let opened = Arc::new(self.open_side(&settings, diagnostics, archive)?);
+        let opened = Arc::new(self.open_side(&settings, diagnostics, archive, main_database)?);
         *side = Some(Arc::clone(&opened));
         Ok(opened)
     }
@@ -560,6 +570,7 @@ impl DeltaRun {
         settings: &ApplicationSettings,
         diagnostics: &mut (dyn std::io::Write + Send),
         archive: Option<&crate::report::archive::ArchiveHandle>,
+        main_database: Option<&database::BlastpDatabase>,
     ) -> Result<DomainSide> {
         // deltablast made the domain search's arguments (`DeltaOptions::domain`). A threshold of 0
         // or less is NCBI's options error of the domain search, which comes after the domain
@@ -581,11 +592,30 @@ impl DeltaRun {
             other_outfmts: &[],
             html_posts: None,
         };
-        let database =
+        let mut database =
             open_search_database(&args, &mut resolved, None, settings, &mut outputs, archive)?
                 .ok_or_else(|| {
                     anyhow!("LOSAT internal error: deltablast opened no domain database")
-                })?;
+                })?
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259,360-380
+                // The run's rule in place of that of a call without formats: `-show_domain_hits`
+                // puts the domain database in the scope, whose loader then looks names up where a
+                // report, a prefetch or a PSSM of the run loads a subject; without it no loader
+                // reads the domain database.
+                .reading_tax_names(
+                    self.options.show_domain_hits
+                        && self
+                            .looks_tax_names_up
+                            .load(std::sync::atomic::Ordering::Relaxed),
+                );
+        // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:307-308
+        // NCBI's warning of a UTF8String header comes once per process, of `-db`'s reads or of
+        // the domain database's (the domain search's, a domain section's): the two databases have
+        // one state of it from here (`SeqDb::share_utf8_post_of`; WQA walk F2, BATCH_SIZE=1 with
+        // `-db`'s post in a batch before the domain search's).
+        if let Some(main) = main_database {
+            database.share_utf8_post_of(main);
+        }
         // The domain search makes no formatter and is opened after the prolog (its first round):
         // its names are opened again at its opening, without their lines
         // (`BlastpDatabase::open_names_without_formatter`), and its database's headers are read
@@ -626,7 +656,7 @@ impl DeltaRun {
         archive: Option<&crate::report::archive::ArchiveHandle>,
         main_database: Option<&database::BlastpDatabase>,
     ) -> Result<(Vec<CddDomains>, Vec<(usize, ContextEffLengths)>)> {
-        let side = self.side(&mut *diagnostics, archive)?;
+        let side = self.side(&mut *diagnostics, archive, main_database)?;
         // NCBI's process has one taxonomy database (`static CTaxDBFileInfo`): the domain
         // database's lookups use `-db`'s, so its texts of opening come once (review 1 of line DBID
         // item dlz, S2).
@@ -698,7 +728,8 @@ impl DeltaRun {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:267-275
         // `CDeltaBlast::x_FindDomainHits` builds Seq-aligns for the domain search and reads each
         // hit profile's header from `-rpsdb` before building any query's PSSM, posting NCBI's
-        // UTF8String warning once per process under `[deltablast]` (and into the archive).
+        // UTF8String warning once per process under `[deltablast]` (and into the archive): not
+        // where `-db`'s reads posted it, whose state the domain database shares (`open_side`).
         let seqdb = side.database.seqdb();
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
         // The domain search's database (`-rpsdb`, opened at the run's first domain search,
@@ -714,9 +745,7 @@ impl DeltaRun {
             crate::report::diag_log::Posts::cerr(seqdb.take_search_cerr())
                 .write(&mut *diagnostics, archive)?;
         }
-        let already_posted =
-            seqdb.utf8_posted() || main_database.is_some_and(|db| db.seqdb().utf8_posted());
-        if !already_posted {
+        if !seqdb.utf8_posted() {
             'utf8: for domain in &domains {
                 let Some(list) = domain.list.as_ref() else {
                     continue;
@@ -731,9 +760,6 @@ impl DeltaRun {
                             crate::seqid::ber::utf8_string_warning(Some("deltablast"), &path),
                         );
                         posts.write(&mut *diagnostics, archive)?;
-                        if let Some(main_db) = main_database {
-                            let _ = main_db.seqdb().take_utf8_post();
-                        }
                         break 'utf8;
                     }
                 }

@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img">
+<title>Each BLAST+ thread runs a complete search of its own, LOSAT threads share one search</title>
+<style>
+text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;font-size:13px;fill:#334155}
+.h{font-size:17px;font-weight:700}.b{font-size:14px;font-weight:700}.m{fill:#5B6B82}.c{font-family:"Courier New","Liberation Mono",monospace;font-weight:700}
+.bg{fill:#FFFFFF;stroke:#CBD5E1}.p{fill:#F4F6F9}.box{fill:#FFFFFF;stroke:#94A3B8}
+.e{fill:#FFFFFF;stroke:#CBD5E1;stroke-width:.8}.d{fill:none;stroke:#94A3B8;stroke-dasharray:4 3}
+.n1{fill:#CBD5E1}.n2{fill:#94A3B8}.n3{fill:#475569}.nt{fill:#334155}.ns{fill:none;stroke:#475569;stroke-width:1.6}
+.l1{fill:#F9CDBD}.l2{fill:#EE9A7A}.l3{fill:#D94E1F}.lt{fill:#B93E14}.ls{fill:none;stroke:#D94E1F;stroke-width:1.6}
+.t{fill:#475569}.k{fill:#0F172A}.inv{fill:#FFFFFF;font-weight:700}.thin{stroke-width:.9}.o{paint-order:stroke;stroke:#F4F6F9;stroke-width:7px}
+@media (prefers-color-scheme:dark){
+text{fill:#CBD5E1}.m{fill:#94A3B8}
+.bg{fill:#0F1117;stroke:#334155}.p{fill:#181D28}.box{fill:#0F1117;stroke:#64748B}
+.e{fill:#0F1117;stroke:#3A465A}.d{stroke:#64748B}
+.n1{fill:#3F4C61}.n2{fill:#64748B}.n3{fill:#B6C2D3}.nt{fill:#E2E8F0}.ns{stroke:#B6C2D3}
+.l1{fill:#5E2E1C}.l2{fill:#A34C29}.l3{fill:#F27441}.lt{fill:#F58A5E}.ls{stroke:#F27441}
+.t{fill:#7C93B8}.k{fill:#F8FAFC}.inv{fill:#0F1117}.o{stroke:#181D28}}
+</style>
+<defs><marker id="an" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="n3" d="M0 0L8 4L0 8z"/></marker><marker id="al" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="l3" d="M0 0L8 4L0 8z"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="759" height="299" rx="8"/>
+<rect class="p" x="20" y="16" width="348" height="268" rx="6"/>
+<text class="h nt" x="34" y="41">BLAST+</text>
+<rect class="p" x="392" y="16" width="348" height="268" rx="6"/>
+<text class="h lt" x="406" y="41">LOSAT</text>
+<rect class="n3" x="34" y="56" width="74" height="24" rx="12"/>
+<text class="inv" x="71" y="72.5" text-anchor="middle">thread 1</text>
+<path class="ns" d="M71 81V96" marker-end="url(#an)"/>
+<rect class="n3" x="116" y="56" width="74" height="24" rx="12"/>
+<text class="inv" x="153" y="72.5" text-anchor="middle">thread 2</text>
+<path class="ns" d="M153 81V96" marker-end="url(#an)"/>
+<rect class="n3" x="198" y="56" width="74" height="24" rx="12"/>
+<text class="inv" x="235" y="72.5" text-anchor="middle">thread 3</text>
+<path class="ns" d="M235 81V96" marker-end="url(#an)"/>
+<rect class="n3" x="280" y="56" width="74" height="24" rx="12"/>
+<text class="inv" x="317" y="72.5" text-anchor="middle">thread 4</text>
+<path class="ns" d="M317 81V96" marker-end="url(#an)"/>
+<rect class="box" x="34" y="101" width="74" height="118" rx="4"/>
+<rect class="n1" x="40" y="108" width="62" height="30" rx="3"/>
+<text x="71" y="127.5" text-anchor="middle">reads 1</text>
+<rect class="n1" x="40" y="144" width="62" height="30" rx="3"/>
+<text x="71" y="163.5" text-anchor="middle">table</text>
+<rect class="n1" x="40" y="180" width="62" height="30" rx="3"/>
+<text x="71" y="199.5" text-anchor="middle">results</text>
+<rect class="box" x="116" y="101" width="74" height="118" rx="4"/>
+<rect class="n1" x="122" y="108" width="62" height="30" rx="3"/>
+<text x="153" y="127.5" text-anchor="middle">reads 2</text>
+<rect class="n1" x="122" y="144" width="62" height="30" rx="3"/>
+<text x="153" y="163.5" text-anchor="middle">table</text>
+<rect class="n1" x="122" y="180" width="62" height="30" rx="3"/>
+<text x="153" y="199.5" text-anchor="middle">results</text>
+<rect class="box" x="198" y="101" width="74" height="118" rx="4"/>
+<rect class="n1" x="204" y="108" width="62" height="30" rx="3"/>
+<text x="235" y="127.5" text-anchor="middle">reads 3</text>
+<rect class="n1" x="204" y="144" width="62" height="30" rx="3"/>
+<text x="235" y="163.5" text-anchor="middle">table</text>
+<rect class="n1" x="204" y="180" width="62" height="30" rx="3"/>
+<text x="235" y="199.5" text-anchor="middle">results</text>
+<rect class="box" x="280" y="101" width="74" height="118" rx="4"/>
+<rect class="n1" x="286" y="108" width="62" height="30" rx="3"/>
+<text x="317" y="127.5" text-anchor="middle">reads 4</text>
+<rect class="n1" x="286" y="144" width="62" height="30" rx="3"/>
+<text x="317" y="163.5" text-anchor="middle">table</text>
+<rect class="n1" x="286" y="180" width="62" height="30" rx="3"/>
+<text x="317" y="199.5" text-anchor="middle">results</text>
+<text class="b nt" x="34" y="246">a complete search in every thread</text>
+<text x="34" y="265">16 threads: up to 16 of these at once</text>
+<rect class="l3" x="406" y="56" width="74" height="24" rx="12"/>
+<text class="inv" x="443" y="72.5" text-anchor="middle">thread 1</text>
+<path class="ls" d="M443 81V96" marker-end="url(#al)"/>
+<rect class="l3" x="488" y="56" width="74" height="24" rx="12"/>
+<text class="inv" x="525" y="72.5" text-anchor="middle">thread 2</text>
+<path class="ls" d="M525 81V96" marker-end="url(#al)"/>
+<rect class="l3" x="570" y="56" width="74" height="24" rx="12"/>
+<text class="inv" x="607" y="72.5" text-anchor="middle">thread 3</text>
+<path class="ls" d="M607 81V96" marker-end="url(#al)"/>
+<rect class="l3" x="652" y="56" width="74" height="24" rx="12"/>
+<text class="inv" x="689" y="72.5" text-anchor="middle">thread 4</text>
+<path class="ls" d="M689 81V96" marker-end="url(#al)"/>
+<rect class="box" x="406" y="101" width="320" height="118" rx="4"/>
+<rect class="l1" x="412" y="108" width="308" height="30" rx="3"/>
+<text x="566" y="127.5" text-anchor="middle">one batch of reads</text>
+<rect class="l1" x="412" y="144" width="308" height="30" rx="3"/>
+<text x="566" y="163.5" text-anchor="middle">table</text>
+<rect class="l1" x="412" y="180" width="308" height="30" rx="3"/>
+<text x="566" y="199.5" text-anchor="middle">results, written and dropped batch by batch</text>
+<text class="b lt" x="406" y="246">one search for all threads</text>
+<text x="406" y="265">16 threads: still one of these</text>
+</svg>

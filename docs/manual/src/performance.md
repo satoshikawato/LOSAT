@@ -10,6 +10,8 @@ LOSAT writes the output of NCBI BLAST+ 2.17.0, apart from [listed differences](d
 
 Inputs, commands and tables: [v0.2.0 benchmark report](https://github.com/satoshikawato/LOSAT/blob/main/benchmarks/v0.2.0/README.md). LOSAT v0.1.0 against v0.2.0: [Coming from LOSAT v0.1.0](from-losat-v0-1.md).
 
+[Why LOSAT is faster and uses less memory](why-faster.md) explains the causes and names the searches where LOSAT is not ahead.
+
 ## How the numbers were measured
 
 LOSAT v0.2.0 (`6739af03d`), BLAST+ 2.17.0 and NCBI `rpsbproc` 0.5.1 ran on a Linux computer with two Intel Xeon Gold 6338 processors (64 cores), in turn on the same cores; the report names the exceptions.
@@ -20,8 +22,10 @@ BLAST+ maps database files into memory, so its peak memory includes database pag
 
 ## Speed and memory by program
 
-<img class="figure-for-light" src="images/fig1_suite_overview.png" alt="Speedup and peak memory of LOSAT versus BLAST+ in 126 searches grouped by mode, and in makeblastdb and rpsbproc" width="100%">
-<img class="figure-for-dark" src="images/fig1_suite_overview_dark.png" alt="Speedup and peak memory of LOSAT versus BLAST+ in 126 searches grouped by mode, and in makeblastdb and rpsbproc" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/fig1_suite_overview_dark.png">
+  <img src="images/fig1_suite_overview.png" alt="Speedup and peak memory of LOSAT versus BLAST+ in 126 searches grouped by mode, and in makeblastdb and rpsbproc" width="100%">
+</picture>
 
 **Figure 1.** Speed and peak memory of LOSAT `6739af03d` compared with BLAST+ 2.17.0 in 126 searches at 16 threads, grouped by mode (number of searches in parentheses), and in `makeblastdb` and `rpsbproc` at 1 thread. **a**, Speedup, faster to the right; the line at `1×` is BLAST+'s speed. **b**, LOSAT's peak memory as a share of BLAST+'s, the line at 100%. A point is one search and the tick the mode's median, also written on the right; the utilities' rows give their own value there. Values beside points mark the search that was slower than BLAST+ and the two that used more memory.
 
@@ -66,8 +70,10 @@ With 2,000 simulated 250-nt reads against *E. coli* MG1655, LOSAT was faster in 
 
 Many tools call BLAST+ programs by name. Once the names made by `losat --install-shims` come first on `PATH`, they run LOSAT unchanged ([Coming from NCBI BLAST+](from-ncbi-blast.md)).
 
-<img class="figure-for-light" src="images/fig2_real_pipelines.png" alt="Run time and peak memory of published tools with LOSAT as a share of the same runs with BLAST+" width="100%">
-<img class="figure-for-dark" src="images/fig2_real_pipelines_dark.png" alt="Run time and peak memory of published tools with LOSAT as a share of the same runs with BLAST+" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/fig2_real_pipelines_dark.png">
+  <img src="images/fig2_real_pipelines.png" alt="Run time and peak memory of published tools with LOSAT as a share of the same runs with BLAST+" width="100%">
+</picture>
 
 **Figure 2.** Time and peak memory of 14 published tools in 21 complete runs with LOSAT `6739af03d`, as a share of the same runs with BLAST+ 2.17.0. **a**, Time of the whole run: the grey bar is the BLAST+ run (100%); in the LOSAT run's bar, the right part (strong orange) is time inside BLAST calls and the left part (muted) the rest of the tool. Beside it stand the speedup and both times, BLAST+ → LOSAT. **b**, Peak memory; the line at 100% is the BLAST+ run's. Tools in bold ran on full-size data, the others on their own test data.
 
@@ -111,8 +117,10 @@ BLAST+ lowers `-num_threads` to the number of CPUs with a warning; LOSAT does ne
 
 With 16 threads instead of 1, LOSAT ran 11× (`psiblast`) to 16× (`megablast`) faster, and BLAST+ 4.1× to 17×, in 9 standard searches. The two programs scaled alike in six of them; BLAST+ fell behind in `tblastn` (4.1× against 16×, Figure 3**c**), `rpsblast` (7.0× against 14×) and `rpstblastn` (7.2× against 16×). At equal thread counts, LOSAT was 1.2× to 85× faster than BLAST+ in the 9 searches.
 
-<img class="figure-for-light" src="images/fig3_scaling.png" alt="LOSAT and BLAST+ wall time and peak memory across database size, number of queries, and threads" width="100%">
-<img class="figure-for-dark" src="images/fig3_scaling_dark.png" alt="LOSAT and BLAST+ wall time and peak memory across database size, number of queries, and threads" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/fig3_scaling_dark.png">
+  <img src="images/fig3_scaling.png" alt="LOSAT and BLAST+ wall time and peak memory across database size, number of queries, and threads" width="100%">
+</picture>
 
 **Figure 3.** Wall time (top) and peak memory (bottom) of LOSAT `6739af03d` (orange, filled) and BLAST+ 2.17.0 (grey, open, dashed), warm, on log scales. In the memory panels, points and lines show private memory (`RssAnon`), which the system cannot drop, and the band above them reaches up to peak memory (`max RSS`); for BLAST+ the band is mostly database pages that it maps and the system can drop. **a**, Database size at 16 threads: lines join parts of one database, from 1/128 to all of it, `ref_prok_rep_genomes` in `megablast` (circles) and UniRef50 in `blastp` (diamonds); `core_nt` in `megablast` is a database of its own. **b**, Number of queries at 16 threads in the same two modes. **c**, 1 to 16 threads in `blastp` and `tblastn` (triangles).
 
@@ -124,8 +132,10 @@ In `megablast`, `blastp` and `blastx`, private memory grows little with the data
 
 Under a hard Linux memory limit with no swap (Figure 7), LOSAT kept 16 threads on the whole query down to 0.5 GiB on 1M reads (`megablast`) and zebrafish (`tblastn`), and down to 1 GiB on 10M reads. BLAST+ had to drop threads or split the query there (LOSAT 2.1× to 22× faster). On large mapped databases (`ref_prok_rep_genomes`, `core_nt`), both kept 16 threads (LOSAT 2.3× to 3.2× faster). On GRCh38 `tblastn`, LOSAT was stopped at 0.5 GiB (1 to 16 threads) and used 4 threads at 1 GiB (BLAST+: 2). On many protein queries (`blastp-fast`, 23,879 proteins vs Swiss-Prot), LOSAT needed more memory and did not finish the whole query at 1 or 2 GiB (killed at every thread count), while BLAST+ finished at 16 threads without splitting. At 4 GiB, the next limit tried, LOSAT finished the whole query at 16 threads. In ten parts, it finished at 16 threads at 1 and 2 GiB, 3.8× faster than BLAST+ ([Under a memory limit](https://github.com/satoshikawato/LOSAT/blob/main/benchmarks/v0.2.0/README.md#7-under-a-memory-limit-figure-7)).
 
-<img class="figure-for-light" src="images/fig7_memory_limit.png" alt="Wall time of LOSAT and BLAST+ under hard memory limits in seven searches, and private memory at 1×, 10× and 100× queries" width="100%">
-<img class="figure-for-dark" src="images/fig7_memory_limit_dark.png" alt="Wall time of LOSAT and BLAST+ under hard memory limits in seven searches, and private memory at 1×, 10× and 100× queries" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/fig7_memory_limit_dark.png">
+  <img src="images/fig7_memory_limit.png" alt="Wall time of LOSAT and BLAST+ under hard memory limits in seven searches, and private memory at 1×, 10× and 100× queries" width="100%">
+</picture>
 
 **Figure 7.** Wall time under a hard memory limit (**a**–**g**) and private memory as query count grows (**h**) for LOSAT `6739af03d` (orange, filled) and BLAST+ 2.17.0 (grey, open, dashed), on log scales. In **a**–**g**, each point is the fastest setting that finished (16 threads on the whole query unless marked otherwise: "8 thr" is threads, "10 parts" or "100 parts" is the query split into that many parts run one after the other, "none" is no limit); lines join tested limits that finished. In **g**, LOSAT's points at 1 and 2 GiB are split runs; the whole query was killed there. A cross (×) in the bottom band marks a limit where every setting tried was stopped by the memory limit. A limit without any mark was not tried. **h**, Peak private memory (`RssAnon`) of the warm 16-thread runs from Figure 3**b** at 1×, 10× and 100× queries (1× = 100,000 reads in `megablast`, 100 proteins in `blastp`).
 
@@ -135,8 +145,10 @@ Across the 21 published-tool runs of Figure 2 under the same kind of hard memory
 
 LOSAT is made to give BLAST+'s result: the same options, scores, E-values, hits and [output formats](output-formats.md). DIAMOND, MMseqs2 and vsearch use methods of their own, made for speed on many queries, and report fewer or other hits.
 
-<img class="figure-for-light" src="images/fig4_vs_heuristics.png" alt="LOSAT, BLAST+, DIAMOND and MMseqs2 on SCOPe40 and UniRef50" width="100%">
-<img class="figure-for-dark" src="images/fig4_vs_heuristics_dark.png" alt="LOSAT, BLAST+, DIAMOND and MMseqs2 on SCOPe40 and UniRef50" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/fig4_vs_heuristics_dark.png">
+  <img src="images/fig4_vs_heuristics.png" alt="LOSAT, BLAST+, DIAMOND and MMseqs2 on SCOPe40 and UniRef50" width="100%">
+</picture>
 
 **Figure 4.** LOSAT `6739af03d` (orange circles), BLAST+ 2.17.0 (grey squares), DIAMOND 2.2.9 (blue triangles) and MMseqs2 20.ae60e (purple diamonds) at 32 threads. **a**, SCOPe40: more sensitive (AUC1) to the right, faster per query upwards. Dotted lines join LOSAT to BLAST+ in the same mode. A point joined to a faint one ran 200,000 queries or more, and the faint point is the same setting on 10,000, the number of all other points; "indexed" is `-s 7.5` with a precomputed index, "max-seqs 100k" `-s 7.5 --max-seqs 100000`. **b**, UniRef50 with 1,000 queries: time, peak memory and, on the right, the share of BLAST+ `blastp`'s hits found.
 
@@ -174,10 +186,12 @@ Choose DIAMOND or MMseqs2 for very many protein queries, or vsearch where your a
 
 ## WebAssembly
 
-The serial build (`wasm32-wasip1`) writes the same bytes as the native Linux x64 program, so it matches BLAST+ 2.17.0 on the release test set apart from the version line. The threaded build (`wasm32-wasip1-threads`) takes `-num_threads`; it is tested in CI, but the release does not claim BLAST+'s output for it ([Platforms and WebAssembly](platforms.md)). Both are slower than native LOSAT, partly because WebAssembly's vector instructions are narrower; WebAssembly `tblastx` gains little from threads.
+The serial build (`wasm32-wasip1`) writes the same bytes as the native Linux x64 program, so it matches BLAST+ 2.17.0 on the release test set apart from the version line. The threaded build (`wasm32-wasip1-threads`) takes `-num_threads`; it is tested in CI, but the release does not claim BLAST+'s output for it ([Platforms and WebAssembly](platforms.md)). Both are slower than native LOSAT, partly because WebAssembly's vector instructions are narrower; WebAssembly `tblastx` gains little from threads. In Node.js, the threaded build also starts from a memory floor that grows with threads, so small searches can use more memory than native BLAST+ ([WebAssembly memory in Node.js](differences.md#webassembly-memory-in-nodejs)).
 
-<img class="figure-for-light" src="images/fig5_webassembly.png" alt="Wall time and peak memory of native LOSAT, WebAssembly LOSAT, and BLAST+ at 16 threads" width="100%">
-<img class="figure-for-dark" src="images/fig5_webassembly_dark.png" alt="Wall time and peak memory of native LOSAT, WebAssembly LOSAT, and BLAST+ at 16 threads" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/fig5_webassembly_dark.png">
+  <img src="images/fig5_webassembly.png" alt="Wall time and peak memory of native LOSAT, WebAssembly LOSAT, and BLAST+ at 16 threads" width="100%">
+</picture>
 
 **Figure 5.** Time (**a**) and peak memory (**b**) at 16 threads of LOSAT in WebAssembly (`wasm32-wasip1-threads` in Node.js, teal triangles), native LOSAT (orange circles), both build `6739af03d`, and native BLAST+ 2.17.0 (grey squares) in 9 of the standard searches; log scales, better to the left. The percentages are WebAssembly's speed as a share of native LOSAT's.
 

@@ -68,6 +68,75 @@ fn the_domain_search_reads_the_runs_old_fsc() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259,360-380
+/// Line WQA D35, item E2: the domain database, whose search is a call without formats, looks for
+/// `taxdb.bti` where `-show_domain_hits` puts it in the run's scope and the run itself looks names
+/// up (the rule that `-logfile`'s refusal asks, `DbUse::opened_by`); a run that finds the file
+/// where the refusal says that it looks for none would read its own log.
+#[test]
+fn the_domain_database_looks_names_up_with_shown_domain_hits_where_the_run_does() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let rpsdb = tests.join("db_search/delta/deltatest");
+    let settings = crate::blastinput::ncbi_environment::ApplicationSettings {
+        blastdb: Some(
+            tests
+                .join("seqdb/taxdb/good")
+                .to_str()
+                .unwrap()
+                .as_bytes()
+                .to_vec(),
+        ),
+        ..Default::default()
+    };
+    for (outfmt, extra, found) in [
+        ("0", &["-show_domain_hits"][..], true),
+        ("6", &["-show_domain_hits"], true),
+        ("8", &["-show_domain_hits"], false),
+        ("9", &["-show_domain_hits"], false),
+        ("11", &["-show_domain_hits"], false),
+        ("12", &["-show_domain_hits"], false),
+        ("8", &["-show_domain_hits", "-num_iterations", "2"], true),
+        ("0", &[], false),
+        ("8", &["-num_iterations", "2"], false),
+    ] {
+        let mut argv = vec!["losat", "deltablast", "-query", "q.faa", "-db", "d"];
+        argv.extend(["-rpsdb", rpsdb.to_str().unwrap(), "-outfmt", outfmt]);
+        argv.extend_from_slice(extra);
+        let label = format!("-outfmt {outfmt} {extra:?}");
+        let args = match crate::cli::try_parse_from(argv) {
+            Ok(crate::cli::Cli {
+                command: crate::cli::Commands::Deltablast(args),
+            }) => args.into_blastp_args().unwrap(),
+            Ok(other) => panic!("not deltablast: {other:?}"),
+            Err(error) => panic!("{error}"),
+        };
+        let resolved = args.resolve().unwrap();
+        let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+        let outputs = ReportOutputs {
+            formats: vec![FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                sink: OutputSink::Writer(&mut report),
+                refusal: FormatRefusal::FailsCall,
+            }],
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+            other_outfmts: &[],
+            html_posts: None,
+        };
+        let looks_up = super::super::looks_tax_names_up(&args, &resolved, &outputs);
+        let delta = resolved.delta.as_deref().expect("deltablast's run");
+        delta.set_settings(settings.clone(), looks_up);
+        delta
+            .open_domain_side(&mut std::io::sink(), None, None)
+            .unwrap();
+        let side = delta.opened_side().expect("the domain database");
+        assert_eq!(side.database().seqdb().taxdb_found(), found, "{label}");
+    }
+}
+
 /// cdd_pssm_input.cpp:461-466 and blast_setup_cxx.cpp:893-896 (cited at `bioseq_query`): the query
 /// of deltablast's PSSM's Bioseq has the letters of the domain search's query block, so each O
 /// (and o) is X, and so is the lower case that `-lcase_masking` masks; the record's title and id

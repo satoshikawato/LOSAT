@@ -4679,7 +4679,7 @@ fn refuse_bioseq_in_hits(apart_in_rows: bool) -> Result<()> {
 /// the writer's hits: the plan's counts, sorts and reads take a run as a hit. `own_ids`: of
 /// queries given as locations, and under a sort whose reads load the Bioseqs, the subjects are
 /// compared by their own ids also where another id found one, as LOSAT's Bioseq of an id may there
-/// be another than the loaded one that NCBI shows (row `d75_h042_0`).
+/// be another than the loaded one that NCBI shows (row `d75_h042_0`; `Subjects::shown_by`).
 fn refuse_writer_groups(
     planned: &[PlannedQuery<'_>],
     shown: &[SourceShown],

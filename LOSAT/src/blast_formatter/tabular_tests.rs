@@ -1109,27 +1109,20 @@ fn an_accession_with_a_name_finds_the_highest_version_beside_the_accession_alone
 
         without_prefetch(&bioseqs[..2], false, |inputs, scope| {
             // The `-subject` Bioseq that the last of `ids` finds; `None`: refused.
-            let last_when = |ids: &[&str], when: When| {
+            let last = |ids: &[&str]| {
                 let mut subjects = Subjects::default();
                 let mut found = None;
                 for id in ids {
-                    let index = subjects.index_when(inputs, scope, &seq_id(id), when);
-                    let index = index.unwrap();
+                    let index = subjects.index_of(inputs, scope, &seq_id(id)).unwrap();
                     found = (0..2).find(|&at| subjects.subject_of_bioseq(scope, at) == Some(index));
                 }
                 let end = subjects.end_query(inputs.formats(), scope);
                 end.ok().and(found)
             };
-            let last = |ids: &[&str]| last_when(ids, When::InTurn);
             assert_eq!(last(&[id]), Some(1));
             assert_eq!(last(&[bare, id]), Some(0));
             assert_eq!(last(&[bare, id, id]), Some(0));
             assert_eq!(last(&["gb|AB000013.1|LOCN", id]), Some(1));
-            // A sort: the Bioseq of the accession alone where the archive reads it before, and no
-            // report where it reads it after.
-            assert_eq!(last_when(&[id], When::Sorted), Some(1));
-            assert_eq!(last_when(&[bare, id], When::Sorted), Some(0));
-            assert_eq!(last_when(&[id, bare], When::Sorted), None);
         });
     });
 }
@@ -4120,18 +4113,15 @@ fn an_id_of_which_nothing_is_shown_is_no_refusal() {
     });
 }
 
-/// Review 21 of PR #2182, M4, M3 c and L8: a subject that the report drops (`When::Dropped`) may
-/// name several `-subject` Bioseqs, none is refused; of the ids of hits that the report does not
-/// read, `end_query` asks whether one names none (not a local id, for which NCBI asks no server)
-/// and whether one passes the Bioseq of its own key.
+/// Review 21 of PR #2182, M4: a subject that the report drops (`When::Dropped`) may name several
+/// `-subject` Bioseqs, none is refused.
 #[test]
-fn a_dropped_subject_and_an_unread_one_tell_several_bioseqs_from_none() {
+fn a_dropped_subject_tells_several_bioseqs_from_none() {
     let name = "genbank { name \"LOCUSY\" }";
     let seqs = [
         seq_text(name, "MKVL"),
         seq_text(&format!("{name}, local str \"b\""), "MKVA"),
         seq_text("genbank { accession \"AB000013\" }", "MKVC"),
-        seq_text("genbank { accession \"AB000013\", version 2 }", "MKVD"),
     ];
     with_bioseqs(&seqs, |bioseqs| {
         without_prefetch(bioseqs, false, |inputs, scope| {
@@ -4154,17 +4144,6 @@ fn a_dropped_subject_and_an_unread_one_tell_several_bioseqs_from_none() {
             subjects.set_when(When::Dropped);
             let found = subjects.prefetch(inputs, &located, &[&several]).unwrap();
             assert_eq!(found, (false, false));
-            for (text, names_none) in [
-                ("gb||LOCUSY", false),
-                ("gb|AB000099.1|", true),
-                ("lcl|absent", false),
-                ("lcl|b", false),
-                ("gb|AB000013|LOCN", false),
-            ] {
-                let mut subjects = Subjects::default();
-                subjects.index_unread(inputs, scope, &seq_id(text)).unwrap();
-                assert_eq!(subjects.unread_names_none(scope), names_none, "{text}");
-            }
         });
     });
 }
@@ -4356,12 +4335,14 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
         seq_text("genbank { accession \"AB000018\", version 2 }", "MKVH"),
         seq_text("genbank { accession \"AB000018\" }", "MKVI"),
         seq_text("genbank { accession \"AB000019\", version 1 }", "MKVF"),
-        seq_text("genbank { accession \"AB000019\" }", "MKVG"),
-        seq_text("genbank { accession \"AB000019\" }", "MKVH"),
-        seq_text("genbank { accession \"AB000020\" }", "MKVF"),
-        seq_text("genbank { accession \"AB000020\", version 2 }", "MKVG"),
-        seq_text("genbank { accession \"AB000020\", version 2 }", "MKVG"),
-        seq_text("genbank { accession \"AB000020\", version 1 }", "MKVH"),
+        seq_text(
+            "local str \"c\", genbank { accession \"AB000019\" }",
+            "MKVG",
+        ),
+        seq_text(
+            "local str \"d\", genbank { accession \"AB000019\" }",
+            "MKVH",
+        ),
     ];
     let (own, named) = ("gb|AB000013.2|LOCN", "gb||LOCN");
     let (twin, twin_named) = ("gb|AB000014.2|LOCO", "gb||LOCO");
@@ -4396,7 +4377,6 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             assert!(!last(&[&[(named, alignments), (own, alignments)]]));
             assert!(last(&[&[(named, When::Never), (own, alignments)]]));
             assert!(last(&[&[(named, table), (own, When::Never)]]));
-            assert!(last(&[&[(named, table), (own, When::Sorted)]]));
             assert!(last(&[&[(named, table), (own, When::Unordered)]]));
             // The alignments of a query come before the next query's table.
             assert!(!last(&[&[(named, alignments)], &[(own, table)]]));
@@ -4434,72 +4414,15 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
                 (bare, letters)
             ]]));
 
-            // A sort: refused only beside a read of an id that two Bioseqs hold, in any order.
-            let sorted = When::Sorted;
-            let (copy, no_version) = (("gb|AB000018.2|", sorted), ("gb|AB000018|", sorted));
+            // An id that two unequal Bioseqs hold: refused beside a read of an id that it matches,
+            // and where other ids can load the two (review 26 of PR #2182, H1: archive p1d).
+            let (copy, no_version) = (("gb|AB000018.2|", table), ("gb|AB000018|", table));
+            assert!(last(&[&[copy], &[copy]]));
             assert!(!last(&[&[copy, no_version]]));
             assert!(!last(&[&[no_version, copy]]));
-            assert!(last(&[&[no_version, ("gb|AB000018.1|", sorted)]]));
-            assert!(last(&[&[copy], &[copy]]));
-            // The id that two hold matches another Bioseq, read in this query or an earlier one.
-            let (one, held_twice) = (("gb|AB000019.1|", sorted), ("gb|AB000019|", sorted));
-            assert!(!last(&[&[one, held_twice]]));
-            assert!(!last(&[&[held_twice, one]]));
-            assert!(!last(&[&[one], &[held_twice]]));
-            assert!(last(&[&[held_twice, held_twice]]));
-            // Two equal Bioseqs are one.
-            let (equal, no_version) = (("gb|AB000020.2|", sorted), ("gb|AB000020|", sorted));
-            assert!(last(&[&[no_version, equal]]));
-            // Review 20 of PR #2182, M3: an id that matches another Bioseq of the report, beside
-            // copies of any other id, in this query or a later one (probe `sbd`).
-            let (matched, copy) = ([(named, sorted), (own, sorted)], ("gb|AB000018.2|", sorted));
-            assert!(last(&[&matched]));
-            assert!(!last(&[&[matched[0], matched[1], copy]]));
-            assert!(!last(&[&matched, &[copy]]));
-            assert!(last(&[&[matched[0], copy], &[("lcl|b", sorted)]]));
-
-            // In NCBI's order over all reads (`When::Ordered`) an id finds the loaded Bioseq, which
-            // stays the answer of each text of its handle (row `d75_zb4_0sh3_np`).
-            let [all, further] = [false, true].map(|letters| When::Ordered { letters });
-            let found = |reads: &[(&str, When)]| {
-                let mut subjects = Subjects::default();
-                let read = reads.iter().map(|&(text, when)| {
-                    let index = subjects.index_when(inputs, scope, &seq_id(text), when);
-                    match subjects.sources[index.ok()?] {
-                        SubjectSource::Bioseq(at) => Some(at),
-                        _ => panic!("{text}"),
-                    }
-                });
-                read.collect::<Vec<_>>()
-            };
-            assert_eq!(found(&[(own, all), (named, all)])[0], Some(0));
-            let lower = "gb|ab000013.2|LOCN";
-            assert_eq!(
-                found(&[(named, all), (own, all), ("lcl|a", all), (lower, all)]),
-                [Some(1), Some(1), Some(0), Some(1)]
-            );
-            assert_eq!(found(&[(lower, all), (named, all)])[0], Some(0));
-            assert_eq!(
-                found(&[("gb|AB000020.2|", all), ("gb|AB000020|", all)]),
-                [Some(16), Some(16)]
-            );
-            assert_eq!(found(&[("gb|AB000020|", all)]), [Some(15)]);
-            // One of two, as memory addresses decide: with the letters of both, where only those
-            // are shown.
-            let two = two.map(|(id, _)| (id, all));
-            assert_eq!(found(&[two[0], two[1], (bare, all)])[2], None);
-            assert_eq!(
-                found(&[
-                    two[0],
-                    two[1],
-                    (bare, further),
-                    (bare, further),
-                    (bare, all)
-                ])[2..],
-                [Some(5), Some(5), None]
-            );
-            let apart = ("gb|AB000017.1|LOCP", all);
-            assert_eq!(found(&[two[0], apart, (bare, further)])[2], None);
+            let (first, second) = (("lcl|c", table), ("lcl|d", table));
+            assert!(last(&[&[second, first]]));
+            assert!(!last(&[&[second, first, ("gb|AB000019|", table)]]));
 
             let mut subjects = Subjects::default();
             for (text, when) in [(two[0].0, table), (two[1].0, table), (bare, letters)] {
@@ -4529,7 +4452,7 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             finds.read(scope, &seq_id(twin_named), &subjects.sources[0]);
             finds.read_further(scope, &seq_id(twin), &subjects, 1);
             let described = finds.described(scope, &subjects.sources[1]).unwrap();
-            assert_eq!(described, Described::Unsure(vec![BioseqKey::Subject(3)]));
+            assert_eq!(described, Described::By(BioseqKey::Subject(3)));
         });
     });
 }
@@ -4624,11 +4547,6 @@ fn a_read_takes_the_match_that_a_record_or_the_table_loaded_before() {
             // Nothing is loaded before: the best of all matches.
             let read = [(mixed, table), (best, table)];
             assert_eq!(own_key(&read), (vec![0, 0], true));
-
-            // A read of `mixed` first in the sort finds the best of all, a later one may not.
-            let sorted = When::Sorted;
-            assert!(own_key(&[(mixed, sorted), ("lcl|b", sorted)]).1);
-            assert!(!own_key(&[(mixed, sorted), (bare, sorted)]).1);
         });
     });
     // Review 20 of PR #2182, M5: the best of all matches is one of two unequal Bioseqs of one

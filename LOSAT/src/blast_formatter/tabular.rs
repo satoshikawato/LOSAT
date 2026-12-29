@@ -1394,7 +1394,7 @@ fn has_another_handle(bioseq: Bioseq<'_>, id: &ParsedSeqId) -> bool {
 pub(super) struct OwnHandleFinds {
     by_handle: RefCell<FxHashMap<Box<[u8]>, Option<Finds>>>,
     /// Whether NCBI's report looks its subjects up one by one at its reads, without the prefetch
-    /// ([`prefetches`]): their order, which LOSAT does not model, decides which Bioseq an id
+    /// ([`prefetches`]): their order, which a lookup here does not know, decides which Bioseq an id
     /// finds. So the lookups go no further than an answer that no order changes: of the copies of
     /// an id, one that another id can find first is refused (`subject_holding_own_handle`), as is
     /// a Bioseq in two hits also where the report does not show both (`Subjects::in_two_hits`).
@@ -3672,7 +3672,7 @@ impl DisplayFinds {
     /// The finds of an object whose queries are Bioseqs, after the prefetch of the `answers` (of
     /// every Seq-align subject id; where they are not known, no order of the reads is), or `None`
     /// where each display id of `subjects` is of one Bioseq of the request and the scope keeps no
-    /// other for one (`Subjects::shown_by`, `Subjects::keeps_bioseqs`).
+    /// other for one (`Subjects::shown_by`).
     pub(super) fn of(
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &Subjects<'_>,
@@ -3681,7 +3681,6 @@ impl DisplayFinds {
         let mut finds = DisplayFinds::default();
         let mut sources = subjects.sources.iter();
         if subjects.shown_by.is_empty()
-            && !subjects.keeps_bioseqs(scope)
             && !sources.any(|source| Self::display_shared(scope, source))
         {
             return None;
@@ -3819,7 +3818,7 @@ impl DisplayFinds {
         if own_bioseq.place() == other.place() {
             return Ok(Described::Own);
         }
-        // Not probed: a find by a weak match that no read before made (row `d75_ka004_0_np`).
+        // Not probed: a find by a weak match that is not kept of a read or a line before.
         let held = || with_handle_key(display, |handle| holds_handle(other, handle));
         if kept.is_none() && !held().unwrap_or(false) {
             return Ok(Described::Unsure(vec![found]));
@@ -4249,22 +4248,8 @@ pub(super) enum When {
     /// Nothing of what it finds is shown, whichever `-subject` Bioseq that is: several are no
     /// refusal, no Bioseq is one as elsewhere (a subject that the organism report drops).
     Dropped,
-    /// In the order that a sort gives the hits of the query, where the driver does not follow it.
-    Sorted,
-    /// In turn, the driver following NCBI's order over all of the query's reads
-    /// (`ReadHits::load_in_order`): an id finds the loaded `-subject` Bioseq that NCBI's scope
-    /// finds for it (`Subjects::loaded_before`). `letters`: a read that shows only letters, as
-    /// `Letters`.
-    Ordered { letters: bool },
     /// In an order of the report's own, that of the SAM records (`Subjects::record_read`).
     Unordered,
-}
-
-impl When {
-    /// Whether the driver does not know the order of the reads.
-    fn is_unordered(self) -> bool {
-        matches!(self, When::Sorted | When::Unordered)
-    }
 }
 
 /// What a report shows of the subject of an id (`Subjects::source_for`).
@@ -4369,14 +4354,14 @@ pub(super) struct Subjects<'db> {
     /// subject index.
     late: FxHashSet<usize>,
     /// The reads of the query's alignments that find a Bioseq of `late` or an id of `shown_by`, in
-    /// their order, and in an order of the report's own (`When::is_unordered`) those of an id that
-    /// matches the id of a `-subject` Bioseq: the
-    /// position of the id in `keys`, and when it is read. `end_query` decides them.
+    /// their order, and in an order of the report's own (`When::Unordered`) those of an id that
+    /// matches the id of a `-subject` Bioseq: the position of the id in `keys`, and when it is
+    /// read. `end_query` decides them.
     further: Vec<(usize, When)>,
     /// Those of `further` that took the Bioseq of their own key in the place of another match
     /// (`loaded_by_own_key`), by the position of the id in `keys`.
     own_key_reads: FxHashSet<usize>,
-    /// Whether the id looked up now did so, or took one loaded before (`loaded_before`).
+    /// Whether the id looked up now did so.
     took_own_key: bool,
     /// The ids for which NCBI's scope keeps another Bioseq than LOSAT's, one loaded before with
     /// equal letters (`end_query`, `record_read`): the index of that `-subject` Bioseq in the request, or of each
@@ -4386,14 +4371,9 @@ pub(super) struct Subjects<'db> {
     /// `copied_upto` of `keys` (`note_copied`).
     copied: FxHashSet<FoundKey>,
     copied_upto: usize,
-    /// Whether an id found that is not in `copied` matches one that several `-subject` Bioseqs
-    /// hold, or is one of a hit that the report does not read (`note_copied`, `index_apart`).
+    /// Whether several `-subject` Bioseqs hold an id of a hit that the report does not read, or one
+    /// that it matches (`index_apart`).
     found_copies: bool,
-    /// Whether a sort's read of an id, without the prefetch, matches another `-subject` Bioseq than
-    /// LOSAT's that the report has looked up too (`matches_found`). Beside an id that several
-    /// `-subject` Bioseqs hold, or one of a hit that the report does not read that names none
-    /// (`unread_names_none`), the report is refused, in this query or a later one.
-    matched_in_sort: bool,
     /// The Bioseqs that the second lookup of a description line loaded (`hit_title`), which are
     /// no subject's: a later id that finds one is that Bioseq's (`loaded_source`).
     display_loads: FxHashSet<ScopeSequence>,
@@ -4635,24 +4615,6 @@ impl<'db> Subjects<'db> {
         found.filter(|&index| self.sources[index].is_own_load())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1706-1714
-    /// The subject index of the `-subject` Bioseq that NCBI's scope keeps for the handle of `id`,
-    /// by whichever text of it a read in NCBI's order found one loaded before (`loaded_before`).
-    fn kept_bioseq(&self, id: &ParsedSeqId) -> Option<usize> {
-        let &index = self.by_handle.get(&handle_key(id)?)?;
-        matches!(self.sources[index], SubjectSource::Bioseq(_)).then_some(index)
-    }
-
-    /// Whether NCBI's scope keeps for an id a `-subject` Bioseq loaded before in the place of the
-    /// id's own (`kept_bioseq`), which the title of a line whose display id it is then comes from
-    /// too (row `d75_ka004_0_np`: `lcl|b0`, of the Bioseq that holds `gb|AB000013.2|LOCN`, after a
-    /// read of that id found the Bioseq of `gb||LOCN`).
-    fn keeps_bioseqs(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
-        let of_subject_set =
-            |&index: &usize| matches!(self.sources[index], SubjectSource::Bioseq(_));
-        Self::reads_load(scope) && self.by_handle.values().any(of_subject_set)
-    }
-
     /// The subject index that an id of the handle `key` of `id` (`text_key`) found before.
     fn handle_answer(&mut self, key: Option<HandleKey>, id: &ParsedSeqId) -> Option<usize> {
         let &index = self.by_handle.get(&key?)?;
@@ -4710,32 +4672,15 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
     ) -> Result<()> {
         let further = std::mem::take(&mut self.further);
-        let mut asked: FxHashSet<usize> = FxHashSet::default();
-        self.matched_in_sort = self.matched_in_sort
-            || further.iter().any(|&(key_at, when)| {
-                when == When::Sorted && asked.insert(key_at) && self.matches_found(scope, key_at)
-            });
-        if self.matched_in_sort || further.iter().any(|&(_, when)| when.is_unordered()) {
+        if further.iter().any(|&(_, when)| when == When::Unordered) {
             self.note_copied(scope);
-        }
-        if self.matched_in_sort
-            && (self.found_copies || !self.copied.is_empty() || self.unread_names_none(scope))
-        {
-            return Err(loaded_match_refusal(formats));
         }
         let mut decided: FxHashSet<usize> = FxHashSet::default();
         for (key_at, when) in further {
             let (id, index) = &self.keys[key_at];
-            if when.is_unordered() {
+            if when == When::Unordered {
                 if let SubjectSource::Bioseq(at) = self.sources[*index] {
-                    // A read after it, which the sort can put before it, loaded the better match.
-                    let better =
-                        self.own_key_reads.remove(&key_at) && self.best_match_loaded(scope, id, at);
-                    if decided.insert(key_at)
-                        && (better
-                            || self.matches_read_copy(scope, id, at)
-                            || when == When::Sorted && self.own_key_found_other(scope, id, at))
-                    {
+                    if decided.insert(key_at) && self.matches_read_copy(scope, id, at) {
                         return Err(loaded_match_refusal(formats));
                     }
                 }
@@ -4875,9 +4820,7 @@ impl<'db> Subjects<'db> {
     /// another Bioseq, where several `-subject` Bioseqs hold one of the two ids (`copied`, up to
     /// date by `note_copied`): `id` itself, and the report has looked the other Bioseq up, or an id
     /// of the other Bioseq that the report has read. In an order of the reads that LOSAT does not
-    /// know NCBI's scope may find another copy, so `id` is refused then (archive of
-    /// `gb|AB000013|` and two Bioseqs of `gb|AB000013.2|`, and of `gb|AB000013.1|` and two of
-    /// `gb|AB000013|`, at `-sorthits 1`: NCBI BLAST+ 2.17.0 shows the first Bioseq for both ids).
+    /// know (`When::Unordered`) NCBI's scope may find another copy, so `id` is refused then.
     fn matches_read_copy(&self, scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId, at: usize) -> bool {
         if self.copied.is_empty() {
             return false;
@@ -4892,51 +4835,13 @@ impl<'db> Subjects<'db> {
         })
     }
 
-    /// Whether the id `key_at` of `keys` matches another `-subject` Bioseq of other bytes that the
-    /// report has looked up: under a sort LOSAT does not know which of the two NCBI's scope loads
-    /// first (`matched_in_sort`).
-    fn matches_found(&self, scope: &ScopeBioseqs<'_, '_>, key_at: usize) -> bool {
-        let (id, index) = &self.keys[key_at];
-        let SubjectSource::Bioseq(at) = self.sources[*index] else {
-            return false;
-        };
-        let value = |at: usize| scope.subjects[at].value().value;
-        scope.other_holders(id, at).into_iter().any(|other| {
-            self.subject_of_bioseq(scope, other).is_some()
-                && value(other) != value(at)
-                && scope.subjects[other]
-                    .ids()
-                    .any(|held| may_match(scope, held, id))
-        })
-    }
-
-    /// Whether the own keys of `id`, for which LOSAT takes the `-subject` Bioseq `at`, find another
-    /// one by another handle, which the report has looked up (`loaded_by_own_key`): under a sort
-    /// LOSAT does not know which of the two NCBI's scope loads first.
-    fn own_key_found_other(
-        &self,
-        scope: &ScopeBioseqs<'_, '_>,
-        id: &ParsedSeqId,
-        at: usize,
-    ) -> bool {
-        match scope.subject_ids.finds_itself(&OwnKeys::of(id)) {
-            Some(Finds::One(held)) => held != at && self.subject_of_bioseq(scope, held).is_some(),
-            _ => false,
-        }
-    }
-
     /// Adds to `copied` those of the ids found since its last call that several `-subject` Bioseqs
     /// of other bytes hold: a Bioseq equal to an earlier one is not in the index
     /// (`ScopeIndex::add_first_unless_repeated`), and gives the report nothing else than that one.
     fn note_copied(&mut self, scope: &ScopeBioseqs<'_, '_>) {
-        for (id, _) in &self.keys[self.copied_upto..] {
-            match FoundKey::of(id).filter(|_| scope.several_hold(id)) {
-                Some(key) => {
-                    self.copied.insert(key);
-                }
-                None => self.found_copies = self.found_copies || scope.finds_copies(id),
-            }
-        }
+        let ids = self.keys[self.copied_upto..].iter().map(|(id, _)| id);
+        let copied = ids.filter(|id| scope.several_hold(id));
+        self.copied.extend(copied.filter_map(FoundKey::of));
         self.copied_upto = self.keys.len();
     }
 
@@ -5088,8 +4993,7 @@ impl<'db> Subjects<'db> {
         asked: Asked<'_, 'r>,
         registered: impl FnOnce(&Self, &ParsedSubject) -> Result<Option<u32>>,
     ) -> Result<usize> {
-        let shows_all = matches!(self.when, When::InTurn | When::Ordered { letters: false });
-        if shows_all && self.kept_other(id).is_some() {
+        if self.when == When::InTurn && self.kept_other(id).is_some() {
             return Err(loaded_match_refusal(inputs.formats()));
         }
         self.took_own_key = false;
@@ -5125,7 +5029,7 @@ impl<'db> Subjects<'db> {
             }
         }
         match self.when {
-            When::InTurn | When::Ordered { .. } => {
+            When::InTurn => {
                 self.late.remove(&index);
             }
             When::Alignments | When::Letters => {
@@ -5140,11 +5044,8 @@ impl<'db> Subjects<'db> {
                     }
                 }
             }
-            When::Sorted | When::Unordered => {
+            When::Unordered => {
                 let read = self.last.map(|key_at| (key_at, self.when));
-                if std::mem::take(&mut self.took_own_key) {
-                    self.own_key_reads.extend(self.last);
-                }
                 if scope.own_finds.at_reads
                     && self.further.last().copied() != read
                     && scope.subjects_matched_weakly(id).is_some()
@@ -5199,19 +5100,8 @@ impl<'db> Subjects<'db> {
         if let Some(index) = self.handle_answer(Self::text_key(inputs, id), id) {
             return Ok(self.found(id, index));
         }
-        let ordered = matches!(self.when, When::Ordered { .. }) && Self::reads_load(scope);
-        let kept = ordered && !self.by_handle.is_empty();
-        if let Some(index) = kept.then(|| self.kept_bioseq(id)).flatten() {
-            return Ok(self.found(id, index));
-        }
         let loaded = self.loaded_source(inputs, scope, id)?;
-        let index = self.index_loaded(inputs, scope, id, loaded)?;
-        if ordered && std::mem::take(&mut self.took_own_key) {
-            if let Some(handle) = handle_key(id) {
-                self.by_handle.entry(handle).or_insert(index);
-            }
-        }
-        Ok(index)
+        self.index_loaded(inputs, scope, id, loaded)
     }
 
     /// `index_first` of a further id of a hit (`Asked::InHit`). Without a database the
@@ -5401,17 +5291,6 @@ impl<'db> Subjects<'db> {
         self.unread_at.insert(id.clone(), index);
         self.found_copies = self.found_copies || scope.finds_copies(id);
         Ok(index)
-    }
-
-    /// Whether an id of a hit that the report does not read (`index_apart`) names no Bioseq, and
-    /// NCBI asks its servers for it (`SubjectSource::no_bioseq`).
-    fn unread_names_none(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
-        self.unread_at.iter().any(|(id, &index)| {
-            let source = &self.sources[index];
-            matches!(source, SubjectSource::NoBioseq(_))
-                && !source.is_one_of_several(scope)
-                && SubjectSource::no_bioseq(id).is_none()
-        })
     }
 
     /// `source_of` of `id` and its load (`load_found`) by a read of the hit (`index_of`). An id
@@ -5866,13 +5745,7 @@ impl<'db> Subjects<'db> {
                         .subjects_holding(&own, id)
                         .map_err(|what| refused_in(inputs.formats(), &what))?;
                     if let Some(best) = found.filter(|_| shown == Shown::Subject) {
-                        if let When::Ordered { letters } = self.when {
-                            let before = self.loaded_before(scope, id, best, letters);
-                            let before =
-                                before.ok_or_else(|| loaded_match_refusal(inputs.formats()))?;
-                            self.took_own_key = before.is_some();
-                            found = before.map(Finds::One).or(found);
-                        } else if let Some(held) = self.loaded_by_own_key(scope, &own, id, best) {
+                        if let Some(held) = self.loaded_by_own_key(scope, &own, id, best) {
                             self.took_own_key = true;
                             found = Some(Finds::One(held));
                         }
@@ -5917,12 +5790,13 @@ impl<'db> Subjects<'db> {
     /// the `-subject` Bioseq `at`, not loaded yet, where an earlier read loaded another one that
     /// `id` matches (`gb|AB000013.2|LOCN` after `gb||LOCN`): NCBI's scope asks the loaded Bioseqs
     /// for the id and for its weak matches before it loads one. The loaded one is not taken in its
-    /// place, as the drivers look the ids up in the archive's order: the Bioseqs loaded are those
-    /// of the reads before this one in the report's order (`is_loaded`; not of a hit that the
-    /// report does not read, `unnoted`). A read of the query's alignments waits for its end, when
-    /// all first ids that its description table reads before are known (`end_query`). Not where the
-    /// driver does not know the order (SAM and a sort, but for copies, `matches_read_copy`:
-    /// `When::is_unordered`), nor for an id that the report never reads.
+    /// place, as the scope keeps it for the id and for the later lookups of its handle, those of
+    /// the description lines' printed ids too. The Bioseqs loaded are those of the reads before
+    /// this one in the report's order (`is_loaded`; not of a hit that the report does not read,
+    /// `unnoted`). A read of the query's alignments waits for its end, when all first ids that its
+    /// description table reads before are known (`end_query`). Not where the driver does not know
+    /// the order (SAM, `When::Unordered`: `matches_read_copy`), nor for an id that the report never
+    /// reads.
     fn refuse_loaded_match(
         &self,
         formats: FormatsName,
@@ -5930,53 +5804,13 @@ impl<'db> Subjects<'db> {
         id: &ParsedSeqId,
         at: usize,
     ) -> Result<()> {
-        if !matches!(self.when, When::InTurn | When::Ordered { .. }) || !Self::reads_load(scope) {
+        if self.when != When::InTurn || !Self::reads_load(scope) {
             return Ok(());
         }
         match self.loaded_others(scope, id, at) {
             Ok(others) if others.is_empty() => Ok(()),
             Ok(_) | Err(_) => Err(loaded_match_refusal(formats)),
         }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:823-838, 865-882
-    /// The `-subject` Bioseq that a read of `id` in NCBI's order (`When::Ordered`) finds among
-    /// those loaded before it, where `best` is the choice among all: `CDataSource_ScopeInfo`
-    /// asks the loaded Bioseqs for the id, then for each id that it matches weakly, before its data
-    /// source loads one (row `d75_zb4_0sh3_np`: `gb|AB000013|` after `gb|AB000013.2|` shows the
-    /// Bioseq of the latter in a hit of its own). `Some(None)` where none of them matches: the read
-    /// loads `best`. `None` where memory addresses decide which of several it is, but where the
-    /// report shows only `letters` of it and all have one `Seq-inst`: the first of them then, with
-    /// each kept in `shown_by`.
-    fn loaded_before(
-        &mut self,
-        scope: &ScopeBioseqs<'_, '_>,
-        id: &ParsedSeqId,
-        best: Finds,
-        letters: bool,
-    ) -> Option<Option<usize>> {
-        if !Self::reads_load(scope) {
-            return Some(None);
-        }
-        let others = match best {
-            Finds::One(at) => self.loaded_others(scope, id, at),
-            Finds::Several => {
-                let loaded = |at: usize| {
-                    let index = self.subject_of_bioseq(scope, at);
-                    index.is_some_and(|index| self.is_loaded(index))
-                };
-                found_bioseqs(scope, loaded, id)
-            }
-        };
-        let others = others.ok()?;
-        let first = others.first().copied();
-        if others.len() > 1 {
-            let inst = |at: usize| scope.subjects[at].value().field(member::bioseq::INST).value;
-            let one = others.windows(2).all(|pair| inst(pair[0]) == inst(pair[1]));
-            let key = FoundKey::of(id).filter(|_| letters && one)?;
-            self.shown_by.insert(key, others);
-        }
-        Some(first)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
@@ -5987,10 +5821,8 @@ impl<'db> Subjects<'db> {
     /// `gb|AB000013|`, beside `gb|AB000013.1|LOCN`: NCBI BLAST+ 2.17.0 shows the Bioseq of
     /// `gb|AB000013|` for both). A read of the alignments has before it those that the driver
     /// looked up before, and `end_query` asks whether the table loads the better match before it
-    /// (`best_match_loaded`). Under a sort the reads before are those that the driver looked up
-    /// before, and `own_key_found_other` decides the others. With query locations the hits' reads
-    /// load the Bioseqs in the same way; one that a location loaded is a query's, found before this
-    /// (`query_source`).
+    /// (`best_match_loaded`). With query locations the hits' reads load the Bioseqs in the same
+    /// way; one that a location loaded is a query's, found before this (`query_source`).
     fn loaded_by_own_key(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
@@ -6145,10 +5977,8 @@ impl<'db> Subjects<'db> {
     /// The first look-up of the subject `index`, for the read of now (`when`): kept in `late` where
     /// NCBI's report does not load it in turn.
     fn note_late(&mut self, scope: &ScopeBioseqs<'_, '_>, index: usize) {
-        if !matches!(
-            self.when,
-            When::InTurn | When::Ordered { .. } | When::Sorted
-        ) && Self::reads_load(scope)
+        if self.when != When::InTurn
+            && Self::reads_load(scope)
             && matches!(self.sources[index], SubjectSource::Bioseq(_))
         {
             self.late.insert(index);

@@ -11034,96 +11034,6 @@ impl FormatThrow {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-/// The walks of a call's loads in a program whose formats share one (`HitLoads::of_noted`: BLASTN
-/// and TBLASTX). NCBI keeps the scope of outfmt 5 for the run and empties every other format's
-/// after each query batch, so a call of both has two walks, each with its own scope's finds: the
-/// call's one, of one batch's scope, whose loads the reports write, and outfmt 5's own beside it
-/// (`beside`). Where the two may give other records for a subject ([`HitLoads::unsettled`]), the
-/// reports write outfmt 5's if no other report shows any of them apart
-/// (`common::database::ShownHolders::settled`); else outfmt 5 is refused in the call
-/// (`common::database::RunWalkRefusal`), and its run alone writes it (`api::alone`).
-#[derive(Clone, Copy, Debug)]
-pub struct CallWalks {
-    /// The formats' answer to a throw, for the call's walk.
-    pub throw: FormatThrow,
-    /// The scope that the call's walk keeps, whose finds it leaves out of its loads.
-    pub(crate) scope: crate::blastinput::query_batch::QueryScopeSpan,
-    /// Whether outfmt 5's own walk goes beside it.
-    pub beside: bool,
-}
-
-impl CallWalks {
-    /// The walks of a call whose formats answer `formats`, each its own, and `throw` together.
-    pub fn of(throw: FormatThrow, formats: impl IntoIterator<Item = FormatThrow>) -> Self {
-        use crate::blastinput::query_batch::QueryScopeSpan;
-        let (mut run, mut batch) = (false, false);
-        for format in formats {
-            match format.keeps_scope() {
-                _ if format == FormatThrow::Unread => {}
-                Some(true) => run = true,
-                _ => batch = true,
-            }
-        }
-        let beside = run && batch;
-        CallWalks {
-            throw: match throw {
-                FormatThrow::Writes(run) if beside => FormatThrow::Writes(RunThrow {
-                    keeps_scope: false,
-                    ..run
-                }),
-                throw => throw,
-            },
-            scope: if run && !batch {
-                QueryScopeSpan::Run
-            } else {
-                QueryScopeSpan::Batch
-            },
-            beside,
-        }
-    }
-
-    /// [`CallWalks::of`] of the `-outfmt` values `outfmts` of `program`'s run in `app`'s
-    /// application, whose throw answer is the call's (`FormatThrow::of_search` with `others`).
-    pub fn of_outfmts<O: AsRef<[u8]>>(
-        outfmts: impl IntoIterator<Item = O> + Clone,
-        others: &[&str],
-        (program, app, html): (
-            crate::blastinput::app::Program,
-            crate::report::archive::options::RequestKind,
-            bool,
-        ),
-    ) -> Self {
-        let throw = FormatThrow::of_outfmts(outfmts.clone(), program, app, html)
-            .of_search(others, program, app, html);
-        let formats = outfmts.into_iter();
-        Self::of(
-            throw,
-            formats.map(|outfmt| FormatThrow::of_outfmt(outfmt, program, app, html)),
-        )
-    }
-
-    /// Whether outfmt 5's own walk goes beside the call's over a database with parsed Seq-ids where
-    /// `parsed`: not where the walks cannot differ, over one without (each load is the subject's
-    /// own) and where the run's reports are of one query batch (`batches` false), whose scope is
-    /// the run's.
-    pub fn walks_beside(&self, parsed: bool, batches: bool) -> bool {
-        self.beside && parsed && batches
-    }
-
-    /// Outfmt 5's own answer, of its walk beside the call's.
-    pub fn beside_throw() -> FormatThrow {
-        FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesHit))
-    }
-}
-
-/// The one walk of formats that answer alike.
-impl From<FormatThrow> for CallWalks {
-    fn from(throw: FormatThrow) -> Self {
-        Self::of(throw, [throw])
-    }
-}
-
 /// A run's answer given as [`FormatThrow::run`] gives it (`None`: every subject is loaded).
 impl From<Option<RunThrow>> for FormatThrow {
     fn from(run: Option<RunThrow>) -> Self {
@@ -14939,80 +14849,35 @@ impl HitLoads {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// The subjects, by key, for which the call's loads do not tell one record that the reports
-    /// write ([`ScopeLoads::record`]: the loads of its query batches give several, or one that
-    /// LOSAT does not know), and with outfmt 5's own walk `run` of the same reports beside them
-    /// ([`CallWalks`]) those for which it may show another record than these loads. Not one that no
-    /// load reads or whose lookup throws, which is no record. Outfmt 5's answer is not asked for a
-    /// subject that it shows as a query in every report. None where no format of the call reads a
+    /// write: the loads of its query batches give several sequences, or one whose record is not
+    /// written, or the subject's own after a lookup that does not give it. Not one that no load
+    /// reads or whose lookup throws, which is no record. None where no format of the call reads a
     /// subject (`FormatThrow::Unread`): the loads are the batches' prefetches alone.
-    pub(crate) fn unsettled(&self, run: Option<&HitLoads>) -> Vec<Unsettled> {
+    pub(crate) fn unsettled(&self) -> Vec<usize> {
         if !self.writes_shown && self.refused.is_none() {
             return Vec::new();
         }
-        let mut keys: Vec<usize> = std::iter::once(self)
-            .chain(run)
-            .flat_map(|loads| {
-                (loads.shown.keys().chain(loads.throws.keys()))
-                    .chain(loads.placed.keys())
-                    .chain(&loads.unread)
-                    .chain(loads.kept_instead.keys())
-            })
+        let untold = |key: &usize| match self.load(*key) {
+            HitLoad::Shown(_) => self.merged().written_holder(*key).is_none(),
+            HitLoad::Loaded | HitLoad::Refused(_) => self.placed.get(key) == Some(&false),
+            HitLoad::Throws | HitLoad::Unread | HitLoad::Placed => false,
+        };
+        let mut keys: Vec<usize> = (self.shown.keys().chain(self.placed.keys()))
             .copied()
+            .filter(untold)
             .collect();
         keys.sort_unstable();
         keys.dedup();
-        let no_record = |load| matches!(load, HitLoad::Throws | HitLoad::Unread);
-        let named = |load| match load {
-            HitLoad::Shown(shown) => ShownInstead::holder(shown).or(shown.named()),
-            _ => None,
-        };
-        let unsettled = |key: usize| {
-            let (load, record) = (self.load(key), self.merged().record(key));
-            let kept = run.and_then(|run| run.kept_instead(key));
-            let run = run.filter(|run| kept.is_some() || !run.found_only.contains(&key));
-            let run = run.map(|run| (run.load(key), run.merged().record(key)));
-            let apart = kept.is_some()
-                || run.is_some_and(|(run_load, run_record)| match (record, run_record) {
-                    (Some(one), Some(other)) => one != other,
-                    (None, None) => !no_record(load) || load != run_load,
-                    _ => true,
-                });
-            (apart || (record.is_none() && !no_record(load))).then(|| Unsettled {
-                key,
-                apart,
-                holder: kept
-                    .or_else(|| run.and_then(|(load, _)| named(load)))
-                    .or_else(|| named(load)),
-                records: kept.is_none()
-                    && !no_record(load)
-                    && !run.is_some_and(|(load, _)| no_record(load)),
-                run_record: run.is_some_and(|(_, record)| match record {
-                    None => false,
-                    Some(holder) => holder.is_none() || self.writes_shown,
-                }),
-            })
-        };
-        keys.into_iter().filter_map(unsettled).collect()
+        keys
     }
 
-    /// Takes one answer for the subject `key` in the call's record, which the reports write: that
-    /// of outfmt 5's own walk `run`, or the subject's own record (`None`), as a place before the
-    /// lookup gives it ([`HitLoad::Placed`]). Every scope's record goes (BLASTN's and TBLASTX's
-    /// writers read the call's alone, [`HitLoads::merged`]).
-    pub(crate) fn settle(&mut self, run: Option<&HitLoads>, key: usize) {
+    /// Takes the subject's own record for the subject `key` in the call's record, which the reports
+    /// write, as a place before the lookup gives it ([`HitLoad::Placed`]). Every scope's record
+    /// goes (BLASTN's and TBLASTX's writers read the call's alone, [`HitLoads::merged`]).
+    pub(crate) fn settle(&mut self, key: usize) {
         self.shown.remove(&key);
         self.written.remove(&key);
-        self.placed.remove(&key);
-        match run {
-            None => {
-                self.placed.insert(key, true);
-            }
-            Some(run) => {
-                (self.shown).extend(run.shown.get(&key).map(|&shown| (key, shown)));
-                (self.written).extend(run.written.get(&key).map(|&written| (key, written)));
-                (self.placed).extend(run.placed.get(&key).map(|&placed| (key, placed)));
-            }
-        }
+        self.placed.insert(key, true);
         self.scoped = CallScopes {
             end: self.scoped.end,
             ..CallScopes::default()
@@ -15398,18 +15263,6 @@ impl HitLoads {
         loads
     }
 
-    /// These loads where the lookup of the subject `key` throws `exception` in a report
-    /// ([`HitLoads::thrown`]; the test of [`HitLoads::unsettled`]).
-    #[cfg(test)]
-    pub(crate) fn and_throwing(
-        mut self,
-        key: usize,
-        exception: crate::ncbi_exception::NcbiException,
-    ) -> Self {
-        self.throws.insert(key, exception);
-        self
-    }
-
     /// Loads of a walk that made the held reports `made` ([`HitLoads::made`]; the checks of
     /// their `Hit`s' loads, `BlastpDatabase::check_held_in`).
     #[cfg(test)]
@@ -15657,26 +15510,6 @@ impl HitLoads {
     }
 }
 
-/// A subject of a call whose loads do not tell one record for all of its reports
-/// ([`HitLoads::unsettled`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Unsettled {
-    pub(crate) key: usize,
-    /// Outfmt 5's own walk may show another record than the call's loads.
-    pub(crate) apart: bool,
-    /// The other sequence that one of the two walks shows, where LOSAT knows it.
-    pub(crate) holder: Option<DbSequence>,
-    /// Each load gives a record: no lookup throws, and outfmt 5 shows no sequence in a query's
-    /// place ([`HitLoads::kept_instead`]).
-    pub(crate) records: bool,
-    /// Outfmt 5's own walk gives a record that the call's reports can write.
-    pub(crate) run_record: bool,
-}
-
-/// The record that the writers write for a subject ([`ScopeLoads::record`]): the holder and its
-/// line, or `None` for the subject's own.
-type WrittenHolder = Option<(DbSequence, usize)>;
-
 /// The answers of [`HitLoads`] that a check of a subject's record reads
 /// (`common::database::ShownHolders::shown`, `shown_bioseq::Written`): those of the scope of a
 /// report ([`HitLoads::in_report`], `HitLoads::*_in`) or the call's record
@@ -15764,21 +15597,6 @@ impl<'l> ScopeLoads<'l> {
         match self.report {
             Some(report) => self.loads.written_holder_in(report, key),
             None => self.loads.written_holder(key),
-        }
-    }
-
-    /// The record that the writers write for the subject `key`: a holder's or the subject's own
-    /// (`Some(None)`); `None` where the loads give none that LOSAT knows (a lookup that throws, no
-    /// load, a sequence whose record is not written, or the answer of a lookup that does not give
-    /// the subject's own).
-    fn record(&self, key: usize) -> Option<WrittenHolder> {
-        match self.load(key) {
-            HitLoad::Shown(_) => self.written_holder(key).map(Some),
-            HitLoad::Throws | HitLoad::Unread => None,
-            HitLoad::Placed => Some(None),
-            HitLoad::Loaded | HitLoad::Refused(_) => {
-                (self.loads.placed.get(&key) != Some(&false)).then_some(None)
-            }
         }
     }
 

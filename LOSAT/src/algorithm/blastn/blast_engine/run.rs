@@ -12600,7 +12600,7 @@ fn write_reports_untimed(
                     &found_writers(output_formats, false),
                 ),
                 (
-                    database::call_walks(
+                    database::after_throw(
                         output_formats,
                         outputs.other_outfmts,
                         args.html_links.is_some(),
@@ -12620,9 +12620,6 @@ fn write_reports_untimed(
             )?)
         }
     };
-    if let Some(refusal) = (reported.as_ref()).and_then(|made| made.run_walk_refusal.as_ref()) {
-        refusal.refuse(&mut outputs.formats)?;
-    }
     // The library's records name a database's sequences through this event.
     if let (Some(reported), SubjectSource::Database(database), true, Some(observer)) = (
         &reported,

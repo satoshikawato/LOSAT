@@ -2474,9 +2474,6 @@ pub(super) struct ReportedSubjects {
     /// answer: a `Hit` whose lookup throws, a subject that no report loads), which the refusals,
     /// the names and the taxonomy reads take.
     pub(super) loads: HitLoads,
-    /// The refusal of outfmt 5 in a call where its own walk of the reports may show another record
-    /// than `loads`, which the call's reports write.
-    pub(super) run_walk_refusal: Option<shared::RunWalkRefusal>,
 }
 
 /// The hit lists of `hit_list` that the reports show (its first `hsplist_count`).
@@ -2859,19 +2856,6 @@ pub(super) fn after_throw(
     )
 }
 
-/// The walks of the loads of a call's reports (`db_subject::CallWalks`), of the formats
-/// `output_formats` with the call's answer to a throw ([`after_throw`]).
-pub(super) fn call_walks(
-    output_formats: &[BlastnOutputFormat],
-    others: &[&str],
-    html: bool,
-) -> crate::report::db_subject::CallWalks {
-    crate::report::db_subject::CallWalks::of(
-        after_throw(output_formats, others, html),
-        (output_formats.iter()).map(|format| format.format_throw(html)),
-    )
-}
-
 /// How the pairwise reports of the run's formats `output_formats` read each query's subjects
 /// (`QueryGroup::read_order`): as the first pairwise format's view reads them
 /// (`PairwiseView::reading` of `-sorthits` and `-sorthsps` `sort` and the run's numbers
@@ -3045,8 +3029,8 @@ pub(super) fn reported_subjects(
         shared::PrefetchFormat,
         &crate::report::query_bioseq::FoundWriters<'_>,
     ),
-    (walks, pairwise): (
-        impl Into<crate::report::db_subject::CallWalks>,
+    (after, pairwise): (
+        crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
     ),
     placements: &crate::blastinput::seq_range::Placements,
@@ -3056,6 +3040,7 @@ pub(super) fn reported_subjects(
     seen: crate::report::query_bioseq::FoundFrom<'_>,
     pool: Option<&SearchPool<'_>>,
 ) -> Result<ReportedSubjects> {
+    let seen = seen.in_loads_scope(after, shown.scopes_apart);
     let mut ordinals: Vec<u32> = hit_lists
         .iter()
         .flatten()
@@ -3103,8 +3088,7 @@ pub(super) fn reported_subjects(
         .with_calls_before(database.taxdb.unrecorded_calls());
     // Outfmt 5 keeps one scope over the call's batches, another format one for each (a call of both
     // holds every batch: `x_rpt_stream` streams one format alone).
-    let walks = walks.into();
-    let after = walks.throw.over_batches(batches.len() > 1, shown.scopes_apart);
+    let after = after.over_batches(batches.len() > 1, shown.scopes_apart);
     let (loads, walk) = hit_loads(
         hit_lists,
         &prefetch,
@@ -3113,7 +3097,7 @@ pub(super) fn reported_subjects(
         !gapped,
         (recorded, &database.db),
         |ordinal| titled_parsed(titles, ordinal),
-        seen.in_scope(walks.scope),
+        seen,
     );
     let reported = (hit_lists.iter().enumerate())
         .filter_map(|(query, hit_list)| Some((query, hit_list.as_ref()?)))
@@ -3129,8 +3113,6 @@ pub(super) fn reported_subjects(
         |ordinal| titled_parsed(titles, ordinal),
         database.program,
     )?;
-    let seen = seen.in_scope(walks.scope);
-    let run_loads = None;
     // The stream's batch is noted after this walk of its loads, which tells their order and the
     // loads that NCBI's places answered with another sequence; the walk's `m_Ids` goes with the
     // note.
@@ -3152,8 +3134,7 @@ pub(super) fn reported_subjects(
         database.program,
         lookups,
     );
-    let (loads, run_walk_refusal) =
-        holders.settled(loads, run_loads, |ordinal| titled_parsed(titles, ordinal));
+    let loads = holders.settled(loads, |ordinal| titled_parsed(titles, ordinal));
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
@@ -3382,7 +3363,6 @@ pub(super) fn reported_subjects(
         parsed,
         sources,
         loads,
-        run_walk_refusal,
     })
 }
 

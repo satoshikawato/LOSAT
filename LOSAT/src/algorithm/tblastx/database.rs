@@ -1045,9 +1045,6 @@ pub(crate) struct ReportedSubjects {
     /// rank): the refusals, the names (`blast_xml`'s `XmlSubjects`) and the taxonomy reads
     /// (`read_taxids`) take it.
     pub(crate) loads: HitLoads,
-    /// The refusal of outfmt 5 in a call where its own walk of the reports may show another record
-    /// than `loads`, which the call's reports write.
-    pub(crate) run_walk_refusal: Option<shared::RunWalkRefusal>,
 }
 
 /// What the XML2 and JSON reports of the reported hits `ordered` (in report order, subjects named
@@ -1119,46 +1116,6 @@ fn hit_loads(
         |report, hit| identities(&reports[report][hit]),
         (&call, &|holder| shared::holder_lines(db, holder)),
     )
-}
-
-/// The walks of the loads of a call's reports ([`hit_loads`], with its arguments), as the call's
-/// formats keep their scopes (`walks`, `db_subject::CallWalks`), each with the finds of its own
-/// scope: the call's one, and where `beside` (`CallWalks::walks_beside`) outfmt 5's own, whose
-/// reports are the call's first loads after `before` too: outfmt 5's reports are one call
-/// (`report_stream::Off::Format`).
-#[inline(never)]
-fn call_loads(
-    db: &SeqDb,
-    ordered: &[TblastxHsp],
-    (prefetch, seen): (
-        &shared::BatchPrefetch,
-        crate::report::query_bioseq::FoundFrom<'_>,
-    ),
-    (walks, beside, pairwise, before, queries): (
-        crate::report::db_subject::CallWalks,
-        bool,
-        Option<crate::report::pairwise::PairwiseReading>,
-        crate::report::db_subject::LoadsBefore,
-        (usize, usize),
-    ),
-    titles: &DatabaseTitles,
-    identities: &dyn Fn(&TblastxHsp) -> usize,
-) -> (
-    HitLoads,
-    Option<crate::report::db_subject::WalkIds>,
-    Option<HitLoads>,
-) {
-    use crate::blastinput::query_batch::QueryScopeSpan;
-    let run_loads = beside.then(|| {
-        let throw = crate::report::db_subject::CallWalks::beside_throw();
-        let seen = seen.in_scope(QueryScopeSpan::Run);
-        let after = (throw, None, before.clone(), queries);
-        hit_loads(db, ordered, (prefetch, seen), after, titles, identities).0
-    });
-    let seen = seen.in_scope(walks.scope);
-    let after = (walks.throw, pairwise, before, queries);
-    let (loads, walk) = hit_loads(db, ordered, (prefetch, seen), after, titles, identities);
-    (loads, walk, run_loads)
 }
 
 /// The subjects of the reports `reports` (each a query's hits, in report order) whose Seq-align id
@@ -1602,8 +1559,8 @@ pub(crate) fn reported_subjects(
         shared::PrefetchFormat,
         &crate::report::query_bioseq::FoundWriters<'_>,
     ),
-    (walks, pairwise): (
-        crate::report::db_subject::CallWalks,
+    (after, pairwise): (
+        crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
     ),
     identities: &dyn Fn(&TblastxHsp) -> usize,
@@ -1612,6 +1569,7 @@ pub(crate) fn reported_subjects(
     seen: crate::report::query_bioseq::FoundFrom<'_>,
     before: BatchBefore,
 ) -> Result<ReportedSubjects> {
+    let seen = seen.in_loads_scope(after, shown.scopes_apart);
     let mut ordinals: Vec<u32> = ordered.iter().map(|hsp| hsp.hit.s_idx).collect();
     ordinals.sort_unstable();
     ordinals.dedup();
@@ -1628,11 +1586,11 @@ pub(crate) fn reported_subjects(
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
     // Outfmt 5 keeps one scope over the call's batches, another format one for each (a call of both
     // holds every batch: `report_stream::Writes::Whole`).
-    let after = walks.throw.over_batches(spans.len() > 1, shown.scopes_apart);
+    let after = after.over_batches(spans.len() > 1, shown.scopes_apart);
     let (loads, walk) = hit_loads(
         &database.db,
         ordered,
-        (&prefetch, seen.in_scope(walks.scope)),
+        (&prefetch, seen),
         (after, pairwise, before.loads, (queries, base)),
         titles,
         identities,
@@ -1644,8 +1602,6 @@ pub(crate) fn reported_subjects(
         |ordinal| titled_parsed(titles, ordinal),
         database.program,
     )?;
-    let seen = seen.in_scope(walks.scope);
-    let run_loads = None;
     if let Some((limit, rows)) = before.note {
         note_loaded(
             database,
@@ -1667,8 +1623,7 @@ pub(crate) fn reported_subjects(
         database.program,
         lookups,
     );
-    let (loads, run_walk_refusal) =
-        holders.settled(loads, run_loads, |ordinal| titled_parsed(titles, ordinal));
+    let loads = holders.settled(loads, |ordinal| titled_parsed(titles, ordinal));
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
@@ -1926,7 +1881,6 @@ pub(crate) fn reported_subjects(
         parsed,
         sources,
         loads,
-        run_walk_refusal,
     })
 }
 

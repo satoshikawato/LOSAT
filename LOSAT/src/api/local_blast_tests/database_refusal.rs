@@ -1790,19 +1790,11 @@ fn assert_apart_beside_outfmt_5(program: &str, argv: &[&str], xml: &str, table: 
         assert!(report.contains(text), "{program}: {text}: {report}");
     }
     assert_each_beside_outfmt_5(argv, HOLDER_TABLE);
-    // BLASTP makes each format's loads apart; the programs of one walk give outfmt 5, or a call
-    // whose own loads they do not know, to the formats' runs alone (`api::alone`), without which
-    // they write nothing else.
-    if program == "blastp" {
-        return;
-    }
-    let (call, sinks, refused) = search_refusing(argv, &[("5", true), (HOLDER_TABLE, true)]);
-    if call.is_ok() {
-        let refusal = refused[0].as_deref().unwrap_or("outfmt 5 is not refused");
-        let why = "outfmt 5 beside a format whose scope holds one query batch";
-        assert!(refusal.contains(why), "{program}: {refusal}");
-        let alone = search_refusing(argv, &[(HOLDER_TABLE, false)]).1;
-        assert!(refused[1].is_some() || sinks[1] == alone[0], "{program}");
+    // BLASTP makes each format's loads apart; the programs of one walk refuse their one search
+    // (`FormatThrow::over_batches`), and the formats' runs alone write them (`api::alone`).
+    if program != "blastp" {
+        let call = search_refusing(argv, &[("5", false), (HOLDER_TABLE, false)]).0;
+        assert!(call.is_err(), "{program}: one search");
     }
 }
 
@@ -1905,10 +1897,9 @@ fn a_record_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone() {
 // Line RG-XT item X7-2g-R3, review RV_R3FM M1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `m1.py` of
 // `h/lead138/RVR3FM/probe`): the same search with formats that write nothing of the difference (the
 // Seq-align's id, the scores, the length and the letters, which both records have). One search
-// writes the call of outfmt 5 and such a format, the call of two of them and TBLASTX's tables,
-// which LOSAT refused; the two queries have the same letters, so the same rows. Where a field shows
-// the other record (`stitle`: `nine`; `sallseqid`) and beside outfmt 0, each format is its command
-// line's. `-parse_deflines` changes nothing: no query has an id of a sequence. A positive list
+// writes the call of two of them, and TBLASTX's tables alone, which LOSAT refused; the two queries
+// have the same letters, so the same rows. Beside outfmt 5, and where a field shows the other
+// record (`stitle`: `nine`; `sallseqid`) or in outfmt 0, each format is its command line's. `-parse_deflines` changes nothing: no query has an id of a sequence. A positive list
 // (`-taxids`) changes no byte of NCBI's rows (review RVR3FQ N2, `pf.py` and `list18.py` of
 // `h/lead140/R3FQ/pr`), so its calls of two formats, of one walk, write those without it. A table
 // alone that is written batch by batch (BLASTN's, TBLASTX's `6` and `7`) is refused there: the
@@ -1978,14 +1969,12 @@ fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
                             formats.iter().zip(listed.iter().zip(&plain))
                         {
                             assert!(!listed.is_empty());
-                            // The tables' bytes.
-                            assert!(*outfmt == "5" || listed == plain, "{program}: {formats:?}");
+                            assert!(listed == plain, "{program}: {outfmt} of {formats:?}");
                         }
                     };
                     for outfmt in written {
-                        for formats in [["5", outfmt], [outfmt, "5"], [outfmt, "7"]] {
-                            same(&formats);
-                        }
+                        same(&[outfmt, "7"]);
+                        assert_each_beside_outfmt_5(argv, outfmt);
                         if program == "tblastx" && !["6", "7"].contains(&outfmt) {
                             same(&[outfmt]);
                         }
@@ -2008,9 +1997,8 @@ fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
                         assert!(!rows("q1").is_empty(), "{program}: {outfmt}: {table}");
                         assert_eq!(rows("q1"), rows("q2"), "{program}: {outfmt}");
                     }
-                    for formats in [["5", outfmt], [outfmt, "5"], [outfmt, "7"]] {
-                        assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
-                    }
+                    assert_formats_as_alone(argv, &[(outfmt, false), ("7", false)]);
+                    assert_each_beside_outfmt_5(argv, outfmt);
                 }
                 for outfmt in apart {
                     assert_each_beside_outfmt_5(argv, outfmt);
@@ -2024,7 +2012,8 @@ fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
 // `h/lead138/RVR3FM/probe`, 12 sequences of three databases, two of them merged): NCBI's object
 // manager keeps ten blobs, so a sequence loaded again registers its ids again, and LOSAT does not
 // know which record the scope of a later batch gives for an id. Every one writes the same rows, so
-// the call beside outfmt 5, and the table alone, are written from one search.
+// the table alone, and a call of two, are written from one search, and beside outfmt 5 each format
+// is its command line's.
 #[test]
 fn a_record_whose_order_is_not_known_is_written_where_no_format_shows_it_apart() {
     let test = "a_record_whose_order_is_not_known_is_written_where_no_format_shows_it_apart";
@@ -2061,15 +2050,12 @@ fn a_record_whose_order_is_not_known_is_written_where_no_format_shows_it_apart()
         ("tblastx", &["-seg", "no"][..]),
     ] {
         one_query_batches(program, &queries, &databases, options, |argv| {
-            for formats in [
-                ["5", "6"],
-                ["7", "5"],
-                ["6", "7"],
-                ["10", "6 qseqid sseqid"],
-            ] {
+            for formats in [["6", "7"], ["10", "6 qseqid sseqid"]] {
                 assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
             }
-            assert_each_beside_outfmt_5(argv, "6 qseqid sallseqid");
+            for outfmt in ["6", "7", "6 qseqid sallseqid"] {
+                assert_each_beside_outfmt_5(argv, outfmt);
+            }
         });
     }
 }
@@ -2097,10 +2083,9 @@ fn a_sequence_that_outfmt_5_shows_as_a_query_alone_is_written_beside_it() {
     ];
     for program in ["blastn", "tblastx"] {
         one_query_batches(program, &queries, &databases, &["-lcase_masking"], |argv| {
-            for formats in [["5", "6"], ["7", "5"]] {
-                assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+            for outfmt in ["6", "7", HOLDER_TABLE] {
+                assert_each_beside_outfmt_5(argv, outfmt);
             }
-            assert_each_beside_outfmt_5(argv, HOLDER_TABLE);
         });
     }
 }

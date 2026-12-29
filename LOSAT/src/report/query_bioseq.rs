@@ -1555,6 +1555,23 @@ impl<'a> FoundFrom<'a> {
         Self { scope, ..self }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// This view as the one walk of a call's loads reads it, whose formats answer `after` to a
+    /// throw: by the run's scope where outfmt 5 alone reads the subjects (also after outfmt 8 or
+    /// 11), else by one batch's, as the formats beside outfmt 5 read them (`scopes_apart`,
+    /// `common::database::FormatBatches::scopes_apart`): a sequence that only outfmt 5's scope
+    /// finds as a query is loaded and checked as those formats show it.
+    pub(crate) fn in_loads_scope(
+        self,
+        after: super::db_subject::FormatThrow,
+        scopes_apart: bool,
+    ) -> Self {
+        let run = after.keeps_scope() == Some(true) && !scopes_apart;
+        self.in_scope(crate::blastinput::query_batch::QueryScopeSpan::of(
+            false, run,
+        ))
+    }
+
     /// The notes of this view's scope ([`FoundShown::notes_of`]).
     #[inline]
     fn notes(&self) -> Option<&'a ScopeNotes> {
@@ -2572,7 +2589,7 @@ impl<'s> FoundWriters<'s> {
     /// whose per-writer predicates tell where they show a find of an earlier batch's query apart
     /// from the sequence itself (`check`, line RG item X7-2h, lead answer L18): a copy made on the
     /// cold path only ([`Self::view`]).
-    pub(crate) fn batch_view(&self) -> FoundWriters<'s> {
+    fn batch_view(&self) -> FoundWriters<'s> {
         self.view(|format| self.keeps_one_batch(format))
     }
 

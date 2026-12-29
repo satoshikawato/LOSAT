@@ -12824,72 +12824,34 @@ fn a_subject_shown_in_one_scope_and_its_own_in_the_next_keeps_each_scopes_answer
     assert!(!built.loaded(0) && built.loaded_at(1, 0));
 }
 
-// Line RG-XT item X7-2g-R3, reviews RV_R3FM M1, M3 and N1: the subjects for which a call's loads
-// tell no one record, and for which outfmt 5's own walk beside them may show another one, or none
-// that LOSAT knows; and the record that is then taken for the call.
+// Line RG-XT item X7-2g-R3, review RV_R3FM M1: the subjects for which a call's loads tell no one
+// record, and the record that is then taken for the call.
 #[test]
 fn the_subjects_of_a_call_without_one_record_are_unsettled() {
     let h = DbSequence::of_unrestricted(1);
-    let own = || HitLoads {
-        writes_shown: true,
-        ..HitLoads::default()
-    };
-    let holder = || HitLoads::writing_holder(0, h, 1);
     // Sequence 1 in the first scope and the subject itself in the second.
     let several = || HitLoads::writing_holder_then_own(0, h, 1, &own_subject());
-    let throws = || {
-        own().and_throwing(
-            0,
-            crate::ncbi_exception::NcbiException::new(crate::seqdb::GET_BIOSEQ_SITE, "no lookup"),
-        )
-    };
-    // Whether outfmt 5 is apart, whether each load gives a record, whether outfmt 5's is known.
-    let asked = |loads: &HitLoads, run: Option<&HitLoads>| {
-        let unsettled = loads.unsettled(run);
-        assert!(unsettled.len() < 2 && unsettled.iter().all(|subject| subject.key == 0));
-        (unsettled.first()).map(|subject| (subject.apart, subject.records, subject.run_record))
-    };
-    assert_eq!(asked(&several(), None), Some((false, true, false)));
-    for loads in [own(), holder(), throws()] {
-        assert_eq!(asked(&loads, None), None);
-    }
-    for (loads, run) in [(own(), own()), (holder(), holder()), (throws(), throws())] {
-        assert_eq!(asked(&loads, Some(&run)), None);
-    }
-    for (loads, run, known) in [
-        (own(), holder(), true),
-        (holder(), own(), true),
-        (several(), own(), true),
-        (several(), several(), false),
-    ] {
-        assert_eq!(asked(&loads, Some(&run)), Some((true, true, known)));
-        assert_eq!(loads.unsettled(Some(&run))[0].holder, Some(h));
-    }
-    assert_eq!(asked(&throws(), Some(&own())), Some((true, false, true)));
-    assert_eq!(asked(&own(), Some(&throws())), Some((true, false, false)));
-    // Outfmt 5 shows a query in every report of the subject, or keeps another sequence there.
-    let mut found = own();
-    found.found_only.insert(0);
-    assert_eq!(asked(&own(), Some(&found)), None);
-    assert_eq!(asked(&several(), Some(&found)), Some((false, true, false)));
-    found.kept_instead.insert(0, h);
-    assert_eq!(asked(&own(), Some(&found)), Some((true, false, true)));
+    assert_eq!(several().unsettled(), [0]);
+    let mut throws = writing_loads();
+    throws.throws.insert(
+        0,
+        crate::ncbi_exception::NcbiException::new(crate::seqdb::GET_BIOSEQ_SITE, "no lookup"),
+    );
     // No format reads the subject: what the batches' prefetches gave is no record.
     let mut unread = several();
     unread.writes_shown = false;
-    assert_eq!(asked(&unread, None), None);
-    // The record taken: the subject's own, or outfmt 5's.
+    let holder = HitLoads::writing_holder(0, h, 1);
+    for loads in [writing_loads(), holder, throws, unread] {
+        assert!(loads.unsettled().is_empty());
+    }
+    // The subject's own record is taken.
     let mut loads = several();
-    loads.settle(None, 0);
+    loads.settle(0);
     assert_eq!(
         (loads.load(0), loads.written_holder(0)),
         (HitLoad::Placed, None)
     );
-    assert!(loads.unsettled(None).is_empty());
-    let mut loads = several();
-    loads.settle(Some(&holder()), 0);
-    assert_eq!(loads.written_holder(0), Some((h, 1)));
-    assert!(loads.unsettled(Some(&holder())).is_empty());
+    assert!(loads.unsettled().is_empty());
 }
 
 // (b) O3: the description line of subject 5 is NCBI's `catch` line in the first scope (its

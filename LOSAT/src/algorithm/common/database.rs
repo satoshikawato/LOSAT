@@ -7481,47 +7481,30 @@ impl<'d> ShownHolders<'d> {
     /// its scope after each batch, so the loads of two batches can give two sequences for one
     /// Seq-align id, in an order that LOSAT may not know (`HitLoads::unsettled`): where no report
     /// writes any sequence that may hold the id apart from another (`one_record_for_id`), one
-    /// record is taken, whose bytes are every other's. `run`: outfmt 5's own walk beside `loads`
-    /// (`db_subject::CallWalks`), whose record is taken where the other formats' reports do not
-    /// show it apart; else outfmt 5 is refused.
+    /// record is taken, whose bytes are every other's.
     pub(crate) fn settled<'p>(
         &self,
         mut loads: crate::report::db_subject::HitLoads,
-        run: Option<crate::report::db_subject::HitLoads>,
         parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
-    ) -> (crate::report::db_subject::HitLoads, Option<RunWalkRefusal>) {
-        let mut refusal = None;
-        let unsettled = loads.unsettled(run.as_ref());
-        if unsettled.is_empty() {
-            return (loads, refusal);
-        }
-        let batch_writers = run.as_ref().and(self.writers).map(|all| all.batch_view());
-        let writers = (batch_writers.as_ref().or(self.writers))
-            .filter(|writers| !writers.writes_records_apart());
+    ) -> crate::report::db_subject::HitLoads {
+        let unsettled = loads.unsettled();
+        let writers = (self.writers).filter(|writers| !writers.writes_records_apart());
+        let Some(writers) = writers.filter(|_| !unsettled.is_empty()) else {
+            return loads;
+        };
         let headers = HeaderReader::new(self.db, false);
-        for subject in unsettled {
-            let (Ok(ordinal), Some(record)) = (u32::try_from(subject.key), parsed(subject.key))
-            else {
+        for key in unsettled {
+            let (Ok(ordinal), Some(record)) = (u32::try_from(key), parsed(key)) else {
                 continue;
             };
-            let one = subject.records
-                && writers.is_some_and(|writers| {
-                    self.one_record_for_id(&headers, writers, (ordinal, record))
-                        .unwrap_or(false)
-                });
-            if one {
-                loads.settle(run.as_ref().filter(|_| subject.run_record), subject.key);
-            }
-            if subject.apart && !(one && subject.run_record) && refusal.is_none() {
-                refusal = Some(RunWalkRefusal {
-                    oid: self.db.oid(ordinal),
-                    id: record.alignment_fasta(),
-                    holder: subject.holder,
-                    program: self.program.to_owned(),
-                });
+            if self
+                .one_record_for_id(&headers, writers, (ordinal, record))
+                .unwrap_or(false)
+            {
+                loads.settle(key);
             }
         }
-        (loads, refusal)
+        loads
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
@@ -7795,52 +7778,6 @@ pub(crate) fn shown_holder_refusal(
 /// scope kept for the id, in a report whose scope also finds a query for it
 /// (`report::db_subject::HitLoads::kept_instead`): outfmt 5 alone refuses it too.
 pub(crate) const HOLDER_BEFORE_OWN_QUERY: &str = "in outfmt 5 where a later query batch's query has the subject's Seq-align id (NCBI's scope of outfmt 5, which holds the queries of the whole run, keeps that sequence for the id in that query's batch and after it)";
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-/// The refusal of outfmt 5 in a call where it stands beside a format whose scope holds one query
-/// batch and the two may show other records for a reported sequence, which the other format may
-/// write apart (`ShownHolders::settled`), in a program that writes one record of a sequence for a
-/// call's formats: the other formats'. Outfmt 5's run alone writes it (`api::alone`,
-/// `ReportOutputs::search_formats_alone`).
-#[derive(Debug)]
-pub(crate) struct RunWalkRefusal {
-    /// The first such sequence, with its Seq-align id.
-    oid: crate::seqdb::Oid,
-    id: Vec<u8>,
-    /// The other sequence that one of the two shows, where LOSAT knows it.
-    holder: Option<crate::seqdb::DbSequence>,
-    program: String,
-}
-
-impl RunWalkRefusal {
-    /// Gives the refusal to each outfmt 5 of the call's formats `formats` (`FormatRefusal::check`),
-    /// before any report of the call.
-    pub(crate) fn refuse(
-        &self,
-        formats: &mut [crate::api::local_blast::FormatOutput<'_>],
-    ) -> Result<()> {
-        for format in formats {
-            if crate::report::db_subject::FormatThrow::outfmt_keeps_scope(format.outfmt) {
-                format.refusal.check(Err(self.error()))?;
-            }
-        }
-        Ok(())
-    }
-
-    fn error(&self) -> anyhow::Error {
-        let holder = match self.holder {
-            Some(holder) => {
-                format!("where only one of the two may show database sequence {holder}")
-            }
-            None => "where LOSAT does not know that both show one sequence".to_owned(),
-        };
-        let reason = format!(
-            "has the Seq-align id {}, for which LOSAT does not write outfmt 5 beside a format whose scope holds one query batch, {holder} (NCBI's scope of outfmt 5 keeps the queries and the sequences of the whole run)",
-            String::from_utf8_lossy(&self.id)
-        );
-        interim_refusal(self.oid, &reason, &self.program)
-    }
-}
 
 /// The reason of `shown_holder_refusal` for a holder whose Seq-align id the scope of a query
 /// finds (`report::query_bioseq::FoundShown::finds`): NCBI's scope gives that query for the

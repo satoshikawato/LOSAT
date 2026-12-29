@@ -6474,14 +6474,10 @@ impl BatchReports<'_> {
                     ),
                     (shown, loads_format, &found_writers(&formats, false)),
                     (
-                        crate::report::db_subject::CallWalks::of_outfmts(
+                        super::super::database::after_throw(
                             outputs.formats.iter().map(|format| format.outfmt),
                             outputs.other_outfmts,
-                            (
-                                crate::blastinput::app::Program::Tblastx,
-                                crate::report::archive::options::RequestKind::Tblastx,
-                                self.args.html_links.is_some(),
-                            ),
+                            self.args.html_links.is_some(),
                         ),
                         // The pairwise reports' reads (as `run_batch_loop`'s).
                         super::super::database::pairwise_reading(
@@ -6507,9 +6503,6 @@ impl BatchReports<'_> {
                 // The run passes every report: nothing is written where only its end is.
                 if run_end_only && reported_subjects.loads.prefetches(reported.len()) {
                     return Ok(());
-                }
-                if let Some(refusal) = &reported_subjects.run_walk_refusal {
-                    refusal.refuse(&mut outputs.formats)?;
                 }
                 // The texts of the reads, made before the hits named the subjects by rank, by
                 // rank as the writers name them.

@@ -1,0 +1,217 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "s_kcb9",
+          "s_kcw"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "KCW99999.1",
+            "query_title": "unnamed protein product",
+            "query_len": 320,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s_kcb9",
+                    "title": ""
+                  }
+                ],
+                "len": 600,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 424.091,
+                    "score": 1089,
+                    "evalue": 1.79028e-156,
+                    "identity": 200,
+                    "positive": 200,
+                    "query_from": 1,
+                    "query_to": 200,
+                    "hit_from": 1,
+                    "hit_to": 600,
+                    "hit_frame": 1,
+                    "align_len": 200,
+                    "gaps": 0,
+                    "qseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH",
+                    "hseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH",
+                    "midline": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "s_kcw",
+                    "title": ""
+                  }
+                ],
+                "len": 360,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 252.677,
+                    "score": 644,
+                    "evalue": 5.32067e-90,
+                    "identity": 120,
+                    "positive": 120,
+                    "query_from": 201,
+                    "query_to": 320,
+                    "hit_from": 1,
+                    "hit_to": 360,
+                    "hit_frame": 1,
+                    "align_len": 120,
+                    "gaps": 0,
+                    "qseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "hseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "midline": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 27,
+              "eff_space": 77938,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "s_kcb9",
+          "s_kcw"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "m",
+            "query_title": "m",
+            "query_len": 40,
+            "hits": [
+            ],
+            "stat": {
+              "hsp_len": 11,
+              "eff_space": 8642,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            },
+            "message": "No hits found"
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "s_kcb9",
+          "s_kcw"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "KCW99999.1",
+            "query_title": "unnamed protein product",
+            "query_len": 160,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "s_kcb9",
+                    "title": ""
+                  }
+                ],
+                "len": 600,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 339.347,
+                    "score": 869,
+                    "evalue": 1.07528e-125,
+                    "identity": 160,
+                    "positive": 160,
+                    "query_from": 1,
+                    "query_to": 160,
+                    "hit_from": 1,
+                    "hit_to": 480,
+                    "hit_frame": 1,
+                    "align_len": 160,
+                    "gaps": 0,
+                    "qseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKS",
+                    "hseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKS",
+                    "midline": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKS"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 22,
+              "eff_space": 38088,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

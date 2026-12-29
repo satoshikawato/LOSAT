@@ -241,3 +241,8 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   each with twenty-four `AT`; `lastidsmany` with the text of the sequence of 101 ids behind the first record. `typesfound`
   (`qn_typesfound.fna`) `lcl|a` and `emb|KCW99999.2|`, for the record `gi|7|gb|KCW99999.2|` of `sn_typesfound.fna` and
   `gb|KCW99999.2|` of `sn_typesarch.fna`.
+- Added 2026-12-29 (random letters, Python `random.Random('ST3L')`): `qp_ntoff.faa` and `qp_ntoffmid.faa` are `qn_ntoff.fna` and
+  `qn_ntoffmid.fna` translated in the first frame. `ntself` (`qp_ntself.faa`) `gb|KCW99999.1|KCNA` without a title, the first record
+  of `sp_ntself.faa`, `lcl|m`, and `gb|KCW99999.1|`. `twolate` (`qp_twolate.faa`) `lcl|a`, and `gb|KCW99999.1|` twice, for the
+  record `gb|KCW99999.1|` of `sp_twolate.faa`, whose first 90 residues `lcl|a` has. `pastrec` (`qn_pastrec.fna`) `lcl|a`, 120 bases,
+  `lcl|b`, 60 others, and `gb|KCW99999.1|`, 240 others, for the record `gb|KCW99999.1|` of `sn_pastrec.fna`: `lcl|a`'s bases and 30 more.

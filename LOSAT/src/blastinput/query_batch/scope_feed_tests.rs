@@ -888,22 +888,39 @@ fn the_ids_of_nine_sequences_may_push_out_those_of_one_still_held() {
 
 // NCBI reads a query whose Seq-id a report before resolved to a `-subject` record in that record's
 // letters: one past the record's end has no hit, of which the tables without comments and SAM show
-// nothing. The other reports show its record.
+// nothing (alone in its batch it fails the set-up). The other reports show its record.
 #[test]
 fn a_query_past_the_end_of_the_record_that_it_is_is_searched_where_nothing_shows_it() {
     let subjects = [titled("gb|KCW99999.1|", 70, &[])];
-    let refuses = |outfmts: &[i32], length: usize| {
-        let queries = two(
+    let refuses = |outfmts: &[i32], length: usize, beside: usize| {
+        let queries = [
             titled("lcl|a", 60, &[0]),
+            titled("lcl|b", beside, &[]),
             titled("gb|KCW99999.1|", length, &[]),
-        );
-        read_subject(outfmts, &queries, &subjects).refused.is_some()
+        ];
+        let found = read(&Run {
+            outfmts,
+            subject: true,
+            dust: false,
+            batch_size: 60,
+            range: None,
+            queries: &queries,
+            subjects: &subjects,
+        });
+        found.refused.is_some()
     };
     for outfmts in [&[6][..], &[10], &[17], &[6, 10, 17]] {
-        assert!(!refuses(outfmts, 90) && refuses(outfmts, 60), "{outfmts:?}");
+        assert!(!refuses(outfmts, 90, 30), "{outfmts:?}");
+        assert!(
+            refuses(outfmts, 60, 30) && refuses(outfmts, 90, 60),
+            "{outfmts:?}"
+        );
     }
     for outfmts in [&[0][..], &[5], &[7], &[15], &[6, 7]] {
-        assert!(refuses(outfmts, 90) && refuses(outfmts, 60), "{outfmts:?}");
+        assert!(
+            refuses(outfmts, 90, 30) && refuses(outfmts, 60, 30),
+            "{outfmts:?}"
+        );
     }
 }
 

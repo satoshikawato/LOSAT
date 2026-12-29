@@ -936,8 +936,9 @@ impl QueryScopes {
                         Answer::Untold => None,
                     };
                     // One read past the end of the record that it is has no hit, of which nothing
-                    // is shown: it is searched as itself.
-                    let is_unshown = self.query_masks == QueryMasks::None
+                    // is shown: it is searched as itself. Alone in its batch it fails the set-up.
+                    let is_unshown = records.len() > 1
+                        && self.query_masks == QueryMasks::None
                         && !asks.orders.iter().any(|order| order.shows_hitless())
                         && letters.is_some_and(|letters| {
                             let first = Some((own, letters));

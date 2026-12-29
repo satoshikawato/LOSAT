@@ -164,15 +164,14 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 }
 
 /// The `[X_STATS] BNUNITS` line (printed by `main` at exit) with LOSAT_X_STATS, when a chunk was
-/// counted, a subject's chunks were claimed in order or a look-ahead board made a scratch: the chunks
-/// in the scope of a strips or partitioned stage on a pool (`count_chunk`), those whose stage ran
-/// from their start (`at_start`), from a later point (`splits`) or not at all (`none`),
-/// the most chunk hit lists alive at once across one query batch's
-/// subjects, the largest over the run (`live_max`, `XUnits`), and the most look-ahead scratches
-/// one query batch's board made, the largest over the run (`ahead_scratch_max`,
-/// `XUnits::ahead_made`: at most the batch's threads); then, over the run, the participants that
-/// joined a stage after its start (`joined`, `XHelpers::late`) and the offers of claimants that a
-/// stage took up (`offers`, `XOffers`).
+/// counted, a subject's chunks were claimed in order or a look-ahead board made a scratch: the
+/// chunks in the scope of a strips or partitioned stage on a pool (`count_chunk`), those whose stage
+/// ran from their start (`at_start`), from a later point (`splits`) or not at all (`none`), the most
+/// chunk hit lists alive at once across one query batch's subjects, the largest over the run
+/// (`live_max`, `XUnits`), and the most look-ahead scratches one query batch's board made, the
+/// largest over the run (`ahead_scratch_max`, `XUnits::ahead_made`: at most the batch's threads);
+/// then, over the run, the participants that joined a stage after its start (`joined`,
+/// `XHelpers::late`) and the offers of claimants that a stage took up (`offers`, `XOffers`).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub(super) fn print_summary() {
     if crate::utils::xstats::on() {
@@ -361,8 +360,8 @@ pub(super) const SPLIT_SEG: usize = 1 << 14;
 /// unless one strip is left, which has nothing to share; with one, the scan stops there and the
 /// stage takes the rest of the chunk from that point (`Inputs::from`, `NaInputs::from`) with it
 /// and any other there then. A chunk whose thread has more sequences of its block to search takes
-/// idle threads only once a segment is behind it (`XHelpers::waits`). From the last segment on the chunk's offers are closed. The tests
-/// choose the segment and the stop (`TestSplit`).
+/// idle threads only once a segment is behind it (`XHelpers::waits`). From the last segment on the
+/// chunk's offers are closed. The tests choose the segment and the stop (`TestSplit`).
 pub(super) struct Split<'h, 'a> {
     helpers: &'h crate::utils::threading::XHelpers<'a>,
     /// the grid points left at the first check

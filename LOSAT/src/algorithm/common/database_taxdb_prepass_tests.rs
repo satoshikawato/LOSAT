@@ -3271,7 +3271,12 @@ fn a_load_of_unknown_place_with_only_the_short_btds_warning_is_not_refused() {
         "BLASTP",
         &stop_queries(0),
     );
-    assert!(posts.is_ok(), "{:#}", posts.err().unwrap());
+    let text = posts.unwrap_or_else(|error| panic!("{error:#}")).text();
+    let warnings = text
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| crate::seqdb::taxdb::is_short_btd_line(line))
+        .count();
+    assert_eq!(warnings, 1, "{}", String::from_utf8_lossy(&text));
 }
 
 /// Line NP item O4b2-10, review F6: of several lookups of a batch that throw on their ids, the first

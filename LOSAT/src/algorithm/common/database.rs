@@ -10862,17 +10862,14 @@ fn scope_utf8_prefetch_loads(
         crate::seqdb::Utf8Load::Prefetch,
         program,
     )?;
-    let lead = |read: &crate::report::query_warnings::SubjectRead| {
-        read.load.as_ref().map_or(0, |load| load.lead)
-    };
-    let Some(posting) = reads.iter().position(|read| lead(read) > 0) else {
+    let Some(posting) = reads.iter().position(|read| read.lead() > 0) else {
         return Ok(reads);
     };
     let at = places[reads[posting].subject as usize];
     // `at_posts`: the texts that the loads NCBI did not make before left (a BLAST XML report that
     // the stream cut, `ReadLoad::left_out`) go to the first load that asks for them where the
     // posts are written, which the model of the batch does not know yet.
-    let taxonomy_texts = at_posts || reads.iter().any(|read| read.text.len() > lead(read));
+    let taxonomy_texts = at_posts || reads.iter().any(|read| read.writes_taxonomy_text());
     // The loads that NCBI surely makes before the one that posts the warning.
     let before: Vec<&crate::report::query_warnings::ReadLoad> = reads[..posting]
         .iter()
@@ -12461,14 +12458,13 @@ impl FailedPrefetch<'_> {
     // A load that NCBI may not make before the failed lookup writes its texts only where it is
     // made: a text of the taxonomy database (of opening) then depends on its place.
     /// Why NCBI may not make the load of the prefetch's read `read` (keyed by its load's index,
-    /// [`prefetch_loads`]) whose text holds more than NCBI's warning of a UTF8String header, a text
-    /// of the taxonomy database (`None`: the load writes none, or NCBI surely makes it).
+    /// [`prefetch_loads`]) that writes a text of the taxonomy database (`None`: the load writes
+    /// none, or NCBI surely makes it).
     fn unknown_text(
         &self,
         read: &crate::report::query_warnings::SubjectRead,
     ) -> Option<&'static str> {
-        let lead = read.load.as_ref().map_or(0, |load| load.lead);
-        self.unknown[read.subject as usize].filter(|_| read.text.len() > lead)
+        self.unknown[read.subject as usize].filter(|_| read.writes_taxonomy_text())
     }
 }
 
@@ -13424,9 +13420,9 @@ fn prefetch_stop(
         .and_then(|before| before.left_texts(queries.error_query));
     if let Some(left) = left {
         for read in &mut reads {
-            let own = read.text.len();
+            let own = (read.lead(), read.writes_taxonomy_text());
             read.place_left(&left);
-            if read.text.len() > own {
+            if (read.lead(), read.writes_taxonomy_text()) != own {
                 if let Some(why) = whys[read.subject as usize] {
                     left_to_unknown.get_or_insert(why);
                 }
@@ -13438,19 +13434,16 @@ fn prefetch_stop(
             "the load of another of its subjects, which LOSAT does not know NCBI's prefetch to make before the stop ({why}), asks the taxonomy database for what a BLAST XML report before it did not (NCBI's XML stream cut its Iteration at a query title or id outside US-ASCII, so it made none of its loads), and NCBI writes there the texts of those asks where it makes it"
         ));
     }
-    let lead = |read: &crate::report::query_warnings::SubjectRead| {
-        read.load.as_ref().map_or(0, |load| load.lead)
-    };
     // NCBI's warning of a UTF8String header at a load before the stop: another load of the same
     // key (whose order to it comes from the addresses of NCBI's Seq-id infos) may come before it,
     // which changes the bytes where that load's lookup reads such a header too, or where it asks
     // the taxonomy database and the loads write a text of it.
     if let Some(posting) = reads
         .iter()
-        .find(|read| lead(read) > 0 && whys[read.subject as usize].is_none())
+        .find(|read| read.lead() > 0 && whys[read.subject as usize].is_none())
     {
         let at = order.places[indexes[posting.subject as usize]];
-        let taxonomy_texts = reads.iter().any(|read| read.text.len() > lead(read));
+        let taxonomy_texts = reads.iter().any(|read| read.writes_taxonomy_text());
         for read in &reads {
             if std::ptr::eq(read, posting) || whys[read.subject as usize].is_some() {
                 continue;
@@ -13476,14 +13469,14 @@ fn prefetch_stop(
     let mut unknown_utf8 = None;
     for read in &reads {
         match whys[read.subject as usize] {
-            Some(why) if lead(read) > 0 => {
+            Some(why) if read.lead() > 0 => {
                 unknown_utf8.get_or_insert((indexes[read.subject as usize], why));
             }
-            Some(why) if !read.text.is_empty() => {
+            Some(why) if read.writes_taxonomy_text() => {
                 unknown.get_or_insert(why);
             }
-            Some(_) => {}
-            None => text.extend_from_slice(&read.text),
+            // LOSAT's own warning of a short `taxdb.btd`, once a run, is not lost.
+            _ => text.extend_from_slice(&read.text),
         }
     }
     if let Some((index, why)) = unknown_utf8 {

@@ -162,6 +162,21 @@ impl SubjectRead {
         self.placed_in(None)
     }
 
+    /// The bytes of the read's text that are NCBI's warning of a UTF8String header
+    /// ([`ReadLoad::lead`]).
+    pub(crate) fn lead(&self) -> usize {
+        self.load.as_ref().map_or(0, |load| load.lead)
+    }
+
+    /// Whether the load writes a text of NCBI's taxonomy database, after its warning of a
+    /// UTF8String header: LOSAT's warning of a short `taxdb.btd` is none, as where it stands
+    /// decides nothing.
+    pub(crate) fn writes_taxonomy_text(&self) -> bool {
+        self.text[self.lead().min(self.text.len())..]
+            .split_inclusive(|&byte| byte == b'\n')
+            .any(|line| !crate::seqdb::taxdb::is_short_btd_line(line))
+    }
+
     /// [`SubjectRead::placed`] with the texts left out in `ledger` where it is given instead of
     /// the run's ([`LoadTexts::left_before`], the model of the writers that walks the writers'
     /// own steps in a ledger of its own).

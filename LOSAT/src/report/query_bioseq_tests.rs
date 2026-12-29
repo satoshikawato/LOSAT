@@ -11663,7 +11663,9 @@ fn a_ranged_find_is_written_where_the_run_shows_its_ids_as_ncbi() {
             "00",
         ),
         (
-            // LOSAT asks no lookup of a batch before that found no query: as before the item.
+            // LOSAT asks no lookup of a batch before that found no query: as before the item. NCBI
+            // writes the sequence itself in the second batch too (`==`); every program refuses such a
+            // run before this check.
             "lcl|r | gb|KCW91010.1|KCNA ^gb|KCW91010.1|".to_string(),
             true,
             "=2",

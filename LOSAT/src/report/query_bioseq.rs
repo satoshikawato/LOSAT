@@ -1678,8 +1678,7 @@ impl FoundShown {
     /// The query of `span` that BLASTN's DUST masks ([`DustedQueries::bound_to`]) where it is the
     /// first that the id `id` finds and has the accession and version of every other one that `id`
     /// finds: DUST bound their ids to it at its batch's set-up, before any lookup of theirs, so
-    /// whichever of them a lookup of `id` finds is this query. `None` in every other case, and where
-    /// the masks are not DUST's alone.
+    /// whichever of them a lookup of `id` finds is this query. `None` in every other case.
     fn dusts_first<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,

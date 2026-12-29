@@ -440,8 +440,10 @@ fn formats_that_share_the_diagnostics_write_a_warning_once_where_one_stops_after
 // writes the archive. The archive after the call's first format gives the post to its own
 // receiver, not to the shared diagnostics, which hold the first format's run: the command line's
 // run of the archive alone writes it to standard error, and LOSAT Web adds it after the argv's
-// own text (line WUX D-42-2, 2026-12-15). Without receivers (the command line, whose one format is
-// the first) it goes to the diagnostics, as before.
+// own text (line WUX D-42-2, 2026-12-15). Without receivers (the library's calls) it goes nowhere:
+// the diagnostics are what the first format's run alone writes to standard error
+// (`OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`), also with every other
+// format after it (of these the archive alone posts the byte: a Seq-annot holds no title).
 #[test]
 fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
     let post = "Bad char [0x81] in string at line ";
@@ -479,11 +481,67 @@ fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
             "{program}: {alone:?}"
         );
         assert!(!given.refused[3], "{program}: {given:?}");
-        let dropped = search.run(&["0", "6", "7", "11"], false);
-        assert!(
-            dropped.diagnostics.contains(posted.as_str()),
-            "{program}: {dropped:?}"
-        );
+        // Without receivers: every other format after the first, then the archive first. The
+        // subject keeps its id: a table that is the first format refuses a `Subject_` id beside
+        // such a title for the whole call.
+        let subject = std::fs::read(&search.subject.0).expect("subject");
+        let subject = [
+            &b">s1 bad x\x81y title"[..],
+            &subject[b">Subject_9 bad x\x81y title".len()..],
+        ]
+        .concat();
+        std::fs::write(&search.subject.0, subject).expect("subject");
+        let formats = ["0", "6", "7", "8", "9", "11", "15", "18"];
+        for lead in ["0", "6", "8", "11"] {
+            let mut call = vec![lead];
+            call.extend(formats.iter().copied().filter(|&format| format != lead));
+            let alone = search.run(&[lead], false);
+            assert_eq!(alone.diagnostics.contains(post), lead == "11", "{program}");
+            let called = search.run(&call, false);
+            assert_eq!(
+                called.diagnostics, alone.diagnostics,
+                "{program}: {call:?} without receivers"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
+// The lines that a later format's writer makes itself, in every program: a Seq-annot's posts of
+// the byte of a subject id that its stream replaces (outfmt 8 and 9, `-parse_deflines`), and the
+// warning of a taxonomy database that is not there, from a table's reports (outfmt 6 and 7) and
+// from outfmt 20's prolog. Its receiver holds them where the caller gives one; without receivers
+// they go nowhere, and the diagnostics are the first format's run alone's
+// (`OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`).
+#[test]
+fn a_later_formats_own_lines_are_its_receivers_or_no_ones() {
+    let (byte, taxonomy) = ("Bad char [0x7F] in string at ", "axonomy");
+    let tables = [
+        "6 qseqid sscinames",
+        "7 qseqid sscinames",
+        "20 qseqid sscinames",
+    ];
+    for program in PROGRAMS {
+        let search = search(program, "lcl|s\x7f1", &["-parse_deflines"]);
+        for (own, formats) in [(byte, &["8", "9"][..]), (taxonomy, &tables)] {
+            let table = search.run(&["6"], false).diagnostics;
+            assert!(!table.contains(own), "{program}: {table}");
+            for &format in formats {
+                let alone = search.run(&[format], false).diagnostics;
+                assert!(alone.contains(own), "{program} {format}: {alone}");
+                let received = search.run(&["6", format], true);
+                assert_eq!(received.diagnostics, table, "{program} [6, {format}]");
+                assert!(
+                    received.later[1].contains(own),
+                    "{program} [6, {format}]: {received:?}"
+                );
+                let dropped = search.run(&["6", format], false).diagnostics;
+                assert_eq!(dropped, table, "{program} [6, {format}] without receivers");
+                let turned = search.run(&[format, "6"], false).diagnostics;
+                assert_eq!(turned, alone, "{program} [{format}, 6] without receivers");
+            }
+        }
     }
 }
 

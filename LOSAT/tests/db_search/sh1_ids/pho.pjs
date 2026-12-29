@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pho",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pho",
+  "number-of-letters": 282,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-28T10:09:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49887,
+  "bytes-to-cache": 390,
+  "files": [
+    "pho.pdb",
+    "pho.phr",
+    "pho.pin",
+    "pho.pog",
+    "pho.pos",
+    "pho.pot",
+    "pho.psq",
+    "pho.ptf",
+    "pho.pto"
+  ]
+}

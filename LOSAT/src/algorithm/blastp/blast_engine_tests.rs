@@ -4124,29 +4124,10 @@ fn two_batch_hit_lists() -> Vec<Option<BlastpHitList>> {
     ]
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
-// Line WPUB, review 12 B3 (`PRE_FETCH_SEQS_LIMIT=1 blastp -db psort_h2 -outfmt 1`): a row of a
-// query-anchored section holds the HSPs of every subject that is its Bioseq, so the letters of the
-// subject whose row it is are read as far as every HSP of the lists that show it, not to the end of
-// its own HSPs, where the row wrote gaps for the others' letters. The other formats read no
-// further than the subject's own HSPs.
-#[test]
-fn a_holders_letters_reach_the_end_of_the_other_subjects_hsps_in_its_row() {
-    let hit_lists = two_batch_hit_lists();
-    let ends = |lists: &[Option<BlastpHitList>], anchored| {
-        let lists = std::iter::once(lists);
-        report_prep::HeldLetters::holder_ends([5, 2].into_iter(), lists, anchored)
-    };
-    assert_eq!(ends(&hit_lists, true), [(2, (7, 7)), (5, (3, 4))]);
-    assert_eq!(ends(&hit_lists, false), [(2, (7, 0)), (5, (3, 0))]);
-    // A list without the subject is not its rows'.
-    assert_eq!(ends(&hit_lists[1..], true), [(2, (7, 7)), (5, (0, 0))]);
-}
-
 // A holder's record that the reports of some query batches only write for a subject (line DBID
 // hlb step 2b-2, `report_prep::HeldLetters::batch_pairs`) is read by the pair of each query of
 // those batches whose list reports the subject, with the holder's letters up to the end of that
-// pair's HSPs, and of its list's for a query-anchored report; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
+// pair's HSPs; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
 // description's record of its pair and leaves the found queries' alone.
 #[test]
 fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
@@ -4158,14 +4139,14 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     let (letters, records) = report_prep::HeldLetters::batch_pairs(
         &hit_lists,
         (&scoped, &scope_reports),
-        true,
-        |rank, ordinal, ends| {
-            reads.push((rank, ordinal, ends));
-            Ok(encode_protein_sequence(&vec![b'A'; ends.0]))
+        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
+        |rank, ordinal, end| {
+            reads.push((rank, ordinal, end));
+            Ok(encode_protein_sequence(&vec![b'A'; end]))
         },
     )
     .unwrap();
-    assert_eq!(reads, [(2, 0, (6, 6)), (2, 0, (7, 7)), (5, 1, (3, 4))]);
+    assert_eq!(reads, [(2, 0, 6), (2, 0, 7), (5, 1, 3)]);
     let pairs = letters
         .iter()
         .map(|(pair, letters)| (*pair, letters.aa_len))
@@ -4210,6 +4191,34 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+// A query-anchored section shows the subjects of one Bioseq in one row, whose letters are those of
+// one of them (line WQA item D63-sh1, H2 of review r8 of #2271; line WPUB, review 12 B3,
+// `PRE_FETCH_SEQS_LIMIT=1 blastp -db psort_h2 -outfmt 1`): a holder's letters reach as far as the
+// HSPs of every subject that shows its Bioseq, the holder's own among them, not to the end of one
+// subject's HSPs, where the row wrote gaps for the others' letters.
+#[test]
+fn a_holders_letters_reach_the_hsps_of_every_subject_of_its_bioseq() {
+    let hit_lists = two_batch_hit_lists();
+    // Subjects 2 and 5 of ordinal ids 12 and 15: the holder of each, and the end of its letters in
+    // the reports of query 0 (to residues 4 and 3) and of all (to residues 7 and 3).
+    let own = [10, 11, 12, 13, 14, 15];
+    let ends = |held: &[(usize, u32)], queries: std::ops::Range<usize>| {
+        let reads = report_prep::BioseqReads::new(&own, None, held.iter().copied());
+        let ends = reads.ends(std::iter::once(&hit_lists[queries]));
+        let ends = ends.into_iter().map(|((_, ordinal), end)| (ordinal, end));
+        ends.collect::<Vec<_>>()
+    };
+    // Another sequence for each: each to its own subject's end.
+    assert_eq!(ends(&[(2, 1), (5, 0)], 0..4), [(0, 3), (1, 7)]);
+    // One sequence for both.
+    assert_eq!(ends(&[(2, 1), (5, 1)], 0..4), [(1, 7)]);
+    assert_eq!(ends(&[(2, 1), (5, 1)], 0..1), [(1, 4)]);
+    // Subject 2's sequence for subject 5.
+    assert_eq!(ends(&[(5, 12)], 0..4), [(12, 7)]);
+    assert_eq!(ends(&[], 0..4), []);
+}
+
 // The tables read the record and length of a holder that the reports of some query batches only
 // write for a subject (line DBID hlb step 2c, `report_prep::HeldLetters::batch_holder`) by the
 // pair of each query of those batches whose list reports the subject, and a found query's pair
@@ -4226,8 +4235,8 @@ fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
     let pairs = report_prep::HeldLetters::batch_pairs(
         &hit_lists,
         (&scoped, &scope_reports),
-        true,
-        |_, _, (own, _)| Ok(encode_protein_sequence(&vec![b'A'; own])),
+        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
+        |_, _, end| Ok(encode_protein_sequence(&vec![b'A'; end])),
     )
     .unwrap();
     // A found query's pair (0, 2) and a description's record of the pair (3, 2).

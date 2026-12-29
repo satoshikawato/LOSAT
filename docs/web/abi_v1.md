@@ -8,8 +8,11 @@ which gbdraw asked for on 2026-11-10 (§7). The exports are in `LOSAT/src/web_ap
 `wasm32` only, and not for the WASI command line (`--bin losat`), which LOSAT builds with the
 Cargo feature `no-web-abi-v1` (`LOSAT/build.rs` sets the cfg `losat_web_abi_v1` for every other
 wasm32 build; line RG item K4i-3d, 2026-11-25: the command exports no `losat_web_*` function and
-links no clap). A `--lib` build without that feature has ABI v1 as before: LOSAT's reactors, the Web's
-modules (web/adapter) and gbdraw's serial module (`--lib --no-default-features`). The program modules are `LOSAT/src/web_api/v1_blastn.rs`,
+links no clap). A library build without that feature has ABI v1 as before: LOSAT's reactors, the Web's
+modules (web/adapter) and gbdraw's serial module, LOSAT's serial reactor. The library crate is an rlib,
+so `cargo build --lib` makes no module: `python3 LOSAT/tests/build_wasi_artifacts.py --kind serial-reactor
+--target-dir <dir> --output-dir <modules>` writes `losat-serial-reactor.wasm` (`threaded-reactor` for the
+threaded one). The program modules are `LOSAT/src/web_api/v1_blastn.rs`,
 `v1_blastp.rs`, `v1_tblastx.rs` and `v1_input.rs`; BLASTX has its own
 `LOSAT/src/algorithm/blastx/web.rs`, TBLASTN `LOSAT/src/algorithm/tblastn/web.rs`.
 gbdraw calls this ABI. The adapter

@@ -453,8 +453,8 @@ fn run_inner(
     // come before the first byte, though the query file is read batch by batch: the query
     // titles are checked by a read of the file before the search, and a run in which a
     // `-subject` title, the message of a query or a subject of a database with parsed Seq-ids
-    // could still be refused later holds the document in memory until its epilog (`blast_xml::HeldOutput`; outfmt 13 and 14: the side files
-    // too). Only with outfmt 5 and 13 to 16; the other formats read the file once.
+    // could still be refused later holds the document in memory until its epilog (`blast_xml::HeldOutput`; outfmt
+    // 13 and 14: the side files too). Only with outfmt 5 and 13 to 16; the other formats read the file once.
     // The run stops at a batch after this many queries (`blast_xml::QueryScan::stops_after`).
     let mut stops_after = None;
     // The run's queries that the read before the search counts (`QueryScan::queries`).
@@ -462,9 +462,8 @@ fn run_inner(
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`): with outfmt 5
     // and 13 to 16 the read before the search makes them (`QueryScopes::read_ahead`), else the
     // batches add theirs where the loop takes them (`take`, `add_batch_scope`). Either way LOSAT's
-    // refusal of two queries with one id comes where the loop takes the batch of the second, after
-    // the reports of the batches before (line WQA D10 round 4, 2026-11-20), before the batch's
-    // request and search (round 5, `add_batch_scope`).
+    // refusal of two queries with one id comes where the loop takes the batch of the second, after the reports
+    // of the batches before (line WQA D10 round 4, 2026-11-20), before its request and search (round 5).
     let types = super::report::types_written(std::slice::from_ref(&options), strategy.is_some());
     let query_scopes_of = || {
         crate::blastinput::query_batch::QueryScopes::of_search(

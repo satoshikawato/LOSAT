@@ -3217,7 +3217,10 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     fn finds_alike(&self, risk: &TitleRisk) -> bool {
         let several = Some(Finds::Several);
         let mut locations = self.queries.iter().filter_map(|q| q.location.as_ref());
-        if locations.any(|id| self.subjects_alike(id) == several) {
+        // Among the `-subject` Bioseqs, and among those that the locations found.
+        if locations
+            .any(|id| self.subjects_alike(id) == several || self.holders_alike(id) == several)
+        {
             return true;
         }
         let best = |place: usize| match place.checked_sub(self.subjects.len()) {

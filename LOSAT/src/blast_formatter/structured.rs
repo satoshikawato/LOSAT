@@ -32,9 +32,9 @@ use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_object, row_keys, shown_of, start_handles_of, title_may_bind,
     BindAnswer, BioseqKey, DatabaseBioseq, Handles, IdEntry, KeptAnswers, LetterCache, LetterEnd,
-    LoaderRun, LocatedHandles, MadeMaps, ObjectInputs, PrefetchAligns, PrefetchRead, QueryBinds,
-    QueryEntry, QueryIds, QueryLookups, QueryPick, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs,
-    SubjectRead, SubjectSource, Subjects, TitleBinds,
+    LoaderRun, LocatedHandles, MadeMaps, ObjectInputs, PrefetchAligns, PrefetchRead, QueriesAlone,
+    QueryBinds, QueryEntry, QueryIds, QueryLookups, QueryPick, RowIds, ScopeBioseqs, ScopeHandle,
+    ScopeInputs, SubjectRead, SubjectSource, Subjects, TitleBinds,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -413,6 +413,27 @@ struct HeldIter<'n> {
     hits: Vec<HeldHit<'n>>,
     /// The HSPs and rows of `hits`.
     data: HitData,
+    /// Whether the report's object made them ([`HeldSet::Made`]), not its flush.
+    made_before: bool,
+}
+
+impl HeldIter<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:152-165
+    /// Leaves the HSPs that the report's object made only their scores, where the lookup of its
+    /// query conflicts at the flush: each is then the `catch`'s, as `group_set` groups one at the
+    /// flush.
+    fn conflict(&mut self) {
+        if self.made_before {
+            for hsp in &mut self.data.hsps {
+                *hsp = OwnedHsp::unaligned(HspScores {
+                    score: hsp.score,
+                    bit_score: hsp.bit_score,
+                    evalue: hsp.evalue,
+                    alignment_identities: hsp.alignment_identities,
+                });
+            }
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
@@ -526,6 +547,7 @@ impl<'q> HeldReport<'q> {
             result: self.result,
             hits,
             data,
+            made_before: false,
         }
     }
 }
@@ -1311,7 +1333,7 @@ impl Document {
                 // Asked for its query data source alone: no database load.
                 let mut scope = ScopeBioseqs::new(&rest, &subject_bioseqs, inputs.loaders, false);
                 if titles.is_some() {
-                    scope.set_own_bioseqs(Vec::new(), Vec::new(), titles.clone());
+                    scope.set_own_bioseqs(Vec::new(), titles.clone());
                 }
                 scope
             });
@@ -1435,8 +1457,7 @@ impl Document {
         };
         scope.own_queries = own_queries;
         if may_bind {
-            let (own, answered) = own_bioseqs.places(&queries, own_queries, &query_scope);
-            scope.set_own_bioseqs(own, answered, titles.clone());
+            scope.set_own_bioseqs(own_bioseqs.places(&queries), titles.clone());
         }
         // XML2/JSON: the single lookups of the query data sources' Seq-ids that this object's
         // reports make, in NCBI's order after the prefetch ([`ObjectLookups`]: the held report's
@@ -1497,10 +1518,10 @@ impl Document {
             let flushed = !held_sets.is_empty();
             let (held_ids, _) = held_lookups(if flushed { &self.held_iters } else { &[] });
             let kept = Some(&self.bindings.answers).filter(|kept| kept.by_source);
-            // A result whose query id is no query's first Seq-id.
-            let unshown = !inputs.seq_loc_list && shown_of(&own_bioseqs.ids).contains(&None);
             let (subject_ids, query_ids) = row_ids_of((sets, alignments), read);
-            scope.note_answered((&subject_ids, &query_ids), &held_ids, kept, unshown);
+            let obj1 = (self.obj1_queries.as_ref()).map(|obj1| (obj1, &obj1_bioseqs[..]));
+            let alone = own_bioseqs.alone(request_queries, obj1);
+            scope.note_answered((&subject_ids, &query_ids), &held_ids, kept, &alone);
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:481-487
         // XML2/JSON: the bindings of the earlier objects' lookups stay in the one scope.
@@ -1870,6 +1891,7 @@ impl Document {
                     result,
                     hits,
                     data,
+                    made_before: false,
                 };
                 let run = self.head.xml_run();
                 self.hit_data = write_held(
@@ -3224,34 +3246,30 @@ impl<'a> OwnQueries<'a> {
         self.places.at(bioseq, own).map(|at| self.base + at)
     }
 
-    /// The queries `queries` of the object's scope, of which the first `own_queries` are its own,
-    /// that are these Bioseqs, and those that answered the object's lookups before #2021: each of
-    /// these, or the query of object 1's data source or of a location of object 1 in its place
-    /// (`ScopeBioseqs::set_own_bioseqs`). Of an object of query locations, its own queries.
-    fn places(
-        &self,
-        queries: &[QueryEntry<'_>],
-        own_queries: usize,
-        scope: &QueryScope<'_, '_>,
-    ) -> (Vec<usize>, Vec<usize>) {
-        if self.bioseqs.is_empty() {
-            return (Vec::new(), (0..own_queries).collect());
+    /// The queries `queries` of the object, whose query Bioseqs these are, for a scope of the
+    /// object alone but for object 1's queries and their Bioseqs `obj1` (`None` in object 1).
+    fn alone<'q>(
+        &'q self,
+        queries: &'q Queries,
+        obj1: Option<(&'q Queries, &'q [Bioseq<'a>])>,
+    ) -> QueriesAlone<'q, 'a> {
+        let locations = |queries: &'q Queries| queries.seq_locs().filter_map(seq_loc_id).collect();
+        QueriesAlone {
+            locations: locations(queries),
+            bioseqs: &self.bioseqs,
+            ids: &self.ids,
+            obj1_locations: obj1.map_or_else(Vec::new, |(queries, _)| locations(queries)),
+            obj1_bioseqs: obj1.map_or(&[], |(_, bioseqs)| bioseqs),
         }
-        let bioseq_of =
-            |at: usize| (queries[at].bioseq()).filter(|_| queries[at].location().is_none());
-        let own = (0..queries.len())
-            .filter(|&at| bioseq_of(at).is_some_and(|bioseq| self.at(bioseq).is_some()));
-        let own: Vec<usize> = own.collect();
-        let mut answered = Vec::with_capacity(self.bioseqs.len());
-        for (q, (bioseq, [first, _])) in self.bioseqs.iter().zip(&self.ids).enumerate() {
-            let stands = q < own_queries
-                && (queries[q].is_in_obj1_source()
-                    || first.is_some_and(|id| scope.located_in_obj1(id)));
-            let is_own = |&at: &usize| bioseq_of(at).is_some_and(|b| b.place() == bioseq.place());
-            let own = || own.iter().copied().find(is_own);
-            answered.extend(if stands { Some(q) } else { own() });
-        }
-        (own, answered)
+    }
+
+    /// Those of the queries `queries` of the object's scope that are these Bioseqs.
+    fn places(&self, queries: &[QueryEntry<'_>]) -> Vec<usize> {
+        let own = |query: &QueryEntry<'_>| {
+            let bioseq = query.bioseq().filter(|_| query.location().is_none());
+            bioseq.is_some_and(|bioseq| self.at(bioseq).is_some())
+        };
+        (0..queries.len()).filter(|&at| own(&queries[at])).collect()
     }
 
     /// The Bioseq at the position `at` of the [`EarlierStore`], if one of these.
@@ -3820,7 +3838,10 @@ fn flush_held_iters<'t>(
         .map(|idx| HeldPlace::of((query_scope, table), first, idx > 0))
         .collect::<Result<_>>()?;
     let run = head.xml_run();
-    for (iter, place) in iters.into_iter().zip(places) {
+    for (mut iter, place) in iters.into_iter().zip(places) {
+        if place.query_conflicted {
+            iter.conflict();
+        }
         write_held(iter, place, &run, writer, buf, output, diag)?;
     }
     buf.clear();
@@ -5322,7 +5343,10 @@ fn make_held<'g, 'r, 'n>(
     for mut report in reports {
         if let Some((hits, data)) = report.take_made() {
             let len = report.query.len;
-            made.push(report.made(len, hits, data));
+            made.push(HeldIter {
+                made_before: true,
+                ..report.made(len, hits, data)
+            });
             continue;
         }
         let of: &'g [HitGroup<'r, usize>] = match report.set {
@@ -5377,9 +5401,13 @@ fn made_at_error<'q>(
     if values.sets.is_empty() && !reports.iter().any(reads_scope) {
         let made = (reports.into_iter())
             .map(|mut report| {
-                let (hits, data) = report.take_made().unwrap_or_default();
-                let len = report.query.len;
-                report.made(len, hits, data)
+                let made = report.take_made();
+                let made_before = made.is_some();
+                let ((hits, data), len) = (made.unwrap_or_default(), report.query.len);
+                HeldIter {
+                    made_before,
+                    ..report.made(len, hits, data)
+                }
             })
             .collect();
         return Ok((made, table, Vec::new()));
@@ -5411,7 +5439,7 @@ fn made_at_error<'q>(
     );
     if kept.answers.by_source {
         let titles = TitleBinds::new(&subject_bioseqs, None);
-        scope.set_own_bioseqs(Vec::new(), Vec::new(), Some(Rc::new(titles)));
+        scope.set_own_bioseqs(Vec::new(), Some(Rc::new(titles)));
     }
     let mut aligns = object_aligns((&[], &[]), &sets, head.hitlist);
     aligns.numbered = Some(NumberedRows {
@@ -5580,6 +5608,7 @@ fn write_held(
         result,
         mut hits,
         data,
+        made_before: _,
     } = iter;
     let xml_query = XmlQuery {
         id: if place.query_conflicted {

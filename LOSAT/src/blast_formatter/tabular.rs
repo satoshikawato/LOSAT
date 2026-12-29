@@ -825,11 +825,6 @@ impl<'r> QueryEntry<'r> {
         self
     }
 
-    /// Whether the query is object 1's query Bioseq in a later object ([`Self::in_obj1_source`]).
-    pub(super) fn is_in_obj1_source(&self) -> bool {
-        self.obj1_source.is_some()
-    }
-
     /// The Seq-id of a query given as a location (`None` for a query Bioseq and a row's query).
     pub(super) fn location(&self) -> Option<&ParsedSeqId> {
         self.location.as_ref()
@@ -1651,24 +1646,27 @@ fn holds(index: &ScopeIndex, own: &OwnKeys, id: &ParsedSeqId) -> bool {
     (index.held_by_any_key(own, id, NameBlockers::Unknown)).is_some()
 }
 
-/// The Bioseqs of the queries `queries` of a scope as one data source ([`ScopeBioseqs::finds_of`]).
-struct QueryBioseqs {
-    /// Their Seq-ids, by query.
+/// Of an XML2/JSON object whose archive has several objects and a `-subject` Bioseq whose title
+/// may bind Seq-ids ([`TitleBinds`]): its own query Bioseqs, apart from the held reports' and the
+/// earlier objects', as one data source ([`ScopeBioseqs::own_holding`]).
+struct OwnBioseqs {
+    /// Their Seq-ids, by query, and the queries.
     index: ScopeIndex,
     queries: Vec<usize>,
     handles: OnceCell<AddedHandles>,
-}
-
-/// Of an XML2/JSON object whose archive has several objects and a `-subject` Bioseq whose title
-/// may bind Seq-ids ([`TitleBinds`]): its own query Bioseqs, apart from the held reports' and the
-/// earlier objects'.
-struct OwnBioseqs {
-    own: QueryBioseqs,
-    /// The Bioseqs that alone answered the object's lookups before #2021, before the `-subject`
-    /// Bioseqs: each query's, object 1's Bioseq where that holds its best id.
-    answered: QueryBioseqs,
     /// Where a title may have bound Seq-ids before the object's lookups.
     titles: Option<Rc<TitleBinds>>,
+}
+
+/// The queries of an XML2/JSON object as LOSAT before #2021 took them for each object alone
+/// ([`ScopeBioseqs::note_answered`]): its locations, or its query Bioseqs `bioseqs` with the two
+/// Seq-ids of each (`ids`), for which object 1's locations or query Bioseqs can stand.
+pub(super) struct QueriesAlone<'q, 'r> {
+    pub(super) locations: Vec<&'q ParsedSeqId>,
+    pub(super) bioseqs: &'q [Bioseq<'r>],
+    pub(super) ids: &'q [QueryIds<'q>],
+    pub(super) obj1_locations: Vec<&'q ParsedSeqId>,
+    pub(super) obj1_bioseqs: &'q [Bioseq<'r>],
 }
 
 /// The request's Bioseqs as NCBI's scope finds them by id (`id_scope::ScopeIndex::finds`: a
@@ -2490,109 +2488,68 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             Some(BindAnswer::Elsewhere) => None,
             None => match &self.own_bioseqs {
                 Some(bioseqs) if (bioseqs.titles.as_ref()).is_some_and(|t| t.takes(entry, id)) => {
-                    self.finds_of(&bioseqs.own, own, id, blockers, || self.handle_ranks())
+                    self.own_holding(bioseqs, own, id, blockers, || self.handle_ranks())
                 }
                 _ => self.source_holding(QueryDataSource::Queries, own, id, blockers),
             },
         }
     }
 
-    /// The query Bioseqs of `bioseqs` that `id`, whose own keys are `own`, finds, as
+    /// The object's own query Bioseqs `bioseqs` that `id`, whose own keys are `own`, finds, as
     /// [`Self::source_holding`] of a data source of them alone.
-    fn finds_of<'h>(
+    fn own_holding<'h>(
         &self,
-        bioseqs: &QueryBioseqs,
+        bioseqs: &OwnBioseqs,
         own: &OwnKeys,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
         ranks: impl FnOnce() -> &'h HandleRanks,
     ) -> Option<Finds> {
-        let added = || {
-            (bioseqs.queries.iter()).flat_map(|&at| self.query_ids_of(at).map(move |id| (at, id)))
-        };
-        bioseqs
-            .index
-            .finds_added((own, id), blockers, &bioseqs.handles, ranks, added, |at| {
-                self.query_ids_of(at)
-            })
+        let ids_of = |at: usize| self.query_ids_of(at);
+        let added = || (bioseqs.queries.iter()).flat_map(|&at| ids_of(at).map(move |id| (at, id)));
+        let OwnBioseqs { index, handles, .. } = bioseqs;
+        index.finds_added((own, id), blockers, handles, ranks, added, ids_of)
     }
 
-    /// Tells the scope of an XML2/JSON object the queries `queries` of its own query Bioseqs, those
-    /// that answered its lookups before #2021 (`answered`: [`OwnBioseqs`]) and the Seq-ids that
-    /// titles may have bound (`titles`), before its first lookup of a `-subject` Bioseq.
-    pub(super) fn set_own_bioseqs(
-        &mut self,
-        queries: Vec<usize>,
-        answered: Vec<usize>,
-        titles: Option<Rc<TitleBinds>>,
-    ) {
-        let bioseqs = |queries: Vec<usize>| {
-            let mut index = ScopeIndex::default();
-            for &at in &queries {
-                self.query_ids_of(at).for_each(|id| index.add(at, id));
-            }
-            QueryBioseqs {
-                index,
-                queries,
-                handles: OnceCell::new(),
-            }
-        };
+    /// Tells the scope of an XML2/JSON object the queries `queries` of its own query Bioseqs
+    /// ([`OwnBioseqs`]) and the Seq-ids that titles may have bound (`titles`), before its first
+    /// lookup of a `-subject` Bioseq.
+    pub(super) fn set_own_bioseqs(&mut self, queries: Vec<usize>, titles: Option<Rc<TitleBinds>>) {
+        let mut index = ScopeIndex::default();
+        for &at in &queries {
+            self.query_ids_of(at).for_each(|id| index.add(at, id));
+        }
         self.own_bioseqs = Some(OwnBioseqs {
-            own: bioseqs(queries),
-            answered: bioseqs(answered),
+            index,
+            queries,
+            handles: OnceCell::new(),
             titles,
         });
     }
 
-    /// Notes whether LOSAT before #2021 refused the object ([`RunRisk::refused_before`]), for one of
-    /// the Seq-ids of its Seq-aligns, the subjects' `subject_ids` or the queries' `query_ids`; and
-    /// whether the object asks a Seq-id, of these or of `held` (a held report's), that a title may
-    /// have bound (`kept`, the scope's answers where one may; [`RunRisk::asked`]). `unshown`:
-    /// LOSAT refused it for a result that shows no query.
+    /// Notes whether LOSAT before #2021 refused the object ([`RunRisk::refused_before`]), whose
+    /// queries it took as `alone` says, for one of the Seq-ids of its Seq-aligns, the subjects'
+    /// `subject_ids` or the queries' `query_ids`, or for a query; and whether the object asks a
+    /// Seq-id, of these or of `held` (a held report's), that a title may have bound (`kept`, the
+    /// scope's answers where one may; [`RunRisk::asked`]).
     pub(super) fn note_answered(
         &self,
         (subject_ids, query_ids): (&[&ParsedSeqId], &[&ParsedSeqId]),
         held: &[&ParsedSeqId],
         kept: Option<&KeptAnswers>,
-        unshown: bool,
+        alone: &QueriesAlone<'_, 'r>,
     ) {
         let Some(bioseqs) = &self.own_bioseqs else {
             return;
         };
-        let own_locations = || self.queries[..self.own_queries].iter();
-        let located = |id: &ParsedSeqId| {
-            let mut locations = own_locations().filter_map(|query| query.location.as_ref());
-            locations.any(|location| compare(location, id) == Sic::Yes)
-        };
-        let unranked = HandleRanks::default();
-        let answered = |id: &ParsedSeqId| {
-            self.with_blockers(|blockers| {
-                let own = OwnKeys::of(id);
-                self.finds_of(&bioseqs.answered, &own, id, blockers, || &unranked)
-            })
-        };
         let mut risk = self.title_risk.get();
-        let refused = |id: &ParsedSeqId| match answered(id).or_else(|| self.subjects_alike(id)) {
-            Some(Finds::Several) => true,
-            Some(Finds::One(_)) => false,
-            None => !asks_no_server(id),
-        };
-        let refused_query = |id: &ParsedSeqId| match answered(id) {
-            Some(Finds::Several) => true,
-            Some(Finds::One(_)) => false,
-            None => !located(id),
-        };
-        risk.refused_before |= unshown
-            || subject_ids.iter().any(|id| refused(id))
-            || query_ids.iter().any(|id| refused_query(id));
+        risk.refused_before |= self.refused_alone(subject_ids, query_ids, alone);
         if let Some(kept) = kept {
-            let locations = own_locations().filter_map(|query| query.location.as_ref());
-            let mut asked =
-                (subject_ids.iter().chain(query_ids).chain(held).copied()).chain(locations);
-            risk.asked |= asked.any(|id| {
+            let ids = subject_ids.iter().chain(query_ids).chain(held);
+            risk.asked |= (ids.chain(&alone.locations)).any(|id| {
                 let own = OwnKeys::of(id);
                 let of_queries = || {
-                    holds(&bioseqs.own.index, &own, id)
+                    holds(&bioseqs.index, &own, id)
                         || (self.obj1_ids.as_ref()).is_some_and(|obj1| holds(&obj1.index, &own, id))
                 };
                 !ScopeHandle::of(id).is_some_and(|key| kept.contains(&key))
@@ -2601,6 +2558,80 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             });
         }
         self.title_risk.set(risk);
+    }
+
+    /// Whether LOSAT before #2021 refused the object ([`Self::note_answered`]). It looked each
+    /// Seq-id up by the ids alone: a query's Bioseq is the `-subject` Bioseq that its location
+    /// names; or, of a query Bioseq, the one of object 1's location that its first Seq-id matches,
+    /// else object 1's query Bioseq that its best one matches, else itself. It refused a Seq-id
+    /// that names several of those, else several `-subject` Bioseqs, or none where NCBI asks its
+    /// servers or the id is a query's; and a query that no query's first Seq-id shows.
+    fn refused_alone(
+        &self,
+        subject_ids: &[&ParsedSeqId],
+        query_ids: &[&ParsedSeqId],
+        alone: &QueriesAlone<'_, 'r>,
+    ) -> bool {
+        let same = |a: &ParsedSeqId, b: &ParsedSeqId| compare(a, b) == Sic::Yes;
+        let subject = |id: &ParsedSeqId| match self.subjects_alike(id) {
+            Some(Finds::One(at)) => Some(self.subjects[at]),
+            _ => None,
+        };
+        let mut queries: Vec<Bioseq<'r>> = Vec::new();
+        let mut unresolved: Vec<&ParsedSeqId> = Vec::new();
+        for id in &alone.locations {
+            match subject(id) {
+                Some(bioseq) => queries.push(bioseq),
+                None if self.subjects_alike(id).is_none() && asks_no_server(id) => {
+                    unresolved.push(id);
+                }
+                None => return true,
+            }
+        }
+        let mut shown: Vec<QueryIds<'_>> = Vec::new();
+        for (&bioseq, [first, best]) in alone.bioseqs.iter().zip(alone.ids) {
+            let located = first.and_then(|id| {
+                let mut locations = alone.obj1_locations.iter().filter(|at| same(at, id));
+                locations.find_map(|location| subject(location))
+            });
+            if let Some(located) = located {
+                queries.push(located);
+                shown.push([None; 2]);
+                continue;
+            }
+            let of_obj1 = best.and_then(|id| {
+                let holds = |b: &&Bioseq<'r>| b.ids().any(|held| same(held, id));
+                alone.obj1_bioseqs.iter().find(holds).copied()
+            });
+            let bioseq = of_obj1.unwrap_or(bioseq);
+            queries.push(bioseq);
+            shown.push(QueryEntry::request_bioseq_ids(bioseq));
+        }
+        if shown_of(&shown).contains(&None) {
+            return true;
+        }
+        let ids_of = |at: usize| queries[at].ids();
+        let mut index = ScopeIndex::default();
+        for at in 0..queries.len() {
+            ids_of(at).for_each(|id| index.add(at, id));
+        }
+        let (unranked, handles) = (HandleRanks::default(), OnceCell::new());
+        let query = |id: &ParsedSeqId| {
+            let added = || (0..queries.len()).flat_map(|at| ids_of(at).map(move |id| (at, id)));
+            self.with_blockers(|blockers| {
+                let own = OwnKeys::of(id);
+                index.finds_added((&own, id), blockers, &handles, || &unranked, added, ids_of)
+            })
+        };
+        let refused = |id: &ParsedSeqId| match query(id).or_else(|| self.subjects_alike(id)) {
+            Some(found) => found == Finds::Several,
+            None => !asks_no_server(id),
+        };
+        let refused_query = |id: &ParsedSeqId| match query(id) {
+            Some(found) => found == Finds::Several,
+            None => !unresolved.iter().any(|location| same(location, id)),
+        };
+        subject_ids.iter().any(|id| refused(id)) || query_ids.iter().any(|id| refused_query(id))
     }
 
     /// Whether a title of a `-subject` Bioseq may bind Seq-ids for the later objects of the archive
@@ -3492,7 +3523,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             // Object 1's data source answers first, then the object's own.
             let query = self.with_blockers(|blockers| {
                 (self.obj1_holding(&own, id, blockers))
-                    .or_else(|| self.finds_of(&bioseqs.own, &own, id, blockers, || &unranked))
+                    .or_else(|| self.own_holding(bioseqs, &own, id, blockers, || &unranked))
             });
             match query {
                 Some(Finds::One(at)) => return Some(Finds::One(self.subjects.len() + at)),
@@ -3508,7 +3539,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         // bound to an own query's id: that id finds it, not another one.
         let asked = match &self.own_bioseqs {
             None => 0,
-            Some(bioseqs) if bioseqs.own.queries.is_empty() => 1,
+            Some(bioseqs) if bioseqs.queries.is_empty() => 1,
             Some(_) => 2,
         };
         let query = self.with_blockers(|blockers| {
@@ -9980,9 +10011,8 @@ struct RunRisk {
     alike: bool,
     /// Whether a `-subject` Bioseq's title may bind Seq-ids ([`ScopeBioseqs::titles_may_bind`]).
     may_bind: Option<bool>,
-    /// Whether LOSAT before #2021 refused an object for a Seq-id that neither its queries nor one
-    /// of the `-subject` Bioseqs hold ([`ScopeBioseqs::note_answered`]): it has then no answer to
-    /// go by for `asked`.
+    /// Whether LOSAT before #2021 refused an object ([`ScopeBioseqs::note_answered`]): it has then
+    /// no answer to go by for `asked`.
     refused_before: bool,
     /// Whether an object asked a Seq-id of a `-subject` Bioseq that no lookup had bound and that a
     /// title may have bound ([`TitleBinds`]).

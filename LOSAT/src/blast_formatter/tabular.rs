@@ -1159,6 +1159,10 @@ pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
                 index.add(at, id);
             }
         }
+        if at == 0 {
+            // The others mostly have as many keys each.
+            index.reserve_alike(subjects.len() - 1);
+        }
     }
     index
 }

@@ -43,12 +43,11 @@ pub(super) fn ids_meet(
         let mut met = Vec::new();
         let mut names = index.names_of_several_releases();
         for (one, other) in pairs {
-            let alike = shared(subjects[one], subjects[other]);
-            if alike.is_some() && subjects[one].value().value != subjects[other].value().value {
-                match alike {
-                    Some(Shared::Id) => met.extend([one, other]),
-                    _ => names = true,
-                }
+            let (at, one, other) = ([one, other], subjects[one], subjects[other]);
+            match shared(one, other) {
+                Some(Shared::Id) if one.value().value != other.value().value => met.extend(at),
+                Some(Shared::Name) => names = true,
+                _ => {}
             }
         }
         let all = index.holds_name_alone()

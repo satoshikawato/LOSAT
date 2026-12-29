@@ -1202,6 +1202,12 @@ impl ScopeIndex {
         }
     }
 
+    /// Makes room for `more` Bioseqs with as many keys each as the one held, or with four where it
+    /// has more.
+    pub(crate) fn reserve_alike(&mut self, more: usize) {
+        self.open.reserve(self.open.len().min(4) * more);
+    }
+
     /// The Bioseqs that have a key alike, own or weak, each with the first that has the key, and
     /// those that have an accession without a version, each with the first that has a version of
     /// it, whose keys differ. An index made by [`Self::noting_pairs`], of the Bioseqs whose ids are

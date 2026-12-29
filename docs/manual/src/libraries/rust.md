@@ -52,6 +52,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 cargo run --release --example library_search -- blastp query.faa subject.faa -evalue 1e-5
 ```
 
+## Using less memory
+
+- **Choosing a search call:** If the program needs only the report text (such as the `-outfmt 6` table), call `run`: it writes each report to the caller's writer and builds no HSP records. `run_collect` also returns an `HspRecord` for every HSP, with both aligned sequences (`query_aligned` and `subject_aligned`), whatever the formats. For typed records of many queries, `run_batches` hands them over one query batch at a time.
+- **FASTA input bytes:** Each `FastaRecord` owns its letters, so drop the FASTA bytes once `read_fasta` has returned.
+- **Reusing records:** Records can be searched more than once, so read each input once. Where query and subject are the same kind of sequence (`blastn`, `blastp`, `tblastx`, `psiblast`), a search without `-parse_deflines` can take the subjects of the last search as its queries and the queries as its subjects (`Inputs::new(&a, &b)`, then `Inputs::new(&b, &a)`). Read one input as `Role::Query` and the other as `Role::Subject`. The tabular reports (`-outfmt 6`, `7`, `10`) are then the same as with inputs read for each role, if every record has a title. Most other formats print the generated ID (`Query_1`, `Subject_1`), which a record keeps from the role it was read for: read the inputs again for those.
+
+```rust
+use losat::api::{read_fasta, run, validate, Error, FastaRecord, Inputs, Program, Role, Search};
+fn outfmt6(search: &Search, query: &[FastaRecord], subject: &[FastaRecord]) -> Result<Vec<u8>, Error> {
+    let mut table = Vec::new();
+    run(search, Inputs::new(query, subject), &mut [("6", &mut table)], &mut Vec::<u8>::new())?;
+    Ok(table)
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let a = read_fasta(Program::Blastn, Role::Query, &std::fs::read("a.fna")?)?;
+    let b = read_fasta(Program::Blastn, Role::Subject, &std::fs::read("b.fna")?)?;
+    let search = validate(Program::Blastn, &["-num_threads", "12"])?;
+    let (ab, ba) = (outfmt6(&search, &a, &b)?, outfmt6(&search, &b, &a)?);
+    println!("{} and {} bytes", ab.len(), ba.len());
+    Ok(())
+}
+```
+
+With LOSAT v0.2.0 on Linux x86-64, two *Streptomyces* genomes, cut into 43,333 and 45,124 overlapping pieces of 1,000 bases, were searched against each other in both directions (`blastn -task blastn -dust no -max_target_seqs 1 -num_threads 12 -outfmt 6`). The whole program peaked at about 400 MiB with `run_collect`, 290 MiB with `run`, and 200 MiB with `run` when it also dropped the FASTA bytes and read each genome once. The reports were byte for byte the same.
+
 ## What `losat::api` offers
 
 - **Programs:** `Program::Blastn`, `Blastp`, `Blastx`, `Tblastn`, `Tblastx`, `Psiblast`.
@@ -60,7 +85,7 @@ cargo run --release --example library_search -- blastp query.faa subject.faa -ev
 - **Records read once:** `read_input_records(&search, query, subject)` reads the `-query` and `-subject` bytes as the CLI reads them for that search and returns `InputRecords`; search them with `.inputs()`, `.database(name)`, `.against(&other)` (these queries against the subjects of another reading), `.pssm(path)` or `.msa(path)`. The records carry the program, `-parse_deflines` and, with `-parse_deflines`, the query's `-strand` of their reading, and a search with other values refuses them with `Error::Argv` naming the option (a subject read under another `-strand` is searched, and so is a query without `-parse_deflines`). `Search::record_id(role, &record)` is the `Id` that the search's reports write for a record, except a database sequence and, under `-parse_deflines`, a subject record whose id the search finds as a query's with other contents (its rows show that query's id) and a query record whose ids repeat an earlier query's (its rows show the earlier query's id). Where a query record does not read, `query_end` is `QueryEnd::Error`: its `search_error()` is the error that a search of the records returns after the reports of the earlier query batches, and `warnings()` the reader's messages that the search writes before it.
 - **Searches:**
   - `run_collect(&search, inputs, &formats)`: returns `Outcome` (`reports[i].bytes`, `reports[i].spans` HSP byte ranges, `hsps`, `query_stats` [effective search space, length adjustment, lambda, K, H], `rounds`, `diagnostics`); fails as a whole if any requested format is refused; ask for the other formats without it. In rare cases, a format that fails or is refused on its own command line is still written and the call succeeds, or a format's report differs from what its command line writes; to be sure of a format, run it alone on the command line.
-  - `run_batches(&search, inputs)`: yields the same results one NCBI query batch at a time (bounded memory, progress); later batches do not see earlier batches' queries, refusing a `-subject` record matched as an earlier query. A running search stops only between two query batches, when the program drops the `Batches` of `run_batches` or `run_batches_written` instead of asking for the next one (`run_collect` and `run_to_file` run to their end, and `run` too unless a writer returns an error). A program that must stop a search at any moment runs the `losat` executable as a child process and ends that process.
+  - `run_batches(&search, inputs)`: yields the same results one NCBI query batch at a time (bounded memory, progress). With a database, one call opens it once for all its batches; each further call, including `run`, opens it again. Later batches do not see earlier batches' queries, refusing a `-subject` record matched as an earlier query. With a damaged taxonomy database, `Offset error at end of taxdb file.` comes with every batch that looks up its last entry, so it can come more often than from `run`. A running search stops only between two query batches, when the program drops the `Batches` of `run_batches` or `run_batches_written` instead of asking for the next one (`run_collect` and `run_to_file` run to their end, and `run` too unless a writer returns an error). A program that must stop a search at any moment runs the `losat` executable as a child process and ends that process.
   - `run(&search, inputs, &mut reports, &mut diagnostics)`: streams reports to writers.
   - `run_to_file(&search, inputs, outfmt, path, &mut diagnostics)`: writes `-out` (required for `-outfmt 13` and `14` side files).
   - `run_collect_written` / `run_batches_written`: `run_collect` / `run_batches` whose error is a `Failed` (`error`; `reports`, the bytes written to each requested format before it, empty for a format whose search did not start; `diagnostics`), what `run`'s writers hold at that error (`run_batches_written` writes no report, and its error of the query batch size from the environment, `BATCH_SIZE` or blastn's `CHUNK_SIZE`, comes without the run's warnings before it); a batch that fails leaves what it wrote before its error in `Batches::failed_diagnostics()`.

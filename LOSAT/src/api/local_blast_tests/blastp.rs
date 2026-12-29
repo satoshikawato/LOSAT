@@ -1082,8 +1082,8 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
 // calls alone and outfmt 0 holds the error of its call alone.
 #[test]
 fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
-    use crate::api::local_blast::{run_local_database_blastp, FormatRefusal};
-    use crate::blastinput::ncbi_environment::ApplicationSettings;
+    use super::support::search_database_alone;
+    use crate::api::local_blast::FormatRefusal;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let query = manifest.join("tests/db_search/of1/qid_q1.fa");
     let records = reader_records(&query, ReaderConfig::query("BLASTP", true, true));
@@ -1093,9 +1093,7 @@ fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
     // and the error of each format that failed alone.
     let search = |formats: &[(&str, bool)]| {
         let argv = ["losat", "blastp", "-query", &query_name, "-db", &database];
-        let Commands::Blastp(args) = try_parse_from(argv).expect("argv").command else {
-            unreachable!("blastp's arguments")
-        };
+        let command = try_parse_from(argv).expect("argv").command;
         let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs {
@@ -1119,11 +1117,10 @@ fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
             hits: None,
             observer: None,
         };
-        let result = run_local_database_blastp(
-            args,
+        let result = search_database_alone(
+            command,
             &records,
             &crate::api::QueryEnd::Input,
-            ApplicationSettings::default(),
             &mut outputs,
         );
         let refused: Vec<Option<String>> = outputs
@@ -3050,6 +3047,88 @@ fn a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loa
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-707
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-70
+// The Seq-align formats and the archive of a call of several formats write the subject's own ids
+// where the reports of some query batches write another database sequence's record for it (line
+// DBID hlb 2c-sa): NCBI's Seq-aligns hold the ids of the database sequence of the search, per OID,
+// and outfmt 8, 9, 11 and 12 read no scope. `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1`, queries
+// qp1 and qp2 (`pq_12`) on `xpP vpP`: outfmt 0 writes, in qp1's batch, database sequence 1's
+// record for database sequence 0 (`database::ShownRecords::scoped`), and outfmt 8 and 11 beside it
+// write their alone bytes, which their command lines give (rows `db.hlb.ps.o2.q12.8`, `.11`,
+// `db.hlb.bp.o2.b1.8` and `.11`, NCBI BLAST+ 2.17.0's bytes). A guard: the call did so before too,
+// for its checks go by each format's own reads (merge review a, sx S1). BLASTP's BLAST XML (outfmt
+// 5), whose scope NCBI's formatter keeps for the run, is written beside outfmt 0 as alone;
+// PSIBLAST cuts the hit lists of the two apart (`BlastpApp::list_cut`), so they share no search.
+#[test]
+fn the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids() {
+    let test = "the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    for program in ["blastp", "psiblast"] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            "tests/db_search/multidb/pq_12.faa",
+            "-db",
+            database.as_str(),
+        ];
+        let mut calls = vec![["0", "8"], ["0", "11"], ["8", "0"]];
+        if program == "blastp" {
+            calls.push(["0", "5"]);
+        }
+        for formats in calls {
+            assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+        }
+    }
+}
+
+// The taxonomy-name fields and the organism report of a call of several formats write each
+// batch's record where the reports of some query batches write another database sequence's record
+// for a subject (line DBID hlb 2c-tax, review rvsx N6): `PRE_FETCH_SEQS_LIMIT=1`, `BATCH_SIZE=1`
+// and `BLASTDB=tests/seqdb/taxdb/good`, queries qp1 and qp2 in both orders (`pq_12`, `pq_21`) on
+// `xpT vpT` (taxids 10090 and 9606): blastp's outfmt 18 beside outfmt 0 or 8, and the names beside
+// outfmt 0, write their alone bytes (rows `db.hlb.bp.o2t.b1q21.18`, `.b1q12.nm` and
+// `db.hlb.ps.o2t.q12.nm`, NCBI BLAST+ 2.17.0's bytes). psiblast's organism report keeps the uncut
+// hit lists, which its formats 0, 6 and 8 cut after the round's PSSM, so the library searches it
+// apart from them (`api::run::search_groups`); the archive (outfmt 11) keeps them uncut too and
+// shares its search, so psiblast asks [11, 18] (review rvsxb N-new1).
+#[test]
+fn the_names_and_the_organism_report_beside_a_split_subjects_report_write_its_batch_records() {
+    let test =
+        "the_names_and_the_organism_report_beside_a_split_subjects_report_write_its_batch_records";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
+    let taxdb = taxdb.display().to_string();
+    let vars = [
+        ("PRE_FETCH_SEQS_LIMIT", "1"),
+        ("BATCH_SIZE", "1"),
+        ("BLASTDB", taxdb.as_str()),
+    ];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let database = multidb_volumes(&["xpT", "vpT"]);
+    for program in ["blastp", "psiblast"] {
+        for query in [
+            "tests/db_search/multidb/pq_12.faa",
+            "tests/db_search/multidb/pq_21.faa",
+        ] {
+            let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+            let calls: &[[&str; 2]] = match program {
+                "blastp" => &[["0", "18"], ["8", "18"], ["0", "6 sscinames"]],
+                _ => &[["0", "6 sscinames"], ["11", "18"]],
+            };
+            for formats in calls {
+                assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+            }
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // A format whose batches prefetch by the other answer than the call's first format's checks the
 // reports of the batches before its stop over the subjects that its own run read there, not over
@@ -3941,6 +4020,109 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
         (b'X', 10_000),
         ("0", &[]),
     );
+}
+
+/// The reports of PSIBLAST's `-subject` search (`-parse_deflines`, `-num_descriptions` first of
+/// `options`) of the records of `query` against `subject`, in their order, one a round of a query:
+/// the query's title, whether it shows alignments of the subject record gb|AAQ00001|, and the
+/// titles that its description lines give that record.
+fn skipped_version_reports(
+    query: &str,
+    subject: &str,
+    options: &[&str],
+) -> Vec<(String, bool, Vec<String>)> {
+    let mut argv = vec!["losat", "psiblast", "-query", query, "-subject", subject];
+    argv.extend(["-parse_deflines", "-num_descriptions"]);
+    argv.extend(options);
+    let (result, sinks, _) = search_refusing(&argv, &[("0", false)]);
+    result.expect("the report");
+    let text = String::from_utf8_lossy(&sinks[0]).into_owned();
+    let title = |line: &str| line.split_whitespace().nth(1).map(str::to_owned);
+    text.split("\nQuery= ")
+        .skip(1)
+        .map(|report| {
+            // The first line is the query's own title, which may be the accession too.
+            let lines = report
+                .lines()
+                .skip(1)
+                .filter(|line| line.starts_with("AAQ00001"))
+                .filter_map(title)
+                .collect();
+            let query = report.lines().next().and_then(title).unwrap_or_default();
+            (query, report.contains("\n>AAQ00001"), lines)
+        })
+        .collect()
+}
+
+// The first description line that a run writes for a `-subject` record settles the title of its
+// later ones, NCBI's scope keeping what that line's lookup of the display id found: a report that
+// lists the record's alignments but no line of it (`-num_descriptions`) looks nothing up. The first
+// searched query has another version of the accession, the record that `-query_loc` skips in the
+// second batch the version that the scope takes there (rows `db.x76.*.skip_ver.short.f0`).
+#[test]
+fn a_subject_line_left_out_settles_no_title_for_the_later_batches() {
+    let titles = |descriptions: &str| -> Vec<(String, bool, Vec<String>)> {
+        skipped_version_reports(
+            "tests/db_search/x76/qpp_skip_ver_decoy.faa",
+            "tests/db_search/x76/sp_skip_ver_decoy.fa",
+            &[descriptions, "-query_loc", "11-120", "-evalue", "1e-5"],
+        )
+    };
+    let report = |query: &str, lines: &[&str]| {
+        let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+        (query.to_owned(), true, lines)
+    };
+    assert_eq!(
+        titles("1"),
+        [report("one", &[]), report("hits", &["skipped"])]
+    );
+    assert_eq!(
+        titles("2"),
+        [report("one", &["one"]), report("hits", &["one"])]
+    );
+}
+
+// As `a_subject_line_left_out_settles_no_title_for_the_later_batches`, in PSIBLAST's second round,
+// whose lines are of the first `-num_descriptions` HSPs, not subjects
+// (`x_pairwise_par::two_part_lines`): the decoy subject has two HSPs before those of the record,
+// which passes `-evalue` in both rounds, in the second alone or in none as `-evalue` falls. Two
+// descriptions hold no line of it in the second round, though the list is of two subjects (row
+// `db.x76.psiblast.skip_ver.round.f0`).
+#[test]
+fn a_subject_line_left_out_of_a_later_round_settles_no_title() {
+    let mut second_round_alone = 0;
+    let mut settled = 0;
+    for exponent in (5..=60).step_by(5) {
+        let evalue = format!("1e-{exponent}");
+        let reports = skipped_version_reports(
+            "tests/db_search/x76/qpp_skip_ver_round.faa",
+            "tests/db_search/x76/sp_skip_ver_round.fa",
+            &[
+                "2",
+                "-query_loc",
+                "11-250",
+                "-num_iterations",
+                "2",
+                "-evalue",
+                &evalue,
+            ],
+        );
+        let of_first = reports.iter().filter(|(query, _, _)| query == "one");
+        let (mut shown, mut listed) = (false, false);
+        for (_, shows, lines) in of_first {
+            shown |= shows;
+            listed |= !lines.is_empty();
+        }
+        let expected = if listed { "one" } else { "skipped" };
+        let titles: Vec<&String> = reports.iter().flat_map(|(_, _, lines)| lines).collect();
+        assert!(
+            !titles.is_empty() && titles.iter().all(|title| *title == expected),
+            "{evalue}: {reports:?}"
+        );
+        second_round_alone += usize::from(shown && !listed);
+        settled += usize::from(listed);
+    }
+    assert!(second_round_alone > 0 && settled > 0);
 }
 
 /// The `-db` command line (`-show_gis`, one description and alignment) of BLASTP's search of

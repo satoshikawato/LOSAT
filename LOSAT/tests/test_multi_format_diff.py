@@ -120,6 +120,45 @@ class ErrorTextTests(unittest.TestCase):
         # The call's first format posts its own: without them the call lost its diagnostics.
         self.assertEqual(diff.classify("5", 0, ("5", "0"), alone, result(1, b"", b"", stderr=error)), "ERROR-TEXT")
 
+    def test_the_posts_of_a_call_with_num_descriptions_are_those_of_its_first_format_above_4(self):
+        # Row db.hlb.ps.phi.sp.nd_yx.0.d1a3 (-num_descriptions 1), [0,6] and [0,6,7]: 0 writes, 6 and 7 fail.
+        ignored, few = b"Warning: [psiblast] ignored\n", b"Warning: [psiblast] few\n"
+        error = b"the error\n"
+        alone = {"0": result(0, b"a", stderr=few), "6": result(1, b"", stderr=ignored + few + error),
+                 "7": result(1, b"", stderr=ignored + few + error), "5": result(0, b"b", stderr=ignored + few)}
+        argv = ["-num_descriptions", "1"]
+        for formats, stderr, words, expected in (
+                (("0", "6"), ignored + few + error, argv, "BOTH-REFUSE"),
+                (("0", "6", "7"), ignored + few + error, argv, "BOTH-REFUSE"),
+                (("0", "5", "6"), ignored + few + error, argv, "BOTH-REFUSE"),
+                (("0", "6"), ignored + few + error, ["-num_alignments", "1"], "BOTH-REFUSE"),
+                (("0", "6"), few + error, argv, "ERROR-TEXT"), (("0", "6"), ignored + few + error, [], "ERROR-TEXT"),
+                (("0", "6"), few + error, [], "BOTH-REFUSE")):
+            multi = result(1, *([b""] * len(formats)), stderr=stderr)
+            got = diff.classify("6", formats.index("6"), formats, alone, multi, None, words)
+            self.assertEqual(got, expected, (formats, stderr, words))
+        # The first format above 4 fails alone too: its warnings come before the error of the format before it.
+        alone["0"] = result(1, b"", stderr=few + b"error of 0\n")
+        multi = result(1, b"", b"", stderr=ignored + few + b"error of 0\n")
+        self.assertEqual(diff.classify("0", 0, ("0", "6"), alone, multi, None, argv), "BOTH-REFUSE")
+        # An error post of that first format is the call's too: a call that loses it is a wrong text.
+        post = b"Error: (803.7) post\n"
+        alone = {"0": result(1, b"", stderr=b"error of 0\n"), "6": result(1, b"", stderr=post + b"error of 6\n")}
+        for stderr, expected in ((post + b"error of 0\n", "BOTH-REFUSE"), (b"error of 0\n", "ERROR-TEXT")):
+            multi = result(1, b"", b"", stderr=stderr)
+            self.assertEqual(diff.classify("0", 0, ("0", "6"), alone, multi, None, argv), expected, stderr)
+        # Both formats post the same line: the call posts it once.
+        alone["0"] = result(1, b"", stderr=post + b"error of 0\n")
+        for stderr, expected in ((post + b"error of 0\n", "BOTH-REFUSE"), (b"error of 0\n", "ERROR-TEXT")):
+            multi = result(1, b"", b"", stderr=stderr)
+            self.assertEqual(diff.classify("0", 0, ("0", "6"), alone, multi, None, argv), expected, stderr)
+        # A post of the refused format alone, which the call lost, is a wrong text.
+        alone["6"] = result(1, b"", stderr=b"error of 6\n")
+        multi = result(1, b"", b"", stderr=b"error of 0\n")
+        self.assertEqual(diff.classify("0", 0, ("0", "6"), alone, multi, None, argv), "ERROR-TEXT")
+        # The last line is the run's own error, also where it has the form of a post.
+        self.assertEqual(diff.posts_before_error(result(1, b"", stderr=post)), b"")
+
     def test_a_kept_call_keeps_only_the_error_it_names(self):
         self.assertEqual(self.classes(("5", "0"), b"error of 0", kept="0"), ["ERROR-TEXT-KEPT", "BOTH-REFUSE"])
         self.assertEqual(self.classes(("5", "0"), b"a third text", kept="0"), ["ERROR-TEXT", "BOTH-REFUSE"])
@@ -1001,21 +1040,44 @@ class NotRunTests(unittest.TestCase):
 
     def test_the_split_record_cells_run_the_record_set_lists(self):
         # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells run the lists whose throw answers give two record sets,
-        # with a table in a later set. The cells of the split records (O2 and O3) are run without prefetch; other cells
-        # of the family (PHI-BLAST's reports, -subject records) may search with it.
+        # with a table in a later set. Of each shape of split records (O2 and O3) at least one cell is run without
+        # prefetch; the others, and those of PHI-BLAST's reports and -subject records, may search with it.
         cases, _ = diff.manifest_cases({}, set(diff.PROGRAMS))
         hlb = [case for case in cases if case.stem.startswith("db.hlb.")]
-        split = {"blastp": ("multidb/xpP", "multidb/s95pP"), "psiblast": ("multidb/xpP", "multidb/s95pP")}
+        split = {"blastp": ("multidb/xpP", "multidb/s95pP"), "psiblast": ("multidb/xpP", "multidb/s95pP"),
+                 "tblastn": ("multidb/xnN", "multidb/s140nN")}
         self.assertEqual({case.program for case in hlb}, set(split))
         for program, shapes in split.items():
             for shape in shapes:
                 self.assertTrue(any(case.program == program and shape in " ".join(case.argv)
                                     and case.env.get("PRE_FETCH_SEQS_LIMIT") == "1" for case in hlb), (program, shape))
         for case in hlb:
-            for one in diff.RECORD_SET_LISTS:
+            for one in (*diff.RECORD_SET_LISTS, *diff.NO_PREFETCH_FIRST_LISTS):
                 self.assertIn(one, case.lists, case.stem)
         self.assertTrue(all(one not in case.lists for case in cases if not case.stem.startswith("db.hlb.")
                             for one in diff.RECORD_SET_LISTS[2:]))
+
+    def test_the_split_record_cells_of_the_programs_without_hlb_rows(self):
+        # Line DBID hlb-mix5-scope: blastn, tblastx and blastx have no cell of the family hlb, so a scope case gives
+        # them the split records: outfmt 8 and 11 first with the prefetch, outfmt 5 beside a table without it.
+        with tempfile.TemporaryDirectory() as work:
+            cases = {case.stem: case for case in diff.scope_cases({}, Path(work), set(diff.PROGRAMS))}
+            one = diff.scope_cases({}, Path(work), {"blastx"})
+            query = Path(cases["scope.split.blastx.q21.onebatch"].argv[3]).read_text()
+        stems = {f"scope.split.{program}.{order}.{name}" for program in ("blastn", "tblastx", "blastx")
+                 for order in ("q12", "q21") for name in ("onebatch", "batches", "noprefetch")}
+        self.assertEqual({stem for stem in cases if stem.startswith("scope.split.")}, stems)
+        self.assertEqual({case.program for case in one}, {"blastx"})
+        self.assertEqual([line for line in query.splitlines() if line.startswith(">")], [">nq2", ">nq1"])
+        for stem in stems:
+            case, name = cases[stem], stem.rsplit(".", 1)[1]
+            self.assertEqual(case.env.get("PRE_FETCH_SEQS_LIMIT"), "1" if name == "noprefetch" else None, stem)
+            self.assertEqual(case.env.get("BATCH_SIZE"), None if name == "onebatch" else "1", stem)
+            for lists, there in ((diff.NO_PREFETCH_FIRST_LISTS, name != "noprefetch"),
+                                 (diff.RUN_SCOPE_LISTS, name != "onebatch")):
+                self.assertEqual([formats in case.lists for formats in lists], [there] * len(lists), stem)
+            for database in case.argv[1].split():
+                self.assertTrue(list((diff.ENGINE / database).parent.glob(Path(database).name + ".[np]in")), database)
 
     def test_no_cwd_row_of_the_manifest_is_run(self):
         rows = [row for row in diff.fixtures.read_manifest()[1]

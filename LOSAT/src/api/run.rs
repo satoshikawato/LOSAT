@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use super::alone::{self, SpanCalls};
 use super::error::Error;
+use super::held::HeldDatabases;
 use super::id::Id;
 use super::input::{check_subject_id_families, is_protein, report_id, Inputs, ReadOptions, Role};
 use super::local_blast::{
@@ -31,6 +32,7 @@ use super::search::Search;
 use super::start::{CallStart, RunLog, RunSink};
 use super::view::SubjectRow;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval, SequenceRange,
 };
@@ -56,8 +58,11 @@ pub struct Report {
     pub spans: Vec<Option<Range<usize>>>,
     /// By `HspRecord::index`: the byte range in `bytes` of the heading of the HSP's subject (the
     /// defline and `Length=` line that the pairwise format writes before the first HSP of each
-    /// subject); every HSP of the subject in that query has the same range. `None` for the
-    /// formats without headings.
+    /// subject); every HSP of the subject in that query has the same range, but where the report
+    /// writes the subject's heading again between them. An HSP that the report shows without a
+    /// heading of its own, its Seq-id matching that of the HSP shown before it, has the range of
+    /// the heading above it, and one whose subject cannot be shown (`alignment skipped`) an empty
+    /// range. `None` for the formats without headings.
     pub subject_headings: Vec<Option<Range<usize>>>,
 }
 
@@ -468,9 +473,14 @@ impl FormatObserver for RangeRecorder {
         self.heading_start[format] = Some(self.position(format));
     }
 
-    fn subject_end(&mut self, format: usize, _first_hsp: HspIndex) {
+    // An HSP `first_hsp` written already: its heading stands above the next HSPs too.
+    fn subject_end(&mut self, format: usize, first_hsp: HspIndex) {
         if let Some(start) = self.heading_start[format].take() {
-            self.heading[format] = Some(start..self.position(format));
+            let written = self.headings[self.parts.current()][format].get(first_hsp);
+            self.heading[format] = match written {
+                Some(Some(heading)) => Some(heading.clone()),
+                _ => Some(start..self.position(format)),
+            };
         }
     }
 
@@ -673,8 +683,9 @@ fn cuts_of(
 
 /// The searches of a run: the output formats `numbers` (in the caller's order) grouped by hit
 /// list size and by the cut of the hit lists, each group the positions in `numbers` of its formats
-/// in the order in which its search writes them. One group is one search (`run_local` call), and
-/// every format of it is written from that search, as the command line writes it alone: the
+/// in the order in which its search writes them. One group is one search (`run_local` call; the
+/// searches of a database read the one that the run opened, `api::held`), and every
+/// format of it is written from that search, as the command line writes it alone: the
 /// command line's search depends on the hit list size, which `-num_descriptions` and
 /// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise formats (0
 /// to 4) and the tabular ones, and on how the format's formatter cuts the hit lists (`cuts_of`):
@@ -914,6 +925,51 @@ pub(super) fn run_end(result: anyhow::Result<()>) -> anyhow::Result<RunEnd> {
     Err(error)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
+/// One search of the records `query` against the database of `command`'s `-db`: the one dispatch
+/// of the library's calls (`run_local_entry`) and of LOSAT Web's runs
+/// (`web_adapter::run_database`) to the program's `run_local_database`. `settings` are the
+/// application settings of the run's start, which find the database, and `databases` the databases
+/// that the run's searches share (`api::held`): the first search opens them, each later one reads
+/// them.
+pub(crate) fn search_database(
+    command: Commands,
+    query: &[FastaRecord],
+    end: &super::QueryEnd,
+    settings: ApplicationSettings,
+    databases: &mut HeldDatabases,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    match command {
+        Commands::Blastp(args) => {
+            run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
+        }
+        Commands::Tblastn(args) => {
+            run_local_database_tblastn(args, query, end, settings, &mut databases.tblastn, outputs)
+        }
+        Commands::Blastn(args) => {
+            run_local_database_blastn(args, query, end, settings, &mut databases.blastn, outputs)
+        }
+        Commands::Tblastx(args) => {
+            run_local_database_tblastx(args, query, end, settings, &mut databases.tblastx, outputs)
+        }
+        Commands::Blastx(args) => {
+            run_local_database_blastx(args, query, end, settings, &mut databases.blastx, outputs)
+        }
+        Commands::Psiblast(args) => {
+            let args = psiblast_args(args, outputs)?;
+            run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
+        }
+        Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => {
+            unreachable!("Program::parse admits the search programs only")
+        }
+    }
+}
+
 /// The program's entry of a `run_local` call.
 fn run_local_entry(
     mut command: Commands,
@@ -930,34 +986,7 @@ fn run_local_entry(
     super::input::set_id_scope(&mut command, inputs.id_scope);
     if inputs.database {
         let settings = start.settings();
-        return match command {
-            Commands::Blastp(args) => {
-                run_local_database_blastp(args, query, end, settings, outputs)
-            }
-            Commands::Tblastn(args) => {
-                run_local_database_tblastn(args, query, end, settings, outputs)
-            }
-            Commands::Blastn(args) => {
-                run_local_database_blastn(args, query, end, settings, outputs)
-            }
-            Commands::Tblastx(args) => {
-                run_local_database_tblastx(args, query, end, settings, outputs)
-            }
-            Commands::Blastx(args) => {
-                run_local_database_blastx(args, query, end, settings, outputs)
-            }
-            Commands::Psiblast(args) => {
-                let args = psiblast_args(args, outputs)?;
-                run_local_database_blastp(args, query, end, settings, outputs)
-            }
-            Commands::Rpsblast(_)
-            | Commands::Deltablast(_)
-            | Commands::Rpstblastn(_)
-            | Commands::Makedb(_)
-            | Commands::Rpsbproc(_) => {
-                unreachable!("Program::parse admits the search programs only")
-            }
-        };
+        return search_database(command, query, end, settings, start.databases(), outputs);
     }
     // The file of a `-matrix` that NCBI's tables do not have, looked up with the call's settings
     // where each program's search looks it up, as on the command line (`start::
@@ -1479,12 +1508,12 @@ pub fn run(
     reports: &mut [(&str, &mut (dyn Write + Send))],
     diagnostics: &mut (dyn Write + Send),
 ) -> Result<(), Error> {
-    let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
+    let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
+    let mut start = CallStart::new(search, inputs, &formats, &mut *diagnostics)?;
     if start.dry_run() {
         return start.take_log().end();
     }
     let mut log = start.take_log();
-    let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
     let (groups, threads, numbers, queries) = searches(
         search,
         inputs,
@@ -1722,7 +1751,7 @@ pub fn run_to_file(
         ));
     }
     let search = &search.writing_to(path);
-    let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
+    let mut start = CallStart::new(search, inputs, &[outfmt], &mut *diagnostics)?;
     // The command line's dry run does not make the `-out` file (line RG item E1b).
     if start.dry_run() {
         return start.take_log().end();
@@ -1906,11 +1935,22 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
     ids[index].get_or_insert_with(|| Id::new(&read())).clone()
 }
 
-/// The HSP records of the final hit list of a search of `inputs`. `qlen` is the record's length
+/// A row of a hit that its record takes, without the room that the row's builder left.
+fn taken_row(row: Option<String>) -> Option<String> {
+    row.map(|mut row| {
+        row.shrink_to_fit();
+        row
+    })
+}
+
+/// The HSP records of the final hit list of a search of `inputs`, which take the hits' aligned
+/// rows: a copy would hold the two rows of each HSP twice, for long alignments most of the list's
+/// memory. `qlen` is the record's length
 /// or the length of the `-query_loc` interval as given; `slen` is the record's, or the database
 /// sequence's (`database_subjects`, which the hit list's subject numbers index), or, where the
-/// scope finds the subject as a query (`found_subjects`), that query's, with its id, as the
-/// tables write them.
+/// reports write the subject with another sequence's record (`found_subjects`: a query that the
+/// scope finds for the subject, or, for tblastn with query batches, a holder of the query's batch
+/// alone), that record's, with its id, as the tables write them.
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
@@ -1920,7 +1960,7 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
 pub(super) fn records(
     program: Program,
     inputs: Inputs<'_>,
-    hits: &[PairwiseHit],
+    hits: Vec<PairwiseHit>,
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
     (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
@@ -1933,7 +1973,8 @@ pub(super) fn records(
     let mut ranks: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     let mut query_ids = vec![None; inputs.query.len()];
     let mut subject_ids = vec![None; inputs.subject.len()];
-    hits.iter()
+    let mut records: Vec<HspRecord> = hits
+        .into_iter()
         .enumerate()
         .map(|(index, record)| {
             let hit = &record.hit;
@@ -2015,11 +2056,15 @@ pub(super) fn records(
                 gaps: counts.gaps,
                 sum_n: record.sum_n.map(SumN::value),
                 comp_adjust_method: record.comp_adjust_method,
-                query_aligned: record.query_seq.clone(),
-                subject_aligned: record.subject_seq.clone(),
+                query_aligned: taken_row(record.query_seq),
+                subject_aligned: taken_row(record.subject_seq),
             }
         })
-        .collect()
+        .collect();
+    // Collected in the hit list's own buffer, whose items are larger: a caller that keeps the
+    // records would hold that room too.
+    records.shrink_to_fit();
+    records
 }
 
 /// Runs the search and gathers the report of each requested `-outfmt` value, the HSP records,
@@ -2157,7 +2202,7 @@ fn collect(
     formats: &[&str],
     (diagnostics, groups, searched): (&mut Vec<u8>, &mut Vec<Vec<usize>>, &mut Vec<Searched>),
 ) -> Result<Outcome, Error> {
-    let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
+    let mut start = CallStart::new(search, inputs, formats, &mut *diagnostics)?;
     if start.dry_run() {
         start.take_log().end()?;
         return Ok(Outcome {
@@ -2250,7 +2295,11 @@ fn collect(
             let posted = later_html_posts(&mut log, &mut *diagnostics, &later_posts);
             // What the search wrote stays in `searched`, also where it failed
             // (`run_collect_written`).
-            let (collected, result) = collected?;
+            let (mut collected, result) = collected?;
+            // The records are the first search's: nothing reads a later one's hit lists.
+            if ordinal > 0 {
+                collected.hits = Vec::new();
+            }
             searched.push(collected);
             let collected = searched.last_mut().expect("the search was pushed");
             SpanCalls::after_step(calls.as_ref(), 2 * ordinal, &mut held, result)
@@ -2332,7 +2381,7 @@ fn collect(
             .finish_with_rows(
                 search.program(),
                 inputs,
-                &first.hits,
+                std::mem::take(&mut first.hits),
                 first.query_range,
                 first.ordinals.as_deref(),
                 0,
@@ -2341,7 +2390,7 @@ fn collect(
                 Error::Search(format!("internal error in the search's parts: {fault}").into())
             })?,
         None => Parts::new(false)
-            .finish_with_rows(search.program(), inputs, &[], None, None, 0)
+            .finish_with_rows(search.program(), inputs, Vec::new(), None, None, 0)
             .expect("no hit list"),
     };
     // The end of the run's posts to the file of `-logfile` before the reports take the writers'

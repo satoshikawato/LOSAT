@@ -38,13 +38,16 @@ exclude = [
 [package.metadata.docs.rs]
 targets = ["x86_64-unknown-linux-gnu"]
 
-# The cdylib is the ABI v1 WASI reactor (`cargo build --lib --target wasm32-wasip1`).
+# An rlib alone: with a cdylib here, every native build (`cargo install`, the wheels, CI) also compiled
+# the whole crate to machine code for a shared library that nothing reads, and linked it, before the
+# program's own LTO did that work again. The one cdylib of this crate, the ABI v1 WASI reactor, is
+# built by tests/build_wasi_artifacts.py.
 [lib]
-crate-type = ["rlib", "cdylib"]
+crate-type = ["rlib"]
 
 # The command is `losat` (`losat.exe`, `losat.wasm`), as are the package and the library crate
-# (`use losat::api`). The reactor and the WASI command are both `losat.wasm`: a WASI build names
-# its target (`--lib` or `--bin losat`), so that Cargo copies only that one to `release/`.
+# (`use losat::api`). The ABI v1 reactor and the WASI command are both `release/losat.wasm`:
+# tests/build_wasi_artifacts.py gives each its own target directory.
 [[bin]]
 name = "losat"
 path = "src/main.rs"
@@ -211,8 +214,8 @@ tblastx-wasm-scalar = []
 # argument reader `web_v1_argv`, with clap) out of a wasm32 build. The WASI command line
 # (`--bin losat`) selects it, so that `losat.wasm` exports no `losat_web_*` and links no clap (line
 # RG item K4i-3d). Every wasm32 build without it keeps ABI v1, as before: the Web's modules
-# (web/adapter), LOSAT's reactors (`--lib`) and gbdraw's serial module, which is built
-# `--lib --no-default-features` (plan TD-1). No effect on other targets (build.rs sets
+# (web/adapter), LOSAT's reactors (tests/build_wasi_artifacts.py) and gbdraw's serial module, the
+# serial one of them (plan TD-1). No effect on other targets (build.rs sets
 # `losat_web_abi_v1` only on wasm32). No NCBI counterpart.
 no-web-abi-v1 = []
 

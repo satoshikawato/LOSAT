@@ -136,3 +136,6 @@ export function framesPhrase(hsp: Frames): string {
   if (label === undefined) return '';
   return label === 'Frames (q/s)' ? `frames ${framesText(hsp, ' / ')}` : `${label.toLowerCase()} ${framesText(hsp)}`;
 }
+
+/** An ID in the parts after which it may be broken into lines: each ends with `_`, `.`, `|` or `:`, but the last. */
+export const breakParts = (id: string): readonly string[] => id.match(/[^_.|:]*[_.|:]|[^_.|:]+$/g) ?? [id];

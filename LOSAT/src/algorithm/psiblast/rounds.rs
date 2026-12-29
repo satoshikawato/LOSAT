@@ -74,6 +74,20 @@ pub(crate) enum SetKey {
 }
 
 impl SetKey {
+    /// The key of a database sequence: its parsed Seq-align id (`alignment_id`), else its OID
+    /// (`oid`, asked only then): the keys of the rounds' sets (`SubjectKeys::key` of
+    /// `blastp::blast_engine::psi_round`) and of the tabular rows that look a subject up in them
+    /// (`blastp::tabular::TabularSubjects::Database`).
+    pub(crate) fn of_database(
+        alignment_id: Option<&crate::seqid::model::ParsedSeqId>,
+        oid: impl FnOnce() -> u32,
+    ) -> Self {
+        match alignment_id {
+            Some(id) => SetKey::Id(id.clone()),
+            None => SetKey::Index(oid()),
+        }
+    }
+
     /// The Seq-align id of an index key (`gnl|BL_ORD_ID|oid`, as NCBI names a database sequence
     /// without parsed Seq-ids; a `-subject` record's key is never compared with a parsed id: the
     /// keys of `-subject` records are their indices, with `-parse_deflines` too, whose reader
@@ -207,6 +221,11 @@ pub(crate) struct IterationState {
     done: u32,
     previous: InclusionSet,
     current: InclusionSet,
+    /// The union of every set that `Advance` took before a round that follows it (`ever_found`,
+    /// whose reader is that round), which NCBI's state does not keep: shared by the state's copies
+    /// (each round's `PsiRoundIo` holds one), so that a copy does not copy its keys, and grown by
+    /// the keys that a set adds alone; the set after which no round follows adds none.
+    ever: std::sync::Arc<InclusionSet>,
 }
 
 impl IterationState {
@@ -218,17 +237,27 @@ impl IterationState {
     }
 
     pub(crate) fn has_more_iterations(&self) -> bool {
-        self.total == 0 || self.done < self.total
+        Self::more(self.total, self.done)
     }
 
     pub(crate) fn has_converged(&self) -> bool {
-        if self.done <= 1 {
+        Self::converged(self.done, &self.previous, &self.current)
+    }
+
+    /// `HasMoreIterations` of a plan of `total` rounds with `done` done.
+    fn more(total: u32, done: u32) -> bool {
+        total == 0 || done < total
+    }
+
+    /// `HasConverged` with `done` rounds done, the last two sets being `previous` and `current`.
+    fn converged(done: u32, previous: &InclusionSet, current: &InclusionSet) -> bool {
+        if done <= 1 {
             return false;
         }
-        if !self.previous.is_empty() && self.current.is_empty() {
+        if !previous.is_empty() && current.is_empty() {
             return true;
         }
-        self.current.is_subset(&self.previous)
+        current.is_subset(previous)
     }
 
     /// `operator bool`: another round follows.
@@ -236,10 +265,29 @@ impl IterationState {
         self.has_more_iterations() && !self.has_converged()
     }
 
+    /// Whether another round follows the `Advance` of `set` ([`Self::go`] of the state that
+    /// [`Self::advance`] makes of it), read without making that state.
+    pub(crate) fn goes_after(&self, set: &InclusionSet) -> bool {
+        let done = self.done + 1;
+        Self::more(self.total, done) && !Self::converged(done, &self.current, set)
+    }
+
     /// `Advance` (`x_ThrowExceptionOnLogicError` is never reached: the driver advances only
-    /// while `go`).
+    /// while `go`). The union of the sets (`ever_found`) takes `set` only where another round
+    /// follows ([`Self::goes_after`]), the only round that reads it: so a run of one round, or the
+    /// last round of a run, gathers nothing.
     pub(crate) fn advance(&mut self, set: InclusionSet) {
         debug_assert!(self.go());
+        if self.goes_after(&set) {
+            let added: Vec<SetKey> = set
+                .iter()
+                .filter(|key| !self.ever.contains(*key))
+                .cloned()
+                .collect();
+            if !added.is_empty() {
+                std::sync::Arc::make_mut(&mut self.ever).extend(added);
+            }
+        }
         self.previous = std::mem::replace(&mut self.current, set);
         self.done += 1;
     }
@@ -252,6 +300,18 @@ impl IterationState {
     /// `GetPreviouslyFoundSeqIds`: the inclusion set of the round before the current one.
     pub(crate) fn previously_found(&self) -> &InclusionSet {
         &self.current
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:306-308
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:521
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:442-446
+    /// The inclusion sets of every round before the current one, joined: the subjects whose
+    /// Bioseqs the PSSMs of those rounds read through the scope that the query's rounds keep
+    /// (`PsiBlastComputePssmFromAlignment` reads each included Hit's aligned subject there,
+    /// `CPsiBlastInputData::x_GetSubjectSequence`). Read by a round that runs (`go`): after the
+    /// last `Advance` it lacks that last set ([`Self::advance`]).
+    pub(crate) fn ever_found(&self) -> &InclusionSet {
+        &self.ever
     }
 }
 
@@ -313,6 +373,13 @@ pub(crate) struct PsiRoundIo {
     /// (the section's `Hit`s are the domain database's): this call's walk makes that report at its
     /// arrival, after the batch's prefetch as the section's arrival was with one round.
     pub(crate) follows_section: bool,
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
+    /// deltablast's `-show_domain_hits` with one round, a `-db` call: the `-db` Bioseqs that the
+    /// prefetch of the batch's domain results, which NCBI runs in the batch's scope before the
+    /// batch's sections and `-db` reports, loads there (`DomainLoads`, one for the batch), which
+    /// a row of the call's report that reads a subject's length alone takes
+    /// (`HeldBioseq::of`); `None` for the other calls.
+    pub(crate) domain_loads: Option<std::sync::Arc<crate::report::query_bioseq::DomainLoads>>,
     /// psiblast `-phi_pattern`'s rounds after round 1 (item PS8b): the batch's context 0 that
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.

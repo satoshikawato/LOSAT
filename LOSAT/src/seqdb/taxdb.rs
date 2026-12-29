@@ -96,8 +96,8 @@ pub(crate) fn is_taxdb_file(path: &[u8]) -> bool {
 // `Q-D23=A`). The command line (`report::log_inputs`) and LOSAT Web's receiver
 // (`web_adapter::search_database_read_files`, `report::log_inputs::tool_read_files` and
 // `tool_database_files`) read a name against the taxonomy files that the run checks or opens (line
-// WQA D35, WQA DECISIONS 62), as the native open trace shows them: every run that searches or reads
-// the sequences of a database looks for `taxdb.bti` along its search path whatever its report (a
+// WQA D35, WQA DECISIONS 62), as the native open trace shows them: every run that loads the
+// subjects of a database or reads its sequences looks for `taxdb.bti` along its search path (a
 // `-logfile taxdb.bti` would be found first, in the working directory, in place of the user's
 // database), and so does a search whose report looks every taxid up without a database.
 /// The taxonomy files that a run of `db_use`, whose databases' reading reads of them `database`
@@ -296,6 +296,8 @@ impl TaxDb {
     /// opens (NCBI maps it as a null pointer): lookups that need no record
     /// work, one that reads a record is refused by [`Self::names`].
     pub fn open(search: &SearchPath) -> Result<Self, SeqDbError> {
+        #[cfg(test)]
+        TAXDB_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let missing = |messages: Vec<String>| {
             Ok(Self {
                 files: None,
@@ -680,6 +682,12 @@ enum OpenFailure {
     Refused(PathBuf, String),
 }
 
+/// The openings of a taxonomy database in this process ([`TaxDb::open`]), which a test of a call's
+/// openings counts in a child process of its own (line LIB-SESSION).
+#[cfg(test)]
+pub(crate) static TAXDB_OPENINGS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// The taxonomy database of a search path, opened at its first use and not before, once for every
 /// reader of it: the database of a search, whose readers of titles and checks read it
 /// (`SeqDb::taxdb`), and the handle of each run that searches that database ([`LazyTaxDb::over`]),
@@ -807,6 +815,12 @@ impl LazyTaxDb {
     pub fn restart(&self) {
         self.handed
             .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a lookup has taken the texts of opening, so that no later one does until
+    /// [`LazyTaxDb::restart`].
+    pub fn handed(&self) -> bool {
+        self.handed.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether a lookup of this handle's run has taken the texts of opening, swapped with `handed`,

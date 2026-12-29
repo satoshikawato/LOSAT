@@ -10,6 +10,7 @@ import { failureName, failureText } from 'losat/domain';
 import { COUNTS_HOST, countsEntryOf, countsUrl, type CountsMadeMeta, type CountsOrigin } from '../domain/counts';
 import { refusedSentence, unreachableSentence } from '../domain/download-sentences';
 import {
+  beginWriting,
   COUNTS_BUSY,
   COUNTS_EXISTS,
   COUNTS_IN_USE,
@@ -348,7 +349,7 @@ export class CountsLoader {
       return { ok: false, reason: 'exists', existing: local.copy };
     }
     const begin = (allowReplace: boolean) =>
-      this.deps.store.beginCounts(taxid, { made: plainMade, size: file.size, from: 0, replace: allowReplace });
+      beginWriting(this.deps.store, taxid, { made: plainMade, size: file.size, from: 0, replace: allowReplace });
 
     let token: string | undefined;
     // Whether a copy of before is overwritten: a failure after the start then says that it is gone.
@@ -366,10 +367,10 @@ export class CountsLoader {
           token = await begin(true);
           replacing = true;
         } catch (retryError) {
-          return refusedSave(retryError, taxid, this.writerOf(taxid));
+          return this.refusedBegin(retryError, taxid, true);
         }
       } else {
-        return refusedSave(error, taxid, this.writerOf(taxid));
+        return this.refusedBegin(error, taxid, replace);
       }
     }
 
@@ -440,11 +441,32 @@ export class CountsLoader {
       this.clearMessages(taxid, { note: false, refusal: false });
       this.deps.changes?.announce(taxid);
       await this.reloadList();
-      const gone = replacing ? ` The counts saved before for ${taxid} are no longer kept.` : '';
-      return { ok: false, reason: 'failed', message: `${failureText(error).message}${gone}` };
+      return { ok: false, reason: 'failed', message: `${failureText(error).message}${replacing ? goneSentence(taxid) : ''}` };
     } finally {
       clearSave();
     }
+  }
+
+  /**
+   * A save whose start failed (`replace`: what the start was given). For a reason that is not one of the store's own refusals
+   * the start may have been made and its answer lost on the way (beginWriting): where it overwrote the copy of before, the
+   * page and the other tabs drop that, and the reason says so.
+   */
+  private async refusedBegin(error: unknown, taxid: number, replace: boolean): Promise<Extract<SaveCountsResult, { ok: false }>> {
+    const refused = refusedSave(error, taxid, this.writerOf(taxid));
+    // Only a Replace overwrites a copy, and never one that this tab holds itself.
+    if (refused.reason !== 'failed' || !replace || this.local.has(taxid)) return refused;
+    try {
+      // A copy that was begun again and closed is none.
+      if ((await this.deps.store.readCounts(taxid)) !== undefined) return refused;
+    } catch {
+      // What is kept cannot be read: nothing is said of it.
+      return refused;
+    }
+    await this.reread(taxid);
+    this.deps.changes?.announce(taxid);
+    await this.reloadList();
+    return { ...refused, message: `${refused.message}${goneSentence(taxid)}` };
   }
 
   /** Waits until no Delete of the ID runs, this tab's or another tab's, also one heard while it waits. */
@@ -822,6 +844,11 @@ function inUseOrBusy(error: unknown, taxid: number, writer: BusyWriter): string 
   if (name === COUNTS_IN_USE) return inUseSentence(taxid, 'delete');
   if (name === COUNTS_BUSY) return busySentence(taxid, 'delete', writer);
   return undefined;
+}
+
+/** Said after the reason of a save that failed once the copy of before was overwritten. */
+function goneSentence(taxid: number): string {
+  return ` The counts saved before for ${taxid} are no longer kept.`;
 }
 
 /** A save that could not start: refused in place (the ID's lock is held), or failed. */

@@ -14,6 +14,8 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:113-126
 
 pub(crate) mod evalue;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 pub(crate) mod gapalign;
 pub(crate) mod in_pssm;
 pub(crate) mod lookup;

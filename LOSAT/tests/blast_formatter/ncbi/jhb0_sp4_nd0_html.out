@@ -1,0 +1,118 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 630 total letters
+
+
+
+<b>Query=</b> query
+
+Length=240
+
+
+Sequence with id LOCUSZ no longer exists in database...alignment skipped
+><a title="Show report for LOCUSZ" href="https://www.ncbi.nlm.nih.gov/protein/LOCUSZ?report=genbank&log$=protalign&blast_rank=1&RID=0" >LOCUSZ</a><a name=LOCUSZ></a> one
+Length=210
+
+ Score = 252 bits (643),  Expect = 9e-90, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+
+Query  1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  60
+            SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG
+Sbjct  41   SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  100
+
+Query  61   AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  120
+            AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND
+Sbjct  101  AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  160
+
+
+>three<a name=three></a> three
+Length=210
+
+ Score = 252 bits (643),  Expect = 9e-90, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+
+Query  1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  60
+            SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG
+Sbjct  41   SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  100
+
+Query  61   AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  120
+            AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND
+Sbjct  101  AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  160
+
+
+><a title="Show report for LOCUSZ" href="https://www.ncbi.nlm.nih.gov/protein/LOCUSZ?report=genbank&log$=protalign&blast_rank=3&RID=0" >LOCUSZ</a><a name=LOCUSZ></a> one
+Length=210
+
+ Score = 252 bits (643),  Expect = 9e-90, Method: Compositional matrix adjust.
+ Identities = 11/200 (6%), Positives = 25/200 (13%), Gaps = 0/200 (0%)
+
+Query  1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  60
+                           N         + +A                            ++ 
+Sbjct  11   DFLCKNCRYPEEDKCNIRCLGKRPLMYNADSANDHGETVHNGVMANDWNGPWARTVPHAW  70
+
+Query  61   AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  120
+                      W +    ++            I    G +          V    K  Q  
+Sbjct  71   LKGSCWHDAKWWHPHYVIFADCRIISKYSGAINGTMGIECWENYFCSLWVWTIAKIHQKV  130
+
+Query  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGVECIQMSWATDTCEILCKPRSSLADWKECDK  180
+               +                     +        M+      +I    +         D 
+Sbjct  131  WIQKIGGCQETPMLLRYDEVQPNQKQRQNDCLWHMNLCDGYGDIPWSFKFGTDYTYHADG  190
+
+Query  181  IMNFGKWWAQWPWTSKCVSH  200
+                           +    
+Sbjct  191  GEYSWYRPMVCLCQVRVGQC  210
+
+
+
+Lambda      K        H
+   0.323    0.134    0.515 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 77958
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 630
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

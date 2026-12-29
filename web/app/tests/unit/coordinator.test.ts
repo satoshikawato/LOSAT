@@ -24,6 +24,7 @@ import {
   UnavailableError,
   withRunFiles,
   withRunOutputFailed,
+  type EngineDownloadProgress,
   type EngineGateway,
   type EnginePhase,
   type EngineRunRequest,
@@ -67,6 +68,8 @@ import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
+import { renderHtml } from './support/ssr';
+import RunStatusBlock from '../../src/ui/RunStatus.vue';
 
 const request: SearchRequest = {
   program: 'blastn',
@@ -538,6 +541,32 @@ describe('Coordinator', () => {
       expect(engine.started).toEqual([next]);
     });
   }
+
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the Data worker did what it was asked and its answer was lost (rpc.ts): the failed
+  // run's outputs stayed stored until the tab closed.
+  it.each(['openRun', 'commitRun'] as const)('keeps nothing stored of a search whose %s was answered but the answer lost', async (method) => {
+    const engine = new ManualEngine();
+    let openRun!: DataGateway['openRun'];
+    const { coordinator, store } = setup(engine, (inner) => {
+      openRun = inner.openRun.bind(inner);
+      const call = (inner[method] as (...args: unknown[]) => Promise<unknown>).bind(inner);
+      (inner as unknown as Record<string, unknown>)[method] = async (...args: unknown[]) => {
+        await call(...args);
+        throw new Error('the answer was lost');
+      };
+      return inner;
+    });
+    const runId = (await coordinator.enqueue(request)).runId!;
+    if (method === 'commitRun') {
+      await waitFor(coordinator, runId, 'running');
+      engine.finish(runId);
+    }
+    await waitFor(coordinator, runId, 'failed');
+    await tick();
+    expect(store.usage()).toBe(0);
+    // Its id is free again: neither a staged nor a committed run holds it.
+    await expect(openRun(runId, [6])).resolves.toBeDefined();
+  });
 
   it('cancels a tool run at once while its outputs are being staged; the outputs staged later are deleted, and the next run starts', async () => {
     let release!: () => void;
@@ -1524,10 +1553,14 @@ describe('whether the engine has started the active run', () => {
         this.loads.push({ loaded: () => resolve(), failed: () => reject(new UnavailableError('LOSAT could not download its engine file')) }),
       );
     }
-    override run(...args: Parameters<ManualEngine['run']>): Promise<RuntimeInfo> {
-      return this.load().then(() => super.run(...args));
+    /** Tells the last run how much came of the engine's files. */
+    download: ((progress: EngineDownloadProgress | undefined) => void) | undefined;
+    override run(...args: Parameters<EngineGateway['run']>): Promise<RuntimeInfo> {
+      this.download = args[3];
+      return this.load().then(() => super.run(args[0], args[1], args[2]));
     }
     async runTool(_argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
+      this.download = options.onDownload;
       await this.load();
       options.onStart?.();
       return { status: 0, stdout: new Blob(), stderr: new Blob(), files: [] };
@@ -1540,6 +1573,23 @@ describe('whether the engine has started the active run', () => {
     ['a search', (coordinator: Coordinator) => coordinator.enqueue(request)],
     ['a run of a tool', (coordinator: Coordinator) => coordinator.enqueueTool({ tool: 'windowmasker', stage: 'mk_counts', argv: ['windowmasker', '-mk_counts', '-in', 'g.fa'], directory: [] })],
   ] as const) {
+    it(`shows how much came of the engine's files that ${what} waits for`, async () => {
+      const engine = new StartingEngine();
+      const { coordinator } = setup(engine);
+      const runId = (await enqueue(coordinator)).runId!;
+      await vi.waitFor(() => expect(engine.loads).toHaveLength(1));
+      const view = () => coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)!;
+      const html = () => renderHtml(RunStatusBlock, { coordinator, run: view(), runs: [view()] });
+      expect(await html()).not.toContain('run-status-download');
+      engine.download!({ bytes: 4_200_000, total: 9_800_000 });
+      expect(view()).toMatchObject({ status: 'preparing', engineDownload: { bytes: 4_200_000, total: 9_800_000 } });
+      expect(await html()).toContain('Downloading the engine: 4.2\u00A0MB of 9.8\u00A0MB');
+      engine.download!(undefined);
+      expect(await html()).not.toContain('run-status-download');
+      engine.loads[0]!.failed();
+      await waitFor(coordinator, runId, 'failed');
+    });
+
     it(`is told of ${what} once the engine is loaded, and never of one whose engine could not be loaded`, async () => {
       const engine = new StartingEngine();
       const { coordinator } = setup(engine);

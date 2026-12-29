@@ -12857,9 +12857,24 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     // record, which NCBI reads after (probes p1 and d1: at the first query NCBI writes
     // `gb|KCW91004.1|` where a walk of every query takes the second's `.2`).
     let held_end = scopes.run().batch_span_of(scopes.first()).end;
+    // Prototype of line RG-ID: NCBI's scope holds the whole record, of which `-query_loc` cuts the
+    // query's interval alone (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 433-460).
+    let whole = proto_scope::gate().is_some()
+        && database.is_some()
+        && args.app == BlastpApp::Blastp
+        && !can_show;
+    let can_show = can_show || whole;
     let record = |query: usize| {
         let found = match all_queries {
             Some(all) => all.get(query).filter(|_| query < held_end)?,
+            None if whole => {
+                let query = query.checked_sub(scopes.first())?;
+                query_records.get(query)?;
+                let ranges = batch_scopes.ranges;
+                ranges
+                    .input_records
+                    .get(ranges.query_input.ordinal(query))?
+            }
             None => query_records.get(query.checked_sub(scopes.first())?)?,
         };
         Some(crate::report::query_bioseq::QueryRecordRef::of(found).with_source(source))

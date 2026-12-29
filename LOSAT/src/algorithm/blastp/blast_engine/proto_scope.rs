@@ -21,7 +21,7 @@ use crate::seqid::defline_set::{BlastDefline, DeflineSet};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 
 /// `LOSAT_PROTO_SCOPE`: `None` (unset) dev's way, else whether the gate is on.
-fn gate() -> Option<bool> {
+pub(super) fn gate() -> Option<bool> {
     static GATE: OnceLock<Option<bool>> = OnceLock::new();
     *GATE.get_or_init(|| match std::env::var("LOSAT_PROTO_SCOPE").as_deref() {
         Ok("1") => Some(true),

@@ -174,7 +174,8 @@
 //! after another one starts at most a lead before the other's scan position. An insert takes a cell
 //! when the cell's level is before the insert's scan position by more than the window, one letter
 //! and a slack, the smaller of the scan range and the window less a word's length
-//! (na_ungapped.c:823, 418, 939-941):
+//! (na_ungapped.c:823, 418, 939-941; a single word's slack is 0 at least, :858, and what holds
+//! below for a slack below 0 holds for 0 too, which takes fewer cells):
 //! - A window of a word's length or more: the slack is not negative, so a stale cell's level is
 //!   more than a window and a letter before the insert, and before the start of every later word
 //!   by more than that less a lead. Read by the later word it is as no cell: its level is not
@@ -197,7 +198,7 @@
 //!
 //! The exception is a database whose soft masks (`-db_soft_mask`) are stored out of order: a
 //! chunk's scan ranges are the complement of its masks in their stored order and can step back
-//! (`x_pair_seed_disc.rs` `latest_ranges_ascend`). After such a step a cell that was stale can
+//! (`PrelimBatch::ranges_can_step_back`). After such a step a cell that was stale can
 //! reject a word, and which cells are left depends on the chains' lengths, as with one hit. A
 //! two-hit search of such a chunk by a pool's worker can therefore still differ from the
 //! one-thread one; nothing here checks it. (With one hit no step above needs ascending ranges.)

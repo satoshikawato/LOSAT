@@ -1306,7 +1306,7 @@ fn redo_fixture() -> XRedoFixture {
             QueryContext {
                 q_idx: q_idx as u32,
                 frame: 0,
-                aa_seq: encoded.aa_seq,
+                aa_seq: encoded.aa_seq.into(),
                 aa_seq_nomask: None,
                 aa_len: encoded.aa_len,
                 orig_len: encoded.aa_len,

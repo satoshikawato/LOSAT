@@ -380,7 +380,7 @@ fn with_redo<R>(
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: [vec![0], consensus.to_vec(), vec![0]].concat(),
+        aa_seq: [vec![0], consensus.to_vec(), vec![0]].concat().into(),
         aa_seq_nomask: None,
         aa_len: consensus.len(),
         orig_len: consensus.len(),

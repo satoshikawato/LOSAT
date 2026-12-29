@@ -6,7 +6,8 @@
 // the ABI (EngineAnswerError, which is no EngineCallError) is a failure of the check itself.
 //
 // The handle of a check is released at its end, so one instance can serve one check after another: a check's worker does so
-// (check-worker.ts), and ends when the linear memory, which holds about as much as the input and cannot shrink, has grown.
+// (check-worker.ts). The linear memory, which holds about as much as the input, cannot shrink: a worker in which it has grown
+// ends once no check waits (worker-checker.ts).
 import type { FastaReader } from '../../domain/dataset.js';
 import { isInstanceOf } from '../../domain/failure.js';
 import type { InputCheck, InputChecker, InputSource } from '../../ports/input-check.js';

@@ -3,7 +3,7 @@
 // said how much of the 18.5 MB had come. The site is the test's own server (support/site.ts): Playwright's `route` gives an
 // answer whole, so it cannot stop one in the middle. What the server does next is decided by its requests or by the test
 // (`release`), so that a slow page sees what a fast one does.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { DOWNLOAD_STALL_MS, RETRY_MS } from '../../../packages/losat/src/infra/reactor/download';
@@ -126,6 +126,20 @@ test('an engine file that was missing for a moment is asked again at the next pr
   await page.getByTestId('run-losat').click();
   await waitStatus(page, 1, 'completed');
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+});
+
+test('a search whose module loader gets no script fails at the limit', async ({ page, site }) => {
+  // The page itself starts this worker.
+  await page.addInitScript(SHORT_LIMIT);
+  const script = `/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^module-loader-worker-.*\.js$/.test(file))!}`;
+  site.silent.add(script);
+  await page.goto(`${site.origin}/`);
+  await described(page, 'search-panel', 'ready');
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', SUBJECT);
+  await submit(page);
+  await waitStatus(page, 1, 'failed');
+  expect(requests(site, script)).toBe(1);
 });
 
 const TOOLS: ReadonlyArray<readonly [ToolTabName, DescribedPanel]> = [

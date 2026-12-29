@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { navigate } from './support/navigate';
-import { described, openFiles, openParameters, paste, program, settled, SOURCE_READ_TIMEOUT } from './support/search';
+import { DOWNLOAD_STALL_MS } from '../../../packages/losat/src/infra/reactor/download';
+import { described, openFiles, openParameters, paste, program, settled, SOURCE_READ_TIMEOUT, waitStatus } from './support/search';
 import { DeployedSite, DIST } from './support/site';
 import { test as base, withStepTime } from './support/test';
 
@@ -36,7 +37,7 @@ const REFUSED_LOCKS = "LockManager.prototype.request = () => Promise.reject(new 
  * thread to nothing else meanwhile. The site serves the script so, as `page.route` does not see the script of a worker that
  * another worker starts, except in WebKit.
  */
-const test = base.extend<{ site: { readonly origin: string; readonly held: () => number; readonly release: () => void; readonly stop: () => Promise<void>; readonly withoutLocks: () => () => number } }>({
+const test = base.extend<{ site: { readonly origin: string; readonly held: () => number; readonly release: () => void; readonly stop: () => Promise<void>; readonly withoutLocks: () => () => number; readonly silence: (limitMs?: number) => { readonly asked: () => number; readonly end: () => void } } }>({
   site: async ({}, use) => {
     const site = new DeployedSite(DIST);
     const scriptOf = (worker: string) => readdirSync(join(DIST, 'assets')).find((file) => file.startsWith(`${worker}-`) && file.endsWith('.js'))!;
@@ -64,6 +65,18 @@ const test = base.extend<{ site: { readonly origin: string; readonly held: () =>
         }
         site.instead.set(STARTED, answer(''));
         return () => site.asked.filter((path) => path === STARTED).length;
+      },
+      // The requests for the script get no answer until `end`, which answers the later ones only. `limitMs`: the limit of a start,
+      // by a line before the script of the worker that starts it, as `page.clock` does not reach a worker.
+      silence: (limitMs) => {
+        const path = `/assets/${name}`;
+        site.silent.add(path);
+        if (limitMs !== undefined) {
+          const data = `/assets/${scriptOf('data-worker')}`;
+          const line = `{ const set = self.setTimeout; self.setTimeout = (work, ms, ...rest) => set(work, ms === ${DOWNLOAD_STALL_MS} ? ${limitMs} : ms, ...rest); }\n`;
+          site.before = (asked) => (asked === data ? line : undefined);
+        }
+        return { asked: () => site.asked.filter((asked) => asked === path).length, end: () => void site.silent.delete(path) };
       },
     });
     await site.stop();
@@ -187,6 +200,40 @@ test('inputs are checked after the site has gone, small and large ones', async (
   await oneOther(page, first);
   await paste(page, 'query', `${SMALL}ACGT\n`);
   await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+});
+
+/** Opens the page, whose first worker of checks is asked for and does not start, and pastes a query, whose check waits for it. */
+async function openWaiting(page: Page, origin: string, asked: () => number): Promise<void> {
+  await navigate(page, `${origin}/`);
+  await described(page, 'search-panel', 'ready');
+  await program(page, 'blastn');
+  await expect.poll(asked).toBe(1);
+  await page.getByTestId('query-input').fill(SMALL);
+  await expect(check(page, 'query')).toHaveAttribute('data-check', 'pending');
+}
+
+test('an edit does not wait for a worker whose script gets no answer: its check starts another', async ({ page, site, browserName }) => {
+  test.skip(browserName === 'webkit', 'WebKit gives the second worker the request of the first (worker-start.ts).');
+  test.setTimeout(60_000);
+  // With the limit as it is. The browser holds the second request back for 20 s, so a shorter limit would end that start too.
+  const script = site.silence();
+  await openWaiting(page, site.origin, script.asked);
+  script.end();
+  await paste(page, 'query', `${SMALL}ACGT\n`);
+  await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+  expect(script.asked()).toBe(2);
+});
+
+test("a check whose worker gets no script fails at the limit as LOSAT's failure, and a search does not need it", async ({ page, site }) => {
+  const script = site.silence(4000);
+  await openWaiting(page, site.origin, script.asked);
+  await expect(page.getByTestId('losat-unavailable')).toHaveText('LOSAT could not start its engine (its script did not run within 30 seconds). Reload the page.', { timeout: 20_000 });
+  await expect(check(page, 'query')).toHaveText('Not checked.');
+  await paste(page, 'subject', SMALL);
+  await expect(check(page, 'subject')).toHaveText('Not checked.');
+  // Run asks for the checks again, and waits until they have failed.
+  await page.getByTestId('run-losat').click();
+  await waitStatus(page, 1, 'completed');
 });
 
 // As in a browser that blocks the site's data (private-window.spec.ts). The end of a worker is not seen there, and the next

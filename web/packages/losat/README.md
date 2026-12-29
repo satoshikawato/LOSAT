@@ -283,6 +283,25 @@ abi.release(subject.handle);
 The package's tests run this example on one of the repository's fixtures (`tests/package.test.ts`):
 its outfmt 6 is byte for byte what NCBI BLAST+ 2.17.0 writes for the same search.
 
+In a page, `WorkerInputChecker` checks an input as `register` does, in a worker of its own, so a large input does not hold the
+page up. A `BlobSource` gives it the input's bytes, and the verdict has the number of records:
+
+```ts
+import { BlobRanges, BlobSource, loadReactor, WorkerInputChecker } from 'losat';
+import { ENGINE_ASSETS } from 'losat/reactors';
+
+const loaded = loadReactor(ENGINE_ASSETS.serial);
+const checker = new WorkerInputChecker(async () => (await loaded).module);
+const file = new File(['>q1\nMKVLAAGIVGLLLA\n'], 'query.faa');
+const reader = { program: 'blastp', role: 'query', dataLoaders: false, parseDeflines: false } as const;
+const verdict = await checker.check(reader, new BlobSource(new BlobRanges([{ blob: file, start: 0, end: file.size }])));
+console.log(verdict.ok ? verdict.records.count : verdict.message);
+checker.end();
+```
+
+It keeps one worker with its engine ready for the next check. `end()` ends every worker: the checks that still run or wait, and
+those asked for later, reject with an `UnavailableError`.
+
 ## Running CLI tools (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask`, `blastdbcmd`)
 
 `engine.runTool(argv, options)` runs the command line's browser-supported tools (`windowmasker`, `blast_formatter`,

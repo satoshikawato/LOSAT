@@ -1366,7 +1366,7 @@ impl SubjectFinds {
     /// finds as another (`IdScope::collision`) is refused also where no query of the call finds
     /// it, naming the record's id.
     ///
-    /// Of a find of several queries, the first one's batch counts (`QueryFinds::first_of`). Where
+    /// Of a find of several queries, the first one's batch counts (`QueryFinds::first_query_of`). Where
     /// they have the record's id itself, NCBI reads them as the record that a batch before looked
     /// up, reported or not: refused here, by the display id where a report looks that id up (the
     /// pairwise and query-anchored ones). Where the record finds them weakly, NCBI reads them as
@@ -1500,7 +1500,7 @@ impl SubjectFinds {
                 _ => (None, None),
             };
             // The found query's number, of several the first one's.
-            let first = item.or_else(|| queries.first_of(keys, found?));
+            let first = item.or_else(|| queries.first_query_of(keys, found?));
             let met_id =
                 |query: &'r crate::blastinput::fasta_reader::believed::BelievedIds| match scope
                     .collision(&query.ids, "query")
@@ -1710,7 +1710,7 @@ pub(crate) struct QueryScopes {
     /// (`of_query_batch`, `common::database::DisplayIdScope`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// With `QueryScopeSpan::Run`: each batch's first searched query and the number of its first
-    /// record in the scope (`batch_items`).
+    /// record in the scope (`batch_items`, `judged_together`).
     batch_starts: Vec<(usize, usize)>,
     /// Whether `batch_of_find` and `batch_span_of` tell the batches of the run's scope apart
     /// (`with_batch_starts`).
@@ -1751,8 +1751,6 @@ pub(crate) struct QueryScopes {
     /// are that batch's queries (`read_items`); 0 in a call after others of one run
     /// (`after_calls`), which holds none of them.
     first_end: usize,
-    /// The input record that the last batch added starts at (`judged_together`).
-    last_start: usize,
     /// Whether the scope is of a call after others of one run (`after_calls`).
     after_calls: bool,
     /// The searched queries of the batches added that repeat an earlier record's ids in a batch
@@ -2801,7 +2799,6 @@ impl QueryScopes {
             input_records: 0,
             scope_input: 0,
             first_end: 0,
-            last_start: 0,
             after_calls: false,
             repeats: Vec::new(),
         }
@@ -3285,7 +3282,6 @@ impl QueryScopes {
             }
         }
         scope.records += records_read;
-        self.last_start = self.input_records;
         self.input_records += records_read;
         if first_batch && !self.after_calls {
             self.first_end = self.input_records;
@@ -3394,7 +3390,8 @@ impl QueryScopes {
     /// batches before it, which were resolved at their own (`SubjectFinds::resolve`'s
     /// `same_batch`).
     pub(crate) fn judged_together(&self, first: usize, second: usize) -> bool {
-        (first < self.last_start) == (second < self.last_start)
+        let last = (self.batch_starts.last()).map_or(0, |&(_, record)| record);
+        (first < last) == (second < last)
     }
 
     /// The scope of the searched query `query` (of the batches added; `whole_run` if set), as

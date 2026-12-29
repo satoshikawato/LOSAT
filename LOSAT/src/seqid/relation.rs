@@ -2294,7 +2294,7 @@ impl QueryFinds<'_> {
     /// The number of the first of the queries of `find`, what [`QueryFinds::record_found`] or
     /// [`QueryFinds::record_hidden`] finds with the keys `keys`: of a find of one query, that
     /// query. `None` of the keys alone, which hold no numbers.
-    pub(crate) fn first_of(self, keys: &ReportedKeys, find: RecordFound) -> Option<usize> {
+    pub(crate) fn first_query_of(self, keys: &ReportedKeys, find: RecordFound) -> Option<usize> {
         let QueryFinds::Index(index) = self else {
             return None;
         };
@@ -2322,7 +2322,7 @@ impl QueryFinds<'_> {
                 own: false,
             },
         };
-        let first = self.first_of(keys, find)?;
+        let first = self.first_query_of(keys, find)?;
         // A lookup by the Seq-align id comes before the display id's.
         let held = index.shown.first(&keys.own);
         let hider = if find.own {

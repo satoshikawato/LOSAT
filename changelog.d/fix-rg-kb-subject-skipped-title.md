@@ -15,8 +15,8 @@
     two iterations, still stop with the error in some query orders.
   - Queries that fill more than one query batch: where a subject record has the id of a query without its version
     (subject `gb|KCW91004|`, query `gb|KCW91004.1|`) and a query of a later batch has the subject's own id, NCBI BLAST+
-    shows the first of the two queries in the subject's place. LOSAT showed the subject itself there; it now refuses the
-    run by name (exit status 1). `blastn` and `tblastx` write the tables of the query batches before the later query
+    shows the first of the two queries in the subject's place. LOSAT showed the subject itself there; it now stops
+    with the error that names the sequence (exit status 1). `blastn` and `tblastx` write the tables of the query batches before the later query
     first, as NCBI BLAST+ does; `blastp`, `psiblast` and `deltablast` stop before the first of the two queries' batch. A
     subject record that is found as several queries, none of them of the first batch, is refused at the first one's
     batch too where those queries have its own id. Where they have the id with a version, only a report that names the

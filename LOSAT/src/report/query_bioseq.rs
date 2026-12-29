@@ -3618,9 +3618,10 @@ pub(crate) enum OfSeveral {
     FirstAdded,
     /// None (`NotNoted::NoHolder`) where several searched queries hold the id, and for a display
     /// id where an earlier pair of the run found another query (`FirstReports::described`) whose
-    /// line NCBI may not have written (`FoundShown::line_written`), else the first added of the
-    /// records with those that `-query_loc` skips: a `-subject` record's find (`Named::Record`) by
-    /// its Seq-align id or its display id. LOSAT keeps the several searched queries refused, as
+    /// line NCBI may not have written (`FoundShown::line_written`), else one of the records
+    /// with those that `-query_loc` skips (of the id itself the first added, of versions the
+    /// highest; `SpanHolders::first_added`): a `-subject` record's find (`Named::Record`) by its
+    /// Seq-align id or its display id. LOSAT keeps the several searched queries refused, as
     /// line RG-XT item X7-6 does (rows
     /// `db.x76.blastn.sev_later.f6.reject`, `db.x76.blastn.sev_other.f6.reject`,
     /// `db.x76.blastn.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds
@@ -3920,7 +3921,7 @@ pub(crate) fn check(
         Named::Record(id) if matches!(found, crate::seqid::relation::Found::Several { .. }) => {
             let find = crate::seqid::relation::RecordFound { found, own };
             finds
-                .first_of(keys, find)
+                .first_query_of(keys, find)
                 .filter(|&first| first >= scopes.read_items().start)
                 .map(|_| crate::seqid::id_scope::subject_find_refusal(id, program))
         }

@@ -53,8 +53,9 @@ use super::super::{
 };
 use super::latest::{self, DiagLatest, Found};
 use super::{
-    part, plan_strips, pool_threads, run_strips, seed_of_pair, timing_env, Cut, DiagArray,
-    FoldCounts, Inputs, PartScratch, Resume, Seed, SeedOut, StageStats, StripJob,
+    part, plan_strips, pool_threads, run_strips, run_strips_alone, seed_of_pair, timing_env, Cut,
+    DiagArray, FoldCounts, FoldedList, Inputs, PartScratch, Resume, Seed, SeedOut, StageStats,
+    StripJob,
 };
 use crate::algorithm::blastn::disc_lookup::{
     choose_disc_scan_subject, disc_word_scan_subject_until,
@@ -1948,46 +1949,52 @@ fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool>(
         wait_ns,
         ..
     } = &mut stats;
+    let mut fold = |seeds: &[Seed]| {
+        let t0 = timed.then(std::time::Instant::now);
+        if MAP {
+            // EXPERIMENT (LOSAT_X_DCLATEST): the owner's map.
+            let map = owner
+                .as_deref_mut()
+                .expect("LOSAT_X_DCLATEST: a stage without the owner's map");
+            fold_two_hit_latest::<false, LEAN>(
+                x,
+                seeds,
+                map,
+                hits,
+                timing,
+                scan_pause_ns,
+                counts,
+                &mut part::PartOut::default(),
+                &[],
+            );
+        } else {
+            fold_two_hit::<false, LEAN, MEMO>(
+                x,
+                seeds,
+                hash,
+                hits,
+                timing,
+                scan_pause_ns,
+                counts,
+                &mut part::PartOut::default(),
+                &[],
+            );
+        }
+        if let Some(t0) = t0 {
+            *fold_ns += t0.elapsed().as_nanos() as u64;
+        }
+    };
+    if threads <= 1 {
+        let scan = |i: usize, out: &mut FoldedList<'_>| scan_strip_disc(x, disc, &jobs[i], out);
+        run_strips_alone(jobs.len(), scan, &mut fold, owner_scan_ns, timed);
+        return stats;
+    }
     run_strips(
         jobs.len(),
-        threads.saturating_sub(1),
+        threads - 1,
         AHEAD_PER_THREAD * threads,
         &produce,
-        |_, seeds| {
-            let t0 = timed.then(std::time::Instant::now);
-            if MAP {
-                // EXPERIMENT (LOSAT_X_DCLATEST): the owner's map.
-                let map = owner
-                    .as_deref_mut()
-                    .expect("LOSAT_X_DCLATEST: a stage without the owner's map");
-                fold_two_hit_latest::<false, LEAN>(
-                    x,
-                    seeds,
-                    map,
-                    hits,
-                    timing,
-                    scan_pause_ns,
-                    counts,
-                    &mut part::PartOut::default(),
-                    &[],
-                );
-            } else {
-                fold_two_hit::<false, LEAN, MEMO>(
-                    x,
-                    seeds,
-                    hash,
-                    hits,
-                    timing,
-                    scan_pause_ns,
-                    counts,
-                    &mut part::PartOut::default(),
-                    &[],
-                );
-            }
-            if let Some(t0) = t0 {
-                *fold_ns += t0.elapsed().as_nanos() as u64;
-            }
-        },
+        |_, seeds| fold(seeds),
         owner_scan_ns,
         wait_ns,
         timed,
@@ -2550,18 +2557,24 @@ fn seed_stage_array_of<const LEAN: bool>(
         wait_ns,
         ..
     } = &mut stats;
+    let mut fold = |seeds: &[Seed]| {
+        let t0 = timed.then(std::time::Instant::now);
+        fold_two_hit_array::<LEAN>(x, seeds, arr, hits, timing, scan_pause_ns, counts);
+        if let Some(t0) = t0 {
+            *fold_ns += t0.elapsed().as_nanos() as u64;
+        }
+    };
+    if threads <= 1 {
+        let scan = |i: usize, out: &mut FoldedList<'_>| scan_strip_disc(x, disc, &jobs[i], out);
+        run_strips_alone(jobs.len(), scan, &mut fold, owner_scan_ns, timed);
+        return stats;
+    }
     run_strips(
         jobs.len(),
-        threads.saturating_sub(1),
+        threads - 1,
         AHEAD_PER_THREAD * threads,
         &produce,
-        |_, seeds| {
-            let t0 = timed.then(std::time::Instant::now);
-            fold_two_hit_array::<LEAN>(x, seeds, arr, hits, timing, scan_pause_ns, counts);
-            if let Some(t0) = t0 {
-                *fold_ns += t0.elapsed().as_nanos() as u64;
-            }
-        },
+        |_, seeds| fold(seeds),
         owner_scan_ns,
         wait_ns,
         timed,

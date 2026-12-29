@@ -5,7 +5,7 @@
 use super::super::super::scan_subject_disc_words_with_ranges;
 use super::super::super::{
     build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,
-    diag_hash_insert_window, QueryContext, QueryContextIndex,
+    diag_hash_insert_window, QueryContext, QueryContextIndex, OFFSET_ARRAY_SIZE,
 };
 use super::*;
 use crate::algorithm::blastn::disc_lookup::DiscWordType;
@@ -183,10 +183,17 @@ fn make_case_with(rng: &mut Lcg, subject_len: usize, q_len: usize) -> Case {
             }
         }
     }
+    case_of(&query, &subject)
+}
+
+/// The case of a query (more than 1013 bases: the masks) and a subject.
+fn case_of(query: &[u8], subject: &[u8]) -> Case {
+    let q_len = query.len();
+    let minus = reverse_complement(query);
     let s_len = subject.len();
-    let packed = encode_subject_ncbi2na_packed(&subject);
+    let packed = encode_subject_ncbi2na_packed(subject);
     let ctx_seqs = vec![
-        encode_iupac_to_blastna(&query),
+        encode_iupac_to_blastna(query),
         encode_iupac_to_blastna(&minus),
     ];
     let offsets = vec![0i32, q_len as i32 + 1];
@@ -204,8 +211,7 @@ fn make_case_with(rng: &mut Lcg, subject_len: usize, q_len: usize) -> Case {
         Vec::new(),
     ];
     let concat_len = 2 * q_len + 1;
-    let concat_sentinels =
-        build_query_blastna_buffer(&[query.as_slice()][..], &offsets, concat_len);
+    let concat_sentinels = build_query_blastna_buffer(&[query][..], &offsets, concat_len);
     let concat = concat_sentinels[1..concat_len + 1].to_vec();
     let contexts: Vec<QueryContext> = (0..2)
         .map(|c| QueryContext {
@@ -1747,8 +1753,7 @@ type ChunkRanges = (Vec<(i32, i32)>, bool);
 /// another on one table, by the reference: every pair of the scan wrapper folded in one go on
 /// NCBI's chains (`fold_serial`) or, with `array`, on the diagonal array, the offset moved after
 /// each chunk as NCBI moves it. This is what one thread of the reference loop has met when it
-/// comes to each chunk. A chunk whose number is not in `keep` is left out of the table (its hits
-/// are empty), its offset step stays.
+/// comes to each chunk.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1759,14 +1764,13 @@ fn reference_chunks(
     chunks: &[ChunkRanges],
     w: usize,
     array: bool,
-    keep: impl Fn(usize) -> bool,
 ) -> Vec<Vec<(u32, u32, u32, u64, u64)>> {
     let length = array_length(c, w);
     let (mut levels, mut lens) = (vec![DiagStruct::default(); length], vec![0u8; length]);
     let mut offset = w as i32;
     let mut hash = plain_table(w, w as i32);
     let mut all = Vec::new();
-    for (k, (ranges, masked)) in chunks.iter().enumerate() {
+    for (ranges, masked) in chunks {
         (c.seq_ranges, c.masked) = (ranges.clone(), *masked);
         let mut hits = Vec::new();
         let x = Inputs {
@@ -1778,15 +1782,13 @@ fn reference_chunks(
                 w,
             )
         };
-        if keep(k) {
-            let seeds = all_seeds(c, lookup, &x);
-            let counts = &mut FoldCounts::default();
-            if array {
-                let arr = &mut diag_array(&mut levels, &mut lens);
-                fold_two_hit_array::<false>(&x, &seeds, arr, &mut hits, None, &mut 0, counts);
-            } else {
-                fold_serial(false, &x, &seeds, &mut hash, &mut hits, &mut 0, counts);
-            }
+        let seeds = all_seeds(c, lookup, &x);
+        let counts = &mut FoldCounts::default();
+        if array {
+            let arr = &mut diag_array(&mut levels, &mut lens);
+            fold_two_hit_array::<false>(&x, &seeds, arr, &mut hits, None, &mut 0, counts);
+        } else {
+            fold_serial(false, &x, &seeds, &mut hash, &mut hits, &mut 0, counts);
         }
         all.push(hit_keys(&hits));
         super::super::super::advance_diag_table_offset(
@@ -1888,8 +1890,8 @@ fn task_chunks(
 // them (unmasked and masked in turn), for the diagonal hash and the diagonal array, one template and
 // two. Each chunk's hits are those of the reference (every pair of the scan wrapper folded on the
 // one-thread table that met the same chunks), and the owner's map did the fold of every chunk of
-// the hash (LOSAT_X_DCLATEST), which it does only on one thread: a stage on the pool folds on the
-// partitions' maps. For the array also chunks whose scan ranges step back: a slot of the array
+// the hash (LOSAT_X_DCLATEST): a stage on the pool folds on the partitions' maps (on the owner's
+// only with LOSAT_X_PAIRPARFOLD=0). For the array also chunks whose scan ranges step back: a slot of the array
 // holds the last insert of its diagonals whatever the order, so those need no other fold.
 #[cfg(all(
     feature = "parallel",
@@ -1928,7 +1930,7 @@ fn a_task_of_the_pool_gives_the_hits_of_the_reference() {
                 &c.masks,
                 c.concat.len(),
             );
-            let expected = reference_chunks(&mut c, &lookup, &chunks, 40, array, |_| true);
+            let expected = reference_chunks(&mut c, &lookup, &chunks, 40, array);
             assert!(expected.iter().all(|hits| hits.len() > 5));
             for threads in [2usize, 4] {
                 let at = format!("case {case_no} array {array} threads {threads}");
@@ -1946,6 +1948,130 @@ fn a_task_of_the_pool_gives_the_hits_of_the_reference() {
             }
         }
     }
+}
+
+/// `copies` copies of a 171-letter unit, 2 % of the letters replaced.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn tandem_array(rng: &mut Lcg, unit: &[u8], copies: usize) -> Vec<u8> {
+    let mut array = unit.repeat(copies);
+    for b in &mut array {
+        if rng.below(50) == 0 {
+            *b = b"ACGT"[rng.below(4) as usize];
+        }
+    }
+    array
+}
+
+// A subject whose strips hold more seeds than the list of a stage on one thread takes
+// (`FoldedList`: a tandem array against another copy of it), as a task of the pool: the folds in
+// the middle of a strip give the hits of the reference, for the hash and the array, chains and
+// CSR, one template and two.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_strip_with_more_seeds_than_the_list_gives_the_hits_of_the_reference() {
+    let mut rng = Lcg(0x171_0171);
+    for (word_type, template_length) in [
+        (DiscWordType::Coding, 18usize),
+        (DiscWordType::TwoTemplates, 21),
+    ] {
+        for array in [false, true] {
+            let at = format!("template {template_length} array {array}");
+            let unit = random_dna(&mut rng, 171);
+            let query = tandem_array(&mut rng, &unit, if array { 20 } else { 30 });
+            let subject = tandem_array(&mut rng, &unit, 60);
+            let mut c = case_of(&query, &subject);
+            let lookup = build_disc_mb_lookup(
+                &ctx_refs(&c),
+                &c.offsets,
+                11,
+                template_length,
+                word_type,
+                &c.masks,
+                c.concat.len(),
+            );
+            let x = inputs(&c, &lookup, 40, 40);
+            let jobs = plan_strips(
+                &c.seq_ranges,
+                c.s_len,
+                template_length,
+                template_length,
+                1,
+                false,
+                STRIPS_PER_THREAD * 4,
+            );
+            let mut strip = Vec::new();
+            scan_strip_disc(&x, lookup.disc().unwrap(), &jobs[1], &mut strip);
+            assert!(
+                strip.len() > OFFSET_ARRAY_SIZE + 100,
+                "{at}: {}",
+                strip.len()
+            );
+            let chunks: Vec<ChunkRanges> = vec![(c.seq_ranges.clone(), false); 2];
+            let expected = reference_chunks(&mut c, &lookup, &chunks, 40, array);
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .build()
+                .unwrap();
+            let got = pool.install(|| task_chunks(&mut c, &lookup, &chunks, 40, array));
+            for (k, (hits, _)) in got.into_iter().flatten().enumerate() {
+                assert!(hits.len() > 5, "{at} chunk {k}");
+                assert_eq!(hits, expected[k], "{at} chunk {k}");
+            }
+        }
+    }
+}
+
+// `FoldedList`: the fold gets the seeds of random runs and single pushes in order, never more than
+// `OFFSET_ARRAY_SIZE` at once, and the list never has room for more.
+#[test]
+fn the_bounded_list_hands_every_seed_to_the_fold_in_order() {
+    let mut rng = Lcg(0xF01D);
+    let of = |q: u32| Seed {
+        context: q & 1,
+        q,
+        s: q / 3,
+        s_range: 9,
+    };
+    let (mut folded, mut longest) = (Vec::new(), 0usize);
+    let mut fold = |seeds: &[Seed]| {
+        longest = longest.max(seeds.len());
+        folded.extend_from_slice(seeds);
+    };
+    let mut out = FoldedList {
+        list: Vec::new(),
+        fold: &mut fold,
+        fold_ns: None,
+    };
+    let mut want = Vec::new();
+    let mut q = 0u32;
+    for round in 0..3000 {
+        let len = match rng.below(40) {
+            0 => rng.below(3 * OFFSET_ARRAY_SIZE as u64) as u32,
+            _ => rng.below(9) as u32,
+        };
+        let run: Vec<u32> = (q..q + len).collect();
+        q += len;
+        // (every seventh pair gives no seed)
+        let seed = |q: u32| (!q.is_multiple_of(7)).then(|| of(q));
+        want.extend(run.iter().filter_map(|&q| seed(q)));
+        if rng.below(3) == 0 {
+            run.iter()
+                .filter_map(|&q| seed(q))
+                .for_each(|s| out.push(s));
+        } else {
+            out.x_push_run(&run, seed);
+        }
+        assert!(out.list.capacity() <= OFFSET_ARRAY_SIZE, "round {round}");
+    }
+    out.hand_over();
+    assert!(folded == want, "the seeds and their order");
+    assert_eq!(longest, OFFSET_ARRAY_SIZE);
 }
 
 /// EXPERIMENT (LOSAT_X_DCFOLDREG): what one fold call on a map did: its trace (`latest::Event`:

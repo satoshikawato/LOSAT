@@ -9,7 +9,7 @@
 //! default took the hoisted CSR emit where the strips scan reads a CSR (`[TIMING] x_dc_emit_hoist:
 //! strips=`) and not when `=0` or where it walks chains. MG1655 (4.6 Mb, one table of about 9.2
 //! million words, above the CSR's size rule) against AP027131: at one thread (the strips stage on
-//! that thread, `LOSAT_X_BNDCONE`, into one list per strip), and at four (`LOSAT_X_PAIRPARFOLD`'s
+//! that thread, `LOSAT_X_BNDCONE`, into one list folded whenever it is full), and at four (`LOSAT_X_PAIRPARFOLD`'s
 //! partitions: the seed pieces of `LOSAT_X_SEEDPIECE`, pieces of 2 seeds that stop inside a word's
 //! run, and with `LOSAT_X_SEEDPIECE=0` the partitions' lists). LC738874 against LC738868 (a table
 //! of about 580,000 words, below the size rule: chains) at one thread.

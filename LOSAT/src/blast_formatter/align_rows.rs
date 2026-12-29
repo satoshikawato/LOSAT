@@ -228,15 +228,11 @@ impl<'i> AlignRows<'i> {
 }
 
 /// The numbered rows of an XML2/JSON object's plan (`PrefetchAligns::numbered`): of the held
-/// report's result sets that it flushes (`PrefetchAligns::held`; `located`: the `-subject` Bioseq
-/// that the query location of each takes, whose title the flush makes; `titles`: whether a title
-/// may bind Seq-ids, `ScopeBioseqs::titles_may_bind`) and of its own
+/// report's result sets that it flushes (`PrefetchAligns::held`) and of its own
 /// (`PrefetchAligns::sets`), both of the object's one table (`PrefetchAligns::table`).
 #[derive(Clone, Copy)]
 pub(super) struct NumberedRows<'p> {
     pub(super) held: &'p AlignRows<'p>,
-    pub(super) located: &'p [Option<usize>],
-    pub(super) titles: bool,
     pub(super) own: &'p AlignRows<'p>,
 }
 

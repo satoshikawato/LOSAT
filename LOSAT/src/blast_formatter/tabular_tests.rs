@@ -1027,8 +1027,6 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
                 table: Some(&table),
                 numbered: numbered.then_some(NumberedRows {
                     held: &held_rows,
-                    located: &[],
-                    titles: false,
                     own: &own,
                 }),
                 ..aligns
@@ -2715,32 +2713,31 @@ fn a_title_may_bind_where_it_can_be_made_of_a_bioseq_with_other_ids() {
     }
 }
 
-/// The title of a `-subject` Bioseq that may bind another Seq-id, made before object 1's held tail,
-/// puts the later objects at risk (`KeptAnswers::by_source`): they take no conflict.
+/// A file whose objects are answered alone (`KeptAnswers::alone`) keeps no answer for the later
+/// objects, and these take no conflict of the `-subject` Bioseqs added again.
 #[test]
-fn a_title_that_may_bind_leaves_the_later_objects_to_the_data_sources() {
-    for (title, set, by_source) in [("", 1, true), ("", 0, false), ("one", 1, false)] {
+fn objects_answered_alone_keep_no_answer_and_take_no_conflict() {
+    for alone in [true, false] {
         let value = set_of(&[
-            ("local str \"x\", local str \"zz\"", title),
+            ("local str \"x\", local str \"zz\"", ""),
             ("local str \"b\"", "two"),
         ]);
         let subjects = bioseqs_of(&value);
         let deflines = RefCell::default();
         let held = held_of(&subjects, &deflines);
         let mut scope = SubjectScope::new(None, &subjects, &[], Handles::default());
-        scope.turn = 1;
         assert!(!scope.find_by_source(held, &text_id("lcl|x")));
-        scope.hit_title(held, &text_id("lcl|x"));
-        let mut kept = KeptAnswers::default();
-        kept.keep_from(&scope, set);
-        assert_eq!(kept.by_source, by_source, "{title:?} {set}");
+        let mut kept = KeptAnswers {
+            alone,
+            ..KeptAnswers::default()
+        };
+        kept.keep_from(&scope, 0);
+        assert_eq!(kept.is_empty(), alone);
         let mut later = SubjectScope::new(None, &subjects, &[], Handles::default());
         later.seed(&kept);
-        let conflicts = matches!(
-            later.find(held, &text_id("lcl|zz")),
-            Err(SubjectMiss::Conflict { .. })
-        );
-        assert_eq!(conflicts, !by_source, "{title:?} {set}");
+        let answer = later.find(held, &text_id("lcl|zz"));
+        let conflicts = matches!(answer, Err(SubjectMiss::Conflict { .. }));
+        assert_eq!(conflicts, !alone);
     }
 }
 

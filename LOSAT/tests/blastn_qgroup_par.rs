@@ -14,15 +14,16 @@
 //! one query holds most of the HSPs. That the bytes equal NCBI's is the business of the blastn
 //! fixtures.
 //!
-//! `LOSAT_X_BNQGANY` (strict set) runs the same per-query stages for every subject: also the
-//! subjects that the pool searches in parallel and the chunks of a subject above 5 Mb searched as
-//! tasks. Its tests search `-subject` with four records of LC738868, a database of many sequences
+//! `LOSAT_X_BNQGANY` (strict set) extends them to every subject, also the subjects that the pool
+//! searches in parallel and the chunks of a subject above 5 Mb searched as tasks: the traceback per
+//! query, the preliminary loop per query once another thread is idle. Its tests
+//! search `-subject` with four records of LC738868, a database of many sequences
 //! (LC738868, LC738874 in 20 records, random records with targets, copies of some targets), and
 //! databases with a random subject of 5,100,000 letters (two chunks), alone and with a short one:
 //! the report and standard error at 2, 4 and 16 threads, by default and with
 //! `LOSAT_X_BNQGANY=0` (at 4 threads also with `LOSAT_X_QGROUPPAR=0`), are those at one thread.
-//! `LOSAT_X_STATS` and `LOSAT_X_REACH` show that the new form ran by default and not with either
-//! switch `=0`.
+//! `LOSAT_X_STATS` and `LOSAT_X_REACH` show that the new form's stages ran by default (their
+//! preliminary loops cut or not, as threads were idle) and not with either switch `=0`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -262,6 +263,17 @@ fn stats_counts(stderr: &str) -> (u64, u64) {
     )
 }
 
+/// The preliminary stages under `LOSAT_X_BNQGANY` that could be cut for an idle thread, from the
+/// `[X_STATS] QGROUPPAR` line of `stderr`: run to their end (`uncut=`) or cut (`cut=`; which of the
+/// two depends on when a thread was idle). 0 when the line is not printed.
+fn cuttable_stages(stderr: &str) -> u64 {
+    let at = "[X_STATS] QGROUPPAR ";
+    if !stderr.lines().any(|line| line.starts_with(at)) {
+        return 0;
+    }
+    field(stderr, at, "uncut=") + field(stderr, at, "cut=")
+}
+
 /// For one task: the search with the switch off at one thread, then off at 4 threads, and by
 /// default and by default with `LOSAT_X_STATS` at 1 and 4 threads, all with the same bytes; all but
 /// the runs with `LOSAT_X_STATS` write nothing to standard error, those the counters of the stages
@@ -468,7 +480,7 @@ fn four_records() -> Queries {
 /// Four random records of 100,000 letters (`r0` to `r3`) and their 32 targets of 2,000 letters, 8
 /// in each record at 2,000 + 12,000 j: the targets as queries give one HSP each (megablast's words
 /// of 28 letters find nothing else in random letters), so a record has 8 queries of equal weight
-/// and its stages run per query.
+/// and its stages can run per query.
 fn random_records() -> (Vec<(String, Vec<u8>)>, Vec<(String, Vec<u8>)>) {
     let mut records = Vec::new();
     let mut targets = Vec::new();
@@ -593,9 +605,9 @@ fn several_subject_records_blastn_and_blastn_short() {
 // random records and copies of their targets) with the pieces of a genome and the random targets
 // as queries: megablast and dc-megablast (and megablast pairwise and commented tabular at 4
 // threads) and blastn give one thread's report. With the random targets alone in one batch, at 4
-// threads both stages run per query by default (`LOSAT_X_STATS`) and the switch's new side runs;
-// with `LOSAT_X_BNQGANY=0` or `LOSAT_X_QGROUPPAR=0` no stage runs per query and the switch marks
-// no side.
+// threads the preliminary stages could be cut for an idle thread, traceback stages run per query
+// (`LOSAT_X_STATS`) and the switch's new side runs by default; with `LOSAT_X_BNQGANY=0` or
+// `LOSAT_X_QGROUPPAR=0` neither happens and the switch marks no side.
 #[test]
 fn a_database_of_many_sequences() {
     let (random, targets) = random_records();
@@ -632,10 +644,10 @@ fn a_database_of_many_sequences() {
         4,
         &[ONE_BATCH, STATS, reach.var()],
     );
-    let (prelim, traceback) = stats_counts(&stderr);
+    let (stages, traceback) = (cuttable_stages(&stderr), stats_counts(&stderr).1);
     assert!(
-        prelim > 0 && traceback > 0,
-        "{prelim} {traceback}: {stderr}"
+        stages > 0 && traceback > 0,
+        "{stages} {traceback}: {stderr}"
     );
     let sides = reach.sides("LOSAT_X_BNQGANY");
     assert!(sides.0, "sides {sides:?}");
@@ -651,6 +663,7 @@ fn a_database_of_many_sequences() {
         );
         assert!(report == expected, "{off:?}: the report differs");
         assert_eq!(stats_counts(&stderr), (0, 0), "{off:?}: {stderr}");
+        assert_eq!(cuttable_stages(&stderr), 0, "{off:?}: {stderr}");
         assert_eq!(reach.sides("LOSAT_X_BNQGANY"), (false, false), "{off:?}");
     }
 }
@@ -676,9 +689,9 @@ fn a_long_subject_in_chunks_with_a_short_one() {
 
 // EXPERIMENT (LOSAT_X_BNQGANY): a database of the random subject of 5,100,000 letters alone, the
 // subject's targets as queries: megablast and dc-megablast give one thread's report. In one batch
-// at 4 threads the chunk tasks' preliminary stages run per query by default (`prelim=`; the
-// switch's new side from the chunk tasks, its reference side from the one subject searched on the
-// owner) and not with `LOSAT_X_BNQGANY=0`, which marks no side.
+// at 4 threads the chunk tasks' preliminary stages could be cut for an idle thread by default
+// (`uncut=` and `cut=`; the switch's new side from the chunk tasks, its reference side from the one
+// subject searched on the owner) and not with `LOSAT_X_BNQGANY=0`, which marks no side.
 #[test]
 fn a_long_subject_alone_in_chunks() {
     let (long, targets) = long_subject();
@@ -699,7 +712,7 @@ fn a_long_subject_alone_in_chunks() {
         4,
         &[ONE_BATCH, STATS, reach.var()],
     );
-    assert!(stats_counts(&stderr).0 > 0, "{stderr}");
+    assert!(cuttable_stages(&stderr) > 0, "{stderr}");
     assert_eq!(reach.sides("LOSAT_X_BNQGANY"), (true, true));
     let reach = reach_support::Reach::new("qgany-long-off");
     let (report, stderr) = search(
@@ -712,5 +725,6 @@ fn a_long_subject_alone_in_chunks() {
     );
     assert!(report == expected, "the report differs with the switch off");
     assert_eq!(stats_counts(&stderr).0, 0, "{stderr}");
+    assert_eq!(cuttable_stages(&stderr), 0, "{stderr}");
     assert_eq!(reach.sides("LOSAT_X_BNQGANY"), (false, false));
 }

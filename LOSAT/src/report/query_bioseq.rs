@@ -3032,23 +3032,27 @@ impl SpanHolders {
         record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> Option<crate::seqid::relation::Found> {
         use crate::seqid::relation::Found;
-        if !self.skips {
-            return self.index.display_found(keys).map(|found| match found {
-                Found::Query { item, weak } => Found::Query {
-                    item: self.holder(item),
-                    weak,
-                },
-                several => several,
-            });
+        if self.skips {
+            let (index, read) = &mut **self.searched.get_or_insert_default();
+            let added = self.holders[*read..].iter();
+            for &holder in added.filter(|&&holder| holder < SKIPPED_HOLDER) {
+                let ids = record(holder).map_or(&[][..], QueryRecordRef::bioseq_ids);
+                ids.iter().for_each(|id| index.add(holder, id));
+            }
+            *read = self.holders.len();
         }
-        let (index, read) = &mut **self.searched.get_or_insert_default();
-        let added = self.holders[*read..].iter();
-        for &holder in added.filter(|&&holder| holder < SKIPPED_HOLDER) {
-            let ids = record(holder).map_or(&[][..], QueryRecordRef::bioseq_ids);
-            ids.iter().for_each(|id| index.add(holder, id));
-        }
-        *read = self.holders.len();
-        index.display_found(keys)
+        // The index of the searched ones alone numbers them by their holders.
+        let index = self
+            .searched
+            .as_deref()
+            .map_or(&self.index, |(index, _)| index);
+        index.display_found(keys).map(|found| match found {
+            Found::Query { item, weak } if !self.skips => Found::Query {
+                item: self.holder(item),
+                weak,
+            },
+            found => found,
+        })
     }
 
     /// The holder that NCBI's scope takes of what a lookup of the id `id` found in `index`, and

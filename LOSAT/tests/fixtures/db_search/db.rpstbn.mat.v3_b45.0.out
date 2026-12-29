@@ -1,0 +1,435 @@
+RPSTBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: rps_mini3v
+           3 sequences; 560 total letters
+
+
+
+Query= stopq
+
+Length=600
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.273    0.101    0.253    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 82388
+
+
+Query= len3
+
+Length=3
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 560
+
+
+Query= YP_009220476.1 bt strand=+ flank=0
+
+Length=637
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:102 f102 ribonucleotide reductase large subunit [White spot s...  18.9    0.15 
+CDD:103 f103 DNA polymerase [White spot syndrome virus] residues ...  15.1    2.9  
+CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [W...  13.9    6.3  
+
+
+>CDD:102 f102 ribonucleotide reductase large subunit [White spot syndrome 
+virus] residues 301-480
+Length=180
+
+ Score = 18.9 bits (38),  Expect = 0.15, Method: Composition-based stats.
+ Identities = 5/15 (33%), Positives = 11/15 (73%), Gaps = 0/15 (0%)
+ Frame = -3
+
+Query  53   KVNPAKMAA*TPHIC  9
+            ++N A++   TP++C
+Sbjct  115  QINSARIETGTPYVC  129
+
+
+ Score = 13.9 bits (25),  Expect = 6.6, Method: Composition-based stats.
+ Identities = 4/5 (80%), Positives = 5/5 (100%), Gaps = 0/5 (0%)
+ Frame = +3
+
+Query  252  GDKRQ  266
+            GDKR+
+Sbjct  13   GDKRR  17
+
+
+ Score = 13.5 bits (24),  Expect = 7.3, Method: Composition-based stats.
+ Identities = 6/16 (38%), Positives = 10/16 (63%), Gaps = 0/16 (0%)
+ Frame = +2
+
+Query  215  KHETTGKFTWLVRGQA  262
+            K+E  GK   +V+ +A
+Sbjct  96   KYEAEGKGKEVVKARA  111
+
+
+>CDD:103 f103 DNA polymerase [White spot syndrome virus] residues 1101-1290
+Length=190
+
+ Score = 15.1 bits (28),  Expect = 2.9, Method: Composition-based stats.
+ Identities = 5/21 (24%), Positives = 9/21 (43%), Gaps = 0/21 (0%)
+ Frame = +1
+
+Query  385  NNTKRDITVDSVSLSPGLNAT  447
+            +N+ R   +  +  S GL   
+Sbjct  54   SNSNRQTPITRIEESLGLRFI  74
+
+
+ Score = 14.0 bits (25),  Expect = 6.5, Method: Composition-based stats.
+ Identities = 5/17 (29%), Positives = 9/17 (53%), Gaps = 0/17 (0%)
+ Frame = +2
+
+Query  197  L*MGRYKHETTGKFTWL  247
+            L + + K++TT     L
+Sbjct  11   LVLEKMKNKTTDSLLLL  27
+
+
+ Score = 14.0 bits (25),  Expect = 6.8, Method: Composition-based stats.
+ Identities = 4/12 (33%), Positives = 8/12 (67%), Gaps = 0/12 (0%)
+ Frame = -3
+
+Query  626  SPTLNKSLPGLN  591
+            SP +N +  G++
+Sbjct  92   SPNMNVTAAGMD  103
+
+
+ Score = 14.0 bits (25),  Expect = 6.9, Method: Composition-based stats.
+ Identities = 3/15 (20%), Positives = 8/15 (53%), Gaps = 1/15 (7%)
+ Frame = +2
+
+Query  455  NFLPISLFCTLSQQC  499
+            ++ P  + C ++ Q 
+Sbjct  103  DYFP-EIVCDINMQF  116
+
+
+ Score = 13.6 bits (24),  Expect = 7.2, Method: Composition-based stats.
+ Identities = 3/5 (60%), Positives = 5/5 (100%), Gaps = 0/5 (0%)
+ Frame = +2
+
+Query  158  LPLMV  172
+            LP+M+
+Sbjct  138  LPIML  142
+
+
+>CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [White 
+spot syndrome virus] residues 1-190
+Length=190
+
+ Score = 13.9 bits (25),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 9/30 (30%), Positives = 14/30 (47%), Gaps = 1/30 (3%)
+ Frame = +1
+
+Query  142  SEIINLTINGVARGNHFNFVNGTLQTRNYG  231
+            + + N+         H  FV  +L+TR YG
+Sbjct  28   TYLKNIYQQENGGNKHCLFVKHSLETR-YG  56
+
+
+ Score = 13.9 bits (25),  Expect = 7.0, Method: Composition-based stats.
+ Identities = 5/17 (29%), Positives = 10/17 (59%), Gaps = 0/17 (0%)
+ Frame = -2
+
+Query  591  PHTQKIVSVSVIYILIK  541
+            P+T  IV ++   ++ K
+Sbjct  139  PYTNSIVKLASKCMICK  155
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.136    0.383    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 87584
+
+
+Query= YP_009220478.1 bt strand=- flank=0
+
+Length=905
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:102 f102 ribonucleotide reductase large subunit [White spot s...  18.2    0.38 
+CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [W...  14.7    4.9  
+CDD:103 f103 DNA polymerase [White spot syndrome virus] residues ...  14.7    5.5  
+
+
+>CDD:102 f102 ribonucleotide reductase large subunit [White spot syndrome 
+virus] residues 301-480
+Length=180
+
+ Score = 18.2 bits (36),  Expect = 0.38, Method: Composition-based stats.
+ Identities = 7/27 (26%), Positives = 15/27 (56%), Gaps = 0/27 (0%)
+ Frame = +2
+
+Query  140  YSPNARYFLRLQDLAGCKPMRHRNLLP  220
+            +  + + F+  +  AG + +R R+L P
+Sbjct  27   WHLDVKDFIDCRKNAGNEDLRTRDLFP  53
+
+
+ Score = 16.2 bits (31),  Expect = 1.6, Method: Composition-based stats.
+ Identities = 5/26 (19%), Positives = 12/26 (46%), Gaps = 0/26 (0%)
+ Frame = +3
+
+Query  84   PYITFASV*HFPGFHRI*GIVRTLDI  161
+            PY+ F    +        GI+++ ++
+Sbjct  126  PYVCFKDTINRKSNQENVGIIKSSNL  151
+
+
+ Score = 15.1 bits (28),  Expect = 3.7, Method: Composition-based stats.
+ Identities = 7/23 (30%), Positives = 12/23 (52%), Gaps = 2/23 (9%)
+ Frame = -1
+
+Query  872  RGNSCLYKSFYFSGA--IIECKK  810
+            RG + +Y S +       I+C+K
+Sbjct  17   RGAAAIYISDWHLDVKDFIDCRK  39
+
+
+ Score = 14.3 bits (26),  Expect = 7.8, Method: Composition-based stats.
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -1
+
+Query  248  SRLETG  231
+            +R+ETG
+Sbjct  119  ARIETG  124
+
+
+>CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [White 
+spot syndrome virus] residues 1-190
+Length=190
+
+ Score = 14.7 bits (27),  Expect = 4.9, Method: Composition-based stats.
+ Identities = 9/26 (35%), Positives = 14/26 (54%), Gaps = 0/26 (0%)
+ Frame = +3
+
+Query  789  EHHYYTNFFALNYRARKIKAFVEAAI  866
+            E  ++T+   +N  A K K  V AA+
+Sbjct  97   EGQFFTDLVLVNRLADKGKRIVIAAL  122
+
+
+>CDD:103 f103 DNA polymerase [White spot syndrome virus] residues 1101-1290
+Length=190
+
+ Score = 14.7 bits (27),  Expect = 5.5, Method: Composition-based stats.
+ Identities = 7/20 (35%), Positives = 9/20 (45%), Gaps = 0/20 (0%)
+ Frame = +2
+
+Query  812  FCTQLSRQKNKSFCRGSYFP  871
+            +CT  S   N +     YFP
+Sbjct  87   WCTNTSPNMNVTAAGMDYFP  106
+
+
+ Score = 14.0 bits (25),  Expect = 8.2, Method: Composition-based stats.
+ Identities = 7/29 (24%), Positives = 11/29 (38%), Gaps = 0/29 (0%)
+ Frame = -1
+
+Query  893  RQRSGVWRGNSCLYKSFYFSGAIIECKKI  807
+            R R  + +  +    S      I EC +I
+Sbjct  8    RDRLVLEKMKNKTTDSLLLLDVIDECNQI  36
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 127370
+
+
+Query= lower
+
+Length=600
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [W...  310     2e-113
+CDD:102 f102 ribonucleotide reductase large subunit [White spot s...  15.8    1.3   
+CDD:103 f103 DNA polymerase [White spot syndrome virus] residues ...  14.3    3.7   
+
+
+>CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [White 
+spot syndrome virus] residues 1-190
+Length=190
+
+ Score = 310 bits (794),  Expect = 2e-113, Method: Composition-based stats.
+ Identities = 190/190 (100%), Positives = 190/190 (100%), Gaps = 0/190 (0%)
+ Frame = +1
+
+Query  1    MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTG  180
+            MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTG
+Sbjct  1    MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTG  60
+
+Query  181  TIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIA  360
+            TIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIA
+Sbjct  61   TIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIA  120
+
+Query  361  ALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGG  540
+            ALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGG
+Sbjct  121  ALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGG  180
+
+Query  541  AEMYAAACRD  570
+            AEMYAAACRD
+Sbjct  181  AEMYAAACRD  190
+
+
+ Score = 14.3 bits (26),  Expect = 4.0, Method: Composition-based stats.
+ Identities = 6/14 (43%), Positives = 7/14 (50%), Gaps = 0/14 (0%)
+ Frame = -1
+
+Query  129  MFIASVFLLINIFQ  88
+            MF      L NI+Q
+Sbjct  22   MFAGKSTYLKNIYQ  35
+
+
+ Score = 13.6 bits (24),  Expect = 7.4, Method: Composition-based stats.
+ Identities = 7/23 (30%), Positives = 11/23 (48%), Gaps = 0/23 (0%)
+ Frame = -2
+
+Query  437  FTIELVYGSNLCMGLNIC*SEVP  369
+            +T  +V  ++ CM   I   E P
+Sbjct  140  YTNSIVKLASKCMICKIDTKEAP  162
+
+
+ Score = 13.2 bits (23),  Expect = 9.5, Method: Composition-based stats.
+ Identities = 5/6 (83%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +2
+
+Query  392  LAPYTN  409
+            L PYTN
+Sbjct  137  LLPYTN  142
+
+
+>CDD:102 f102 ribonucleotide reductase large subunit [White spot syndrome 
+virus] residues 301-480
+Length=180
+
+ Score = 15.8 bits (30),  Expect = 1.3, Method: Composition-based stats.
+ Identities = 4/22 (18%), Positives = 11/22 (50%), Gaps = 0/22 (0%)
+ Frame = +1
+
+Query  529  CVGGAEMYAAACRDCYKKINKK  594
+            C G ++++    +  Y+K   +
+Sbjct  79   CPGLSDVHGEEFKALYEKYEAE  100
+
+
+ Score = 14.7 bits (27),  Expect = 3.6, Method: Composition-based stats.
+ Identities = 4/10 (40%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = -2
+
+Query  431  IELVYGSNLC  402
+            + ++  SNLC
+Sbjct  143  VGIIKSSNLC  152
+
+
+ Score = 14.3 bits (26),  Expect = 4.8, Method: Composition-based stats.
+ Identities = 3/7 (43%), Positives = 4/7 (57%), Gaps = 0/7 (0%)
+ Frame = +1
+
+Query  259  PEVVDVI  279
+             +V D I
+Sbjct  29   LDVKDFI  35
+
+
+ Score = 13.5 bits (24),  Expect = 7.3, Method: Composition-based stats.
+ Identities = 5/25 (20%), Positives = 10/25 (40%), Gaps = 4/25 (16%)
+ Frame = +1
+
+Query  88   LKNIYQQENGGNKHCLFVKHSLETR  162
+             K +Y++     K     K  ++ R
+Sbjct  90   FKALYEKYEAEGK----GKEVVKAR  110
+
+
+ Score = 13.5 bits (24),  Expect = 8.0, Method: Composition-based stats.
+ Identities = 2/9 (22%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+ Frame = +1
+
+Query  505  NDNDNNVIC  531
+            +D++   +C
+Sbjct  159  SDSEETAVC  167
+
+
+>CDD:103 f103 DNA polymerase [White spot syndrome virus] residues 1101-1290
+Length=190
+
+ Score = 14.3 bits (26),  Expect = 3.7, Method: Composition-based stats.
+ Identities = 5/10 (50%), Positives = 6/10 (60%), Gaps = 0/10 (0%)
+ Frame = +1
+
+Query  538  GAEMYAAACR  567
+            GA + A  CR
+Sbjct  149  GAHITAGKCR  158
+
+
+ Score = 13.6 bits (24),  Expect = 8.1, Method: Composition-based stats.
+ Identities = 7/18 (39%), Positives = 8/18 (44%), Gaps = 6/18 (33%)
+ Frame = -3
+
+Query  229  SLSYTPQLL------RPR  194
+            SL Y  Q+L      RP 
+Sbjct  130  SLEYMLQVLPIMLIDRPY  147
+
+
+ Score = 13.2 bits (23),  Expect = 9.3, Method: Composition-based stats.
+ Identities = 5/17 (29%), Positives = 8/17 (47%), Gaps = 0/17 (0%)
+ Frame = -2
+
+Query  503  PNLTVKGASFVSILQIM  453
+            PN+ V  A      +I+
+Sbjct  93   PNMNVTAAGMDYFPEIV  109
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 82867
+
+
+  Database: rps_mini3v
+    Posted date:  Nov 8, 2026  9:56 AM
+  Number of letters in database: 560
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

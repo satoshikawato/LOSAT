@@ -86,8 +86,14 @@ fn an_unknown_name_with_a_matrix_file_is_refused() {
     let search = MatrixSearch::of_blastmat(&dir);
     let refusal = RpsScoring::named(b"foo", (11, 1), &search, "RPSBLAST").unwrap_err();
     let text = refusal.to_string();
-    assert!(text.starts_with("the profile database's .aux names the matrix foo,"), "{text}");
-    assert!(text.ends_with("this is not supported by LOSAT's RPSBLAST"), "{text}");
+    assert!(
+        text.starts_with("the profile database's .aux names the matrix foo,"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("this is not supported by LOSAT's RPSBLAST"),
+        "{text}"
+    );
     assert_eq!(
         RpsScoring::named(b"BAR", (11, 1), &search, "RPSBLAST").unwrap(),
         Err(vec![UNKNOWN_MATRIX.to_vec()])

@@ -1,0 +1,110 @@
+name: Latest stable Rust
+
+# dev built with the newest stable rustc (SWEBOK audit of 2026-12-22, area 5; line SW, stage SW14).
+# The workflows that test a change (ci.yml, dev-quick.yml, platform-checks.yml, web.yml) build LOSAT
+# with the pinned toolchain of rust-toolchain.toml, and ci.yml's tests at opt-level 3; a user builds
+# with the rustc they have (`rust-version` in LOSAT/Cargo.toml is a minimum), and Bioconda with
+# conda-forge's. rustc 1.97.0 miscompiled `x == Some(None)` at opt-level 1 (rust-lang/rust#159035),
+# the level of LOSAT's own test profile, and no job saw it.
+#  - outputs: the release profile, compared with the frozen outputs (ci_fast_regressions.py with all
+#    programs, as ci.yml runs it but without the library example);
+#  - tests: cargo test's profile as LOSAT/Cargo.toml has it (opt-level 1, debug assertions).
+# A difference is a finding about LOSAT or about rustc: nothing that ci.yml compares or tests is
+# taken out here to make a run pass.
+#
+# Weekly, from main (GitHub starts schedules only there), on dev's head: the checkout names dev, a
+# constant. A workflow_dispatch run tests the ref it was started on, and so does a pull request that
+# changes this file, once it is not a draft. No cache: each stable release needs a new build anyway.
+on:
+  schedule:
+    - cron: '7 3 * * 5'
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/latest-rust.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Over rust-toolchain.toml for every cargo and rustc call, those of the tests too.
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  outputs:
+    name: release build and frozen outputs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    # Twice the first run (51828941536, 2026-12-26): 28 min here, 22 and 25 min for the two test jobs.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+          persist-credentials: false
+      - name: Install the latest stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          echo "$(git log -1 --format='%h') with $(rustc --version)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build release binary
+        run: cd LOSAT && cargo build --release --locked --bin losat
+      - name: Output hashes and frozen outputs
+        run: |
+          python3 LOSAT/tests/ci_fast_regressions.py --losat LOSAT/target/release/losat \
+            --out .tmp/latest-rust --programs all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: latest-rust-outputs
+          path: |
+            .tmp/latest-rust/summary.json
+            .tmp/latest-rust/*.tsv
+          if-no-files-found: warn
+          retention-days: 30
+
+  # In two parts, as ci.yml's `rust-tests` (platform-checks.yml, job `tests`, says why).
+  tests:
+    name: cargo test (${{ matrix.part }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lib, rest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Line tables only, which cut the build by a fifth and change no code; the optimization level
+      # stays the profile's.
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      LOSAT_BLASTX_WORKER_LOG: ${{ github.workspace }}/.tmp/blastx-worker.log
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+          persist-credentials: false
+      - name: Install the latest stable Rust
+        run: |
+          mkdir -p .tmp
+          rustup toolchain install stable --profile minimal --no-self-update
+          echo "$(git log -1 --format='%h') with $(rustc --version)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest@0.9.148
+      - name: Unit tests
+        if: matrix.part == 'lib'
+        run: cd LOSAT && cargo nextest run --locked --all-features --no-fail-fast --lib
+      # The examples first: some integration tests run them (platform-checks.yml, job `tests`).
+      - name: Integration tests
+        if: matrix.part == 'rest'
+        run: |
+          cd LOSAT
+          cargo build --locked --all-features --profile test --examples
+          cargo nextest run --locked --all-features --no-fail-fast --bins --test '*'
+      - name: Doc tests
+        if: matrix.part == 'rest' && !cancelled()
+        run: cd LOSAT && cargo test --locked --all-features --doc

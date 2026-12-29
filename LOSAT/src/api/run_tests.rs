@@ -1361,6 +1361,89 @@ fn self_pair(program: Program) -> (Vec<FastaRecord>, Vec<FastaRecord>) {
     )
 }
 
+/// The addresses of the letters of `rows`.
+fn letters_at<'a>(rows: impl IntoIterator<Item = &'a Option<String>>) -> Vec<*const u8> {
+    rows.into_iter()
+        .map(|row| row.as_ref().expect("an aligned row").as_ptr())
+        .collect()
+}
+
+// A record's aligned rows are the hit's own letters, not a copy: `run_collect` and `run_batches`
+// hold the rows of an HSP once when they make the records. For that the search must have dropped
+// its own reference to the hit list when it ends, in each of the six programs.
+#[test]
+fn the_records_take_the_rows_of_the_hit_lists() {
+    for program in [
+        Program::Blastn,
+        Program::Blastp,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+        Program::Psiblast,
+    ] {
+        let name = program.name();
+        let (query, subject) = self_pair(program);
+        let inputs = Inputs::new(&query, &subject).subject_rows(true);
+        let search = validate(program, &[]).unwrap();
+        let mut diagnostics: Vec<u8> = Vec::new();
+        let mut start = CallStart::new(&search, inputs, &["6", "0"], &mut diagnostics).unwrap();
+        let mut log = start.take_log();
+        let (_, threads, _, queries) = searches(
+            &search,
+            inputs,
+            &["6", "0"],
+            &start,
+            &mut log,
+            &mut diagnostics,
+            || Ok(()),
+        )
+        .unwrap();
+        let inputs = queries.of(inputs);
+        let mut searched = CallStart::with_pool(start.enter(), threads, name, || {
+            let sink = log.sink(&mut diagnostics, true);
+            let command = start.command();
+            let formats: (&[&str], &[usize], &[&str]) = (&["6", "0"], &[0, 1], &[]);
+            let calls = (&[][..], None);
+            let (searched, result) =
+                collect_one(command, inputs, formats, &mut start, sink, None, calls)?;
+            result.unwrap();
+            Ok::<_, Error>(searched)
+        })
+        .unwrap();
+        for list in &mut searched.hits {
+            let list = Arc::get_mut(list).expect("the search has dropped its hit list");
+            // With room, of which the records keep none.
+            list.reserve(16);
+            for hit in list.iter_mut() {
+                // Without spare room, which the records give back (`taken_row`).
+                hit.query_seq.as_mut().unwrap().shrink_to_fit();
+                hit.subject_seq.as_mut().unwrap().shrink_to_fit();
+            }
+        }
+        let hits = || searched.hits.iter().flat_map(|list| list.iter());
+        let query_rows = letters_at(hits().map(|hit| &hit.query_seq));
+        let subject_rows = letters_at(hits().map(|hit| &hit.subject_seq));
+        assert!(!query_rows.is_empty(), "{name}: no HSP");
+        let (finished, table) = std::mem::replace(&mut searched.recorder.parts, Parts::new(false))
+            .finish_with_rows(
+                program,
+                inputs,
+                std::mem::take(&mut searched.hits),
+                searched.query_range,
+                searched.ordinals.as_deref(),
+                0,
+            )
+            .unwrap();
+        let hsps = &finished.hsps;
+        assert_eq!(hsps.capacity(), hsps.len(), "{name}: room in the records");
+        let taken = letters_at(hsps.iter().map(|hsp| &hsp.query_aligned));
+        assert_eq!(taken, query_rows, "{name}: query rows");
+        let taken = letters_at(hsps.iter().map(|hsp| &hsp.subject_aligned));
+        assert_eq!(taken, subject_rows, "{name}: subject rows");
+        assert_eq!(table.len(), 1, "{name}: one subject's row of the table");
+    }
+}
+
 // Line RG item T4a2: only the pairwise report reads `-html`'s links (`blastinput::app::html_links`),
 // so a call of outfmt 6 then 0 has them for its second format: that report is the HTML report of
 // outfmt 0 alone, in each of the five programs.

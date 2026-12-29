@@ -97,11 +97,15 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   private readonly descriptionErrors = new Map<ToolId, { readonly message: string; readonly unavailable: boolean }>();
   private validationTimer: ReturnType<typeof setTimeout> | undefined;
   private validationGeneration = 0;
-  private validationTurn: Promise<void> = Promise.resolve();
+  private validationTurn: Promise<UnavailableError | undefined> = Promise.resolve(undefined);
+  /** The checks that run or wait for their turn. */
+  private validationsOpen = 0;
   private validatedKey: string | undefined;
   private readonly asking = new Set<Promise<unknown>>();
   /** The engine's start of each argv, asked once (`printsOf`). */
   private readonly answers: ArgvAnswers;
+  /** The argv whose answer the form shows (`askPrintsSoon`), as JSON. */
+  private printsShown: string | undefined;
 
   protected constructor(
     protected readonly tool: ToolId,
@@ -181,6 +185,8 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     const tool = this.describedTool(this.state.get());
     if (!this.descriptions.has(tool) && !this.descriptionRequests.has(tool)) {
       void this.loadDescription(tool);
+      // With it, so that one download that fails answers both: the first change of the form, which asks this, can be that failure.
+      this.askPrintsSoon(this.state.get());
     }
   }
 
@@ -303,59 +309,61 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     return toolCommandWords(this.previewArgv(state), this.commandEnv?.(state));
   }
 
-  /** Runs `validateTool` now (one at a time, so an older answer is dropped). */
+  /**
+   * Runs `validateTool` now (one at a time, so an older answer is dropped). A check that waited for one which a part of
+   * LOSAT was unavailable for ends as that one did, and asks nothing, as in Search (draft.ts, validateInTurn).
+   */
   runValidationNow(): Promise<void> {
     const generation = ++this.validationGeneration;
     const stale = () => generation !== this.validationGeneration;
-    const run = async () => {
+    const waits = this.validationsOpen++ > 0;
+    const failedWith = (error: unknown): UnavailableError | undefined => {
+      const unavailable = isUnavailable(error) ? error : undefined;
+      const { message } = failureText(error);
+      if (!stale()) this.patch({ validation: unavailable !== undefined ? { state: 'unavailable', message } : { state: 'invalid', message } });
+      return unavailable;
+    };
+    const run = async (before: UnavailableError | undefined): Promise<UnavailableError | undefined> => {
+      const failed = waits ? before : undefined;
       const state = this.state.get();
-      if (stale()) return;
+      if (stale()) return failed;
+      if (failed !== undefined) return failedWith(failed);
       // The check's argv and inputs read what the words print (`printsOf`): the engine's answer first.
       try {
         await this.askPrints(state);
       } catch (error) {
-        if (stale()) return;
-        const message = failureText(error).message;
-        this.patch({ validation: isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message } });
-        return;
+        return failedWith(error);
       }
-      if (stale()) return;
+      if (stale()) return undefined;
       let check: Check | undefined;
       try {
         check = this.check(state);
       } catch (error) {
         this.patch({ validation: { state: 'invalid', message: failureText(error).message } });
-        return;
+        return undefined;
       }
       if (check === undefined) {
         this.validatedKey = undefined;
         this.patch({ validation: { state: 'idle' } });
-        return;
+        return undefined;
       }
       this.patch({ validation: { state: 'checking' } });
       let verdict: ToolValidation;
       try {
         verdict = await this.core.engine.validateTool(check.argv, { directory: check.directory });
       } catch (error) {
-        if (stale()) return;
-        const message = failureText(error).message;
-        this.patch({
-          validation: isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message },
-        });
-        return;
+        return failedWith(error);
       }
-      if (stale()) return;
+      if (stale()) return undefined;
       this.validatedKey = checkKey(check);
       this.patch({
         validation: verdict.ok ? { state: 'ok' } : { state: 'invalid', message: verdict.message },
       });
+      return undefined;
     };
-    const next = this.validationTurn.then(run, run);
-    this.validationTurn = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    const next = this.validationTurn.then(run).finally(() => this.validationsOpen--);
+    this.validationTurn = next.catch(() => undefined);
+    return next.then(() => undefined);
   }
 
   /** Queues the form's runs on the shared Coordinator queue, after the check of the current form. */
@@ -365,8 +373,15 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     try {
       const busy = this.core.isBusy?.() === true;
       // What a part of LOSAT that could not be loaded left unanswered is asked again first, as Search does: it may load now.
-      await Promise.allSettled(this.askUnavailable(!busy));
-      if (!busy) await this.settleValidation();
+      // All at once with what the words print, so that one press waits for one download that fails, and then says so.
+      const prints = this.askPrints(this.state.get());
+      await Promise.allSettled([prints, ...this.askUnavailable(!busy)]);
+      await prints;
+      if (!busy) {
+        await this.settleValidation();
+        const { validation } = this.state.get();
+        if (validation.state === 'unavailable') throw new UnavailableError(validation.message);
+      }
       // The form is read once the engine has answered what its words print (the runs and the check's key read it), with no wait
       // after that before the press decides: a file read or an option changed meanwhile counts, and what it says is true.
       let state = this.state.get();
@@ -564,9 +579,10 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   }
 
   /**
-   * Asks it for a change of the form, and renders the form again when the answer for its words comes. The form shows the
-   * answer for these words (`ArgvAnswers.show`), which stays kept while the form does not change, however many other
-   * argvs the page asks.
+   * Asks it for a change of the form's words, and renders the form again when the answer for them comes. The form shows the
+   * answer for these words (`ArgvAnswers.show`), which stays kept while they do not change, however many other
+   * argvs the page asks. An ask that failed is not made again here: every change of the state after it, its own failure
+   * shown too, downloaded the engine file once more.
    */
   private askPrintsSoon(state: S): void {
     let argv: readonly string[];
@@ -575,6 +591,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     } catch {
       return;
     }
+    const key = JSON.stringify(argv);
+    if (key === this.printsShown) return;
+    this.printsShown = key;
     const known = this.answers.known(argv) !== undefined;
     const asked = this.answers.show(this, argv);
     if (known) return;
@@ -583,7 +602,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         const now = this.state.get();
         // The count of runs (`runCount`), the argv shown and what the form asks LOSAT read it: a new state for the same words, as
         // the answer is no part of it.
-        if (JSON.stringify(this.printsArgv(now, this.wordsOf(now))) === JSON.stringify(argv)) this.patch({});
+        if (JSON.stringify(this.printsArgv(now, this.wordsOf(now))) === key) this.patch({});
       },
       // A part of LOSAT that could not be loaded answers nothing: the check and the press ask again and say why.
       () => undefined,

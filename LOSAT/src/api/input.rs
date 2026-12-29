@@ -316,7 +316,7 @@ pub struct InputRecords {
     /// of these records keeps as the command line keeps its readers' (`set_id_scope`): it resolves
     /// a query that the scope found as a subject record with other contents, as the command line
     /// does (line RG-XT item X7-6). A search of other records than that reading's (`query` and
-    /// `subject` are the caller's to change) reads the ids of its own (`run::check_inputs`).
+    /// `subject` are the caller's to change) reads the ids of its own (`IdScope::has_read`).
     pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// The options of the reading of the records (`read_search_inputs`), which a search of them
     /// checks (`run::check_inputs`); none for records that no reading made (`Default`).

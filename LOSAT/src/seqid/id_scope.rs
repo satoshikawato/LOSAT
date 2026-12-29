@@ -281,8 +281,8 @@ impl IdScope {
     /// key that the other role's lookups ask of it (`weak_keys`, `kind_keys`: `gb|X.1|LOCN` is not
     /// held where `gb|X.1|` is); and where a record of the other role has the id too, which the
     /// marks tell apart or not (`met`), the mark is that of the record added. Only then is the mark
-    /// asked, which reads the record's letters. And they are as many of each role as were added: a
-    /// call without one of the reading's queries would else find it. One lock for all the records.
+    /// asked, which reads the record's letters. And they are as many of each role as were added; one
+    /// replaced by a copy of another, or by one of fewer ids, is not seen. One lock for them all.
     pub(crate) fn has_read<'a, M: FnOnce() -> Option<RecordMark>>(
         &self,
         records: impl Iterator<Item = (bool, &'a [ParsedSeqId], M)>,

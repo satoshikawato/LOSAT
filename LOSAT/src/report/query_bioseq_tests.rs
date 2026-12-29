@@ -7565,21 +7565,21 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     assert!(!seen.describes_any());
 }
 
-/// The checks of the `-subject` record `gi|91011|gb|KCW91004|` (its display id `gb|KCW91004|`) in
-/// a run of the query batches `batches` (separated by `|` apart, records by a space: `.1` to `.9`
-/// the version of the display id's accession, `.` the id itself, `g` it after a gi, by which NCBI
-/// looks the query up, `t` the record's two ids, a
-/// repeat of the record, `q` another id, `x` and `y` two that NCBI tells apart and LOSAT does not,
-/// `k` the id with a name and `f` it as a RefSeq id, which have its key and not its handle, after a `*` where DUST masks the query (`ahead` false
-/// alone); after `own: `, of the record `gb|KCW91004|`, whose display id is its Seq-align id);
-/// then `s` a record
-/// that the `-query_loc` range skips, `r` a searched one that reports the record, `u` one that does
-/// not, `m` one whose caller does not know whether its description lines write the record, `n` one
-/// that reports it past `-num_descriptions`), whose writer looks the id up as `lookup`. `ahead`: the program reads its queries before its
-/// search (BLASTP), else batch by batch (BLASTN); `held`: the check of a batch holds the records of
-/// the batches before, else its own alone; or those of the run (`described_in_rounds`: DELTABLAST). By reporting query: `=` the record's own title,
-/// else the number of the input record whose title its line writes; `!` LOSAT's refusal, which ends
-/// the run.
+/// The checks of the `-subject` record `gi|91011|gb|KCW91004|` (its display id `gb|KCW91004|`) in a
+/// run of the query batches `batches` (separated by `|` apart, records by a space: `.1` to `.9` the
+/// version of the display id's accession, `.` the id itself, `g` it after a gi, by which NCBI looks
+/// the query up, `t` the record's two ids, a repeat of the record, `q` another id, `x` and `y` two
+/// that NCBI tells apart and LOSAT does not, `k` the id with a name and `f` it as a RefSeq id,
+/// which have its key and not its handle, after a `*` where DUST masks the query (`ahead` false
+/// alone); after `own: `, of the record `gb|KCW91004|`, whose display id is its Seq-align id); then
+/// `s` a record that the `-query_loc` range skips, `r` a searched one that reports the record, `u`
+/// one that does not, `m` one whose caller does not know whether its description lines write the
+/// record, `n` one that reports it past `-num_descriptions`), whose writer looks the id up as
+/// `lookup`. `ahead`: the program reads its queries before its search (BLASTP), else batch by batch
+/// (BLASTN); `held`: the check of a batch holds the records of the batches before, else its own
+/// alone; or those of the run (`described_in_rounds`: DELTABLAST). By reporting query: `=` the
+/// record's own title, else the number of the input record whose title its line writes; `!` LOSAT's
+/// refusal, which ends the run.
 fn described_over_batches(
     batches: &str,
     (ahead, held): (bool, bool),
@@ -7771,7 +7771,7 @@ fn described_by(
             }
             let hsps = ReportedHsps {
                 num_ident: 1,
-                ranges: &Vec::new,
+                ranges: &|| vec![0..1],
                 minus: false,
             };
             let checked = check(
@@ -7918,8 +7918,10 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
     }
-    // Two types of the accession: NCBI's walk ends at either, by their memory addresses. The searched
-    // one is written, as before, beside one that the range skips (review RVQN N5), not two.
+    // Two types of the accession: NCBI's walk ends at either, by their memory addresses. The one that the
+    // id finds among the searched ones is written, as before (reviews RVQN N5, RVQO N9), where LOSAT wrote
+    // the report so before: not where the id finds several searched ones by then, or one query of a
+    // later batch than the first (review RVQO N7, N8).
     for (batches, wanted) in [
         ("fu .1s qr", "0"),
         (".1s fu qr", "1"),
@@ -7927,7 +7929,12 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
         ("fu .1s qr xu yu", "0"),
         ("fs .1u .2u qr", "!"),
         (".2u fs .1u qr", "!"),
-        ("fu .1u qr", "!"),
+        ("fu .1u qr", "0"),
+        (".1u fu qr", "1"),
+        (".1u fs qr | .2u qr", "0!"),
+        (".1u | fs | qr", "!"),
+        ("qu | .1s | fu | qr", "!"),
+        (".1u fs qr | qr", "00"),
         ("fs .1s qr", "!"),
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
@@ -7940,6 +7947,7 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
         (".1u qr | qr .2u xu yu", "0!", "!"),
         (".1u qn xu yu | .2u", "=", "!"),
         (".1u qr | qr .2u", "00", "00"),
+        ("fs .1u qr | .2u", "1", "!"),
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
         assert_eq!(described_in_rounds(batches), in_rounds, "{batches}");

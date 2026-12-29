@@ -5875,22 +5875,56 @@ fn finish_record_hit_lists(
         let Some(hit_list) = hit_list else {
             continue;
         };
-        finish_query_hit_list(
-            hit_list,
-            query_lengths.get(q_idx).copied().unwrap_or_default(),
-            args.report_counts.hitlist_size,
-            args.max_hsps_per_subject.unwrap_or(0),
-            args.qcov_hsp_perc.unwrap_or(0.0),
-            args.subject_besthit,
-            args.culling_limit_value(),
-            args.best_hit(),
-            args.ungapped,
-            // A FASTA subject set (NCBI's `dbscan` source totals its records): a set without
-            // letters finds no hit.
-            true,
-        );
-        drop_hsps_of_score_zero(hit_list);
+        let query_len = query_lengths.get(q_idx).copied().unwrap_or_default();
+        finish_record_hit_list(hit_list, query_len, args);
     }
+}
+
+/// [`finish_record_hit_lists`] of the hit list of one query of `query_len` letters.
+fn finish_record_hit_list(hit_list: &mut BlastnHitList, query_len: usize, args: &BlastnArgs) {
+    finish_query_hit_list(
+        hit_list,
+        query_len,
+        args.report_counts.hitlist_size,
+        args.max_hsps_per_subject.unwrap_or(0),
+        args.qcov_hsp_perc.unwrap_or(0.0),
+        args.subject_besthit,
+        args.culling_limit_value(),
+        args.best_hit(),
+        args.ungapped,
+        // A FASTA subject set (NCBI's `dbscan` source totals its records): a set without
+        // letters finds no hit.
+        true,
+    );
+    drop_hsps_of_score_zero(hit_list);
+}
+
+/// Whether an option of `args` leaves HSPs or subjects out of a query's final hit list
+/// ([`finish_query_hit_list`]) that its hit list before holds, beside `-max_hsps` and the number of
+/// subjects.
+fn filters_hit_lists(args: &BlastnArgs) -> bool {
+    args.qcov_hsp_perc.is_some_and(|percent| percent > 0.0)
+        || args.subject_besthit
+        || args.culling_limit_value() > 0
+        || args.best_hit().is_some()
+}
+
+/// The final hit list of a query of `query_len` letters whose hit list `hit_list` over `-subject`'s
+/// records is not finished yet ([`finish_record_hit_list`]); `None` where no step but the one of the
+/// HSPs of score 0 leaves an HSP out.
+fn final_record_hit_list(
+    hit_list: &BlastnHitList,
+    query_len: usize,
+    args: &BlastnArgs,
+) -> Option<BlastnHitList> {
+    let cut = filters_hit_lists(args)
+        || args.max_hsps_per_subject.is_some_and(|most| most > 0)
+        || hit_list.hsplist_array.len() > args.report_counts.hitlist_size;
+    cut.then(|| {
+        let mut finished = hit_list.clone();
+        finish_record_hit_list(&mut finished, query_len, args);
+        finished
+    })
 }
 
 fn post_process_hits_and_write(
@@ -10232,7 +10266,8 @@ fn resolve_subject_finds<'r>(
 /// run's reports write them (`report::query_bioseq::check` with `Named::Record`), as the check of
 /// a database's reported sequences (`check_batch_found_queries`) does. The batch's hit lists are
 /// not finished yet (`post_process_hits_and_write`): the check sees every pair that the reports
-/// may write, and a pair that they leave out writes nothing of its note. Each format of the call is
+/// may write, and a pair that they leave out writes nothing of its note; where the check asks for the
+/// ranges of its HSPs, those of the final list are read (`final_record_hit_list`). Each format of the call is
 /// judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h): `refusals`,
 /// 1:1 with `output_formats`, fail the call or the format alone.
 #[cold]
@@ -10244,7 +10279,7 @@ fn check_batch_subject_finds(
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
         &dyn Fn(u32) -> Option<crate::blastinput::seq_range::RecordPlacement>,
     ),
-    batch_hit_lists: &[Option<BlastnHitList>],
+    (batch_hit_lists, args): (&[Option<BlastnHitList>], &BlastnArgs),
     (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     hits_collected: bool,
     (queries, run_skipped, earlier): (
@@ -10257,8 +10292,8 @@ fn check_batch_subject_finds(
     (start, input): (usize, std::ops::Range<usize>),
     scopes: &crate::blastinput::query_batch::QueryScopes,
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
-    program: &str,
 ) -> Result<()> {
+    let program = args.app().name();
     let searched = batch_records.searched();
     // The found queries' letters where a report or the caller's hit records read them, none
     // else (as `check_batch_found_queries`).
@@ -10388,7 +10423,7 @@ fn check_batch_subject_finds(
         }
         check_subject_find_pairs(
             (finds, parsed),
-            batch_hit_lists,
+            (batch_hit_lists, batch_lengths, args),
             start,
             (&batch_queries, &run),
             query_bioseqs,
@@ -10410,7 +10445,7 @@ fn check_subject_find_pairs(
         &crate::blastinput::query_batch::SubjectFinds,
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     ),
-    batch_hit_lists: &[Option<BlastnHitList>],
+    (batch_hit_lists, batch_lengths, args): (&[Option<BlastnHitList>], &[usize], &BlastnArgs),
     start: usize,
     (batch_queries, run): (
         &crate::blastinput::query_batch::BatchQueries<'_>,
@@ -10424,6 +10459,7 @@ fn check_subject_find_pairs(
             continue;
         };
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        let finished = std::cell::OnceCell::new();
         for hsp_list in &hit_list.hsplist_array[..count] {
             let Some(s_idx) = hsp_list.hsps.first().map(|hsp| hsp.s_idx) else {
                 continue;
@@ -10437,7 +10473,19 @@ fn check_subject_find_pairs(
                 let range = |hsp: &BlastnHsp| {
                     hsp.s_start.min(hsp.s_end).saturating_sub(1)..hsp.s_start.max(hsp.s_end)
                 };
-                hsp_list.hsps.iter().map(range).collect()
+                let query_len = batch_lengths.get(q_idx).copied().unwrap_or_default();
+                let finished =
+                    finished.get_or_init(|| final_record_hit_list(hit_list, query_len, args));
+                let written = match finished {
+                    None => Some(hsp_list),
+                    Some(finished) => (finished.hsplist_array.iter())
+                        .find(|list| list.hsps.first().is_some_and(|hsp| hsp.s_idx == s_idx)),
+                };
+                // An HSP of score 0 has no Seq-align (`drop_hsps_of_score_zero`).
+                (written.into_iter())
+                    .flat_map(|list| list.hsps.iter().filter(|hsp| hsp.raw_score != 0))
+                    .map(range)
+                    .collect()
             };
             crate::report::query_bioseq::check(
                 query_bioseqs,
@@ -10723,10 +10771,7 @@ impl SubjectFindRun {
         let descriptions = args.report_counts.num_descriptions;
         let describes =
             descriptions > 0 && output_formats.iter().any(|format| format.is_pairwise());
-        let filtered = args.qcov_hsp_perc.is_some_and(|percent| percent > 0.0)
-            || args.subject_besthit
-            || args.culling_limit_value() > 0
-            || args.best_hit().is_some();
+        let filtered = filters_hit_lists(args);
         let hitlist = args.report_counts.hitlist_size;
         let displays = output_formats
             .iter()
@@ -10766,8 +10811,9 @@ impl SubjectFindRun {
     #[inline]
     fn check(
         &self,
-        (batch_hit_lists, batch_records, batch_lengths): (
+        (batch_hit_lists, args, batch_records, batch_lengths): (
             &[Option<BlastnHitList>],
+            &BlastnArgs,
             &x_query_stream::BatchRecords<'_>,
             (&[usize], &[bool]),
         ),
@@ -10787,7 +10833,6 @@ impl SubjectFindRun {
             &dyn Fn(u32) -> Option<crate::blastinput::seq_range::RecordPlacement>,
         ),
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
-        program: &str,
     ) -> Result<()> {
         // The archive is checked in a batch without a find too (`check_dusted_archive`).
         let archived = query_bioseqs.dusts_several(0)
@@ -10798,7 +10843,7 @@ impl SubjectFindRun {
             (Some(scopes), Some(parsed)) if archived || !self.finds.finds().is_empty() => {
                 check_batch_subject_finds(
                     (&self.finds, parsed, placements),
-                    batch_hit_lists,
+                    (batch_hit_lists, args),
                     (output_formats, refusals),
                     hits_collected,
                     (queries, run_skipped, kept_before(kept, &self.taken, start)),
@@ -10807,7 +10852,6 @@ impl SubjectFindRun {
                     (start, input),
                     scopes,
                     query_bioseqs,
-                    program,
                 )
             }
             _ => Ok(()),
@@ -10979,6 +11023,7 @@ fn check_batch_finds(
     subject_finds.check(
         (
             batch_hit_lists,
+            args,
             batch_records,
             (batch_lengths, batch_skipped),
         ),
@@ -10991,7 +11036,6 @@ fn check_batch_finds(
         (start, input),
         (query_scopes, &placements),
         query_bioseqs,
-        args.app().name(),
     )?;
     Ok(found_refusal)
 }

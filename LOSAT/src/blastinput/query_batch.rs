@@ -3977,6 +3977,11 @@ impl QueryScopes {
         self.read_records_of(query) < self.input_records
     }
 
+    /// Whether `found`, of the run's scope, is one query of a later batch than the run's first.
+    pub(crate) fn finds_later_batch(&self, found: crate::seqid::relation::Found) -> bool {
+        matches!(found, crate::seqid::relation::Found::Query { item, .. } if item >= self.first_end)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
     /// What a lookup of the id with the own keys `own` and the weak keys `weak` takes at the report
     /// of the searched query `query`, of the records that the run's scope holds then (those of

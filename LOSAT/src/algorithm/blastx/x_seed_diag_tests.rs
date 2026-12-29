@@ -753,7 +753,7 @@ fn the_table_of_four_letters_is_the_reference_table() {
             4,
             concat.clone(),
             batch.lookup_segments.clone(),
-            lookup_contexts(&batch, &params, &concat),
+            lookup_contexts(&batch, &params),
             crate::core::blast_util::ncbi_int4_from_double(options.threshold),
         );
         let check = |parts: usize| {

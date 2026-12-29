@@ -118,6 +118,41 @@ pub(crate) fn x_advise_no_huge_pages(base: *const u8, bytes: usize) {
     let _ = (base, bytes);
 }
 
+/// No NCBI counterpart: makes `buffer`, an empty one with room for them, `length` zeros that the
+/// caller writes over next. The pages that lie whole inside are asked for in one call instead of a
+/// fault for each, and are not cleared a second time: the system gives them as zeros. All of them
+/// are written next, so no more memory is resident than without it. A kernel before Linux 5.14
+/// refuses the second advice, and the writes then fault as before; where the first is refused
+/// (locked pages) and elsewhere the zeros are written one by one.
+pub(crate) fn x_fill_new(buffer: &mut Vec<u8>, length: usize) {
+    debug_assert!(buffer.is_empty() && buffer.capacity() >= length);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        use rustix::mm::{madvise, Advice};
+        let room = &mut buffer.spare_capacity_mut()[..length];
+        let base: *const u8 = room.as_mut_ptr().cast();
+        if let Some((start, len)) = x_whole_pages(base, length) {
+            // SAFETY: the range lies inside the buffer's room, which holds no element, in private
+            // anonymous memory of this process: MADV_DONTNEED drops its pages, which read as zeros
+            // from then on.
+            if unsafe { madvise(start, len, Advice::LinuxDontNeed) }.is_ok() {
+                // SAFETY: the same range; the advice makes its pages resident as a write to each
+                // would, and changes no byte.
+                let _ = unsafe { madvise(start, len, Advice::LinuxPopulateWrite) };
+                let from = start.addr() - base.addr();
+                let to = from + len;
+                room[..from].fill(std::mem::MaybeUninit::new(0));
+                room[to..].fill(std::mem::MaybeUninit::new(0));
+                // SAFETY: `length` is within the capacity (the slice above), and the bytes below it
+                // are zeros: those of the whole pages the system's, the others written here.
+                unsafe { buffer.set_len(length) };
+                return;
+            }
+        }
+    }
+    buffer.resize(length, 0);
+}
+
 /// No NCBI counterpart: returns to the system the pages that lie whole inside the `bytes` bytes at
 /// `base`, part of a block glibc maps (`x_is_mapped`; the caller checks) that is never read or
 /// written there again, and keeps them off transparent huge pages (`x_advise_no_huge_pages`).

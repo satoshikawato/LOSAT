@@ -321,3 +321,32 @@ fn give_says_whether_the_pool_kept_the_buffer() {
     assert_eq!(pool.x_idle_count(), usize::from(X_MAPPED_ALLOCATOR));
     assert_eq!(over.capacity() == 0, X_MAPPED_ALLOCATOR);
 }
+
+// A new buffer's bytes are zeros, also where its room held others, and its whole pages are resident
+// before a byte is written, none past it (a kernel before Linux 5.14 makes none resident).
+#[test]
+fn a_new_buffer_is_zeros_and_its_pages_are_resident() {
+    let page = 4096;
+    for length in [0, 1, page, 50 * page + 1000] {
+        let mut used = vec![7u8; 60 * page];
+        used.clear();
+        x_fill_new(&mut used, length);
+        assert_eq!(used.len(), length);
+        assert!(used.iter().all(|&byte| byte == 0), "{length}");
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+    {
+        let page = rustix::param::page_size();
+        let length = 50 * page;
+        let mut new = Vec::with_capacity(X_MAPPED_BYTES);
+        x_advise_no_huge_pages(new.as_ptr(), X_MAPPED_BYTES);
+        x_fill_new(&mut new, length);
+        let (start, len) = x_whole_pages(new.as_ptr(), length).expect("whole pages");
+        // The page at the buffer's end is touched by its last bytes.
+        let (from, to) = (start.addr(), start.addr() + len);
+        let resident = (from..to).step_by(page).filter(|&at| x_page_resident(at));
+        let resident = resident.count();
+        assert!(resident == 0 || resident == len / page, "{resident}");
+        assert!(!x_page_resident(to + page));
+    }
+}

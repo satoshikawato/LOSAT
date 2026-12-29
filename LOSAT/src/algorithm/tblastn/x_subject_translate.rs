@@ -607,8 +607,8 @@ impl XPlanHome {
 
 /// A new mapped buffer of `length` bytes, zeros, of that size (64-bit glibc, unless an arena has a
 /// free chunk above its ceiling). It is reserved above the ceiling (`x_unthresholded_capacity`) and
-/// shrunk in place to its size before a byte is written; its free can raise the threshold to that
-/// size, as any mapped block's does. Where the address space has no room for the reservation
+/// shrunk in place to its size before a byte is written, and its pages are asked for in one call
+/// (`x_fill_new`); its free can raise the threshold to that size, as any mapped block's does. Where the address space has no room for the reservation
 /// (`ulimit -v`) it is a plain buffer.
 fn x_mapped_buffer(length: usize) -> Vec<u8> {
     let mut buffer = Vec::new();
@@ -617,7 +617,7 @@ fn x_mapped_buffer(length: usize) -> Vec<u8> {
         return vec![0; length];
     }
     buffer.shrink_to(length);
-    buffer.resize(length, 0);
+    crate::utils::x_mapped::x_fill_new(&mut buffer, length);
     buffer
 }
 

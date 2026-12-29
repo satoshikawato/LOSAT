@@ -16652,6 +16652,17 @@ pub(crate) fn header_holds_handle(header: &crate::seqdb::SequenceHeader, key: &[
     }
 }
 
+/// Whether one of the ids of `header` compares equal to `id` ([`holds_loader_id`]).
+pub(crate) fn header_holds_match(
+    header: &crate::seqdb::SequenceHeader,
+    id: &crate::seqid::ParsedSeqId,
+) -> bool {
+    match header {
+        crate::seqdb::SequenceHeader::Parsed(set) => holds_loader_id(set.ids(), id),
+        crate::seqdb::SequenceHeader::Ordinal(_) => false,
+    }
+}
+
 /// Whether one of `ids` compares equal to `loader_id` (`CSeq_id::Compare` gives `e_YES`).
 fn holds_loader_id<'a>(
     mut ids: impl Iterator<Item = &'a crate::seqid::ParsedSeqId>,

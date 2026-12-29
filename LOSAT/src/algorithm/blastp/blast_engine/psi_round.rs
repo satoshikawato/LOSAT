@@ -2376,6 +2376,35 @@ fn search_delta_batch(
         let joined = batches.held_lead(batch_queries.end - 1) < batch_queries.start;
         let mut answers = side.answers().lock().expect("deltablast's loader answers");
         answers.next_batch(!one_round, keeps_scope, last_report, joined);
+        // Whether NCBI's run of each format of the call alone, its other searches' too, goes on
+        // after a domain section `Hit` whose `-db` load throws (`ListedTitles::section_shown`):
+        // each format's own answer, not the call's of them together. With rounds NCBI writes the
+        // sections of `-outfmt 11` as pairwise reports, which read their subjects
+        // (`DomainFormatter::skip_archive`).
+        answers.catch_sections(
+            (outputs.formats.iter())
+                .map(|format| format.outfmt)
+                .chain(outputs.other_outfmts.iter().map(|outfmt| outfmt.as_bytes()))
+                .map(|outfmt| {
+                    let pairwise = !one_round && super::blastp_is_archive(outfmt);
+                    let outfmt = if pairwise { b"0".as_slice() } else { outfmt };
+                    crate::report::db_subject::FormatThrow::of_outfmt(
+                        outfmt,
+                        crate::blastinput::app::Program::Blastp,
+                        args.app.request_kind(),
+                        args.html.is_some(),
+                    )
+                }),
+            !one_round || plan.save_last,
+        );
+        // No line, no lookup: with `-num_descriptions 0` the reports have none.
+        let mains = args.num_descriptions > 0
+            && (outputs.formats.iter())
+                .any(|format| crate::report::db_subject::FormatThrow::describes(format.outfmt));
+        let archive = args.num_descriptions > 0
+            && !one_round
+            && (outputs.formats.iter()).any(|format| super::blastp_is_archive(format.outfmt));
+        answers.note_describes(mains || archive, mains);
     }
     let scope_next = scope_side
         .as_deref()
@@ -3583,18 +3612,21 @@ fn run_queries(
         // The loop of FASTA queries resets the scope after each query; psiblast's PSSM query
         // (`-in_pssm`, `-in_msa`) is added outside it and never reset
         // (`report_write::scope_reset_after_batch`). The batch's end, after its last call has
-        // handed on its loads: the one check of its dropped queries' Seq-ids against them
+        // handed on its loads: the one check of its dropped queries' Seq-ids against them, and
+        // against the loads of deltablast's domain loader of `-show_domain_hits`
         // (`BlastpDatabase::refuse_dropped_loads`), whose reports NCBI makes after this, then the
         // scope's reset.
         if let Some(database) = subject_source
             .database()
             .filter(|_| super::report_write::scope_reset_after_batch(args))
         {
+            let side = args.delta.as_deref().and_then(|delta| delta.scope_domain());
             if let Err(refusal) = database.refuse_dropped_loads(
                 &args.dropped_queries,
                 batches.searched_span(first_query),
                 Vec::new,
                 true,
+                side.as_deref().map(|side| side.database()),
             ) {
                 // The refusal of the XML2 and JSON reports alone (line RG item X7-2h). Formats
                 // that have all failed alone end the call here, as each one's run alone ended

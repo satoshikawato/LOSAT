@@ -1383,6 +1383,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
             indexed: indexed.as_ref(),
         }];
         found_dropped_query(&id(text), None, &databases, 1, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     let mixed = open(&["pP", "pU"]);
@@ -1432,6 +1433,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
             1,
             "DELTABLAST",
         )
+        .map(|(load, _)| load)
         .map_err(|error| error.to_string())
     };
     let shown = later("ref|NP_999999.1|").unwrap_err();
@@ -1491,15 +1493,18 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
         found_dropped_query(&id(text), None, &databases, 1, "DELTABLAST")
             .map_err(|error| error.to_string())
     };
+    // With the domain loader's answer, which the run checks at the end of the batch: the
+    // sequence that it gives and the one whose load registers its ids.
+    let ask = |given, loaded| Some(DomainAsk { given, loaded });
     assert_eq!(
         with_domain("lcl|Query_2"),
-        Ok(Some(DroppedLoad::Find(0, 2)))
+        Ok((Some(DroppedLoad::Find(0, 2)), ask(Some(2), Some(2))))
     );
     assert_eq!(
         with_domain("ref|NP_100001.1|"),
-        Ok(Some(DroppedLoad::Find(1, 1)))
+        Ok((Some(DroppedLoad::Find(1, 1)), ask(None, None)))
     );
-    assert_eq!(with_domain("lcl|Query_3"), Ok(None));
+    assert_eq!(with_domain("lcl|Query_3"), Ok((None, ask(None, None))));
 }
 
 /// A dropped query's Seq-id that more than one sequence of the database holds, or holds in another
@@ -1532,6 +1537,7 @@ fn a_dropped_querys_find_is_the_lookups_first_holder_with_that_definition_line()
             indexed: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     for batches in [1, 2] {
@@ -1714,7 +1720,7 @@ fn the_refusals_of_a_holder_say_it_holds_an_id_that_the_search_takes_as_the_same
         Unsure::DomainReports(1),
     ] {
         let refusal = database
-            .unsure_refusal("gb|AB000001.1|", unsure, 2, "deltablast")
+            .unsure_refusal(AskedId::Query("gb|AB000001.1|"), unsure, 2, "deltablast")
             .to_string();
         assert!(
             refusal.starts_with(
@@ -4014,7 +4020,10 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
 // refusal stands (`common::database::refuse_id_of_a_query`). XML2 and JSON
 // (`FoundWriter::Structured`) keep one batch's scope, which holds no later batch's query
 // (`QueryScopes::batch_of_seq_align_find`): `check` lets either sequence through before any note,
-// and the later batch's call checks its own find.
+// and the later batch's call checks its own find. A deltablast domain section's `Hit` whose load by
+// `-db` throws, though its own record does not (`OtherBatches::load_throws`), passes in outfmt 5
+// too (NCBI BLAST+ 2.17.0, `q_dn_pdb1ab1.faa` against `pdbdual` with `pdbdualdomn` and
+// `BATCH_SIZE=1`: the first query's domain `Hit` is `Unknown`, `Hit_len` 0).
 #[test]
 fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
     use crate::blastinput::app::Program;
@@ -4043,7 +4052,12 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
     assert!(dual.lookup_throws().is_some());
     let loaded = db_record(&[("pdb|1AB1|A", "other", None)]);
     assert!(loaded.lookup_throws().is_none());
-    for writer in [FoundWriter::Xml, FoundWriter::Structured] {
+    let letters = |_: u32| Some(b"MKV".to_vec());
+    for (writer, section_throws) in [
+        (FoundWriter::Xml, false),
+        (FoundWriter::Xml, true),
+        (FoundWriter::Structured, false),
+    ] {
         let writers = FoundWriters {
             program: Program::Blastp,
             writers: vec![writer],
@@ -4054,6 +4068,13 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
         };
         let outfmt5 = matches!(writer, FoundWriter::Xml);
         assert_eq!(writers.keeps_run_scope(), outfmt5);
+        let load_throws = |_: &ParsedSubject, _: u32| section_throws;
+        let other_batches = OtherBatches {
+            record: &record,
+            letters: &letters,
+            load_throws: &load_throws,
+            domain: &no_domain,
+        };
         let run = SeenRun {
             can_show: true,
             known: 0..usize::MAX,
@@ -4066,7 +4087,7 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
             loads_found: false,
             load_texts: false,
             found: NOT_COMPARED,
-            other_batches: None,
+            other_batches: Some(other_batches),
         };
         for (subject, throws) in [(&dual, true), (&loaded, false)] {
             // The run's scope finds the later batch's query by the Seq-align id.
@@ -4091,11 +4112,15 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
                 "PSIBLAST",
             )
             .map_err(|refusal| refusal.to_string());
-            if outfmt5 && !throws {
+            if outfmt5 && !throws && !section_throws {
                 let refusal = checked.unwrap_err();
                 assert!(refusal.contains("has the Seq-id of"), "{refusal}");
             } else {
-                assert_eq!(checked, Ok(()), "{writer:?} throws: {throws}");
+                assert_eq!(
+                    checked,
+                    Ok(()),
+                    "{writer:?} throws: {throws} {section_throws}"
+                );
             }
             assert!(seen.is_empty(), "{writer:?} throws: {throws}");
         }
@@ -4931,6 +4956,7 @@ fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries
                     other_batches: Some(OtherBatches {
                         record: &other,
                         letters: &letters,
+                        load_throws: &|_, _| false,
                         domain: &no_domain,
                     }),
                 },
@@ -5839,6 +5865,7 @@ fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
             indexed: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     assert_eq!(
@@ -5903,6 +5930,7 @@ fn a_dropped_query_whose_kept_bioseq_the_run_decides_is_refused() {
     }];
     assert_eq!(
         found_dropped_query(&id("pir|AB12|"), None, &databases, 1, "psiblast")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string()),
         Ok(Some(DroppedLoad::Find(0, 0)))
     );
@@ -5935,6 +5963,7 @@ fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batc
             indexed: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     // `lcl|Abc`: held as `lcl|abc` and `lcl|ABC`, neither exactly.
@@ -5967,6 +5996,7 @@ fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batc
             indexed: indexed.as_ref(),
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     assert_eq!(in_list("lcl|Abc", 1), Ok(None));
@@ -6238,10 +6268,26 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
     assert!(!dropped.asks_database(2..3));
     // The first query's call loads its served sequence alone, the second's OID 1.
     assert!(dropped
-        .refuse_batch_loads(0..2, || vec![0], false, &database, unread, "deltablast")
+        .refuse_batch_loads(
+            0..2,
+            || vec![0],
+            false,
+            &database,
+            None,
+            unread,
+            "deltablast"
+        )
         .is_ok());
     assert!(dropped
-        .refuse_batch_loads(0..2, || vec![1], false, &database, unread, "deltablast")
+        .refuse_batch_loads(
+            0..2,
+            || vec![1],
+            false,
+            &database,
+            None,
+            unread,
+            "deltablast"
+        )
         .is_ok());
     assert_eq!(
         refusal(dropped.refuse_batch_loads(
@@ -6249,6 +6295,7 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
             Vec::new,
             true,
             &database,
+            None,
             Vec::new,
             "deltablast"
         )),
@@ -6256,12 +6303,28 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
     );
     // The end emptied the batch's loads.
     assert!(dropped
-        .refuse_batch_loads(0..2, Vec::new, true, &database, Vec::new, "deltablast")
+        .refuse_batch_loads(
+            0..2,
+            Vec::new,
+            true,
+            &database,
+            None,
+            Vec::new,
+            "deltablast"
+        )
         .is_ok());
     // A batch whose dropped queries ask `-db` nothing makes no loads and reads no record.
     for ends_batch in [false, true] {
         assert!(dropped
-            .refuse_batch_loads(2..3, unread, ends_batch, &database, unread, "deltablast")
+            .refuse_batch_loads(
+                2..3,
+                unread,
+                ends_batch,
+                &database,
+                None,
+                unread,
+                "deltablast"
+            )
             .is_ok());
     }
     // A call that holds the batch whole ends it; in a run of one batch the run's record of
@@ -6272,6 +6335,7 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
             || vec![0, 1],
             true,
             &database,
+            None,
             Vec::new,
             "deltablast"
         )),
@@ -6283,6 +6347,7 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
             || vec![0, 3],
             true,
             &database,
+            None,
             || vec![1],
             "deltablast"
         )),
@@ -6294,6 +6359,7 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
             || vec![0, 3],
             true,
             &database,
+            None,
             || vec![0, 3],
             "deltablast"
         )
@@ -6302,7 +6368,15 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
     // the record, which grows with each batch, is not read.
     let several = batch(false);
     assert!(several
-        .refuse_batch_loads(0..2, || vec![0, 3], true, &database, unread, "deltablast")
+        .refuse_batch_loads(
+            0..2,
+            || vec![0, 3],
+            true,
+            &database,
+            None,
+            unread,
+            "deltablast"
+        )
         .is_ok());
     assert_eq!(
         refusal(several.refuse_batch_loads(
@@ -6310,6 +6384,7 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
             || vec![3, 1],
             true,
             &database,
+            None,
             unread,
             "deltablast"
         )),
@@ -6318,17 +6393,19 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
 }
 
 /// deltablast's domain database with `-show_domain_hits` (review 37 of line RG item X7-2c, F1d):
-/// LOSAT records none of the domain loader's loads, whose `m_Ids` the scope asks first, so in a
-/// run of one batch another sequence that holds an id of the query's handle refuses the query
-/// (`LoaderLoads::Domain`, `Unsure::DomainLoaded`; `ids/pshare_v5` as the domain database:
-/// `lcl|555` at OIDs 0 and 1, `lcl|Abc` against OID 4's `lcl|abc` and OID 5's `lcl|ABC`), where
-/// `-db`'s loads wait for the search (`LoaderLoads::AfterSearch`: the first-OID rule); a run of
-/// several batches keeps `Unsure::OtherBatch`, and a sequence that holds no id of the handle
-/// keeps the first-OID rule. `-db` with a domain database in the scope is unsure likewise
+/// in a run of one batch the domain loader's loads, whose `m_Ids` the scope asks first, wait for
+/// the end of the batch as `-db`'s do (`LoaderLoads::Domain` answers as `LoaderLoads::AfterSearch`:
+/// the first-OID rule, with the domain loader's answer, `DomainAsk`), where the run refuses the
+/// query only if a sequence that the domain loader loads, other than the one that it gives for
+/// the query, holds an id of the query's handle (`DroppedQueries::refuse_batch_loads`,
+/// `Unsure::DomainLoaded`; `ids/pshare_v5` as the domain database: `lcl|555` at OIDs 0 and 1,
+/// `lcl|Abc` against OID 4's `lcl|abc` and OID 5's `lcl|ABC`); a run of several batches keeps
+/// `Unsure::OtherBatch` before the search, and a sequence that holds no id of the handle keeps
+/// the first-OID rule. `-db` with a domain database in the scope is unsure before the search
 /// (`LoaderLoads::DomainReports`, `Unsure::DomainReports`: the domain reports' loads of `-db`,
 /// which no record holds; `x7r/domqid` as the domain database serves neither id).
 #[test]
-fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
+fn a_domain_database_waits_for_the_end_of_a_run_of_one_batch() {
     let shared = open_protein_db("ids/pshare_v5");
     let lookup = shared.seqid_lookup().unwrap();
     let domain = ScopeDatabase {
@@ -6339,17 +6416,15 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
     };
     let serves = |text: &str, loads| domain.serves(&id(text), loads).unwrap();
     assert_eq!(serves("lcl|555", LoaderLoads::AfterSearch), Served::Kept(0));
-    assert_eq!(
-        serves("lcl|555", LoaderLoads::Domain),
-        Served::Unsure(Unsure::DomainLoaded(1))
-    );
+    assert_eq!(serves("lcl|555", LoaderLoads::Domain), Served::Kept(0));
     assert_eq!(
         serves("lcl|555", LoaderLoads::OtherBatches),
         Served::Unsure(Unsure::OtherBatch(1))
     );
+    assert_eq!(serves("lcl|Abc", LoaderLoads::Domain), Served::Nothing);
     assert!(matches!(
-        serves("lcl|Abc", LoaderLoads::Domain),
-        Served::Unsure(Unsure::DomainLoaded(4 | 5))
+        serves("lcl|Abc", LoaderLoads::OtherBatches),
+        Served::Unsure(Unsure::OtherBatch(4 | 5))
     ));
     for text in ["gb|FFF00032.1|", "gb|fff00032.1|"] {
         assert_eq!(serves(text, LoaderLoads::Domain), Served::Kept(3), "{text}");
@@ -6362,9 +6437,50 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
         lookup: Some(&lookup),
         indexed: None,
     };
-    let refusal = found_dropped_query(&id("lcl|555"), None, &[domain, main()], 1, "deltablast")
-        .unwrap_err()
-        .to_string();
+    let checked = ScopeDatabase {
+        sequence: DOMAIN_DATABASE_SEQUENCE,
+        seqdb: &shared,
+        lookup: None,
+        indexed: None,
+    };
+    let (found, ask) =
+        found_dropped_query(&id("lcl|555"), None, &[domain, main()], 1, "deltablast").unwrap();
+    assert_eq!(found, Some(DroppedLoad::Find(0, 0)));
+    assert_eq!(
+        ask,
+        Some(DomainAsk {
+            given: Some(0),
+            loaded: Some(0)
+        })
+    );
+    // The end of the batch: the domain loader's load of OID 1, which holds `lcl|555`, refuses
+    // the query; its load of OID 0, the one that it gives for the query, does not.
+    let unread = || -> Vec<u32> { unreachable!("the query asks `-db` nothing") };
+    let ends_batch = |loads: Vec<u32>, one_batch: bool| {
+        let dropped = DroppedQueries::default();
+        dropped.set(
+            vec![(
+                0,
+                DroppedQuery::new(&id("lcl|555"), None, None).with_domain(ask),
+            )],
+            one_batch,
+        );
+        dropped.note_domain_loads(loads);
+        dropped.refuse_batch_loads(
+            0..1,
+            unread,
+            true,
+            &main(),
+            Some(&checked),
+            unread,
+            "deltablast",
+        )
+    };
+    assert!(ends_batch(vec![0], true).is_ok());
+    assert!(ends_batch(Vec::new(), true).is_ok());
+    // Not recorded in a run of several batches, whose check before the search refuses.
+    assert!(ends_batch(vec![1], false).is_ok());
+    let refusal = ends_batch(vec![0, 1], true).unwrap_err().to_string();
     assert_eq!(
         refusal,
         "the query lcl|555 has the Seq-id of the domain database (-rpsdb) sequence 1, which holds \
@@ -6378,7 +6494,9 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
          deltablast"
     );
     assert_eq!(
-        found_dropped_query(&id("lcl|555"), None, &[main()], 1, "deltablast").unwrap(),
+        found_dropped_query(&id("lcl|555"), None, &[main()], 1, "deltablast")
+            .unwrap()
+            .0,
         Some(DroppedLoad::Find(0, 0))
     );
     assert!(
@@ -6429,7 +6547,8 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
             1,
             "deltablast"
         )
-        .unwrap(),
+        .unwrap()
+        .0,
         Some(DroppedLoad::Find(1, 3))
     );
 }
@@ -6484,6 +6603,7 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
     }
     let found = |databases: &[ScopeDatabase<'_, '_>], text: &str| {
         found_dropped_query(&id(text), None, databases, 1, "DELTABLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     assert_eq!(found(std::slice::from_ref(&main), "gb|AB000001|"), Ok(None));
@@ -6507,7 +6627,10 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
         (&b"AB000001.1"[..], &b"dom gb one"[..])
     );
     let report = DroppedReport {
-        domain: Some(&both[0]),
+        domain: Some(ReportDomain {
+            database: &both[0],
+            several_batches: false,
+        }),
         ..DroppedReport::default()
     };
     assert_eq!(report.hit(&subject("lcl|AB000001")), DroppedHit::Database);
@@ -6622,7 +6745,10 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
         assert!(refusal.contains(words), "{words}: {refusal}");
     }
     let report = DroppedReport {
-        domain: Some(&utf8),
+        domain: Some(ReportDomain {
+            database: &utf8,
+            several_batches: false,
+        }),
         ..DroppedReport::default()
     };
     let held = subject("lcl|Query_1");
@@ -6663,7 +6789,10 @@ fn a_dropped_report_asks_the_domain_database_only_for_a_sequence_found_as_a_quer
         indexed: None,
     };
     let report = DroppedReport {
-        domain: Some(&domain),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: false,
+        }),
         ..DroppedReport::default()
     };
     let held = subject("lcl|Query_1");
@@ -6766,22 +6895,55 @@ fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
         indexed: None,
     };
     let with_domain = DroppedReport {
-        domain: Some(&domain),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: false,
+        }),
+        ..DroppedReport::default()
+    };
+    // The domain loader serves its sequence for `lcl|Query_1`, and for `lcl|QUERY_1` and
+    // `lcl|MyProf` too: the lookup's string keys are in lower case (`lcl|QUERY_1` gives OID 0,
+    // `lcl|Query_1`, as NCBI BLAST+ 2.17.0's blastdbcmd `-entry lcl|QUERY_1` of `x7r/domqid`
+    // does; `lcl|MyProf` OID 1, `lcl|myprof`), and `x_GetOid` keeps it, as `CObject_id::Match`
+    // compares two strings in any letter case: refused before the end of the batch, in a run of
+    // one batch or several, with no ask.
+    let several = DroppedReport {
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: true,
+        }),
         ..DroppedReport::default()
     };
     for text in ["lcl|Query_1", "lcl|QUERY_1", "lcl|MyProf"] {
         assert_eq!(
-            with_domain.hit(&subject(text)),
-            DroppedHit::Domain,
+            with_domain.hit_asking(&subject(text)),
+            (DroppedHit::Domain, None),
             "{text}"
         );
+        assert_eq!(several.hit(&subject(text)), DroppedHit::Domain, "{text}");
     }
+    // The domain loader gives no sequence for `lcl|Query_3`: in a run of one batch, the report's
+    // ask waits for the end of the batch (`DroppedQueries::refuse_batch_loads`), which the loads
+    // of the run decide; a run of several batches, where no sequence of the domain database
+    // holds an id of its handle, asks nothing.
+    let query_3 = subject("lcl|Query_3");
+    let none = DomainAsk {
+        given: None,
+        loaded: None,
+    };
     assert_eq!(
-        with_domain.hit(&subject("lcl|Query_3")),
-        DroppedHit::Database
+        with_domain.hit_asking(&query_3),
+        (
+            DroppedHit::Database,
+            Some((query_3.alignment_id().clone(), none))
+        )
     );
+    assert_eq!(several.hit_asking(&query_3), (DroppedHit::Database, None));
     let both = DroppedReport {
-        domain: Some(&domain),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: false,
+        }),
         query: Some(&plain),
     };
     assert_eq!(both.hit(&subject("lcl|Query_1")), DroppedHit::Domain);
@@ -6993,10 +7155,16 @@ fn a_dropped_querys_load_that_throws_ends_the_walk_of_the_loaders() {
     ];
     for batches in [1, 2] {
         for databases in [&alone[..], &with_domain[..]] {
+            // The domain loader's answer in a run of one batch: it gives the dual record, whose
+            // load throws before it registers its ids.
+            let ask = (batches == 1 && databases.len() == 2).then_some(DomainAsk {
+                given: Some(1),
+                loaded: None,
+            });
             assert_eq!(
                 found_dropped_query(&query, None, databases, batches, "PSIBLAST")
                     .map_err(|error| error.to_string()),
-                Ok(Some(DroppedLoad::Throws(0, 1))),
+                Ok((Some(DroppedLoad::Throws(0, 1)), ask)),
                 "batches: {batches}, databases: {}",
                 databases.len()
             );
@@ -7011,6 +7179,42 @@ fn pdbdual_dual(pdbdual: &crate::seqdb::SeqDb) -> ParsedSubject {
     ParsedSubject::new(set).unwrap()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
+/// `ScopeDatabase::answers` of `pdbdualnorm`'s record `pdb|1AB1|A` (OID 1): `pdbdualdomn`'s lookup
+/// gives `dom notkept` for the id, which the loader does not keep and which has no other id, so
+/// that `-db`'s record is NCBI's; `pdbdualdomh` holds the id in its third record too (OID 2), which
+/// the domain loader gives for it once another batch has loaded that record (NCBI BLAST+ 2.17.0,
+/// `BATCH_SIZE=1 deltablast -db pdbdualnorm -rpsdb pdbdualdomh -show_domain_hits -parse_deflines
+/// -outfmt 5`: `dom second` in the report of the query `pdb|1AB1|A`). Guards `answers`'
+/// `LoaderLoads::AnyOfRun` and the sequence that it leaves out in `other_holder`: only one whose
+/// ids all have the id's handle, not the third record for its `gb|AB600003.1|`.
+#[test]
+fn a_domain_database_answers_an_id_that_another_of_its_sequences_holds() {
+    let norm = open_protein_db("pdbchain/pdbdualnorm");
+    let record = pdbdual_dual(&norm);
+    assert_eq!(record.alignment_fasta(), b"pdb|1AB1|A");
+    for (name, answers) in [
+        ("pdbchain/pdbdualdomn", false),
+        ("pdbchain/pdbdualdomh", true),
+    ] {
+        let seqdb = open_protein_db(name);
+        let lookups = ScopeLookups::of(&seqdb);
+        let domain = lookups.database(DOMAIN_DATABASE_SEQUENCE);
+        assert_eq!(domain.answers(&record), answers, "{name}");
+        let serves = |id: &crate::seqid::ParsedSeqId, loads| domain.serves(id, loads).unwrap();
+        let id_of_record = record.alignment_id();
+        assert_eq!(serves(id_of_record, LoaderLoads::Domain), Served::Nothing);
+        if answers {
+            let held = Served::Unsure(Unsure::OtherBatch(2));
+            let any = LoaderLoads::AnyOfRun;
+            assert_eq!(serves(id_of_record, any), held);
+            let first = id("gb|AB600003.1|");
+            assert_eq!(serves(&first, LoaderLoads::OtherBatches), Served::Kept(2));
+            assert_eq!(serves(&first, any), held);
+        }
+    }
+}
+
 /// `DroppedReport::hit` where the load of the Seq-align id by deltablast's `-show_domain_hits`
 /// domain database throws (`Served::Throws` with `LoaderLoads::Domain`; line PS item PS-FQB-O3,
 /// rows `db.fqb.o3.dl.dom.it1.15` and `db.fqb.o3.dl.doms.it1.15`, NCBI BLAST+ 2.17.0): the domain
@@ -7019,12 +7223,16 @@ fn pdbdual_dual(pdbdual: &crate::seqdb::SeqDb) -> ParsedSubject {
 /// without a find shows `pdbdual`'s dual record by the query's catch (`DroppedHit::Caught`: the
 /// throw ends the scope's walk of the loaders, and NCBI's `Hit` is the catch form). Where that
 /// catch does not hold (the query has a find; the query's Seq-loc id is another chain's,
-/// `pdb|1AB1|B`; no record of the query) the sequence is refused (`DroppedHit::Domain`): LOSAT's
-/// writer makes the catch's names by the query's catch alone (`SubjectNameCache::caught`). (A
-/// `pdb` Seq-align id has no weak keys, `seqid::relation::weak_keys`: no query ties to it by a
-/// weak key alone.)
+/// `pdb|1AB1|B`; no record of the query: another query's report, probe `dl.dom.it0.np.15` of the
+/// review of PS-FQB-O3, NCBI BLAST+ 2.17.0, which writes the catch there), `pdbdual`'s own load of
+/// the id throws alike, and the sequence's own catch writes the same `Hit` (`DroppedHit::Database`,
+/// whose names are that catch's, `SubjectNames::of_thrown`); a sequence of `-db` whose own load of
+/// the id gives its Bioseq (`pdb|1AB1|A` as makeblastdb writes it) is refused there
+/// (`DroppedHit::Domain`): LOSAT's writer makes the catch's names of such a sequence by the
+/// query's catch alone (`SubjectNameCache::caught`). (A `pdb` Seq-align id has no weak keys,
+/// `seqid::relation::weak_keys`: no query ties to it by a weak key alone.)
 #[test]
-fn a_dropped_reports_hit_whose_domain_load_throws_is_the_catch_of_the_query_alone() {
+fn a_dropped_reports_hit_whose_domain_load_throws_is_a_catch_where_its_own_load_throws_alike() {
     let dual_db = open_protein_db("pdbchain/pdbdual");
     let domain_db = open_protein_db("pdbchain/pdbdualdom");
     let domain_lookup = domain_db.seqid_lookup().unwrap();
@@ -7045,9 +7253,38 @@ fn a_dropped_reports_hit_whose_domain_load_throws_is_the_catch_of_the_query_alon
     let caught = DroppedQuery::new(&id("pdb|1AB1|A"), None, None);
     let report = DroppedReport {
         query: Some(&caught),
-        domain: Some(&domain),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: false,
+        }),
     };
     assert_eq!(report.hit(&dual), DroppedHit::Caught);
+    // The domain loader's answer, which the run checks at the end of the batch: it gives the dual
+    // record, whose load throws before it registers its ids; none in a run of several batches.
+    // The ask is of the Seq-align id as the Seq-align holds it (1AB1 chain 321 without a
+    // chain-id, NCBI BLAST+ 2.17.0's outfmt 8 of `pdbdual`), not of the query's `pdb|1AB1|A`
+    // (chain 65 and chain-id `A`), whose handle is another.
+    assert_eq!(
+        report.hit_asking(&dual),
+        (
+            DroppedHit::Caught,
+            Some((
+                dual.alignment_id().clone(),
+                DomainAsk {
+                    given: Some(1),
+                    loaded: None
+                }
+            ))
+        )
+    );
+    let several = DroppedReport {
+        query: Some(&caught),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: true,
+        }),
+    };
+    assert_eq!(several.hit_asking(&dual), (DroppedHit::Caught, None));
     let found = DroppedQuery::new(
         &id("pdb|1AB1|A"),
         Some(DroppedFind {
@@ -7058,18 +7295,143 @@ fn a_dropped_reports_hit_whose_domain_load_throws_is_the_catch_of_the_query_alon
         None,
     );
     let other_chain = DroppedQuery::new(&id("pdb|1AB1|B"), None, None);
+    // `pdbdual`'s dual record's own load of `pdb|1AB1|A` throws as the domain loader's does; a
+    // record of that id whose own load gives its Bioseq does not.
+    let loads = subject("pdb|1AB1|A");
+    assert!(dual.bioseq_load_throws() && !loads.bioseq_load_throws());
+    assert_eq!(
+        domain
+            .serves(loads.alignment_id(), LoaderLoads::Domain)
+            .unwrap(),
+        Served::Throws(1)
+    );
     for query in [Some(&found), Some(&other_chain), None] {
         let report = DroppedReport {
             query,
-            domain: Some(&domain),
+            domain: Some(ReportDomain {
+                database: &domain,
+                several_batches: false,
+            }),
         };
-        assert_eq!(
-            report.hit(&dual),
-            DroppedHit::Domain,
-            "{:?}",
-            query.map(|query| query.find.is_some())
-        );
+        let what = query.map(|query| query.find.is_some());
+        assert_eq!(report.hit(&dual), DroppedHit::Database, "{what:?}");
+        assert_eq!(report.hit(&loads), DroppedHit::Domain, "{what:?}");
     }
+}
+
+/// deltablast `-show_domain_hits -rpsdb pdbdualdomn -db pdbdual` with the query `pdb|1AB1|A`
+/// (probe `dl.domn.q.it1` of the review of line PS item PS-FQB-O3, NCBI BLAST+ 2.17.0: outfmt 15
+/// and 16 write the query by its Seq-id and `pdbdual`'s dual record's `Hit` as the catch, exit
+/// 0): the domain loader's lookup of the id gives `pdbdualdomn`'s OID 1 (`dom notkept`, the
+/// 1AB1 chain 321 alone), which `x_GetOid` does not keep, so it serves and loads nothing, and
+/// `-db`'s load of its dual record throws (`DroppedLoad::Throws`). The domain loader's loads of
+/// the run (its domain sections' hits, OIDs 0 and 2, and the main report's sequences, OIDs 0, 2
+/// and 3) hold no id of the query's handle: the query and the dual record's `Hit`, which the
+/// query's catch writes, pass the end of the batch (`DroppedQueries::refuse_batch_loads`). Where
+/// the domain loader had loaded OID 1, which holds an id of that handle by LOSAT's test, the end
+/// of the batch refuses the query (`Unsure::DomainLoaded`); where only the `Hit`'s ask meets that
+/// load, the refusal names the `Hit`'s Seq-align id as that of a sequence that a query's report
+/// shows (`AskedId::Reported`).
+#[test]
+fn a_domain_database_sequence_that_the_run_does_not_load_leaves_a_dropped_query_to_db() {
+    let dual_db = open_protein_db("pdbchain/pdbdual");
+    let domain_db = open_protein_db("pdbchain/pdbdualdomn");
+    let dual_lookup = dual_db.seqid_lookup().unwrap();
+    let domain_lookup = domain_db.seqid_lookup().unwrap();
+    let databases = [
+        ScopeDatabase {
+            sequence: DOMAIN_DATABASE_SEQUENCE,
+            seqdb: &domain_db,
+            lookup: Some(&domain_lookup),
+            indexed: None,
+        },
+        ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            seqdb: &dual_db,
+            lookup: Some(&dual_lookup),
+            indexed: None,
+        },
+    ];
+    let query = id("pdb|1AB1|A");
+    let none = DomainAsk {
+        given: None,
+        loaded: None,
+    };
+    let (found, ask) = found_dropped_query(&query, None, &databases, 1, "DELTABLAST").unwrap();
+    assert_eq!((found, ask), (Some(DroppedLoad::Throws(1, 1)), Some(none)));
+    let caught = DroppedQuery::new(&query, None, Some(Some(1))).with_domain(ask);
+    let report = DroppedReport {
+        query: Some(&caught),
+        domain: Some(ReportDomain {
+            database: &databases[0],
+            several_batches: false,
+        }),
+    };
+    let dual = pdbdual_dual(&dual_db);
+    let (hit, hit_ask) = report.hit_asking(&dual);
+    assert_eq!(hit, DroppedHit::Caught);
+    // The `Hit`'s ask is of its Seq-align id (1AB1 chain 321 without a chain-id), not of the
+    // query's Seq-id.
+    assert_eq!(hit_ask, Some((dual.alignment_id().clone(), none)));
+    // The end of the batch of the dropped query, with its own ask of the domain loader
+    // (`domain_ask`) or not, and the `Hit`'s ask.
+    let ends_batch_asking = |loads: Vec<u32>, domain_ask: Option<DomainAsk>| {
+        let dropped = DroppedQueries::default();
+        dropped.set(
+            vec![(
+                0,
+                DroppedQuery::new(&query, None, Some(Some(1))).with_domain(domain_ask),
+            )],
+            true,
+        );
+        dropped.note_hit_asks(vec![(dual.alignment_id().clone(), none)]);
+        dropped.note_domain_loads(loads);
+        dropped.refuse_batch_loads(
+            0..1,
+            Vec::new,
+            true,
+            &databases[1],
+            Some(&databases[0]),
+            Vec::new,
+            "DELTABLAST",
+        )
+    };
+    let ends_batch = |loads: Vec<u32>| ends_batch_asking(loads, ask);
+    assert!(ends_batch(vec![0, 2, 0, 2, 3]).is_ok());
+    let refusal = ends_batch(vec![0, 1]).unwrap_err().to_string();
+    assert!(
+        refusal.starts_with(
+            "the query pdb|1AB1|A has the Seq-id of the domain database (-rpsdb) sequence 1, \
+             which holds the id or one that the search takes as the same id"
+        ),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("which gives a sequence that the run's domain reports have loaded"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("can show that domain database (-rpsdb) sequence for the query;"));
+    // Review 1 of PS-FQBO3-L, R1-5: where the `Hit`'s ask alone meets the load (the query's own
+    // ask left out), the refusal names the `Hit`'s Seq-align id as a reported sequence's, not as
+    // a query's.
+    assert!(ends_batch_asking(vec![0, 2, 0, 2, 3], None).is_ok());
+    let refusal = ends_batch_asking(vec![0, 1], None).unwrap_err().to_string();
+    let mut label = Vec::new();
+    crate::seqid::label::fasta(dual.alignment_id(), &mut label);
+    let label = String::from_utf8_lossy(&label);
+    assert!(
+        refusal.starts_with(&format!(
+            "the sequence {label} that a query's report shows has the Seq-id of the domain \
+             database (-rpsdb) sequence 1, which holds the id or one that the search takes as the \
+             same id"
+        )),
+        "{refusal}"
+    );
+    assert!(
+        refusal
+            .contains("can show that domain database (-rpsdb) sequence in that sequence's place;"),
+        "{refusal}"
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
@@ -7108,6 +7470,64 @@ fn a_scope_databases_sequence_length_is_that_of_the_sequence_its_lookup_gives() 
             "{name}"
         );
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1112
+/// `ScopeDatabase::holder_beside`: a sequence that holds the id by any of its lines, exactly or as a
+/// weak match (with a name), other than the one shown; `Unsure` without a lookup.
+#[test]
+fn a_scope_database_names_another_sequence_that_holds_an_id() {
+    use HolderBeside::{None as Alone, Sequence};
+    for (name, text, shown, expected) in [
+        ("pdbchain/pdbtitles", "gb|AB700001.1|", Some(0), Alone),
+        ("pdbchain/pdbtitles", "gb|AB700001.1|", None, Sequence(0)),
+        ("pdbchain/pdbtitles", "gb|AB700001.1|ABN", None, Sequence(0)),
+        ("pdbchain/pdbtitles", "gb|AB700002.1|", None, Alone),
+        ("pdbchain/pdbdualdomh", "gb|AB600003.1|", None, Sequence(2)),
+        ("pdbchain/pdbdualdomt", "pdb|1AC1|A", Some(0), Alone),
+        ("pdbchain/pdbdualdomt", "pdb|1AC1|A", None, Sequence(0)),
+    ] {
+        let seqdb = open_protein_db(name);
+        let lookups = ScopeLookups::of(&seqdb);
+        let database = lookups.database(DATABASE_SEQUENCE);
+        assert_eq!(
+            database.holder_beside(&id(text), shown).unwrap(),
+            expected,
+            "{name} {text} {shown:?}"
+        );
+        assert_eq!(
+            db_database(&seqdb).holder_beside(&id(text), shown).unwrap(),
+            HolderBeside::Unsure
+        );
+    }
+}
+
+/// `ScopeDatabase::visit_holders`: each sequence that holds the id but the one shown, until the
+/// visit ends, and `false` without a lookup.
+#[test]
+fn a_scope_database_visits_each_other_sequence_that_holds_an_id() {
+    let seqdb = open_protein_db_list(&["pdbchain/pdbtitlem", "pdbchain/pdbtitlen"]);
+    let lookups = ScopeLookups::of(&seqdb);
+    for (text, shown, ends, expected) in [
+        ("gi|78", None, false, &[0, 1][..]),
+        ("gi|78", None, true, &[0]),
+        ("gi|78", Some(0), false, &[1]),
+        ("gi|77", Some(1), false, &[]),
+    ] {
+        let mut visited = Vec::new();
+        let looked = lookups
+            .database(DATABASE_SEQUENCE)
+            .visit_holders(&id(text), shown, |oid, _| {
+                visited.push(oid);
+                Ok(ends)
+            })
+            .unwrap();
+        assert!(looked);
+        visited.sort_unstable();
+        assert_eq!(visited, expected, "{text} {shown:?} {ends}");
+    }
+    let looked = db_database(&seqdb).visit_holders(&id("gi|78"), None, |_, _| unreachable!());
+    assert!(!looked.unwrap());
 }
 
 // Line RG-XT item X7-6 (DESIGN §3.4, probe p812) and X7-6c: the archive of a `-subject` search, in
@@ -10051,6 +10471,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
                 other_batches: later.then_some(OtherBatches {
                     record,
                     letters: &letters,
+                    load_throws: &|_, _| false,
                     domain: &no_domain,
                 }),
             },
@@ -10179,6 +10600,7 @@ fn check_refuses_a_later_batchs_query_whose_sequence_the_domain_database_loads()
                 other_batches: Some(OtherBatches {
                     record: &whole,
                     letters: &letters,
+                    load_throws: &|_, _| false,
                     domain: &domain,
                 }),
             },
@@ -10282,6 +10704,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
                 other_batches: Some(OtherBatches {
                     record: &other,
                     letters: &letters,
+                    load_throws: &|_, _| false,
                     domain: &no_domain,
                 }),
             },
@@ -10312,6 +10735,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
     let other = Some(OtherBatches {
         record: &whole,
         letters: &stored,
+        load_throws: &|_, _| false,
         domain: &no_domain,
     });
     let lets = |found, batch| {
@@ -10429,6 +10853,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
                 other_batches: other.then_some(OtherBatches {
                     record: &held,
                     letters: &letters,
+                    load_throws: &|_, _| false,
                     domain: &no_domain,
                 }),
             },

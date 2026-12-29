@@ -1,6 +1,11 @@
-use super::*;
-use crate::api::{read_fasta, run_batches, validate};
+use std::io::Write;
+
+use crate::api::{
+    read_fasta, read_input_records, run, run_batches, run_makeblastdb, run_to_file, search_groups,
+    validate, Error, FastaRecord, Inputs, PackedRecords, Program, QueryEnd, Role, Search,
+};
 use crate::lib_child_support;
+use crate::utils::test_dir::TempDir;
 
 /// `count` letters of a fixed random sequence (one per `seed`).
 fn letters(seed: u32, count: usize) -> Vec<u8> {
@@ -81,136 +86,712 @@ fn two_sets() -> [Vec<u8>; 2] {
     [a.concat(), b.concat()]
 }
 
-/// What a search wrote and how it ended.
-#[derive(Debug, PartialEq)]
+/// Two FASTA sets of parts of one sequence, each record longer than 1,100 letters: definition lines
+/// that differ from `>` and their title (white space after `>` and at the end, a control byte), and
+/// a first record of the second set without a definition line.
+fn long_sets() -> [Vec<u8>; 2] {
+    let first = letters(4, 2400);
+    let mut a_first = first[..1900].to_vec();
+    a_first[400..430].fill(b'N');
+    a_first[700..800].make_ascii_lowercase();
+    let a = [
+        record("  c1 two spaces", &a_first),
+        record(
+            "c2 control\u{1}tail  ",
+            &reverse_complement(&first[300..2300]),
+        ),
+    ];
+    let b = [
+        record("", &mutated(&first[100..], 43))[2..].to_vec(),
+        record("\td2 a tab", &mutated(&first[..1500], 31)),
+    ];
+    [a.concat(), b.concat()]
+}
+
+/// Whether the test `test` runs here: in a child process, whose query batches hold 2,000 letters.
+fn in_child(test: &str) -> bool {
+    lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "2000")])
+}
+
+/// What a call wrote and how it ended.
 struct Ran {
     result: Result<(), Error>,
-    report: String,
+    /// The reports with their formats, or the files that the call made with their names.
+    reports: Vec<(String, Vec<u8>)>,
     diagnostics: String,
 }
 
-fn ran(
-    search: impl FnOnce(&mut (dyn Write + Send), &mut (dyn Write + Send)) -> Result<(), Error>,
-) -> Ran {
-    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
-    let result = search(&mut report, &mut diagnostics);
-    let text = |bytes| String::from_utf8(bytes).unwrap();
-    Ran {
-        result,
-        report: text(report),
-        diagnostics: text(diagnostics),
+impl Ran {
+    /// The first report.
+    fn report(&self) -> String {
+        String::from_utf8_lossy(&self.reports[0].1).into_owned()
+    }
+
+    /// Whether the call ended without an error and wrote something to each report.
+    fn has_reports(&self) -> bool {
+        self.result.is_ok() && self.reports.iter().all(|(_, bytes)| !bytes.is_empty())
     }
 }
 
-/// The search of `query` against `subject` through `run` and the records of `read_fasta`.
-fn ran_on_records(search: &Search, query: &[u8], subject: &[u8]) -> Ran {
-    let read = |role, bytes| read_fasta(Program::Blastn, role, bytes).unwrap();
-    let query = read(Role::Query, query);
-    let subject = read(Role::Subject, subject);
-    ran(|report, diagnostics| {
-        let inputs = Inputs::new(&query, &subject);
-        run(search, inputs, &mut [("6", report)], diagnostics)
-    })
+/// For the messages of a failed assertion: the start of each report as text.
+impl std::fmt::Debug for Ran {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}, diagnostics {:?}", self.result, self.diagnostics)?;
+        for (name, bytes) in &self.reports {
+            let start = String::from_utf8_lossy(&bytes[..bytes.len().min(400)]);
+            write!(f, "\nreport {name}, {} bytes: {start:?}", bytes.len())?;
+        }
+        Ok(())
+    }
+}
+
+fn ran(search: &Search, inputs: Inputs<'_>, formats: &[&str]) -> Ran {
+    let mut texts: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut diagnostics = Vec::new();
+    let mut reports: Vec<(&str, &mut (dyn Write + Send))> = formats
+        .iter()
+        .zip(&mut texts)
+        .map(|(format, text)| (*format, text as &mut (dyn Write + Send)))
+        .collect();
+    let result = run(search, inputs, &mut reports, &mut diagnostics);
+    let names = formats.iter().map(|format| format.to_string());
+    Ran {
+        result,
+        reports: names.zip(texts).collect(),
+        diagnostics: String::from_utf8_lossy(&diagnostics).into_owned(),
+    }
+}
+
+/// The call of `run_to_file` in the empty directory `dir`, which it leaves empty: the calls to
+/// compare write to one path, as the master file of outfmt 13 and 14 names its side files.
+fn ran_to_file(search: &Search, inputs: Inputs<'_>, format: &str, dir: &TempDir) -> Ran {
+    let mut diagnostics = Vec::new();
+    let result = run_to_file(search, inputs, format, &dir.join("out"), &mut diagnostics);
+    let files = std::fs::read_dir(dir).unwrap();
+    let mut reports: Vec<_> = files
+        .map(|file| {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            (name, bytes)
+        })
+        .collect();
+    reports.sort();
+    Ran {
+        result,
+        reports,
+        diagnostics: String::from_utf8_lossy(&diagnostics).into_owned(),
+    }
+}
+
+/// Fails where the two calls differ; for a report, with the letters around the first difference.
+fn assert_same(found: &Ran, expected: &Ran, what: &str) {
+    assert_eq!(found.result, expected.result, "{what}");
+    assert_eq!(found.diagnostics, expected.diagnostics, "{what}");
+    let names =
+        |ran: &Ran| -> Vec<String> { ran.reports.iter().map(|(name, _)| name.clone()).collect() };
+    assert_eq!(names(found), names(expected), "{what}");
+    for ((name, found), (_, expected)) in found.reports.iter().zip(&expected.reports) {
+        if found == expected {
+            continue;
+        }
+        let same = found.iter().zip(expected).take_while(|(a, b)| a == b);
+        let at = same.count();
+        let near = |bytes: &[u8]| {
+            let end = bytes.len().min(at + 80);
+            String::from_utf8_lossy(&bytes[at.saturating_sub(80)..end]).into_owned()
+        };
+        panic!(
+            "{what}: report {name} differs at byte {at}:\n{:?}\nin place of\n{:?}",
+            near(found),
+            near(expected)
+        );
+    }
+}
+
+/// One set of records in the forms that a caller can hold.
+struct Held {
+    name: &'static str,
+    query: Vec<FastaRecord>,
+    subject: Vec<FastaRecord>,
+    packed: PackedRecords,
+}
+
+impl Held {
+    /// The records of `read_fasta` for each role, and `PackedRecords::read`.
+    fn read(name: &'static str, fasta: &[u8]) -> Self {
+        let read = |role| read_fasta(Program::Blastn, role, fasta).unwrap();
+        Self {
+            name,
+            query: read(Role::Query),
+            subject: read(Role::Subject),
+            packed: PackedRecords::read(Program::Blastn, fasta).unwrap(),
+        }
+    }
+
+    /// The same set with the caller's `records` after its own.
+    fn and(mut self, name: &'static str, records: &[FastaRecord]) -> Self {
+        self.name = name;
+        self.query.extend_from_slice(records);
+        self.subject.extend_from_slice(records);
+        for record in records {
+            self.packed.push(record.clone()).unwrap();
+        }
+        self
+    }
+
+    /// The caller's `records`, the same for both roles.
+    fn own(name: &'static str, records: &[FastaRecord]) -> Self {
+        Self {
+            name,
+            query: Vec::new(),
+            subject: Vec::new(),
+            packed: PackedRecords::new(),
+        }
+        .and(name, records)
+    }
+
+    fn against<'a>(&'a self, subject: &'a Held) -> Call<'a> {
+        Call {
+            what: format!("{} against {}", self.name, subject.name),
+            records: Inputs::new(&self.query, &subject.subject),
+            packed: Inputs::packed(&self.packed, &subject.packed),
+        }
+    }
+
+    fn against_database<'a>(&'a self, name: &'a str) -> Call<'a> {
+        Call {
+            what: format!("{} against a database", self.name),
+            records: Inputs::database(&self.query, name),
+            packed: Inputs::packed_database(&self.packed, name),
+        }
+    }
+}
+
+/// The inputs of a call as records with their letters and as packed records.
+struct Call<'a> {
+    what: String,
+    records: Inputs<'a>,
+    packed: Inputs<'a>,
+}
+
+impl<'a> Call<'a> {
+    /// Runs a call on the records and on the packed records, fails where they differ, and gives
+    /// the records' one.
+    fn both(
+        &self,
+        argv: &[&str],
+        formats: &[&str],
+        call: impl Fn(&Search, Inputs<'_>) -> Ran,
+    ) -> Ran {
+        let search = validate(Program::Blastn, argv).unwrap();
+        let expected = call(&search, self.records);
+        let found = call(&search, self.packed);
+        let what = format!("{}, {argv:?}, outfmt {formats:?}", self.what);
+        assert_same(&found, &expected, &what);
+        expected
+    }
+
+    /// `run` with `argv`, `threads` and `formats`.
+    fn same(&self, argv: &[&str], threads: &str, formats: &[&str]) -> Ran {
+        let argv = [argv, &["-num_threads", threads]].concat();
+        self.both(&argv, formats, |search, inputs| {
+            ran(search, inputs, formats)
+        })
+    }
+
+    /// `run_to_file` with `argv` and `format` at 4 threads.
+    fn same_files(&self, argv: &[&str], format: &str) -> Ran {
+        let argv = [argv, &["-num_threads", "4"]].concat();
+        let dir = TempDir::unique("packed-files");
+        self.both(&argv, &[format], |search, inputs| {
+            ran_to_file(search, inputs, format, &dir)
+        })
+    }
+
+    /// The same call, both of whose inputs `change` changes.
+    fn with(self, change: impl Fn(Inputs<'a>) -> Inputs<'a>) -> Self {
+        Self {
+            what: self.what,
+            records: change(self.records),
+            packed: change(self.packed),
+        }
+    }
+}
+
+/// Every `-outfmt` number.
+const NUMBERS: [&str; 19] = [
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+    "17", "18",
+];
+
+/// Formats whose columns or fields need the letters or the lengths of the records, each letter
+/// column alone.
+const WITH_COLUMNS: [&str; 9] = [
+    "6 qseqid sseqid qseq",
+    "6 qseqid sseqid sseq",
+    "6 qseqid sseqid btop",
+    "6 qseqid sseqid qlen slen qcovs qcovhsp qcovus",
+    "7 std qseq sseq",
+    "10 std qseq sseq",
+    "17 SQ",
+    "17 SR",
+    "17 SQ SR",
+];
+
+/// One format of each way in which a search holds its query letters.
+const KINDS: [&str; 4] = ["0", "6", "11", "17 SQ SR"];
+
+/// The longest value of the last column of a tabular report without its gaps.
+fn longest_last_column(report: &str) -> usize {
+    let letters = |line: &str| {
+        let value = line.rsplit('\t').next().unwrap_or("");
+        value.bytes().filter(|&letter| letter != b'-').count()
+    };
+    report.lines().map(letters).max().unwrap_or(0)
+}
+
+/// `call` in every format that `run` writes at 4 threads and in `KINDS` at 1 thread, and what
+/// shows that it reaches hits and letters.
+fn assert_every_format(call: &Call<'_>) {
+    for format in NUMBERS.iter().chain(&WITH_COLUMNS) {
+        let ran = call.same(&[], "4", &[*format]);
+        match *format {
+            // Refused by `run`: the side files need the name of a file.
+            "13" | "14" => assert!(ran.result.is_err(), "{ran:?}"),
+            // Without a taxonomy database the organism report may be an error.
+            "18" => {}
+            _ => assert!(ran.has_reports(), "{}, outfmt {format}: {ran:?}", call.what),
+        }
+    }
+    let [pairwise, table, archive, sam] = KINDS.map(|format| call.same(&[], "1", &[format]));
+    assert!(pairwise.report().contains("\nSbjct "));
+    assert!(table.report().lines().count() > 3, "{table:?}");
+    assert!(archive.report().contains("\"DefLine\""));
+    // The archive and the rows hold the letters, and `SQ` adds them.
+    let rows = call.same(&[], "1", &["6 qseqid sseqid qseq"]);
+    assert!(longest_last_column(&rows.report()) > 500, "{rows:?}");
+    assert_ne!(sam.report(), call.same(&[], "1", &["17"]).report());
 }
 
 #[test]
-fn packed_sets_give_the_report_of_the_records_in_both_directions() {
-    let test = "packed_sets_give_the_report_of_the_records_in_both_directions";
-    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "2000")]) {
+fn every_format_gives_the_report_of_the_records() {
+    if !in_child("every_format_gives_the_report_of_the_records") {
         return;
     }
-    let fasta = two_sets();
-    let packed = fasta
-        .each_ref()
-        .map(|bytes| PackedFasta::read(bytes).unwrap());
-    let mut reports = Vec::new();
-    for options in [
-        &["-task", "megablast"][..],
-        &["-task", "blastn"],
-        &["-task", "blastn", "-lcase_masking"],
-    ] {
-        for (query, subject) in [(0, 1), (1, 0)] {
-            for threads in ["1", "4"] {
-                let argv = [options, &["-num_threads", threads]].concat();
-                let search = validate(Program::Blastn, &argv).unwrap();
-                let expected = ran_on_records(&search, &fasta[query], &fasta[subject]);
-                let found = ran(|report, diagnostics| {
-                    run_packed(
-                        &search,
-                        &packed[query],
-                        &packed[subject],
-                        report,
-                        diagnostics,
-                    )
-                });
-                assert_eq!(found, expected, "{argv:?}, query set {query}");
-                assert_eq!(expected.result, Ok(()));
-                assert!(
-                    expected.diagnostics.contains("invalid residues"),
-                    "{expected:?}"
-                );
-                reports.push(expected.report);
+    let [a, b] = two_sets();
+    let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    for call in [a.against(&b), b.against(&a)] {
+        assert_every_format(&call);
+        let table = call.same(&[], "4", &["6"]);
+        // Hits of records without a title in both roles, the reader's messages, several batches.
+        assert!(table.report().contains("Query_"), "{table:?}");
+        assert!(table.report().contains("Subject_"), "{table:?}");
+        assert!(table.diagnostics.contains("invalid residues"), "{table:?}");
+        let search = validate(Program::Blastn, &[]).unwrap();
+        assert!(run_batches(&search, call.records).unwrap().count() > 1);
+    }
+    // One set as the queries and the subjects of a search.
+    for format in ["0", "3", "6", "11"] {
+        assert!(a.against(&a).same(&[], "4", &[format]).has_reports());
+    }
+}
+
+#[test]
+fn every_format_gives_the_files_of_the_records() {
+    if !in_child("every_format_gives_the_files_of_the_records") {
+        return;
+    }
+    let [a, b] = two_sets();
+    let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    for call in [a.against(&b), b.against(&a)] {
+        for format in NUMBERS.into_iter().chain(["17 SQ SR"]) {
+            let ran = call.same_files(&[], format);
+            match format {
+                "13" | "14" => assert!(ran.has_reports() && ran.reports.len() > 2, "{ran:?}"),
+                "18" => {}
+                _ => assert!(ran.has_reports() && ran.reports.len() == 1, "{ran:?}"),
             }
         }
     }
-    // The inputs reach what the test is about: hits of the records without a title in both roles,
-    // the lower case, and several query batches.
-    assert!(reports.iter().all(|report| report.contains("Query_")));
-    assert!(reports.iter().all(|report| report.contains("Subject_")));
-    assert_ne!(reports[4..8], reports[8..12]);
-    let search = validate(Program::Blastn, &[]).unwrap();
-    for (query, subject) in [(0, 1), (1, 0)] {
-        let query = read_fasta(Program::Blastn, Role::Query, &fasta[query]).unwrap();
-        let subject = read_fasta(Program::Blastn, Role::Subject, &fasta[subject]).unwrap();
-        let batches = run_batches(&search, Inputs::new(&query, &subject)).unwrap();
-        assert!(batches.count() > 1);
+}
+
+#[test]
+fn options_give_the_report_of_the_records() {
+    if !in_child("options_give_the_report_of_the_records") {
+        return;
+    }
+    let [a, b] = two_sets();
+    let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    let [c, d] = long_sets();
+    let (c, d) = (Held::read("c", &c), Held::read("d", &d));
+    let calls = [a.against(&b), b.against(&a)];
+    let long_calls = [c.against(&d), d.against(&c)];
+    let query_loc = ["-query_loc", "201-1100"];
+    let subject_loc = ["-subject_loc", "201-1100"];
+    let both = [query_loc, subject_loc].concat();
+    let none: &[&str] = &[];
+    let blastn: &[&str] = &["-task", "blastn"];
+    // The options, the options that they must differ from, and the calls.
+    for (options, other, calls) in [
+        (blastn, none, &calls),
+        (&["-task", "dc-megablast"], none, &calls),
+        (&["-task", "blastn-short"], none, &calls),
+        (&["-task", "blastn", "-lcase_masking"], blastn, &calls),
+        (&["-strand", "plus"], none, &calls),
+        (&["-strand", "minus"], none, &calls),
+        (&["-max_target_seqs", "1"], none, &calls),
+        (&query_loc, none, &long_calls),
+        (&subject_loc, none, &long_calls),
+        (&both, &query_loc, &long_calls),
+    ] {
+        let mut differs = false;
+        for call in calls {
+            for format in KINDS {
+                assert!(
+                    call.same(options, "4", &[format]).has_reports(),
+                    "{}, {options:?}, outfmt {format}",
+                    call.what
+                );
+            }
+            let [table, before] = [options, other].map(|argv| call.same(argv, "1", &["6"]));
+            differs |= table.report() != before.report();
+        }
+        assert!(differs, "{options:?} gives the report of {other:?}");
+    }
+    // Ranges that end past a record or meet one without letters, whatever the search makes of them.
+    for options in [&query_loc[..], &subject_loc, &both] {
+        for call in &calls {
+            for format in KINDS {
+                call.same(options, "4", &[format]);
+            }
+        }
     }
 }
 
 #[test]
-fn packed_sets_without_a_record_end_as_the_records_do() {
-    let [fasta, _] = two_sets();
-    let search = validate(Program::Blastn, &[]).unwrap();
-    for (query, subject) in [(&b""[..], &fasta[..]), (&fasta, b"")] {
-        let expected = ran_on_records(&search, query, subject);
-        let query = PackedFasta::read(query).unwrap();
-        let subject = PackedFasta::read(subject).unwrap();
-        let found =
-            ran(|report, diagnostics| run_packed(&search, &query, &subject, report, diagnostics));
-        assert_eq!(found, expected);
-        assert_eq!(expected.report, "");
+fn the_archive_holds_the_definition_lines_as_read() {
+    if !in_child("the_archive_holds_the_definition_lines_as_read") {
+        return;
+    }
+    let [c, d] = long_sets();
+    let (c, d) = (Held::read("c", &c), Held::read("d", &d));
+    let mut archives = String::new();
+    for call in [c.against(&d), d.against(&c)] {
+        for threads in ["1", "4"] {
+            for format in ["11", "0", "5"] {
+                let ran = call.same(&[], threads, &[format]);
+                assert!(ran.has_reports(), "{ran:?}");
+                if format == "11" {
+                    archives.push_str(&ran.report());
+                }
+            }
+        }
+    }
+    // Lines that the titles do not give.
+    assert!(archives.contains("\">  c1 two spaces\""), "{archives}");
+    assert!(archives.contains("\"c1 two spaces\""), "{archives}");
+    // The first record of `d` is one without a definition line, and it is searched.
+    assert!(d.query[0].title.is_empty());
+    let table = d.against(&c).same(&[], "4", &["6"]);
+    assert!(table.report().contains("Query_1\t"), "{table:?}");
+}
+
+#[test]
+fn several_formats_in_one_call_give_the_reports_of_the_records() {
+    if !in_child("several_formats_in_one_call_give_the_reports_of_the_records") {
+        return;
+    }
+    let [a, b] = two_sets();
+    let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    // Two hit list sizes: two searches of one call.
+    let sizes = ["-num_descriptions", "1", "-num_alignments", "1"];
+    let search = validate(Program::Blastn, &sizes).unwrap();
+    assert_eq!(search_groups(&search.any_subject(), &[0, 6], None).len(), 2);
+    for (options, formats) in [
+        (&[][..], &["6", "0"][..]),
+        (&[], &["0", "6"]),
+        (&[], &["6", "6 qseqid qseq"]),
+        (&[], &["11", "6", "5"]),
+        (&[], &["6", "10", "17 SQ SR"]),
+        (&sizes, &["0", "6"]),
+    ] {
+        for call in [a.against(&b), b.against(&a)] {
+            for threads in ["1", "4"] {
+                let ran = call.same(options, threads, formats);
+                assert!(ran.has_reports(), "{}, {formats:?}: {ran:?}", call.what);
+            }
+        }
     }
 }
 
 #[test]
-fn packed_sets_are_refused_where_the_search_reads_more_than_they_hold() {
-    let set = PackedFasta::read(b">a\nACGT\n").unwrap();
-    for (program, argv, message) in [
+fn a_database_search_gives_the_report_of_the_records() {
+    if !in_child("a_database_search_gives_the_report_of_the_records") {
+        return;
+    }
+    let dir = TempDir::unique("packed-db");
+    let fasta = [
+        record("e1 the first sequence", &mutated(&letters(1, 3000), 37)),
+        record("e2", &reverse_complement(&mutated(&letters(2, 1700), 41))),
+        record("e3", &mutated(&letters(4, 2400), 43)),
+        record("e4", &mutated(&letters(1, 2000), 29)),
+    ];
+    std::fs::write(dir.join("db.fna"), fasta.concat()).unwrap();
+    let [input, database] = ["db.fna", "db"].map(|name| dir.join(name).display().to_string());
+    let argv = ["-in", &input, "-dbtype", "nucl", "-out", &database];
+    run_makeblastdb(
+        &argv,
+        &mut std::io::empty(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let (a, c) = (
+        Held::read("a", &two_sets()[0]),
+        Held::read("c", &long_sets()[0]),
+    );
+    let (short, long) = (a.against_database(&database), c.against_database(&database));
+    assert_every_format(&short);
+    for format in ["13", "14"] {
+        let files = short.same_files(&[], format);
+        assert!(files.has_reports() && files.reports.len() > 2, "{files:?}");
+    }
+    for (call, options) in [
+        (&short, ["-max_target_seqs", "1"]),
+        (&short, ["-filtering_db", &database]),
+        (&long, ["-query_loc", "201-1100"]),
+    ] {
+        for format in KINDS {
+            call.same(&options, "4", &[format]);
+        }
+        let [with, without] = [&options[..], &[]].map(|argv| call.same(argv, "1", &["6"]));
+        assert_eq!(with.result, Ok(()), "{options:?}");
+        assert_ne!(with.report(), without.report(), "{options:?}");
+    }
+}
+
+#[test]
+fn pushed_records_keep_their_ids_in_both_roles() {
+    if !in_child("pushed_records_keep_their_ids_in_both_roles") {
+        return;
+    }
+    let sequence = letters(1, 3000);
+    let mut mixed = sequence[600..2200].to_vec();
+    mixed[200..260].fill(b'N');
+    mixed[500..700].make_ascii_lowercase();
+    mixed[800] = b'-';
+    mixed[900] = b'r';
+    // IDs of the caller, two of them of the form of the generated ones.
+    let own = [
+        FastaRecord::new("frag-1", b"", &sequence[..1500]),
+        FastaRecord::new("Query_17", b"", &reverse_complement(&sequence[700..2900])),
+        FastaRecord::new("Subject_18", b"", &mixed),
+        FastaRecord::new("frag-4", b"named by its title", &sequence[1200..2400]),
+        FastaRecord::new("frag-5", b"", b""),
+    ];
+    let [a, b] = two_sets();
+    // The records of the reader, whose IDs, messages and definition lines a caller can push too.
+    let of_reader = read_fasta(Program::Blastn, Role::Query, &a).unwrap();
+    let b = Held::read("b", &b);
+    for (held, ids) in [
         (
-            Program::Tblastx,
-            &[][..],
-            "packed inputs are for blastn only",
+            Held::own("pushed records", &own),
+            ["frag-1", "Query_17", "Subject_18"],
         ),
         (
-            Program::Blastn,
-            &["-parse_deflines"],
-            "-parse_deflines is not supported with packed inputs",
+            Held::read("read and pushed records", &a).and("read and pushed records", &own),
+            ["frag-1", "Query_17", "Subject_18"],
         ),
         (
-            Program::Blastn,
-            &["-query_loc", "1-3"],
-            "-query_loc is not supported with packed inputs",
-        ),
-        (
-            Program::Blastn,
-            &["-subject_loc", "1-3"],
-            "-subject_loc is not supported with packed inputs",
+            Held::own("pushed records of read_fasta", &of_reader),
+            ["a1", "Query_2", "a4"],
         ),
     ] {
-        let search = validate(program, argv).unwrap();
-        let refused =
-            ran(|report, diagnostics| run_packed(&search, &set, &set, report, diagnostics));
-        assert_eq!(refused.result, Err(Error::Argv(message.into())));
-        assert_eq!((refused.report, refused.diagnostics), Default::default());
+        assert_eq!(held.packed.len(), held.query.len());
+        for call in [held.against(&b), b.against(&held)] {
+            for format in KINDS {
+                let ran = call.same(&[], "4", &[format]);
+                assert!(ran.has_reports(), "{}: {ran:?}", call.what);
+            }
+            let table = call.same(&[], "1", &["6"]).report();
+            for id in ids {
+                assert!(
+                    table.contains(&format!("{id}\t")),
+                    "{}, {id}: {table}",
+                    call.what
+                );
+            }
+        }
+    }
+    // A range, for records of the reader and of the caller in one set.
+    let c = Held::read("c", &long_sets()[0]).and("c and pushed records", &own[..4]);
+    let options = ["-query_loc", "201-1100", "-subject_loc", "201-1100"];
+    for format in KINDS {
+        let ran = c.against(&c).same(&options, "4", &[format]);
+        assert!(ran.has_reports(), "{options:?}: {ran:?}");
+    }
+}
+
+#[test]
+fn a_record_that_cannot_be_packed_is_refused_by_its_id() {
+    let mut set = PackedRecords::default();
+    assert!(set.is_empty());
+    set.push(FastaRecord::new("frag-1", b"", b"ACGTnnRYacgt-"))
+        .unwrap();
+    for letters in [
+        &b"ACGX"[..],
+        b"ACG*",
+        b"AC GT",
+        &[b'A', 0xFF],
+        b"ACGU",
+        b"acgu",
+    ] {
+        let refused = set.push(FastaRecord::new("frag-9", b"", letters));
+        let Err(Error::Input(message)) = &refused else {
+            panic!("{letters:?}: {refused:?}");
+        };
+        let message = String::from_utf8_lossy(message);
+        assert!(message.contains("frag-9"), "{letters:?}: {message}");
+        if letters == b"ACGU" {
+            assert!(message.contains('U'), "{message}");
+        }
+        assert_eq!(set.len(), 1, "a refused record is not in the set");
+    }
+    // A record that holds the ids of its definition line, which packed records do not take.
+    let search = validate(Program::Blastn, &["-parse_deflines"]).unwrap();
+    let read = read_input_records(&search, b">lcl|k1 one\nACGT\n", b">lcl|k2\nACGT\n").unwrap();
+    assert!(read.query[0].believed().is_some());
+    let refused = set.push(read.query[0].clone());
+    let Err(Error::Input(message)) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(String::from_utf8_lossy(message).contains(&read.query[0].local_id));
+    assert_eq!(set.len(), 1);
+    // A copy is a set of its own.
+    let copy = set.clone();
+    set.push(FastaRecord::new("frag-2", b"", b"ACGT")).unwrap();
+    assert_eq!((set.len(), copy.len()), (2, 1));
+    assert!(!copy.is_empty());
+}
+
+#[test]
+fn names_and_the_end_of_the_queries_reach_the_search() {
+    if !in_child("names_and_the_end_of_the_queries_reach_the_search") {
+        return;
+    }
+    let [a, b] = two_sets();
+    // A record that the reader refuses, after the records of `a`.
+    let refused = [&a[..], b">bad\nACGTAC%%%%\n"].concat();
+    let search = validate(Program::Blastn, &[]).unwrap();
+    let read = read_input_records(&search, &refused, &b).unwrap();
+    assert!(matches!(read.query_end, QueryEnd::Error(_)));
+    let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    assert_eq!(read.query.len(), a.query.len());
+    for end in [&QueryEnd::Input, &QueryEnd::BlankLines, &read.query_end] {
+        let call = a.against(&b).with(|inputs| {
+            let inputs = inputs.named("queries.fna", "subjects.fna");
+            inputs.query_end(end).subject_rows(true)
+        });
+        for threads in ["1", "4"] {
+            let [pairwise, table, _] =
+                ["0", "6", "5"].map(|format| call.same(&[], threads, &[format]));
+            assert!(pairwise.report().contains("subjects.fna"), "{pairwise:?}");
+            // The batches before the end are reported.
+            assert!(!table.report().is_empty(), "{end:?}: {table:?}");
+            match end {
+                QueryEnd::Input => assert_eq!(table.result, Ok(())),
+                QueryEnd::BlankLines => {}
+                QueryEnd::Error(_) => assert!(table.result.is_err(), "{table:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn sets_without_a_record_end_as_the_records_do() {
+    let [a, _] = two_sets();
+    let (a, empty) = (Held::read("a", &a), Held::read("no record", b" \n\n"));
+    assert_eq!((empty.packed.len(), empty.packed.is_empty()), (0, true));
+    for (query, subject) in [(&empty, &a), (&a, &empty), (&empty, &empty)] {
+        for end in [&QueryEnd::Input, &QueryEnd::BlankLines] {
+            let call = query.against(subject).with(|inputs| inputs.query_end(end));
+            for format in ["6", "0", "11"] {
+                call.same(&[], "1", &[format]);
+                call.same_files(&[], format);
+            }
+        }
+    }
+    let ended = empty.against(&a).same(&[], "1", &["6"]);
+    assert!(
+        ended.result.is_err() && ended.report().is_empty(),
+        "{ended:?}"
+    );
+}
+
+#[test]
+fn the_reader_gives_the_records_and_the_errors_of_read_fasta() {
+    let [a, b] = two_sets();
+    for fasta in [&a, &b] {
+        let records = read_fasta(Program::Blastn, Role::Subject, fasta).unwrap();
+        let packed = PackedRecords::read(Program::Blastn, fasta).unwrap();
+        assert_eq!(packed.len(), records.len());
+    }
+    let refused = [&a[..], b">bad\nACGTAC%%%%\n"].concat();
+    assert_eq!(
+        PackedRecords::read(Program::Blastn, &refused).unwrap_err(),
+        read_fasta(Program::Blastn, Role::Subject, &refused).unwrap_err()
+    );
+    for program in [
+        Program::Blastp,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+        Program::Psiblast,
+    ] {
+        let refused = PackedRecords::read(program, &a);
+        let Err(Error::Argv(message)) = &refused else {
+            panic!("{program:?}: {refused:?}");
+        };
+        let message = String::from_utf8_lossy(message);
+        assert!(message.contains("blastn"), "{program:?}: {message}");
+    }
+}
+
+#[test]
+fn another_program_and_parse_deflines_are_refused_before_anything_is_written() {
+    let [a, b] = two_sets();
+    let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    let calls = [
+        a.against(&b),
+        // The refusal comes before the search opens its database.
+        a.against_database("tests/no_such_database"),
+    ];
+    let dir = TempDir::unique("packed-refused");
+    for call in &calls {
+        for program in [Program::Tblastx, Program::Blastp] {
+            let search = validate(program, &[]).unwrap();
+            for ran in [
+                ran(&search, call.packed, &["6"]),
+                ran_to_file(&search, call.packed, "6", &dir),
+            ] {
+                let Err(Error::Argv(message)) = &ran.result else {
+                    panic!("{program:?}, {}: {ran:?}", call.what);
+                };
+                let message = String::from_utf8_lossy(message);
+                assert!(message.contains("blastn"), "{program:?}: {message}");
+                assert_eq!(ran.diagnostics, "");
+                // An empty report of `run`, no file of `run_to_file`.
+                assert!(ran
+                    .reports
+                    .iter()
+                    .all(|(name, bytes)| name == "6" && bytes.is_empty()));
+            }
+        }
+        let argv = ["-parse_deflines"];
+        for ran in [call.same(&argv, "1", &["6"]), call.same_files(&argv, "6")] {
+            assert!(matches!(ran.result, Err(Error::Argv(_))), "{ran:?}");
+        }
     }
 }

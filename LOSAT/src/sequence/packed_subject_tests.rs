@@ -184,6 +184,29 @@ fn every_form_is_the_one_made_from_the_letters() {
     }
 }
 
+/// `ascii_into` writes the letters of the record alone into a buffer that held those of another one:
+/// longer records after shorter ones and the reverse, with and without capacity to spare, over the
+/// lengths around the blocks that are unpacked at once (8 and 32 letters).
+#[test]
+fn a_reused_buffer_holds_the_letters_of_the_last_record() {
+    let mut out = Vec::new();
+    for (seed, length) in [
+        5, 300, 0, 31, 32, 33, 7, 1027, 64, 1, 4000, 40, 8, 129, 4001, 3, 0, 2,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for seq in [
+            random_bases(length, seed as u64 + 1),
+            random_letters(length, seed as u64 + 1, 30),
+        ] {
+            let store = PackedNucleotide::from_subject_letters(&seq).expect("IUPAC letters");
+            store.ascii_into(&mut out);
+            assert_eq!(out, seq, "length {length}");
+        }
+    }
+}
+
 /// `blastna_into_par` on a pool writes the bytes of `blastna_into`: every case above, and
 /// subjects of several pieces with runs and intervals across the pieces' ends, every length
 /// remainder, into a buffer that held other bytes.

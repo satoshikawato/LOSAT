@@ -431,7 +431,7 @@ impl ShownIds {
     }
 
     /// Whether the run has read an id of the family `family`.
-    pub(crate) fn has_read(&self, family: &PackedFamily) -> bool {
+    pub(crate) fn has_read_family(&self, family: &PackedFamily) -> bool {
         let noted = self.noted();
         noted.types.contains_key(family) || noted.last.is_some_and(|(last, _)| last == *family)
     }

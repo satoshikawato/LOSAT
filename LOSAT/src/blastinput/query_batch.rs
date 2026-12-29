@@ -4175,10 +4175,10 @@ impl QueryScopes {
     }
 
     /// Whether the run, where it notes its ids, has read one of the family `family`.
-    pub(crate) fn has_read(&self, family: &crate::seqid::mask_handle::PackedFamily) -> bool {
+    pub(crate) fn has_read_family(&self, family: &crate::seqid::mask_handle::PackedFamily) -> bool {
         self.shown
             .as_deref()
-            .is_some_and(|shown| shown.has_read(family))
+            .is_some_and(|shown| shown.has_read_family(family))
     }
 
     /// Whether NCBI makes reports of the run after it drops their query from its scope

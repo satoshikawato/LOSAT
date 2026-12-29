@@ -6713,7 +6713,11 @@ fn refuse_unposted_synonyms(
     dusted: &DustedQueries,
     scopes: &crate::blastinput::query_batch::QueryScopes,
 ) -> anyhow::Result<()> {
-    match dusted.rebound.iter().any(|family| scopes.has_read(family)) {
+    match dusted
+        .rebound
+        .iter()
+        .any(|family| scopes.has_read_family(family))
+    {
         true => scopes.note_shown_otherwise(),
         false => Ok(()),
     }

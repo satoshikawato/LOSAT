@@ -463,8 +463,8 @@ fn blastn_word_7_every_thread_count_matches_one_thread() {
 }
 
 /// An alias of a volume with a megablast index and one without: the sequences of the first have
-/// initial hits that no scan finds and no sequence of the second searched again takes back (the
-/// count of saved hits sizes the next query batch).
+/// initial hits that no scan finds, and no sequence of the second searched again takes back their
+/// gapped extensions.
 #[test]
 fn megablast_partly_indexed_db_every_thread_count_matches_one_thread() {
     let dir = unique_dir("losat-diag-history-index");

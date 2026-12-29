@@ -55,7 +55,9 @@
 //!   searched. The caller maps the error as before (`x_one_thread_error` when the blocks are cut);
 //! - the count of good initial extensions (the next query batch's size) adds up over the blocks
 //!   handed over, each once, as in the rounds: the owner adds none of a block after a sequence of
-//!   negative length, at which NCBI's scan ends (`ScanEnd`); a failed search ends the run.
+//!   negative length, at which NCBI's scan ends (`ScanEnd`); what a sequence searched again at the
+//!   hand-over saved is taken back and counted again (`diag_spec::take_back`); a failed search ends
+//!   the run.
 //!
 //! The window's width and the bytes decide only when a block is claimed, so they change none of
 //! the above.

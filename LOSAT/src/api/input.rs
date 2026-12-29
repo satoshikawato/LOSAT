@@ -238,7 +238,7 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 ///
 /// The records here are plain vectors without the options and the ids of their reading: a search
 /// takes them as read with its own options, and looks for two subject records of one weak family
-/// itself (`subject_pair_scope`). The search's check of those options covers the records of
+/// itself (`subject_pair`). The search's check of those options covers the records of
 /// [`read_input_records`] ([`InputRecords`]), which carry them.
 pub fn read_inputs(
     search: &Search,
@@ -315,7 +315,8 @@ pub struct InputRecords {
     /// With `-parse_deflines`, the ids of both readings (`read_search_inputs`), which the search
     /// of these records keeps as the command line keeps its readers' (`set_id_scope`): it resolves
     /// a query that the scope found as a subject record with other contents, as the command line
-    /// does (line RG-XT item X7-6).
+    /// does (line RG-XT item X7-6). A search of other records than that reading's (`query` and
+    /// `subject` are the caller's to change) reads the ids of its own (`run::check_inputs`).
     pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// The options of the reading of the records (`read_search_inputs`), which a search of them
     /// checks (`run::check_inputs`); none for records that no reading made (`Default`).
@@ -750,16 +751,11 @@ pub fn read_search_inputs(
 }
 
 // No NCBI counterpart: NCBI's reader reads the records of one file.
-/// The scope that a call of the `-subject` records `subjects`, read under `-parse_deflines`,
-/// searches in place of `reading`, the ids of their reading (`None`: the records left them), where
-/// two subjects are of one weak family, as the reader notes them (`IdScope::resolves`); `None`
-/// where no two are. The reader's refusal (`believed::duplicate_id`) of two records of one id,
-/// which two readings may join (`InputRecords::subject`, `Inputs::new`).
-pub(super) fn subject_pair_scope(
-    program: Program,
-    subjects: &[FastaRecord],
-    reading: Option<&crate::seqid::id_scope::IdScope>,
-) -> Result<Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>, Error> {
+/// Whether two of the `-subject` records `subjects` of a call, read under `-parse_deflines`, are of
+/// one weak family, as the reader notes it (`IdScope::note_subject_pair`); the reader's refusal
+/// (`believed::duplicate_id`) of two records of one id. Records of two readings may join either
+/// (`InputRecords::subject`, `Inputs::new`).
+pub(super) fn subject_pair(program: Program, subjects: &[FastaRecord]) -> Result<bool, Error> {
     use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
     let name = program.reader_name();
     let mut seen = SeenIdSet::default();
@@ -768,14 +764,7 @@ pub(super) fn subject_pair_scope(
             return Err(Error::search(&refusal));
         }
     }
-    let paired = seen.weak_pair();
-    let scope = match reading {
-        Some(reading) => reading.for_subjects(paired),
-        None if paired => crate::algorithm::pssm_search::scope_of_subjects(true, subjects)
-            .inspect(crate::seqid::id_scope::IdScope::note_subject_pair),
-        None => None,
-    };
-    Ok(scope.map(std::sync::Arc::new))
+    Ok(seen.weak_pair())
 }
 
 /// Sets the ids of the reading of a search's records (`InputRecords::id_scope`) as the program's
@@ -906,8 +895,8 @@ pub struct Inputs<'a> {
     /// psiblast's PHI-BLAST pattern file, its bytes (`Inputs::phi_pattern`).
     pub(crate) phi_pattern: Option<&'a [u8]>,
     /// The ids of the reading of the records under `-parse_deflines` (`InputRecords::id_scope`),
-    /// which the search keeps (`set_id_scope`); none for records that left their reading
-    /// (`Inputs::new`, `check_inputs`).
+    /// which the search keeps (`set_id_scope`) where the records are that reading's
+    /// (`run::check_inputs`); none for records that left their reading (`Inputs::new`).
     pub(crate) id_scope: Option<&'a std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// Whether the results carry the values of the description table of each subject
     /// (`Inputs::subject_rows`, `Outcome::subject_row`).

@@ -21,8 +21,8 @@ use super::local_blast::{
 };
 use super::parts::Parts;
 use super::run::{
-    check_inputs, query_range_of, run_end, run_local, searched_queries, CountingWriter, Failed,
-    HspRecord, QueryRounds, QueryStats, RunEnd,
+    check_inputs, query_range_of, run_end, run_local, searched_queries, CallParts, CountingWriter,
+    Failed, HspRecord, QueryRounds, QueryStats, RunEnd,
 };
 use super::search::Search;
 use super::start::{CallStart, RunLog};
@@ -232,11 +232,11 @@ pub struct Batches<'a> {
     next_query: usize,
     /// Searched queries (non-skipped) in the batches before `next_query`, numbering `run_scopes`.
     searched_before: usize,
-    /// The end of the query records that the call gives them (`run::CallQueries`: a query of
-    /// records of two readings that the subjects find as a record with other contents), in place
-    /// of their own (`Inputs::query_end`); `None`: their own.
-    call_end: Option<QueryEnd>,
-    /// Whether the end of the query records (`call_end`, `Inputs::query_end`: blank lines or a
+    /// What the call gives in place of the inputs' own (`run::CallQueries`): the end of the query
+    /// records (a query of records of two readings that the subjects find as a record with other
+    /// contents; `Inputs::query_end`) and the scope of the ids (`Inputs::id_scope`).
+    call: CallParts,
+    /// Whether the end of the query records (`CallParts::end`, `Inputs::query_end`: blank lines or a
     /// reader error) is still to come: in the batch that reads past the last record, or in a batch
     /// of its own when the last batch reached its size.
     end_pending: bool,
@@ -322,7 +322,7 @@ pub fn run_batches_written<'a>(
             lengths,
             next_query: 0,
             searched_before: 0,
-            call_end: None,
+            call: Default::default(),
             end_pending: false,
             hsps_before: 0,
             searched_one: false,
@@ -340,8 +340,8 @@ pub fn run_batches_written<'a>(
     let command = start.command_ref();
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive,
     // nor a query-anchored format, so the call makes no copies of the query records; the batches
-    // hold the end that the call gives them (`CallQueries`). A refusal ends the start as it ends
-    // `run`'s (`run::searches`).
+    // hold the end and the scope that the call gives them (`CallQueries`). A refusal ends the
+    // start as it ends `run`'s (`run::searches`).
     let queries = match check_inputs(
         search,
         inputs,
@@ -350,7 +350,7 @@ pub fn run_batches_written<'a>(
         Ok(queries) => queries,
         Err(refusal) => return Err(failed(refusal, start_messages)),
     };
-    let (inputs, call_end) = queries.into_parts(inputs);
+    let (inputs, call) = queries.into_parts(inputs);
     let lengths = query_lengths(inputs);
     // A PSSM query is one batch, whose size NCBI does not read (`BATCH_SIZE`; tblastn_app.cpp:
     // 208-221 reads it for a FASTA query only).
@@ -382,8 +382,8 @@ pub fn run_batches_written<'a>(
         next_query: 0,
         searched_before: 0,
         end_pending: inputs.query_file.is_none()
-            && !call_end.as_ref().unwrap_or(inputs.end()).is_input(),
-        call_end,
+            && !call.end.as_ref().unwrap_or(inputs.end()).is_input(),
+        call,
         hsps_before: 0,
         searched_one: false,
         finished: false,
@@ -596,7 +596,8 @@ impl Batches<'_> {
     ) -> Result<(Batch, bool), Error> {
         let ends_reading = reads_on && range.end == self.lengths.len();
         let batch_query_end = self
-            .call_end
+            .call
+            .end
             .as_ref()
             .or(self.inputs.query_end)
             .filter(|_| ends_reading);
@@ -654,14 +655,18 @@ impl Batches<'_> {
             (None, Vec::new())
         };
         self.searched_before += batch_searched;
+        let call_inputs = Inputs {
+            id_scope: self.call.scope.as_ref().or(self.inputs.id_scope),
+            ..self.inputs
+        };
         let inputs = match self.inputs.query_file {
-            Some(_) => self.inputs,
+            Some(_) => call_inputs,
             None => Inputs {
                 query: viewed_queries
                     .as_deref()
                     .unwrap_or(&self.inputs.query[range.clone()]),
                 query_end: batch_query_end,
-                ..self.inputs
+                ..call_inputs
             },
         };
         let batch_scope = match scope_refusal {

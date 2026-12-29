@@ -3840,8 +3840,8 @@ fn the_subjects_of_two_readings_are_judged_as_one() {
     refused(error, "run_batches");
 }
 
-/// The subjects of one reading that another reading's join (`InputRecords::subject`): the search
-/// keeps the ids of the first reading, and the call judges its subjects as those of one reading.
+/// The subjects of one reading that another reading's join (`InputRecords::subject`): the call
+/// judges its subjects as those of one reading, whatever a call before it judged.
 #[test]
 fn subjects_that_join_a_reading_are_judged_with_it() {
     const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
@@ -3886,9 +3886,125 @@ fn subjects_that_join_a_reading_are_judged_with_it() {
     }
 }
 
+/// Records of two readings in one `InputRecords` (`query` and `subject` are the caller's to
+/// change): each call is the command line's run of the same records in one file each, in every
+/// format, though the ids of the first reading do not hold the records that joined it.
+#[test]
+fn records_that_join_a_reading_run_as_those_of_one_file() {
+    const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
+    let search = validate(Program::Blastp, &["-parse_deflines", "-evalue", "1e-3"]).unwrap();
+    let read = |query: &str, subject: &str| {
+        read_input_records(&search, query.as_bytes(), subject.as_bytes()).unwrap()
+    };
+    let record = |defline: &str, more: &str| format!(">{defline}\n{LETTERS}{more}\n");
+    let run = |inputs: Inputs<'_>, format: &str| {
+        run_collect(&search, inputs, &[format])
+            .map(|outcome| String::from_utf8_lossy(&outcome.reports[0].bytes).into_owned())
+            .map_err(|error| error.to_string())
+    };
+    let batches = |inputs: Inputs<'_>| {
+        run_batches(&search, inputs)
+            .unwrap()
+            .map(|batch| batch.map(|batch| format!("{:?}", batch.hsps)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    };
+    let query = record("gb|AAA00001.1| qtitle", "");
+    let version = record("gb|AAA00001| stitle", "WWHHKKDD");
+    let changed = record("gb|AAA00001.1| qtitle", "WWHHKKDD");
+    let other = record("gb|BBB00002.1| other", "");
+    let more = record("lcl|more unrelated", "KK");
+    let (none, both) = (String::new(), [&*query, &version].concat());
+    // The first reading; the query and the subject records that join it, or take the place of its
+    // own (`true`).
+    let cases = [
+        // The query's copy, and a titled subject that finds the query.
+        ("pair", (&query, &query), (&none, false), (&version, false)),
+        // The same subject without another of its family.
+        ("lone", (&query, &other), (&none, false), (&version, false)),
+        // A query that the subjects of the reading find.
+        ("query", (&more, &both), (&query, true), (&none, false)),
+        // A query that is one record with a subject, joined to and in place of the reading's.
+        ("copy", (&more, &query), (&query, false), (&none, false)),
+        (
+            "copy alone",
+            (&more, &query),
+            (&query, true),
+            (&none, false),
+        ),
+        // A subject of the query's id with other letters in place of the query's copy.
+        (
+            "letters",
+            (&query, &query),
+            (&none, false),
+            (&changed, true),
+        ),
+        // Records of other ids.
+        ("other", (&query, &query), (&more, false), (&more, false)),
+        (
+            "other beside a find",
+            (&query, &version),
+            (&more, false),
+            (&more, false),
+        ),
+    ];
+    for (name, (query, subject), (queries, new_query), (subjects, new_subject)) in cases {
+        let mut records = read(query, subject);
+        let joined = |own: &str, new: bool, more: &str| match new {
+            true => more.to_owned(),
+            false => [own, more].concat(),
+        };
+        if new_query {
+            records.query.clear();
+        }
+        records.query.extend(read(queries, "").query);
+        if new_subject {
+            records.subject.clear();
+        }
+        records.subject.extend(read("", subjects).subject);
+        let whole = read(
+            &joined(query, new_query, queries),
+            &joined(subject, new_subject, subjects),
+        );
+        for format in [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "6 qseqid sseqid slen stitle",
+            "7",
+            "11",
+        ] {
+            let one = run(whole.inputs(), format);
+            if format.starts_with(['0', '6']) {
+                assert!(one.is_ok(), "{name} {format}: {one:?}");
+            }
+            assert_eq!(run(records.inputs(), format), one, "{name} {format}");
+        }
+        assert_eq!(batches(records.inputs()), batches(whole.inputs()), "{name}");
+    }
+
+    // NCBI BLAST+ 2.17.0 shows the subject `gb|AAA00001|` as the query in that run (its letters,
+    // title and length).
+    let mut records = read(&query, &query);
+    records.subject.extend(read("", &version).subject);
+    let table = run(records.inputs(), "6 qseqid sseqid slen").unwrap();
+    assert_eq!(
+        table,
+        "gb|AAA00001.1|\tgb|AAA00001.1|\t50\n".repeat(2),
+        "{table}"
+    );
+    let report = run(records.inputs(), "0").unwrap();
+    assert!(!report.contains("stitle") && !report.contains("Length=58"));
+}
+
 /// All against all of one file whose subjects share a weak key (`x7s7/s_xy.fa`: one name under two
 /// types; `x7s7/v_sn3.fa`: a name with and without an accession, titled): the records run without
-/// the ids of their reading, of one reading and of two, as with them (the command line's run).
+/// the ids of their reading, of one reading and of two, as with them (the command line's run). The
+/// run of `v_sn3.fa` is LOSAT's refusal of its two queries in one scope, in every format.
 #[test]
 fn a_file_against_itself_runs_with_the_subjects_of_one_weak_key() {
     let search = validate(Program::Blastp, &["-parse_deflines", "-evalue", "1e-3"]).unwrap();
@@ -3917,6 +4033,12 @@ fn a_file_against_itself_runs_with_the_subjects_of_one_weak_key() {
             );
             if file.ends_with("s_xy.fa") {
                 assert!(whole.is_ok(), "{file} {format}: {whole:?}");
+            } else {
+                let refusal = whole.expect_err(file);
+                assert!(
+                    refusal.starts_with("two query records have the Seq-id "),
+                    "{file} {format}: {refusal}"
+                );
             }
         }
     }

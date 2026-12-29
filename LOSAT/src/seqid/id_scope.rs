@@ -254,9 +254,10 @@ impl IdScope {
         Self::default()
     }
 
-    /// Whether a record added to this scope was found as another record of the other role
-    /// (`Collision::Differs`), whose finds the search resolves (`resolves`); none in an ordinary
-    /// run.
+    /// Whether a record added to this scope was, or may be, found as another record of the other
+    /// role (`Collision::other`: `Differs`, or `SharedAndFound`, also where no subject finds the
+    /// query, as in a file against itself), whose finds the search resolves (`resolves`); none in
+    /// an ordinary run.
     pub fn differs(&self) -> bool {
         self.lock().differs
     }
@@ -264,6 +265,57 @@ impl IdScope {
     /// Notes that two subjects read are of one weak family (`believed::duplicate_id`).
     pub(crate) fn note_subject_pair(&self) {
         self.lock().subject_pair = true;
+    }
+
+    /// Whether two subjects of one weak family were noted (`note_subject_pair`).
+    pub(crate) fn has_subject_pair(&self) -> bool {
+        self.lock().subject_pair
+    }
+
+    /// Whether the scope would answer as it does now after the records of `records` were added to
+    /// it, adding nothing: the records of a call that carries the scope of a reading are of that
+    /// reading (`api::run::check_inputs`). A record is the role `query` or a subject, its ids, and
+    /// its mark. Each of its ids is one that a record of its role has (`scope_keys`), with every
+    /// key that the other role's lookups ask of it (`weak_keys`, `kind_keys`: `gb|X.1|LOCN` is not
+    /// held where `gb|X.1|` is); and where a record of the other role has the id too, which the
+    /// marks tell apart or not (`met`), the mark is that of the record added. Only then is the mark
+    /// asked, which reads the record's letters. One lock for all the records.
+    pub(crate) fn holds<'a, M: FnOnce() -> Option<RecordMark>>(
+        &self,
+        records: impl Iterator<Item = (bool, &'a [ParsedSeqId], M)>,
+    ) -> bool {
+        let scope = self.lock();
+        let [queries, subjects] = &scope.roles;
+        let (mut keys, mut weak) = (Vec::new(), Vec::new());
+        for (query, ids, mark) in records {
+            let (own, other) = if query {
+                (queries, subjects)
+            } else {
+                (subjects, queries)
+            };
+            let mut mark = Some(mark);
+            let mut marked = None;
+            for id in ids {
+                Self::keys_of(id, query, (&mut keys, &mut weak));
+                if !weak.iter().all(|key| own.weak.contains(key)) {
+                    return false;
+                }
+                for key in &keys {
+                    let Some(added) = own.own.get(key) else {
+                        return false;
+                    };
+                    if other.own.contains_key(key) {
+                        if let Some(mark) = mark.take() {
+                            marked = mark();
+                        }
+                        if marked != *added {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Whether the search asks `query_batch::SubjectFinds::resolve`: a record was found as another
@@ -281,20 +333,6 @@ impl IdScope {
     ) -> Option<&SubjectPairs> {
         let paired = self.lock().subject_pair;
         paired.then(|| self.pairs.get_or_init(|| SubjectPairs::of(subjects)))
-    }
-
-    /// The scope of a call that searches the ids of this one with other subjects than their
-    /// reading's, or may: a copy, which judges the pairs of the call's subjects itself, with the
-    /// pair noted where they hold one (`paired`); `None` where neither notes one.
-    pub(crate) fn for_subjects(&self, paired: bool) -> Option<Self> {
-        if !paired && !self.lock().subject_pair {
-            return None;
-        }
-        let copy = self.copy();
-        if paired {
-            copy.note_subject_pair();
-        }
-        Some(copy)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Records> {

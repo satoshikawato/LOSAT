@@ -2507,11 +2507,12 @@ fn a_query_that_copies_one_subject_is_found_for_another() {
     }
 }
 
-/// The scope of a call whose subjects are not its reading's (`IdScope::for_subjects`): a copy that
-/// judges the pairs of the call's subjects, whatever an earlier call judged.
+/// Which records are of the reading of a scope (`IdScope::holds`): each id, with all that the
+/// other role's lookups ask of it, is one that a record of the role has; and where the other role
+/// has the id too, the mark is that record's, asked for such a record alone.
 #[test]
-fn a_call_with_other_subjects_judges_its_own_pairs() {
-    use super::id_scope::IdScope;
+fn a_scope_holds_the_records_of_its_reading() {
+    use super::id_scope::{IdScope, RecordMark};
     let ids = |text: &str| -> Vec<ParsedSeqId> {
         super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
             .expect("the ids")
@@ -2519,19 +2520,38 @@ fn a_call_with_other_subjects_judges_its_own_pairs() {
             .flatten()
             .collect()
     };
-    let subjects = [ids("gb|LOCUSV|"), ids("gb|LOCUSV.1|")];
-    let refused = |scope: &IdScope, count: usize| {
-        let subjects = subjects[..count].iter().map(|ids| (&ids[..], false));
-        let pairs = scope.subject_pairs(subjects).expect("a noted pair");
-        pairs.untitled_refusal("BLASTP").is_some()
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let scope = IdScope::new();
+    scope.add_record(&ids("gb|AAA00001.1|"), mark(b"MKV"), "subject");
+    scope.add_record(&ids("gi|6|gb|AAA00002.1|"), mark(b"MKV"), "subject");
+    scope.add_record(&ids("gb|AAA00001.1|"), mark(b"MKV"), "query");
+    scope.add_record(&ids("lcl|q"), None, "query");
+    let holds = |query: bool, id: &str, letters: Option<&[u8]>| {
+        let ids = ids(id);
+        let mark = || mark(letters.expect("no mark is asked"));
+        scope.holds(std::iter::once((query, ids.as_slice(), mark)))
     };
-    let reading = IdScope::new();
-    assert!(reading.for_subjects(false).is_none());
-    let joined = reading.for_subjects(true).expect("the call's pair");
-    assert!(refused(&joined, 2) && !reading.resolves());
-    // The records of `joined`, less the second.
-    let less = joined.for_subjects(false).expect("a scope of its own");
-    assert!(!refused(&less, 1));
+    // A record of both roles, by its mark.
+    for query in [true, false] {
+        assert!(holds(query, "gb|AAA00001.1|", Some(b"MKV")));
+        assert!(!holds(query, "gb|AAA00001.1|", Some(b"MKW")));
+    }
+    // A record of one role, whatever its letters.
+    assert!(holds(false, "gi|6|gb|AAA00002.1|", None));
+    assert!(holds(true, "lcl|q", None));
+    // Of the other role, of no reading, one id of two, and one accession with a name.
+    for (query, id) in [
+        (true, "gi|6|gb|AAA00002.1|"),
+        (false, "lcl|q"),
+        (false, "gb|AAA00001|"),
+        (false, "gi|7|gb|AAA00002.1|"),
+        (false, "gb|AAA00002.1|LOCN"),
+        (true, "gb|AAA00001.1|LOCN"),
+    ] {
+        assert!(!holds(query, id, None), "{id}");
+    }
+    // The question adds nothing.
+    assert!(!holds(false, "gb|AAA00001|", None) && !scope.differs());
 }
 
 /// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a

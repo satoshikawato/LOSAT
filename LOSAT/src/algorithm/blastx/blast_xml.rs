@@ -1268,7 +1268,7 @@ pub(super) fn prescan_queries(
 /// judges them (the command line's one format, which fails the run; a library call's formats,
 /// held apart from the call's, `query_bioseq::HeldRefusals`).
 pub(super) type SubjectScan<'a> = Option<(
-    &'a crate::seqid::id_scope::IdScope,
+    &'a std::sync::Arc<crate::seqid::id_scope::IdScope>,
     &'a super::native::SubjectRecords<'a>,
     &'a mut dyn crate::report::query_bioseq::FormatRefusals,
 )>;
@@ -1369,7 +1369,7 @@ pub(super) fn scan_queries(
         }
         if let Some(scopes) = query_scopes.as_mut() {
             let ordered = super::input::scope_records(batch);
-            let added = scopes.add_batch_records(
+            let mut added = scopes.add_batch_records(
                 ordered
                     .iter()
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
@@ -1389,6 +1389,7 @@ pub(super) fn scan_queries(
                 {
                     anyhow::bail!("LOSAT refuses this batch");
                 }
+                added = subjects.refuse_shown(added, refusals)?;
             }
             inputs += ordered.len();
             if let Err(error) = added {

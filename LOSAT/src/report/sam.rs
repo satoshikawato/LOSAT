@@ -64,15 +64,20 @@ impl SamSpec {
 /// `eGetId_ForceAcc` finds (`db_subject::forced_accession`).
 ///
 /// The Seq-id is the one of the alignment's own Seq-loc (`FastaRecord::seq_loc_believed`): a
-/// repeated query is named by its own record's id, not the earlier record's that the scope finds
-/// (line RG-XT item X7-2c, R7a defect A).
+/// repeated query is named by its own record's id where that is an accession with a version (line
+/// RG-XT item X7-2c, R7a defect A), else from the ids of the Bioseq that the scope finds for it,
+/// the earlier record's (`gi|7|gb|X.1|` for `gi|7|`; item qloc-ownid).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132, :133-142
 pub fn fasta_sam_id(record: &crate::blastinput::fasta_reader::FastaRecord) -> SeqId<'_> {
     match record.seq_loc_believed() {
-        Some(ids) => SeqId::Db(crate::report::db_subject::forced_accession(
-            &ids.best, &ids.ids,
-        )),
+        Some(own) => {
+            let bioseq = record.scope_believed().unwrap_or(own);
+            SeqId::Db(crate::report::db_subject::forced_accession(
+                &own.best,
+                &bioseq.ids,
+            ))
+        }
         None => SeqId::Local(&record.local_id),
     }
 }
@@ -386,9 +391,30 @@ pub trait SamLetters {
 /// (`tblastx::sam::write_tblastx_sam`) read of the scope's finds (line RG item X7-2b).
 pub(crate) struct SamFinds<'a, 's> {
     /// The query Bioseq that NCBI's scope finds for a reported database sequence or `-subject`
-    /// record, by the call's query and the subject's index (`report::query_bioseq::FoundFrom::of`
-    /// of the ordinal id, or of the subject index: `record_reference`).
-    pub of: &'a dyn Fn(usize, usize) -> Option<&'s crate::report::shown_bioseq::FoundBioseq>,
+    /// record, by the call's query and the subject's index
+    /// (`report::query_bioseq::FoundFrom::row_query` of the ordinal id, or of the subject index:
+    /// `record_reference`): by the Seq-align id, or by the id that SAM names the sequence by.
+    pub of: &'a dyn Fn(usize, usize) -> Option<crate::report::query_bioseq::ShownQuery<'s>>,
+}
+
+/// The key of the reference of a subject whose own is `key` ([`record_reference`],
+/// [`database_reference`]) and for which SAM's records write the query `shown`: where the scope
+/// finds that query by the id that SAM names the subject by, the reference is that query's Bioseq
+/// (`m_KnownRefSeqs`) under the subject's own id.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
+pub(crate) fn row_key<'a>(
+    key: SamKey<'a>,
+    shown: Option<crate::report::query_bioseq::ShownQuery<'_>>,
+) -> SamKey<'a> {
+    use crate::report::query_bioseq::ShownQuery;
+    match (key, shown) {
+        (SamKey::Own(number), Some(ShownQuery::Described(bioseq))) => SamKey::Found {
+            bioseq: std::ptr::from_ref(bioseq) as usize,
+            own_number: Some(number),
+        },
+        _ => key,
+    }
 }
 
 /// The letters of a query's SAM records where the scope finds a query for some of its subjects:

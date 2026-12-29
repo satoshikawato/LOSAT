@@ -464,11 +464,19 @@ pub struct BlastpArgs {
     // starts there (`api::run_batches`): a query's `Query_N` in the messages. 0 on the command
     // line, whose records are the whole input.
     pub first_query_ordinal: usize,
+    /// Whether these records are one query batch of a run (`api::run_batches`), which a later
+    /// batch may follow: the search notes what its prefetch loads for it (`SeqDb::note_prefetch`).
+    /// No argument of the command line sets this, as no later call of its run asks: BLASTP reads
+    /// all its titles in one call, or in the calls of the block search, which takes no database
+    /// with a title that posts (`database::x_titles_allow_blocks` and its siblings), and the search
+    /// again of the batches before a failed one starts the models of NCBI's caches again
+    /// (`BlastpDatabase::restart_taxonomy`).
+    pub(crate) one_query_batch: bool,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
-    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// (`BatchScope::refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
     /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
-    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    /// (`BatchScope::repeats`). `None` on the command line. Not a public option.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// psiblast's PSSM options (`-save_pssm_after_last_round`, `-save_each_pssm`,
     /// `-out_ascii_pssm`, `-pseudocount`); `None` for blastp.
@@ -598,6 +606,7 @@ impl BlastpArgs {
             gap_trigger: Default::default(),
             sum_stats: Default::default(),
             first_query_ordinal: Default::default(),
+            one_query_batch: Default::default(),
             batch_scope: Default::default(),
             psiblast_pssm: Default::default(),
             rps: Default::default(),
@@ -813,6 +822,8 @@ pub struct ResolvedBlastpArgs {
     pub inclusion_ethresh: f64,
     /// `BlastpArgs::first_query_ordinal`.
     pub first_query_ordinal: usize,
+    /// `BlastpArgs::one_query_batch`.
+    pub(crate) one_query_batch: bool,
     /// `BlastpArgs::batch_scope`.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
@@ -1858,6 +1869,7 @@ impl BlastpArgs {
             archive_share: None,
             strategy: self.strategy.clone(),
             first_query_ordinal: self.first_query_ordinal,
+            one_query_batch: self.one_query_batch,
             batch_scope: self.batch_scope.clone(),
             subject_finds: None,
             id_scope: self.id_scope.clone(),

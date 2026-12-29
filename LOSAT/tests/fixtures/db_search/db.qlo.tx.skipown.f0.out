@@ -1,0 +1,133 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= kcz2 long rec
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+kco1 short own                                                        293     3e-83  1
+
+
+>kco1 short own
+Length=5
+
+ Score = 293 bits (634),  Expect = 3e-83
+ Identities = 0/110 (0%), Positives = 0/110 (0%), Gaps = 0/110 (0%)
+ Frame = +1/+1
+
+Query  31   SNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKH  210
+                                                                        
+Sbjct  31   ------------------------------------------------------------  210
+
+Query  211  WYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  360
+                                                              
+Sbjct  211  --------------------------------------------------  360
+
+
+ Score = 268 bits (579),  Expect = 1e-75
+ Identities = 0/110 (0%), Positives = 0/110 (0%), Gaps = 0/110 (0%)
+ Frame = -1
+
+Query  360  PSHFDHDSQRVHVSDVHTFVDRRTRSQTVTFLFNLAQTPRVVTENVHRVPVFLPDNATED  181
+                                                                        
+Sbjct  360  ------------------------------------------------------------  181
+
+Query  180  PRADSGEVFPTHFVETVNSVGVSHTGTVPTAQGRTVHRETGVVFGSDTVR  31
+                                                              
+Sbjct  180  --------------------------------------------------  31
+
+
+ Score = 263 bits (568),  Expect = 4e-74
+ Identities = 0/109 (0%), Positives = 0/109 (0%), Gaps = 0/109 (0%)
+ Frame = -2/-1
+
+Query  359  QAILIMIASGCMSAMCIPS*IEERGARRSRFCLTWHRPHGLLRKTFIEYQCFCQITQPKI  180
+                                                                        
+Sbjct  359  ------------------------------------------------------------  180
+
+Query  179  QEQIAVKYSQRIS*KPLTALVSAIPVPYQPHRVGPYIEKRVWSSVAIPL  33
+                                                             
+Sbjct  179  -------------------------------------------------  33
+
+
+ Score = 118 bits (253),  Expect(2) = 5e-54
+ Identities = 0/49 (0%), Positives = 0/49 (0%), Gaps = 0/49 (0%)
+ Frame = +3/+3
+
+Query  213  VLYERFP*QPVGSVPG*TET*PSGSAFFYLRRYAHR*HAPAGYHDQNGL  359
+                                                             
+Sbjct  213  -------------------------------------------------  359
+
+
+ Score = 97.3 bits (206),  Expect(2) = 5e-54
+ Identities = 0/39 (0%), Positives = 0/39 (0%), Gaps = 0/39 (0%)
+ Frame = +3/+3
+
+Query  33   *RYRYRRPHPFLYVRSDPVRLVRYRYG*HQRC*RFLRNA  149
+                                                   
+Sbjct  33   ---------------------------------------  149
+
+
+ Score = 107 bits (229),  Expect(2) = 4e-53
+ Identities = 0/44 (0%), Positives = 0/44 (0%), Gaps = 0/44 (0%)
+ Frame = -3/+1
+
+Query  358  KPF*S**PAGACQRCAYLRR*KNAEPDGHVSV*PGTDPTGCYGK  227
+                                                        
+Sbjct  358  --------------------------------------------  227
+
+
+ Score = 105 bits (223),  Expect(2) = 4e-53
+ Identities = 0/42 (0%), Positives = 0/42 (0%), Gaps = 0/42 (0%)
+ Frame = -3/+1
+
+Query  157  IPNAFRRNR*QRWCQPYRYRTNRTGSDRT*RNGCGLR*RYR*  32
+                                                      
+Sbjct  157  ------------------------------------------  32
+
+
+ Score = 181 bits (389),  Expect = 2e-49
+ Identities = 0/109 (0%), Positives = 0/109 (0%), Gaps = 0/109 (0%)
+ Frame = +2/+2
+
+Query  32   LTVSLPKTTPVSLCTVRPCAVGtvpvwltptlltvstKCVGNTsplsalgssvalsgRNT  211
+                                                                        
+Sbjct  32   ------------------------------------------------------------  211
+
+Query  212  GTL*TFSVTTRGVCARLNRNVTVWLRVLLSTKVCTSLTCTRWLS*SKWL  358
+                                                             
+Sbjct  212  -------------------------------------------------  358
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 320580
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

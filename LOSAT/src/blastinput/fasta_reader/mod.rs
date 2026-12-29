@@ -310,6 +310,39 @@ impl RecordSource {
         }
     }
 
+    /// Marks a repeated query's own ids where NCBI keeps them apart from the earlier record's that
+    /// `believed` holds (`BelievedIds::apart`), as `mark` says of the two records' contents; a record
+    /// already marked, whose contents are the earlier one's now, keeps its mark.
+    pub(crate) fn mark_apart(&mut self, mark: believed::Apart) {
+        let (apart, gi) = match (self.own_ids(), self.believed.as_deref()) {
+            (Some(Some(own)), Some(first)) => (own.is_apart_from(first), own.gi != first.gi),
+            _ => (false, false),
+        };
+        let mark = match mark {
+            believed::Apart::Yes(unlike) => believed::Apart::Yes(unlike.with_gi(gi)),
+            believed::Apart::No => mark,
+        };
+        let uncut = self.uncut.as_mut().filter(|_| apart);
+        if let Some(Some(own)) = uncut.and_then(|uncut| {
+            let uncut = std::sync::Arc::make_mut(uncut);
+            uncut.own_ids.as_mut()
+        }) {
+            if own.apart == believed::Apart::No {
+                std::sync::Arc::make_mut(own).apart = mark;
+            }
+        }
+    }
+
+    /// The Seq-ids of the Bioseq that NCBI's scope holds of the record: `believed`, or a repeated
+    /// query's own where NCBI keeps them apart (`BelievedIds::apart`), whose title and letters the
+    /// record does not hold.
+    pub(crate) fn scope_believed(&self) -> Option<&believed::BelievedIds> {
+        match self.own_ids() {
+            Some(Some(own)) if own.apart != believed::Apart::No => Some(own),
+            _ => self.believed.as_deref(),
+        }
+    }
+
     /// The `uncut` of the record cut from the one of this source, whose letters are `letters`:
     /// the kept whole letters, else `letters`, with a repeated query's own ids.
     fn kept_whole(&self, letters: &[u8]) -> std::sync::Arc<UncutSource> {
@@ -370,6 +403,12 @@ impl FastaRecord {
             Some(own) => own.filter(|ids| ids.shown),
             None => self.believed(),
         }
+    }
+
+    /// The Seq-ids of the Bioseq that NCBI's scope holds of the record
+    /// (`RecordSource::scope_believed`), `None` as for `believed`.
+    pub(crate) fn scope_believed(&self) -> Option<&believed::BelievedIds> {
+        (self.source.as_deref()?.scope_believed()).filter(|ids| ids.shown)
     }
 
     /// `believed`, shared (for a reader of the records that does not hold them:
@@ -516,6 +555,39 @@ impl FastaRecord {
             .unwrap_or(&self.sequence)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-466
+    /// The letters of the Bioseq that NCBI's scope holds for the record, which a lookup of one of
+    /// its ids finds: where a range cut the record (`cut`, `cut_in_place`: a source of the length
+    /// before the cut), the whole record's (`archive_letters`; NCBI's reader adds the whole record
+    /// to its scope and searches the interval of its location), else the letters as held.
+    pub fn scope_letters(&self) -> &[u8] {
+        if self.range_cut() {
+            self.archive_letters()
+        } else {
+            &self.sequence
+        }
+    }
+
+    /// Whether a range cut the record (`cut`, `cut_in_place`): its source keeps the length before
+    /// the cut.
+    pub fn range_cut(&self) -> bool {
+        self.source
+            .as_deref()
+            .is_some_and(|source| source.uncut_length > 0)
+    }
+
+    /// Where the letters that are searched, `searched` in number, lie in the record.
+    pub(crate) fn placement(
+        &self,
+        searched: usize,
+    ) -> crate::blastinput::seq_range::RecordPlacement {
+        let cut = self.source.as_deref().filter(|_| self.range_cut());
+        crate::blastinput::seq_range::RecordPlacement {
+            offset: cut.map_or(0, |source| source.cut_from as usize),
+            length: cut.map_or(searched, |source| source.uncut_length as usize),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874 (the reader's mask of
     // the record's own lower-case letters)
     /// The lower-case runs `[from, to]` of the record's own letters (whole record, record
@@ -639,11 +711,11 @@ impl<'a> RecordNames<'a> {
         query_id_of(self.local_id.as_bytes(), self.believed)
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:533-543
-    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`): that
-    /// of its Seq-loc (`seq_loc`), for a repeated query its own
-    /// (`dbj|A1.1|` after `gi|7|dbj|A1.1|`: `A1`), beside the title of the earlier record that the
-    /// scope finds for it.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:532-543
+    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`):
+    /// `GetSeqIdString()` of its Seq-loc's id (`seq_loc`), so a repeated query's own, beside the
+    /// title of the earlier record that the scope finds for it (NCBI BLAST+ 2.17.0:
+    /// `>gi|1|gb|KCW91004| t0`, then `>gb|KCW91004| t1` read past its end: `KCW91004 t0: ...`).
     pub fn warning_id(self) -> &'a [u8] {
         match self.seq_loc {
             Some(ids) => &ids.warning_id,

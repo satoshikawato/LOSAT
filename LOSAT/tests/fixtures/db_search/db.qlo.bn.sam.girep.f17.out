@@ -1,0 +1,5 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:AAQ00004.1	LN:260
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/env_blast/bin/blastn -db tests/db_search/qlo/sn_sevd -query tests/db_search/qlo/qnn_girep.fna -evalue 1e-10 -parse_deflines -query_loc 21-180 -outfmt 17 -num_threads 1 	PN:blastn
+AAQ00004.1	0	AAQ00004.1	21	255	20H160M80H	*	0	0	*	*	AS:i:160	EV:f:3.69349e-85	NM:i:0	PI:f:100.00	BS:f:296.584
+AAQ00004.1	0	AAQ00004.1	21	255	20H160M80H	*	0	0	*	*	AS:i:160	EV:f:3.69349e-85	NM:i:0	PI:f:100.00	BS:f:296.584

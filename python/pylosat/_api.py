@@ -477,6 +477,9 @@ class Batches(Iterator[Batch]):
     `diagnostics_bytes`; the batches before hold theirs in `Batch.diagnostics_bytes`, so that the
     call's diagnostics up to the failure are `b"".join(b.diagnostics_bytes for b in seen) +
     error.diagnostics_bytes`. The GIL is released while a batch runs.
+
+    Between two steps the search keeps its database open, until the last batch, a failure or the end
+    of this object.
     """
 
     def __init__(self, running: _pylosat.Batches) -> None:

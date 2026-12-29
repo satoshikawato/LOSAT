@@ -1044,32 +1044,39 @@ fn a_found_subject_reads_the_found_query_letters() {
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-142
 /// SAM names a repeat's view by its own Seq-loc id (`FastaRecord::seq_loc_believed`), not the earlier
 /// record's that its scope finds (`believed`; line RG-XT item X7-2c, R7a defect A, RG-KB 7e review
-/// M1): `@SQ SN` and RNAME of the repeat are its own accession.
+/// M1): `@SQ SN` and RNAME of the repeat are its own accession. An id that is none is looked up in
+/// the scope's Bioseq, the earlier record's (NCBI BLAST+ 2.17.0, probe dl2 293 of `d.plan` of
+/// h/lead149/PPOY).
 #[test]
 fn a_repeats_view_is_named_by_its_own_seq_loc_id() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
-    let fasta: &[u8] = b">gb|AB000001.1| a\nACGTACGT\n>ref|NM_000001.1| b\nACGTACGT\n";
-    let mut records = read_all(
-        &mut FastaInputSource::from_bytes(fasta, config),
-        &mut |_| Ok(()),
-    )
-    .unwrap();
-    let mut view = records.pop().unwrap();
-    let first = records.pop().unwrap();
-    crate::blastinput::query_batch::RepeatQuery {
-        past_end: None,
-        first_input: 0,
-        first_length: 8,
-    }
-    .set_up_view(&mut view, &first, false);
     let name = |record: &crate::blastinput::fasta_reader::FastaRecord| {
         let mut out = Vec::new();
         fasta_sam_id(record).sam_name(&mut out);
         String::from_utf8(out).unwrap()
     };
-    assert_eq!(name(&view), "NM_000001.1");
-    assert_eq!(name(&first), "AB000001.1");
+    for (ids, view_name) in [
+        (["gb|AB000001.1|", "ref|NM_000001.1|"], "NM_000001.1"),
+        (["gi|7|gb|AB000001.1|", "gi|7|"], "AB000001.1"),
+    ] {
+        let fasta = ids.map(|id| format!(">{id} q\nACGTACGT\n")).concat();
+        let mut records = read_all(
+            &mut FastaInputSource::from_bytes(fasta.as_bytes(), config),
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        let mut view = records.pop().unwrap();
+        let first = records.pop().unwrap();
+        crate::blastinput::query_batch::RepeatQuery {
+            past_end: None,
+            first_input: 0,
+            first_length: 8,
+        }
+        .set_up_view(&mut view, &first, false);
+        assert_eq!(name(&view), view_name);
+        assert_eq!(name(&first), "AB000001.1");
+    }
     // A record that is no repeat, and one without `-parse_deflines`, keep the names they had.
     let plain = crate::blastinput::fasta_reader::FastaRecord::new("Query_1", b"a", b"ACGT");
     assert_eq!(name(&plain), "Query_1");

@@ -2388,7 +2388,8 @@ fn blastx_group(
 // The query's row where the query repeats the Seq-id of an earlier, longer record: the query's
 // record holds its own interval of that record's Bioseq, and the positions past it (of the subject
 // that is the same Bioseq, `Hsps::set_query_bioseq`) are read from the Bioseq that the scope finds
-// for that subject. Without such a subject the row ends with the query's letters.
+// for that subject. Without such a subject the row ends with the query's letters. So are the
+// positions before the interval that `-query_loc` searches (here the second and third letters).
 #[test]
 fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
     struct Repeat;
@@ -2397,7 +2398,8 @@ fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
             s_idx == 1
         }
         fn query_letters(&self, _q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
-            out.extend(b"MKV".iter().take(to as usize + 1).skip(from as usize));
+            let interval = crate::report::row_letters::QueryLetters::new(b"KV", None);
+            query_record_letters(interval, 1, from, to, out);
         }
         fn subject_letters(&self, _: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
             assert_eq!(s_idx, 1);
@@ -2425,8 +2427,62 @@ fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
         of_query.letters(SeqKey::Query, from, to, &mut out);
         String::from_utf8(out).unwrap()
     };
+    assert_eq!(row(Some(1), 1, 2), "row KV");
     assert_eq!(row(Some(1), 0, 2), "row MKV");
     assert_eq!(row(Some(1), 1, 4), "row KVLA");
     assert_eq!(row(Some(1), 3, 4), "row LA");
     assert_eq!(row(None, 1, 4), "row KV");
+    assert_eq!(row(None, 0, 1), "row ");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:174-262
+// Line RG-XT item qloc-ownid: the query and a sequence that NCBI's scope finds as it are one Bioseq,
+// of which `CAlnMix` keeps one Seq-id, so a mask of the query is on its row whichever of the
+// Bioseq's ids the two were aligned by (`gi|77|gb|X.1|` and `gb|X.1|`; NCBI BLAST+ 2.17.0, `ordm.py`
+// of h/lead149/QLV: TBLASTN's outfmt 1 to 4).
+#[test]
+fn the_rows_of_the_querys_own_bioseq_have_its_id() {
+    use crate::report::seqid::SeqId;
+    use crate::seqid::model::ParsedSeqId;
+    struct Section {
+        query: ParsedSeqId,
+        subjects: [ParsedSeqId; 3],
+    }
+    impl ReportSequences for Section {
+        fn subject_is_query(&self, _q_idx: usize, s_idx: u32) -> bool {
+            s_idx == 1
+        }
+        fn query_letters(&self, _: usize, _: u64, _: u64, _: &mut Vec<u8>) {}
+        fn subject_letters(&self, _: usize, _: u32, _: u64, _: u64, _: &mut Vec<u8>) {}
+        fn query_label(&self, _q_idx: usize, _out: &mut Vec<u8>) {}
+        fn subject_label(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<u8>) {}
+        fn query_masks(&self, _q_idx: usize, _out: &mut Vec<Mask>) {}
+        fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
+        fn query_seq_id(&self, _q_idx: usize) -> SeqId<'_> {
+            SeqId::Db(&self.query)
+        }
+        fn subject_seq_id(&self, s_idx: u32) -> SeqId<'_> {
+            SeqId::Db(&self.subjects[s_idx as usize])
+        }
+    }
+    let id = |text: &str| {
+        let ids = crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap();
+        ids.into_iter().flatten().next().unwrap()
+    };
+    let section = Section {
+        query: id("gi|77"),
+        subjects: ["gb|KCW91010.1|", "gb|KCW91010.1|", "gi|77"].map(id),
+    };
+    let section = OfQuery::new(&section, 0);
+    let matched = [0, 1, 2].map(|s_idx| {
+        let subject = SeqKey::Subject(s_idx);
+        assert_eq!(
+            section.rows_match(SeqKey::Query, subject),
+            section.rows_match(subject, SeqKey::Query)
+        );
+        section.rows_match(SeqKey::Query, subject)
+    });
+    assert_eq!(matched, [false, true, true]);
+    assert!(section.rows_match(SeqKey::Subject(0), SeqKey::Subject(1)));
+    assert!(!section.rows_match(SeqKey::Subject(1), SeqKey::Subject(2)));
 }

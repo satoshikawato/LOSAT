@@ -59,8 +59,9 @@ impl Drop for FastaRecord {
 pub struct SkippedRecord {
     pub internal_id: String,
     pub believed: Option<std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>,
-    /// The letters of the whole record, by which NCBI's reader counts a later record with its id
-    /// (`query_batch::BatchCount`).
+    /// The number of the whole record's letters, by which NCBI's reader counts a later record with
+    /// its id (`query_batch::BatchCount`). The letters are not kept: a report that writes them reads
+    /// the record again (`native::whole_records`).
     pub length: usize,
     /// The records of the batch that the reader kept before it (its place in the batch).
     pub kept_before: usize,

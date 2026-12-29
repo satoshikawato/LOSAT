@@ -1875,3 +1875,57 @@ fn a_later_search_has_the_warnings_of_its_pssms_reads_once() {
         &lists,
     );
 }
+
+// Line RG-XT item qloc-ownid, review RVQLY Y3: BLASTN's description line of a `-subject` record whose
+// display id several queries match (the second batch) refuses a run that a later batch gives two types
+// of one accession family. That refusal is the one of outfmt 0's command line alone: SAM, whose
+// document the call writes at its end, and the table are not ended by it (the refusal ended the call's
+// shared search, whose SAM document then lacked the `@SQ` lines of the batches after it).
+#[test]
+fn a_later_batch_that_refuses_the_description_lines_leaves_the_other_formats_as_alone() {
+    use super::support::{fixture_letters, TempFasta};
+    let test = "a_later_batch_that_refuses_the_description_lines_leaves_the_other_formats_as_alone";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "600")]) {
+        return;
+    }
+    let subject = "tests/db_search/qlo/sn_sevd.fa";
+    let letters = fixture_letters(subject);
+    let own = &letters[..300];
+    let mut state = 7_u32;
+    let mut other = || -> Vec<u8> {
+        let mut letter = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            b"ACGT"[(state >> 24) as usize % 4]
+        };
+        (0..300).map(|_| letter()).collect()
+    };
+    let (first, fifth, sixth) = (other(), other(), other());
+    let query = TempFasta::new(
+        "late_types.fna",
+        &[
+            ("lcl|r", &first),
+            ("gb|AAQ00004.1|", own),
+            ("gb|AAQ00004.2|", own),
+            ("lcl|o", own),
+            ("gb|KCW91010.1|", &fifth),
+            ("emb|KCW91011.1|", &sixth),
+        ],
+    );
+    let path = query.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        &path,
+        "-subject",
+        subject,
+        "-parse_deflines",
+        "-evalue",
+        "1e-5",
+    ];
+    let refused = |outfmt| alone(&argv, &[outfmt])[0].0.is_err();
+    assert!(refused("0") && !refused("17") && !refused("6"));
+    for formats in [["17", "0"], ["0", "17"], ["6", "3"], ["17 SQ", "4"]] {
+        assert_owned_as_alone(&argv, &formats);
+    }
+}

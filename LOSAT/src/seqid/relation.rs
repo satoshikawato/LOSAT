@@ -731,6 +731,22 @@ pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     ))
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1286-1328, 1581-1628
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:147-151
+/// The keys of a text Seq-id with an accession for NCBI's reverse match
+/// (`GetReverseMatchingHandles`, by which `CScope::GetSynonyms` binds ids to a Bioseq): the first
+/// of an id `held` is one of the two of an id `id` exactly where `FindReverseMatch` of `id` gives
+/// `held`: the accession (in any letter case) in the one handle tree of `id`, with the version of
+/// `id` or none, whatever the names. No name finds one (`x_FindRevMatchByName` is empty), nor
+/// another tree: of the weak match ([`weak_keys`]) turned round, these are a part.
+pub(crate) fn reverse_match_keys(id: &ParsedSeqId) -> Option<[u64; 2]> {
+    let text = id.textseq()?;
+    let mut buf = [0; KEY_PART];
+    let accession = part_hasher(b"reverse", &upper_part(text.accession.as_ref()?, &mut buf));
+    let key = |version: Option<i32>| part_key(&accession, (handle_tree(id), version));
+    Some([key(text.version), key(None)])
+}
+
 /// One key of `version_keys` of a text Seq-id with an accession: of its own kind of version
 /// (`own`), or of the other kind.
 pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
@@ -1757,7 +1773,6 @@ impl KeptHandles {
 /// Whether the keys of NCBI's scope find a Bioseq that has the id `held` for the id `id` (the
 /// lookup of [`ScopeIndex::finds`] in a data source of that one Bioseq), before the exact rule of
 /// a weak pair ([`loaded_find`] decides what the scope gets).
-#[cfg(test)]
 pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
     scope_find_keys(held, id) != KeysFind::None
 }
@@ -2251,6 +2266,17 @@ impl ReportedKeys {
         }
         keys
     }
+
+    /// The keys that the find `find` of the sequence ([`QueryFinds::record_found`]) is by: each
+    /// query that it is of holds one of them ([`QueryIndex::finds_as`]).
+    pub(crate) fn of_find(&self, find: RecordFound) -> &[u64] {
+        match (find.own, find.found.weak()) {
+            (true, false) => &self.own,
+            (true, true) => &self.weak,
+            (false, false) => &self.display,
+            (false, true) => &self.display_weak,
+        }
+    }
 }
 
 /// What NCBI's scope finds for a reported sequence's id among the queries of its scope
@@ -2291,6 +2317,17 @@ pub(crate) struct RecordFound {
     pub(crate) found: Found,
     /// Whether by the Seq-align id ([`QueryFinds::found`]), not by the display id alone.
     pub(crate) own: bool,
+}
+
+/// A weak find that a query with the reported id itself hides ([`QueryFinds::record_hidden`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RecordHidden {
+    /// The hidden find.
+    pub(crate) find: RecordFound,
+    /// The number of the first query found weakly.
+    pub(crate) first: usize,
+    /// The number of the first query that has the id itself.
+    pub(crate) hider: usize,
 }
 
 /// What a scope of NCBI's finds among its queries for a reported sequence, as the readers of a
@@ -2364,20 +2401,35 @@ impl QueryFinds<'_> {
         }
     }
 
-    /// The first query with the key `key`, and [`ScopeIndex`]'s queries past the first ones with
-    /// their keys, in the order added (none of the keys alone, which number no query).
-    pub(crate) fn first_holder(self, key: u64) -> Option<usize> {
-        match self {
-            QueryFinds::Keys(_) => None,
-            QueryFinds::Index(index) => index.shown.first_holder(key),
-        }
+    /// Whether the scope can find a query by the Seq-id `id`, itself or weakly.
+    pub(crate) fn finds_id(self, id: &ParsedSeqId) -> bool {
+        let keys = ReportedKeys::of(id, None);
+        self.found(&ReportedKeys {
+            generated: None,
+            ..keys
+        })
+        .is_some()
     }
 
-    /// [`Self::first_holder`]'s other queries.
+    /// Each key that a query has after another one, with that query, in the order added: the holders
+    /// of a key besides [`Self::first_holder`]'s (none of the keys alone, which number no query).
     pub(crate) fn later_holders(&self) -> &[(u64, usize)] {
         match self {
             QueryFinds::Keys(_) => &[],
             QueryFinds::Index(index) => &index.shown.later,
+        }
+    }
+
+    /// The number of the first query that has one of the keys `keys` of an id: the first added that
+    /// holds the id itself for its own keys (`defline_set::scope_keys`), that the id matches weakly
+    /// for its weak keys ([`weak_keys`]); `None` where none does, or where the scope keeps the keys
+    /// alone.
+    pub(crate) fn first_holder(self, keys: &[u64]) -> Option<usize> {
+        match self {
+            QueryFinds::Keys(_) => None,
+            QueryFinds::Index(index) => (keys.iter())
+                .filter_map(|&key| index.first_holder(key))
+                .min(),
         }
     }
 
@@ -2400,6 +2452,33 @@ impl QueryFinds<'_> {
                 .display_found(keys)
                 .map(|found| RecordFound { found, own: false }),
         }
+    }
+
+    /// What the scope finds weakly for the record that [`QueryFinds::record_found`] finds by an id
+    /// itself: the find that the query of that id hides, by the Seq-align id, else by the display
+    /// id, with the first queries of both, where the hidden find is the earlier: a scope that read
+    /// that query alone finds the record as it. `None` without one, and of the keys alone, which
+    /// hold one batch and no numbers.
+    pub(crate) fn record_hidden(self, keys: &ReportedKeys) -> Option<RecordHidden> {
+        let find = match self.found_weakly(keys) {
+            Some(found) => RecordFound { found, own: true },
+            None => RecordFound {
+                found: self.display_found_weakly(keys)?,
+                own: false,
+            },
+        };
+        let first = self.first_holder(keys.of_find(find))?;
+        // A lookup by the Seq-align id comes before the display id's.
+        let held = self.first_holder(&keys.own);
+        let hider = if find.own {
+            held?
+        } else {
+            held.into_iter()
+                .chain(self.first_holder(&keys.display))
+                .min()?
+        };
+        // (A name alone matches itself weakly: the hiding query is not a hidden one.)
+        (first < hider).then_some(RecordHidden { find, first, hider })
     }
 }
 

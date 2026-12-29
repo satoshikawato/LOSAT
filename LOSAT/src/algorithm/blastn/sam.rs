@@ -17,12 +17,13 @@ use super::x_subject_store::SubjectLetters;
 use crate::blastinput::app::Program;
 use crate::blastinput::query_batch::QueryScopesFrom;
 use crate::blastinput::seq_range::{KeptSearched, Placements};
+use crate::report::query_bioseq::ShownQuery;
 use crate::report::record::{
     HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord, NO_USE_THIS_SEQID,
 };
 use crate::report::sam::{
-    database_reference, fasta_sam_id, record_reference, FoundLetters, SamDocument, SamFinds, SamId,
-    SamKey, SamLetters, SamRow, SamSequence,
+    database_reference, fasta_sam_id, record_reference, row_key, FoundLetters, SamDocument,
+    SamFinds, SamId, SamKey, SamLetters, SamRow, SamSequence,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -43,7 +44,8 @@ pub(crate) struct SubjectLengths<'a> {
 /// whose Bioseq the scope of the query finds as a query (`found`, line RG item X7-2b) is that
 /// query's Bioseq: its length (`@SQ LN:` and the clips), with `SQ` its letters, and the SAM id
 /// that `GetAccVer` gives from the sequence's Seq-align id and the query's ids
-/// (`ParsedSubject::sam_id_found_as`, decision XT-X7-2b-10), listed in `@SQ` by that Bioseq and
+/// (`ParsedSubject::sam_id_found_as`, decision XT-X7-2b-10; a query found only by the id that SAM
+/// names the subject by gives its length and letters, not the id), listed in `@SQ` by that Bioseq and
 /// the Seq-id's handle (`report::sam::database_reference`, decision XT-X7-2b-15; a `-subject`
 /// record's, `report::sam::record_reference`, line RG-XT item X7-6).
 #[allow(clippy::too_many_arguments)]
@@ -81,7 +83,8 @@ pub(crate) fn add_blastn_sam<'s>(
             }
             let s_idx = hsp_list.hsps[0].s_idx as usize;
             let subject = sam_subjects.len() as u32;
-            let seen = (finds.of)(q_idx, s_idx);
+            let shown = (finds.of)(q_idx, s_idx);
+            let seen = shown.and_then(ShownQuery::found);
             let ((id, key), offset) = match subjects {
                 SubjectNames::Records(records) => (
                     record_reference(&records[s_idx], seen, s_idx),
@@ -104,7 +107,7 @@ pub(crate) fn add_blastn_sam<'s>(
                     0,
                 ),
             };
-            let (searched_length, length) = match seen {
+            let (searched_length, length) = match shown.map(ShownQuery::bioseq) {
                 Some(bioseq) => {
                     found_subjects.push((s_idx, bioseq));
                     (bioseq.length(), bioseq.length())
@@ -118,7 +121,7 @@ pub(crate) fn add_blastn_sam<'s>(
                     offset: SubjectPos::from(offset),
                     use_this_seqid: &NO_USE_THIS_SEQID,
                 }),
-                key,
+                key: row_key(key, shown),
                 index: s_idx,
                 length: length as SubjectPos,
             });

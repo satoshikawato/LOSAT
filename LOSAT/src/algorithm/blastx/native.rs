@@ -376,8 +376,7 @@ fn run_inner(
         &settings,
         list.as_ref(),
         (&mut *stderr, archive.as_ref(), strategy.as_ref()),
-        program,
-        &options,
+        options.num_threads,
         &outfmt_bytes,
     )?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
@@ -453,6 +452,7 @@ fn run_inner(
     // refusal of two queries with one id comes where the loop takes the batch of the second, after
     // the reports of the batches before (line WQA D10 round 4, 2026-11-20), before the batch's
     // request and search (round 5, `add_batch_scope`).
+    let strand = super::local::query_strand(std::slice::from_ref(&options));
     let query_scopes_of = || {
         crate::blastinput::query_batch::QueryScopes::of_search(
             args.parse_deflines,
@@ -464,9 +464,8 @@ fn run_inner(
             scopes
                 .named(program.refusal)
                 .with_query_range(query_range)
-                .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
-                    &options.strand,
-                ))
+                .with_subject_ids(id_scope.as_ref())
+                .with_strand(strand)
         })
     };
     let mut read_ahead_scopes = None;
@@ -562,6 +561,9 @@ fn run_inner(
     // input cannot be read again for it (`batch_views::query_read_again`), the reader keeps it.
     query_stream.hold_skipped =
         query_range.is_some() && args.parse_deflines && !batch_views::query_read_again(args);
+    // So it keeps the letters that a found query's rows show (else `BatchTake::read_found_letters`).
+    let shows_letters = args.db.is_some() && shows_found_letters(std::slice::from_ref(&options));
+    query_stream.keep_whole |= query_stream.hold_skipped && shows_letters;
     // With `-subject`, the letters around each `-query_loc` interval that the Seq-loc mapper can
     // read into a query row (`empty_rows::query_letters_around`): NCBI reads the subjects first.
     if args.db.is_none() {
@@ -832,7 +834,7 @@ fn run_inner(
     let earlier = batch_views::run_earlier_records(
         args,
         &query_settings,
-        (batch_size, query_stream.around),
+        query_stream.around,
         files,
         query_scopes.borrow().as_ref(),
     );
@@ -935,15 +937,9 @@ fn run_inner(
                 subjects: &subjects,
                 query_scopes: &query_scopes,
             };
-            // The archive writes the finds that `SubjectRecords::resolve` decided; under
-            // `-query_loc`, they are checked before the batch's archive, as TBLASTN's.
-            batch.check_ranged_finds(
-                &subject_finds,
-                (&records_parsed.subjects, subject_records.as_ref()),
-                results,
-                queries,
-                queries_before,
-            )?;
+            let found_subjects = (&records_parsed.subjects[..], subject_records.as_ref());
+            let checked = (results.as_slice(), queries, queries_before);
+            batch.check_ranged_finds(&subject_finds, found_subjects, checked)?;
             rps_posts.read.write(diagnostics, Some(handle))?;
             return batch.write(writer, diagnostics, queries, results, queries_before);
         }
@@ -1005,6 +1001,9 @@ fn run_inner(
                     &mut posts,
                 )
                 .inspect_err(drop_held)?;
+                if shows_letters {
+                    batch_take.read_found_letters(&reported, queries, queries_before)?;
+                }
                 batch_scopes.reported(queries);
                 report::render_queries(
                     writer,
@@ -1564,53 +1563,11 @@ pub(super) fn batch_titles(
     Ok(Some(titles))
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
-/// The records of the reader batch `queries` that the `-query_loc` range skips
-/// (`FastaRecord::skipped`), as the check of the batch's finds reads them
-/// (`report::query_bioseq::SeenRun::skipped`, `span_skipped`), numbered in the batch, whose
-/// `FoundShown` is its own; `holds`: whether the span asked for starts at the batch. Their letters
-/// are not kept, which no description line reads.
-#[cold]
-#[inline(never)]
-fn skipped_records(
-    queries: &[FastaRecord],
-    holds: bool,
-) -> crate::report::query_bioseq::SpanSkipped<'_> {
-    use super::input::ScopePlace;
-    use crate::report::query_bioseq::QueryRecordRef;
-    let batch = holds.then(|| {
-        super::input::scope_records(queries)
-            .into_iter()
-            .enumerate()
-            .map(|(number, (_, _, place))| (number, place.kept().is_none(), place))
-    });
-    crate::report::query_bioseq::span_skipped(None, batch, queries.len(), |place| match place {
-        ScopePlace::Skipped(skipped) => QueryRecordRef {
-            believed: skipped.believed.as_deref(),
-            local_id: &skipped.internal_id,
-            title: skipped.title(),
-            length: skipped.length,
-            letters: &[],
-            source: None,
-        },
-        ScopePlace::Kept(at) => QueryRecordRef {
-            believed: queries[at].believed(),
-            local_id: &queries[at].internal_id,
-            title: &queries[at].title,
-            length: queries[at].sequence.len(),
-            letters: &queries[at].sequence,
-            source: None,
-        },
-    })
-}
-
 /// Line RG-XT item X7-6: the check of each reported (query, `-subject` record) of the batch
 /// `results` (its records `queries`, in the scopes `scopes` numbered from the batch's first
 /// searched query) whose record the scope finds as a query (`finds`, `SubjectRecords::resolve`;
 /// `parsed`: the records' Seq-ids, `report::RecordsParsed`), as a database sequence's is
-/// (`report::query_bioseq::check` with `Named::Record`), for the reports of every format of the
+/// (`report::query_bioseq::check` of its finds), for the reports of every format of the
 /// run (`records`, `SubjectRecords::writers`; `options`: the search's): the finds that the
 /// reports write (`FoundShown`, empty in a batch without one), else LOSAT's refusal. Each format
 /// is judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h;
@@ -1627,26 +1584,26 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     (options, refusals): (&super::args::ResolvedOptions, &mut R),
 ) -> Result<crate::report::query_bioseq::FoundShown> {
     use crate::report::query_bioseq::{
-        check, per_format, FormatWalk, FoundWriters, QueryRecordRef, ReportedHsps, SeenRun,
+        check, per_format, FormatWalk, FoundWriters, ReportedHsps, SeenRun,
     };
-    let (Some(scopes), Some(records)) = (scopes.filter(|_| !finds.finds().is_empty()), records)
-    else {
-        return Ok(Default::default());
+    let mut seen = crate::report::query_bioseq::FoundShown::default();
+    let (Some(scopes), Some(records)) = (scopes, records) else {
+        return Ok(seen);
     };
-    let mut seen = crate::report::query_bioseq::FoundShown::of_batch_after(records.several.get());
     let first = scopes.first();
-    let record = |query: usize| {
-        let record = queries.get(query.checked_sub(first)?)?;
-        Some(QueryRecordRef {
-            believed: Some(record.believed()?),
-            local_id: &record.internal_id,
-            title: &record.title,
-            length: record.sequence.len(),
-            letters: &record.sequence,
-            source: None,
-        })
+    records.note_reports(&mut seen, results, first, options.gapped);
+    if finds.finds().is_empty() {
+        records.keep_reports(&mut seen);
+        return Ok(seen);
+    }
+    let record = |query: usize| query_record_ref(queries.get(query.checked_sub(first)?)?);
+    let read_skipped = |span_first: usize, read: std::ops::Range<usize>| {
+        batch_skipped((span_first == first, read), queries)
     };
-    let ranged = options.query_range.is_some();
+    let skipped = crate::report::query_bioseq::SkippedOf {
+        end: batch_input_len(queries),
+        read: &read_skipped,
+    };
     let known = first..match scopes.run().span_of(first).end {
         usize::MAX => usize::MAX,
         _ => first + queries.len(),
@@ -1654,13 +1611,15 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes.run());
     // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
     let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
+        if !finds.asked_by(writers) {
+            return Ok(());
+        }
         let run = SeenRun {
-            can_show: !ranged,
+            placements: crate::report::query_bioseq::NO_PLACEMENTS,
+            can_show: true,
             known: known.clone(),
             record: &record,
-            // None needed: this program's reports write no found title for a `-subject`
-            // record (`FoundWriters::pairwise_reads_subject_finds`: such a find is refused).
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: Some(skipped),
             protein: false,
             writers: Some(writers),
             shown: Default::default(),
@@ -1672,13 +1631,38 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,
         };
+        let has_rows = |query: usize| {
+            results.iter().any(|batch| {
+                let lists = (query.checked_sub(first + batch.query_ordinal))
+                    .and_then(|query| batch.queries.get(query));
+                lists.is_some_and(|lists| {
+                    lists
+                        .iter()
+                        .any(|list| super::report::reported(list, options.gapped))
+                })
+            })
+        };
+        let has_letters = |query: usize| {
+            let query = query.checked_sub(first).and_then(|at| queries.get(at));
+            query.is_some_and(|query| {
+                (query.sequence.iter()).any(|letter| b"ACGTacgt".contains(letter))
+            })
+        };
+        crate::report::query_bioseq::check_replaced_queries(
+            &seen,
+            finds.records(parsed),
+            (scopes.run(), first),
+            (&has_rows, Some(&has_letters)),
+            &run,
+            options.program().refusal,
+        )?;
         for batch in results {
             for (qidx, lists) in batch.queries.iter().enumerate() {
                 for list in lists {
                     let Ok(ordinal) = u32::try_from(list.oid) else {
                         continue;
                     };
-                    let Some(named) = finds.named_record(ordinal) else {
+                    let Some(named) = finds.check_name(ordinal) else {
                         continue;
                     };
                     let Some(subject) = parsed.get(list.oid).and_then(Option::as_deref) else {
@@ -1704,10 +1688,10 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
                 }
             }
         }
-        seen.refuse_shown_otherwise(finds, writers, options.program().refusal)
+        Ok(())
     };
     per_format(records.writers(), refusals, walk)?;
-    records.several.set(seen.several_written());
+    records.keep_reports(&mut seen);
     Ok(seen)
 }
 
@@ -2111,27 +2095,15 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         None
     } else {
         let first = query_scopes.map_or(queries_before, |scopes| scopes.first());
-        let record = |query: usize| {
-            let record = queries.get(query.checked_sub(first)?)?;
-            Some(crate::report::query_bioseq::QueryRecordRef {
-                believed: Some(record.believed()?),
-                local_id: &record.internal_id,
-                title: &record.title,
-                length: record.sequence.len(),
-                letters: &record.sequence,
-                source: None,
-            })
+        let record = |query: usize| query_record_ref(queries.get(query.checked_sub(first)?)?);
+        let read_skipped = |span_first: usize, read: std::ops::Range<usize>| {
+            batch_skipped((span_first == first, read), queries)
+        };
+        let skipped = crate::report::query_bioseq::SkippedOf {
+            end: batch_input_len(queries),
+            read: &read_skipped,
         };
         let writers = super::report::found_writers(formats);
-        let ranged = options.query_range.is_some();
-        // The records that the range skips in the scope of the span that starts at this batch.
-        let skipped = |span_first: usize| {
-            if ranged {
-                skipped_records(queries, span_first == first)
-            } else {
-                crate::report::query_bioseq::no_skipped(span_first)
-            }
-        };
         let known = first..match query_scopes {
             Some(scopes) if scopes.run().span_of(first).end != usize::MAX => first + queries.len(),
             _ => usize::MAX,
@@ -2154,10 +2126,11 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                can_show: !ranged && !database.loads_write_texts(),
+                placements: crate::report::query_bioseq::NO_PLACEMENTS,
+                can_show: !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
-                skipped: &skipped,
+                skipped: Some(skipped),
                 protein: false,
                 writers: Some(writers),
                 shown: Default::default(),
@@ -2516,7 +2489,7 @@ pub(super) fn add_batch_scope(
     };
     // Every record read, those that the range skipped among them (`input::scope_records`).
     let ordered = super::input::scope_records(queries);
-    let added = scopes.add_batch_records(
+    let mut added = scopes.add_batch_records(
         ordered
             .iter()
             .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
@@ -2536,6 +2509,8 @@ pub(super) fn add_batch_scope(
         if !finds.finds().is_empty() {
             finding.batches.borrow_mut().push((queries_before, finds));
         }
+        let refusals = &mut *finding.refusals.borrow_mut();
+        added = finding.records.refuse_shown(added, refusals)?;
     }
     drop(borrowed);
     let Err(refusal) = added else {
@@ -2588,6 +2563,28 @@ pub(super) type ScopeRecord<'r> = (
     super::input::ScopePlace<'r>,
 );
 
+/// The queries that `SubjectRecords::note_related` noted.
+#[derive(Default)]
+struct RelatedQueries {
+    /// By input record, ascending.
+    queries: Vec<(
+        usize,
+        std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>,
+    )>,
+    /// The input records of the batches noted: the next batch's first.
+    end: usize,
+}
+
+impl RelatedQueries {
+    /// The Seq-ids of the input record `item`, where it was noted.
+    fn get(&self, item: usize) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
+        let at = (self.queries)
+            .binary_search_by_key(&item, |&(at, _)| at)
+            .ok()?;
+        Some(&self.queries[at].1)
+    }
+}
+
 /// The `-subject` records of a run under `-parse_deflines`, as the finds of NCBI's scope of each
 /// batch's queries read them (line RG-XT item X7-6, `query_batch::SubjectFinds`): resolved where
 /// the loop takes the batch (`add_batch_scope`, before its search) and where the read before the
@@ -2610,13 +2607,18 @@ pub(super) struct SubjectRecords<'a> {
     /// The finds of the run's first batch whose found query's Bioseq the `-subject` archive writes
     /// in the record's place (`SubjectFinds::archived`) and the input records that hold those
     /// queries (by number ascending), kept where that batch's finds are resolved (line RG-XT item
-    /// X7-6c): every batch's archive lists them (`archived_queries`; NCBI probe P4 of the item),
-    /// and a later batch's resolve reads them, as the batch no longer holds them. Unset in a run
-    /// without such a find.
+    /// X7-6c): every batch's archive lists them (`archived_queries`; NCBI probe P4 of the item).
+    /// Unset in a run without such a find.
     archived: std::cell::OnceCell<(Vec<(u32, usize)>, Vec<(usize, FastaRecord)>)>,
-    /// Whether the batches so far wrote one of several queries that find a record
-    /// (`query_bioseq::SeveralWritten`), which each batch's check takes and leaves, in their order.
-    several: std::cell::Cell<crate::report::query_bioseq::SeveralWritten>,
+    /// The Seq-ids of the queries read that the scope finds a record for, or the record finds
+    /// (`note_related`), which a later batch no longer holds.
+    related: std::cell::RefCell<RelatedQueries>,
+    /// The run's first reports of the records (`note_reports`), in the batches' order, and the
+    /// ids that they looked up once the records' are parsed.
+    lookups: std::cell::RefCell<(
+        crate::report::query_bioseq::RecordLookups,
+        crate::report::query_bioseq::FirstReports,
+    )>,
 }
 
 impl<'a> SubjectRecords<'a> {
@@ -2636,8 +2638,86 @@ impl<'a> SubjectRecords<'a> {
             writers: std::cell::OnceCell::new(),
             program,
             archived: std::cell::OnceCell::new(),
-            several: Default::default(),
+            related: Default::default(),
+            lookups: Default::default(),
         }
+    }
+
+    /// Notes the queries of the batch `ordered` (its input records from `input_before`) that a
+    /// `-subject` record's id can find in the scope (`IdScope::collision` not `None`, as BLASTN's
+    /// `TakenFindRecords`), once a read met one: a later batch's query that repeats one's ids is
+    /// told by them from a query of its own (`SubjectFinds::resolve`). The ids are shared with the
+    /// record (`queries`, the batch's searched ones). A batch that the read before the search noted
+    /// is passed over by the search.
+    fn note_related(
+        &self,
+        ids: &crate::seqid::id_scope::IdScope,
+        (ordered, queries): (&[ScopeRecord<'_>], &[FastaRecord]),
+        input_before: usize,
+    ) {
+        use super::input::ScopePlace;
+        let shared = |place: ScopePlace<'_>| match place {
+            ScopePlace::Kept(at) => queries.get(at)?.source.as_ref()?.believed.clone(),
+            ScopePlace::Skipped(skipped) => skipped.believed.clone(),
+        };
+        let mut related = self.related.borrow_mut();
+        if input_before < related.end {
+            return;
+        }
+        for (at, &(believed, _, place)) in ordered.iter().enumerate() {
+            let found = believed.filter(|believed| {
+                !matches!(
+                    ids.collision(&believed.ids, "query"),
+                    crate::seqid::id_scope::Collision::None
+                )
+            });
+            if let Some(believed) = found.and_then(|_| shared(place)) {
+                related.queries.push((input_before + at, believed));
+            }
+        }
+        related.end = input_before + ordered.len();
+    }
+
+    /// Notes the records that the batch `results` reports (its queries the run's searched ones
+    /// from `first`; `gapped`), for the finds of the later batches: NCBI's scope keeps what a
+    /// record's first report resolved its Seq-align id to (`query_bioseq::FirstReports`). They go
+    /// into the notes of the batch, `seen`, with those of the batches before. No description line
+    /// writes a found query's title.
+    fn note_reports(
+        &self,
+        seen: &mut crate::report::query_bioseq::FoundShown,
+        results: &[BatchResults],
+        first: usize,
+        gapped: bool,
+    ) {
+        let (lookups, by_id) = &mut *self.lookups.borrow_mut();
+        let reported = results.iter().flat_map(|batch| {
+            let queries = batch.queries.iter().enumerate();
+            queries.flat_map(move |(qidx, lists)| {
+                let shown = lists
+                    .iter()
+                    .filter(move |list| super::report::reported(list, gapped));
+                shown.filter_map(move |list| {
+                    let query = first + batch.query_ordinal + qidx;
+                    let looked = crate::report::query_bioseq::Looked::NONE;
+                    Some((query, u32::try_from(list.oid).ok()?, looked))
+                })
+            })
+        });
+        seen.with_first_reports(std::mem::take(by_id));
+        // No report of BLASTX writes what a display id finds.
+        let displays = false;
+        lookups.note(
+            seen,
+            self.parsed.get().map(Vec::as_slice),
+            reported,
+            displays,
+        );
+    }
+
+    /// Takes the run's first reports back from the notes of a checked batch (`note_reports`).
+    fn keep_reports(&self, seen: &mut crate::report::query_bioseq::FoundShown) {
+        self.lookups.borrow_mut().1 = seen.take_first_reports();
     }
 
     /// The found queries whose Bioseqs every batch's `-subject` archive writes in their records'
@@ -2653,6 +2733,23 @@ impl<'a> SubjectRecords<'a> {
                 archived,
                 records: FoundRecords::Kept(records),
             })
+    }
+
+    /// The result `added` of a batch's add to the scopes, but LOSAT's refusal of a batch that brings
+    /// ids which NCBI shows another way into a run that wrote a find of several queries
+    /// (`query_batch::ShownRefusal`), which each format that it is of takes as its command line alone
+    /// (`query_bioseq::refuse_shown_batch`; `refusals` as [`Self::resolve`]'s): `Err` where it ends the
+    /// call.
+    pub(super) fn refuse_shown<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
+        &self,
+        added: Result<()>,
+        refusals: &mut R,
+    ) -> Result<Result<()>> {
+        let (added, shown) = crate::blastinput::query_batch::ShownRefusal::split(added);
+        if let Some(shown) = shown {
+            crate::report::query_bioseq::refuse_shown_batch(shown, self.writers(), refusals)?;
+        }
+        Ok(added)
     }
 
     /// The run's reports of every format, 1:1 with its formats.
@@ -2695,17 +2792,24 @@ impl<'a> SubjectRecords<'a> {
                 self.show_gis,
             )
         });
+        self.note_related(ids, (ordered, queries), input_before);
         // The scope's numbers are the run's input records, those that `-query_loc` skips among
         // them (fix round F2 of #1991, item 11, as F1 numbered BLASTN's): the batch's from
-        // `input_before`. A record of an earlier batch, which the batch no longer holds, is the
-        // first batch's found query kept for the archive (`archived`), else none; a skipped record
-        // gives its Seq-ids, all that `SubjectFinds::resolve` reads of a record (its letters are
-        // not held).
-        let kept = self.archived.get().map(|(_, records)| &records[..]);
+        // `input_before`. A record of an earlier batch, which the batch no longer holds, is one
+        // that a `-subject` record's id can find (`note_related`), else none; it and a skipped
+        // record give their Seq-ids, all that `SubjectFinds::resolve` reads of a record (their
+        // letters are not held).
+        let related = self.related.borrow();
         let record = |item: usize| {
             let Some(at) = item.checked_sub(input_before) else {
-                let kept = crate::report::archive::requests::FoundRecords::Kept(kept?);
-                return Some(query_record_ref(kept.get(item)?));
+                return Some(crate::report::query_bioseq::QueryRecordRef {
+                    believed: Some(related.get(item)?),
+                    local_id: "",
+                    title: &[],
+                    length: 0,
+                    letters: &[],
+                    source: None,
+                });
             };
             let &(believed, length, place) = ordered.get(at)?;
             Some(match place {
@@ -2728,7 +2832,7 @@ impl<'a> SubjectRecords<'a> {
             crate::blastinput::query_batch::SubjectFinds::resolve(
                 ids,
                 scopes.of_query(queries_before),
-                scopes.read_items(false),
+                scopes.read_items(true),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),
@@ -2770,10 +2874,8 @@ impl<'a> SubjectRecords<'a> {
 /// ascending: a record that the batch keeps, as it is (`FastaRecord::archive_letters`: the whole
 /// record, also where a range cut it); one that `-query_loc` skipped, whose whole Bioseq NCBI
 /// writes in the record's slot (fix round 1 of #2096, probe cell c), as a query that repeats its
-/// ids reads it (`batch_views::earlier_in_batch`, `Delivered::earlier_records`): held by the
-/// reader where the query input cannot be read again (`SkippedRecord::held`), else read again
-/// (`earlier`, `batch_views::run_earlier_records`). An earlier batch's record is the first
-/// batch's, kept already (`SubjectRecords::archived`).
+/// ids reads it (`whole_records`; `earlier`). An earlier batch's record is the first batch's, kept
+/// already (`SubjectRecords::archived`).
 #[cold]
 #[inline(never)]
 fn archived_records(
@@ -2784,7 +2886,7 @@ fn archived_records(
     program: &str,
 ) -> Result<Vec<(usize, FastaRecord)>> {
     let mut records: Vec<(usize, FastaRecord)> = Vec::new();
-    let mut again: Vec<(usize, &str)> = Vec::new();
+    let mut skips: Vec<(usize, &str)> = Vec::new();
     for &(_, item) in archived {
         let Some(&(_, _, place)) = item
             .checked_sub(input_before)
@@ -2796,48 +2898,165 @@ fn archived_records(
             super::input::ScopePlace::Kept(at) => {
                 records.extend(queries.get(at).map(|record| (item, record.clone())));
             }
-            super::input::ScopePlace::Skipped(skipped) => match skipped.held.as_deref() {
-                Some(held) => records.push((item, held.found_query(&skipped.internal_id))),
-                None => again.push((item, &skipped.internal_id)),
-            },
+            super::input::ScopePlace::Skipped(skipped) => {
+                skips.push((item, &skipped.internal_id));
+            }
         }
     }
-    if !again.is_empty() {
-        again.sort_unstable();
-        again.dedup_by_key(|&mut (item, _)| item);
-        let wanted: Vec<usize> = again.iter().map(|&(item, _)| item).collect();
-        let read = match earlier {
-            Some(earlier) => earlier.records(&wanted)?,
-            None => Vec::new(),
-        };
-        for (at, (item, internal_id)) in again.into_iter().enumerate() {
-            let Some(held) = read.get(at).and_then(Option::as_ref) else {
-                bail!(
-                    "a -subject record under -parse_deflines is found as a query record that \
-                     -query_loc skips, whose Bioseq NCBI BLAST+ writes in the archive; LOSAT's \
-                     {program} read the query input again for that record, which no longer holds \
-                     it (the file changed during the search)"
-                );
-            };
-            records.push((item, held.found_query(internal_id)));
-        }
-    }
+    skips.sort_unstable();
+    skips.dedup_by_key(|&mut (item, _)| item);
+    let items: Vec<usize> = skips.iter().map(|&(item, _)| item).collect();
+    let whole = whole_records(&items, (ordered, input_before), earlier, program)?;
+    let found = |((item, internal_id), record): ((usize, &str), super::held_record::HeldRecord)| {
+        (item, record.found_query(internal_id))
+    };
+    records.extend(skips.into_iter().zip(whole).map(found));
     records.sort_unstable_by_key(|&(item, _)| item);
     records.dedup_by_key(|(item, _)| *item);
     Ok(records)
 }
 
-/// A searched query record as `SubjectFinds::resolve` reads it: its Seq-ids (`None` for a record
-/// without them), local id, title and whole letters.
-fn query_record_ref(record: &FastaRecord) -> crate::report::query_bioseq::QueryRecordRef<'_> {
-    crate::report::query_bioseq::QueryRecordRef {
-        believed: record.seq_loc_believed(),
+/// The whole records of the input records `items` (ascending and distinct) of the batch read as
+/// `ordered` (its input records from `input_before`), whose Bioseqs a report writes since NCBI's
+/// scope finds them as queries, as a query that repeats their ids reads them
+/// (`batch_views::earlier_in_batch`, `Delivered::earlier_records`): held by the reader where the
+/// query input cannot be read again (`SkippedRecord::held`), else read again (`earlier`,
+/// `batch_views::run_earlier_records`), which the run asks once for each.
+#[cold]
+#[inline(never)]
+fn whole_records(
+    items: &[usize],
+    (ordered, input_before): (&[ScopeRecord<'_>], usize),
+    earlier: Option<&EarlierRecords<'_, super::held_record::HeldRecord>>,
+    program: &str,
+) -> Result<Vec<super::held_record::HeldRecord>> {
+    let held = |item: usize| match ordered.get(item.checked_sub(input_before)?)?.2 {
+        super::input::ScopePlace::Skipped(skipped) => skipped.held.as_deref().cloned(),
+        super::input::ScopePlace::Kept(_) => None,
+    };
+    let mut records: Vec<_> = items.iter().map(|&item| held(item)).collect();
+    let mut again: Vec<(usize, &mut Option<_>)> = (items.iter().copied().zip(&mut records))
+        .filter(|(_, record)| record.is_none())
+        .collect();
+    if let Some(earlier) = earlier.filter(|_| !again.is_empty()) {
+        let wanted: Vec<usize> = again.iter().map(|&(item, _)| item).collect();
+        for ((_, record), read) in again.iter_mut().zip(earlier.records_once(&wanted)?) {
+            **record = read;
+        }
+    }
+    (records.into_iter().collect::<Option<Vec<_>>>()).ok_or_else(|| input_changed(program))
+}
+
+/// LOSAT's error where the query input read again no longer holds a record (`whole_records`).
+#[cold]
+fn input_changed(program: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "a sequence is found as a query record under -parse_deflines that -query_loc cuts or \
+         skips, whose whole Bioseq NCBI BLAST+ writes; LOSAT's {program} read the query input \
+         again for that record, which no longer holds it (the file changed during the search)"
+    )
+}
+
+/// A searched query record as `SubjectFinds::resolve` and the checks of the reported pairs read it
+/// (`check_subject_finds`, `reported_batch`'s check): its Seq-ids (`None` for a record without
+/// them), local id, title and the length of the whole record (`FastaRecord::placement`, also
+/// where `-query_loc` cut it, as NCBI's scope holds it: line RG-XT item qloc-ownid) and its whole
+/// letters, which outfmt 0 to 4 read of a found query (`report::pairwise_hits`, line RG item
+/// X7-3): none where the reader dropped those that `-query_loc` cut, which are read again for a
+/// query found (`BatchTake::read_found_letters`).
+fn query_record_ref(
+    record: &FastaRecord,
+) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
+    Some(crate::report::query_bioseq::QueryRecordRef {
+        believed: Some(record.source.as_deref()?.scope_believed()?),
         local_id: &record.internal_id,
         title: &record.title,
-        length: record.sequence.len(),
-        letters: &record.sequence,
+        length: record.placement().length,
+        letters: Some(record.archive_letters())
+            .filter(|letters| letters.len() == record.placement().length)
+            .unwrap_or_default(),
         source: None,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+/// Whether a format of a `-db` search (`options`, one of each) is outfmt 0 to 4, whose rows show the
+/// letters of the whole Bioseq of a query that NCBI's scope finds for a database sequence. The other
+/// formats read none of them (`query_bioseq::rows_read_found`). Of a record that `-query_loc` cuts
+/// or skips they are read again where such a query is found (`BatchTake::read_found_letters`); where
+/// the run cannot read the query input again, its reader keeps them (`QueryStream::keep_whole`,
+/// `QueryStream::hold_skipped`).
+pub(super) fn shows_found_letters(options: &[super::args::ResolvedOptions]) -> bool {
+    options
+        .iter()
+        .any(|options| options.pairwise_view().is_some())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+/// `SeenRun::skipped`'s reader (`query_bioseq::SkippedOf::read`) of a reader batch `queries` for
+/// the span of its first searched query (`first`), among the input records `read`: the records
+/// that the `-query_loc` range skipped (`batch_skipped_records`), which NCBI's reader added to the
+/// batch's scope, so a lookup of a reported sequence's id finds them as it finds the searched ones
+/// (line RG-XT item qloc-ownid); the batch's alone, which is all of the scope that BLASTX's call
+/// holds (a later batch's call of outfmt 5's scope of the run knows no earlier query,
+/// `SeenRun::known`). Each is numbered by its place among the batch's input records
+/// (`kept_before` and the skipped records before it, `input::scope_records`), unique in the batch's
+/// check, below `batch_input_len`; it holds its Seq-ids, local id, title and the length of the
+/// whole record, without its letters, which are read for a record found
+/// (`BatchTake::read_found_letters`). A batch without a skipped record has an empty list, and
+/// nothing is walked.
+fn batch_skipped(
+    (first, read): (bool, std::ops::Range<usize>),
+    queries: &[FastaRecord],
+) -> crate::report::query_bioseq::SpanSkipped<'_> {
+    let skipped: &[super::input::SkippedRecord] = if first {
+        batch_skipped_records(queries)
+    } else {
+        &[]
+    };
+    let records = skipped
+        .iter()
+        .enumerate()
+        .filter_map(|(at, record)| {
+            let number = record.kept_before + at;
+            if !read.contains(&number) {
+                return None;
+            }
+            Some(crate::report::query_bioseq::SkippedRecord {
+                number,
+                after: record.kept_before,
+                record: crate::report::query_bioseq::QueryRecordRef {
+                    believed: Some(record.believed.as_deref()?),
+                    local_id: &record.internal_id,
+                    title: record.title(),
+                    length: record.length,
+                    letters: &[],
+                    source: None,
+                },
+            })
+        })
+        .collect();
+    crate::report::query_bioseq::SpanSkipped {
+        records,
+        searched: queries.len(),
     }
+}
+
+/// The records that the `-query_loc` range skipped in the reader batch `queries`
+/// (`FastaRecord::skipped` of its first record, which the reader keeps under `-parse_deflines`).
+fn batch_skipped_records(queries: &[FastaRecord]) -> &[super::input::SkippedRecord] {
+    queries
+        .first()
+        .and_then(|record| record.skipped.as_deref())
+        .unwrap_or_default()
+}
+
+/// The input records of the reader batch `queries`: its searched queries and the records that the
+/// `-query_loc` range skipped (`batch_skipped_records`), the `query_bioseq::SkippedOf::end` of its
+/// checks (`batch_skipped`).
+fn batch_input_len(queries: &[FastaRecord]) -> usize {
+    queries.len() + batch_skipped_records(queries).len()
 }
 
 /// The loop's resolve of each batch's finds of the `-subject` records (`SubjectRecords::resolve`,
@@ -3150,6 +3369,7 @@ impl<'a> BatchTake<'a> {
         results: &[BatchResults],
         queries_before: usize,
     ) -> Result<()> {
+        self.delivered.reported(queries_before);
         if let Some(strategy) = self.strategy {
             strategy.note_searched(
                 queries_before..queries_before + queries.len(),

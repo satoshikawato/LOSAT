@@ -328,49 +328,81 @@ impl<'a> BatchScopes<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
-    /// The input records that the `-query_loc` range skips in NCBI's scope of the batch whose
-    /// searched queries hold `first` (the call's numbering, `None` before the call's first query;
-    /// psiblast's and deltablast's rounds: the round's batch whatever `first`; `batch_input`),
-    /// each with its number in the run's records and the number of the batch's searched queries
-    /// before it, in their order: NCBI's reader adds them to the batch's scope in the input's
-    /// order, and a description line's lookup by a display id finds them (line RG item X7-3 b-6b,
-    /// `query_bioseq::SeenRun::skipped`), the first added of several records that hold an id too
-    /// (item b5-2 of line RG-KB), and how many searched queries from `first` the batch holds
-    /// (`SpanSkipped::covers`). The skip is the one that
-    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm`, without a
-    /// range, or where the range skips no record of the run (`query_bioseq::span_skipped`).
+    /// The input records that the `-query_loc` range skips in NCBI's scope of the span whose first
+    /// searched query is the run's `first`, among the input records `read`, as far as the caller's
+    /// batch holds them (`query_bioseq::SeenRun::skipped`, `query_bioseq::scope_skipped`): from the
+    /// first record of the batch whose searched queries hold `first` to the last of the batch
+    /// `through` (`None`: the call's last), the call's batches numbered from the run's searched
+    /// query `call_first` (a span that starts before the call: from the call's first record);
+    /// psiblast's and deltablast's rounds, whose call holds the round's batch: from the first
+    /// record of the run's batch that holds `first` (`BlastpReports::run_batches`) to the last of
+    /// the round's (`batch_input`). The scope ends where the caller's `SkippedOf::end` says
+    /// (`skipped_end`, its one producer). Each with its number in the run's records, in their
+    /// order: NCBI's reader adds them to the batch's scope, and a lookup of a reported sequence's
+    /// id finds them (line RG item X7-3 b-6b, line RG-XT item qloc-ownid); in outfmt 5's scope of
+    /// the run, an earlier batch's too; of several records that hold an id, the first added (item
+    /// b5-2 of line RG-KB). The skip is the one that `seq_range::cut_queries` made
+    /// (`QueryInput::skipped`); none with `-in_pssm`, whose scope's one query is the PSSM's.
     pub(super) fn skipped_records(
         self,
-        first: Option<usize>,
+        (first, read): (usize, Range<usize>),
+        (call_first, through): (usize, Option<&RangedBatch>),
     ) -> crate::report::query_bioseq::SpanSkipped<'a> {
-        if self.args.query_range.is_none() || self.in_pssm().is_some() {
-            return crate::report::query_bioseq::no_skipped(0);
+        if self.in_pssm().is_some() {
+            return Default::default();
         }
-        let holding = first.and_then(|first| Self::batch_holding(self.query_batches, first));
-        let (records, batch, skipped) = self.batch_input(|_| holding);
-        // The searched queries from `first` that the batch holds (psiblast's and deltablast's
-        // rounds: the round's one batch, all of them).
-        let covers = match (self.reports.scope_records, holding, first) {
-            (Some(_), _, _) => usize::MAX,
-            (None, Some(holding), Some(first)) => holding.searched.end - first,
-            _ => 0,
+        let (records, round, skipped) = self.batch_input(|_| None);
+        let end = self.skipped_end(through);
+        // The scope's input records as far as the caller's batch holds them, and its first
+        // searched query.
+        let (scope, searched) = match (self.reports.scope_records, self.reports.run_batches) {
+            (Some(_), Some(batches)) if !batches.starts.is_empty() => {
+                let (input, searched) = batches.start_of(first);
+                let last = batches.searched_span(call_first).end;
+                (input..end, last.saturating_sub(searched))
+            }
+            (Some(_), _) => (round.start..end, 0),
+            (None, _) => {
+                let start = first
+                    .checked_sub(call_first)
+                    .and_then(|first| Self::batch_holding(self.query_batches, first))
+                    .map_or((0, 0), |batch| (batch.input.start, batch.searched.start));
+                let last = self
+                    .caller_last(through)
+                    .map_or(0, |batch| batch.searched.end);
+                (start.0..end, last.saturating_sub(start.1))
+            }
         };
-        // `skipped` holds the flag of every record of the run (`batch_input`).
-        let batch_records = records
-            .get(batch.clone())
-            .zip(skipped.get(batch.clone()))
-            .map(|(records, batch_skipped)| {
-                batch
-                    .zip(batch_skipped)
-                    .zip(records)
-                    .map(|((number, &skip), record)| (number, skip, record))
-            });
-        crate::report::query_bioseq::span_skipped(
-            Some(skipped),
-            batch_records,
-            covers,
-            crate::report::query_bioseq::QueryRecordRef::of,
-        )
+        crate::report::query_bioseq::scope_skipped((scope, searched), read, (0, skipped), |n| {
+            Some(crate::report::query_bioseq::QueryRecordRef::of(
+                records.get(n)?,
+            ))
+        })
+    }
+
+    /// `query_bioseq::SkippedOf::end` of a caller of `skipped_records` whose last batch is
+    /// `through` (`None`: the call's last), and the end of the scope that `skipped_records` reads
+    /// for it: the input record past that batch, of the run's numbering; psiblast's and
+    /// deltablast's rounds: past the round's batch (`batch_input`); 0 with `-in_pssm`, whose
+    /// scope holds no skipped record. One value per caller, made once: the holders of a span read
+    /// the skipped records to it once per caller, not at each lookup of its finds.
+    pub(super) fn skipped_end(self, through: Option<&RangedBatch>) -> usize {
+        if self.in_pssm().is_some() {
+            return 0;
+        }
+        match self.reports.scope_records {
+            Some(_) => self.batch_input(|_| None).1.end,
+            None => self.caller_last(through).map_or(0, |batch| batch.input.end),
+        }
+    }
+
+    /// The last batch of a caller of `skipped_records` (`through`, else the call's last), whose
+    /// last input record and searched query end the caller's scope.
+    fn caller_last<'b>(self, through: Option<&'b RangedBatch>) -> Option<&'b RangedBatch>
+    where
+        'a: 'b,
+    {
+        through.or(self.query_batches.last())
     }
 
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
@@ -1061,6 +1093,9 @@ pub(super) struct ReportedPrefetch {
     /// makes their report, other than those that the calls of their reports wrote
     /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::KeptRecords`).
     pub(super) made_records: Vec<crate::algorithm::blastp::held_report::MadeRecord>,
+    /// Whether the call's walk of `-db` makes the report that a domain section's arrival made
+    /// before the call's prefetch (`CallReads::held_made_first`, `made_first_walk`).
+    makes_first: bool,
     /// Whether the first format's held database reports make their lookups at their arrival
     /// (`read_taxids`' `opens` off).
     pub(super) held_reads: bool,
@@ -1101,6 +1136,20 @@ pub(super) type PssmLoadTexts = Vec<(usize, Vec<(u32, Vec<u8>)>)>;
 type FileReadMessages = Vec<(usize, crate::algorithm::psiblast::pssm::PssmReadMessages)>;
 
 impl ReportedPrefetch {
+    /// The walk of `-db` that a failure of the call's refusals after this prefetch
+    /// (`refuse_unreportable`) carries to the domain section whose arrival made its report
+    /// (`ErrorAfterBatchReports::with_made_first_walk`); `None` where the walk makes no such report.
+    pub(super) fn made_first_walk(
+        &self,
+    ) -> Option<crate::algorithm::blastp::held_report::MadeFirstWalk> {
+        self.makes_first.then(|| {
+            crate::algorithm::blastp::held_report::MadeFirstWalk::of(
+                self.hit_loads().made(),
+                &self.made_records,
+            )
+        })
+    }
+
     /// The messages of the reads of `-out_pssm`'s PSSMs in the run alone of throw answer `answer`
     /// (`pssm_messages`).
     fn messages_of(
@@ -1451,7 +1500,11 @@ impl DomainRecords {
 /// where the first format places them (`ReportFormat::places_subject_reads`), and the texts of
 /// the loads of a query's PSSM go to the PSSM files' read messages (`psiblast_pssms`) or to the
 /// round's outcome. Also returned: what the XML2 and JSON reports do at each subject's `Hit`
-/// (`ListedTitles::hit_loads`), for the writer.
+/// (`ListedTitles::hit_loads`), for the writer. Where the call's walk makes the report that a
+/// domain section's arrival made before its prefetch (`CallReads::held_made_first`), that walk
+/// goes to `made_first_walk` where the function fails after it made it (`WalkOnFailure`), and the
+/// returned prefetch gives it for the refusal of an unreportable subject after that
+/// (`ReportedPrefetch::made_first_walk`, `ErrorAfterBatchReports::with_made_first_walk`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-772
 pub(super) fn prefetch_reported_subjects(
@@ -1459,6 +1512,7 @@ pub(super) fn prefetch_reported_subjects(
     query_warning_lines: &mut [Vec<u8>],
     psiblast_pssms: &mut Option<PssmFiles>,
     refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+    made_first_walk: &mut Option<crate::algorithm::blastp::held_report::MadeFirstWalk>,
 ) -> Result<ReportedPrefetch> {
     let ReportPrep {
         args,
@@ -1684,6 +1738,13 @@ pub(super) fn prefetch_reported_subjects(
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
     // also gives the records that the loads give them, for the writer (`KeptRecords`).
     let made_records = held_made_records(prep, (&call_reads, hit_loads, &arrival), held_of)?;
+    let makes_first =
+        call_reads.held_made_first && held_of == crate::algorithm::blastp::held_report::HeldOf::Db;
+    let on_failure = makes_first.then(|| crate::algorithm::blastp::held_report::WalkOnFailure {
+        made: hit_loads.made(),
+        records: &made_records,
+        carried: made_first_walk,
+    });
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
@@ -1762,17 +1823,6 @@ pub(super) fn prefetch_reported_subjects(
         (prefetch_stop.as_ref(), other_reads.as_ref()),
     )?;
     let prefetch_stop = prefetch_stop.filter(|span| hit_loads.prefetches(span.start));
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
-    // The reports that the walk made before the stop of a batch's prefetch, with their records, go
-    // to the round driver ahead of the stop's error (`PsiRoundIo::stop_walk`): a domain section of
-    // deltablast's rounds, which NCBI formats before round 1's prefetch, makes its held report's
-    // `-db` `Hit`s from them as from a call that returns (`psi_round::section_db_walk`).
-    // The walk's made reports, also for the makings that the batch loop leaves (below).
-    let walk_made = hit_loads.made();
-    if let Some(io) = reports.psi_round.filter(|_| prefetch_stop.is_some()) {
-        *io.stop_walk.lock().expect("the stopped call's walk") =
-            Some((walk_made.to_vec(), made_records.clone()));
-    }
     let title_reads = call_title_reads(args, live, batch_prefetch.limit());
     // The walks' `m_Ids` (`HitLoads::of_noted`), kept only for the records of psiblast's and
     // deltablast's call, below.
@@ -2310,7 +2360,7 @@ pub(super) fn prefetch_reported_subjects(
     }
     // The held reports that the batch loop did not make: at the call's epilog (after the last
     // PSSM's reads), and those of a call without listed subjects or whose loads write no text.
-    for made in walk_made {
+    for made in hit_loads.made() {
         arrive(made, made.at >= reported_lists.len())?;
     }
     // The run's records of the call's loads, on psiblast's and deltablast's calls, each answer's
@@ -2382,6 +2432,7 @@ pub(super) fn prefetch_reported_subjects(
     give_round_texts(reports, (&answers, format_plans.len()), &pssm_texts);
     let answered = (&answers, &walks[..], domain.as_ref());
     let pssm_messages = file_read_messages(prep, answered, &pssm_texts, refusals)?;
+    std::mem::forget(on_failure);
     Ok(ReportedPrefetch {
         subject_reads,
         title_posts,
@@ -2400,6 +2451,7 @@ pub(super) fn prefetch_reported_subjects(
         answer_records,
         held_arrivals,
         made_records,
+        makes_first,
         held_reads,
         domain,
         dropped_loads,
@@ -2438,6 +2490,7 @@ fn call_title_posts(
             )
         }),
         title_reads == crate::algorithm::common::database::TitleReads::Prefetched,
+        prep.args.one_query_batch,
     )?;
     // Made where the database has a title that posts (`shared::title_decodes`); each row asks
     // whether its read posts (`TabularWriter::title_posts`).
@@ -2734,7 +2787,8 @@ fn batch_scope_posts(
     // one, `shared::rps_scope_reads`; before the prefetch's own posts): `shared::rps_batch_posts`,
     // in place of the search start's (`search_start_posts`; probes O4-5, O4-6 and O4-8 of line
     // RG-F3). A domain section of deltablast's `-show_domain_hits` makes no RPS search: its
-    // scope's lines alone (`DomainFormatter::scope_posts`).
+    // scope's lines alone (`DomainFormatter::scope_posts`), none where every live format holds the
+    // section's result in an XML2 or JSON report that NCBI never makes.
     let mut search_posts = Vec::new();
     let mut scope_posts = Vec::new();
     if let Some(database) = database.filter(|database| database.rps_units().is_some()) {
@@ -2768,10 +2822,14 @@ fn batch_scope_posts(
                         })
                 });
             let (search, scope) = match args.domain_formatter.as_deref() {
-                Some(section) => (
-                    crate::report::diag_log::Posts::default(),
-                    section.scope_posts(reads),
-                ),
+                Some(section) => {
+                    let live = super::live_reports(prep.format_plans, &prep.outputs.formats);
+                    let unmade = live == (true, false) && prep.reports.held_report_unmade();
+                    (
+                        crate::report::diag_log::Posts::default(),
+                        section.scope_posts(reads && !unmade),
+                    )
+                }
                 None => crate::algorithm::common::database::rps_batch_posts(
                     database.seqdb(),
                     seq_aligns > 0,
@@ -5305,10 +5363,11 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
         };
         let no_record = |_: usize| None;
         let run = crate::report::query_bioseq::SeenRun {
+            placements: crate::report::query_bioseq::NO_PLACEMENTS,
             can_show: false,
             known: 0..0,
             record: &no_record,
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: None,
             protein: true,
             writers: Some(writers),
             shown: Default::default(),
@@ -6593,7 +6652,8 @@ pub(super) fn recounts_letters_only(
 /// request to `outputs`), and NCBI's error is returned. Otherwise the call's limit, which the call
 /// holds (`report_values`) and every reader of its prefetch takes: `None` where the variable is not
 /// set, or where the archive alone is written and NCBI cannot convert its value (that archive is
-/// written without the prefetch).
+/// written without the prefetch), or for a domain section with rounds, which NCBI formats with no
+/// prefetch (`BlastpReports::results_prefetched`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-734
 pub(super) fn refuse_prefetch_environment(
@@ -6625,7 +6685,12 @@ pub(super) fn refuse_prefetch_environment(
     // the batches' loop of the prefetch and the scope's posts (`prefetch_reported_subjects`,
     // `batch_scope_posts`) and the check of the scope's finds (`resolve_seen_queries`) take it;
     // a domain section with rounds, which NCBI formats with no prefetch, takes the limit 0 at
-    // every one of them alike (`BlastpReports::prefetch_limit`).
+    // every one of them alike (`BlastpReports::prefetch_limit`), and reads no variable: NCBI's
+    // first read is round 1's prefetch, which fails after the batch's sections
+    // (`BlastpReports::results_prefetched`, `psi_round::phase_error`).
+    if !reports.results_prefetched() {
+        return Ok(None);
+    }
     let archive_alone = outputs.only_archive() && !args.archive_after_prefetch();
     let error = match crate::blastinput::app::prefetch_seqs_limit() {
         Err(error) if !archive_alone => error,

@@ -76,8 +76,8 @@ use crate::seqid::defline_set::{
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
-    mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
-    PackedGenbankFamily, UnpackedAccessions, TEXT_TREES,
+    mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession, PackedFamily,
+    UnpackedAccessions, TEXT_TREES,
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
@@ -209,8 +209,8 @@ const MIXED_ALTERNATIVES: &str =
 /// Records `alt` in `families` under `family`, tracking the first alternative seen and whether
 /// more than one alternative was seen for that family.
 fn record_family_alternative(
-    families: &mut FxHashMap<PackedGenbankFamily, (u8, bool)>,
-    family: PackedGenbankFamily,
+    families: &mut FxHashMap<PackedFamily, (u8, bool)>,
+    family: PackedFamily,
     alt: u8,
 ) {
     families
@@ -238,8 +238,8 @@ fn record_family_alternative(
 /// of the family have one alternative; else (LOSAT does not model the order inside the group, or
 /// what comes after the last group) the family stays undecided.
 fn decide_mixed_alternatives(
-    shown_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
-    met_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
+    shown_families: &FxHashMap<PackedFamily, (u8, bool)>,
+    met_families: &FxHashMap<PackedFamily, (u8, bool)>,
     order: &[(bool, Vec<&ParsedSeqId>)],
 ) -> Result<()> {
     for (&family, &(shown_alt, multi_shown)) in shown_families {
@@ -253,10 +253,7 @@ fn decide_mixed_alternatives(
 }
 
 /// The first alternative of `family` in `order` where its first group decides it.
-fn first_alternative_of(
-    order: &[(bool, Vec<&ParsedSeqId>)],
-    family: PackedGenbankFamily,
-) -> Option<u8> {
+fn first_alternative_of(order: &[(bool, Vec<&ParsedSeqId>)], family: PackedFamily) -> Option<u8> {
     let (decides, ids) = order.iter().find(|(_, ids)| {
         ids.iter()
             .any(|id| packed_genbank_family(id) == Some(family))
@@ -335,7 +332,7 @@ fn check_mixed_alternatives(
             || (spec.has(TabularField::SubjectAllSeqIds)
                 && !matches!(source, SubjectSource::Database { .. }))
     };
-    let mut shown_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
+    let mut shown_families: FxHashMap<PackedFamily, (u8, bool)> = FxHashMap::default();
     let mut record_shown = |id: &ParsedSeqId| {
         if let Some(family) = packed_genbank_family(id) {
             record_family_alternative(&mut shown_families, family, id.alternative());
@@ -363,7 +360,7 @@ fn check_mixed_alternatives(
     if shown_families.is_empty() && !track_loads {
         return Ok(());
     }
-    let mut met_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
+    let mut met_families: FxHashMap<PackedFamily, (u8, bool)> = FxHashMap::default();
     let earlier = inputs.loaders.earlier_families();
     let mut visit_met = |id: &ParsedSeqId| {
         if let Some(family) = packed_genbank_family(id) {
@@ -1933,13 +1930,13 @@ struct LoaderState {
     /// Distinct keyed handles and count of unkeyed handles held by each database slot's map.
     handles: Vec<(FxHashSet<FoundKey>, usize)>,
     /// One id per alternative of each packed GenBank/EMBL/DDBJ family met by earlier objects' loads.
-    families: FxHashMap<PackedGenbankFamily, Vec<ParsedSeqId>>,
+    families: FxHashMap<PackedFamily, Vec<ParsedSeqId>>,
     /// Database sequences loaded by the current object, in load order.
     pending_loads: Vec<(usize, u32, PendingLoad)>,
     /// Lookup handles seen by the current object while `earlier[slot]` was empty.
     pending_handles: Vec<(usize, ParsedSeqId)>,
     /// Packed GenBank/EMBL/DDBJ ids met by the current object.
-    pending_met: Vec<(PackedGenbankFamily, ParsedSeqId)>,
+    pending_met: Vec<(PackedFamily, ParsedSeqId)>,
     /// Reusable buffer for [`write_found_key`] lookups in `earlier`.
     key_buf: Vec<u8>,
     /// Whether the lookups now are of a hit that NCBI's report does not look up
@@ -2038,7 +2035,7 @@ impl LoaderState {
         let pending_loads = std::mem::take(&mut self.pending_loads);
         let pending_met = std::mem::take(&mut self.pending_met);
         let mut loaded_oids: FxHashSet<(usize, u32)> = FxHashSet::default();
-        let mut loaded_gb: FxHashSet<PackedGenbankFamily> = FxHashSet::default();
+        let mut loaded_gb: FxHashSet<PackedFamily> = FxHashSet::default();
         let track_met = !pending_met.is_empty();
         for (slot, oid, load) in pending_loads {
             let why = unsure.get(&oid);
@@ -2383,7 +2380,7 @@ impl LoaderRun {
 
     /// Records a packed GenBank, EMBL or DDBJ id met by the current object; [`Self::next_object`]
     /// keeps those belonging to families of this object's loads for later objects.
-    fn note_met_gb(&self, family: PackedGenbankFamily, id: &ParsedSeqId) {
+    fn note_met_gb(&self, family: PackedFamily, id: &ParsedSeqId) {
         self.state
             .borrow_mut()
             .pending_met

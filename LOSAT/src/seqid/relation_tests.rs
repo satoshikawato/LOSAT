@@ -20,6 +20,36 @@ fn reported(alignment: &str, display: Option<&str>) -> ReportedKeys {
     ReportedKeys::of(&id(alignment), display.map(id).as_ref())
 }
 
+// Line RG-XT item qloc-ownid, review RVQLK Q3: the ids that NCBI's scope binds to a query with an id
+// (`GetReverseMatchingHandles`): by the accession in the query's own handle tree, never by a name
+// (`x_FindRevMatchByName` is empty) or in another tree, though the weak match finds the query there
+// (NCBI BLAST+ 2.17.0 with DUST: probe `r4a.py` E_g, E_p and Kd of h/lead137/RVQLK).
+#[test]
+fn a_reverse_match_is_by_the_accession_in_one_tree() {
+    for (query, held, binds, weak) in [
+        ("gb|AAQ00001.1|", "gb|AAQ00001|", true, true),
+        ("gb|AAQ00001.1|", "emb|AAQ00001|", true, true),
+        ("gb|AAQ00001.1|", "gb|AAQ00001.1|NAMEA", true, true),
+        ("gb|AAQ00001.1|NAMEA", "gb|AAQ00001|", true, true),
+        ("gb|AAQ00001.1|", "gb|AAQ00001.2|", false, false),
+        ("gb|AAQ00001|", "gb|AAQ00001.1|", false, false),
+        ("ref|AAQ00001.1|", "gb|AAQ00001|", false, true),
+        ("gb|AAQ00001.1|NAMEA", "gb||NAMEA", false, true),
+        ("pir||KCPIR7", "pir|KCPIR7|", false, true),
+        ("lcl|a", "lcl|a", false, false),
+    ] {
+        let bound = reverse_match_keys(&id(held)).map(|[own, _]| own);
+        let keys = reverse_match_keys(&id(query)).unwrap_or_default();
+        let found = bound.is_some_and(|bound| keys.contains(&bound));
+        assert_eq!(found, binds, "{query} {held}");
+        assert_eq!(
+            weak_match_holds(&id(held), &id(query)),
+            weak,
+            "{query} {held}"
+        );
+    }
+}
+
 // Line XT item X7-2a-1: the scope finds a query by the reported id itself before it finds one
 // weakly (`x_GetSeqMatch`), several alike are refused, and the description lines ask the
 // display id the same way.
@@ -105,6 +135,8 @@ fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
         }
     );
     assert!(one("gb|AAQ00001.2|").finds_as(&several, find));
+    // The keys that such a query holds one of: those of the id that finds it, as weakly.
+    assert_eq!(several.of_find(find), several.weak);
     // Not a query that finds the record by the id itself where the find is weak, nor one found
     // by the other id (the display id).
     assert!(!one("gb|AAQ00001|").finds_as(&several, find));
@@ -136,6 +168,7 @@ fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
         }
     );
     assert!(one("lcl|QQ").finds_as(&display, find));
+    assert_eq!(display.of_find(find), display.display);
     assert!(!one("gi|5").finds_as(&display, find));
     assert_eq!(finds.record_found(&reported("gi|5", Some("lcl|zz"))), None);
     // A later batch's generated id, which a query of that id finds by the id itself.
@@ -149,6 +182,7 @@ fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
         }
     );
     assert!(one("lcl|query_4").finds_as(&generated, find));
+    assert_eq!(generated.of_find(find), generated.own);
     assert!(!one("lcl|Query_3").finds_as(&generated, find));
     // A weak find that the weak keys alone make (superset only: a `pir` accession that packs,
     // which `weak_match_holds` refuses) holds its query as weakly, as a true weak find does.
@@ -997,6 +1031,40 @@ fn an_index_tells_the_later_holders_of_a_key() {
     both.extend(&other, 40);
     let items: Vec<usize> = both.later.iter().map(|&(_, item)| item).collect();
     assert_eq!(items, (40..80).collect::<Vec<_>>());
+}
+
+// Line RG-XT item qloc-ownid, P4: a scope that reads on adds the handles of the Bioseqs read since
+// (`query_bioseq::SpanHolders::first_added`): the same finds as of handles made of all at once.
+#[test]
+fn added_handles_that_read_on_find_as_those_made_at_once() {
+    let added = [
+        "gb|AB000011.1|",
+        "lcl|kco1",
+        "gb|AB000011.2|",
+        "lcl|KCO1",
+        "gb|AB000012.1|NAMEQ",
+        "emb|AB000011.1|",
+        "gb|AB000012.1|",
+    ]
+    .map(id);
+    let ids_of = |item: usize| [&added[item]];
+    let made = AddedHandles::new(added.iter().enumerate(), ids_of);
+    for from in 0..=added.len() {
+        let mut grown = AddedHandles::new(added.iter().enumerate().take(from), ids_of);
+        grown.extend(added.iter().enumerate().skip(from), ids_of);
+        for text in [
+            "gb|AB000011|",
+            "gb|AB000011.2|",
+            "lcl|kco1",
+            "gb|AB000012|",
+            "gb|AB000012.1|",
+            "lcl|none",
+        ] {
+            let finds =
+                |handles: &AddedHandles| handles.finds(&id(text), NameBlockers::Unknown, ids_of);
+            assert_eq!(finds(&grown), finds(&made), "{text} from {from}");
+        }
+    }
 }
 
 // Line RG-XT item X7-2k: a `HandleSet` (the handles of a SAM run's `@SQ` lines,

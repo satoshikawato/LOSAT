@@ -1,0 +1,127 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= KCW91010.1 one title
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91010.1 one title                                                  665     0.0  
+
+
+>KCW91010.1 one title
+Length=360
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  1    GACAACCTGGTTTTCACCTTCTTCAACGTTATCGGTTCTGGTATCGGTTGGAACCCGGGT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GACAACCTGGTTTTCACCTTCTTCAACGTTATCGGTTCTGGTATCGGTTGGAACCCGGGT  60
+
+Query  61   CAGATCTGCTCTACCAAACACATCACCCCGATCCTGGGTGCTATCGACCACCCGCAGTTC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CAGATCTGCTCTACCAAACACATCACCCCGATCCTGGGTGCTATCGACCACCCGCAGTTC  120
+
+Query  121  TCTATCCGTTCTTGCCGTATGAAAGACGTTAACGAACAGTACTGCCTGTGGCACGAAATC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TCTATCCGTTCTTGCCGTATGAAAGACGTTAACGAACAGTACTGCCTGTGGCACGAAATC  180
+
+Query  181  GTTGACATCCACAAAGGTGTTAAATCTGACCCGCACGACCAGTGCCTGTGCCGTGACTCT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GTTGACATCCACAAAGGTGTTAAATCTGACCCGCACGACCAGTGCCTGTGCCGTGACTCT  240
+
+Query  241  GGTATCTCTGAATACCGTTGGACCCAGCTGCACCTGCACAAATTCTCTCTGTTCAACTGC  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  GGTATCTCTGAATACCGTTGGACCCAGCTGCACCTGCACAAATTCTCTCTGTTCAACTGC  300
+
+Query  301  TGGGCTCACGGTTTCCTGCACTCTCACATGAACAACCTGTACTACGACTGGCTGCGTTTC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  TGGGCTCACGGTTTCCTGCACTCTCACATGAACAACCTGTACTACGACTGGCTGCGTTTC  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 3224720
+
+
+Query= KCW91010.1 one title
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91010.1 one title                                                  665     0.0  
+
+
+>KCW91010.1 one title
+Length=360
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  1    GACAACCTGGTTTTCACCTTCTTCAACGTTATCGGTTCTGGTATCGGTTGGAACCCGGGT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GACAACCTGGTTTTCACCTTCTTCAACGTTATCGGTTCTGGTATCGGTTGGAACCCGGGT  60
+
+Query  61   CAGATCTGCTCTACCAAACACATCACCCCGATCCTGGGTGCTATCGACCACCCGCAGTTC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CAGATCTGCTCTACCAAACACATCACCCCGATCCTGGGTGCTATCGACCACCCGCAGTTC  120
+
+Query  121  TCTATCCGTTCTTGCCGTATGAAAGACGTTAACGAACAGTACTGCCTGTGGCACGAAATC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TCTATCCGTTCTTGCCGTATGAAAGACGTTAACGAACAGTACTGCCTGTGGCACGAAATC  180
+
+Query  181  GTTGACATCCACAAAGGTGTTAAATCTGACCCGCACGACCAGTGCCTGTGCCGTGACTCT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GTTGACATCCACAAAGGTGTTAAATCTGACCCGCACGACCAGTGCCTGTGCCGTGACTCT  240
+
+Query  241  GGTATCTCTGAATACCGTTGGACCCAGCTGCACCTGCACAAATTCTCTCTGTTCAACTGC  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  GGTATCTCTGAATACCGTTGGACCCAGCTGCACCTGCACAAATTCTCTCTGTTCAACTGC  300
+
+Query  301  TGGGCTCACGGTTTCCTGCACTCTCACATGAACAACCTGTACTACGACTGGCTGCGTTTC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  TGGGCTCACGGTTTCCTGCACTCTCACATGAACAACCTGTACTACGACTGGCTGCGTTTC  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 3224720
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

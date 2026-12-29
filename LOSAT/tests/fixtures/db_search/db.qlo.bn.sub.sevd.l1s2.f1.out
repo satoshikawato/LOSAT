@@ -1,0 +1,62 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/qlo/sn_sevd.fa).
+           1 sequences; 480 total letters
+
+
+
+Query= AAQ00004.1 long
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAQ00004 short                                                        630     0.0  
+
+
+
+AAQ00004.1  60   GAACTATACGACCGGGGCACACTGCACTCAGTTCCCATTTAGAGGATCCTAGCCTAGCTA  119
+AAQ00004    60   ............................................................  119
+
+AAQ00004.1  120  CGCGTTTGCGCATCAGGCTGTCCCATACATCAAGCGGTTCCCCTCAAATTATCCGGACTC  179
+AAQ00004    120  ............................................................  179
+
+AAQ00004.1  180  GGTAAGGGCAGCGAGTAAATATTTTACAATACGTTTCTTGTCAATCTGCTGCTTTGTACG  239
+AAQ00004    180  ............................................................  239
+
+AAQ00004.1  240  CGTCACAGTTACTCGGCGAAGGCCCGTCTTTTTGCTGACCAGGAAATTTCACAGCTGAGC  299
+AAQ00004    240  ............................................................  299
+
+AAQ00004.1  300  CTAGCTTCCTAAATCCATTTGCGCGGGAAACACGGGACATGTCAACGGTCCTAGCCAGCA  359
+AAQ00004    300  ............................................................  359
+
+AAQ00004.1  360  GTTCTAGACAGTCTGAGCGATCCTCCGTGACTCGGCATACA  400
+AAQ00004    360  .........................................  400
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 154770
+
+
+  Database: User specified sequence set (Input: tests/db_search/qlo/sn_sevd.fa).
+    Posted date:  Unknown
+  Number of letters in database: 480
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

@@ -1,114 +1,253 @@
 //! Whether LOSAT shows the ids of a run under `-parse_deflines` as NCBI does ([`ShownIds`]): the one
-//! rule that refuses a `-subject` record that several queries find, which LOSAT writes since line
-//! RG-XT item X7-2g-R3, in a run whose reports show an id otherwise. Every such find was refused
-//! before, so such a run is refused as before.
+//! rule that refuses the finds which LOSAT writes since line RG-XT items qloc-ownid and X7-2g-R3, in
+//! a run whose reports show an id otherwise. Every such find was refused before, so such a run is
+//! refused as before.
 
-use std::cell::OnceCell;
+use std::hash::BuildHasher;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::db_subject::{is_acc_ver, text_accession};
-use crate::report::query_bioseq::{ButIn, OfSeveral, QueryRecordRef};
 use crate::seqid::mask_handle::{
-    general_info_id, handle_fasta_is_own, info_spelling, packed_genbank_family, PackedGenbankFamily,
+    general_info_id, handle_fasta_is_own, info_spelling, packed_family, PackedFamily,
 };
 use crate::seqid::model::ParsedSeqId;
-use crate::seqid::relation::{exact_handle_key, AddedHandles, OwnKeys, QueryFinds};
+use crate::seqid::relation::{exact_handle_key, OwnKeys};
 
-/// What a run whose `-subject` records are found as queries (`query_batch::SubjectFinds`) reads of
-/// its ids: the records' first, as NCBI's readers do, then the queries', each once and in the order
-/// read, whatever the number of batches. LOSAT shows an id another way than NCBI
-/// ([`OfSeveral::Refused`]):
-/// - of a query with an id of an earlier one by the scopes' keys (`defline_set::scope_keys`: the
-///   accession and version) but not by its handle (`gb|X.1|` and `tpe|X.1|`, or two names): the
-///   scopes read it as a repeat of that query (`query_batch::Meets::Repeat`) and show the earlier
-///   one's id for it, where NCBI's holds both;
-/// - of a record or a query with an id that its handle gives back in another spelling, the one that
-///   NCBI read first ([`Noted::shows_otherwise`]): the type of a packed GenBank, EMBL or DDBJ
-///   accession is that of the first id of its prefix, number of digits and version (`gb|Y.1|` for
-///   `emb|Y.1|` after `gb|X.1|`), the letters of a name or a patent those of the first (`NAMEA` for
-///   `namea`), and so those of a general id past its first 64, whatever its number.
+/// The ids of a run that LOSAT shows another way than NCBI, with a find or without:
+/// - of a query that LOSAT reads as a repeat of an earlier one of its scope
+///   (`query_batch::Meets::Repeat`), by an id of one accession and version (or number) in another
+///   handle (`gb|X.1|` after `gb|X.1|NAMEA`), which NCBI's scope holds beside it; or that has an id
+///   of an earlier one beside ids of its own and another best id;
+/// - of a record, a sequence or a query that repeats no other, with an id that its handle gives back
+///   in another spelling, the one that NCBI read first ([`Noted::shows_otherwise`]): the type of a
+///   packed GenBank, EMBL or DDBJ accession is that of the first id of its prefix, number of digits
+///   and version (`gb|Y.1|` for `emb|Y.1|` after `gb|X.1|`), the letters of a name or a patent those
+///   of the first (`NAMEA` for `namea`), and so those of a general id past its first 64, whatever its
+///   number;
+/// - of a query that NCBI dropped from its scope before its report, which its own id finds as a
+///   database sequence;
+/// - in BLASTN's archive, of a masked query whose accession without its version is bound to another
+///   one, of which NCBI posts a warning that the archive holds
+///   (`report::query_bioseq::check_unposted_synonyms`);
+/// - in SAM without a `-query_loc` range, of a sequence written as itself whose display id finds a
+///   query of which LOSAT does not tell that NCBI shows it (`report::query_bioseq::check`; under a
+///   range such a sequence is refused where a row shows it);
+/// - of a `-subject` record that LOSAT finds as one query where NCBI's scope takes another
+///   (`query_batch::SubjectFinds::resolve`).
 ///
-/// A query that repeats an earlier one's handle is shown by that one's id, so its own spelling
-/// shows only in the formats of [`ButIn`] ([`OfSeveral::FirstAddedBut`]).
+/// A query that repeats an earlier one's handle is shown by that one's id, so its own spelling shows
+/// in the formats of [`NamesIn`] alone.
 ///
-/// Kept with the scopes of the run's queries (`query_batch::QueryScopes::read_items`). A caller that
-/// holds the queries reads the ids from the first batch at which a report can write one of several
-/// queries: none in a run of which one query, that no later one repeats, finds each record. One that
-/// lets a batch's queries go reads them from the first batch that finds a record. A query then
-/// costs the test of its ids alone ([`Noted::shows_otherwise`]): the scope's index told at the add which
-/// query repeats an earlier one ([`ShownIds::repeats`]), and tells which queries have the key of a record
-/// (`QueryFinds::later_holders`), so no key is made again; the queries that a find of several asks for are
-/// read only there ([`ShownIds::first_added`]).
+/// A run without a find writes them as before (line RG-XT item query-repeat-other-handle). These
+/// finds are refused beside them, where the second of the two comes, the find or the id:
+/// - of a sequence found by its Seq-align id in a `-query_loc` search: at the find's check
+///   (`report::query_bioseq::check`), at a later batch's reading
+///   (`query_batch::QueryScopes::add_batch_records`) or at a later reported sequence;
+/// - of a `-subject` record that is found by its Seq-align id as several queries, of which a report
+///   shows the one that NCBI's scope takes: likewise;
+/// - of a `-subject` record that is found as a query of a later batch than the run's first, by its
+///   display id as one, or by its Seq-align id as several with that id itself
+///   (`query_batch::SubjectFinds::resolve`), or in a description line that LOSAT refused or wrote with
+///   another title before (`report::query_bioseq::FoundShown::wrote_before`), or at a later batch's
+///   reading.
+///
+/// Each format of a library call is refused as its command line alone: the finds that the
+/// description lines alone write ([`FindOf::Lines`]) refuse no other format
+/// (`report::query_bioseq::refuse_shown_batch`).
+///
+/// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
+/// `query_batch::QueryScopes::with_subject_ids`); the library's calls of one run share theirs
+/// (`query_batch::BatchScope`), as NCBI's one process does.
 #[derive(Debug, Default)]
 pub(crate) struct ShownIds {
-    /// The queries that repeat an earlier one's ids, ascending, each with that one, by the scope's
-    /// numbers.
-    repeats: Vec<(usize, usize)>,
-    /// The earlier queries of `repeats`.
-    repeated: FxHashSet<usize>,
     noted: Mutex<Noted>,
+}
+
+/// What the refusals of a run name ([`ShownIds`]), after the batch or the sequence that brings the
+/// second of the two.
+pub(crate) const REFUSED: &str =
+    "comes in a run that reports a sequence found as a query and that has ids which NCBI BLAST+ \
+     shows in the type, name or record that it read first";
+
+/// The reports that write a find which LOSAT refused before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FindOf {
+    /// Those of every format.
+    Reports,
+    /// The description lines (outfmt 0 to 4) alone.
+    Lines,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1540-1546, 1855-1860
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:362, 1331-1356
+/// The formats in which NCBI names a query of a `-subject` search that repeats an earlier one's
+/// handle by that one's id where LOSAT writes the query's own (NCBI BLAST+ 2.17.0, 2026-12-28).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NamesIn {
+    /// Outfmt 8, 9, 11 and 12, where the query spells the handle otherwise (`emb|X.1|` after
+    /// `gb|X.1|`): the Seq-aligns are rebuilt by the handles, whose id is the first one read.
+    pub(crate) aligns: bool,
+    /// SAM, where the query's name by its own ids is not that by the first one's (`gi|5|` after
+    /// `gi|5|gb|X.1|`, or a name or patent in other letters): the rows name the Bioseq that the
+    /// scope finds.
+    pub(crate) sam: bool,
+}
+
+impl NamesIn {
+    pub(crate) const ALL: Self = Self {
+        aligns: true,
+        sam: true,
+    };
+}
+
+/// What the ids and the finds of a run read so far tell ([`ShownIds`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ShownVerdict {
+    /// Whether a report wrote a find, and whether the description lines alone wrote one.
+    found: bool,
+    found_lines: bool,
+    /// Whether an id shows another way in every report of NCBI's, and in the formats of [`NamesIn`].
+    misread: bool,
+    names: NamesIn,
+}
+
+impl ShownVerdict {
+    /// Whether a run is refused whose reports are of the formats that `lines` (whether one of them
+    /// writes description lines) and `names` tell.
+    pub(crate) fn refuses(self, lines: bool, names: NamesIn) -> bool {
+        let named = self.names.aligns && names.aligns || self.names.sam && names.sam;
+        self.found && (self.misread || named) || lines && self.found_lines && self.misread
+    }
 }
 
 #[derive(Debug, Default)]
 struct Noted {
-    /// Whether the `-subject` records are noted, and the scope's number below which the queries are,
-    /// with how many of `ShownIds::repeats`.
+    verdict: ShownVerdict,
+    /// Whether the `-subject` records are noted.
     records: bool,
-    read: usize,
-    repeats: usize,
+    /// Whether a query of the scope has an id of an earlier one.
+    met: bool,
+    /// The queries that `firsts` does not hold yet, with their ids: read where a report wrote a find,
+    /// or at the end of a scope in which a query met another, so that a run without either only lists
+    /// them.
+    unread: Vec<QueryRead>,
+    unread_ids: Vec<IdRead>,
+    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), the id of the first query of the
+    /// scope with it, and that query.
+    firsts: FxHashMap<u64, (u64, QueryRead)>,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
-    /// The type (`ParsedSeqId::alternative`) first read of the packed GenBank, EMBL and DDBJ
-    /// accessions of one prefix, digit count and version, which keep one.
-    types: FxHashMap<PackedGenbankFamily, u8>,
+    /// The type (`ParsedSeqId::alternative`) first read of the packed accessions of one tree, prefix,
+    /// digit count and version, which keep one (GenBank, EMBL and DDBJ share a tree): of the family last
+    /// asked, and of all where the run has several.
+    last: Option<(PackedFamily, u8)>,
+    types: FxHashMap<PackedFamily, u8>,
     /// By its key, of the info of another handle that does not give back all of an id (a general id's
     /// for every number, `mask_handle::general_info_id`), what it keeps of the first id read
     /// (`mask_handle::info_spelling`).
     first: FxHashMap<u64, u64>,
-    /// From which number of queries read on (0: of a record's id) an id shows another way: in every
-    /// report, and in the formats of [`ButIn`].
-    misread: Option<usize>,
-    aligns: Option<usize>,
-    sam: Option<usize>,
-    several: Several,
+    /// Holds a name while its hash is made ([`name_hash`]).
+    name: Vec<u8>,
 }
 
-/// What the finds of several queries read ([`ShownIds::first_added`]), nothing before the first.
-#[derive(Debug, Default)]
-struct Several {
-    /// By a key that several queries have, those past the first one that repeat no earlier query
-    /// ([`ShownIds::repeats`]), of the first `later` of the index's (`QueryFinds::later_holders`).
-    holders: FxHashMap<u64, Vec<usize>>,
-    later: usize,
-    /// The ids of the queries asked for, which a later batch asks where the caller no longer holds
-    /// the query (BLASTX's).
-    ids: FxHashMap<usize, Box<[ParsedSeqId]>>,
-    /// By the record's subject index and whether by its Seq-align id.
-    taken: FxHashMap<(u32, bool), Taken>,
+/// A query that the scope holds.
+#[derive(Clone, Copy, Debug)]
+struct QueryRead {
+    /// The hashes of the query's best id as it is written, and of its name in SAM ([`name_hash`]).
+    best: u64,
+    name: u64,
+    /// How many ids it has.
+    ids: u32,
+    searched: bool,
+    repeats: bool,
+    /// Whether one of its ids shows otherwise than it is written ([`Noted::shows_otherwise`]), and
+    /// whether the best one does.
+    otherwise: bool,
+    best_otherwise: bool,
+    /// Whether the best id is an accession with its version, by which SAM names the query.
+    named_by_version: bool,
 }
 
-/// Of the queries that an id of a `-subject` record finds, the one that NCBI's scope takes.
-#[derive(Debug, Default)]
-struct Taken {
-    /// The queries that hold a key of the id, ascending, and whether the caller no longer held one.
-    held: Vec<usize>,
-    gone: bool,
-    /// Their handles, each added once, where the keys tell no query (`QueryFinds::first_added`).
-    handles: OnceCell<AddedHandles>,
-    /// The query taken of `held`, which stays while they do.
-    query: Option<usize>,
+/// An id of a [`QueryRead`]: the scope's key of it, and that of its own handle (`exact_handle_key`; 0
+/// for an id without one).
+#[derive(Clone, Copy, Debug)]
+struct IdRead {
+    key: u64,
+    handle: u64,
+}
+
+impl QueryRead {
+    /// Whether this is the query `other`, or one whose best id and name are written alike.
+    fn is_as(&self, other: &QueryRead) -> bool {
+        self.best == other.best && self.name == other.name
+    }
+}
+
+/// The hash of the name in SAM (`report::seqid::SeqId::sam_name`) of the text Seq-id that names a query
+/// of the ids `query` whose best id is no accession with a version (`text_accession`); 0 where it has
+/// none. `buffer` holds the name meanwhile.
+fn name_hash(query: &BelievedIds, buffer: &mut Vec<u8>) -> u64 {
+    let Some(id) = text_accession(&query.ids) else {
+        return 0;
+    };
+    buffer.clear();
+    crate::report::seqid::SeqId::Db(id).sam_name(buffer);
+    FxBuildHasher.hash_one(&buffer[..]).max(1)
 }
 
 impl Noted {
+    /// Reads the queries of `unread` on: whether a searched one shows another way than NCBI's.
+    fn read_queries(&mut self) {
+        use std::collections::hash_map::Entry;
+        let mut ids = self.unread_ids.drain(..);
+        for query in self.unread.drain(..) {
+            // The first query that has one of its ids, whether another one has another of them, whether
+            // one of its ids is new, and whether each that is not has the first one's handle.
+            let mut first: Option<QueryRead> = None;
+            let (mut one, mut new, mut same) = (true, false, true);
+            for id in ids.by_ref().take(query.ids as usize) {
+                match self.firsts.entry(id.key) {
+                    Entry::Vacant(place) => {
+                        place.insert((id.handle, query));
+                        new = true;
+                    }
+                    Entry::Occupied(held) => {
+                        let &(handle, held) = held.get();
+                        one &= first.is_none_or(|first| first.is_as(&held));
+                        same &= handle == id.handle && handle != 0;
+                        first.get_or_insert(held);
+                    }
+                }
+            }
+            let verdict = &mut self.verdict;
+            match first {
+                // LOSAT shows the query as the first one.
+                Some(first) if query.repeats => {
+                    verdict.misread |= query.searched && (new || !one || !same);
+                    verdict.names.aligns |= query.otherwise;
+                    // An accession with its version names the query as it is; for another id SAM takes
+                    // the accession of the Bioseq that the scope finds for it, in NCBI the repeated
+                    // query's, else the id as its handle gives it back.
+                    let named = query.named_by_version
+                        || query.name == first.name && (query.name != 0 || !query.best_otherwise);
+                    verdict.names.sam |= !named;
+                }
+                first => {
+                    let other = first.is_some_and(|first| !same || !one || !first.is_as(&query));
+                    verdict.misread |= query.otherwise || query.searched && other;
+                }
+            }
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:300-313
     /// Notes the id `id` as NCBI read it; whether NCBI shows it otherwise than it is written, as the
     /// first id read of its handle's info gives it back.
     fn shows_otherwise(&mut self, id: &ParsedSeqId) -> bool {
-        if let Some(family) = packed_genbank_family(id) {
-            let read = id.alternative();
-            return *self.types.entry(family).or_insert(read) != read;
+        if let Some(family) = packed_family(id) {
+            return self.keeps_type(family, id.alternative());
         }
         if handle_fasta_is_own(id) {
             return false;
@@ -120,91 +259,83 @@ impl Noted {
         }
     }
 
-    /// Notes the ids `query` of the query `item`; `first`: of one that repeats an earlier query's ids,
-    /// that query's (`None`: the caller no longer holds them).
-    fn note_query(
-        &mut self,
-        item: usize,
-        query: &BelievedIds,
-        first: Option<Option<&BelievedIds>>,
-    ) {
+    /// Notes the type `read` of an accession of the family `family`; whether the family has another.
+    fn keeps_type(&mut self, family: PackedFamily, read: u8) -> bool {
+        match self.last {
+            Some((last, first)) if last == family => read != first,
+            last => {
+                self.types.extend(last);
+                let first = *self.types.get(&family).unwrap_or(&read);
+                self.last = Some((family, first));
+                read != first
+            }
+        }
+    }
+
+    /// Notes the ids `ids` of a `-subject` record or a database sequence, which show as they are
+    /// written.
+    fn note_sequence<'i>(&mut self, ids: impl Iterator<Item = &'i ParsedSeqId>) {
+        for id in ids {
+            let otherwise = self.shows_otherwise(id);
+            self.verdict.misread |= otherwise;
+        }
+    }
+}
+
+/// How a query record is read of which [`QueryNotes::note`] notes the ids.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReadAs {
+    /// Whether a report shows it: not a record that the range skips.
+    pub(crate) searched: bool,
+    /// Whether it has an id of an earlier query of its scope, and whether it repeats that one.
+    pub(crate) met: bool,
+    pub(crate) repeats: bool,
+}
+
+/// The notes of the queries of a batch ([`ShownIds::of_queries`]).
+pub(crate) struct QueryNotes<'s>(MutexGuard<'s, Noted>);
+
+impl QueryNotes<'_> {
+    /// Notes the ids of a query record, its own ones, that NCBI's reader adds to its scope. An id of a
+    /// repeat that the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`) is shown another way.
+    /// `keys`: the scope's keys of its ids, in their order.
+    pub(crate) fn note(&mut self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
+        let noted = &mut *self.0;
+        noted.met |= read.met;
         let (mut otherwise, mut best_otherwise) = (false, false);
-        for id in &query.ids {
-            if self.shows_otherwise(id) {
+        // Not every id has a key.
+        let each = keys.len() == query.ids.len();
+        let mut ids = 0;
+        for (at, id) in query.ids.iter().enumerate() {
+            if noted.shows_otherwise(id) {
                 otherwise = true;
                 best_otherwise |= *id == query.best;
             }
-        }
-        let read = item + 1;
-        match first {
-            None => since(&mut self.misread, read, otherwise),
-            Some(first) => {
-                since(&mut self.aligns, read, otherwise);
-                let same = first.is_some_and(|first| same_handles(query, first));
-                since(&mut self.misread, read, !same);
-                let named =
-                    first.is_some_and(|first| sam_names_alike(query, first, best_otherwise));
-                since(&mut self.sam, read, !named);
+            let key = match each {
+                true => Some(keys[at]),
+                false => OwnKeys::of(id).keys().first().copied(),
+            };
+            if let Some(key) = key {
+                let handle = exact_handle_key(id).unwrap_or(0);
+                noted.unread_ids.push(IdRead { key, handle });
+                ids += 1;
             }
         }
-    }
-
-    /// What the records and the first `end` queries tell of a find of several queries.
-    fn several(&self, end: usize) -> OfSeveral {
-        let by = |from: Option<usize>| from.is_some_and(|from| from <= end);
-        let but = ButIn {
-            aligns: by(self.aligns),
-            sam: by(self.sam),
-        };
-        match by(self.misread) {
-            true => OfSeveral::Refused,
-            false if but == ButIn::default() => OfSeveral::FirstAdded,
-            false => OfSeveral::FirstAddedBut(but),
+        let name = name_hash(query, &mut noted.name);
+        noted.unread.push(QueryRead {
+            best: FxBuildHasher.hash_one(&query.best),
+            name,
+            ids,
+            searched: read.searched,
+            repeats: read.repeats,
+            otherwise,
+            best_otherwise,
+            named_by_version: is_acc_ver(&query.best),
+        });
+        if noted.verdict.found || noted.verdict.found_lines {
+            noted.read_queries();
         }
     }
-}
-
-/// Notes in `from` the number `read` of queries read, where `holds` and none is noted yet.
-fn since(from: &mut Option<usize>, read: usize, holds: bool) {
-    if holds {
-        from.get_or_insert(read);
-    }
-}
-
-/// Whether each id of the query `query`, which repeats the ids of the query `first`, has the handle
-/// of the id of `first` that it repeats: of the one with its scope key.
-#[cold]
-fn same_handles(query: &BelievedIds, first: &BelievedIds) -> bool {
-    query.ids.iter().all(|id| {
-        let own = OwnKeys::of(id);
-        let repeated = (first.ids.iter()).find(|first| OwnKeys::of(first).keys() == own.keys());
-        exact_handle_key(id)
-            .is_some_and(|handle| repeated.and_then(exact_handle_key) == Some(handle))
-    })
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-142
-/// Whether LOSAT names the query `query`, which repeats the ids of the query `first`, in SAM as NCBI
-/// does, which names it by the id of its Seq-loc (`report::sam::fasta_sam_id`): an accession with its
-/// version as it is, for another id the accession of the Bioseq that the scope finds for it, in NCBI
-/// the repeated query's (`X.1` for `gi|5|` after `gi|5|gb|X.1|`), else the id as its handle gives it
-/// back (`best_otherwise`: otherwise than written).
-#[cold]
-fn sam_names_alike(query: &BelievedIds, first: &BelievedIds, best_otherwise: bool) -> bool {
-    if is_acc_ver(&query.best) {
-        return true;
-    }
-    let name = text_name(query);
-    name == text_name(first) && (name.is_some() || !best_otherwise)
-}
-
-/// The name in SAM (`report::seqid::SeqId::sam_name`) of the text Seq-id that names a query of the ids
-/// `query` whose best id is no accession with a version (`text_accession`); `None` where it has none.
-fn text_name(query: &BelievedIds) -> Option<Vec<u8>> {
-    let id = text_accession(&query.ids)?;
-    let mut name = Vec::new();
-    crate::report::seqid::SeqId::Db(id).sam_name(&mut name);
-    Some(name)
 }
 
 impl ShownIds {
@@ -212,152 +343,79 @@ impl ShownIds {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The notes of the queries `queries` before any is read: those that repeat an earlier one, as
-    /// the scope tells them at its add (`query_batch::Meets::Repeat`).
-    #[cfg(test)]
-    pub(crate) fn of_queries(queries: &[impl std::borrow::Borrow<BelievedIds>]) -> Self {
-        let key = |id: &ParsedSeqId| OwnKeys::of(id).keys().first().copied();
-        let mut shown = Self::default();
-        for (item, query) in queries.iter().enumerate() {
-            let repeated = |first: &BelievedIds| {
-                let holds = |id| first.ids.iter().any(|first| key(first) == key(id));
-                query.borrow().ids.iter().all(holds)
-            };
-            let first = (queries[..item].iter()).position(|first| repeated(first.borrow()));
-            if let Some(first) = first {
-                shown.add_repeat(item, first);
-            }
-        }
-        shown
-    }
-
-    /// Notes that the query `item` that the scope adds repeats the ids of the query `first`.
-    pub(crate) fn add_repeat(&mut self, item: usize, first: usize) {
-        self.repeats.push((item, first));
-        self.repeated.insert(first);
-    }
-
-    /// Whether the reports can write one of several queries for a record of which the scope finds the
-    /// query `item` alone: they show a query that repeats its ids with them.
-    pub(crate) fn repeats(&self, item: usize) -> bool {
-        !self.repeated.is_empty() && self.repeated.contains(&item)
-    }
-
-    /// Whether the ids are read ([`Self::read_to`]).
-    #[cfg(test)]
-    pub(crate) fn is_read(&self) -> bool {
-        self.noted().records
-    }
-
-    /// Reads on to the query of the scope's number `end`: the queries added since the last call,
-    /// each by its record's own ids (`record`), after the ids `records` of the `-subject` records,
-    /// which the first call reads. What those ids tell of a find of several queries. A query that the
-    /// caller no longer holds, where the first call comes after its batch, may show any id otherwise.
-    pub(crate) fn read_to<'s, 'r>(
-        &self,
-        end: usize,
-        records: impl Iterator<Item = &'s ParsedSeqId>,
-        record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> OfSeveral {
+    /// The notes of a batch of `count` queries ([`QueryNotes::note`]).
+    pub(crate) fn of_queries(&self, count: usize) -> QueryNotes<'_> {
         let mut noted = self.noted();
-        let noted = &mut *noted;
-        if !std::mem::replace(&mut noted.records, true) {
-            for id in records {
-                let otherwise = noted.shows_otherwise(id);
-                since(&mut noted.misread, 0, otherwise);
-            }
-        }
-        for item in noted.read..end {
-            let first = (self.repeats.get(noted.repeats))
-                .filter(|&&(repeat, _)| repeat == item)
-                .map(|&(_, first)| first);
-            noted.repeats += usize::from(first.is_some());
-            let Some(query) = record(item) else {
-                since(&mut noted.misread, item + 1, true);
-                continue;
-            };
-            if let Some(query) = query.believed {
-                let first = first.map(|first| record(first).and_then(|first| first.believed));
-                noted.note_query(item, query, first);
-            }
-        }
-        noted.read = noted.read.max(end);
-        noted.several(end)
+        noted.unread.reserve(count);
+        noted.unread_ids.reserve(count);
+        QueryNotes(noted)
     }
 
-    /// The query, by its number in the scope `queries` of the queries read, below `end`, that
-    /// NCBI's scope takes of those that the id `id` of the `-subject` record `subject` finds, its
-    /// Seq-align id where `own`, by the keys `keys` (`QueryFinds::first_added`; `record` as
-    /// [`Self::read_to`]'s). The keys tell the queries that the id can find, so no other is read;
-    /// `None` also where the caller no longer holds one of them. Nor is a query that repeats an
-    /// earlier one: where [`Self::read_to`] does not refuse, it holds no handle that the earlier one
-    /// does not, and the first added is taken.
-    pub(crate) fn first_added<'r>(
-        &self,
-        queries: QueryFinds<'_>,
-        (subject, own): (u32, bool),
-        (id, keys): (&ParsedSeqId, [&[u64]; 2]),
-        end: usize,
-        record: &dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> Option<usize> {
+    /// The scope of the queries noted ends (`query_batch::QueryScopeSpan::Batch`).
+    pub(crate) fn end_scope(&self) {
         let mut noted = self.noted();
-        let Several {
-            holders,
-            later: read,
-            ids,
-            taken,
-        } = &mut noted.several;
-        let keys = || keys.into_iter().flatten();
-        let later = queries.later_holders();
-        while let Some(&(key, item)) = later.get(*read).filter(|&&(_, item)| item < end) {
-            *read += 1;
-            if self
-                .repeats
-                .binary_search_by_key(&item, |&(item, _)| item)
-                .is_err()
-            {
-                holders.entry(key).or_default().push(item);
-            }
+        if std::mem::take(&mut noted.met) {
+            noted.read_queries();
         }
-        let mut held: Vec<usize> = keys()
-            .filter_map(|&key| queries.first_holder(key))
-            .chain(keys().filter_map(|key| holders.get(key)).flatten().copied())
-            .filter(|&item| item < end)
-            .collect();
-        held.sort_unstable();
-        held.dedup();
-        let taken = taken.entry((subject, own)).or_default();
-        if !held.starts_with(&taken.held) {
-            *taken = Taken::default();
+        // An id that shows otherwise does so without another query's.
+        let otherwise = noted.unread.iter().any(|query| query.otherwise);
+        noted.verdict.misread |= otherwise;
+        noted.unread.clear();
+        noted.unread_ids.clear();
+        noted.firsts.clear();
+    }
+
+    /// Whether the caller gives the ids of the run's `-subject` records now ([`Self::note_record`]):
+    /// once a run.
+    pub(crate) fn takes_records(&self) -> bool {
+        !std::mem::replace(&mut self.noted().records, true)
+    }
+
+    /// Notes the ids `ids` of a `-subject` record.
+    pub(crate) fn note_record(&self, ids: &[ParsedSeqId]) {
+        self.noted().note_sequence(ids.iter());
+    }
+
+    /// Notes the ids `ids` of a database sequence that a report shows, and with `takes_query` that
+    /// NCBI shows it for the reporting query, which its scope dropped; whether the run is refused
+    /// there, in the reports of `names`.
+    pub(crate) fn refuses_sequence<'i>(
+        &self,
+        ids: impl Iterator<Item = &'i ParsedSeqId>,
+        takes_query: bool,
+        names: NamesIn,
+    ) -> bool {
+        let mut noted = self.noted();
+        noted.verdict.misread |= takes_query;
+        noted.note_sequence(ids);
+        noted.verdict.refuses(true, names)
+    }
+
+    /// Notes that the reports `of` write a find; whether they, of `names`, are refused there.
+    pub(crate) fn refuses_find(&self, of: FindOf, names: NamesIn) -> bool {
+        let mut noted = self.noted();
+        match of {
+            FindOf::Reports => noted.verdict.found = true,
+            FindOf::Lines => noted.verdict.found_lines = true,
         }
-        let new = &held[taken.held.len()..];
-        if new.is_empty() && !held.is_empty() {
-            return taken.query;
-        }
-        taken.gone |= !new.iter().all(|item| {
-            ids.contains_key(item)
-                || record(*item)
-                    .and_then(|query| query.believed)
-                    .map(|query| ids.insert(*item, query.ids.to_vec().into()))
-                    .is_some()
-        });
-        let ids_of = &|item: usize| ids.get(&item).into_iter().flat_map(|ids| ids.iter());
-        let added = |items: &[usize]| {
-            let ids = |item| ids_of(item).map(move |id| (item, id));
-            items.iter().copied().flat_map(ids).collect::<Vec<_>>()
-        };
-        if let Some(handles) = taken.handles.get_mut() {
-            handles.extend(added(new), ids_of);
-        }
-        taken.query = match taken.gone {
-            true => None,
-            false => {
-                let sought = (&OwnKeys::of(id), id);
-                queries.first_added(sought, &taken.handles, || added(&held), ids_of)
-            }
-        };
-        taken.held = held;
-        taken.query
+        noted.read_queries();
+        noted.verdict.refuses(true, names)
+    }
+
+    /// Whether the run has read an id of the family `family`.
+    pub(crate) fn has_read(&self, family: &PackedFamily) -> bool {
+        let noted = self.noted();
+        noted.types.contains_key(family) || noted.last.is_some_and(|(last, _)| last == *family)
+    }
+
+    /// Notes that an id shows another way in a report.
+    pub(crate) fn note_otherwise(&self) {
+        self.noted().verdict.misread = true;
+    }
+
+    /// What the refusal of a batch whose queries are noted reads.
+    pub(crate) fn verdict(&self) -> ShownVerdict {
+        self.noted().verdict
     }
 }
 

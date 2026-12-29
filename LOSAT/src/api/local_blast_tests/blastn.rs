@@ -627,11 +627,10 @@ fn hand_set_template_lookup_and_task_are_refused() {
             hits: None,
             observer: None,
         };
-        crate::api::local_blast::run_local_database_blastn(
-            args,
+        super::support::search_database_alone(
+            crate::cli::Commands::Blastn(args),
             &queries,
             &crate::api::QueryEnd::Input,
-            crate::blastinput::ncbi_environment::ApplicationSettings::default(),
             &mut outputs,
         )
     };
@@ -1226,8 +1225,8 @@ fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
 // outfmt 0 of the record pir|AB12| found weakly as the query pir||AB12, which NCBI's exact weak
 // rule does not surely take, so the pair is not noted) ends there, before the batch's reports, as
 // the format's run alone (`assert_all_failed_at_the_subject_finds_ends_there_with`; line RG item
-// X7-2h PR 1, audit of the `-subject` finds checks; until line RG-XT item X7-2g-R3 a record whose
-// display id two queries hold, whose first that item writes, row
+// X7-2h PR 1, audit of the `-subject` finds checks; until line RG-XT item qloc-ownid a record
+// whose display id two queries hold, whose first that item writes, row
 // `db.x76.blastn.disp_several.f0`).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {

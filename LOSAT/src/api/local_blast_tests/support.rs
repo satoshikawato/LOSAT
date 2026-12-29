@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::api::held::HeldDatabases;
 use crate::api::local_blast::{FormatObserver, FormatOutput, HspIndex, OutputSink, ReportOutputs};
 use crate::blastinput::fasta_reader::{read_all, FastaInputSource, FastaRecord, ReaderConfig};
 use crate::report::PairwiseHit;
@@ -764,7 +765,50 @@ pub(super) fn search_called_to(
     observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
     side_files: bool,
 ) -> Called {
-    search_called_by(argv, formats, (hits, side_files), later, observer, false)
+    let mut databases = HeldDatabases::default();
+    search_called_on(
+        &mut databases,
+        argv,
+        formats,
+        hits,
+        later,
+        observer,
+        side_files,
+    )
+}
+
+/// One search of `command` against the database of its `-db`, through the dispatch of the library
+/// and LOSAT Web (`api::run::search_database`), with the default application settings and on
+/// databases of its own.
+pub(super) fn search_database_alone(
+    command: crate::cli::Commands,
+    query: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    crate::api::search_database(
+        command,
+        query,
+        query_end,
+        crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        &mut HeldDatabases::default(),
+        outputs,
+    )
+}
+
+/// [`search_called_to`] on the databases `databases` of a run, which its searches share
+/// (`api::held`).
+pub(super) fn search_called_on(
+    databases: &mut HeldDatabases,
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    side_files: bool,
+) -> Called {
+    let hits_files = (hits, side_files);
+    search_group(databases, argv, formats, hits_files, later, observer, None)
 }
 
 /// [`search_called`] through the owner of a format's run alone in a call
@@ -778,7 +822,7 @@ pub(super) fn search_owned(
     later: Option<&mut [Vec<u8>]>,
     observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
 ) -> Called {
-    search_called_by(argv, formats, (hits, false), later, observer, true)
+    search_grouped(argv, formats, (hits, false), later, observer)
 }
 
 /// [`search_owned`], whose outfmt 13 and 14 go, where `side_files`, to the caller's receiver of
@@ -789,7 +833,7 @@ pub(super) fn search_owned_to(
     hits: bool,
     side_files: bool,
 ) -> Called {
-    search_called_by(argv, formats, (hits, side_files), None, None, true)
+    search_grouped(argv, formats, (hits, side_files), None, None)
 }
 
 /// [`search_refusing`] through the owner of a format's run alone ([`search_owned`]).
@@ -813,22 +857,6 @@ pub(super) fn owned_refusing_posts(
 ) {
     let called = search_owned(argv, formats, false, None, None);
     (called.result, called.sinks, called.refused, called.posts)
-}
-
-/// [`search_called_to`] (`hits`, `side_files`), through the owner of a format's run alone where
-/// `owner` ([`search_owned`], in the call's searches, [`search_grouped`]).
-fn search_called_by(
-    argv: &[&str],
-    formats: &[(&str, bool)],
-    hits_files: (bool, bool),
-    later: Option<&mut [Vec<u8>]>,
-    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
-    owner: bool,
-) -> Called {
-    match owner {
-        false => search_group(argv, formats, hits_files, later, observer, None),
-        true => search_grouped(argv, formats, hits_files, later, observer),
-    }
 }
 
 /// The words of the command line `argv` as typed: a path under `tests/` (one, or several apart by a
@@ -884,7 +912,8 @@ fn call_command(argv: &[String], outfmt: Option<i32>, files: bool) -> crate::cli
 /// composition with the runs alone `api::alone`'s tests and `tests/library_api.rs` test). A later
 /// search's diagnostics repeat the first's and are dropped, and its `-html` posts follow the
 /// first's (`api::run`'s `later_html_posts`); the hit lists, the later formats' receivers and the
-/// observer are the first search's.
+/// observer are the first search's. The searches and the runs alone share the call's databases
+/// (`api::held`), as the library's.
 fn search_grouped(
     argv: &[&str],
     formats: &[(&str, bool)],
@@ -900,6 +929,7 @@ fn search_grouped(
                 .map(|choice| choice.number)
         })
         .collect();
+    let mut databases = HeldDatabases::default();
     let groups = match numbers {
         Some(numbers) => {
             let command = parsed_command(&typed_argv(argv));
@@ -910,6 +940,7 @@ fn search_grouped(
     };
     if groups.len() < 2 {
         return search_group(
+            &mut databases,
             argv,
             formats,
             (hits, side_files),
@@ -935,6 +966,7 @@ fn search_grouped(
             .collect();
         let first = ordinal == 0;
         let mut searched = search_group(
+            &mut databases,
             argv,
             &own,
             (hits && first, side_files),
@@ -967,8 +999,10 @@ fn search_grouped(
 /// `later`, `observer`): the engines' own call where `owner` is `None`, else one through the owner
 /// of a format's run alone of the formats `others` of the call's other searches and, where
 /// `later_search`, a later search of the call (`ReportOutputs::html_posts`: its posts are its
-/// `-html` posts, its diagnostics, which repeat the first search's, are dropped).
+/// `-html` posts, its diagnostics, which repeat the first search's, are dropped). A `-db` search
+/// and its runs alone read the databases `databases` of the call.
 fn search_group(
+    databases: &mut HeldDatabases,
     argv: &[&str],
     formats: &[(&str, bool)],
     (hits, side_files): (bool, bool),
@@ -1065,7 +1099,12 @@ fn search_group(
     let records = (&query[..], &query_end, &subject[..]);
     let database = !argv.iter().any(|word| word == "-subject");
     let result = match owner {
-        None => search_records(command, records, database, &mut outputs),
+        None => search_records(
+            command,
+            records,
+            database.then_some(databases),
+            &mut outputs,
+        ),
         Some(_) => {
             let mut command = Some(command);
             outputs.search_formats_alone(&mut |place, outputs| {
@@ -1078,7 +1117,12 @@ fn search_group(
                         crate::api::alone::alone_command(alone, place == 0 && !later_search)
                     }
                 };
-                search_records(command, records, database, outputs)
+                search_records(
+                    command,
+                    records,
+                    database.then_some(&mut *databases),
+                    outputs,
+                )
             })
         }
     };
@@ -1109,52 +1153,42 @@ fn search_group(
     }
 }
 
-/// The search of `command` (blastn's, blastp's, blastx's, tblastn's, tblastx's or psiblast's, as
-/// BLASTP's arguments) over the query records, their end and the subject records of `records`
-/// (none for a `database` search of `-db`) into `outputs`, by the program's entry
-/// (`run_local_database_*` or `run_local_*`, with the default application settings).
+/// The search of `command` (blastn's, blastp's, blastx's, tblastn's, tblastx's or psiblast's) over
+/// the query records, their end and the subject records of `records` into `outputs`, by the
+/// program's entry of records; with `databases`, a search of `-db` (no subject record) through the
+/// dispatch of the library and LOSAT Web (`api::run::search_database`), with the default
+/// application settings, on those databases of the call.
 fn search_records(
     command: crate::cli::Commands,
     (query, query_end, subject): (&[FastaRecord], &crate::api::input::QueryEnd, &[FastaRecord]),
-    database: bool,
+    databases: Option<&mut HeldDatabases>,
     outputs: &mut ReportOutputs<'_>,
 ) -> anyhow::Result<()> {
     use crate::api::local_blast::{
-        run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-        run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-        run_local_database_tblastx, run_local_tblastn, run_local_tblastx,
+        run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
     };
-    use crate::blastinput::ncbi_environment::ApplicationSettings;
     use crate::cli::Commands;
-    let settings = ApplicationSettings::default;
+    let command = match command {
+        Commands::Psiblast(args) => {
+            Commands::Blastp(args.into_blastp_args().expect("psiblast args"))
+        }
+        command => command,
+    };
+    if let Some(databases) = databases {
+        let settings = crate::blastinput::ncbi_environment::ApplicationSettings::default();
+        return crate::api::search_database(
+            command, query, query_end, settings, databases, outputs,
+        );
+    }
     match command {
-        Commands::Blastn(args) if database => {
-            run_local_database_blastn(args, query, query_end, settings(), outputs)
-        }
         Commands::Blastn(args) => run_local_blastn(args, query, query_end, subject, outputs),
-        Commands::Blastx(args) if database => {
-            run_local_database_blastx(args, query, query_end, settings(), outputs)
-        }
         Commands::Blastx(args) => run_local_blastx(args, query, query_end, subject, outputs),
-        Commands::Tblastn(args) if database => {
-            run_local_database_tblastn(args, query, query_end, settings(), outputs)
-        }
         Commands::Tblastn(args) => run_local_tblastn(args, query, query_end, subject, outputs),
-        Commands::Tblastx(args) if database => {
-            run_local_database_tblastx(args, query, query_end, settings(), outputs)
-        }
         Commands::Tblastx(args) => run_local_tblastx(args, query, query_end, subject, outputs),
-        command => {
-            let args = match command {
-                Commands::Blastp(args) => args,
-                Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
-                _ => unreachable!("blastp's or psiblast's arguments"),
-            };
-            match database {
-                true => run_local_database_blastp(args, query, query_end, settings(), outputs),
-                false => run_local_blastp(args, query, query_end, subject, "", "", outputs),
-            }
+        Commands::Blastp(args) => {
+            run_local_blastp(args, query, query_end, subject, "", "", outputs)
         }
+        _ => unreachable!("the five programs' arguments, psiblast's as blastp's"),
     }
 }
 
@@ -1385,52 +1419,99 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// A call whose formats all failed alone at a query batch's `-parse_deflines` check of its found
 /// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch and
 /// later checks, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
-/// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for one query
-/// of the letters of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query is nucleotide) read
-/// with `-parse_deflines` and `-query_loc`, under which the scope's find of the query for a
-/// database sequence is refused, not shown (`common::database::refuse_id_of_a_query`). Against
-/// the protein database `pdbdualx` the query is `gb|AB600001.1|`, the Seq-id of its record
-/// `first`; its letters also find the dual record, whose load in the batch's prefetch fails
-/// (`oid headers do not contain target gi/seq_id`, rows `db.pdbchain.pf9.*`). Against the
-/// nucleotide databases `pdbn pdbndualx` it is `pdb|1AB1|A`, the Seq-id of `pdbn`'s first record
-/// and one of the dual record's, which a later check refuses (for its Seq-align id NCBI BLAST+
-/// writes `pdbn`'s record). Under `-export_search_strategy`, whose file holds what the run alone
-/// left in it. Until then BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to that
-/// failure or refusal, which no run alone reaches, and BLASTP, whose check of the call's reported
-/// sequences (`resolve_seen_queries`) left the call without a report, released the call's search
-/// strategy requests, which the run alone, ended by the refusal, does not write.
+/// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for the two
+/// queries `gb|X.2|` and `tpg|X.3|`, which NCBI's scope both finds weakly for the database
+/// sequence `gb|X|` (`ids/pweak_v4`, `ids/nweak_v4`). Their handles lie in two trees and neither
+/// is better, so NCBI BLAST+ takes the one whose record's address sorts last (it writes either
+/// query, by the program), and LOSAT refuses the sequence (`relation::weak_match_choice`,
+/// `common::database::refuse_id_of_a_query`). Each query's letters are those of that sequence
+/// and of `pdbchain/q_pdb1ab1`, which also find the dual record of `pdbdualx` (`pdbndualx`),
+/// whose load in the batch's prefetch fails: the run past the refusal ends at that failure, as
+/// the run of the same letters under other ids does (checked here, so that the trigger keeps
+/// telling the two ends apart). `-export_search_strategy`'s file holds what the run alone left
+/// in it. Before, BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to such a failure,
+/// which no run alone reaches, and BLASTP (`resolve_seen_queries`) released the call's search
+/// strategy requests, which the run alone, ended by the refusal, does not write. In BLASTN the way
+/// to that failure's messages ends such a call too (`ReportOutputs::end_if_all_failed_before`),
+/// with the refusal but without the batch's reader messages where the run did not write them before
+/// the search (`ostream::before_wait`: outfmt 15 and 16, whose prolog comes with the report), which
+/// the run alone writes: an invalid residue in the queries, which the reader posts, tells that end
+/// from the check's own in outfmt 16, so BLASTN's call is made of that format too. In TBLASTN
+/// the run alone does not write those messages either, so nothing that it writes tells its two ends
+/// apart: this test does not see there which of them ended the call.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
-    let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
-    let letters = fixture_letters(match nucleotide_query {
-        true => "tests/db_search/pdbchain/q_pdb1ab1.fna",
-        false => "tests/db_search/pdbchain/q_pdb1ab1.faa",
-    });
-    let (id, db) = match program {
-        "blastp" | "blastx" => ("gb|AB600001.1| q1", "tests/db_search/pdbchain/pdbdualx"),
+    let (accession, letters, db) = match program {
+        "blastp" | "blastx" => (
+            "FFF00040",
+            "tests/db_search/ids/pweak_qa1",
+            "tests/db_search/ids/pweak_v4 tests/db_search/pdbchain/pdbdualx",
+        ),
         _ => (
-            "pdb|1AB1|A q1",
-            "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
+            "AF000081",
+            "tests/db_search/ids/nweak_q1",
+            "tests/db_search/ids/nweak_v4 tests/db_search/pdbchain/pdbndualx",
         ),
     };
-    let fasta = TempFasta::new(&format!("found_all_failed_{program}.fa"), &[(id, &letters)]);
-    let query = fasta.0.display().to_string();
-    let range = if nucleotide_query { "1-600" } else { "1-200" };
+    let extension = match program {
+        "blastp" | "tblastn" => "faa",
+        _ => "fna",
+    };
+    let mut letters = [letters, "tests/db_search/pdbchain/q_pdb1ab1"]
+        .map(|stem| fixture_letters(&format!("{stem}.{extension}")))
+        .concat();
+    letters.insert(10, b'7');
+    let queries = |name: &str, ids: [&str; 2]| {
+        TempFasta::new(
+            &format!("{name}_{program}.fa"),
+            &[(ids[0], &letters), (ids[1], &letters)],
+        )
+    };
     let strategy = temp_path(&format!("found_all_failed_{program}.asn"));
     let strategy_path = strategy.display().to_string();
-    let argv = [
-        "losat",
-        program,
-        "-db",
-        db,
-        "-query",
-        &query,
-        "-parse_deflines",
-        "-query_loc",
-        range,
-        "-export_search_strategy",
-        &strategy_path,
+    let argv = |query: &TempFasta| {
+        [
+            "losat",
+            program,
+            "-db",
+            db,
+            "-query",
+            &query.0.display().to_string(),
+            "-parse_deflines",
+            "-export_search_strategy",
+            &strategy_path,
+        ]
+        .map(str::to_owned)
+    };
+    let other = queries("found_other_ids", ["lcl|z1 q1", "lcl|z2 q2"]);
+    let other = argv(&other);
+    let formats: &[&str] = match program {
+        "blastn" => &["0", "16"],
+        _ => &["0"],
+    };
+    for &outfmt in formats {
+        let past = search_refusing(&other.each_ref().map(String::as_str), &[(outfmt, false)])
+            .0
+            .expect_err("the run past the check fails");
+        let _ = std::fs::remove_file(&strategy);
+        assert!(
+            past.contains("oid headers do not contain target gi/seq_id"),
+            "{program} {outfmt}: the run past the found check: {past}"
+        );
+    }
+    let ids = [
+        format!("gb|{accession}.2| q1"),
+        format!("tpg|{accession}.3| q2"),
     ];
-    assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
+    let found = queries("found_all_failed", [&ids[0], &ids[1]]);
+    let argv = argv(&found);
+    let argv = argv.each_ref().map(String::as_str);
+    for &outfmt in formats {
+        let refusal = assert_failed_alone_as_alone(&argv, outfmt, &[strategy.as_path()]);
+        assert!(
+            refusal.contains("can match weakly to the id of a query read with -parse_deflines"),
+            "{program} {outfmt}: the run alone ends at the found check: {refusal}"
+        );
+    }
 }
 
 /// A call whose formats all failed alone at the `-subject` records' finds of its first query
@@ -1552,9 +1633,9 @@ pub(super) fn pdbnorm_1ab8_letters() -> Vec<u8> {
 /// refusal (line RG item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53): it holds the run's
 /// refusal and ends well, its format holds the bytes that the run wrote, the call posts what the
 /// run posted, and the files `files` (a search strategy file, PSSM files) hold what the run left
-/// in them (each is read, then removed, after each run).
-pub(super) fn assert_failed_alone_as_alone(argv: &[&str], outfmt: &str, files: &[&Path]) {
-    assert_failed_alone_as_alone_with(argv, outfmt, files, false);
+/// in them (each is read, then removed, after each run). Gives the run's refusal.
+pub(super) fn assert_failed_alone_as_alone(argv: &[&str], outfmt: &str, files: &[&Path]) -> String {
+    assert_failed_alone_as_alone_with(argv, outfmt, files, false)
 }
 
 /// [`assert_failed_alone_as_alone`], whose call takes the hits where `hits` (LOSAT Web's,
@@ -1564,7 +1645,7 @@ pub(super) fn assert_failed_alone_as_alone_with(
     outfmt: &str,
     files: &[&Path],
     hits: bool,
-) {
+) -> String {
     let take = || -> Vec<Option<String>> {
         files
             .iter()
@@ -1582,7 +1663,7 @@ pub(super) fn assert_failed_alone_as_alone_with(
     let (call, bytes, refused, posts) = search_refusing_posts_with(argv, &[(outfmt, true)], hits);
     let call_files = take();
     assert_eq!(call, Ok(()), "the call");
-    assert_eq!(refused, [Some(refusal)], "the call's refusal");
+    assert_eq!(refused, [Some(refusal.clone())], "the call's refusal");
     assert!(bytes == alone_bytes, "outfmt {outfmt}'s bytes as alone");
     assert_eq!(
         String::from_utf8_lossy(&posts),
@@ -1590,6 +1671,7 @@ pub(super) fn assert_failed_alone_as_alone_with(
         "the call's posts as alone"
     );
     assert_eq!(call_files, alone_files, "the files as alone");
+    refusal
 }
 
 /// The formats `formats` (outfmt 5 and another) of the `-db` command line `argv` each write

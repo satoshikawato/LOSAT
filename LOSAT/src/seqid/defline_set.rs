@@ -680,8 +680,34 @@ pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 }
 
 /// Calls `emit` for each key of [`match_keys`] without allocating a `Vec`.
-fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
-    match_keys_hashed::<std::hash::DefaultHasher>(id, emit);
+fn match_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
+    match_key_values(id, |parts, _| emit(parts_key(parts)));
+}
+
+/// The key of the values `parts`: the hash of the slice of them (`Hash`, each length before its
+/// bytes), which the hasher takes in one write where they fit in a buffer.
+fn parts_key(parts: &[&[u8]]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    const LENGTH: usize = size_of::<usize>();
+    let mut hasher = std::hash::DefaultHasher::new();
+    let mut buf = [0; 2 * KEY_PART];
+    let bytes = parts.iter().map(|part| LENGTH + part.len()).sum::<usize>() + LENGTH;
+    match buf.get_mut(..bytes) {
+        Some(buf) => {
+            let (count, mut rest) = buf.split_at_mut(LENGTH);
+            count.copy_from_slice(&parts.len().to_ne_bytes());
+            for part in parts {
+                let (length, after) = rest.split_at_mut(LENGTH);
+                length.copy_from_slice(&part.len().to_ne_bytes());
+                let (value, after) = after.split_at_mut(part.len());
+                value.copy_from_slice(part);
+                rest = after;
+            }
+            hasher.write(buf);
+        }
+        None => parts.hash(&mut hasher),
+    }
+    hasher.finish()
 }
 
 /// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
@@ -1354,12 +1380,7 @@ pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
 /// Calls `emit` for each key of [`scope_keys`] without allocating a `Vec` (at most one key).
 pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    use std::hash::{Hash, Hasher};
-    let mut key = |parts: &[&[u8]]| {
-        let mut hasher = std::hash::DefaultHasher::new();
-        parts.hash(&mut hasher);
-        emit(hasher.finish());
-    };
+    let mut key = |parts: &[&[u8]]| emit(parts_key(parts));
     if let ParsedSeqId::Pdb(_) = id {
         crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"pdb", handle]));
     } else if let Some(text) = id.textseq() {

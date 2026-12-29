@@ -6,12 +6,11 @@ use std::sync::Arc;
 
 use losat::api::{FastaRecord, QueryEnd};
 use losat::web_adapter::{
-    common_lines, run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope, AlonePosts,
-    ApplicationSettings, CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource,
-    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, LaterPosts, OutputSink,
-    PairwiseHit, ReportOutputs, RunFiles, StrategyFile,
+    common_lines, run_database, run_local_blastn, run_local_blastp, run_local_blastx,
+    run_local_tblastn, run_local_tblastx, set_id_scope, AlonePosts, ApplicationSettings,
+    CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource, FormatObserver,
+    FormatOutput, FormatRefusal, HspIndex, IdScope, LaterPosts, OutputSink, PairwiseHit,
+    ReportOutputs, RunDatabases, RunFiles, StrategyFile,
 };
 
 use crate::emit::{
@@ -2127,6 +2126,7 @@ impl Searched {
 /// which forgets them (`RangeRecorder::forget`); `search_all` tells the host that the stream
 /// failed (`emit::discard`), and the host drops what it received of it where a chunk reached it
 /// already (a report that failed after 1 MiB, BLASTX's later query batch).
+/// A `-db` search reads the run's `databases`, which its first search opens.
 fn search(
     mut command: Commands,
     formats: &[Output],
@@ -2135,6 +2135,7 @@ fn search(
         &ApplicationSettings,
         &dyn Fn(bool) -> Result<Commands, String>,
     ),
+    databases: &mut RunDatabases,
     diagnostics: &mut (dyn std::io::Write + Send),
 ) -> Result<Searched, Failed> {
     let RunInputs {
@@ -2188,89 +2189,46 @@ fn search(
             })
         })
         .collect();
-    // The `run_local` call of a command (a search of `-db`, line WQA D12a: the program's database
-    // entry with the run's application settings) into outputs: its result and the ordinals of the
-    // queries that it searched (`searched_queries`). The search of the formats and the archive's
-    // run alone (below) are its calls.
-    let run_search = |command: Commands, outputs: &mut ReportOutputs<'_>| match command {
-        Commands::Blastp(args) if database => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_database_blastp(args, query, query_end, settings.clone(), outputs),
-                ordinals,
-            )
-        }
-        Commands::Tblastn(args) if database => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_database_tblastn(args, query, query_end, settings.clone(), outputs),
-                ordinals,
-            )
-        }
-        Commands::Blastn(args) if database => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_database_blastn(args, query, query_end, settings.clone(), outputs),
-                ordinals,
-            )
-        }
-        Commands::Tblastx(args) if database => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_database_tblastx(args, query, query_end, settings.clone(), outputs),
-                ordinals,
-            )
-        }
-        Commands::Blastx(args) if database => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_database_blastx(args, query, query_end, settings.clone(), outputs),
-                ordinals,
-            )
-        }
-        Commands::Blastp(args) => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_blastp(args, query, query_end, subject, "", "", outputs),
-                ordinals,
-            )
-        }
-        Commands::Tblastn(args) => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_tblastn(args, query, query_end, subject, outputs),
-                ordinals,
-            )
-        }
-        Commands::Blastn(args) => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_blastn(args, query, query_end, subject, outputs),
-                ordinals,
-            )
-        }
-        Commands::Tblastx(args) => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_tblastx(args, query, query_end, subject, outputs),
-                ordinals,
-            )
-        }
-        Commands::Blastx(args) => {
-            let ordinals = searched_queries(args.query_loc.as_deref(), query);
-            (
-                run_local_blastx(args, query, query_end, subject, outputs),
-                ordinals,
-            )
-        }
-        Commands::Psiblast(_)
-        | Commands::Rpsblast(_)
-        | Commands::Rpstblastn(_)
-        | Commands::Deltablast(_)
-        | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => {
-            unreachable!("converted before search or rejected by Program::parse")
-        }
+    // The `run_local` call of a command (a search of `-db`, line WQA D12a: `run_database` with the
+    // run's application settings and databases) into outputs: its result and the ordinals of the
+    // queries that it searched (`searched_queries`). The search of the formats and the runs
+    // alone of a format or the archive (below) are its calls.
+    let mut run_search = |command: Commands, outputs: &mut ReportOutputs<'_>| {
+        let query_loc = match &command {
+            Commands::Blastp(args) => args.query_loc.as_deref(),
+            Commands::Tblastn(args) => args.query_loc.as_deref(),
+            Commands::Blastn(args) => args.query_loc.as_deref(),
+            Commands::Tblastx(args) => args.query_loc.as_deref(),
+            Commands::Blastx(args) => args.query_loc.as_deref(),
+            _ => None,
+        };
+        let ordinals = searched_queries(query_loc, query);
+        let result = match command {
+            command if database => run_database(
+                command,
+                query,
+                query_end,
+                settings.clone(),
+                databases,
+                outputs,
+            ),
+            Commands::Blastp(args) => {
+                run_local_blastp(args, query, query_end, subject, "", "", outputs)
+            }
+            Commands::Tblastn(args) => run_local_tblastn(args, query, query_end, subject, outputs),
+            Commands::Blastn(args) => run_local_blastn(args, query, query_end, subject, outputs),
+            Commands::Tblastx(args) => run_local_tblastx(args, query, query_end, subject, outputs),
+            Commands::Blastx(args) => run_local_blastx(args, query, query_end, subject, outputs),
+            Commands::Psiblast(_)
+            | Commands::Rpsblast(_)
+            | Commands::Rpstblastn(_)
+            | Commands::Deltablast(_)
+            | Commands::Makedb(_)
+            | Commands::Rpsbproc(_) => {
+                unreachable!("converted before search or rejected by Program::parse")
+            }
+        };
+        (result, ordinals)
     };
     let ordinals;
     let outcome = {
@@ -2306,11 +2264,11 @@ fn search(
             hits: Some(&mut on_hits),
             observer: Some(&mut recorder),
         };
-        // A search of `-db` (line WQA D12a): the program's database entry, as the library's
-        // `api::run` runs it, with the run's application settings, which find the database (the
-        // run's working directory, then `BLASTDB` of a registered `.ncbirc` or `-conffile`, as on
-        // the command line). The engine opens its files by name, from the files that the host
-        // gives it (docs/web/abi_v2.md §3); the subject records are none.
+        // A search of `-db` (line WQA D12a): the library's database search (`run_database`, the
+        // dispatch that `api::run` runs too), with the run's application settings, which find the
+        // database (the run's working directory, then `BLASTDB` of a registered `.ncbirc` or
+        // `-conffile`, as on the command line). The engine opens its files by name, from the files
+        // that the host gives it (docs/web/abi_v2.md §3); the subject records are none.
         // Each format that the search cannot serve takes its run alone (the library's
         // `ReportOutputs::search_formats_alone`, as `api::run`'s searches), of the argv parsed
         // again for it (`again`: the run's PSSM files for the first format of the argv's own
@@ -3075,6 +3033,9 @@ fn search_all(
         .collect();
     let threads = num_threads(&command);
     let counts = window_masker_counts(&command);
+    // The database of the argv (`-db`), which every search of the run reads: the first opens it, as
+    // the command line's run opens it once.
+    let mut databases = RunDatabases::default();
     let mut command = Some(command);
     // The command of a search of the run (`groups`) or of a format's run alone in one (`search`,
     // the library's `ReportOutputs::search_formats_alone`): `command` where given (the argv's, for
@@ -3151,12 +3112,20 @@ fn search_all(
                     group,
                     inputs,
                     (settings, &again),
+                    &mut databases,
                     &mut Kept {
                         sink: &mut *diagnostics,
                         copy: &mut warnings,
                     },
                 ),
-                false => search(command, group, inputs, (settings, &again), &mut warnings),
+                false => search(
+                    command,
+                    group,
+                    inputs,
+                    (settings, &again),
+                    &mut databases,
+                    &mut warnings,
+                ),
             };
             let ends = matches!(&result, Err(failed) if position == own || failed.fault);
             outcomes.push((result, warnings));
@@ -3167,6 +3136,8 @@ fn search_all(
         }
         Ok(())
     })?;
+    // No search follows: what the run writes from here on comes from `outcomes`.
+    drop(databases);
     // A run that fails: stream 3 is the CLI's standard error for the argv up to its error, which
     // is the run's error and not stream 3's: the warnings of the argv's own search alone, which the
     // CLI's run of the argv writes, not those of a search before it, which writes formats that the
@@ -4866,8 +4837,8 @@ pub(crate) mod tests {
     }
 
     // A search of `-db` (line WQA D12a, 2026-11-20): `validate` takes it, `run` searches the
-    // database with the library's database entry (`run_local_database_<program>`), as the command
-    // line does, and each format is NCBI BLAST+ 2.17.0's frozen bytes of the same argv in LOSAT's
+    // database with the library's database search (`run_database`), as the command line does, and
+    // each format is NCBI BLAST+ 2.17.0's frozen bytes of the same argv in LOSAT's
     // words (LOSAT/tests/fixtures/db_search, the rows of LOSAT/tests/db_search_manifest), the
     // filters too. The run takes no subject handle: `with_inputs` refuses one, and
     // `register_inputs` reads the query alone.
@@ -5426,6 +5397,54 @@ pub(crate) mod tests {
         });
         super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
         streams
+    }
+
+    // A `-db` run of two hit list sizes (`-num_alignments 5`: 5 for outfmt 6 and 7, 500 for outfmt
+    // 0) searches twice on one opening of its database (`RunDatabases`, line LIB-SESSION `Held`),
+    // BLASTN with `-filtering_db` too: each format has the same bytes in the run that asks for
+    // it, whose first search writes it, and in the runs that ask for another.
+    #[test]
+    fn a_database_run_of_two_searches_gives_each_format_its_own_runs_bytes() {
+        let protein = ["-db", "tests/db_search/bslice"];
+        let nucleotide = ["-db", "tests/db_search/nslice"];
+        let repeats = ["-filtering_db", "tests/db_search/rpt_d4"];
+        for (program, options, query) in [
+            ("blastp", &protein[..], "dup2_bp.faa"),
+            ("blastn", &nucleotide[..], "dup2_bn.fna"),
+            (
+                "blastn",
+                &[&nucleotide[..], &repeats[..]].concat()[..],
+                "dup2_bn.fna",
+            ),
+        ] {
+            let base = [
+                &[program, "-query", "q", "-num_alignments", "5"][..],
+                options,
+            ]
+            .concat();
+            let streams = |outfmt: &str| {
+                let words = [&base[..], &["-outfmt", outfmt]].concat();
+                let (kind, command, requested) = parse_run(&words).unwrap();
+                let groups = search_groups(&outputs(kind, &requested), &command);
+                assert_eq!(groups.len(), 2, "{words:?}: two searches");
+                database_streams(&words, &format!("tests/db_search/q1c/{query}"))
+                    .unwrap_or_else(|error| panic!("{words:?}: {error}"))
+            };
+            // The streams of outfmt 0, 6 and 7 by their numbers (`Output::format`).
+            let runs = ["0", "6", "7"].map(streams);
+            for (own, number) in [0u32, 6, 7].into_iter().enumerate() {
+                let stream = Output::format(number).stream;
+                let wanted = &runs[own][&stream];
+                assert!(!wanted.is_empty(), "{base:?} -outfmt {number}");
+                for run in &runs {
+                    assert_eq!(
+                        text(&run[&stream]),
+                        text(wanted),
+                        "{base:?}: outfmt {number} beside another"
+                    );
+                }
+            }
+        }
     }
 
     /// The streams that the signals of stream 9 of `streams` discard, in order. Each signal says

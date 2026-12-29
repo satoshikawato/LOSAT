@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::io::Write;
 
 use super::args::{search_settings, ResolvedTblastnArgs, SearchSettings, TblastnArgs};
-use super::database::{prefetch_queries, CallReads, TblastnDatabase};
+use super::database::{prefetch_queries, CallReads, HeldTblastn, TblastnDatabase};
 use super::stage_d_pipeline::{
     run_local_for_report_threads, LocalStageDProfile, SubjectSetNumbers,
 };
@@ -926,6 +926,7 @@ fn splits_db(args: &TblastnArgs, resolved: &ResolvedTblastnArgs, total_length: u
 /// tblastn_app.cpp:226, 241-270, 307; NCBI BLAST+ 2.17.0 writes the object manager's stop with
 /// `-dbsize` and a list that keeps no sequence, with a database list whose lengths overflow, with
 /// a database named `n/a`: line RG D3-1 fix 4).
+/// A library call's searches share the database in `held` (`TblastnDatabase::open_held`).
 fn open_search_database(
     args: &mut TblastnArgs,
     resolved: &ResolvedTblastnArgs,
@@ -933,6 +934,7 @@ fn open_search_database(
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     joins_scope: bool,
     outputs: &mut ReportOutputs<'_>,
+    held: &mut HeldTblastn,
 ) -> Result<Option<TblastnDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:189-193
     // The database of `-db` is opened after the options are processed, before
@@ -942,22 +944,21 @@ fn open_search_database(
             let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
                 outputs.formats.first().map(|format| format.outfmt),
             );
-            let database = super::database::TblastnDatabase::open_restricted(
+            let database = super::database::TblastnDatabase::open_held(
+                held,
                 &name,
+                args.first_query_ordinal,
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(
-                    &mut *outputs.diagnostics,
-                    args.archive.as_ref(),
-                ),
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
             )?
             .reading_tax_names(
                 crate::algorithm::common::database::TaxNameReads::NONE
                     .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
             )
             .showing_gis(args.show_gis)
-            .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
@@ -1083,6 +1084,8 @@ fn search_cli(
         &settings,
         joins_scope,
         outputs,
+        // The run's one search of the command line.
+        &mut HeldTblastn::default(),
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:194-238
     // `-in_pssm` (PSI-TBLASTN): the PSSM's Bioseq is the one query, read with the options; no
@@ -1459,11 +1462,14 @@ fn read_formats(
 /// ends as the command line's does (`ReportOutputs::finish_archive`).
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
-pub fn run_local_database(
+/// The searches of one run (a library call or a run of LOSAT Web) share their database (`held`,
+/// `api::held`): every search of the run reads the database that its first opened.
+pub(crate) fn run_local_database(
     args: TblastnArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastn,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
@@ -1489,7 +1495,7 @@ pub fn run_local_database(
             crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
         },
         |(args, settings), outputs| {
-            search_formats_database(args, query_records, query_end, settings, outputs)
+            search_formats_database(args, query_records, query_end, settings, held, outputs)
         },
     )
 }
@@ -1500,6 +1506,7 @@ fn search_formats_database(
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastn,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -1534,7 +1541,7 @@ fn search_formats_database(
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |args, outputs| search_database(args, query_records, query_end, settings, outputs),
+        |args, outputs| search_database(args, query_records, query_end, settings, held, outputs),
     )
 }
 
@@ -1544,6 +1551,7 @@ fn search_database(
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastn,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
@@ -1575,22 +1583,49 @@ fn search_database(
         &settings,
         joins_scope,
         outputs,
+        &mut *held,
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
+    let searched = search_opened_database(
+        &args,
+        resolved,
+        &outfmts,
+        &database,
+        query_records,
+        query_end,
+        outputs,
+    );
+    // The call's later searches read the database (`api::held`), after an error too: what the
+    // search changed in it is given back before the next, but for a later query batch
+    // (`HeldDatabase::open`).
+    held.give_back(database);
+    searched
+}
+
+/// `search_database` from the opened database `database` on.
+fn search_opened_database(
+    args: &TblastnArgs,
+    resolved: ResolvedTblastnArgs,
+    outfmts: &[i32],
+    database: &TblastnDatabase,
+    query_records: &[FastaRecord],
+    query_end: &QueryEnd,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
     // `-in_pssm` (the library API's `Inputs::pssm_database`): the query is the PSSM's. No subject
     // record holds an id (the database's sequences are checked against the query's,
     // `QueryScopes`).
     if let Some(psi) = resolved.pssm.clone() {
         return search_pssm_query(
-            &args,
+            args,
             resolved,
             &psi,
-            &outfmts,
+            outfmts,
             None,
             &[],
             &crate::blastinput::seq_range::Placements::default(),
             None,
-            Some(&database),
+            Some(database),
             outputs,
         );
     }
@@ -1604,20 +1639,20 @@ fn search_database(
     }
     let batch_size = before_prolog(&[], None, outputs.diagnostics)?;
     let mut resolved = resolved;
-    open_database_at_formatter(&args, &mut resolved, Some(&database), outputs)?;
+    open_database_at_formatter(args, &mut resolved, Some(database), outputs)?;
     outputs.xinclude_check(args.out.as_deref())?;
     // Where NCBI makes the formatter, LOSAT reads the first headers of the database
     // (`TblastnDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
     database.read_at_formatter()?;
     search(
-        &args,
+        args,
         resolved,
         batch_size,
         QueryInputs::Records(query_records, query_end.reading()),
         &[],
         &crate::blastinput::seq_range::Placements::default(),
         None,
-        Some(&database),
+        Some(database),
         outputs,
     )
 }
@@ -1962,23 +1997,26 @@ impl SubjectFound {
     /// LOSAT's refusal of a found record that the batch of the searched queries `range` (of
     /// `queries`, the scopes `scopes`) reports in its results `batch_results`
     /// (`report::query_bioseq::check` with `Named::Record`), else the found query's Bioseq noted
-    /// in `query_bioseqs` for the run's reports of `outputs` (`-query_loc`: `query_range`); none
-    /// where the archive alone is written (its finds are `resolve_subject_finds`'s). A
+    /// in `query_bioseqs` for the run's reports of `outputs`; none where the archive alone is
+    /// written (its finds are `resolve_subject_finds`'s). The batch's input records `batch_input`
+    /// of the run's `input_records`, `skipped` by input record where a `-query_loc` range skips it,
+    /// are the scope's too, and in outfmt 5's scope of the run those of the batches before
+    /// (`query_bioseq::batch_skipped`). A
     /// refusal of a record that the scope finds as a query (line RG-XT item X7-6) is returned; the
     /// run (`search`) stops at the batch, as the read's refusal of the record did: after the
     /// reports of the batches before, with the batch's reader messages. Each format of `outputs`
     /// is judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h): it
-    /// fails the call or the format alone.
+    /// fails the call or the format alone. Before them, a record whose refusal waits for a later
+    /// batch (`SubjectFinds::deferred_refusal`) stops the run for every format.
     fn check(
         &self,
-        range: std::ops::Range<usize>,
-        queries: &[FastaRecord],
+        (range, queries): (std::ops::Range<usize>, &[FastaRecord]),
         batch_results: &[super::stage_d_results::KappaResultHitList],
-        (scopes, outputs, query_range): (
+        (scopes, outputs): (
             &Option<crate::blastinput::query_batch::QueryScopes>,
             &mut ReportOutputs<'_>,
-            &Option<crate::blastinput::seq_range::SequenceRange>,
         ),
+        (input_records, skipped, batch_input): (&[FastaRecord], &[bool], std::ops::Range<usize>),
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     ) -> Result<()> {
         use crate::report::query_bioseq::{
@@ -1987,16 +2025,25 @@ impl SubjectFound {
         let Some(scopes) = scopes.as_ref() else {
             return Ok(());
         };
-        let ranged = query_range.is_some();
+        let is_archive = |outfmt| super::stage_e_report::format_number(outfmt) == 11;
+        let archive = (outputs.formats.iter())
+            .any(|format| !format.refusal.refused() && is_archive(format.outfmt));
+        let reported = batch_results.iter().flat_map(|hitlist| {
+            let lists = hitlist.lists().iter();
+            lists.filter_map(|list| u32::try_from(list.oid).ok())
+        });
+        let deferred = (self.finds).deferred_refusal(batch_input.end, archive, reported, "TBLASTN");
+        if let Some(refusal) = deferred {
+            return Err(refusal);
+        }
         // The archive's finds are those that `resolve_subject_finds` decided, which this check does
         // not judge again (it knows the queries from the batch's on, `SeenRun::known`): a run whose
         // formats still written are the archive alone checks none, as BLASTX's (line RG-XT item
-        // X7-6c, lead decision 5), but under `-query_loc`, whose finds stay refused (item
-        // qloc-ownid).
-        let archive_alone = outputs.formats.iter().all(|format| {
-            format.refusal.refused() || super::stage_e_report::format_number(format.outfmt) == 11
-        });
-        if archive_alone && !ranged {
+        // X7-6c, lead decision 5), but under `-query_loc`, where a run whose reports show an id
+        // another way than NCBI's is refused (`blastinput::shown_ids::ShownIds`).
+        let archive_alone = (outputs.formats.iter())
+            .all(|format| format.refusal.refused() || is_archive(format.outfmt));
+        if archive_alone && scopes.ids_under_range().is_none() {
             return Ok(());
         }
         // The batch's searched queries (`range`), the scope's span.
@@ -2014,15 +2061,28 @@ impl SubjectFound {
             _ => range.end,
         };
         let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
+        let read_skipped = |first: usize, read: std::ops::Range<usize>| {
+            crate::report::query_bioseq::batch_skipped(
+                (first, read),
+                (range.clone(), batch_input.clone()),
+                (input_records, skipped),
+            )
+        };
+        let skipped = crate::report::query_bioseq::SkippedOf {
+            end: batch_input.end,
+            read: &read_skipped,
+        };
         // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
         let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
+            if !self.finds.asked_by(writers) {
+                return Ok(());
+            }
             let run = SeenRun {
-                can_show: !ranged,
+                placements: crate::report::query_bioseq::NO_PLACEMENTS,
+                can_show: true,
                 known: known.clone(),
                 record: &record,
-                // None needed: this program's reports write no found title for a `-subject`
-                // record (`FoundWriters::pairwise_reads_subject_finds`: such a find is refused).
-                skipped: &crate::report::query_bioseq::no_skipped,
+                skipped: Some(skipped),
                 protein: true,
                 writers: Some(writers),
                 shown: Default::default(),
@@ -2039,7 +2099,7 @@ impl SubjectFound {
                     let Ok(ordinal) = u32::try_from(list.oid) else {
                         continue;
                     };
-                    let Some(named) = self.finds.named_record(ordinal) else {
+                    let Some(named) = self.finds.check_name(ordinal) else {
                         continue;
                     };
                     let Some(subject) =
@@ -2080,8 +2140,8 @@ impl SubjectFound {
 /// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where no read
 /// met such a record (`IdScope::differs`, an ordinary run), no batch is searched or no record is
 /// found. The `-subject` scope is the run's (`QueryScopeSpan::Run`), and the run reads its queries
-/// before it searches: a refused find stops the run at the batch of its found query
-/// (`QueryBatches::resolve_run_finds`).
+/// before it searches: a refused find stops the run at the batch of its found query, or of the
+/// later query with the record's id (`QueryBatches::resolve_run_finds`).
 #[cold]
 #[inline(never)]
 fn resolve_subject_finds(
@@ -2119,12 +2179,11 @@ struct FoundCheck<'a> {
     /// What the reports of the run's formats show of the reported sequences, made once by the run
     /// at its `PRE_FETCH_SEQS_LIMIT` (`database::RunPrefetch`).
     prefetch: super::database::RunPrefetch,
-    /// `-query_loc`.
-    ranged: bool,
+    /// By input record, whether the `-query_loc` range skips it (`QueryInput::skipped`): the scope
+    /// finds such a record as it finds the searched ones (`query_bioseq::batch_skipped`).
+    skipped: &'a [bool],
     pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
     input_records: &'a [FastaRecord],
-    /// Which of `input_records` the range skips (`seq_range::QueryInput::skipped`).
-    skipped: &'a [bool],
     titles: &'a super::database::DatabaseTitles,
 }
 
@@ -2176,28 +2235,6 @@ impl FoundCheck<'_> {
                 .with_source(source),
             )
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
-        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
-        // The batch's input records that the range skips, in the scope of the span that starts
-        // at the batch (`SeenRun::skipped`, as BLASTN's and BLASTP's).
-        let skipped = |first: usize| {
-            if !self.ranged || self.pssm.is_some() {
-                return crate::report::query_bioseq::no_skipped(first);
-            }
-            let batch = (first == range.start).then(|| {
-                batch_input
-                    .clone()
-                    .zip(&self.skipped[batch_input.clone()])
-                    .zip(&self.input_records[batch_input.clone()])
-                    .map(|((number, &skip), record)| (number, skip, record))
-            });
-            crate::report::query_bioseq::span_skipped(
-                Some(self.skipped),
-                batch,
-                range.len(),
-                crate::report::query_bioseq::QueryRecordRef::of,
-            )
-        };
         let found_formats =
             super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
         let writers = super::stage_e_report::found_writers(&found_formats);
@@ -2223,15 +2260,27 @@ impl FoundCheck<'_> {
             // The PSSM's query has no number of the run.
             self.pssm.map_or(batch_input.clone(), |_| 0..usize::MAX),
         );
+        let read_skipped = |first: usize, read: std::ops::Range<usize>| {
+            crate::report::query_bioseq::batch_skipped(
+                (first, read),
+                (range.clone(), batch_input.clone()),
+                (self.input_records, self.skipped),
+            )
+        };
+        let skipped = crate::report::query_bioseq::SkippedOf {
+            end: batch_input.end,
+            read: &read_skipped,
+        };
         // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
         let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                can_show: !self.ranged && !database.loads_write_texts(),
+                placements: crate::report::query_bioseq::NO_PLACEMENTS,
+                can_show: !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
-                skipped: &skipped,
+                skipped: Some(skipped),
                 protein: true,
                 writers: Some(writers),
                 shown: Default::default(),
@@ -2400,6 +2449,7 @@ fn tblastn_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(resolved.query_range)
+            .with_subject_ids(args.id_scope.as_ref())
             .with_batch_starts(
                 has_database
                     && crate::blastinput::query_batch::outfmts_have_both_spans(
@@ -3360,10 +3410,9 @@ fn search(
                     database,
                     scopes: batches.query_scopes.as_ref(),
                     prefetch,
-                    ranged: resolved.query_range.is_some(),
+                    skipped: &query_input.skipped,
                     pssm: pssm.as_deref(),
                     input_records,
-                    skipped: &query_input.skipped,
                     titles: &titles,
                 };
                 let batch = (range.clone(), batch_input.clone(), &mut outputs.formats[..]);
@@ -3375,10 +3424,10 @@ fn search(
             } else if let Some(found) = subject_found.as_ref() {
                 // `-subject` (`SubjectFound::check`): its refusal stops the run at this batch.
                 if let Err(error) = found.check(
-                    range.clone(),
-                    queries,
+                    (range.clone(), queries),
                     &batch_results,
-                    (&batches.query_scopes, &mut *outputs, &resolved.query_range),
+                    (&batches.query_scopes, &mut *outputs),
+                    (input_records, &query_input.skipped, batch_input.clone()),
                     &mut query_bioseqs,
                 ) {
                     failed = Some((range, error));

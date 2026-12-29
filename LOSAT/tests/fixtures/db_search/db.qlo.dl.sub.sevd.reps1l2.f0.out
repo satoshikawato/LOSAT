@@ -1,0 +1,109 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 160 total letters
+
+
+
+Query= rep reports
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 subject own title                                            142     2e-50
+
+
+>KCW91004 subject own title
+Length=160
+
+ Score = 142 bits (359),  Expect = 2e-50, Method: Composition-based stats.
+ Identities = 2/71 (3%), Positives = 8/71 (11%), Gaps = 0/71 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+                         + +           + C                K +        +  
+Sbjct  60   PELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAHGPYWECFHR  119
+
+Query  61   ELPDAAHHCSP  71
+            +          
+Sbjct  120  KAYMLPDDDHW  130
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.140    0.541    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0429    0.140     1.90     42.6     43.6 
+
+Effective search space used: 8940
+
+
+Query= KCW91004.2 long
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 subject own title                                            142     2e-50
+
+
+>KCW91004 subject own title
+Length=160
+
+ Score = 142 bits (359),  Expect = 2e-50, Method: Composition-based stats.
+ Identities = 2/71 (3%), Positives = 8/71 (11%), Gaps = 0/71 (0%)
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+                         + +           + C                K +        +  
+Sbjct  60   PELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAHGPYWECFHR  119
+
+Query  61   ELPDAAHHCSP  71
+            +          
+Sbjct  120  KAYMLPDDDHW  130
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.140    0.541    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0429    0.140     1.90     42.6     43.6 
+
+Effective search space used: 8940
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 160
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

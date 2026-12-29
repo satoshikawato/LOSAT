@@ -1,0 +1,256 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 259,
+          strand both,
+          id genbank {
+            accession "AAQ00004",
+            version 1
+          }
+        },
+        int {
+          from 0,
+          to 199,
+          strand both,
+          id genbank {
+            name "NMX",
+            accession "AAQ00004",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            gi 91011,
+            genbank {
+              accession "AAQ00004"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gi|91011|gb|AAQ00004| subject own title"
+                }
+              }
+            },
+            title "subject own title"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 480,
+            seq-data ncbi2na '7EDD42C54FCB21036F53450F67AFBE073185AA44791D2F54
+FC8A35C972719BF9934A7B54C4D09AF55D03CD6876B0A9262C0CFF10C6FDFB4379E7FB19B44BC7
+698295B7FF9E14A03F449E25C9F5C0D4FE66A011A84ED06B5C9492F7212DE2635D6E1DA4C4685F
+D67DF8D2E5770B7709EEF22B1895895F4A16'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 117500
+        }
+      },
+      program-options {
+        {
+          name "LCaseMask",
+          value query-mask {
+            locations {
+              packed-int {
+                {
+                  from 200,
+                  to 259,
+                  id genbank {
+                    accession "AAQ00004",
+                    version 1
+                  }
+                },
+                {
+                  from 200,
+                  to 259,
+                  id genbank {
+                    accession "AAQ00004",
+                    version 1
+                  }
+                }
+              }
+            },
+            frame plus1
+          }
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 357608910115158, 10, -121 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 774230769230769, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              accession "AAQ00004",
+              version 1
+            },
+            gi 91011
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 27178277168752, 10, -120 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              name "NMX",
+              accession "AAQ00004",
+              version 1
+            },
+            gi 91011
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 200,
+              to 259,
+              id genbank {
+                accession "AAQ00004",
+                version 1
+              }
+            }
+          }
+        },
+        frame plus1
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 117500",
+      "Effective search space used: 117500",
+      "Length adjustment: 10"
+    }
+  }
+}

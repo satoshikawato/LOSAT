@@ -34,6 +34,107 @@ use crate::seqid::rank::{best_rank_score, find_best, text_score};
 use crate::writedb::fasta_source::defline_ids::{parse_range, post_seq_id_warning_of, process_ids};
 use crate::writedb::fasta_source::reader::ReaderWarning;
 
+/// Whether NCBI's scope holds a Bioseq of its own for a query that LOSAT reads as a repeat of an
+/// earlier record: one accession and version under another handle (`ref|X.1|` after `gb|X.1|`, or
+/// `gb|X.1|NAME`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Apart {
+    /// No, or the ids are not a repeated query's.
+    #[default]
+    No,
+    /// Yes: what the query's own Bioseq has unlike the earlier record, whose title, length and letters
+    /// LOSAT holds for the query, but for its ids.
+    Yes(Unlike),
+}
+
+/// What a query's own Bioseq has unlike the earlier record of its accession and version ([`Apart`]): in
+/// one byte that is never 0, so that [`BelievedIds::apart`] fits in the padding of every record's ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Unlike(std::num::NonZeroU8);
+
+impl Unlike {
+    const TITLE: u8 = 1;
+    const LENGTH: u8 = 2;
+    /// The letters are not the first ones of the earlier record.
+    const LETTERS: u8 = 4;
+    const GI: u8 = 8;
+    /// Of every value.
+    const APART: std::num::NonZeroU8 = std::num::NonZeroU8::MIN.saturating_add(15);
+
+    pub(crate) fn new(title: bool, length: bool, letters: bool, gi: bool) -> Self {
+        let bits = [
+            (title, Self::TITLE),
+            (length, Self::LENGTH),
+            (letters, Self::LETTERS),
+            (gi, Self::GI),
+        ];
+        let bits = bits.iter().filter(|(set, _)| *set);
+        Self(bits.fold(Self::APART, |all, &(_, bit)| all | bit))
+    }
+
+    fn has(self, bit: u8) -> bool {
+        self.0.get() & bit != 0
+    }
+
+    pub(crate) fn title(self) -> bool {
+        self.has(Self::TITLE)
+    }
+
+    pub(crate) fn length(self) -> bool {
+        self.has(Self::LENGTH)
+    }
+
+    pub(crate) fn letters(self) -> UnlikeLetters {
+        match (self.has(Self::LETTERS), self.length()) {
+            (true, _) => UnlikeLetters::Other,
+            (false, true) => UnlikeLetters::Start,
+            (false, false) => UnlikeLetters::Same,
+        }
+    }
+
+    /// The GI of the ids, or that only one of the two has one (`RecordSource::mark_apart`).
+    pub(crate) fn gi(self) -> bool {
+        self.has(Self::GI)
+    }
+
+    pub(crate) fn with_gi(self, gi: bool) -> Self {
+        Self::new(
+            self.title(),
+            self.length(),
+            self.letters() == UnlikeLetters::Other,
+            gi,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnlikeLetters {
+    Same,
+    /// The earlier record starts with them: LOSAT searches the query in its own letters, but of the
+    /// earlier record's length.
+    Start,
+    Other,
+}
+
+impl Apart {
+    /// Of a repeated query of which nothing is known.
+    pub(crate) fn unknown() -> Self {
+        Apart::Yes(Unlike::new(true, true, true, true))
+    }
+
+    /// Of a repeated query of the letters `own` that NCBI keeps apart from the earlier record of the
+    /// letters `first`, by whether the two have one title.
+    pub(crate) fn of(own: &[u8], first: &[u8], same_title: bool) -> Self {
+        let starts = (first.get(..own.len())).is_some_and(|start| start.eq_ignore_ascii_case(own));
+        Apart::Yes(Unlike::new(
+            !same_title,
+            own.len() != first.len(),
+            !starts,
+            false,
+        ))
+    }
+}
+
 /// The Seq-ids of a record that `-parse_deflines` read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BelievedIds {
@@ -54,6 +155,10 @@ pub struct BelievedIds {
     /// Whether the record is one that a reader of the other role read before it
     /// (`crate::seqid::id_scope::IdScope::add_record`).
     pub shared: Option<SharedRecord>,
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1185
+    /// Of a repeated query's own ids (`RecordSource::own_ids`): whether NCBI keeps one of them
+    /// apart from the ids of the earlier record that its record shows (`RecordSource::mark_apart`).
+    pub(crate) apart: Apart,
     /// Whether the reports show these ids as `-parse_deflines` shows a record's ids: false for the
     /// ids of a Bioseq that the reports show as a record without them, which only the record's
     /// Seq-id takes (`FastaRecord::keeping_bioseq_ids`, `RecordNames::seq_id`).
@@ -131,11 +236,23 @@ impl BelievedIds {
             local,
             strand,
             shared: None,
+            apart: Apart::No,
             shown: true,
             named_molecule: None,
             written_ids: false,
             hist: false,
         }
+    }
+
+    /// Whether NCBI keeps an id of these apart from every id of `first`: it has another handle
+    /// (`CSeq_id_Handle`).
+    pub(crate) fn is_apart_from(&self, first: &BelievedIds) -> bool {
+        self.ids.iter().any(|id| {
+            crate::seqid::mask_handle::with_handle_key(id, |handle| {
+                let same = |held: &ParsedSeqId| crate::seqid::relation::has_handle(held, handle);
+                !first.ids.iter().any(same)
+            }) == Some(true)
+        })
     }
 
     /// `CAlignFormatUtil::GetSeqIdString` of `ids` with `true`: the id of `Query=` and of the XML query.

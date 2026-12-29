@@ -1,0 +1,165 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+Results from round 1
+
+
+Query= kcz2 long rec
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb7 kc12c disp better                                                399     9e-146
+kcd8 short disp                                                       262     5e-93 
+
+
+>kcb7 kc12c disp better
+Length=200
+
+ Score = 399 bits (1024),  Expect = 9e-146, Method: Composition-based stats.
+ Identities = 8/190 (4%), Positives = 33/190 (17%), Gaps = 0/190 (0%)
+
+Query  1    EYFYPDFKYNNMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHN  60
+               YP  +                 +    +    + +   +   + +     +     +
+Sbjct  11   NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH  70
+
+Query  61   EMRLSFLMWHHPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEG  120
+               +       PV                            Y      +       +   
+Sbjct  71   HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMFSKENPPY  130
+
+Query  121  IMFSKENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATK  180
+             ++                   ++ +    R        ++         +    +    
+Sbjct  131  CIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATKRHGWLSTWEN  190
+
+Query  181  RHGWLSTWEN  190
+            RH + +  + 
+Sbjct  191  RHYYHAHEQQ  200
+
+
+>kcd8 kc12c disp subject
+Length=120
+
+ Score = 262 bits (669),  Expect = 5e-93, Method: Composition-based stats.
+ Identities = 5/120 (4%), Positives = 20/120 (17%), Gaps = 0/120 (0%)
+
+Query  191  RHYYHAHEQQEYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDV  250
+             + +  +      + +   S   +        +          +      +   +   + 
+Sbjct  1    EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDVDLEPDECKNT  60
+
+Query  251  DLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQK  310
+                 +           N   L      G  +                 ++N        
+Sbjct  61   TKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV  120
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.135    0.473    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0414    0.140     1.90     42.6     43.6 
+
+Effective search space used: 632480
+Results from round 2
+
+
+Query= kcz2 long rec
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+kcb7 kc12c disp better                                                399     9e-146
+kcd8 short disp                                                       262     5e-93 
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>kcb7 kc12c disp better
+Length=200
+
+ Score = 399 bits (1024),  Expect = 9e-146, Method: Composition-based stats.
+ Identities = 8/190 (4%), Positives = 33/190 (17%), Gaps = 0/190 (0%)
+
+Query  1    EYFYPDFKYNNMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHN  60
+               YP  +                 +    +    + +   +   + +     +     +
+Sbjct  11   NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH  70
+
+Query  61   EMRLSFLMWHHPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEG  120
+               +       PV                            Y      +       +   
+Sbjct  71   HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMFSKENPPY  130
+
+Query  121  IMFSKENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATK  180
+             ++                   ++ +    R        ++         +    +    
+Sbjct  131  CIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATKRHGWLSTWEN  190
+
+Query  181  RHGWLSTWEN  190
+            RH + +  + 
+Sbjct  191  RHYYHAHEQQ  200
+
+
+>kcd8 kc12c disp subject
+Length=120
+
+ Score = 262 bits (669),  Expect = 5e-93, Method: Composition-based stats.
+ Identities = 5/120 (4%), Positives = 20/120 (17%), Gaps = 0/120 (0%)
+
+Query  191  RHYYHAHEQQEYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDV  250
+             + +  +      + +   S   +        +          +      +   +   + 
+Sbjct  1    EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDVDLEPDECKNT  60
+
+Query  251  DLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQK  310
+                 +           N   L      G  +                 ++N        
+Sbjct  61   TKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV  120
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.135    0.473    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0414    0.140     1.90     42.6     43.6 
+
+Effective search space used: 632480
+
+Search has CONVERGED!
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

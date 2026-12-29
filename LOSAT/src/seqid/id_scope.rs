@@ -197,6 +197,8 @@ struct RoleIds {
     /// The queries' `kind_keys`, the subjects' `weak_keys`: a subject's id matches a query's
     /// weakly where they share one.
     weak: FxHashSet<u64>,
+    /// The queries' `kind_keys` that ids of two `scope_keys` have (`IdScope::finds_weakly`).
+    weak_of_several: FxHashSet<u64>,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -213,6 +215,9 @@ struct Records {
     /// Whether a record was added that the scope finds as another record of the other role
     /// (`Collision::Differs`), so the search resolves its finds (`IdScope::differs`). Sticky.
     differs: bool,
+    /// Whether a subject record was added with several ids (`IdScope::subjects_have_display_ids`).
+    /// Sticky.
+    several_ids: bool,
 }
 
 impl IdScope {
@@ -227,6 +232,13 @@ impl IdScope {
     /// (`query_batch::SubjectFinds::resolve`); none in an ordinary run.
     pub fn differs(&self) -> bool {
         self.lock().differs
+    }
+
+    /// Whether a subject record added to this scope has several ids: only such a record has a
+    /// display id that is not its Seq-align id (`db_subject::ParsedSubject::display_other_id`), by
+    /// which the description lines find a query.
+    pub(crate) fn subjects_have_display_ids(&self) -> bool {
+        self.lock().several_ids
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Records> {
@@ -282,7 +294,9 @@ impl IdScope {
         let Records {
             roles: [queries, subjects],
             differs,
+            several_ids,
         } = &mut *records;
+        *several_ids |= !query && ids.len() > 1;
         let (own, other) = if query {
             (queries, subjects)
         } else {
@@ -296,10 +310,18 @@ impl IdScope {
             if let Collision::Differs { .. } = collision {
                 *differs = true;
             }
+            let mut new = false;
             for &key in &keys {
-                own.own.entry(key).or_insert(mark);
+                own.own.entry(key).or_insert_with(|| {
+                    new = true;
+                    mark
+                });
             }
-            own.weak.extend(weak.iter().copied());
+            for &key in &weak {
+                if !own.weak.insert(key) && new && query {
+                    own.weak_of_several.insert(key);
+                }
+            }
         }
         collision
     }
@@ -326,6 +348,27 @@ impl IdScope {
             collision = Self::met(collision, index, other, (&keys, &weak), mark);
         }
         collision
+    }
+
+    /// The index in `ids` of the first Seq-id of a subject record that a query of this scope holds
+    /// weakly (`weak_keys`) by another id, whatever query has the id itself (a name alone matches
+    /// itself too): a record that `collision` answers `Shared` for may show as such a query, where
+    /// NCBI's scope read it first.
+    pub fn finds_weakly(&self, ids: &[ParsedSeqId]) -> Option<usize> {
+        let records = self.lock();
+        let [queries, _] = &records.roles;
+        let (mut keys, mut weak, mut itself) = (Vec::new(), Vec::new(), Vec::new());
+        ids.iter().position(|id| {
+            Self::keys_of(id, false, (&mut keys, &mut weak));
+            itself.clear();
+            if keys.iter().any(|key| queries.own.contains_key(key)) {
+                kind_keys(id, &mut itself);
+            }
+            weak.iter().any(|key| {
+                queries.weak.contains(key)
+                    && (!itself.contains(key) || queries.weak_of_several.contains(key))
+            })
+        })
     }
 
     /// The scope's own keys (`keys`) and the weak keys (`weak`) of the id `id` of a query (`query`)

@@ -471,7 +471,7 @@ pub(super) struct PrelimSubject<'a> {
     /// overlap of its chunks.
     pub(super) s_idx: usize,
     pub(super) s_id: &'a str,
-    pub(super) block: Option<&'a database::PrelimBlock>,
+    pub(super) block: Option<&'a database::PrelimBlock<'a>>,
     pub(super) x_prelim_subject: &'a XPrelimSubject<'a>,
     pub(super) subject_masked: bool,
     pub(super) dbseq_chunk_overlap: usize,
@@ -991,7 +991,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1689
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:106-112
     if counted {
-        let good_init_extends = block.map_or(batch.good_init_extends, |block| &block.extensions);
+        let good_init_extends = block.map_or(batch.good_init_extends, |block| block.extensions);
         good_init_extends.fetch_add(
             ungapped_hits.len() as u64,
             std::sync::atomic::Ordering::Relaxed,

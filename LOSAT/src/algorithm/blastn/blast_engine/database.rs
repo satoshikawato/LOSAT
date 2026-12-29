@@ -397,7 +397,7 @@ impl BlastnDatabase {
     /// sentinel bytes (no copy). A read error is the preliminary search's.
     pub(super) fn with_blastna<T>(
         &self,
-        block: &PrelimBlock,
+        block: &PrelimBlock<'_>,
         ordinal: u32,
         hard_mask: Option<i32>,
         masks: &mut MaskBlock,
@@ -1431,7 +1431,7 @@ fn mask_hard_letters(blastna: &mut [u8], masks: &[(u32, u32)], ranges: &[(usize,
 /// A block of the preliminary stage as its sequences lend it (`BlastnSubjectRef::block`): what that
 /// stage reads of a sequence after its scan (the letters of an `-ungapped` search's re-evaluation)
 /// comes from here, without a read of the files again.
-pub(super) struct PrelimBlock {
+pub(super) struct PrelimBlock<'a> {
     /// The sequences of the block, whose masks are read once for all of them
     /// (`BlastnDatabase::stored_masks`).
     pub(super) range: BlockRange,
@@ -1441,17 +1441,8 @@ pub(super) struct PrelimBlock {
     /// The initial hits that the word finder saved in the chunks of those sequences
     /// (`prelim_subject::chunk_hsp_list`), which the block's scan hands over with its results
     /// (`ScanEnd::counted`): NCBI's count holds none of a block that its scan never read.
-    pub(super) extensions: std::sync::atomic::AtomicU64,
-}
-
-impl PrelimBlock {
-    fn new(range: BlockRange, sequences: SequenceBlock) -> Self {
-        Self {
-            range,
-            sequences,
-            extensions: std::sync::atomic::AtomicU64::new(0),
-        }
-    }
+    /// A reference, as a counter inside the block costs `-ungapped` about 4 instructions per sequence.
+    pub(super) extensions: &'a std::sync::atomic::AtomicU64,
 }
 
 /// Sequence `i` of `block` as the preliminary stage reads it: its length and its stored 2-bit data,
@@ -1465,7 +1456,7 @@ impl PrelimBlock {
 /// in the running application's name), so that this function stays as small as dev's, which its
 /// callers inline (an out-of-line call per sequence cost megablast 0.02 % of its instructions).
 fn block_subject<'a>(
-    block: &'a PrelimBlock,
+    block: &'a PrelimBlock<'a>,
     i: usize,
 ) -> std::result::Result<BlastnSubjectRef<'a>, SeqDbError> {
     let (packed, length) = block.sequences.nucleotide_packed_len(i)?;
@@ -1499,7 +1490,12 @@ fn search_block<T, R>(
     let sequences = x_read_block(&database.db, range, bytes).map_err(read_error)?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     let stopped = sequences.stopped_at_negative();
-    let block = PrelimBlock::new(range, sequences);
+    let extensions = std::sync::atomic::AtomicU64::new(0);
+    let block = PrelimBlock {
+        range,
+        sequences,
+        extensions: &extensions,
+    };
     for i in 0..block.sequences.len() {
         let ordinal = block.range.first_ordinal + i as u32;
         let subject = block_subject(&block, i).map_err(read_error)?;
@@ -1515,7 +1511,7 @@ fn search_block<T, R>(
         range,
         block.sequences.len(),
         stopped,
-        block.extensions.into_inner(),
+        extensions.load(std::sync::atomic::Ordering::Relaxed),
     );
     x_done_kept_block(block.sequences, bytes);
     Ok(end)
@@ -1716,7 +1712,12 @@ pub(super) fn first_read_error(database: &BlastnDatabase, end: u32) -> Option<an
         };
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = sequences.stopped_at_negative();
-        let block = PrelimBlock::new(range, sequences);
+        let extensions = std::sync::atomic::AtomicU64::new(0);
+        let block = PrelimBlock {
+            range,
+            sequences,
+            extensions: &extensions,
+        };
         for i in 0..block.sequences.len() {
             if let Err(first) = block_subject(&block, i) {
                 return Some(search_read_error(first, program));

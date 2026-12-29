@@ -3730,7 +3730,7 @@ fn one_bioseq_in_two_shown_hits_is_refused_in_query_anchored_rows() {
             sort,
             tblastx: false,
         };
-        displayed_hits((&pq.runs, &[]), inputs, (true, count))
+        displayed_hits(pq.runs.len(), inputs, count)
     };
     let refused = |displayed: Vec<bool>| {
         let joined = JoinedBioseqs::default();

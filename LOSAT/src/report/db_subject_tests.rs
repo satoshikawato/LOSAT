@@ -9730,24 +9730,8 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
             batch: Some(0),
             last: ids.clone().into_present_after(start),
             answers: Default::default(),
-            maybe: Default::default(),
-            earlier: Vec::new(),
+            walk: None,
         };
-        // The copy of a walk that goes on (`LoaderIds::present_after`, a batch that the walk of
-        // a block call ends) keeps the same entries.
-        let kept = |map: &rustc_hash::FxHashMap<HandleKey, IdEntry>| {
-            let mut kept: Vec<_> = map
-                .iter()
-                .map(|(&handle, entry)| (handle, entry.registrant.sequence, entry.lo, entry.hi))
-                .collect();
-            kept.sort_unstable_by_key(|&(handle, ..)| handle);
-            kept
-        };
-        assert_eq!(
-            kept(&ids.present_after(start)),
-            kept(&order.last),
-            "{others}"
-        );
         assert!(order.last.len() <= LOADER_IDS);
         assert_eq!(order.last(0, 1), told.then_some(seq(3)), "{others}");
         assert_eq!(order.last(1, 1), None);
@@ -9762,35 +9746,48 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
     }
 }
 
-// Line RG-X item BP-MANYQ-MEM (review R1, F1): a walk of a block call, which notes each of its
-// batches (`CallReads::notes_batches`), keeps the order of each batch that it ends as the walk
-// that ends with that batch would (`WalkIds::from_walk`): the handles used in that batch alone,
-// and the scope's answers of that batch where the scope empties at the next.
+// Line RG-X item BP-MANYQ-MEM (review R14b, H1): the record takes a block call's walk as it is, so
+// that a walk after it answers as the one walk of both calls' reports. Sequence 0 (X.3 and X) and
+// sequence 1 (Y and X) hold sequence 2's id X. In the first batch X is looked up first and gives
+// sequence 0, so the scope answers sequence 0's own load by X.3, which loads no blob by that id:
+// that blob is new in the second batch and registers X for sequence 0 again.
 #[test]
-fn a_block_walk_keeps_the_order_of_each_batch_it_ends() {
-    let seq = DbSequence::of_unrestricted;
-    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
-    walk.batches = Some(Vec::new());
-    walk.enter(Some(0));
-    walk.ids.register([1, 2], seq(1));
-    walk.scope.cache.insert(
-        1,
-        CachedAnswer::new(Resolved::Blob(seq(1), ShownBy::Holder, 1)),
-    );
-    assert!(walk.enter(Some(3)), "batch 3 empties the scope");
-    walk.ids.register([2, 3], seq(2));
-    let batches = WalkIds::from_walk(walk).into_batches();
-    let of = |ids: &WalkIds| {
-        let mut handles: Vec<_> = ids.last.keys().copied().collect();
-        handles.sort_unstable();
-        (ids.batch(), handles, ids.answers.len())
-    };
-    assert_eq!(
-        batches.iter().map(of).collect::<Vec<_>>(),
-        [(Some(0), vec![1, 2], 1), (Some(3), vec![2, 3], 0)]
-    );
-    assert_eq!(batches[0].last(0, 1), Some(seq(1)));
-    assert_eq!(batches[1].last(3, 2), Some(seq(2)));
+fn a_walk_after_a_block_walk_answers_as_one_walk_of_both() {
+    let of = DbSequence::of_unrestricted;
+    let ids: [Vec<HandleKey>; 2] = [vec![1, 2], vec![2]];
+    for keeps_scope in [false, true] {
+        let load = |walk: &mut ScopeWalk, batch: usize, blob: HandleKey| {
+            walk.enter(Some(batch));
+            let id = (0, blob);
+            let new = !walk.loaded_before(id);
+            if new {
+                walk.ids.register(ids[0].iter().copied(), of(0));
+                walk.blob_ids.insert(id);
+            }
+            walk.scope.cache.insert(
+                blob,
+                CachedAnswer::new(Resolved::Blob(of(0), ShownBy::Holder, 0)),
+            );
+            new
+        };
+        let record: SharedRecord = Default::default();
+        record.write().unwrap().set_keeps_scope(Some(keeps_scope));
+        let mut one = ScopeWalk::new(LoadsBefore::none(), Some(keeps_scope));
+        for (batch, blob) in [(0, 2), (1, 1), (2, 1)] {
+            let before = LoadsBefore::new(&record, Some(batch), false);
+            let mut block = ScopeWalk::new(before, Some(keeps_scope));
+            let new = load(&mut one, batch, blob);
+            assert_eq!(load(&mut block, batch, blob), new, "batch {batch}");
+            for walk in [&mut one, &mut block] {
+                walk.ids.register(ids[1].iter().copied(), of(1));
+            }
+            for handle in [1, 2] {
+                assert_eq!(block.cached(handle), one.cached(handle), "{batch} {handle}");
+                assert_eq!(block.ids.held(handle), one.ids.held(handle));
+            }
+            record.write().unwrap().take_walk(WalkIds::whole(block));
+        }
+    }
 }
 
 // Line DBID ord-hold (D-7 of ad-DBID-45, family h3 with the prefetch off): batch 0's reports load
@@ -10812,9 +10809,8 @@ fn a_note_with_duplicate_subject_handles_answers_each_and_marks_asked() {
     // Batch 2's walk answered DUP -> H (line 1). Both x1 and x2 share DUP as their id handle.
     let order = WalkIds {
         batch: Some(2),
-        earlier: Vec::new(),
+        walk: None,
         last: Default::default(),
-        maybe: Default::default(),
         answers: [(
             handle,
             CachedAnswer::new(Resolved::Blob(seq(5), ShownBy::Holder, 1)),

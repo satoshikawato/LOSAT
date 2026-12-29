@@ -12051,7 +12051,7 @@ impl<'a> BlastpReports<'a> {
     /// it: psiblast's and deltablast's calls (a round of a query's batch), and EXPERIMENT
     /// (LOSAT_X_BPQBLOCK) the calls of the block search (`x_run_queries`), each batch of the block
     /// a note of its own, so that the next block's walks start from what the search of all
-    /// queries' walk holds there (`report_prep::record_block_loads`). The search of all queries
+    /// queries' walk holds there (`report_prep::record_loads`). The search of all queries
     /// walks every batch in its one call and notes nothing.
     fn notes_loads(&self) -> bool {
         self.psi_round.is_some() || self.x_run_queries.is_some()

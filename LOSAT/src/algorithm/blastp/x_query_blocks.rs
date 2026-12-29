@@ -109,10 +109,10 @@
 //! reads and title caches reach a block's first batch as the batches before left them. The
 //! loads of the batches before, which the search of all queries' one walk holds in hand (the
 //! loader's `m_Ids`, the blobs it loaded, outfmt 5's run scope), are the run's record of loads
-//! (`TaxdbRun::loaded`): each block call notes each of its batches there, in order, with its
-//! walk's order of that batch (`report_prep::record_block_loads`, `ScopeWalk::batches`), and the
-//! next block's walks and prefetch stops start from it (`TaxdbRun::loads_before`,
-//! `TaxdbRun::loads_at_stop`), as psiblast's calls of rounds do; the block's mark copies it
+//! (`TaxdbRun::loaded`): it takes the state of each block call's walk at its end as it is
+//! (`report_prep::record_loads`, `ScopeRecord::take_walk`), and the next block's walks and
+//! prefetch stops start from it (`TaxdbRun::loads_before`,
+//! `TaxdbRun::loads_at_stop`); the block's mark copies it
 //! (`TaxdbRun::mark`). The queries' scopes (`QueryScopes`, which the refusals of a subject shown
 //! as a query and the found query records read) are made from every query record before the
 //! first block and handed to each block numbered from its first query

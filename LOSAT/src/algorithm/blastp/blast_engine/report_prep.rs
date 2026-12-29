@@ -1617,7 +1617,7 @@ pub(super) fn prefetch_reported_subjects(
         later_found: Default::default(),
         batch_pass: reports.batch_pass.to_vec(),
         pass_made: reports.pass_made,
-        notes_batches: reports.x_run_queries.is_some(),
+        walk_goes_on: reports.x_run_queries.is_some(),
     };
     note_made_before_prefetch(held_carry, reports, &call_reads);
     if let Some(titles) = &listed_titles {
@@ -3744,9 +3744,20 @@ fn record_answer_loads(
 }
 
 /// The notes of a call's loads in the run's record `record` (`record_answer_loads`): psiblast's
-/// and deltablast's call as one note of its batch (`record_call_loads`), a call of the block search
-/// a note of each of its batches (`record_block_loads`), of the subjects `loaded` with their
-/// batches' first queries, the held reports' `arrived` and the walk's.
+/// and deltablast's call as one note of its batch (`record_call_loads`), of the subjects `loaded`
+/// with their batches' first queries, the held reports' `arrived` and the walk's.
+///
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): a call of the block search, which holds several batches, notes
+/// nothing of its own: the record takes its walk's state as it is
+/// (`db_subject::ScopeRecord::take_walk`), and the next block's walks and prefetch stops start
+/// where the search of all queries' one walk is at that block's first batch
+/// (`TaxdbRun::loads_before`). Every such call has its walk (`CallReads::walk_goes_on`): only a run
+/// of several answers would note one walk in the other records without it (`record_answer_loads`,
+/// whose note is empty), and a block call has one format. blastp's `-db` reports are not held
+/// (`blast_xml2::records::reports_held`). psiblast's one round holds its reports in outfmt 13 to 16,
+/// and a block hands its last one on to the next block only where no sequence has a parsed Seq-id
+/// to load it by (`x_handed_on_loads`). No other call holds a block's batches
+/// (`HitLoads::batch_pass`: deltablast's). So `arrived` and the batch's pass are empty.
 fn record_loads<I: Iterator<Item = (usize, usize)>>(
     prep: &ReportPrep<'_, '_>,
     (database, record): (&database::BlastpDatabase, usize),
@@ -3764,12 +3775,15 @@ fn record_loads<I: Iterator<Item = (usize, usize)>>(
             (|| loaded().map(|(_, rank)| rank), arrived),
             (hit_loads, prep.hit_lists.len(), walk),
         ),
-        Some(_) => record_block_loads(
-            (database, record),
-            (batch_base, prep.batch_ranges, titles),
-            (loaded, arrived),
-            (hit_loads, walk),
-        ),
+        Some(_) => {
+            debug_assert!(
+                arrived.is_empty() && hit_loads.batch_pass().is_empty(),
+                "a block call notes no arrived report and no other call's batch"
+            );
+            if let Some(walk) = walk {
+                database.take_call_walk(record, walk);
+            }
+        }
     }
 }
 
@@ -3826,77 +3840,6 @@ fn record_call_loads<I: IntoIterator<Item = usize>>(
                 arrived,
             ),
             (&hit_loads.held_loads(0..reports), walk),
-        );
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:229-286 (cited at
-// `report::db_subject::ScopeWalk`: the loader keeps the Seq-ids it registered across batches)
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): `record_call_loads` of a call of the block search, which holds
-/// the block's query batches `batches` (its searched queries, numbered in the call): each batch is
-/// a note of its own, in order, under the batch's number in the run's record (`batch_base` plus
-/// its first query, as the walk numbers it, `BatchPrefetch::report_read`), with the batch's own
-/// loads (`loaded`: `LoadedBefore::subjects`, each subject with its batch's first query, the
-/// batches in order), the loads of its reports that NCBI's places answered with another sequence
-/// (`HitLoads::held_loads`) and its walk's order (`WalkIds::into_batches`, by batch). The next
-/// block's walks and prefetch stops then start from the loader's `m_Ids` and the scope that the
-/// search of all queries' one walk holds at that block's first batch (`TaxdbRun::loads_before`).
-/// blastp's `-db` reports are not held (`blast_xml2::records::reports_held`). psiblast's one round
-/// holds its reports in outfmt 13 to 16, and a block hands its last one on to the next block only
-/// where no sequence has a parsed Seq-id to load it by (`x_handed_on_loads`): no
-/// note leaves such a load out, and the arrival notes none (`arrived` is of the calls of psiblast's and
-/// deltablast's rounds). No other call holds a block's batches (`HitLoads::batch_pass`:
-/// deltablast's). So `arrived` and the batch's pass are empty.
-fn record_block_loads<I: Iterator<Item = (usize, usize)>>(
-    (database, record): (&database::BlastpDatabase, usize),
-    (batch_base, batches, titles): (usize, &[Range<usize>], Option<&database::ListedTitles<'_>>),
-    (loaded, arrived): (impl FnOnce() -> I, &[crate::report::db_subject::HeldHit]),
-    (hit_loads, walk): (
-        &crate::report::db_subject::HitLoads,
-        Option<crate::report::db_subject::WalkIds>,
-    ),
-) {
-    debug_assert!(
-        arrived.is_empty() && hit_loads.batch_pass().is_empty(),
-        "a block call notes no arrived report and no other call's batch"
-    );
-    let mut orders = walk.map_or_else(Vec::new, crate::report::db_subject::WalkIds::into_batches);
-    // The subjects, made at the first note that reads them (none without parsed Seq-ids,
-    // `ListedTitles::noted_subjects`), each note taking its batch's.
-    let mut loaded = Some(loaded);
-    let mut subjects: Option<std::iter::Peekable<I>> = None;
-    for span in batches {
-        let batch = batch_base + span.start;
-        let order = orders
-            .iter()
-            .position(|ids| ids.batch() == Some(batch))
-            .map(|at| orders.remove(at));
-        let ranks = || {
-            let subjects = subjects.get_or_insert_with(|| {
-                loaded
-                    .take()
-                    .expect("made at the first note that reads them")()
-                .peekable()
-            });
-            std::iter::from_fn(|| {
-                subjects
-                    .next_if(|&(start, _)| start == span.start)
-                    .map(|(_, rank)| rank)
-            })
-            .collect::<Vec<_>>()
-        };
-        database.note_call_loads(
-            (record, batch),
-            (
-                || {
-                    titles
-                        .map(|titles| titles.noted_subjects(ranks))
-                        .into_iter()
-                        .flatten()
-                },
-                arrived,
-            ),
-            (&hit_loads.held_loads(span.clone()), order),
         );
     }
 }

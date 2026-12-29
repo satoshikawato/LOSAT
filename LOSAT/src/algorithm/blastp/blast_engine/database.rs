@@ -525,6 +525,12 @@ impl BlastpDatabase {
         );
     }
 
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the walk of a call of the block search as the state that the
+    /// next block goes on from, in the run record `record` (`shared::TaxdbRun::take_walk`).
+    pub(super) fn take_call_walk(&self, record: usize, walk: crate::report::db_subject::WalkIds) {
+        self.taxdb.take_walk(record, walk);
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410 (cited at
     // `report::db_subject::HitLoads::make_held`: the `Hit`s load in order until a throw fails
     // the report)

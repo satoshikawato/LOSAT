@@ -9576,7 +9576,7 @@ pub(crate) struct TaxdbMark {
     rows_open: Option<Vec<String>>,
     load_texts: crate::report::query_warnings::LoadTextsMark,
     /// A mark of the run's records of loads (`TaxdbRun::loaded`), which the calls of the block's
-    /// batches note (EXPERIMENT LOSAT_X_BPQBLOCK, `blastp::report_prep::record_block_loads`).
+    /// batches note (EXPERIMENT LOSAT_X_BPQBLOCK, `blastp::report_prep::record_loads`).
     loaded: Vec<crate::report::db_subject::ScopeRecordMark>,
     /// The runs of the other answers' formats (`TaxdbRun::as_answer_run`).
     answer_runs: Vec<(usize, AnswerRun)>,
@@ -11196,6 +11196,14 @@ impl TaxdbRun {
             subjects(),
             (held, order),
         );
+    }
+
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the walk `walk` of a call of the block search, whose state the
+    /// record of the throw answer `answer` takes as it is (`ScopeRecord::take_walk`), where the
+    /// other programs' calls note their loads ([`TaxdbRun::note_loaded_with`]).
+    pub(crate) fn take_walk(&self, answer: usize, walk: crate::report::db_subject::WalkIds) {
+        let record = self.loaded.of(answer);
+        record.write().expect("the run's record").take_walk(walk);
     }
 
     /// The loads before the stop of a batch's prefetch ([`batch_prefetch`]): the run's record

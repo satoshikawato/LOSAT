@@ -1045,30 +1045,6 @@ struct IdEntry {
     hi: u64,
 }
 
-/// The entries of [`LoaderIds`] used after `start` that it still surely holds
-/// ([`LoaderIds::present_rule`]).
-#[derive(Clone, Copy)]
-struct PresentAfter {
-    start: u64,
-    clock: u64,
-    k: Option<u64>,
-    k_plus: Option<u64>,
-}
-
-impl PresentAfter {
-    fn keeps(self, entry: &IdEntry) -> bool {
-        if entry.lo <= self.start || !entry.registrant.sure {
-            return false;
-        }
-        self.clock - entry.lo < LOADER_IDS as u64
-            || match self.k {
-                None => true,
-                Some(tk) if entry.lo >= tk => true,
-                Some(_) => entry.hi > entry.lo && self.k_plus.is_none_or(|tp| entry.lo >= tp),
-            }
-    }
-}
-
 /// Whether the loader's `m_Ids` holds a handle ([`LoaderIds::held`]): surely, with its
 /// registrant; maybe (LOSAT does not know whether 1,000 other handles were used after it, or
 /// whether it was added at all), with the registrant it holds if it does; surely not.
@@ -1201,55 +1177,19 @@ impl LoaderIds {
     /// `LOADER_IDS` entries, so [`WalkIds`] keeps neither B-trees nor extra copies across the
     /// batch's prefetch and note.
     fn into_present_after(self, start: u64) -> rustc_hash::FxHashMap<HandleKey, IdEntry> {
-        let Some(rule) = self.present_rule(start) else {
-            return Default::default();
-        };
         let LoaderIds {
-            mut entries, by_hi, ..
+            mut entries,
+            by_hi,
+            clock,
+            ..
         } = self;
-        drop(by_hi);
-        entries.retain(|_, entry| rule.keeps(entry));
-        if entries.is_empty() {
+        if clock <= start || entries.is_empty() {
             return Default::default();
-        }
-        entries
-    }
-
-    /// [`Self::into_present_after`] of a walk that goes on: a copy of the entries that it keeps,
-    /// for the order of a batch that the walk of a call of several batches ended
-    /// ([`ScopeWalk::enter`], [`WalkIds::earlier`]).
-    fn present_after(&self, start: u64) -> rustc_hash::FxHashMap<HandleKey, IdEntry> {
-        let Some(rule) = self.present_rule(start) else {
-            return Default::default();
-        };
-        self.entries
-            .iter()
-            .filter(|(_, entry)| rule.keeps(entry))
-            .map(|(&handle, &entry)| (handle, entry))
-            .collect()
-    }
-
-    /// The handles used after `start` that LOSAT does not know were ever added (`lo == 0`: each
-    /// use one that may not have happened, a load of a blob that a failed prefetch may have
-    /// loaded, [`Self::maybe_use`]), for the order of a walk's batch ([`WalkIds::maybe`]).
-    fn maybe_after(&self, start: u64) -> rustc_hash::FxHashSet<HandleKey> {
-        self.entries
-            .iter()
-            .filter(|(_, entry)| entry.lo == 0 && entry.hi > start)
-            .map(|(&handle, _)| handle)
-            .collect()
-    }
-
-    /// The rule of [`Self::into_present_after`] and [`Self::present_after`] after `start`
-    /// (`None`: no entry is kept): the 1,000th latest `hi` (`k`) and the one after it (`k_plus`).
-    fn present_rule(&self, start: u64) -> Option<PresentAfter> {
-        if self.clock <= start || self.entries.is_empty() {
-            return None;
         }
         let mut acc = 0usize;
         let mut k: Option<u64> = None;
         let mut k_plus: Option<u64> = None;
-        for (&t, &cnt) in self.by_hi.iter().rev() {
+        for (&t, &cnt) in by_hi.iter().rev() {
             acc += cnt as usize;
             if k.is_none() && acc >= LOADER_IDS {
                 k = Some(t);
@@ -1259,12 +1199,22 @@ impl LoaderIds {
                 break;
             }
         }
-        Some(PresentAfter {
-            start,
-            clock: self.clock,
-            k,
-            k_plus,
-        })
+        drop(by_hi);
+        entries.retain(|_, entry| {
+            if entry.lo <= start || !entry.registrant.sure {
+                return false;
+            }
+            clock - entry.lo < LOADER_IDS as u64
+                || match k {
+                    None => true,
+                    Some(tk) if entry.lo >= tk => true,
+                    Some(_) => entry.hi > entry.lo && k_plus.is_none_or(|tp| entry.lo >= tp),
+                }
+        });
+        if entries.is_empty() {
+            return Default::default();
+        }
+        entries
     }
 
     /// Moves `handle`'s times to `lo` (`0` for `None`) and `hi`, with the registrant `registrant`.
@@ -2534,8 +2484,33 @@ pub struct ScopeRecord {
     current_batch: Option<std::sync::Arc<RecordedBatchScope>>,
     /// Run-wide recorded scope, kept only when `keeps_scope != Some(false)` (outfmt 5 or unknown).
     all_scope: Option<RecordedBatchScope>,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): in place of the recorded scopes, what the walk of the block
+    /// search's last call held at its end ([`ScopeRecord::take_walk`]); `None` elsewhere.
+    walked: Option<std::sync::Arc<WalkedState>>,
     notes: u32,
     total_loads: u32,
+}
+
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): what a [`ScopeWalk`] holds at the end of its call beside the
+/// loader's ids, blobs and blob ids, which the record holds in its own fields
+/// ([`ScopeRecord::take_walk`]): the parts that the next call's walk goes on with
+/// ([`ScopeWalk::go_on_with`]).
+#[derive(Debug)]
+struct WalkedState {
+    /// The walk's last batch, whose scope `scope` is where the run does not keep one scope.
+    batch: Option<usize>,
+    scope: ScopePlaces,
+    scope_handles: rustc_hash::FxHashMap<u32, Box<[HandleKey]>>,
+    maybe_blobs: rustc_hash::FxHashSet<(u32, HandleKey)>,
+    loader_holds: rustc_hash::FxHashSet<u32>,
+}
+
+impl WalkedState {
+    /// Whether loads of the batch `batch` (`None`: of the record's last) in a run that keeps one
+    /// scope where `keeps_scope` find this state's scope.
+    fn holds_scope_of(&self, keeps_scope: bool, batch: Option<usize>) -> bool {
+        keeps_scope || batch.is_none_or(|batch| self.batch == Some(batch))
+    }
 }
 
 impl ScopeRecord {
@@ -2636,9 +2611,9 @@ impl ScopeRecord {
             && !(self.single_round_scope && self.keeps_scope == Some(false));
         let needs_scope = keep_current_batch || keeps_all;
         let has_order = order.is_some();
-        let (mut walk_answers, walk_last, walk_maybe) = match order {
-            Some(walk) if walk.batch == Some(batch) => (walk.answers, walk.last, walk.maybe),
-            _ => Default::default(),
+        let (mut walk_answers, walk_last) = match order {
+            Some(walk) if walk.batch == Some(batch) => (walk.answers, walk.last),
+            _ => (Default::default(), Default::default()),
         };
         let mut asked_answers = 0usize;
         for subject in subjects {
@@ -2785,13 +2760,8 @@ impl ScopeRecord {
         for (subject, blob) in &loads {
             let sequence = blob.sequence();
             let requested = subject.id_handle();
-            // A load that the walk made only as a use that may not have happened.
             let kind = requested.map_or(NoteUse::Unordered, |handle| {
-                if walk_maybe.contains(&handle) {
-                    NoteUse::Maybe
-                } else {
-                    self.lifetime_use(batch, handle)
-                }
+                self.lifetime_use(batch, handle)
             });
             if let Some(handle) = requested {
                 uses.add(kind, handle, sequence);
@@ -2908,6 +2878,63 @@ impl ScopeRecord {
         }
     }
 
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): takes the state of the finished walk `order` of a call of the
+    /// block search (`WalkIds::whole`) as it is: the loader's `m_Ids`, the blob ids and blobs that
+    /// the walk loaded or may have loaded, and its places. The next block's walks and prefetch stops
+    /// start from it ([`LoadsBefore`]), so that they are where the search of all queries' one walk
+    /// is at that block's first batch. Nothing is worked out from the reported subjects, as
+    /// [`ScopeRecord::note_with`] does it for the other programs: a reported subject whose load the
+    /// scope answered loaded no blob id, which its subject alone does not tell.
+    pub fn take_walk(&mut self, order: WalkIds) {
+        let Some(mut walk) = order.walk else {
+            debug_assert!(false, "the walk of a call that the next goes on with");
+            return;
+        };
+        debug_assert!(
+            walk.other.is_none(),
+            "the block search's formats tell whether the run keeps one scope"
+        );
+        // A database whose sequences have no parsed Seq-ids: no load by an id.
+        if walk.ids.clock == 0 && walk.blob_ids.is_empty() && walk.maybe_blobs.is_empty() {
+            return;
+        }
+        let note = self.notes;
+        self.notes += 1;
+        walk.ids.gc(true);
+        // The blobs of the sequences that `m_Ids` may hold, those of the calls before too; of the
+        // others, a kept scope's locks read the handles alone (`ScopeWalk::relock`).
+        for (&ordinal, keys) in walk.before.loader_blobs.iter() {
+            walk.blobs.entry(ordinal).or_insert_with(|| keys.clone());
+        }
+        walk.prune_blobs(true);
+        let ScopeWalk {
+            ids,
+            blob_ids,
+            maybe_blobs,
+            scope,
+            blobs,
+            scope_handles,
+            batch,
+            loader_holds,
+            ..
+        } = *walk;
+        self.ids = std::sync::Arc::new(ids);
+        self.loader_blobs = std::sync::Arc::new(blobs);
+        for id in blob_ids {
+            self.blob_ids.entry(id).or_insert(note);
+        }
+        if self.many_blobs.is_none() && self.blob_ids.len() + maybe_blobs.len() > BLOBS_KEPT {
+            self.many_blobs = Some(note);
+        }
+        self.walked = Some(std::sync::Arc::new(WalkedState {
+            batch,
+            scope,
+            scope_handles,
+            maybe_blobs,
+            loader_holds,
+        }));
+    }
+
     /// Whether the recorded scope that a load of the query batch `batch` finds (the run's where it
     /// keeps one scope, else the batch's own from its earlier notes) resolved the handle `handle`
     /// (to a Bioseq or to none): step 1 of [`ScopeWalk`] answers its load there, before the
@@ -2918,6 +2945,14 @@ impl ScopeRecord {
     /// a load whose Bioseq's build throws, where `m_Ids` may hold another sequence, gave that
     /// sequence's Bioseq or threw; line DBID hr2w2 review, F4).
     fn scope_resolved(&self, batch: usize, handle: HandleKey) -> Option<bool> {
+        if let Some(walked) = &self.walked {
+            let cache = walked
+                .holds_scope_of(self.keeps_scope == Some(true), Some(batch))
+                .then_some(&walked.scope.cache);
+            if let Some(answer) = cache.and_then(|cache| cache.get(&handle)) {
+                return (!matches!(answer.resolved, Resolved::Unknown(..))).then_some(true);
+            }
+        }
         let resolved = |scope: &RecordedBatchScope| {
             if scope.by_id.contains_key(&handle)
                 || (!scope.answered.is_empty() && scope.answered.contains_key(&handle))
@@ -3093,11 +3128,9 @@ impl ScopeRecord {
     }
 
     /// The record as it is now, for a return to it ([`ScopeRecord::restore`]): every part but the
-    /// blob ids, whose shared parts (`ids`, `loader_blobs`, `current_batch`) are `Arc`s; the blob
+    /// blob ids, whose shared parts (`ids`, `loader_blobs`, `current_batch`, `walked`) are `Arc`s; the blob
     /// ids are not copied, as a note only adds blob ids, each with the note's number, and the
-    /// numbers only rise (`note_with`), so the mark's `notes` tells those of the notes after it.
-    /// The run-wide scope (`all_scope`, kept only where the run keeps one scope: outfmt 5) is
-    /// copied.
+    /// numbers only rise (`take_walk`), so the mark's `notes` tells those of the notes after it.
     pub fn mark(&self) -> ScopeRecordMark {
         ScopeRecordMark(ScopeRecord {
             keeps_scope: self.keeps_scope,
@@ -3108,6 +3141,7 @@ impl ScopeRecord {
             many_blobs: self.many_blobs,
             current_batch: self.current_batch.clone(),
             all_scope: self.all_scope.clone(),
+            walked: self.walked.clone(),
             notes: self.notes,
             total_loads: self.total_loads,
         })
@@ -3157,6 +3191,8 @@ pub struct LoadsBefore {
     batch_scope: Option<(std::sync::Arc<RecordedBatchScope>, u32)>,
     /// The number of blob ids that the record had loaded.
     blobs: usize,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the record's `walked` as it was ([`ScopeRecord::walked`]).
+    walked: Option<std::sync::Arc<WalkedState>>,
 }
 
 impl LoadsBefore {
@@ -3192,6 +3228,7 @@ impl LoadsBefore {
             loader_blobs: read.loader_blobs.clone(),
             batch_scope,
             blobs: read.blob_ids.len(),
+            walked: read.walked.clone(),
         }
     }
 
@@ -3349,16 +3386,10 @@ pub struct WalkIds {
     batch: Option<usize>,
     last: rustc_hash::FxHashMap<HandleKey, IdEntry>,
     answers: rustc_hash::FxHashMap<HandleKey, CachedAnswer>,
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the handles that the walk's loads of `batch` used only as
-    /// uses that may not have happened ([`LoaderIds::maybe_after`]), where the call notes each
-    /// batch (the block search's): the record's note uses them so ([`ScopeRecord::note_with`]),
-    /// as the search of all queries' one walk holds them at the next block's first batch (a blob
-    /// that the batch's failed prefetch may have loaded, loaded again by the batch's reports).
-    /// Empty elsewhere.
-    maybe: rustc_hash::FxHashSet<HandleKey>,
-    /// The orders of the batches before `batch` that the walk ended, in order, where the call
-    /// notes each batch ([`CallReads::notes_batches`], [`ScopeWalk::batches`]); empty elsewhere.
-    earlier: Vec<WalkIds>,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the walk itself, whose state the run's record takes as it is
+    /// ([`ScopeRecord::take_walk`]) where the call's next one goes on with it
+    /// ([`CallReads::walk_goes_on`]); the order and the answers are then empty. `None` elsewhere.
+    walk: Option<Box<ScopeWalk>>,
 }
 
 impl WalkIds {
@@ -3371,37 +3402,26 @@ impl WalkIds {
             scope,
             batch,
             batch_start,
-            batches,
             ..
         } = walk;
-        // The block search's walks alone (`batches`, `CallReads::notes_batches`): the notes of
-        // the other programs' walks keep their form.
-        let maybe = match batches {
-            Some(_) => ids.maybe_after(batch_start),
-            None => Default::default(),
-        };
         let last = ids.into_present_after(batch_start);
         let answers = scope.cache;
         WalkIds {
             batch,
             last,
             answers,
-            maybe,
-            earlier: batches.unwrap_or_default(),
+            walk: None,
         }
     }
 
-    /// The query batch whose loads the order is of (`None`: none named).
-    pub fn batch(&self) -> Option<usize> {
-        self.batch
-    }
-
-    /// The order of each batch that the walk ended, in order, then of its last
-    /// ([`WalkIds::earlier`]), each for the note of its batch (`ScopeRecord::note_with`).
-    pub fn into_batches(mut self) -> Vec<WalkIds> {
-        let mut batches = std::mem::take(&mut self.earlier);
-        batches.push(self);
-        batches
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the finished walk `walk` as it is ([`WalkIds::walk`]).
+    fn whole(walk: ScopeWalk) -> Self {
+        WalkIds {
+            batch: walk.batch,
+            last: Default::default(),
+            answers: Default::default(),
+            walk: Some(Box::new(walk)),
+        }
     }
 
     /// The sequence that `m_Ids` gives for `handle` at the next batch's lookup after the walk's
@@ -3479,10 +3499,6 @@ pub struct ScopeWalk {
     batch: Option<usize>,
     /// The loader's clock where the walk's loads of `batch` began ([`WalkIds`]).
     batch_start: u64,
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): where the call notes each of its batches
-    /// ([`CallReads::notes_batches`]), the order of each batch that the walk ended, in order, as
-    /// [`WalkIds::from_walk`] takes it of the walk's last ([`ScopeWalk::enter`]); `None` elsewhere.
-    batches: Option<Vec<WalkIds>>,
     /// Whether the current scope began in the record (`before.batch`'s scope).
     in_record: bool,
     /// Whether the run keeps one scope (outfmt 5, `RunThrow::keeps_scope`).
@@ -3506,7 +3522,8 @@ impl ScopeWalk {
             .is_none()
             .then(|| Box::new(ScopeWalk::new(before.clone(), Some(true))));
         let batch = before.batch;
-        ScopeWalk {
+        let walked = before.walked.clone();
+        let mut walk = ScopeWalk {
             batch_start: before.ids.clock,
             ids: (*before.ids).clone(),
             before,
@@ -3516,12 +3533,28 @@ impl ScopeWalk {
             blobs: Default::default(),
             scope_handles: Default::default(),
             batch,
-            batches: None,
             in_record: true,
             keeps_scope: keeps_scope.unwrap_or(false),
             other,
             held: Vec::new(),
             loader_holds: Default::default(),
+        };
+        if let Some(walked) = walked {
+            walk.go_on_with(&walked);
+        }
+        walk
+    }
+
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): goes on where the walk of the call before ended
+    /// (`walked`, [`ScopeRecord::take_walk`]; the loader's ids and blobs are the record's), as one
+    /// walk of both calls' reports would: with what does not end with a scope, and with its last
+    /// batch's scope where this walk starts in it.
+    fn go_on_with(&mut self, walked: &WalkedState) {
+        self.maybe_blobs = walked.maybe_blobs.clone();
+        self.loader_holds = walked.loader_holds.clone();
+        if walked.holds_scope_of(self.keeps_scope, self.batch) {
+            self.scope = walked.scope.clone();
+            self.scope_handles = walked.scope_handles.clone();
         }
     }
 
@@ -3577,27 +3610,10 @@ impl ScopeWalk {
         let Some(batch) = batch else {
             return false;
         };
-        let reset = self.batch.is_some_and(|current| current != batch) && !self.keeps_scope;
         if self.batch != Some(batch) {
-            // The order of the batch that ends here, for its own note (`batches`): what
-            // `WalkIds::from_walk` takes of a walk that ends with it; the scope's answers move
-            // where the scope empties, else are copied (outfmt 5 keeps one scope).
-            if let (Some(ended), Some(batches)) = (self.batch, self.batches.as_mut()) {
-                let answers = if reset {
-                    std::mem::take(&mut self.scope.cache)
-                } else {
-                    self.scope.cache.clone()
-                };
-                batches.push(WalkIds {
-                    batch: Some(ended),
-                    last: self.ids.present_after(self.batch_start),
-                    answers,
-                    maybe: self.ids.maybe_after(self.batch_start),
-                    earlier: Vec::new(),
-                });
-            }
             self.batch_start = self.ids.clock;
         }
+        let reset = self.batch.is_some_and(|current| current != batch) && !self.keeps_scope;
         if reset {
             self.reset_scope();
         }
@@ -3643,7 +3659,6 @@ impl ScopeWalk {
             },
             batch: self.batch,
             batch_start: self.batch_start,
-            batches: None,
             in_record: self.in_record,
             keeps_scope: self.keeps_scope,
             other: self
@@ -11899,12 +11914,11 @@ pub struct CallReads {
     /// load (deltablast's one round, its queries' ids local): ties of one packed number resolve in
     /// the order in which their infos were made ([`ScopeWalk::bulk_made`]).
     pub pass_made: bool,
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): whether the call notes each of its query batches in the
-    /// run's record (a call of the block search, which holds several batches), so that its walk
-    /// keeps the order of each batch that it ends ([`ScopeWalk::batches`],
-    /// [`WalkIds::into_batches`]). False elsewhere: a call of psiblast's rounds notes its one
-    /// batch, the search of all queries notes none.
-    pub notes_batches: bool,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): whether the run's next call goes on with this call's walk (a
+    /// call of the block search: the search of all queries is one walk), so that the run's record
+    /// takes the walk's state as it is ([`WalkIds::walk`], [`ScopeRecord::take_walk`]). False
+    /// elsewhere: a call of psiblast's rounds notes its one batch, the search of all queries none.
+    pub walk_goes_on: bool,
     /// Whether a report shows several results of its query, one after another (PHI-BLAST's, one per
     /// pattern occurrence): the places of the hits in its reads are not those in the query's hit
     /// list, and the results before the one whose load ended the run have their alignments, so the
@@ -12391,14 +12405,7 @@ impl HitLoads {
                 scopes.then_some(watched),
             )
         };
-        let new_walk = |before| {
-            let mut walk = ScopeWalk::new(before, run.keeps_scope());
-            if keep_ids && call.notes_batches {
-                walk.batches = Some(Vec::new());
-            }
-            walk
-        };
-        let mut walk = new_walk(before);
+        let mut walk = ScopeWalk::new(before, run.keeps_scope());
         let mut loads = walk_reports(&mut walk, Default::default());
         // 2a's open point O-6 (line DBID hlb): where a scope after the first gave another
         // sequence first for a subject that a load of the call read before, the first walk,
@@ -12407,7 +12414,7 @@ impl HitLoads {
         // subjects alone. A call whose loads give no other sequence is walked once.
         if !loads.scoped.unsure.is_empty() {
             let watched = std::mem::take(&mut loads.scoped.unsure);
-            walk = new_walk(std::mem::take(&mut walk.before));
+            walk = ScopeWalk::new(std::mem::take(&mut walk.before), run.keeps_scope());
             loads = walk_reports(&mut walk, watched);
             debug_assert!(
                 loads.scoped.unsure.is_empty(),
@@ -12416,8 +12423,12 @@ impl HitLoads {
         }
         // Kept only when the caller notes the batch (`of_noted`): moves `last` and `answers` out
         // of the walk in place without copying or sorting, consumed by `note_with`.
-        let ids =
-            (keep_ids && walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk));
+        // A call that the next goes on with keeps the walk itself.
+        let ids = if keep_ids && call.walk_goes_on {
+            Some(WalkIds::whole(walk))
+        } else {
+            (keep_ids && walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk))
+        };
         (loads, ids)
     }
 

@@ -26,8 +26,7 @@ fn fixture(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/tblastn_matrix")
         .join(name);
-    let bytes =
-        std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     String::from_utf8(temp_support::expected_losat_bytes(bytes)).unwrap()
 }
 
@@ -61,7 +60,10 @@ fn run(
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("BLASTMAT", "tests/fixtures/unlisted_matrix")
         .arg("tblastn")
-        .args(["-query", &format!("tests/fixtures/tblastn_matrix/{query}.faa")])
+        .args([
+            "-query",
+            &format!("tests/fixtures/tblastn_matrix/{query}.faa"),
+        ])
         .args(["-ungapped", "-comp_based_stats", "0", "-matrix", matrix])
         .args(["-num_threads", threads])
         .args(args)

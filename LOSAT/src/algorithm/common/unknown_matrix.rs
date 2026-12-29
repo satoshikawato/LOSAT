@@ -123,7 +123,7 @@ pub(crate) fn batch_error(
     let scores = match scores {
         Ok(scores) => scores,
         Err(status) => {
-            return Some(crate::blastinput::app::engine_error(&score_block_message(
+            return Some(crate::blastinput::app::engine_error(score_block_message(
                 status, messages,
             )))
         }

@@ -154,7 +154,7 @@ batch-driver	LOSAT/src/algorithm/tblastn/database.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/tblastn/database.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/match_redo.rs	wrap	4	4	
 batch-driver	LOSAT/src/algorithm/tblastn/search_gapped.rs	wrap	4	4	
-batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	7	7	
+batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	7	6	feature/wqa-log-idmx: the error of a matrix outside the tables, raised by the batch set-up
 batch-driver	LOSAT/src/algorithm/tblastn/stage_e_report.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/tabular.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	loop	2	2	

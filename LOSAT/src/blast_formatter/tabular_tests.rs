@@ -4300,8 +4300,8 @@ fn an_id_that_a_loaded_subject_bioseq_matches_is_refused() {
 /// Reviews 17 and 18 of PR #2182, M1: the Bioseqs loaded before a read are those that the report
 /// read before it, not the archive. The description table reads the first id of each of the
 /// query's hits, also of the later ones, before the alignments read a further id of any (rows
-/// `d75_na_0_np`, `d75_oa_0_np`); no refusal where a sort or SAM gives the order (row
-/// `d75_nb_0sh1_np`), nor for an id that the report never reads, nor at `-outfmt 0` for a further
+/// `d75_na_0_np`, `d75_oa_0_np`), in the order of a sort where one is asked (row
+/// `d75_nb_0sh1_np`); no refusal where SAM gives the order, nor for an id that the report never reads, nor at `-outfmt 0` for a further
 /// id whose own Bioseq and the loaded one have equal letters (row `d75_cj_0_np`): the loaded one
 /// stays its answer.
 #[test]
@@ -4414,12 +4414,13 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
                 (bare, letters)
             ]]));
 
-            // An id that two unequal Bioseqs hold: refused beside a read of an id that it matches,
+            // An id that two unequal Bioseqs hold: refused where an id without a version, which
+            // matches it, is read after it (not before: an id with one matches no other version),
             // and where other ids can load the two (review 26 of PR #2182, H1: archive p1d).
             let (copy, no_version) = (("gb|AB000018.2|", table), ("gb|AB000018|", table));
             assert!(last(&[&[copy], &[copy]]));
             assert!(!last(&[&[copy, no_version]]));
-            assert!(!last(&[&[no_version, copy]]));
+            assert!(last(&[&[no_version, copy]]));
             let (first, second) = (("lcl|c", table), ("lcl|d", table));
             assert!(last(&[&[second, first]]));
             assert!(!last(&[&[second, first, ("gb|AB000019|", table)]]));

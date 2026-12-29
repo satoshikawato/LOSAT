@@ -14,7 +14,9 @@
 //! - its opened [`SeqDb`] gets the search state of its opening back ([`SeqDb::begin_search`]; the
 //!   proof of its fields is `seqdb::held`'s, with what a later query batch of the run keeps);
 //! - its taxonomy run keeps what the searches before read of the taxonomy database's files, which
-//!   a new run would read again to the same answers, and the prefix of the posts. The files are
+//!   a new run of the same formats would read again to the same answers
+//!   ([`TaxdbRun::set_reads_tax_names`] asks them again for a search that looks names up where the
+//!   one before did not, or the reverse), and the prefix of the posts. The files are
 //!   open once for the held database's searches and their readers (`SeqDb::taxdb`), as in NCBI's
 //!   process. The records of the run's lookups and loads, and what `keeping_scope` sets, are
 //!   made again as a fresh opening makes them. The texts of opening the files come again where the

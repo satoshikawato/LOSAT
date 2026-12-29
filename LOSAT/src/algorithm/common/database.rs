@@ -10326,7 +10326,7 @@ impl TaxdbRun {
     /// NCBI's process reads the taxonomy database's files once (the static `CTaxDBFileInfo` of
     /// `GetTaxNames`), so what the searches before found of the files, and of the database's taxids
     /// with them, is kept: the run's handle over the files, `found`, `texts`, `load_throws` and
-    /// `collision` (these four for a search that looks names up as the one before,
+    /// `collision` (these four until a search looks names up otherwise than the one before,
     /// [`TaxdbRun::set_reads_tax_names`]). The records of the lookups and the loads, and what the program sets where it
     /// opens its database, are the search's own, made again as the opening made them.
     ///
@@ -10864,7 +10864,8 @@ impl TaxdbRun {
     /// (`SeqDb::set_reads_tax_names`, [`TaxNameReads::of_formats`]), before its first read of the
     /// run. A held database's answers of the taxonomy files (`found` and what is decided with it)
     /// come from an earlier search ([`TaxdbRun::begin_search`]): where that one looked names up and
-    /// this one does not, or the reverse, they are asked again.
+    /// this one does not, or the reverse, they are asked again; also where the one before found no
+    /// taxonomy files, to the same answer.
     pub(crate) fn set_reads_tax_names(&mut self, db: &mut SeqDb, reads_tax_names: bool) {
         db.set_reads_tax_names(reads_tax_names);
         // The other three are decided only once `found` is.

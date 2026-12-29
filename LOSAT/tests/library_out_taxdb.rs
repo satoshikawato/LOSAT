@@ -421,7 +421,7 @@ fn an_archive_searched_apart_saves_the_text_of_the_opening() {
 /// Two searches of a library call of which one alone looks its subjects' names up (line
 /// LIB-SESSION; `TaxNameReads::of_format`: outfmt 5 does, the archive does not): BLASTN's outfmt 5
 /// is searched apart from the archive where two queries of one id are in two batches
-/// (`BATCH_SIZE=1`), and both searches read the call's one database. Each asks for the taxonomy
+/// (`BATCH_SIZE=1`, `-parse_deflines`), and both searches read the call's one database. Each asks for the taxonomy
 /// files by its own formats: outfmt 5 after the archive writes the text of a damaged one
 /// (`bad_magic`), and the archive after outfmt 5 saves none, as each alone.
 #[test]
@@ -859,8 +859,13 @@ fn multi_format_taxdb_child() {
             let db = db_dir.join("tm_cache_ngi");
             let letters = nucl_q.splitn(2, |&byte| byte == b'\n').nth(1).unwrap();
             let query = [b">lcl|dup2 a\n", letters, b">lcl|dup2 b\n", letters].concat();
+            // `-parse_deflines`: without it a query has a generated id, and the call is one search.
+            let options = ["-num_threads", "1", "-parse_deflines"];
+            let search = losat::api::validate(Program::Blastn, &options).unwrap();
+            let (queries, _) = losat::api::read_inputs(&search, &query, b"").unwrap();
             let run = |formats: &[&str]| {
-                run_db_formats(Program::Blastn, &db, &query, formats)
+                let inputs = losat::api::Inputs::database(&queries, db.to_str().unwrap());
+                losat::api::run_collect(&search, inputs, formats)
                     .unwrap_or_else(|error| panic!("{formats:?}: {error}"))
             };
             let (archive, xml) = (run(&["11"]), run(&["5"]));

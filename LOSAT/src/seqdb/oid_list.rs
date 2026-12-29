@@ -274,6 +274,16 @@ impl OidListMark {
         }
     }
 
+    /// The mark as it is, which `restore` gives back (`SeqDb::search_state`).
+    pub(super) fn bits(&self) -> u8 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Gives the mark the value `bits` of an earlier `bits()` (`SeqDb::begin_search`).
+    pub(super) fn restore(&mut self, bits: u8) {
+        *self.0.get_mut() = bits;
+    }
+
     /// Whether any reader built the list.
     pub(super) fn is_built(&self) -> bool {
         self.has(Self::BUILT)

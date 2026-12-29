@@ -209,6 +209,19 @@ fn a_pick_that_no_row_shows_is_any_holder() {
     assert_eq!(later.finds(&copies, &gb), Some(Finds::One(1)));
 }
 
+// Review 7 of #2507 (NCBI BLAST+ 2.17.0, 2026-12-30): `number` and `app-number` of one patent are two
+// handles that do not match, but one key of the report's index, whose find is then no find.
+#[test]
+fn a_bioseq_of_the_scope_is_none_of_the_others() {
+    let set = bioseq_set(&[GB_1, REF, GB_2]);
+    let subjects = bioseqs(&set);
+    let scope = SubjectScope::new(&subjects, vec![0, 2], true, None);
+    assert_eq!(scope.of_others(Some(Finds::One(2))), None);
+    assert_eq!(scope.of_others(Some(Finds::One(1))), Some(Finds::One(1)));
+    assert_eq!(scope.of_others(Some(Finds::Several)), Some(Finds::Several));
+    assert_eq!(scope.of_others(None), None);
+}
+
 // Archive `p1b` of review 2 of #2507 (NCBI BLAST+ 2.17.0, 2026-12-29): the prefetch's pick among
 // several is found, so a later lookup that can find it too depends on the pick.
 #[test]

@@ -720,8 +720,8 @@ pub(crate) fn weak_match_ends_of(
     taken
 }
 
-/// The places that the record of a text Seq-id's handle can have among those that a run made, each
-/// the number of the Bioseq that made it, first the one made first ([`RecordPlaces`]).
+/// The places that the record of a text Seq-id's handle can have among those that a run made, first
+/// the one made first ([`RecordPlaces`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct RecordPlace {
     /// Its place in the order made, the last that it can have.
@@ -736,56 +736,68 @@ pub(crate) struct RecordPlace {
 /// memory, which orders their handles in NCBI's set of matching handles ([`weak_match_ends_of`]):
 /// the first Seq-id of a handle makes its record, and those of one Bioseq lie before those of the
 /// next (line RG-F3 item WKF-L3: the Bioseqs of an archive's first object; those of a later object
-/// lie in memory that the one before freed). The records of one Bioseq lie in any order: NCBI
-/// BLAST+ 2.17.0 put the second before the first for some numbers of ids (in 23 of 83 archives,
-/// 2026-12-30; in none of 273 across Bioseqs). A packed
+/// lie in memory that the one before freed). In a request with query Bioseqs the records of one
+/// Bioseq lie in any order: NCBI BLAST+ 2.17.0 put the second of two before the first in 23 of 83
+/// archives (2026-12-30; in none of 273 across Bioseqs). Where the queries are locations they lie
+/// in the order made, but the record of a fourth id before or after that of the third (in 1,344
+/// archives of NCBI's blastp the order made but for the 80 with that pair). A packed
 /// accession, whose record is its family's (`mask_info_key`), has no place here: NCBI BLAST+
 /// 2.17.0 put such records out of the order made in 16 of 702 archives (2026-12-29).
 #[derive(Debug, Default)]
 pub(crate) struct RecordPlaces {
     /// By the handle (`mask_handle_key`).
     places: FxHashMap<Box<[u8]>, RecordPlace>,
-    /// The Bioseqs added.
-    bioseqs: usize,
+    /// The Seq-ids added.
+    ids: usize,
 }
 
 impl RecordPlaces {
     /// The places of the records that a request's Bioseqs make, whose Seq-ids `queries` and
     /// `subjects` give in the order in which NCBI's blast_formatter adds them: its query Bioseqs,
-    /// then its `-subject` Bioseqs.
+    /// then its `-subject` Bioseqs. `located`: the queries are locations.
     pub(crate) fn of_request<'i, I>(
         queries: impl Iterator<Item = I>,
         subjects: impl Iterator<Item = I>,
+        located: bool,
     ) -> Self
     where
         I: IntoIterator<Item = &'i ParsedSeqId>,
     {
         let mut made = Self::default();
-        made.add(queries, 8);
-        made.add(subjects, 32);
+        made.add(queries, 8, false);
+        made.add(subjects, 32, located);
         made
     }
 
     /// Adds the records that the Bioseqs of the Seq-ids `bioseqs` make, which NCBI puts into a
-    /// vector of `entry` bytes each: each record at the place of its Bioseq, or at any from that
-    /// of the list whose memory it may take ([`outgrown_list`]).
-    fn add<'i, I>(&mut self, bioseqs: impl Iterator<Item = I>, entry: usize)
+    /// vector of `entry` bytes each: each record at its place in the order made (`ordered`) or at
+    /// that of its Bioseq, or at any from that of the list whose memory it may take
+    /// ([`outgrown_list`]).
+    fn add<'i, I>(&mut self, bioseqs: impl Iterator<Item = I>, entry: usize, ordered: bool)
     where
         I: IntoIterator<Item = &'i ParsedSeqId>,
     {
-        let before = self.bioseqs;
+        // The ids added before each Bioseq.
+        let mut starts = Vec::new();
         for (at, ids) in bioseqs.enumerate() {
-            let nth = before + at;
-            let from = outgrown_list(at + 1, entry).map_or(nth, |added| before + added);
-            for id in ids {
+            let start = self.ids;
+            starts.push(start);
+            let list = outgrown_list(at + 1, entry).map(|added| starts[added]);
+            for (of_bioseq, id) in ids.into_iter().enumerate() {
+                self.ids += 1;
                 let unpacked = |text| textseq_pack_prefix(text).is_none();
                 if !id.textseq().is_some_and(unpacked) {
                     continue;
                 }
+                let (nth, from) = match of_bioseq {
+                    _ if !ordered => (start, start),
+                    3 => (start + 3, start + 2),
+                    _ => (start + of_bioseq, start + of_bioseq),
+                };
+                let from = list.unwrap_or(from);
                 let place = RecordPlace { nth, from };
                 with_handle_key(id, |key| self.places.entry(key.into()).or_insert(place));
             }
-            self.bioseqs = nth + 1;
         }
     }
 

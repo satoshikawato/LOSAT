@@ -1177,7 +1177,7 @@ impl ScopeIndex {
         self.only_name_trees
     }
 
-    /// An index that keeps which Bioseqs have a key alike ([`Self::pairs`]).
+    /// An index that keeps which Bioseqs have a key alike ([`Self::key_sharers`]).
     pub(crate) fn noting_pairs() -> Self {
         ScopeIndex {
             pairs: Some(Vec::new()),
@@ -1189,7 +1189,7 @@ impl ScopeIndex {
     /// those that have an accession without a version, each with the first that has a version of
     /// it, whose keys differ. An index made by [`Self::noting_pairs`], of the Bioseqs whose ids are
     /// `ids`, each with its number.
-    pub(crate) fn pairs<'i>(
+    pub(crate) fn key_sharers<'i>(
         &self,
         ids: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
     ) -> Vec<(usize, usize)> {

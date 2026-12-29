@@ -51,7 +51,7 @@ pub(super) fn ids_meet(
     };
     let ids =
         (subjects.iter().enumerate()).flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
-    let meets = any(&mut index.pairs(ids).into_iter());
+    let meets = any(&mut index.key_sharers(ids).into_iter());
     debug_assert!(
         subjects.len() > 100
             || meets == {

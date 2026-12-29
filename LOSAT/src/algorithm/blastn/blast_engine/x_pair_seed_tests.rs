@@ -283,18 +283,16 @@ impl SeedOut for Room {
     }
 }
 
-/// The scan of `x`'s strips (LOSAT_X_MBHITPF's words held back, LOSAT_X_BNEXTFIRST's order) gives
+/// The scan of `x`'s strips (LOSAT_X_BNEXTFIRST's order) gives
 /// `seeds`, the seeds of `seed_of_pair` over the reference scan's pairs, in that order: strip by
-/// strip, and in pieces of any room, each from where the one before stopped. Returns how many words
-/// of the scan have more than `X_HIT_AHEAD` pairs.
+/// strip, and in pieces of any room, each from where the one before stopped.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn strips_scan_gives_the_seeds_of_the_pairs(x: &Inputs<'_>, seeds: &[Seed]) -> usize {
+fn strips_scan_gives_the_seeds_of_the_pairs(x: &Inputs<'_>, seeds: &[Seed]) {
     let two_stage = x.two_stage;
     let mut both = (Vec::new(), Vec::new());
-    let mut long_runs = 0usize;
     for target in [1usize, 5] {
         let jobs = plan_strips(
             x.subject_seq_ranges,
@@ -350,15 +348,12 @@ fn strips_scan_gives_the_seeds_of_the_pairs(x: &Inputs<'_>, seeds: &[Seed]) -> u
                     job.start,
                     job.end,
                     &mut |kmer_start, kmer| {
-                        let mut run = 0usize;
                         two_stage.for_each_hit(kmer, |q_off_1| {
-                            run += 1;
                             let q = q_off_1 as usize - 1;
                             seed_of_pair_in(x, q, kmer_start, job.s_range, false, &mut both.0);
                             seed_of_pair_in(x, q, kmer_start, job.s_range, true, &mut both.1);
                             assert_eq!(both.0.len(), both.1.len());
                         });
-                        long_runs += usize::from(run > super::super::X_HIT_AHEAD);
                         true
                     },
                 );
@@ -367,7 +362,6 @@ fn strips_scan_gives_the_seeds_of_the_pairs(x: &Inputs<'_>, seeds: &[Seed]) -> u
     }
     assert_eq!(both.0, seeds);
     assert_eq!(both.1, seeds);
-    long_runs
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
@@ -384,7 +378,6 @@ fn strips_scan_gives_the_seeds_of_the_pairs(x: &Inputs<'_>, seeds: &[Seed]) -> u
 #[test]
 fn seed_stage_on_strips_equals_one_scan() {
     let mut rng = Lcg(0x5EED_5EED);
-    let mut long_runs = 0usize;
     let configs: [(usize, usize); 14] = [
         (28, 12),
         (19, 12),
@@ -536,7 +529,7 @@ fn seed_stage_on_strips_equals_one_scan() {
                 });
             },
         );
-        long_runs += strips_scan_gives_the_seeds_of_the_pairs(&x, &seeds);
+        strips_scan_gives_the_seeds_of_the_pairs(&x, &seeds);
         let mut serial_hash = new_hash();
         let mut serial_hits = Vec::new();
         let mut counts = FoldCounts::default();
@@ -745,8 +738,6 @@ fn seed_stage_on_strips_equals_one_scan() {
             }
         }
     }
-    // (runs longer than the prefetch distance of LOSAT_X_MBHITPF were scanned)
-    assert!(long_runs > 0);
 }
 
 /// Random scan ranges (NCBI's `seq_ranges`, right end exclusive) from `at` to the subject's end:

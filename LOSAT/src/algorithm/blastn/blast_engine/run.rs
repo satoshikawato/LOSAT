@@ -3194,8 +3194,7 @@ fn x_bn_mapped() -> bool {
 /// first extension of a hit reads the query at a place the hit's cell chose, a cache miss for a
 /// query of megabases; the loop over the offset pairs prefetches the line of the hit `X_HIT_AHEAD`
 /// places on. It changes no value. It has no rule of its own: it acts wherever that loop runs
-/// (`two_stage_scan`'s pair loop of `search_query_batch`), and in the strips' scan of a contiguous
-/// CSR table (`x_pair_seed::HitAhead`), so it is not recorded (`LOSAT_X_REACH`).
+/// (`two_stage_scan`'s pair loop of `search_query_batch`), so it is not recorded (`LOSAT_X_REACH`).
 fn x_mb_hit_prefetch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBHITPF"))

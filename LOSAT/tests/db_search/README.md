@@ -949,12 +949,13 @@ The queries of its reviews put x001 in one query batch and a query that does not
 `lcl|qb` hd1), `thr_qr.faa` (x001 hd1, `lcl|qa` hd0), `thr_qm.faa` (`lcl|qc` hd0 and the first 70 letters of hd1, x001
 hd1) and `thr_qbig.faa` (x001 hd1, 100 fillers of 120 letters, `lcl|qb` hd1): only x001's own batch finds the subject
 as its query, and the other batch's lookup throws where that batch reports x001 (`thr_qyr`, `thr_qm`, `thr_qbig`;
-`lcl|qa` of `thr_qr` does not report it). TBLASTN refuses, in the formats that read its load, a subject that a batch of
-its call finds as its query and whose lookup throws (`db.thr.tblastn.*.reject`); `-outfmt 18` and `6 qseqid evalue` read
-nothing of it, and like BLASTX's `-outfmt 18` they are written without the prefetch's warning (`db.thr.tblastn.py.f18`,
-`.f6q`; `db.thr.blastx.nby.f18`). TBLASTX writes NCBI's report there (`db.thr.tblastx.{txy,txyr}.*` of outfmt 0, 1 and 3;
-`thr_nqyr.fna` is `thr_nqy.fna` reversed; line RG-KB, PR #2070). The rows `db.thr.psiblast.it2.*`, `it3.*` and
-`db.thr.deltablast.it2.*`
+`lcl|qa` of `thr_qr` does not report it). `thr_nqzy.fna` puts `lcl|qz` (a filler's codons, no hit) before `thr_nqy.fna`'s
+queries (`db.thr.tblastx.nqzy.*`, `BATCH_SIZE=1`): `lcl|qb`'s rows show no sequence, x001's the query's. TBLASTN refuses, in
+the formats that read its load, a subject that a batch of its call finds as its query and whose lookup throws
+(`db.thr.tblastn.*.reject`); `-outfmt 18` and `6 qseqid evalue` read nothing of it, and like BLASTX's `-outfmt 18` they are
+written without the prefetch's warning (`db.thr.tblastn.py.f18`, `.f6q`; `db.thr.blastx.nby.f18`). TBLASTX writes NCBI's
+report there (`db.thr.tblastx.{txy,txyr}.*` of outfmt 0, 1 and 3; `thr_nqyr.fna` is `thr_nqy.fna` reversed; line RG-KB, PR
+#2070). The rows `db.thr.psiblast.it2.*`, `it3.*` and `db.thr.deltablast.it2.*`
 run the later rounds (`-num_iterations` 2 and 3): each round's report shows the query's record, as the first round's
 (but `it2.pyr.f0`, where the first round of `lcl|qb` throws, exit 255).
 The rows `db.thr.psiblast.phi.*` run `-phi_pattern` (`tests/fixtures/phi/qwca.pat`, one occurrence in x001 and in
@@ -3340,6 +3341,24 @@ run (`BLAST Database error`, exit status 2), and with `PRE_FETCH_SEQS_LIMIT=0` e
 lookup that fails on a file, but that `GetLength` succeeds (`slen`, the XML2 and JSON `Hit_len`). `pdbchain/q_dual2.faa`
 (the `alt` record's letters, then the duplicated record's, those of `ids/pdup_q.faa`) with `-evalue 1e-10` and `BATCH_SIZE=1` reports the first batch before the
 second's prefetch stops; `q_dual.fna` and `q_dual2.fna` are the nucleotide queries of the same letters.
+`pdbchain/pdbdualdomok` (line PS, PS-FQB-O3, 2026-12-26; rows `db.fqb.o3.dl.domok.*`; `make_pdbchain.py`) is a DELTABLAST
+domain database of one profile, `pdb|1AB1|A` `dom ok`, 240 letters that hit no query, whose load does not throw. With
+`-db pdbdual -show_domain_hits` NCBI's scope asks the domain database's loader first, so the dual record's `Hit` is `dom ok`
+and nothing throws; without it (or with `pdbdualdom`, whose record of the id throws too) the dual record's load throws.
+`pdbchain/pdbdualu` and `pdbchain/pdbdualdomnu` (line PS, PS-FQB-O3, 2026-12-27; rows `db.fqb.o3.dl.u8.*`;
+`make_pdbchain.py`) are copies of `pdbdual` and of the domain database `pdbdualdomn` with one title stored as a UTF8String
+(`first`; `dom notkept`, the record that the domain lookup of `pdb|1AB1|A` gives and its loader does not keep): NCBI
+posts its warning (803.10) once in a run and goes on as without it.
+`pdbchain/pdbv5ids` and `pdbchain/pdbv5noids` (line PS, PS-FQB-O3, 2026-12-27; rows `db.fqb.o3.dl.v5.*`;
+`make_pdbchain.py`) are version 5 databases, the first with Seq-ids (`pdb|1AB1|A`, `gb|AB600003.1|`), the second, one
+sequence, without: searched together, the lookup of an accession fails (`DB contains no accession info.`), unless a
+domain database, asked first with `-show_domain_hits`, serves the id or throws for it; `pdbdualdomn` gives only its length.
+`pdbchain/pdbcopya` to `pdbchain/pdbcopyd` (line PS, PS-FQB-O3, 2026-12-28; rows `db.fqb.o3.dl.copy.*`;
+`make_pdbchain.py`) are version 5 databases of `q_norm0.faa`'s letters in two swapped parts, two alignments a record:
+`gb|AB600003.1|` and `gb|AB609998.1|`; `gb|AB600003.1|`; `gb|AB600003|`; `gb|AB600003.3|`. With `-show_domain_hits` and
+`pdbdualdomn`, whose `gb|AB600003.1|` answers `gb|AB600003.1|` and `gb|AB600003|`, `-outfmt` 1 to 4 show which hits NCBI
+takes for one sequence: those of one id, and read one by one also `gb|AB600003|`'s. `pdbcopyd`'s `gb|AB600003.3|`, which
+`-db` gives, changes nothing of the domain database's answer for `gb|AB600003|` (row `db.fqb.o3.dl.copy.dc.pf0.it1.6`).
 `pdbchain/pdbdualx` (line DBID pf9b, review 2 of item pfoff-9, M1; rows `db.pdbchain.pf9b.*`) holds `pdbdual`'s first two
 records and X, the line `pdb|1AB1|C` `other` rewritten to `pdb 1AB1` chain 65 without a chain-id, of 200 other letters;
 `pdbchain/pdbndualx` is its nucleotide database (back-translated), `q_dualx.faa` and `q_dualx.fna` the queries of X's
@@ -4170,6 +4189,11 @@ ends with the profile files' error (exit status 3) before any lookup: `tests/del
 `idlist/dt_sqffn` over `delta/deltatest` without it, whose id list's line NCBI writes once, for the domain search: the PSSM
 input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text,
 before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
+
+`qz2.faa` (line PS, PS-FQB-O3, 2026-12-26): `zq.faa`'s query, then `lcl|Query_2` with the title and letters of `pg`'s record of that id.
+With `-outfmt 5`, whose scope NCBI keeps for the run, and one query per batch (rows `db.fqb.o3.dl.own.*`), the second query shows
+`pg`'s record where the domain database has no sequence of the id (`dm2`), and `wdom2`'s `lcl|Query_2` (`dom q2`, other letters)
+where `wdom2` is the domain database, as its loader is asked first; LOSAT refuses the latter by name.
 
 Line DBID item pig-rps-range (2026-12-24): a reported profile that an alias of `dpig` leaves out, whose Seq-align id NCBI's
 lookup throws on. `dpig_r23.pal` (`DBLIST dpig`, `FIRST_OID 2`, `LAST_OID 3`) and `dpig_ol.pal` (`DBLIST dpig`, `OIDLIST

@@ -3047,8 +3047,8 @@ Rebuilding less:
   `LOSAT_X_BPMASKEDMIN` hits per used cell, in hundredths, built-in 250, `0` every table; the others keep the
   per-hit loop; `LOSAT_X_BPMASKEDMIN` acts on nothing else) blastp's fused loop tests a lookup cell's hits in batches of eight in two 128-bit vectors
   (`blastp/x_seed_fused.rs` `x_cell_w128`; exactness argument in its module header): each batch is the test
-  of eight lanes of `LOSAT_X_BXCROSS128`'s kernel (`XCrossW128`, every lane at the cell's subject offset,
-  so the lane formulas are those of `LOSAT_X_BPDEFER=0`'s AVX2 batch), its candidates called at once in lane order, and the fewer
+  of eight lanes of `LOSAT_X_BXCROSS128`'s kernel (`XCrossW128`, every lane at the cell's subject offset),
+  its candidates called at once in lane order, and the fewer
   than eight hits after the cell's last batch are tested one after the other with `LOSAT_X_BPHITBF`'s
   branch-free test (where the per-hit loop takes it) or `x_test_hit`. Neither `LOSAT_X_BPDEFER`'s deferral
   nor the masked last batch is taken: both cost the WebAssembly build more than they save. With
@@ -9238,7 +9238,8 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_BXCROSS=1` (BLASTX, speed; in the strict set since 2026-10-23, from the pull request that made it the
   default (it was an opt-in prototype the same day; v4-A14 DECISIONS 14): `=0` turns it off; acts where
   `LOSAT_X_BXDIAG`'s fused loop runs an AVX2 cell test on an x86-64 CPU with AVX2 and POPCNT, on every table
-  that loop takes, and since 2026-11-17 in 128 bits where the CPU has no AVX2 (`LOSAT_X_BXCROSS128`: the
+  that loop takes (a subject whose offsets reach 2^30 with the diagonal offset takes the per-hit loop,
+  `XCellTest::in_range`), and since 2026-11-17 in 128 bits where the CPU has no AVX2 (`LOSAT_X_BXCROSS128`: the
   WebAssembly build, x86-64 with SSSE3, SSE4.1 and POPCNT); off, or on a CPU with neither (AVX2 without POPCNT,
   x86-64 without SSSE3, SSE4.1 or POPCNT, aarch64), `LOSAT_X_BXDIAG` not set leaves the direct loop on every table,
   and with a value (or `LOSAT_X_BXDIAGSHADOW`) the fused loop takes `LOSAT_X_BPDEFER`'s cell test (`mode=avx2-defer`,
@@ -9296,7 +9297,7 @@ Scheduling (each value computed by one thread with the original function; order 
   window with a repeated entry, and the AVX2 kernel also the deferral of `LOSAT_X_BXCROSSDEFER`). The 128-bit
   kernel holds a window's eight lanes in two vectors of four: the conflict test compares each half with itself one
   and two lanes round and the low half with the high one zero to three lanes round (all 28 pairs), the batch
-  computes the AVX2 batch's lane formulas by half and reads and stores the entries by lane, a cell's piece is
+  computes `x_test_hit`'s test by half and reads and stores the entries by lane, a cell's piece is
   staged as six vectors (`u16` hits by three 16-byte loads, the AVX2 stage's reads; `i32` hits without reading past
   the list), and a window with a repeated entry takes its eight hits one after the other (the reference's order)
   instead of the AVX2 kernel's parts (at 6.77 hits per used cell a fifth of the windows repeat an entry, and the

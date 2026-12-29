@@ -657,6 +657,10 @@ fn the_overlapped_batches_run_below_two_to_the_thirtieth() {
             assert_eq!(got, want, "{mode:?} {diag_offset} {length}");
         }
     }
+    // The tests that compare every mode reach the batches at their offset just below the limit.
+    for mode in cell_modes() {
+        assert_eq!(mode.in_range(NEAR_LIMIT, 5_000), mode);
+    }
 }
 
 // ---- EXPERIMENT (LOSAT_X_BPHITBF): the branch-free test against the per-hit test ----

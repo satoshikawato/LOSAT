@@ -127,13 +127,24 @@ pub(crate) fn x_advise_no_huge_pages(base: *const u8, bytes: usize) {
 /// again. Elsewhere nothing is returned.
 pub(crate) fn x_return_unused(base: *const u8, bytes: usize) {
     x_advise_no_huge_pages(base, bytes);
+    x_return_read(base, bytes);
+}
+
+/// No NCBI counterpart: returns to the system the pages that lie whole inside the `bytes` bytes at
+/// `base`, part of a block glibc maps (`x_is_mapped`; the caller checks) whose values there are
+/// not read again: a list read once from its start to its end, which so holds what is still to be
+/// read. It gives no advice on huge pages (`x_return_unused`), as the block is written whole.
+/// Elsewhere nothing is returned.
+pub(crate) fn x_return_read(base: *const u8, bytes: usize) {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     if let Some((start, len)) = x_whole_pages(base, bytes) {
-        // SAFETY: the range lies inside the caller's block, an allocation of this process that
-        // nothing reads or writes there again; MADV_DONTNEED on private anonymous memory only
+        // SAFETY: the range lies inside the caller's block, an allocation of this process whose
+        // values there nothing reads again; MADV_DONTNEED on private anonymous memory only
         // drops its pages, which read as zeros if they are touched again.
         let _ = unsafe { rustix::mm::madvise(start, len, rustix::mm::Advice::LinuxDontNeed) };
     }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = (base, bytes);
 }
 
 /// No NCBI counterpart: the flags (`VmFlags` of `/proc/self/smaps`; `nh` = no huge pages) of the

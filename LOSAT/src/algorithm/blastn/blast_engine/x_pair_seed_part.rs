@@ -1782,10 +1782,12 @@ fn rebuild(
 /// of thousands of hits, where the ranges on the pool take a third to a fifth of the sort's time)
 /// or small (the two-hit fold of dc-megablast and megablast's, at most a few thousand hits,
 /// where the pool's start costs tens of microseconds per stage, a ten-thousandth of the search).
-/// Returns `false`, having written nothing, where the switch is off (`merge` sorts the hits then).
+/// The partitions' lists are read once, from their start to their end in each range, and their pages
+/// go back as they are read (`PartHits`): the partitions' lists are empty after it.
+/// Returns `false`, having changed nothing, where the switch is off (`merge` sorts the hits then).
 fn hits_by_strips(
     hits: &mut Vec<UngappedHit>,
-    states: &[PartState],
+    states: &mut [PartState],
     strips: usize,
     runs: &mut Vec<(u64, u32, u32)>,
 ) -> bool {
@@ -1794,6 +1796,31 @@ fn hits_by_strips(
     }
     // every stage takes the switch's path (once per stage)
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARMERGE", true);
+    let lists: Vec<PartHits> = states
+        .iter_mut()
+        .map(|st| {
+            PartHits::of(
+                std::mem::take(&mut st.hits),
+                std::mem::take(&mut st.out.hit_keys),
+            )
+        })
+        .collect();
+    hits_of_lists(hits, &lists, strips, runs);
+    // (their room for the next stage)
+    for (st, list) in states.iter_mut().zip(lists) {
+        (st.hits, st.out.hit_keys) = (list.hits, list.keys);
+    }
+    true
+}
+
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): `hits_by_strips` for the partitions' lists `lists`,
+/// on the pool or on this thread.
+fn hits_of_lists(
+    hits: &mut Vec<UngappedHit>,
+    lists: &[PartHits],
+    strips: usize,
+    runs: &mut Vec<(u64, u32, u32)>,
+) {
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1807,28 +1834,92 @@ fn hits_by_strips(
             1
         };
         if threads >= 2 && strips >= 2 {
-            hits_by_strips_on_pool(hits, states, strips, threads * MERGE_RANGES_PER_THREAD);
-            return true;
+            hits_by_strips_on_pool(hits, lists, strips, threads * MERGE_RANGES_PER_THREAD);
+            return;
         }
     }
-    hits_by_strips_here(hits, states, strips, runs);
-    true
+    hits_by_strips_here(hits, lists, strips, runs);
+}
+
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of a partition that a range of the merge has
+/// read when it gives their pages back (128 KiB of hits, 32 KiB of keys; the rest at its end).
+const MERGE_BACK: usize = 4096;
+
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of one partition of a stage and their keys
+/// while the merge reads them, each once: both `Vec`s are empty, their `n` elements still in place
+/// behind that length, so that the pages of those read can go back (`give_back`). The merge writes as
+/// many bytes of hits as it reads: with the lists held to its end a chunk of a million hits held them
+/// twice (pyani's fragments of a genome against another at 2 to 8 threads: 35 to 42 MiB of 104 to 117).
+struct PartHits {
+    hits: Vec<UngappedHit>,
+    keys: Vec<u64>,
+    n: usize,
+}
+
+impl PartHits {
+    fn of(mut hits: Vec<UngappedHit>, mut keys: Vec<u64>) -> Self {
+        assert_eq!(hits.len(), keys.len(), "one key per hit");
+        let n = hits.len();
+        hits.clear();
+        keys.clear();
+        PartHits { hits, keys, n }
+    }
+
+    /// The keys, before any of them is given back.
+    fn all_keys(&self) -> &[u64] {
+        // SAFETY: `of` had `n` elements in the list, which nothing has pushed to since.
+        unsafe { std::slice::from_raw_parts(self.keys.as_ptr(), self.n) }
+    }
+
+    /// The key of hit `j`, not given back yet.
+    #[inline(always)]
+    fn key(&self, j: usize) -> u64 {
+        assert!(j < self.n);
+        // SAFETY: `j` is below the `n` elements `of` had in the list, which nothing has pushed to
+        // since; a page given back reads as zeros, a value of the type.
+        unsafe { self.keys.as_ptr().add(j).read() }
+    }
+
+    /// Hit `j`, not given back yet.
+    #[inline(always)]
+    fn hit(&self, j: usize) -> UngappedHit {
+        assert!(j < self.n);
+        // SAFETY: as `key`; an `UngappedHit` is integers only.
+        unsafe { self.hits.as_ptr().add(j).read() }
+    }
+
+    /// Gives back the pages that lie whole inside hits `read` and their keys, which are not read
+    /// again, where the lists are mapped (LOSAT_X_BNMAPPED).
+    fn give_back(&self, read: std::ops::Range<usize>) {
+        fn pages<T>(list: &Vec<T>, read: std::ops::Range<usize>) {
+            if crate::utils::x_mapped::x_is_mapped(list.capacity() * size_of::<T>()) {
+                let base = list.as_ptr().wrapping_add(read.start).cast();
+                crate::utils::x_mapped::x_return_read(base, read.len() * size_of::<T>());
+            }
+        }
+        if super::super::x_bn_mapped() {
+            pages(&self.hits, read.clone());
+            pages(&self.keys, read);
+        }
+    }
 }
 
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): `hits_by_strips` on this thread, the strips in
 /// order from each partition's first hit.
 fn hits_by_strips_here(
     hits: &mut Vec<UngappedHit>,
-    states: &[PartState],
+    lists: &[PartHits],
     strips: usize,
     runs: &mut Vec<(u64, u32, u32)>,
 ) {
-    let mut cur = vec![0usize; states.len()];
-    let more = states.iter().map(|st| st.hits.len()).sum();
-    super::super::x_reserve_ungapped(hits, more, super::super::x_bn_mapped());
-    hits_of_strips(states, 0..strips, &mut cur, runs, |hit| hits.push(hit));
+    let mut cur = vec![0usize; lists.len()];
+    let ends: Vec<usize> = lists.iter().map(|list| list.n).collect();
+    super::super::x_reserve_ungapped(hits, ends.iter().sum(), super::super::x_bn_mapped());
+    hits_of_strips(lists, 0..strips, &mut cur, &ends, runs, |hit| {
+        hits.push(hit)
+    });
     // every key is of one of the stage's strips
-    assert!(cur.iter().zip(states).all(|(&c, st)| c == st.hits.len()));
+    assert!(cur == ends);
 }
 
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): `hits_by_strips` on the current pool with the
@@ -1841,7 +1932,7 @@ fn hits_by_strips_here(
 ))]
 fn hits_by_strips_on_pool(
     hits: &mut Vec<UngappedHit>,
-    states: &[PartState],
+    lists: &[PartHits],
     strips: usize,
     ranges: usize,
 ) {
@@ -1852,19 +1943,16 @@ fn hits_by_strips_on_pool(
         .iter()
         .map(|&b| {
             let key = (b as u64) << 32;
-            states
+            lists
                 .iter()
-                .map(|st| {
-                    debug_assert_eq!(st.hits.len(), st.out.hit_keys.len());
-                    st.out.hit_keys.partition_point(|&k| k < key)
-                })
+                .map(|list| list.all_keys().partition_point(|&k| k < key))
                 .collect()
         })
         .collect();
     let before: Vec<usize> = starts.iter().map(|c| c.iter().sum()).collect();
     let total = before[ranges];
     // every key is of one of the stage's strips
-    assert_eq!(total, states.iter().map(|st| st.hits.len()).sum::<usize>());
+    assert_eq!(total, lists.iter().map(|list| list.n).sum::<usize>());
     let len0 = hits.len();
     super::super::x_reserve_ungapped(hits, total, super::super::x_bn_mapped());
     let mut rest = &mut hits.spare_capacity_mut()[..total];
@@ -1882,9 +1970,10 @@ fn hits_by_strips_on_pool(
                 let mut runs = Vec::new();
                 let mut k = 0usize;
                 hits_of_strips(
-                    states,
+                    lists,
                     bounds[r]..bounds[r + 1],
                     &mut cur,
+                    &starts[r + 1],
                     &mut runs,
                     |hit| {
                         slice[k].write(hit);
@@ -1908,26 +1997,34 @@ fn hits_by_strips_on_pool(
 
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of strips `strips` in key order, passed
 /// to `put`: for each strip, every partition's run of keys below the next strip's from `cur[p]`
-/// on (which moves past it) is gathered in `runs` and sorted (`hits_by_strips`).
+/// on (which moves past it) is gathered in `runs` and sorted (`hits_by_strips`). The strips' hits of
+/// partition p end at `ends[p]`: no key from there on is read, as the range that has it may have
+/// given its page back. The hits read are given back, `MERGE_BACK` of a partition at a time.
 fn hits_of_strips(
-    states: &[PartState],
+    lists: &[PartHits],
     strips: std::ops::Range<usize>,
     cur: &mut [usize],
+    ends: &[usize],
     runs: &mut Vec<(u64, u32, u32)>,
     mut put: impl FnMut(UngappedHit),
 ) {
+    // (the first hit of each partition not given back)
+    let mut held = cur.to_vec();
     for strip in strips {
         let end = ((strip as u64) + 1) << 32;
         runs.clear();
-        for (p, st) in states.iter().enumerate() {
-            let keys = &st.out.hit_keys;
+        for (p, list) in lists.iter().enumerate() {
             let mut j = cur[p];
-            while j < keys.len() && keys[j] < end {
+            while j < ends[p] {
+                let key = list.key(j);
+                if key >= end {
+                    break;
+                }
                 debug_assert!(
-                    j == cur[p] || keys[j - 1] < keys[j],
+                    j == cur[p] || list.key(j - 1) < key,
                     "a partition's keys ascend"
                 );
-                runs.push((keys[j], p as u32, j as u32));
+                runs.push((key, p as u32, j as u32));
                 j += 1;
             }
             cur[p] = j;
@@ -1936,8 +2033,17 @@ fn hits_of_strips(
             runs.sort_unstable();
         }
         for &(_, p, j) in runs.iter() {
-            put(states[p as usize].hits[j as usize]);
+            put(lists[p as usize].hit(j as usize));
         }
+        for ((list, held), &read) in lists.iter().zip(&mut held).zip(&*cur) {
+            if read - *held >= MERGE_BACK {
+                list.give_back(*held..read);
+                *held = read;
+            }
+        }
+    }
+    for ((list, held), &read) in lists.iter().zip(held).zip(&*cur) {
+        list.give_back(held..read);
     }
 }
 

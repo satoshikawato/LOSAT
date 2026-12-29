@@ -203,6 +203,78 @@ fn a_stage_that_would_fill_the_list_leaves_it_full() {
     assert_eq!(below, want);
 }
 
+// Copies of the partitions' lists as the merge takes them (it empties them, `PartHits`).
+fn lists_of(states: &[PartState]) -> Vec<PartHits> {
+    states
+        .iter()
+        .map(|st| PartHits::of(st.hits.clone(), st.out.hit_keys.clone()))
+        .collect()
+}
+
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE, LOSAT_X_BNMAPPED): the merge gives the pages of the
+// partitions' lists back as it reads them, only those, and reads no key of the next range, whose
+// page that range may have given back: two partitions of 200,000 hits in mapped lists, 64 strips.
+// While strip 32 of 64 is put on one thread, the page of a hit of strip 8 is gone and that of one of
+// strip 56 is there; on a pool of 3 threads the hits come in the order of their keys, and then none
+// of the lists' inner pages is left. Lists held to the end of the merge had both pages.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn the_merge_gives_the_partitions_pages_back_as_it_reads_them() {
+    use crate::utils::x_mapped::{x_page_resident, x_reserve_mapped};
+    let (n, strips) = (200_000usize, 64usize);
+    let make = || -> Vec<PartHits> {
+        (0..2)
+            .map(|p| {
+                let (mut hits, mut keys) = (Vec::new(), Vec::new());
+                x_reserve_mapped(&mut hits, n);
+                x_reserve_mapped(&mut keys, n);
+                for j in 0..n {
+                    let strip = j * strips / n;
+                    keys.push(((strip as u64) << 32) | (2 * j + p) as u64);
+                    hits.push(hit_of(2 * j + p));
+                }
+                PartHits::of(hits, keys)
+            })
+            .collect()
+    };
+    let resident = |lists: &[PartHits], j: usize| {
+        lists.iter().any(|list| {
+            x_page_resident(list.hits.as_ptr().wrapping_add(j) as usize)
+                || x_page_resident(list.keys.as_ptr().wrapping_add(j) as usize)
+        })
+    };
+    let lists = make();
+    let (mut cur, mut put, mut seen) = (vec![0; 2], 0usize, false);
+    hits_of_strips(
+        &lists,
+        0..strips,
+        &mut cur,
+        &[n; 2],
+        &mut Vec::new(),
+        |hit| {
+            assert_eq!(hit.seed_q_off as usize, put);
+            if put == n {
+                // (the first hit of strip 32)
+                assert!(!resident(&lists, n / 8), "the hits read are given back");
+                assert!(resident(&lists, n - n / 8), "those to read are there");
+                seen = true;
+            }
+            put += 1;
+        },
+    );
+    assert!(seen && put == 2 * n);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    let (lists, mut hits) = (make(), Vec::new());
+    pool.install(|| hits_by_strips_on_pool(&mut hits, &lists, strips, 6));
+    assert!(hits.iter().map(|hit| hit.seed_q_off as usize).eq(0..2 * n));
+    for j in [n / 20, n / 4 + n / 20, n / 2 + n / 20, n - n / 20] {
+        assert!(!resident(&lists, j), "hit {j}");
+    }
+}
+
 // No NCBI counterpart (LOSAT_X_BNMAPPED): the merge of a stage grows its list as the seed stages'
 // pushes do (`x_reserve_ungapped` with `x_bn_mapped()`), so that a long list is a mapped buffer
 // and goes back to the system when the chunk's gapped stage has read it, whichever way the hits came:
@@ -225,9 +297,9 @@ fn the_merge_grows_its_list_as_the_pushes_do() {
         .build()
         .unwrap();
     let mut on_pool = Vec::new();
-    pool.install(|| hits_by_strips_on_pool(&mut on_pool, &states, strips, 4));
+    pool.install(|| hits_by_strips_on_pool(&mut on_pool, &lists_of(&states), strips, 4));
     let mut here = Vec::new();
-    hits_by_strips_here(&mut here, &states, strips, &mut Vec::new());
+    hits_by_strips_here(&mut here, &lists_of(&states), strips, &mut Vec::new());
     let mut merged = Vec::new();
     let mut hash = DiagHashTable::new(16);
     let occ0 = hash.occupancy;
@@ -315,7 +387,7 @@ fn hits_by_strips_is_the_sort_of_merge() {
             for ranges in [1, 2, 7, strips, 4 * strips] {
                 let got = pool.install(|| {
                     let mut hits = before.clone();
-                    hits_by_strips_on_pool(&mut hits, &states, strips, ranges);
+                    hits_by_strips_on_pool(&mut hits, &lists_of(&states), strips, ranges);
                     hits
                 });
                 let got: Vec<usize> = got.iter().map(|h| h.seed_q_off as usize).collect();
@@ -328,7 +400,7 @@ fn hits_by_strips_is_the_sort_of_merge() {
             }
         }
         let mut hits = before.clone();
-        hits_by_strips_here(&mut hits, &states, strips, &mut runs);
+        hits_by_strips_here(&mut hits, &lists_of(&states), strips, &mut runs);
         let got: Vec<usize> = hits.iter().map(|h| h.seed_q_off as usize).collect();
         assert_eq!(
             got, want,

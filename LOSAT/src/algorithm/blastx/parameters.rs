@@ -204,7 +204,9 @@ fn score_block_of(
     })
 }
 
-pub fn score_block(batch: &PreparedQueryBatch) -> Vec<ContextParameters> {
+/// `score_block_for` with BLOSUM62, for the unit tests.
+#[cfg(test)]
+pub(crate) fn score_block(batch: &PreparedQueryBatch) -> Vec<ContextParameters> {
     score_block_in(batch, false)
 }
 

@@ -7593,7 +7593,7 @@ fn check_held_xml2_reports(
             .chain(run.queries().map(|query| (query, query)));
         for (query, of_report) in asked {
             let id = held_query_id(&searched[query]);
-            let found = crate::report::query_bioseq::found_dropped_query(
+            let (found, domain_ask) = crate::report::query_bioseq::found_dropped_query(
                 &id,
                 held_report_maker(batches, searched, of_report)
                     .and_then(|maker| Some(batches.query_scopes.as_ref()?.of_query_batch(maker))),
@@ -7635,7 +7635,8 @@ fn check_held_xml2_reports(
             if find.is_some() || throws || searched_batches == 1 {
                 dropped.push((
                     query,
-                    crate::report::query_bioseq::DroppedQuery::new(&id, find, database_answer),
+                    crate::report::query_bioseq::DroppedQuery::new(&id, find, database_answer)
+                        .with_domain(domain_ask),
                 ));
             }
         }
@@ -7733,7 +7734,8 @@ fn refuse_dropped(
 /// call hands on, for each batch of the run that its queries are of, the OIDs that it loads for
 /// that batch (`loads`, `ReportedPrefetch::dropped_loads`, by rank of the call's `titles`), and
 /// where the call holds its batches whole (`ends_batch`: not a round call of psiblast or
-/// deltablast, whose batches `psi_round::run_queries` ends) the batch ends here.
+/// deltablast, whose batches `psi_round::run_queries` ends) the batch ends here, with the check
+/// of deltablast's domain database of `-show_domain_hits` (`DeltaRun::scope_domain`).
 #[cold]
 #[inline(never)]
 fn refuse_dropped_loads(
@@ -7746,12 +7748,14 @@ fn refuse_dropped_loads(
     let Some(database) = database else {
         return Ok(());
     };
+    let side = args.delta.as_deref().and_then(DeltaRun::scope_domain);
     for (batch, ranks) in loads {
         database.refuse_dropped_loads(
             &args.dropped_queries,
             batch.clone(),
             || titles.map_or_else(Vec::new, |titles| titles.loaded_oids(ranks)),
             ends_batch,
+            side.as_deref().map(|side| side.database()),
         )?;
     }
     Ok(())
@@ -7782,7 +7786,9 @@ fn refuse_dropped_hits(
     query_records: &[FastaRecord],
     first: usize,
 ) -> Result<()> {
-    use crate::report::query_bioseq::{DroppedReport, ScopeLookups, DOMAIN_DATABASE_SEQUENCE};
+    use crate::report::query_bioseq::{
+        DroppedReport, ReportDomain, ScopeLookups, DOMAIN_DATABASE_SEQUENCE,
+    };
     if titles.parsed.is_empty() {
         return Ok(());
     }
@@ -7794,12 +7800,21 @@ fn refuse_dropped_hits(
     let domain = lookups
         .as_ref()
         .map(|lookups| lookups.database(DOMAIN_DATABASE_SEQUENCE));
-    titles.refuse_dropped_hits(hit_lists, |query| DroppedReport {
+    // `false` before the queries are set: the reports then ask the domain loader with
+    // `LoaderLoads::OtherBatches`, which refuses what `LoaderLoads::Domain` refuses, and note no
+    // ask.
+    let several_batches = !args.dropped_queries.one_batch();
+    let asks = titles.refuse_dropped_hits(hit_lists, |query| DroppedReport {
         query: query_records
             .get(query)
             .and_then(|_| args.dropped_queries.of(first + query)),
-        domain: domain.as_ref(),
-    })
+        domain: domain.as_ref().map(|database| ReportDomain {
+            database,
+            several_batches,
+        }),
+    })?;
+    args.dropped_queries.note_hit_asks(asks);
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-300, 423-431
@@ -12891,6 +12906,17 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             crate::report::query_bioseq::found_letters(database.seqdb(), ordinal)
         })
     };
+    // A domain section's `Hit`, whose scope asks `-db`'s loader after the domain database's.
+    let scope_next = (reports.domain_results).and_then(|results| results.scope_next);
+    let section_throws = |subject: &crate::report::db_subject::ParsedSubject, ordinal: u32| {
+        database.zip(scope_next).is_some_and(|(domain, (main, _))| {
+            database::ListedTitles::section_load_throws(
+                (domain, main),
+                (subject, ordinal),
+                "DELTABLAST",
+            )
+        })
+    };
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     // deltablast's domain database of `-show_domain_hits`, whose loader the scope asks before
     // `-db`'s, asked as `refuse_dropped_hits` asks it; its lookups are opened at the first ask.
@@ -12909,6 +12935,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
+        load_throws: &section_throws,
         domain: &domain_answers,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`). A walk

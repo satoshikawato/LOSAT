@@ -5043,15 +5043,15 @@ fn finish_local_mode0_no_sum_stats(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
 /// The redo's query information (`s_GetQueryInfo`); its letters are the working frames' own.
-fn redo_query_infos<'a>(
-    working_frames: &'a [Vec<crate::algorithm::tblastx::translation::QueryFrame>],
+fn redo_query_infos(
+    working_frames: &[Vec<crate::algorithm::tblastx::translation::QueryFrame>],
     lengths: &[LocalContextLength],
-) -> Vec<BlastCompoQueryInfo<'a>> {
+) -> Vec<BlastCompoQueryInfo> {
     working_frames
         .iter()
         .zip(lengths)
         .map(|(frames, length)| {
-            let seq = BlastCompoQuerySequence::in_ncbistdaa_block(&frames[0].aa_seq);
+            let seq = BlastCompoQuerySequence::in_ncbistdaa_block(frames[0].aa_seq.clone());
             BlastCompoQueryInfo {
                 origin: 0,
                 composition: read_aa_composition(seq.data()),

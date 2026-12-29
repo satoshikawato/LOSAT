@@ -11,7 +11,7 @@ use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{XCompressedLo
 use crate::algorithm::tblastx::lookup::{build_ncbi_lookup, build_ncbi_lookup_for_profile};
 #[cfg(test)]
 use crate::algorithm::tblastx::translation::generate_frames;
-use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::algorithm::tblastx::translation::{OwnedFrame, QueryFrame};
 use crate::cli::NativeError;
 use crate::config::ScoringMatrix;
 #[cfg(test)]
@@ -89,9 +89,11 @@ fn encode_tblastn_lookup_query_with(
     if frame.aa_seq_nomask.is_none() {
         frame.aa_seq_nomask = Some(frame.aa_seq.clone());
     }
+    let mut letters = frame.aa_seq.to_vec();
     for &(left, right) in &frame.seg_masks {
-        frame.aa_seq[1 + left..1 + right].fill(ncbistdaa::X);
+        letters[1 + left..1 + right].fill(ncbistdaa::X);
     }
+    frame.aa_seq = letters.into();
     frame
 }
 
@@ -297,7 +299,7 @@ fn x_compressed_word_length(table: &XCompressedLookup) -> i32 {
 /// Graduated 2026-10-22 (was `LOSAT_X_TBNSSIDE`): the part of a scan plan that depends on the
 /// subject only.
 pub(super) struct XSubjectPlan {
-    pub frames: Vec<QueryFrame>,
+    pub frames: Vec<OwnedFrame>,
     /// (index into `frames`, chunk, scan ranges) in NCBI call order.
     pub units: Vec<(usize, TranslatedChunk, Vec<(i32, i32)>)>,
 }

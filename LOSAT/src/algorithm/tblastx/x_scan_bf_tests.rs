@@ -1,10 +1,18 @@
 use super::*;
 use crate::algorithm::tblastx::blast_aascan::{s_blast_aa_scan_subject, XNoBase};
 use crate::algorithm::tblastx::lookup::build_ncbi_lookup;
-use crate::algorithm::tblastx::translation::generate_frames;
+use crate::algorithm::tblastx::translation::{generate_frames, QueryFrame};
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::genetic_code::GeneticCode;
+
+/// The frames of a query, as the search holds them.
+fn query_frames(dna: &[u8], code: &GeneticCode) -> Vec<QueryFrame> {
+    generate_frames(dna, code)
+        .into_iter()
+        .map(QueryFrame::from)
+        .collect()
+}
 
 struct XorShift(u64);
 
@@ -67,7 +75,7 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
             .map(|_| {
                 let len = 30 + rng.below(1_200);
                 let dna: Vec<u8> = (0..len).map(|_| b"ACGT"[rng.below(4)]).collect();
-                generate_frames(&dna, &code)
+                query_frames(&dna, &code)
             })
             .collect();
         let threshold = [13, 11, 15][case % 3];
@@ -202,7 +210,7 @@ fn x_table_sparse_counts_the_presence_bits() {
     let dna: Vec<u8> = (0..2_000).map(|_| b"ACGT"[rng.below(4)]).collect();
     let code = GeneticCode::from_id(1);
     let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let (mut lookup, _) = build_ncbi_lookup(&[generate_frames(&dna, &code)], 13, &karlin, true);
+    let (mut lookup, _) = build_ncbi_lookup(&[query_frames(&dna, &code)], 13, &karlin, true);
     assert!(x_table_sparse(&lookup));
     let cells = lookup.backbone.len();
     lookup.pv.fill(0);
@@ -224,10 +232,7 @@ fn x_table_sparse_counts_the_presence_bits() {
 fn x_scan_compact_stops_on_a_range_past_the_subject() {
     let code = GeneticCode::from_id(1);
     let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let queries = vec![generate_frames(
-        b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT",
-        &code,
-    )];
+    let queries = vec![query_frames(b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT", &code)];
     let (mut compact, _) = build_ncbi_lookup(&queries, 13, &karlin, true);
     let rank = x_compact(&mut compact);
     let subject = [1u8; 10];
@@ -257,10 +262,7 @@ fn x_scan_compact_stops_on_a_range_past_the_subject() {
 fn x_scan_bf_refuses_a_compacted_table_in_debug_builds() {
     let code = GeneticCode::from_id(1);
     let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let queries = vec![generate_frames(
-        b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT",
-        &code,
-    )];
+    let queries = vec![query_frames(b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT", &code)];
     let (mut compact, _) = build_ncbi_lookup(&queries, 13, &karlin, true);
     let full = compact.backbone.len();
     let _rank = x_compact(&mut compact);

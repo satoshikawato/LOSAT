@@ -3,6 +3,7 @@ use super::*;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{
     x_assert_same_contexts, x_assert_same_group, x_assert_stub_scalars,
 };
+use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:343-346
 // No computation: compares the direct groups with the groups `build_groups` filtered out of the
@@ -59,14 +60,14 @@ fn shadow_compare(s_idx: usize, unit: &[UngappedHit], reference: &[UngappedHit])
 }
 
 /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
-fn frame(frame: i8, residues: &[u8]) -> QueryFrame {
+fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
     let mut aa_seq = Vec::with_capacity(residues.len() + 2);
     aa_seq.push(0);
     aa_seq.extend_from_slice(residues);
     aa_seq.push(0);
-    QueryFrame {
+    Frame {
         frame,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len() * 3 + 2,
@@ -190,7 +191,7 @@ fn masked_reference<M: TbxScore>(
     sc: M,
     lookup: &BlastAaLookupTable,
     contexts: &[QueryContext],
-    s_frames: &[QueryFrame],
+    s_frames: &[OwnedFrame],
     cutoff_scores: &[i32],
     x_dropoff_per_context: &[i32],
     window: i32,
@@ -365,7 +366,7 @@ fn unit_lists<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<Vec<Init
 
 struct Case {
     frames: Vec<QueryFrame>,
-    s_frames: Vec<QueryFrame>,
+    s_frames: Vec<OwnedFrame>,
 }
 
 /// Compares the unit path with the masked reference started from `start` cells at
@@ -752,7 +753,7 @@ fn diag_offset_near_the_reset_limit() {
     let alphabet = aa("ACDEKW");
     let q = random_residues(&mut rng, 70, &alphabet);
     let s = random_residues(&mut rng, 90, &alphabet);
-    let s_frames: Vec<QueryFrame> = [1i8, 2, 3, -1, -2, -3]
+    let s_frames: Vec<OwnedFrame> = [1i8, 2, 3, -1, -2, -3]
         .iter()
         .map(|&f| frame(f, &s[(f.unsigned_abs() as usize)..]))
         .collect();
@@ -786,7 +787,7 @@ fn random_cases_with_and_without_aliasing() {
             })
             .collect();
         let s_len = 3 + rng.below(400) as usize;
-        let s_frames: Vec<QueryFrame> = (0..1 + rng.below(3) as usize)
+        let s_frames: Vec<OwnedFrame> = (0..1 + rng.below(3) as usize)
             .map(|f| {
                 frame(
                     [1i8, 2, 3][f],
@@ -835,7 +836,8 @@ fn units_equal_the_masked_reference_where_the_first_guard_fails() {
         let alphabet = &alphabets[case_no % alphabets.len()];
         // One long context (longer than the slack) and up to two short ones.
         let long = 90 + rng.below(120) as usize;
-        let mut frames = vec![frame(1, &random_residues(&mut rng, long, alphabet))];
+        let mut frames: Vec<QueryFrame> =
+            vec![frame(1, &random_residues(&mut rng, long, alphabet))];
         for f in 0..rng.below(3) as usize {
             let len = 3 + rng.below(20) as usize;
             frames.push(frame(
@@ -967,7 +969,7 @@ fn masked_unit_tables_give_the_unmasked_units() {
             1 + rng.below(6) as usize
         };
         let exact = queries == 1 && case_no % 5 == 0;
-        let mut frames = Vec::with_capacity(n_frames);
+        let mut frames: Vec<QueryFrame> = Vec::with_capacity(n_frames);
         for i in 0..n_frames {
             let len = if exact {
                 let cells = [64usize, 128][i % 2].max((window as usize + 5).next_power_of_two());
@@ -1876,7 +1878,7 @@ fn many_contexts_make_six_contiguous_groups() {
 struct CompactCase {
     pp: XPairPar,
     contexts: Vec<QueryContext>,
-    s_frames: Vec<QueryFrame>,
+    s_frames: Vec<OwnedFrame>,
     cutoff_scores: Vec<i32>,
     x_dropoff_per_context: Vec<i32>,
     failure: crate::algorithm::tblastx::subjects::XReadFailure,

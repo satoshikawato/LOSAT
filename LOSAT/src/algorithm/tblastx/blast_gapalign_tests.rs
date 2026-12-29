@@ -15,10 +15,10 @@ fn make_context() -> QueryContext {
     }
 }
 
-fn make_subject_frame() -> QueryFrame {
-    QueryFrame {
+fn make_subject_frame() -> OwnedFrame {
+    OwnedFrame {
         frame: 1,
-        aa_seq: vec![0, 1, 1, 1, 1, 1, 0].into(),
+        aa_seq: vec![0, 1, 1, 1, 1, 1, 0],
         aa_seq_nomask: None,
         aa_len: 5,
         orig_len: 15,

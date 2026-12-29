@@ -6,17 +6,18 @@ use crate::algorithm::tblastn::stage_d_linking::{
 use crate::algorithm::tblastn::stage_d_stats::{
     local_parameters_for_call, LocalParameterCall, LocalParameterOptions,
 };
+use crate::algorithm::tblastx::translation::Frame;
 use crate::config::ProteinScoringSpec;
 use crate::stats::spouge::lookup_protein_gumbel_params;
 use crate::stats::tables::{lookup_protein_params_gapped, lookup_protein_params_ungapped};
 use std::fs;
 
 /// A frame of `letters` (NCBISTDAA) with its two NULLBs.
-fn one_hit_frame(frame: i8, letters: &[u8]) -> QueryFrame {
+fn one_hit_frame<L: From<Vec<u8>>>(frame: i8, letters: &[u8]) -> Frame<L> {
     let mut aa_seq = vec![0];
     aa_seq.extend_from_slice(letters);
     aa_seq.push(0);
-    QueryFrame {
+    Frame {
         frame,
         aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
@@ -101,7 +102,7 @@ fn a_one_hit_gapped_start_on_its_frames_nullb_reads_it_with_the_pssms_dash_colum
         }
     };
     let gapped = |pssm: &crate::algorithm::pssm_search::rows::QueryPssm,
-                  frame: &QueryFrame,
+                  frame: &OwnedFrame,
                   buffers: &XOneHitBuffers| {
         let chunk = TranslatedChunk::new(0, frame.aa_len);
         score_gapped_chunk::<_, true>(
@@ -367,7 +368,7 @@ fn a_one_hit_gapped_start_past_its_chunk_extends_only_to_the_left() {
 fn one_hit_windows_read_ncbi_buffers_and_the_sentinel_past_them() {
     // Frames of 5, 4, 4, 5, 4, 4 letters (a subject of 15 bases): NULLBs at 0, 6, 11, 16, 22,
     // 27 and 32.
-    let frames: Vec<QueryFrame> = [(1, 5), (2, 4), (3, 4), (-1, 5), (-2, 4), (-3, 4)]
+    let frames: Vec<OwnedFrame> = [(1, 5), (2, 4), (3, 4), (-1, 5), (-2, 4), (-3, 4)]
         .into_iter()
         .enumerate()
         .map(|(index, (frame, length))| one_hit_frame(frame, &vec![10 + index as u8; length]))
@@ -436,7 +437,7 @@ fn one_hit_windows_read_ncbi_buffers_and_the_sentinel_past_them() {
 // longer than the window is cut without its NULLB (NCBI's byte there is a letter).
 #[test]
 fn one_hit_windows_of_a_chunk_near_its_frame_end_read_the_next_frame() {
-    let frames: Vec<QueryFrame> = [(1, 31), (2, 31), (3, 30), (-1, 31), (-2, 31), (-3, 30)]
+    let frames: Vec<OwnedFrame> = [(1, 31), (2, 31), (3, 30), (-1, 31), (-2, 31), (-3, 30)]
         .into_iter()
         .enumerate()
         .map(|(index, (frame, length))| one_hit_frame(frame, &vec![10 + index as u8; length]))
@@ -498,7 +499,7 @@ fn one_hit_bytes_after_a_unit_translated_frame_are_the_translation_buffer() {
                 .collect();
             for tail in 0..(HSP_MAX_WINDOW - 1).min(aa_len) {
                 let chunk = TranslatedChunk::new(0, aa_len - tail);
-                let after = |frames: &[QueryFrame]| {
+                let after = |frames: &[OwnedFrame]| {
                     XOneHitBuffers::new(frames, frame_index, chunk, subject, 1)
                         .unwrap()
                         .after_frame
@@ -537,7 +538,7 @@ fn two_one_hit_hsps_past_their_chunk_stop_where_ncbi_splits_without_end() {
     letters[32..39].fill(W);
     let frame = one_hit_frame(1, &letters);
     let query_frames = [one_hit_frame(0, &query)];
-    let frames: Vec<QueryFrame> = std::iter::once(frame.clone())
+    let frames: Vec<OwnedFrame> = std::iter::once(frame.clone())
         .chain(
             [2, 3, -1, -2, -3]
                 .into_iter()
@@ -5121,7 +5122,7 @@ fn short_alignment_starting_before_chunk_uses_middle_and_refuses_ncbi_crashes() 
     struct BeforeChunkCase<'a> {
         query: &'a [u8],
         query_frames: &'a [QueryFrame],
-        frame: &'a QueryFrame,
+        frame: &'a OwnedFrame,
         chunk: TranslatedChunk,
         chunk_letters: &'a [u8],
         hit: InitHsp,

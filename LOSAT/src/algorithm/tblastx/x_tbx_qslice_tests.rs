@@ -1,12 +1,13 @@
 use super::*;
+use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
 
 /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
-fn frame(frame: i8, residues: &[u8]) -> QueryFrame {
+fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
     let mut aa_seq = Vec::with_capacity(residues.len() + 2);
     aa_seq.push(0);
     aa_seq.extend_from_slice(residues);
     aa_seq.push(0);
-    QueryFrame {
+    Frame {
         frame,
         aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
@@ -234,8 +235,11 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
             .flat_map(|f| f.aa_seq[1..f.aa_len + 1].to_vec())
             .collect();
         let s_len = 300 + rng.below(600) as usize;
-        let s_frames: Vec<QueryFrame> = if case % 4 == 3 {
-            frames.clone()
+        let s_frames: Vec<OwnedFrame> = if case % 4 == 3 {
+            frames
+                .iter()
+                .map(|f| frame(f.frame, &f.aa_seq[1..=f.aa_len]))
+                .collect()
         } else {
             [1i8, 2, 3, -1, -2, -3]
                 .iter()

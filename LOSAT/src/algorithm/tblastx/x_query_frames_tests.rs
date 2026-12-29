@@ -1,5 +1,5 @@
 use super::*;
-use crate::algorithm::tblastx::translation::generate_frames;
+use crate::algorithm::tblastx::translation::{generate_frames, OwnedFrame};
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::threading::with_search_pool;
 
@@ -43,7 +43,7 @@ fn sequence(rng: &mut Rng) -> Vec<u8> {
     seq
 }
 
-fn frames_of(seqs: &[Vec<u8>]) -> Vec<Vec<QueryFrame>> {
+fn frames_of(seqs: &[Vec<u8>]) -> Vec<Vec<OwnedFrame>> {
     let code = GeneticCode::from_id(1);
     seqs.iter().map(|s| generate_frames(s, &code)).collect()
 }
@@ -81,7 +81,7 @@ fn lcase_runs_mask_each_frame() {
 }
 
 /// The fields SEG writes, per frame, for comparison.
-fn masked(frames: &[Vec<QueryFrame>]) -> Vec<(Vec<u8>, Option<Vec<u8>>, Vec<(usize, usize)>)> {
+fn masked(frames: &[Vec<OwnedFrame>]) -> Vec<(Vec<u8>, Option<Vec<u8>>, Vec<(usize, usize)>)> {
     frames
         .iter()
         .flatten()

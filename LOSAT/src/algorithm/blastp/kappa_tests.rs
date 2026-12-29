@@ -1201,8 +1201,8 @@ fn test_blastp_fence_signed_caller_matches_pinned_ncbi() {
 
 /// A query context's block (`QueryContext::aa_seq`, what `build_query_workspace` borrows): the
 /// letters between two sentinel bytes.
-fn query_block(letters: &[u8]) -> Vec<u8> {
-    [&[0u8][..], letters, &[0u8][..]].concat()
+fn query_block(letters: &[u8]) -> SharedLetters {
+    [&[0u8][..], letters, &[0u8][..]].concat().into()
 }
 
 /// The workspace points at the context's letters (NCBI's `s_GetQueryInfo`) and reads as the

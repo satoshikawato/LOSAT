@@ -6460,9 +6460,9 @@ fn lookup_plan<'p, 'a>(
         let name_alone = |id: &ParsedSeqId| {
             (id.textseq()).is_some_and(|text| text.accession.is_none() && text.name.is_some())
         };
-        let aligns = (sets.iter()).flat_map(|set| iter_set(&alignments[set.clone()], false));
+        let mut aligns = (sets.iter()).flat_map(|set| iter_set(&alignments[set.clone()], false));
         (request.queries.seq_locs()).any(|loc| location_id(&loc).is_some_and(name_alone))
-            || (aligns).any(|align| (0..2).any(|row| align.seq_id(row).is_ok_and(name_alone)))
+            || aligns.any(|align| (0..2).any(|row| align.seq_id(row).is_ok_and(name_alone)))
     };
     if inputs.database.is_some() || !ids_meet(subjects, index, names_asked) {
         return Ok(None);

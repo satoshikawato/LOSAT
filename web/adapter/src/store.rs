@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use losat::api::{FastaRecord, QueryEnd};
 use losat::web_adapter::{
-    input_id_scope, read_all, read_query_records, FastaInputSource, IdScope, InputBytes,
-    ParseErrorCode, ReadError, ReaderConfig, RecordSource,
+    input_id_scope, read_all, read_query_records, FastaInputSource, IdScope, InputBytes, ReadError,
+    ReaderConfig, RecordSource,
 };
 
 use crate::columns::{ColumnWriter, IDS, LENGTHS, SHOWN_IDS};
@@ -20,13 +20,10 @@ use crate::imported::Supplied;
 use crate::input::Input;
 use crate::json;
 use crate::run::Program;
-use crate::scan;
+use crate::scan::{self, DeflineLines};
 
 pub const ROLE_QUERY: u32 = 0;
 pub const ROLE_SUBJECT: u32 = 1;
-
-/// Deflines by record index, in the order of the records.
-pub type KeptDeflines = Vec<(usize, Box<[u8]>)>;
 
 pub struct Registered {
     pub role: u32,
@@ -37,9 +34,9 @@ pub struct Registered {
     /// meets it where the CLI's query batches meet it, a reader's error in the batch that reads
     /// the record after `records` (line WQA's D10, 2026-11-19).
     pub end: QueryEnd,
-    /// The deflines that the BLAST archive cannot make from the title (`read_deflines`); the
-    /// records themselves keep no source.
-    pub deflines: KeptDeflines,
+    /// The deflines that the BLAST archive cannot make from the title (`archive_deflines`); the
+    /// records themselves keep no source. None with `parse_deflines`, whose handle no run takes.
+    pub deflines: DeflineLines,
     /// The argv of the one run whose inputs `register_inputs` read for it: the records are what the
     /// CLI's reader gives that argv (the ids of the deflines, the deflines that its archive shows),
     /// and only that run takes them. `None` for the records of `register`.
@@ -134,75 +131,17 @@ pub(crate) fn reader_error(error: ReadError) -> String {
 /// archive's Bioseq shows the defline as read (`report::archive::defline_of`), which the CLI's
 /// reader keeps when the run writes the archive (`ReaderConfig::with_defline`), and else `>` and
 /// the title, which the title does not give for a defline with a control byte (the title ends
-/// there), white space after the `>` or at the end. The index scan (`scan_with_deflines`, which
-/// `check_scan` matched with the records) kept those lines (`lines`), and with `-parse_deflines`
-/// every line. The reader reads each of them alone, keeping the defline; the input is not read
-/// again, so the registration of any input holds what a reader without the archive holds. A line
-/// that the reader alone reads as another title is read in the whole input instead.
-fn read_deflines(
-    input: Input<'_>,
-    config: ReaderConfig,
-    lines: &scan::DeflineLines,
-    records: &[FastaRecord],
-) -> Result<KeptDeflines, ReadError> {
-    let made = |line: &[u8], title: &[u8]| line.first() == Some(&b'>') && &line[1..] == title;
-    let mut quiet = |_: &[u8]| Ok(());
-    let mut deflines = Vec::new();
-    for (index, line) in lines {
-        // The scan can hold records past the reader's error (`check_scan`).
-        let Some(record) = records.get(*index) else {
-            break;
-        };
-        if made(line, &record.title) {
-            continue;
-        }
-        let mut alone = FastaInputSource::from_bytes(line, config.with_defline(true));
-        let read = alone.next_sequence(&mut quiet).ok();
-        let Some(kept) = read.filter(|kept| kept.title == record.title) else {
-            return read_all_deflines(input, config, records.len());
-        };
-        if let Some(defline) = kept
-            .archive_defline()
-            .filter(|defline| !made(defline, &record.title))
-        {
-            deflines.push((*index, defline.into()));
-        }
-    }
-    Ok(deflines)
-}
-
-/// `read_deflines` over the whole input: the `count` records read again, one at a time, keeping the
-/// deflines that `>` and the title do not give.
-#[cold]
-fn read_all_deflines(
-    input: Input<'_>,
-    config: ReaderConfig,
-    count: usize,
-) -> Result<KeptDeflines, ReadError> {
-    let made = |line: &[u8], title: &[u8]| line.first() == Some(&b'>') && &line[1..] == title;
-    let mut source = FastaInputSource::from_reader(input.reader(), config.with_defline(true));
-    let mut quiet = |_: &[u8]| Ok(());
-    let mut deflines = Vec::new();
-    let mut index = 0;
-    while index < count && !source.end() {
-        match source.next_sequence(&mut quiet) {
-            Ok(record) => {
-                if let Some(defline) = record
-                    .archive_defline()
-                    .filter(|defline| !made(defline, &record.title))
-                {
-                    deflines.push((index, defline.into()));
-                }
-                index += 1;
-            }
-            Err(ReadError::Parse {
-                code: ParseErrorCode::Eof,
-                ..
-            }) => break,
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(deflines)
+/// there), white space after the `>` or at the end. Of the `lines` that the index scan kept
+/// (`scan_with_deflines`, which `check_scan` matched with the records) those stay, in their place;
+/// each other one is freed as the loop goes.
+fn archive_deflines(mut lines: DeflineLines, records: &[FastaRecord]) -> DeflineLines {
+    // The scan can hold records past the reader's error (`check_scan`).
+    lines.retain(|(index, line)| {
+        records
+            .get(*index)
+            .is_some_and(|record| line[1..] != record.title[..])
+    });
+    lines
 }
 
 /// Reads `input` with the program's reader for `role`, with NCBI's data loaders on or off
@@ -236,8 +175,14 @@ pub fn register<'a>(
     let config = reader_config(program, role, data_loaders).with_parse_deflines(parse_deflines);
     // The reader's refusal, in its words: the reader refuses there too, after it held what it read
     // of the record (a record of 2^31 letters does not fit in the browser).
+    // No run takes a handle read with `-parse_deflines` (`with_inputs`): it needs no defline.
+    let scan = if parse_deflines {
+        scan::scan_ncbi(input, config).map(|scanned| (scanned, DeflineLines::new()))
+    } else {
+        scan::scan_with_deflines(input, config)
+    };
     let (scanned, lines) = input
-        .whole(scan::scan_with_deflines(input, config))?
+        .whole(scan)?
         .map_err(|error| error.message().to_string())?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:211-216
     // A query of white space only is NCBI's `Query is Empty!` at run time; a query of blank and
@@ -253,10 +198,7 @@ pub fn register<'a>(
         (records, QueryEnd::Input)
     };
     check_scan(role_name, &scanned, &records, &end)?;
-    let config = config.with_archive_unknown();
-    let deflines = input
-        .whole(read_deflines(input, config, &lines, &records))?
-        .map_err(reader_error)?;
+    let deflines = archive_deflines(lines, &records);
     write_columns(
         &mut ColumnWriter::new(),
         0,
@@ -702,8 +644,8 @@ pub fn release(handle: u32) -> Result<(), String> {
 /// output or besides it (stream 13), and maybe a search strategy file (`run::record_files`), so
 /// every record of `register` has a source while `work` runs, as the CLI's reader gives each record
 /// when the run writes either (`ReaderConfig::with_defline`): its defline where `>` and the title
-/// do not give it (`read_deflines`), and a record that a range cuts keeps its whole letters for the
-/// Bioseq of the archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`).
+/// do not give it (`archive_deflines`), and a record that a range cuts keeps its whole letters for
+/// the Bioseq of the archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`).
 /// Afterwards the records have no source again: between runs the store holds the deflines that the
 /// titles do not give, and none for the others.
 ///

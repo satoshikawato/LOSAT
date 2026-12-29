@@ -9,17 +9,19 @@
 //! subject, the BLASTX query), kind 2 those of protein input (`fAssumeProt`: BLASTP, the TBLASTN
 //! query, the BLASTX subject).
 //!
-//! The scan takes the input in chunks of any size and holds only a header's first word, the
-//! first line of an input whose first line may be a Seq-id (with the data loaders on), the line
-//! of a `>?` gap line, at most 70 bytes of a record's first data line and at most 257 bytes whose
-//! loss is not yet decided. The line reader hands the record reader the bytes of a line in runs, as
-//! long as the chunk and the line give them (`Lines::feed`), so that a line's letters are counted
-//! together and not a byte at a time. It writes no messages. Each record is reported with every
-//! record that the reader returns (records without residues too): the ID is the title up to its
-//! first space (empty without a title), the length is the number of letters that the reader stores
-//! (a gap line's letters too, counted by the reader's own parser of gap lines,
-//! `losat::web_adapter::gap_line_letters`), and `residue_counts` counts them upper-cased (`U` is
-//! `T` for kind 1, as the reader stores it; a gap's letters are `N` for kind 1, `X` for kind 2).
+//! The scan takes the input in chunks of any size and holds only a header's first word, the first
+//! line of an input whose first line may be a Seq-id (with the data loaders on), the line of a `>?`
+//! gap line, at most 70 bytes of a record's first data line and at most 257 bytes whose loss is not
+//! yet decided; the scan of `register` also holds each defline while it reads it, and keeps those
+//! that may not be `>` and the title (`WithDeflines`). The line reader hands the record reader the
+//! bytes of a line in runs, as long as the chunk and the line give them (`Lines::feed`), so that a
+//! line's letters are counted together and not a byte at a time. It writes no messages. Each record
+//! is reported with every record that the reader returns (records without residues too): the ID is
+//! the title up to its first space (empty without a title), the length is the number of letters
+//! that the reader stores (a gap line's letters too, counted by the reader's own parser of gap
+//! lines, `losat::web_adapter::gap_line_letters`), and `residue_counts` counts them upper-cased
+//! (`U` is `T` for kind 1, as the reader stores it; a gap's letters are `N` for kind 1, `X` for
+//! kind 2).
 //!
 //! The scan fails with the reader's errors, in the reader's order and words: `CheckDataLine`, and
 //! the refusals of the reader of the program's input, which the command line makes too: a first
@@ -700,8 +702,8 @@ pub trait Sink {
     /// Whether the sink needs nothing more of the input, which ends the reading.
     fn done(&self) -> bool;
 
-    /// The next bytes of the line of the defline of the record that comes next (`record`), without
-    /// its end of line.
+    /// The next bytes of the defline of the record that comes next (`record`), as the reader parses
+    /// it: without its end of line, and `>` for a `>?_`.
     #[inline]
     fn defline(&mut self, _bytes: &[u8]) {}
 }
@@ -723,45 +725,29 @@ impl Sink for Vec<ScanRecord> {
     }
 }
 
-/// The lines of the deflines that may not be `>` and the record's title, by record.
+/// The lines of the deflines that may not be `>` and the record's title, by record index, in the
+/// order of the records.
 pub type DeflineLines = Vec<(usize, Box<[u8]>)>;
 
-/// The records, with the deflines that `register` reads again for the archive
-/// (`store::read_deflines`).
+/// The records, with the deflines that the archive may need besides the titles
+/// (`store::archive_deflines`).
 #[derive(Default)]
 pub struct WithDeflines {
     pub records: Vec<ScanRecord>,
     pub lines: DeflineLines,
     /// The line of the record that comes next.
     line: Vec<u8>,
-    /// Whether every line is kept: with `-parse_deflines` a title starts after the ids.
-    every: bool,
-}
-
-impl WithDeflines {
-    pub fn new(config: ReaderConfig) -> Self {
-        Self {
-            every: config.parse_deflines,
-            ..Self::default()
-        }
-    }
 }
 
 /// Whether the reader's title of the defline `line`, read without its ids, is surely what follows
 /// the `>`: the title goes to the first control byte and has no white space at its ends.
 fn is_title(line: &[u8]) -> bool {
-    match line {
-        [b'>'] => true,
-        [b'>', b'?', ..] => false,
-        [b'>', title @ ..] => {
-            title.first() != Some(&b' ')
-                && title.last() != Some(&b' ')
-                && !title
-                    .iter()
-                    .fold(false, |found, &byte| found | (byte < b' '))
-        }
-        _ => false,
-    }
+    let title = &line[1..];
+    title.first() != Some(&b' ')
+        && title.last() != Some(&b' ')
+        && !title
+            .iter()
+            .fold(false, |found, &byte| found | (byte < b' '))
 }
 
 impl Sink for WithDeflines {
@@ -772,7 +758,7 @@ impl Sink for WithDeflines {
     fn letters(&mut self, _letter: u8, _count: u32) {}
 
     fn record(&mut self, record: ScanRecord) {
-        if !self.line.is_empty() && (self.every || !is_title(&self.line)) {
+        if !self.line.is_empty() && !is_title(&self.line) {
             self.lines
                 .push((self.records.len(), self.line.as_slice().into()));
         }
@@ -1017,7 +1003,8 @@ impl<S: Sink> Records<S> {
                 let mut current = Builder::new(self.line_start, self.line_start, true);
                 let mut title = Title::default();
                 title.bytes(prefix.after(skip), &mut current.id);
-                self.sink.defline(prefix.after(0));
+                self.sink.defline(b">");
+                self.sink.defline(prefix.after(skip));
                 self.current = Some(current);
                 self.state = LineState::Title(title);
             }

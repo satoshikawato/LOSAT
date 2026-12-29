@@ -63,7 +63,7 @@ builds of the same commit from the same checkout path are identical; the identit
 | `wasi` | `thread-spawn` | threads | starts a rayon worker thread |
 | `env` | `memory` | threads | shared linear memory, created by the host. The module declares a maximum of 65,535 pages (4 GiB less one 64 KiB page; plan TD-7, DW-28); the host uses that maximum or, where it cannot be reserved, a smaller one (below) |
 | `losat_host` | `emit(stream: u32, ptr: u32, len: u32)` | both | receives output bytes (§5). Worker instances of the threaded module import it too, but never call it |
-| `losat_host` | `input_read(input: u32, offset: u32, ptr: u32, len: u32) -> i32` | both | gives the bytes of an input of `register` or `register_inputs` (§4), below |
+| `losat_host` | `input_read(input: u32, offset: u32, ptr: u32, len: u32) -> i32` | both | gives the bytes of an input of `register` or `register_inputs` (§4), below. Worker instances of the threaded module import it too, but never call it |
 
 `input_read`. The host copies exactly `len` bytes of input `input`, from byte `offset`, to `ptr` in the module's memory
 and returns 0. The inputs are those of the call that runs: `register`'s is input 0; of `register_inputs`, the query is
@@ -72,8 +72,15 @@ input 0 and the subject input 1, as on stream 16 (§5). The call is synchronous,
 once), always with `len` > 0 and `offset + len` within the length that the host gave to the export: an input of length 0
 is never read. Any other result says that the host could not read the input: the export stops reading, returns `-1` with
 the error `the host could not read the input`, whatever it made of the bytes before, keeps no handle and emits nothing, and
-the instance goes on. The host then reports its own error (the file's), never that text. The module asks for a window of the input at
-a time and keeps no more of it than that: no memory of the size of the input is taken for its text.
+the instance goes on. The host then reports its own error (the file's), never that text. The module asks for a window at a
+time and holds one window of each input; of the text it keeps besides only the line being read (a record whose letters are
+on one line is one line) and the deflines that the archive needs (§5, stream 13).
+
+The bytes of an input must be the same at every read of a call: the module reads the text more than once and checks
+the records of one reading against another. A host that reads from a file must notice that the file changed
+since the call began (a browser's `Blob` of a file does: its read fails) and answer every read from then on as one that
+it could not make. Bytes that differ between two readings without that end, where the module notices, in the error
+`the index scan of the query FASTA disagrees with the reader`, which says nothing about the input.
 
 The shared memory's maximum. The threaded module is linked with `--max-memory=4294901760`
 (`LOSAT/.cargo/config.toml` and its copy `web/adapter/.cargo/config.toml`). One page less
@@ -115,6 +122,9 @@ does, `-out` or not; line WQA's D14 review, 2026-11-20), an `-outfmt` of a forma
 and 7 is refused (§7). `run` finds the
 handles of the argv's program before it parses the argv, so it reports an unknown program
 as `unknown program '<name>'`; a host validates the argv first.
+
+The length of an input is an unsigned 32-bit value, and JavaScript cuts a larger number to its low 32 bits without an
+error: a host refuses an input of 2^32 bytes or more before it calls `register`, `register_inputs` or `file_begin`.
 
 In addition to the ABI v2 functions and `memory` below (and `wasi_thread_start` on the threaded
 module), the threaded module optionally exports `__losat_wasm_guard_cells`: an immutable `i32`
@@ -266,8 +276,9 @@ Pointers and lengths are unsigned 32-bit values. JavaScript receives a Wasm `i32
 result of an export, an argument of an import) as a signed number, so a pointer of 2 GiB
 or more arrives negative. A JavaScript host converts every pointer and length to its
 unsigned value (`ptr >>> 0`) before it uses it as an offset into the memory: those of
-this ABI (`losat_web2_alloc`, `losat_web2_last_error_ptr`, `emit`) and the arguments of
-the WASI imports.
+this ABI (`losat_web2_alloc`, `losat_web2_last_error_ptr`, `emit`, `input_read`) and the arguments of
+the WASI imports. The `offset` of `input_read`, a place in the input, needs the same: it arrives
+negative from 2 GiB on.
 
 ## 7. argv
 

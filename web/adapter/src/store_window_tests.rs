@@ -58,6 +58,9 @@ fn texts() -> Vec<Vec<u8>> {
         b">x:2-3 t \nACGT\n>x:1-2 u\nGGTT\n",
         b">a one\nACGT\n>a two\nGG\n",
         b">caf\xc3\xa9 \xff\nACGT\n",
+        // NCBI's line reader joins the third record's line to the second's, whose title ends at the
+        // tab.
+        b"\n>a\rACGTACGTACGT\r>x\ty\n>w \r\nGGCCATTACG\n",
     ]
     .iter()
     .map(|text| text.to_vec())
@@ -86,7 +89,7 @@ fn texts() -> Vec<Vec<u8>> {
 }
 
 /// What a registration keeps under its handle.
-type Kept = (u32, Vec<FastaRecord>, String, KeptDeflines);
+type Kept = (u32, Vec<FastaRecord>, String, DeflineLines);
 
 fn kept(handle: u32) -> Option<Kept> {
     let entry = store().lock().unwrap().entries.remove(&handle)?;
@@ -108,34 +111,18 @@ fn unnumbered(answer: &str) -> String {
     out
 }
 
-/// The deflines as `register` found them before the scan kept their lines: from the whole text and
-/// the records' places in it.
-fn deflines_of_the_text(
-    bytes: &[u8],
-    config: ReaderConfig,
-    scanned: &[scan::ScanRecord],
-    records: &[FastaRecord],
-) -> KeptDeflines {
-    let made = |line: &[u8], title: &[u8]| line.first() == Some(&b'>') && &line[1..] == title;
+/// The deflines of the first `count` records that `>` and the title do not give, from the reader's
+/// own reading of the whole text with its deflines kept, as the command line reads a file for the
+/// archive.
+fn read_all_deflines(bytes: &[u8], config: ReaderConfig, count: usize) -> DeflineLines {
+    let mut source = FastaInputSource::from_bytes(bytes, config.with_defline(true));
     let mut deflines = Vec::new();
-    for (index, (scan, record)) in scanned.iter().zip(records).enumerate() {
-        let range = scan.header_offset as usize..scan.sequence_offset as usize;
-        let line = &bytes[range.clone()];
-        let line = line.strip_suffix(b"\n").unwrap_or(line);
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.is_empty() || made(line, &record.title) {
-            continue;
-        }
-        let mut alone = FastaInputSource::from_bytes(&bytes[range], config.with_defline(true));
-        let read = alone.next_sequence(&mut |_| Ok(())).ok();
-        let Some(kept) = read.filter(|kept| kept.title == record.title) else {
-            return read_all_deflines(Input::from(bytes), config, records.len()).unwrap();
-        };
-        if let Some(defline) = kept
-            .archive_defline()
-            .filter(|defline| !made(defline, &record.title))
-        {
-            deflines.push((index, defline.into()));
+    for index in 0..count {
+        let record = source.next_sequence(&mut |_| Ok(())).unwrap();
+        if let Some(defline) = record.archive_defline() {
+            if defline != [b">", &record.title[..]].concat() {
+                deflines.push((index, defline.into()));
+            }
         }
     }
     deflines
@@ -143,7 +130,7 @@ fn deflines_of_the_text(
 
 #[test]
 fn an_input_of_the_host_registers_as_its_bytes() {
-    let mut registered = 0;
+    let (mut registered, mut kept_deflines) = (0, 0);
     for text in texts() {
         for (program, role) in [("blastn", 0), ("blastn", 1), ("blastp", 0), ("blastp", 1)] {
             for (loaders, ids) in [(true, false), (false, false), (true, true)] {
@@ -153,12 +140,14 @@ fn an_input_of_the_host_registers_as_its_bytes() {
                 let held = of_bytes.as_ref().ok().and_then(|(handle, _)| kept(*handle));
                 if let Some((_, records, _, deflines)) = &held {
                     registered += 1;
-                    let config = reader_config(Program::parse(program).unwrap(), role, loaders)
-                        .with_parse_deflines(ids);
-                    let scanned = scan::scan_ncbi(&text, config).unwrap();
-                    let config = config.with_archive_unknown();
-                    let before = deflines_of_the_text(&text, config, &scanned.records, records);
-                    assert_eq!(*deflines, before, "{what}: deflines");
+                    let config = reader_config(Program::parse(program).unwrap(), role, loaders);
+                    // No run takes a handle read with `-parse_deflines`: it keeps none.
+                    let read = match ids {
+                        true => Vec::new(),
+                        false => read_all_deflines(&text, config, records.len()),
+                    };
+                    kept_deflines += read.len();
+                    assert_eq!(*deflines, read, "{what}: deflines");
                 }
                 for window in WINDOWS {
                     on_host(&[&text], window, None);
@@ -193,6 +182,41 @@ fn an_input_of_the_host_registers_as_its_bytes() {
         }
     }
     assert!(registered > 200, "{registered}");
+    assert!(kept_deflines > 100, "{kept_deflines}");
+}
+
+// NCBI BLAST+ 2.17.0's archive of this file shows the second record's defline as below: its line
+// reader joins two lines, and the title ends at the tab.
+#[test]
+fn the_archive_gets_the_defline_that_the_reader_read() {
+    let text = b"\n>a\rACGTACGTACGT\r>x\ty\n>w \r\nGGCCATTACG\n";
+    for role in [ROLE_QUERY, ROLE_SUBJECT] {
+        let (handle, _) = super::register("blastn", role, true, false, text).unwrap();
+        let (_, records, _, deflines) = kept(handle).unwrap();
+        assert_eq!(records[1].title, b"x");
+        assert_eq!(deflines, [(1, b">x\ty>w "[..].into())]);
+    }
+    captured::take();
+}
+
+// The archive's deflines are the lines that the scan kept, not copies of them.
+#[test]
+fn a_kept_defline_is_held_once() {
+    let text = b">a \nAC\n>b\nAC\n>?_c\td\nAC\n>\x01\nAC\n>e \nAC\n";
+    let config = reader_config(Program::Blastn, ROLE_SUBJECT, true);
+    let (_, lines) = scan::scan_with_deflines(Input::from(text), config).unwrap();
+    let places = |lines: &DeflineLines| -> Vec<_> {
+        let place = |(index, line): &(usize, Box<[u8]>)| (*index, line.as_ptr());
+        lines.iter().map(place).collect()
+    };
+    let scanned = places(&lines);
+    assert_eq!(scanned.len(), 4);
+    let mut source = FastaInputSource::from_bytes(text, config);
+    let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+    // The third line is `>` and its title after all, and the records end before the last one.
+    let deflines = archive_deflines(lines, &records[..4]);
+    assert_eq!(places(&deflines), scanned[..2]);
+    assert_eq!(*deflines[1].1, b">c\td"[..]);
 }
 
 #[test]
@@ -250,22 +274,24 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
     let good = &b">a one \nACGT\n>b\tx\nGG\n"[..];
     let bad = &b">a one\nACGT\n>b\nACGT%%%%\n"[..];
     let id = &b"2HHB\n>a\nACGT\n"[..];
-    for (text, role) in [(good, 0), (good, 1), (bad, 0), (bad, 1), (id, 0)] {
+    // A window of 5 holds the whole first line that is a Seq-id; one of 3 ends in it.
+    let calls = [(good, 0), (good, 1), (bad, 0), (bad, 1), (id, 0)];
+    for ((text, role), window) in calls.into_iter().flat_map(|call| [(call, 5), (call, 3)]) {
         let register = || {
             let failed = Cell::new(false);
             let input = HostInput::new(0, text.len(), &failed);
             super::register("blastn", role, true, false, &input).map(|_| ())
         };
-        on_host(&[text], 5, None);
+        on_host(&[text], window, None);
         let whole = register();
         let asked = reads();
-        // Several windows and passes, but for the Seq-id that the scan refuses in the first window.
+        // Several windows and passes, but for the Seq-id that the scan refuses at its line's end.
         match text == id {
-            true => assert_eq!(asked, 1),
-            false => assert!(asked > 2 * text.len() / 5, "{role} {asked}"),
+            true => assert_eq!(asked, 5_usize.div_ceil(window)),
+            false => assert!(asked > 2 * text.len() / window, "{role} {asked}"),
         }
         for answers in 0..asked {
-            on_host(&[text], 5, Some(answers));
+            on_host(&[text], window, Some(answers));
             captured::take();
             assert_eq!(
                 register(),
@@ -275,30 +301,31 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
             assert!(captured::take().fields().is_empty(), "nothing is sent");
             assert_eq!(reads(), answers + 1);
         }
-        on_host(&[text], 5, None);
+        on_host(&[text], window, None);
         assert_eq!(register(), whole, "the next call");
     }
-    for (query, subject) in [
+    let calls = [
         (good, good),
         (bad, good),
         (good, bad),
         (id, good),
         (good, id),
-    ] {
+    ];
+    for ((query, subject), window) in calls.into_iter().flat_map(|call| [(call, 5), (call, 3)]) {
         let register = || {
             let failed = Cell::new(false);
             let query = HostInput::new(0, query.len(), &failed);
             let subject = HostInput::new(1, subject.len(), &failed);
             super::register_inputs(&words, &query, &subject).map(|_| ())
         };
-        on_host(&[query, subject], 5, None);
+        on_host(&[query, subject], window, None);
         let whole = register();
         for answers in 0..reads() {
-            on_host(&[query, subject], 5, Some(answers));
+            on_host(&[query, subject], window, Some(answers));
             assert_eq!(register(), Err(HOST_READ_FAILED.to_string()), "{answers}");
             assert_eq!(reads(), answers + 1);
         }
-        on_host(&[query, subject], 5, None);
+        on_host(&[query, subject], window, None);
         assert_eq!(register(), whole, "the next call");
     }
 }

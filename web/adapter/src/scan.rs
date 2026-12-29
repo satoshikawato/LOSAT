@@ -148,7 +148,7 @@ pub fn scan_with_deflines(
     input: Input<'_>,
     config: ReaderConfig,
 ) -> Result<(Scanned, DeflineLines), ScanError> {
-    let mut scanner = NcbiScanner::with_sink(config, WithDeflines::new(config));
+    let mut scanner = NcbiScanner::with_sink(config, WithDeflines::default());
     feed_input(&mut scanner, input);
     let (WithDeflines { records, lines, .. }, stop) = scanner.end()?;
     Ok((Scanned { records, stop }, lines))

@@ -1827,6 +1827,7 @@ details > summary {
   border: 1px solid var(--accent-line);
   border-radius: var(--radius-sm);
   background: var(--accent-bg);
+  container-type: inline-size;
 }
 
 .run-status[data-status='queued'] {
@@ -1856,6 +1857,23 @@ details > summary {
 .run-status-actions > button:not(.link) {
   font-size: 0.88em;
   padding: 3px 10px;
+}
+
+/* A line too narrow for the words beside the time (the longest, with Cancel the group, need about 840 px): they take a
+   row of their own under it, so that Cancel stays where it is when they come. */
+@container (max-width: 850px) {
+  .run-status-time {
+    display: contents;
+  }
+
+  .run-status-dot {
+    display: none;
+  }
+
+  .run-status-more {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 
 .run-inputs {

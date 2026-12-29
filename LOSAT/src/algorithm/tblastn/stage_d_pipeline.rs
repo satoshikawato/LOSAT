@@ -3,6 +3,7 @@
 
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::wording::ENGINE_ERROR;
+use std::borrow::Cow;
 use std::collections::HashMap;
 #[cfg(feature = "parallel")]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -401,7 +402,7 @@ struct LocalBatchSetup {
 // Formatting consumes the same initial context lengths computed before search.
 #[cfg(test)]
 pub(super) fn run_local_for_report(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -429,7 +430,7 @@ pub(super) fn run_local_for_report(
 // The pool owns one search (or is the run's, `with_run_pool`); ordered subject results enter
 // the same Stage D stream.
 pub(super) fn run_local_for_report_threads(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -471,7 +472,7 @@ pub(super) fn run_local_for_report_threads(
 // batch, with its report data).
 /// `run_local_for_report_threads` on a pool that the caller keeps for all its query batches.
 pub(super) fn x_run_local_for_report_in_pool(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -717,7 +718,7 @@ fn x_own_pool_threads(threads: usize, pools: usize, index: usize) -> usize {
 /// first failing batch in the order of `ranges` gives the error, as in the reference loop.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_search_batches<'p>(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     ranges: Vec<std::ops::Range<usize>>,
     profile: impl Fn(std::ops::Range<usize>) -> LocalStageDProfile<'p> + Sync,
@@ -940,7 +941,7 @@ pub(super) fn x_search_batches<'p>(
 
 #[allow(dead_code)] // This internal path is compared before the public CLI is enabled.
 pub(super) fn run_local_mode2_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
 ) -> Result<Vec<KappaResultHitList>> {
@@ -960,7 +961,7 @@ pub(super) fn run_local_mode2_sum_stats(
 // resulting list via `Blast_HSPResultsInsertHSPList`.
 #[allow(dead_code)]
 pub(super) fn run_local_mode0_no_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
 ) -> Result<Vec<KappaResultHitList>> {
@@ -980,7 +981,7 @@ pub(super) fn run_local_mode0_no_sum_stats(
 // compositionBasedStats selects redo independently of hitParams->do_sum_stats.
 #[allow(dead_code)]
 pub(super) fn run_local_mode0_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
 ) -> Result<Vec<KappaResultHitList>> {
@@ -1000,7 +1001,7 @@ pub(super) fn run_local_mode0_sum_stats(
 // compositionBasedStats selects redo independently of hitParams->do_sum_stats.
 #[allow(dead_code)]
 pub(super) fn run_local_mode2_no_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
 ) -> Result<Vec<KappaResultHitList>> {
@@ -1020,7 +1021,7 @@ pub(super) fn run_local_mode2_no_sum_stats(
 // gapped extension and composition redo.
 #[allow(dead_code)]
 pub(super) fn run_local_mode2_sum_stats_with_scoring(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
     scoring: LocalStageDScoring,
@@ -1041,7 +1042,7 @@ pub(super) fn run_local_mode2_sum_stats_with_scoring(
 // the selected protein scoring options enter ordinary traceback and statistics.
 #[allow(dead_code)]
 pub(super) fn run_local_mode0_no_sum_stats_with_scoring(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
     scoring: LocalStageDScoring,
@@ -1060,7 +1061,7 @@ pub(super) fn run_local_mode0_no_sum_stats_with_scoring(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1481-1501:
 // Runs standard traceback via `Blast_TracebackFromHSPList` when composition adjustment is off.
 fn run_local_search(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -1120,7 +1121,7 @@ struct SetUpOnly<'a> {
 /// meet their stops and the setup checks in the chunk loop's order (`SplitBatchSteps`) where a part
 /// of a record with its own letters has a valid context (line RG item X-short-bat, review 4 M1).
 pub(super) fn set_up_batch(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     records: &[BatchRecord],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
@@ -1181,7 +1182,7 @@ impl SetupEngineError {
     /// the end of the earlier record whose ids it repeats (`repeat`, by query of `queries`), the
     /// message of that read (NCBI BLAST+ 2.17.0, `um` rows of probe 5 of line RG-KB item 7d).
     pub(crate) fn unknown_matrix(
-        queries: &[Vec<u8>],
+        queries: &[&[u8]],
         (scopes, first): (Option<&crate::blastinput::query_batch::QueryScopes>, usize),
     ) -> Self {
         use crate::blastinput::query_batch::QueryScopes;
@@ -1271,7 +1272,7 @@ impl Drop for XSearchTimer {
 // batch's search (`run_local_search_with_redo`).
 #[allow(clippy::too_many_arguments)]
 fn run_local_search_with_pool(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -1315,7 +1316,7 @@ fn run_local_search_with_pool(
 /// The search of one query batch (`run_local_search_with_pool`) with the redo of a match `R`.
 #[allow(clippy::too_many_arguments)]
 fn run_local_search_with_redo<R: MatchRedo>(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -1574,7 +1575,6 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-161
     let prelim_size =
         preliminary_hitlist_size(profile.max_target_seqs, compo_adjust_mode, scoring.gapped);
-    let query_refs: Vec<_> = queries.iter().map(Vec::as_slice).collect();
     // An ungapped search's steps at the end of the preliminary search of each subject.
     let ungapped_steps = (!scoring.gapped).then(|| {
         UngappedSubjectSteps::new(
@@ -1590,7 +1590,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
     let preliminary_hitlists = match &split.chunks {
         None => run_preliminary_subjects(
             &PreliminaryInputs {
-                queries: &query_refs,
+                queries,
                 frames: &working_frames,
                 genetic_code: profile.genetic_code,
                 search,
@@ -2897,7 +2897,7 @@ impl BatchSplit {
     /// are the queries of an ungapped search (`gapped` false); the sizes are still read, as NCBI's
     /// query splitter reads them first.
     fn of(
-        queries: &[Vec<u8>],
+        queries: &[&[u8]],
         records: Option<&[BatchRecord]>,
         profile: &LocalStageDProfile<'_>,
         gapped: bool,
@@ -2906,7 +2906,7 @@ impl BatchSplit {
             crate::algorithm::blastp::protein_query_split::protein_query_split_sizes(20000)?;
         let lengths: Vec<usize> = match records {
             Some(records) => records.iter().map(|&(length, _)| length).collect(),
-            None => queries.iter().map(Vec::len).collect(),
+            None => queries.iter().map(|query| query.len()).collect(),
         };
         let chunks = splits_query_batches(gapped, profile.pssm.is_some(), false, false)
             .then(|| split_protein_batch(&lengths, sizes))
@@ -2983,7 +2983,7 @@ impl BatchSplit {
     /// parameters and query-set inputs).
     fn set_up_reads(
         &self,
-        queries: &[Vec<u8>],
+        queries: &[&[u8]],
         records: &[BatchRecord],
         batch_parameters: &LocalSubjectParameters,
         inputs: QuerySetInputs<'_>,
@@ -3007,24 +3007,24 @@ impl BatchSplit {
 }
 
 /// The letters of the part `part` of the query `query` (of `queries`) as a chunk of a split batch
-/// reads them: with lower-case masking, the masks of its whole record restricted to the part
-/// (`protein_chunk_part_in_record`).
-fn chunk_part_letters(
-    queries: &[Vec<u8>],
+/// reads them: the query's own, and with lower-case masking a copy with the masks of its whole
+/// record restricted to the part (`protein_chunk_part_in_record`).
+fn chunk_part_letters<'q>(
+    queries: &[&'q [u8]],
     profile: &LocalStageDProfile<'_>,
     query: usize,
     part: &ChunkQuery,
-) -> Vec<u8> {
-    let letters = &queries[query];
+) -> Cow<'q, [u8]> {
+    let letters = queries[query];
     if !profile.mask_lowercase {
-        return letters[part.from..part.to].to_vec();
+        return Cow::Borrowed(&letters[part.from..part.to]);
     }
     let (record, offset) = profile
         .query_records
         .get(query)
         .copied()
         .unwrap_or((letters, 0));
-    protein_chunk_part_in_record(record, offset, part)
+    Cow::Owned(protein_chunk_part_in_record(record, offset, part))
 }
 
 /// Whether NCBI's search of a split batch gets to a read of the subjects (`SplitBatchSteps`), for
@@ -3038,7 +3038,7 @@ fn chunk_part_letters(
 /// caller's refusal stands. The setups of the chunks take the batch's effective search spaces.
 #[allow(clippy::too_many_arguments)]
 fn split_batch_reads(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     records: &[BatchRecord],
     chunks: &[ProteinQueryChunk],
     sizes: SplitSizes,
@@ -3061,7 +3061,7 @@ fn split_batch_reads(
         .map(|length| length.eff_searchsp)
         .collect();
     let reads = split_batch_reaches_read(&mut steps, chunks, |chunk| {
-        let parts: Vec<Vec<u8>> = chunk
+        let parts: Vec<Cow<'_, [u8]>> = chunk
             .queries
             .iter()
             .filter_map(|part| {
@@ -3070,6 +3070,7 @@ fn split_batch_reads(
                     .map(|query| chunk_part_letters(queries, &inputs.profile, query, part))
             })
             .collect();
+        let parts: Vec<&[u8]> = parts.iter().map(|part| &part[..]).collect();
         Ok(!parts.is_empty()
             && query_set_setup(&parts, inputs, Some(&batch_eff_searchsp), false, pool)?
                 .valid_contexts
@@ -3095,7 +3096,7 @@ fn split_batch_reads(
 // them, and a read that fails ends the stage where NCBI meets it (`DatabaseReadReached`).
 #[allow(clippy::too_many_arguments)]
 fn split_preliminary_hitlists(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     chunks: &[ProteinQueryChunk],
     sizes: SplitSizes,
     batch_parameters: &LocalSubjectParameters,
@@ -3127,11 +3128,12 @@ fn split_preliminary_hitlists(
     let per_subject = inputs.profile.subject_set.per_subject();
     let mut merged: Vec<Option<KappaResultHitList>> = (0..queries.len()).map(|_| None).collect();
     for chunk in chunks {
-        let parts: Vec<Vec<u8>> = chunk
+        let parts: Vec<Cow<'_, [u8]>> = chunk
             .queries
             .iter()
             .map(|part| chunk_part_letters(queries, &inputs.profile, part.query, part))
             .collect();
+        let parts: Vec<&[u8]> = parts.iter().map(|part| &part[..]).collect();
         // A chunk's setup is inside `search` (the common line marks only the batch's own).
         let setup = query_set_setup(&parts, inputs, Some(&batch_eff_searchsp), false, pool)?;
         match steps.before_read(chunk, setup.valid_contexts.iter().any(|&valid| valid))? {
@@ -3148,10 +3150,9 @@ fn split_preliminary_hitlists(
             .map(|part| i32::try_from(part.len()))
             .collect::<std::result::Result<_, _>>()?;
         let cutoff_arrays = ContextCutoffArrays::of(&setup.parameters);
-        let part_refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
         let chunk_lists = run_preliminary_subjects(
             &PreliminaryInputs {
-                queries: &part_refs,
+                queries: &parts,
                 frames: &setup.working_frames,
                 genetic_code: inputs.profile.genetic_code,
                 search: preliminary_profile(
@@ -3328,7 +3329,7 @@ fn search_space_overflow(overflow: crate::stats::setup::SearchSpaceOverflow) -> 
 // effective search spaces that NCBI sets from the whole batch before it searches a query
 // chunk (`SplitQuery_SetEffectiveSearchSpace`).
 fn query_set_setup<'a>(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     inputs: QuerySetInputs<'a>,
     eff_searchsp_override: Option<&[i64]>,
     marked: bool,
@@ -3354,7 +3355,7 @@ fn query_set_setup<'a>(
     // Reuse the Stage C score-frequency calculation on the query bytes after
     // BlastSetUp_MaskQuery, which precedes BlastSetup_ScoreBlkInit at
     // pinned blast_setup.c:614-654.
-    let encode = |query: &Vec<u8>, timed: bool| {
+    let encode = |query: &[u8], timed: bool| {
         // Diagnostic (LOSAT_TIMING): with `timed`, the query's encoding and SEG go to the
         // common line (utils/xtiming.rs). No NCBI counterpart.
         let frame = if inputs.profile.soft_masking {
@@ -4278,7 +4279,7 @@ struct UngappedSubjectSteps<'a> {
 
 impl<'a> UngappedSubjectSteps<'a> {
     fn new(
-        queries: &[Vec<u8>],
+        queries: &[&[u8]],
         query_lengths: &[i32],
         contexts: &[crate::algorithm::tblastx::lookup::QueryContext],
         profile: LocalStageDProfile<'a>,
@@ -4730,7 +4731,7 @@ fn x_batch_traced<'l>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:200-251,675-721,
 // 1644-1707,1763-1776; core/blast_hits.c:1811-1935,3243-3297:
 fn finish_local_mode0_no_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     preliminary_lists: Vec<(usize, usize, LinkedHspList)>,
@@ -4819,7 +4820,7 @@ fn finish_local_mode0_no_sum_stats(
         // list), else the matrix's.
         let (traced, stat_length, fenced) = match profile.pssm {
             None => full_translation_traceback_with_matrix_and_events_with_mask_mode_owned(
-                &queries[context],
+                queries[context],
                 letters,
                 profile.genetic_code,
                 &input,
@@ -4838,7 +4839,7 @@ fn finish_local_mode0_no_sum_stats(
             )?,
             Some(psi) => super::search_gapped::x_pssm_traceback_owned(
                 &psi.pssm,
-                &queries[context],
+                queries[context],
                 letters,
                 profile.genetic_code,
                 &input,

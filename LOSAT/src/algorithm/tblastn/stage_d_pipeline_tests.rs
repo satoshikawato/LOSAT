@@ -10,7 +10,7 @@ fn an_unknown_matrix_fails_each_query_with_the_warnings_of_its_setup() {
     let mut with_o = vec![b'A'; 100];
     with_o[77] = b'O';
     with_o[97] = b'o';
-    let queries = [Vec::new(), with_o, vec![b'M'; 480], vec![b'X'; 32]];
+    let queries: [&[u8]; 4] = [&[], &with_o, &[b'M'; 480], &[b'X'; 32]];
     assert_eq!(
         SetupEngineError::unknown_matrix(&queries, (None, 0)).0,
         "Error: Unknown error code -1 Warning: Sequence contains no data \
@@ -111,9 +111,10 @@ fn average_subject_length_is_the_sets_or_the_databases() {
     );
 }
 
-// The search reads the subjects as slices of the records' residues (`tblastn_app.rs`).
-fn subject_slices(subjects: &[Vec<u8>]) -> Vec<&[u8]> {
-    subjects.iter().map(Vec::as_slice).collect()
+// The search reads the queries and the subjects as slices of the records' residues
+// (`tblastn_app.rs`).
+fn slices_of(records: &[Vec<u8>]) -> Vec<&[u8]> {
+    records.iter().map(Vec::as_slice).collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2777-2827;
@@ -146,8 +147,8 @@ fn query_specific_word_xdrop_preserves_ncbi_bdt63307_seed() {
     let seg = SegParams::default();
     let mut trace = StageDBoundaryTrace::default();
     let results = run_local_search(
-        &queries[33..34],
-        &subject_slices(&subjects),
+        &slices_of(&queries[33..34]),
+        &slices_of(&subjects),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: Some(&seg),
@@ -198,8 +199,8 @@ fn all_invalid_query_skips_subject_search_and_returns_empty_hitlist() {
     let seg = SegParams::default();
     let mut trace = StageDBoundaryTrace::default();
     let results = run_local_search(
-        &queries,
-        &subject_slices(&subjects),
+        &slices_of(&queries),
+        &slices_of(&subjects),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: Some(&seg),
@@ -491,8 +492,8 @@ fn natural_112_subject_local_path_matches_retained_ncbi_fields() {
     let seg = SegParams::default();
     let mut boundary = StageDBoundaryTrace::default();
     let results = run_local_search(
-        &queries,
-        &subject_slices(&subjects),
+        &slices_of(&queries),
+        &slices_of(&subjects),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: Some(&seg),
@@ -585,8 +586,8 @@ fn natural_multi_query_local_path_matches_retained_ncbi_scores_and_coordinates()
     let seg = SegParams::default();
     let mut boundary = StageDBoundaryTrace::default();
     let results = run_local_search(
-        &queries,
-        &subject_slices(&subjects),
+        &slices_of(&queries),
+        &slices_of(&subjects),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: Some(&seg),
@@ -748,8 +749,8 @@ fn code32_local_path_matches_cli_calibrated_api_oracle() {
     let subjects = vec![read("subject_code32.fna")];
     let seg = SegParams::default();
     let results = run_local_mode2_sum_stats(
-        &queries,
-        &subject_slices(&subjects),
+        &slices_of(&queries),
+        &slices_of(&subjects),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: Some(&seg),
@@ -847,8 +848,8 @@ fn ordinary_traceback_controls_match_local_ncbi_full_precision_fields() {
         let subject_sequences: Vec<_> = subjects.iter().map(|(_, seq)| seq.clone()).collect();
         let seg = SegParams::default();
         let results = run_local_mode0_no_sum_stats(
-            &query_sequences,
-            &subject_slices(&subject_sequences),
+            &slices_of(&query_sequences),
+            &slices_of(&subject_sequences),
             LocalStageDProfile {
                 max_intron_length: 0,
                 seg: Some(&seg),
@@ -1060,8 +1061,8 @@ fn remaining_five_local_fixture_families_match_ncbi_stage_d() {
             };
             let mut boundary = StageDBoundaryTrace::default();
             let results = run_local_search(
-                &query_sequences,
-                &subject_slices(&subject_sequences),
+                &slices_of(&query_sequences),
+                &slices_of(&subject_sequences),
                 profile,
                 if mode == 2 {
                     BlastCompoAdjustMode::CompositionMatrixAdjust
@@ -1296,7 +1297,7 @@ fn four_generated_stage_c_chunk_families_match_ncbi_stage_d() {
             };
             let mut boundary = StageDBoundaryTrace::default();
             let results = run_local_search(
-                std::slice::from_ref(&query),
+                &[query.as_slice()],
                 &[subject.as_slice()],
                 profile,
                 if mode == 2 {
@@ -1474,7 +1475,7 @@ fn long_multi_query_local_stage_d_matches_ncbi() {
     assert_eq!(subject.len(), 15_000_962);
     let mut boundary = StageDBoundaryTrace::default();
     let results = run_local_search(
-        &queries,
+        &slices_of(&queries),
         &[subject.as_slice()],
         LocalStageDProfile {
             max_intron_length: 0,
@@ -1627,8 +1628,8 @@ fn alternate_blosum45_word2_local_stage_d_matches_ncbi() {
     let subject_sequences: Vec<_> = subjects.iter().map(|(_, seq)| seq.clone()).collect();
     let mut boundary = StageDBoundaryTrace::default();
     let results = run_local_search(
-        &query_sequences,
-        &subject_slices(&subject_sequences),
+        &slices_of(&query_sequences),
+        &slices_of(&subject_sequences),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: None,
@@ -1828,8 +1829,8 @@ fn independent_composition_and_sum_stats_options_match_ncbi() {
         };
         let mut boundary = StageDBoundaryTrace::default();
         let result = run_local_search(
-            &query_sequences,
-            &subject_slices(&subject_sequences),
+            &slices_of(&query_sequences),
+            &slices_of(&subject_sequences),
             profile,
             if mode == 2 {
                 BlastCompoAdjustMode::CompositionMatrixAdjust
@@ -2033,8 +2034,8 @@ fn six_masking_fixtures_match_both_local_stage_d_option_paths() {
             };
             let mut boundary = StageDBoundaryTrace::default();
             let results = run_local_search(
-                &queries,
-                &subject_slices(&subjects),
+                &slices_of(&queries),
+                &slices_of(&subjects),
                 profile,
                 if mode == 2 {
                     BlastCompoAdjustMode::CompositionMatrixAdjust
@@ -2179,8 +2180,8 @@ fn all_27_codes_and_code1_controls_match_local_ncbi_result_traces() {
         for (selected, label) in [(1, "control"), (code, "selected")] {
             let mut boundary = StageDBoundaryTrace::default();
             let results = run_local_search(
-                &queries,
-                &subject_slices(&subjects),
+                &slices_of(&queries),
+                &slices_of(&subjects),
                 LocalStageDProfile {
                     max_intron_length: 0,
                     seg: Some(&seg),
@@ -2491,8 +2492,8 @@ fn broad_112_subject_results_keep_every_ncbi_report_payload() {
     let subjects = read_fasta("subjects.fna");
     let seg = SegParams::default();
     let results = run_local_mode2_sum_stats(
-        &queries,
-        &subject_slices(&subjects),
+        &slices_of(&queries),
+        &slices_of(&subjects),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: Some(&seg),
@@ -2684,8 +2685,8 @@ fn thirteen_subject_and_hard_seg_local_results_match_exact_ncbi_heap_fields() {
         let subject_sequences: Vec<_> = subjects.iter().map(|(_, seq)| seq.clone()).collect();
         let seg = SegParams::default();
         let results = run_local_mode2_sum_stats(
-            &query_sequences,
-            &subject_slices(&subject_sequences),
+            &slices_of(&query_sequences),
+            &slices_of(&subject_sequences),
             LocalStageDProfile {
                 max_intron_length: 0,
                 seg: Some(&seg),
@@ -2805,8 +2806,8 @@ fn natural_evalue_sort_moves_the_owned_kappa_payload() {
     let queries = read_fasta("query.faa");
     let subjects = read_fasta("evalue_subjects.fna");
     let results = run_local_mode2_sum_stats(
-        &queries,
-        &subject_slices(&subjects),
+        &slices_of(&queries),
+        &slices_of(&subjects),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: None,
@@ -2907,8 +2908,8 @@ fn natural_postredo_containment_keeps_surviving_script_and_report_fields() {
     let queries = vec![read("containment_query.faa")];
     let subjects = vec![read("containment_subject.fna")];
     let results = run_local_mode2_sum_stats(
-        &queries,
-        &subject_slices(&subjects),
+        &slices_of(&queries),
+        &slices_of(&subjects),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: None,
@@ -3028,8 +3029,8 @@ fn natural_composition_heap_replacement_keeps_new_hsp_payloads() {
     let queries = read_fasta("query.faa");
     let subjects = read_fasta("heap_subjects.fna");
     let results = run_local_mode2_sum_stats(
-        &queries,
-        &subject_slices(&subjects),
+        &slices_of(&queries),
+        &slices_of(&subjects),
         LocalStageDProfile {
             max_intron_length: 0,
             seg: None,
@@ -3117,7 +3118,7 @@ fn x_chunk_budget_is_the_slice_over_four_times_the_threads() {
     ] {
         let subjects: Vec<Vec<u8>> = lengths.iter().map(|&n| vec![b'A'; n]).collect();
         assert_eq!(
-            x_subject_file_size(SubjectLetters::Records(&subject_slices(&subjects))),
+            x_subject_file_size(SubjectLetters::Records(&slices_of(&subjects))),
             size,
             "{lengths:?}"
         );
@@ -3154,7 +3155,7 @@ fn x_chunks_hold_consecutive_subjects_within_the_budget() {
     ] {
         assert_eq!(
             x_oid_chunk_end(
-                SubjectLetters::Records(&subject_slices(&set(lengths))),
+                SubjectLetters::Records(&slices_of(&set(lengths))),
                 begin,
                 bases
             ),
@@ -3165,7 +3166,7 @@ fn x_chunks_hold_consecutive_subjects_within_the_budget() {
     // `x_all_chunks` takes every chunk from the first subject on, in OID order.
     let subjects = set(&[50, 5, 5, 5, 5, 50, 5]);
     assert_eq!(
-        x_all_chunks(SubjectLetters::Records(&subject_slices(&subjects)), 12),
+        x_all_chunks(SubjectLetters::Records(&slices_of(&subjects)), 12),
         [0..1, 1..3, 3..5, 5..6, 6..7]
     );
     assert!(x_all_chunks(SubjectLetters::Records(&[]), 12).is_empty());
@@ -3174,10 +3175,10 @@ fn x_chunks_hold_consecutive_subjects_within_the_budget() {
     let subjects = set(&[1_000; 240]);
     let bases = x_oid_chunk_bases(
         4,
-        x_subject_file_size(SubjectLetters::Records(&subject_slices(&subjects))),
+        x_subject_file_size(SubjectLetters::Records(&slices_of(&subjects))),
     );
     assert_eq!(bases, 3_751);
-    let all = x_all_chunks(SubjectLetters::Records(&subject_slices(&subjects)), bases);
+    let all = x_all_chunks(SubjectLetters::Records(&slices_of(&subjects)), bases);
     assert_eq!(all.len(), 80);
     assert_eq!(all[..2], [0..3, 3..6]);
     assert_eq!(all[79], 237..240);
@@ -3191,7 +3192,7 @@ fn x_chunks_hold_consecutive_subjects_within_the_budget() {
 fn x_chunk_cut_gives_the_chunks_of_each_first_subject() {
     let reference = |lengths: &[usize], bases: u64| -> Vec<u32> {
         let records: Vec<Vec<u8>> = lengths.iter().map(|&n| vec![b'A'; n]).collect();
-        let slices = subject_slices(&records);
+        let slices = slices_of(&records);
         let subjects = SubjectLetters::Records(&slices);
         let mut ends = Vec::new();
         let mut start = 0;
@@ -3275,7 +3276,7 @@ fn x_chunk_cut_gives_the_chunks_of_each_first_subject() {
 #[test]
 fn x_search_batches_takes_the_batches_whatever_their_number() {
     // Test protein: made from the first residues of E. coli AsnA (RefSeq NP_418200.1) and other letters.
-    let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec(); 4];
+    let queries = vec![&b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ"[..]; 4];
     let subjects: Vec<Vec<u8>> = (0..2usize)
         .map(|n| {
             (0..3_000usize)
@@ -3311,7 +3312,7 @@ fn x_search_batches_takes_the_batches_whatever_their_number() {
     ] {
         let searched = x_search_batches(
             &queries,
-            SubjectLetters::Records(&subject_slices(&subjects)),
+            SubjectLetters::Records(&slices_of(&subjects)),
             ranges.clone(),
             profile,
             BlastCompoAdjustMode::CompositionMatrixAdjust,
@@ -3325,7 +3326,7 @@ fn x_search_batches_takes_the_batches_whatever_their_number() {
             let (reference, reference_parameters, _, reference_validity) =
                 run_local_for_report_threads(
                     &queries[range.clone()],
-                    SubjectLetters::Records(&subject_slices(&subjects)),
+                    SubjectLetters::Records(&slices_of(&subjects)),
                     profile(range.clone()),
                     BlastCompoAdjustMode::CompositionMatrixAdjust,
                     true,
@@ -3352,7 +3353,7 @@ fn x_search_batches_takes_the_batches_whatever_their_number() {
 #[cfg(feature = "parallel")]
 #[test]
 fn x_search_batches_side_by_side_gives_each_batch_its_report() {
-    let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec(); 4];
+    let queries = vec![&b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ"[..]; 4];
     let subjects: Vec<Vec<u8>> = (0..5usize)
         .map(|n| {
             (0..3_000usize)
@@ -3369,7 +3370,7 @@ fn x_search_batches_side_by_side_gives_each_batch_its_report() {
         )
     );
     assert!(
-        x_searched_side_by_side(SubjectLetters::Records(&subject_slices(&subjects)), 4, 2)
+        x_searched_side_by_side(SubjectLetters::Records(&slices_of(&subjects)), 4, 2)
             || !x_tbn_batch_rule()
     );
     assert_eq!(
@@ -3399,7 +3400,7 @@ fn x_search_batches_side_by_side_gives_each_batch_its_report() {
     let ranges = vec![0..1, 1..2, 2..3, 3..4];
     let searched = x_search_batches(
         &queries,
-        SubjectLetters::Records(&subject_slices(&subjects)),
+        SubjectLetters::Records(&slices_of(&subjects)),
         ranges.clone(),
         profile,
         BlastCompoAdjustMode::CompositionMatrixAdjust,
@@ -3420,7 +3421,7 @@ fn x_search_batches_side_by_side_gives_each_batch_its_report() {
         let (reference, reference_parameters, _, reference_validity) =
             run_local_for_report_threads(
                 &queries[range.clone()],
-                SubjectLetters::Records(&subject_slices(&subjects)),
+                SubjectLetters::Records(&slices_of(&subjects)),
                 profile(range.clone()),
                 BlastCompoAdjustMode::CompositionMatrixAdjust,
                 true,
@@ -3456,7 +3457,7 @@ fn x_plans_are_kept_for_batches_side_by_side() {
     let subjects: Vec<Vec<u8>> = (0..100usize)
         .map(|n| (0..3_000usize).map(|i| b"ACGT"[(i * 7 + n) % 4]).collect())
         .collect();
-    let slices = subject_slices(&subjects);
+    let slices = slices_of(&subjects);
     let side_by_side = |batches, threads| {
         x_searched_side_by_side(SubjectLetters::Records(&slices), batches, threads)
     };
@@ -3712,7 +3713,7 @@ fn a_panicking_redo_match_propagates_and_the_pool_stays_usable() {
 #[test]
 fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
     use crate::algorithm::tblastn::x_subject_translate::{x_kept_frames, x_reuse_frame};
-    let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec()];
+    let queries = vec![&b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ"[..]];
     let subjects: Vec<Vec<u8>> = (0..40usize)
         .map(|n| {
             (0..300usize)
@@ -3740,7 +3741,7 @@ fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
         fetch_excluded: None,
         query_cov_hsp_perc: 0.0,
     };
-    let slices = subject_slices(&subjects);
+    let slices = slices_of(&subjects);
     // The serial loop: one thread.
     std::thread::scope(|scope| {
         scope.spawn(|| {

@@ -115,7 +115,7 @@ fn initial_tabular_oracle_bytes() {
     };
     let queries = read(query_path, "Query_", true);
     let subjects = read(full_subject_path, "Subject_", false);
-    let query_seqs: Vec<_> = queries.iter().map(|record| record.seq().to_vec()).collect();
+    let query_seqs: Vec<&[u8]> = queries.iter().map(|record| record.seq()).collect();
     let subject_seqs: Vec<&[u8]> = subjects.iter().map(|record| record.seq()).collect();
     let seg = SegParams::default();
     for mode in [0, 2] {

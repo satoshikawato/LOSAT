@@ -223,9 +223,9 @@ fn refused_batch_setup_error(
             queries.push(query);
         }
     }
-    let letters: Vec<Vec<u8>> = queries
+    let letters: Vec<&[u8]> = queries
         .iter()
-        .map(|&query| searched_queries[query].seq().to_vec())
+        .map(|&query| searched_queries[query].seq())
         .collect();
     let whole: Vec<(&[u8], usize)> = queries
         .iter()
@@ -1852,7 +1852,7 @@ pub(super) fn write_first_batch_prologs(
 // mode, as the preliminary stage's).
 fn filter_final_hitlists(
     batch_results: &mut [super::stage_d_results::KappaResultHitList],
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     resolved: &ResolvedTblastnArgs,
     compo_adjust_mode: BlastCompoAdjustMode,
     sorts_results: bool,
@@ -3152,7 +3152,7 @@ fn search(
                 )
             })
             .collect();
-        let query_seqs: Vec<_> = queries.iter().map(|record| record.seq().to_vec()).collect();
+        let query_seqs: Vec<_> = queries.iter().map(|record| record.seq()).collect();
         let seg = resolved.seg.params();
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-188:
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1417:

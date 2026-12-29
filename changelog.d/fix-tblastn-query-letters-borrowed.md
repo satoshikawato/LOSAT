@@ -1,0 +1,1 @@
+- TBLASTN: the search reads the query records' letters where the reader left them instead of a second copy of every query, so a search of many or long queries takes less memory; the reports do not change.

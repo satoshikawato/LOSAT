@@ -89,7 +89,7 @@ pub(super) struct Parts {
     /// Boxed: a search's parts move by value.
     pssm_query: Option<Box<FastaRecord>>,
     /// The search messages of the queries, in the order of the events: `q_idx` counts the
-    /// searched queries until the search ends (`query_messages`).
+    /// searched queries until the search ends (`take_messages`).
     messages: Vec<QueryMessage>,
 }
 
@@ -104,7 +104,7 @@ pub(super) struct Finished {
     pub(super) query_stats: Vec<Option<QueryStats>>,
     /// By query record of the inputs: its rounds.
     pub(super) rounds: Vec<QueryRounds>,
-    /// The search messages, by query record of the inputs and round (`Parts::query_messages`).
+    /// The search messages, by query record of the inputs and round (`Parts::take_messages`).
     pub(super) query_messages: Vec<QueryMessage>,
 }
 
@@ -179,7 +179,7 @@ impl Parts {
     /// The search messages received so far, by query record of the inputs (`ordinals`, as
     /// `finish`'s) and round, those of one query and round in the order of its warning. Also those
     /// of a search that ended before its results.
-    pub(super) fn query_messages(&mut self, ordinals: Option<&[usize]>) -> Vec<QueryMessage> {
+    pub(super) fn take_messages(&mut self, ordinals: Option<&[usize]>) -> Vec<QueryMessage> {
         let mut messages = std::mem::take(&mut self.messages);
         for message in &mut messages {
             message.q_idx = query_ordinal(ordinals, message.q_idx);
@@ -286,7 +286,7 @@ impl Parts {
                 self.parts.len()
             ));
         }
-        let query_messages = self.query_messages(ordinals);
+        let query_messages = self.take_messages(ordinals);
         let inputs = match (&self.pssm_query, inputs.query_file) {
             (Some(query), Some(_)) => Inputs {
                 query: std::slice::from_ref(&**query),

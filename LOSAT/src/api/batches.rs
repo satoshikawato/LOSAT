@@ -813,13 +813,13 @@ impl Batches<'_> {
             Err(error) => {
                 // What the batch wrote before its error (`Batches::failed_diagnostics`).
                 self.failed_diagnostics = bytes;
-                let messages = observer.parts.query_messages(ordinals.as_deref());
+                let messages = observer.parts.take_messages(ordinals.as_deref());
                 self.failed_query_messages = in_the_inputs(messages, range.start);
                 return Err(self.log.failed(&error));
             }
         };
         if ended == RunEnd::WithoutPost {
-            let messages = observer.parts.query_messages(ordinals.as_deref());
+            let messages = observer.parts.take_messages(ordinals.as_deref());
             let messages = in_the_inputs(messages, range.start);
             return Ok((Batch::ended(range, messages, bytes), true));
         }

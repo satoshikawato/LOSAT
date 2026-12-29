@@ -2249,7 +2249,7 @@ pub fn run_collect_written(
             .collect();
         let query_messages = searched.first_mut().map_or_else(Vec::new, |first| {
             let ordinals = first.ordinals.as_deref();
-            first.recorder.parts.query_messages(ordinals)
+            first.recorder.parts.take_messages(ordinals)
         });
         for (group, done) in groups.iter().zip(searched) {
             for (&position, writer) in group.iter().zip(done.writers) {

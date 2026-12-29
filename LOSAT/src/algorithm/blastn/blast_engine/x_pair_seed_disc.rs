@@ -59,7 +59,7 @@ use crate::algorithm::blastn::disc_lookup::{
     choose_disc_scan_subject, disc_word_scan_subject_until,
 };
 use crate::algorithm::blastn::lookup::x_dc_csr::{Csr, Ring};
-use crate::algorithm::blastn::lookup::{DiscTemplates, XHeadFifo};
+use crate::algorithm::blastn::lookup::{DiscTemplates, TwoStageLookup, XHeadFifo};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -301,9 +301,8 @@ fn in_scope_array(x: &Inputs<'_>) -> bool {
 /// Phase 1 for one strip: the discontiguous scan kernel `scan_subject_disc_words_with_ranges`
 /// picks (`choose_disc_scan_subject`), from `job.start` to `job.end` (stride 1); every word's
 /// first-template chain, then its second-template chain, as `on_word` of
-/// `two_stage_scan::scan_two_stage_lookup` walks them; every pair
-/// through `seed_of_pair`, into `out` (a list, or with LOSAT_X_DCSEEDLEAN the strip's
-/// partitions' lists).
+/// `two_stage_scan::scan_two_stage_lookup` walks them; every pair's seed (`seed_of_pair`'s, by
+/// `DcPairs`) into `out` (a list, or with LOSAT_X_DCSEEDLEAN the strip's partitions' lists).
 fn scan_strip_disc<O: SeedOut>(x: &Inputs<'_>, disc: &DiscTemplates, job: &StripJob, out: &mut O) {
     scan_strip_disc_from::<O, false>(x, disc, job, Resume::at(job.start), out);
 }
@@ -327,12 +326,12 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
     let two_stage = x.two_stage;
     // (the presence vector by value: `lookup::XPvView`)
     let pv_view = two_stage.x_pv_view();
-    let s_range = job.s_range;
+    let pairs = DcPairs::new(x, job.s_range);
     let kind = choose_disc_scan_subject(disc.template_type, disc.two_templates);
     let cut = Cut::new(&from);
     let start = from.s;
     let mut emit = |(s_off, index, index2): (i32, u32, Option<u32>)| {
-        x_disc_word_pairs::<O, PIECE>(x, &cut, s_range, s_off, index, index2, out);
+        x_disc_word_pairs::<O, PIECE>(two_stage, &pairs, &cut, s_off, index, index2, out);
     };
     let mut fifo: XHeadFifo<(i32, u32, Option<u32>)> = XHeadFifo::new();
     disc_word_scan_subject_until(
@@ -377,25 +376,35 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
 /// (`MB_ACCESS_HITS2`, above `scan_strip_disc`).
 #[inline(never)]
 fn x_disc_word_pairs<O: SeedOut, const PIECE: bool>(
-    x: &Inputs<'_>,
+    two_stage: &TwoStageLookup,
+    pairs: &DcPairs<'_>,
     cut: &Cut,
-    s_range: usize,
     s_off: i32,
     index: u32,
     index2: Option<u32>,
     out: &mut O,
 ) {
-    let two_stage = x.two_stage;
     let kmer_start = s_off as usize;
     // (where a resumed word's walk starts, and whether its first chain is passed over)
     let (node, second) = if PIECE { cut.chain_start() } else { (0, false) };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
+    // (the subject's half of the bounds test, the same for every pair of the word)
+    if pairs.word_ends_after_range(kmer_start) {
+        return;
+    }
+    let seed = |q_off_1: u32, out: &mut O| {
+        let context = |index: &QueryContextIndex, q_off0: usize| index.context_for_offset(q_off0);
+        if let Some(seed) = pairs.seed(q_off_1, kmer_start as u32, context) {
+            out.push(seed);
+        }
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
     let mut pair = |q_off_1: u32| {
         if q_off_1 != 0 {
             if PIECE && !cut.take(kmer_start, q_off_1, false, out) {
                 return;
             }
-            seed_of_pair(x, q_off_1 as usize - 1, kmer_start, s_range, out);
+            seed(q_off_1, out);
         }
     };
     if !PIECE {
@@ -409,7 +418,7 @@ fn x_disc_word_pairs<O: SeedOut, const PIECE: bool>(
             if PIECE && !cut.take(kmer_start, q_off_1, true, out) {
                 return;
             }
-            seed_of_pair(x, q_off_1 as usize - 1, kmer_start, s_range, out);
+            seed(q_off_1, out);
         };
         if PIECE {
             let node2 = if second { node } else { 0 };
@@ -713,21 +722,21 @@ fn x_csr_run_ref<O: SeedOut>(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1106-1144
-/// EXPERIMENT (LOSAT_X_DCEMITHOIST): `seed_of_pair` for the pairs of a strip of a discontiguous
-/// table laid out as CSR, with what it reads for every pair read once per strip. For a pair
-/// (`q_off_1`, `kmer_start`) of the strip it gives `seed_of_pair`'s seed, or none where that drops
-/// the pair:
+/// `seed_of_pair` for the pairs of a strip of a discontiguous table (its chains, `x_disc_word_pairs`,
+/// or EXPERIMENT (LOSAT_X_DCEMITHOIST) its CSR layout, `run_with`), with what it reads for every pair
+/// read once per strip. For a pair (`q_off_1`, `kmer_start`) of the strip it gives `seed_of_pair`'s
+/// seed, or none where that drops the pair:
 /// - `word` is `lut_word_length` and `word_length` at once: both are the template's length for a
 ///   table with templates (`TwoStageLookup::lut_word_length`, `word_length`), and the strips scan
-///   only such a table (`x.two_stage.disc()`, whose CSR this is); so `seed_of_pair`'s word extension
+///   only such a table (`x.two_stage.disc()`); so `seed_of_pair`'s word extension
 ///   (`word_length > lut_word_length`) never runs, and the seed is the pair itself (`q_off0`,
 ///   `kmer_start`), as there. `new` checks the two lengths once.
 /// - the bounds test is `seed_of_pair`'s `||` of two tests without side effects; the subject's
 ///   (`kmer_start + word > s_range`) depends on the word alone and is made once per word, before any
-///   pair of it (`run_with`).
-/// - the context is `context_for_offset`'s (`QueryContextIndex::x_context_with` with the form made
-///   once per strip: the same answer for every offset), and `contexts[context]` is read with the
-///   same checked indexing as `seed_of_pair`.
+///   pair of it (`word_ends_after_range`).
+/// - the context is `context_for_offset`'s (on the CSR layout `QueryContextIndex::x_context_with` with
+///   the form made once per strip: the same answer for every offset), and `contexts[context]` is
+///   read with the same checked indexing as `seed_of_pair`.
 /// - `s_range as u32` is made once per strip.
 #[derive(Clone, Copy)]
 struct DcPairs<'a> {
@@ -775,40 +784,52 @@ impl<'a> DcPairs<'a> {
     ) {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
         // (the subject's half of the bounds test, the same for every pair of the word)
-        if kmer_start + self.word > self.s_range as usize {
+        if self.word_ends_after_range(kmer_start) {
             return;
         }
         self.seeds(form, run, kmer_start, out);
     }
 
+    /// The subject's half of `seed_of_pair`'s bounds test, for every pair of the word at `kmer_start`.
+    #[inline(always)]
+    fn word_ends_after_range(&self, kmer_start: usize) -> bool {
+        kmer_start + self.word > self.s_range as usize
+    }
+
     /// `run_with` after the subject's bound.
     #[inline(always)]
     fn seeds<G: XCtxGet, O: SeedOut>(self, form: &G, run: &[u32], kmer_start: usize, out: &mut O) {
-        let DcPairs {
-            word,
-            s_range,
-            contexts,
-            index,
-            ..
-        } = self;
         let s = kmer_start as u32;
         out.x_push_run(run, |q_off_1| {
-            let q_off0 = q_off_1 as usize - 1;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
-            let context_idx = index.x_context_with(form, q_off0);
-            let ctx = &contexts[context_idx];
-            let q_context_start = ctx.query_offset as usize;
-            let q_context_end = q_context_start + ctx.len;
-            if q_off0 + word > q_context_end {
-                return None;
-            }
-            Some(Seed {
-                context: context_idx as u32,
-                q: q_off0 as u32,
-                s,
-                s_range,
+            self.seed(q_off_1, s, |index, q_off0| {
+                index.x_context_with(form, q_off0)
             })
         });
+    }
+
+    /// The seed of the pair (`q_off_1`, `s`), of a word within the subject's bound, with the context
+    /// that `context` finds for the pair's query offset in the context index.
+    #[inline(always)]
+    fn seed(
+        &self,
+        q_off_1: u32,
+        s: u32,
+        context: impl FnOnce(&QueryContextIndex, usize) -> usize,
+    ) -> Option<Seed> {
+        let q_off0 = q_off_1 as usize - 1;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
+        let context_idx = context(self.index, q_off0);
+        let ctx = &self.contexts[context_idx];
+        let q_context_end = ctx.query_offset as usize + ctx.len;
+        if q_off0 + self.word > q_context_end {
+            return None;
+        }
+        Some(Seed {
+            context: context_idx as u32,
+            q: q_off0 as u32,
+            s,
+            s_range: self.s_range,
+        })
     }
 }
 

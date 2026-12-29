@@ -482,61 +482,142 @@ fn make_profiles(dir: &Path, volume: usize, kinds: &str, first: usize) {
 const PROFILE_ZERO: &str = "GGGDDGGGKGGSS";
 const PROFILE_ALIGNED: &str = "HCDWNNHCWKDEHC";
 
-// rpsblast and rpstblastn open the volumes anew for each batch, so the title posts in each batch
-// that meets it, and read the ids of each volume's subjects before the volumes are merged. NCBI's
-// counts (its 2.17.0 on 2026-12-30, on the databases of its makeprofiledb).
-#[test]
-fn a_profile_with_score_0_alone_posts_its_title_in_each_batch() {
-    let zero = [PROFILE_ZERO; 2];
-    let mixed = [PROFILE_ZERO, PROFILE_ALIGNED, PROFILE_ZERO];
-    let cases: [(&str, &[&str], &[&str], [&[&str]; 2]); 2] = [
-        ("one", &["mza"], &zero, [&[], &["Q1 p0", "Q2 p0"]]),
-        (
-            "two",
-            &["mz", "ya"],
-            &mixed,
-            [&["Q2 p3"], &["Q1 p0", "Q2 p3", "Q3 p0"]],
-        ),
-    ];
-    for (name, volumes, queries, rows) in cases {
+/// A search of the profile volumes `volumes` ([`make_profiles`]), named by an alias file with the
+/// lines `ranges`.
+struct Profiles {
+    volumes: &'static [&'static str],
+    ranges: &'static str,
+    options: &'static [&'static str],
+    queries: &'static [&'static str],
+    /// The title that posts twice.
+    title: &'static str,
+    /// The rows of rpsblast and of rpstblastn (`None`: not run).
+    rows: [Option<&'static [&'static str]>; 2],
+}
+
+impl Profiles {
+    /// Checks NCBI's rows and posts; with `headers` false, its error of the first volume's title
+    /// file, which is not there.
+    fn check(&self, name: &str, headers: bool) {
         let dir =
             std::env::temp_dir().join(format!("losat-score0-rps-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut first = 0;
-        for (volume, kinds) in volumes.iter().enumerate() {
+        let (mut first, mut list) = (0, String::new());
+        for (volume, kinds) in self.volumes.iter().enumerate() {
             make_profiles(&dir, volume, kinds, first);
             first += kinds.len();
+            list.push_str(&format!(" v{volume}"));
         }
-        let db = if volumes.len() == 1 {
-            dir.join("v0")
-        } else {
-            std::fs::write(dir.join("s.pal"), "TITLE t\nDBLIST v0 v1\n").unwrap();
-            dir.join("s")
-        };
-        for (program, rows) in ["rpsblast", "rpstblastn"].into_iter().zip(rows) {
+        let alias = format!("TITLE t\nDBLIST{list}\n{}\n", self.ranges);
+        std::fs::write(dir.join("s.pal"), alias).unwrap();
+        if !headers {
+            std::fs::remove_file(dir.join("v0.phr")).unwrap();
+        }
+        let db = dir.join("s");
+        for (program, rows) in ["rpsblast", "rpstblastn"].into_iter().zip(self.rows) {
+            let Some(rows) = rows else {
+                continue;
+            };
             let translated = program == "rpstblastn";
+            let letters = |query: &&str| match translated {
+                true => codons(query),
+                false => query.to_string(),
+            };
             let case = Case {
                 program,
-                options: &["-evalue", "1e6", "-seg", "no"],
+                options: self.options,
                 outfmt: "6",
                 environment: &[],
                 subjects: Vec::new(),
-                queries: (queries.iter())
-                    .map(|query| {
-                        if translated {
-                            codons(query)
-                        } else {
-                            query.to_string()
-                        }
-                    })
-                    .collect(),
+                queries: self.queries.iter().map(letters).collect(),
             };
             let query = case.write_queries(&dir);
-            let posts = (2, 17, "x1 Q?QZ a");
-            case.check_search(name, (&query, db.as_os_str()), rows, posts, None);
+            if headers {
+                let posts = (2, 17, self.title);
+                case.check_search(name, (&query, db.as_os_str()), rows, posts, None);
+                continue;
+            }
+            let output = case.search(&query, db.as_os_str());
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{name}: {stderr}");
+            assert!(stderr.contains("v0.phr) not found."), "{name}: {stderr}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+const RPS: &[&str] = &["-evalue", "1e6", "-seg", "no"];
+
+// rpsblast and rpstblastn open the volumes anew for each batch, so the title posts in each batch
+// that meets it, and read the ids of each volume's subjects before the volumes are merged. NCBI's
+// counts, here and below (its 2.17.0 on 2026-12-30, on the databases of its makeprofiledb).
+#[test]
+fn a_profile_with_score_0_alone_posts_its_title_in_each_batch() {
+    Profiles {
+        volumes: &["mza"],
+        ranges: "",
+        options: RPS,
+        queries: &[PROFILE_ZERO, PROFILE_ZERO],
+        title: "x1 Q?QZ a",
+        rows: [Some(&[]), Some(&["Q1 p0", "Q2 p0"])],
+    }
+    .check("one", true);
+    Profiles {
+        volumes: &["mz", "ya"],
+        ranges: "",
+        options: RPS,
+        queries: &[PROFILE_ZERO, PROFILE_ALIGNED, PROFILE_ZERO],
+        title: "x1 Q?QZ a",
+        rows: [Some(&["Q2 p3"]), Some(&["Q1 p0", "Q2 p3", "Q3 p0"])],
+    }
+    .check("two", true);
+}
+
+// NCBI reads the header of such a profile also where the alias file's range leaves it out.
+// (rpstblastn is not run over the first: it aligns a profile out of the range there, where NCBI
+// crashes and LOSAT refuses.)
+#[test]
+fn a_profile_out_of_the_range_with_score_0_alone_posts_its_title() {
+    let first = Profiles {
+        volumes: &["mza"],
+        ranges: "FIRST_OID 3",
+        options: RPS,
+        queries: &[PROFILE_ZERO, PROFILE_ZERO],
+        title: "x1 Q?QZ a",
+        rows: [Some(&[]), None],
+    };
+    first.check("first", true);
+    first.check("first-nophr", false);
+    Profiles {
+        volumes: &["ya", "mz"],
+        ranges: "LAST_OID 3",
+        title: "x3 Q?QZ a",
+        rows: [Some(&[]), Some(&["Q1 p2", "Q2 p2"])],
+        ..first
+    }
+    .check("last", true);
+}
+
+// No report shows such a profile, so a query with its id does not stop the run.
+#[test]
+fn a_profile_with_score_0_alone_may_have_the_id_of_a_query() {
+    Profiles {
+        volumes: &["mz", "ya"],
+        ranges: "",
+        options: &[
+            "-evalue",
+            "1e6",
+            "-seg",
+            "no",
+            "-parse_deflines",
+            "-query_loc",
+            "1-13",
+        ],
+        queries: &[">lcl|p2\nGGGDDGGGKGGSS\n", ">lcl|p1\nGGGDDGGGKGGSS\n"],
+        title: "x1 Q?QZ a",
+        rows: [Some(&[]), None],
+    }
+    .check("ids", true);
 }
 
 /// BLASTN in two batches: Q1 meets x1 and aligns x257, whose loads take the slot of x1's record,

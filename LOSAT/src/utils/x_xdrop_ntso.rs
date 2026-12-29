@@ -33,6 +33,9 @@
 
 #![allow(clippy::too_many_arguments)]
 
+#[cfg(target_arch = "aarch64")]
+use super::x_sse_on_neon::*;
+#[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::*;
 
 type X = __m128i;
@@ -82,10 +85,18 @@ pub(crate) fn level() -> u8 {
         {
             return 0;
         }
+        #[cfg(target_arch = "aarch64")]
+        return if std::env::var_os("LOSAT_X_DPNOAVX").is_none() {
+            2
+        } else {
+            1
+        };
+        #[cfg(target_arch = "x86_64")]
         if !(is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1")) {
             return 0;
         }
         // every feature `align_avx` enables
+        #[cfg(target_arch = "x86_64")]
         if std::env::var_os("LOSAT_X_DPNOAVX").is_none()
             && is_x86_feature_detected!("avx2")
             && is_x86_feature_detected!("bmi1")
@@ -374,7 +385,10 @@ pub(crate) fn align(
     }
 }
 
-#[target_feature(enable = "avx2,bmi1,lzcnt,popcnt")]
+#[cfg_attr(
+    target_arch = "x86_64",
+    target_feature(enable = "avx2,bmi1,lzcnt,popcnt")
+)]
 unsafe fn align_avx<const REV: bool>(
     rows: &mut NtSoRows,
     query: &[u8],
@@ -403,7 +417,7 @@ unsafe fn align_avx<const REV: bool>(
     )
 }
 
-#[target_feature(enable = "ssse3,sse4.1")]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1"))]
 unsafe fn align_sse<const REV: bool>(
     rows: &mut NtSoRows,
     query: &[u8],

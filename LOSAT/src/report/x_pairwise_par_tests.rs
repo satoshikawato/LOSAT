@@ -627,7 +627,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
     let sorted = |hits: Option<u8>| {
         let sort = ReportSort { hits, hsps: None };
         let how = (false, GivenScores::NONE, SortReread::BY_SUBJECTS);
-        QueryGroup::sorted(&query_hits, &[], (joins, joins), sort, how).unwrap()
+        QueryGroup::sorted(&query_hits, &[], joins, sort, how).unwrap()
     };
     // Without a sort, and where the sort keeps 9 between them (by identity: all are 100%), the
     // copies are two hits.
@@ -664,7 +664,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
-            (joins, joins),
+            joins,
             SortReread::BY_SUBJECTS,
             reading,
             false,
@@ -672,10 +672,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         );
         let copies = if shown == 3 { [3, 4] } else { [4, 3] };
         assert_eq!(model.hits, [vec![9], copies.to_vec()], "{hits:?}");
-        assert_eq!(
-            model,
-            writer_reads(&rows, (joins, joins), reading, false, None)
-        );
+        assert_eq!(model, writer_reads(&rows, joins, reading, false, None));
     }
     // The `seq_` scores that an archive gives of the rows (`GivenScores`, by row) are what the
     // sort by identity compares: 9 comes first by them, so the copies are one hit there too.
@@ -688,7 +685,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         hsps: None,
     };
     let how = (false, given, SortReread::BY_SUBJECTS);
-    let group = QueryGroup::sorted(&query_hits, &[], (joins, joins), sort, how).unwrap();
+    let group = QueryGroup::sorted(&query_hits, &[], joins, sort, how).unwrap();
     assert_eq!(group.subject_order.len(), 2);
     assert_eq!(group.subject_order[0], 9);
     assert_eq!(group.subject_hits[&group.subject_order[1]].len(), 2);
@@ -821,13 +818,13 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
-            (matching, matching),
+            matching,
             SortReread::BY_SUBJECTS,
             reading,
             false,
             None,
         );
-        let writer = writer_reads(&rows, (matching, matching), reading, false, None);
+        let writer = writer_reads(&rows, matching, reading, false, None);
         assert_eq!(model, writer, "{reading:?}");
         model
     };
@@ -1028,34 +1025,25 @@ fn the_lines_of_a_part_load_the_subjects_of_their_first_hsps() {
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
-            (matching, matching),
+            matching,
             SortReread::BY_SUBJECTS,
             reading,
             false,
             Some(found),
         );
-        let joins = (matching, matching);
-        let writer = writer_reads(&rows, joins, reading, false, Some(found));
+        let writer = writer_reads(&rows, matching, reading, false, Some(found));
         assert_eq!(model, writer);
-        let none = |_: u32, _: u32| false;
-        // The writer joins no two sequences before a sort that are not copies of one record, and
-        // its lines are the same.
-        for joins in [
-            &matching as &dyn Fn(u32, u32) -> bool,
-            &none as &dyn Fn(u32, u32) -> bool,
-        ] {
-            let described = crate::report::pairwise::blastp_described_subjects(
-                (reading.sort, false),
-                Some(found),
-                500,
-                0,
-                &rows,
-                (joins, matching),
-            );
-            let lines = model.described.iter();
-            let lines: Vec<u32> = lines.map(|&(h, at)| model.hits[h][at] as u32).collect();
-            assert_eq!(described, lines);
-        }
+        let described = crate::report::pairwise::blastp_described_subjects(
+            (reading.sort, false),
+            Some(found),
+            500,
+            0,
+            &rows,
+            matching,
+        );
+        let lines = model.described.iter();
+        let lines: Vec<u32> = lines.map(|&(h, at)| model.hits[h][at] as u32).collect();
+        assert_eq!(described, lines);
         (model.described.clone(), model.subjects())
     };
     // `gb|X|`, another sequence, `gb|X.1|`: the second and the third are hits 1 and 2.

@@ -12518,7 +12518,11 @@ fn run_in_pool(
         });
         if let (Some(scopes), Some(letters)) = (query_scopes.as_ref(), sam_letters.next()) {
             let letters = letters || sam_letters.any(|letters| letters);
-            if let Err(refusal) = scopes.refuse_named_queries(start..end, letters) {
+            let written = batch_hit_lists.iter().enumerate().filter_map(|(at, list)| {
+                let list = list.as_ref()?;
+                (!list.hsplist_array.is_empty()).then_some(start + at)
+            });
+            if let Err(refusal) = scopes.refuse_named_queries(written, letters) {
                 write_refusal_warnings!();
                 return Err(refusal);
             }

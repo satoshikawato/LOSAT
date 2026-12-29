@@ -5515,7 +5515,7 @@ impl QueryScopes {
     /// (`writes_letters`), or whose length LOSAT does not know.
     pub(crate) fn refuse_named_queries(
         &self,
-        queries: std::ops::Range<usize>,
+        queries: impl IntoIterator<Item = usize>,
         writes_letters: bool,
     ) -> anyhow::Result<()> {
         if self.named_queries.is_empty() {

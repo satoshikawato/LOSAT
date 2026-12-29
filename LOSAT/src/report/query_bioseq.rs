@@ -113,6 +113,8 @@ struct JoinedQueries {
     /// ([`SpanHolders::shown_as_earlier`]), and whether SAM is one.
     ids_beside_sam: bool,
     shown_beside_sam: RecordParts,
+    /// Whether these reports are tables, which show one accession of a record.
+    tables_beside_sam: bool,
     sam: bool,
 }
 
@@ -1591,7 +1593,7 @@ impl FoundShown {
             Some(writers) => writers.found_parts_shown(),
             None => RecordParts::ALL,
         };
-        self.joined.sam = false;
+        (self.joined.sam, self.joined.tables_beside_sam) = (false, false);
         (self.joined.ids_beside_sam, self.joined.shown_beside_sam) = (true, RecordParts::ALL);
         if let Some(writers) = writers.filter(|_| !self.hit_records) {
             self.joined.sam = writers.writers.iter().any(FoundWriter::is_sam);
@@ -1600,6 +1602,8 @@ impl FoundShown {
                     .filter(|writer| !writer.is_sam() && !writer.leaves_queries_out())
             };
             self.joined.ids_beside_sam = beside().any(FoundWriter::shows_found_ids);
+            self.joined.tables_beside_sam =
+                beside().all(|writer| matches!(writer, FoundWriter::Table(_)));
             self.joined.shown_beside_sam = beside()
                 .map(|writer| writer.found_parts_shown(writers.program))
                 .fold(writers.found_parts_searched(), RecordParts::with);
@@ -2492,10 +2496,19 @@ impl SpanHolders {
                 like: true,
             });
         }
-        let (holder, weak) = picked.ok_or(NotNoted::NoHolder)?;
+        let shown = match picked {
+            Some((holder, weak)) => {
+                (self.shown_as_earlier(joined, (id, holder), (record, skipped)))
+                    .map(|holder| (holder, weak))
+            }
+            None if found == Some(Found::Several { weak: true }) => self
+                .shown_whichever(joined, id, (record, skipped))
+                .map(|holder| (holder, true)),
+            None => None,
+        };
+        let (holder, weak) = shown.ok_or(NotNoted::NoHolder)?;
         Ok(Picked {
-            holder: (self.shown_as_earlier(joined, holder, (record, skipped)))
-                .ok_or(NotNoted::NoHolder)?,
+            holder,
             weak,
             own_unsure: false,
             like: true,
@@ -2513,7 +2526,7 @@ impl SpanHolders {
     fn shown_as_earlier<'r>(
         &self,
         joined: &JoinedQueries,
-        holder: usize,
+        (id, holder): (&crate::seqid::model::ParsedSeqId, usize),
         (record, skipped): (
             &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
             Option<SkippedOf<'_, 'r>>,
@@ -2525,11 +2538,55 @@ impl SpanHolders {
         let (query, first) = (record(holder)?, record(earlier)?);
         let own = query.own_ids()?;
         let named = super::db_subject::forced_accession(&own.best, &own.ids);
-        let alike = accessions_of(query) == accessions_of(first)
+        let one_accession = || {
+            let of_first = first.own_ids()?;
+            let sam_accession = |of: &BelievedIds| {
+                let id = super::db_subject::forced_accession(id, &of.ids).textseq()?;
+                Some((id.accession.as_ref()?.to_ascii_uppercase(), id.version))
+            };
+            let alike = own.tabular[1..] == of_first.tabular[1..]
+                && (!joined.sam || sam_accession(own) == sam_accession(of_first));
+            Some(alike)
+        };
+        let alike = (accessions_of(query) == accessions_of(first)
+            || joined.tables_beside_sam && one_accession() == Some(true))
             && !joined.ids_beside_sam
             && joined.shown_beside_sam.within(query.own_like(first))
             && (!joined.sam || *named == own.best);
         alike.then_some(earlier)
+    }
+
+    /// The query that the reports show for the reported id `id` by whichever NCBI's walk ends at
+    /// (its order follows the addresses of the handles) of the queries that the id matches weakly:
+    /// where all are read as one query and shown as it ([`Self::shown_as_earlier`]).
+    fn shown_whichever<'r>(
+        &self,
+        joined: &JoinedQueries,
+        id: &crate::seqid::model::ParsedSeqId,
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            Option<SkippedOf<'_, 'r>>,
+        ),
+    ) -> Option<usize> {
+        if joined.queries.is_empty() {
+            return None;
+        }
+        let mut shown = None;
+        for &holder in &self.holders {
+            let query = holder_record(holder, self.first, record, skipped)?;
+            let matches = |held| crate::seqid::relation::weak_match_holds(id, held);
+            if !query.scope_ids().iter().any(matches) {
+                continue;
+            }
+            let as_shown = match query.reads_as_earlier() {
+                true => self.shown_as_earlier(joined, (id, holder), (record, skipped))?,
+                false => holder,
+            };
+            if *shown.get_or_insert(as_shown) != as_shown {
+                return None;
+            }
+        }
+        shown
     }
 
     /// The earlier query of the queries with an own key of the reported id `id`, where all others

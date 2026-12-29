@@ -1548,6 +1548,140 @@ fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {
     }
 }
 
+// No NCBI counterpart (NCBI opens its database once a run): a search in blocks of one query
+// (`LOSAT_X_BPQBLOCK`) of the database that the call's searches before have read (`api::held`), as
+// `api::run` makes for formats of two hit list sizes, writes the bytes, the posts and the error of
+// a search that opens the database itself. What the blocks keep from block to block starts again
+// with each search (`seqdb::held`, `BlastpDatabase::begin_own_fields`): the released header blobs,
+// which decide the title posts (803.7), and the warning of a UTF8String title once a run (803.10);
+// also after a search that fails in a later block (the prefetch of `f3` and of `u4`, after the
+// report of `g1`).
+#[test]
+fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
+    use crate::api::held::HeldDatabases;
+    let test = "a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening";
+    let sides = super::support::temp_path("held_blocks");
+    let vars = [
+        ("BATCH_SIZE", "1"),
+        ("LOSAT_X_BPQBLOCK", "1"),
+        ("LOSAT_X_REACH", sides.to_str().unwrap()),
+    ];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        std::fs::remove_dir_all(&sides).unwrap();
+        return;
+    }
+    let g: &[u8] =
+        b"MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLH\
+        MSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
+    let f: &[u8] =
+        b"MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSAL\
+        SDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR";
+    let u: &[u8] =
+        b"CFNKPDIMGHQNASQQWTCNQRLIYDMMFPYWDRQCFYQAWTSMSRYIFVGNPAVKTCVRKVRHFYKVALDRGMIWIRNMTAKSW\
+        PLQKGQCMQENRSRSYGRATHGHCDEIENFTTYIL";
+    let fails = TempFasta::new("held_blocks_fails.faa", &[("g1", g), ("f3", f), ("u4", u)]);
+    let last_fails = TempFasta::new("held_blocks_last_fails.faa", &[("g1", g), ("u4", u)]);
+    let ends = TempFasta::new("held_blocks_ends.faa", &[("g1", g), ("g2", g)]);
+    let hd = queries_of("tests/db_search/t5/hd_q.faa", 1).swap_remove(1);
+    let utf8 = TempFasta::new(
+        "held_blocks_utf8.faa",
+        &[("h1", hd.seq()), ("h2", hd.seq())],
+    );
+    let [fails, last_fails, ends, utf8] =
+        [&fails, &last_fails, &ends, &utf8].map(|file| file.0.to_str().unwrap());
+    let keep = "tests/db_search/tchar/tc_qkeep.faa";
+    let three =
+        "tests/db_search/multidb/pa tests/db_search/ids/noacc_v5 tests/db_search/t5/pdo5_same";
+    // (the database, the searches of the call: the queries, the format, whether the search ends
+    // well, a text that it posts)
+    type Search<'a> = (&'a str, &'a str, bool, &'a str);
+    let cases: [(&str, &[Search<'_>]); 3] = [
+        (
+            "tests/db_search/tchar/tc_big_p",
+            &[
+                (keep, "6", true, "(803.7)"),
+                (keep, "0", true, "(803.7)"),
+                (keep, "5", true, "(803.7)"),
+                (keep, "6", true, "(803.7)"),
+            ],
+        ),
+        (
+            three,
+            &[
+                (ends, "6", true, ""),
+                (fails, "6", false, ""),
+                (last_fails, "6", false, ""),
+                (ends, "0", true, ""),
+                (fails, "0", false, ""),
+            ],
+        ),
+        (
+            "tests/db_search/t5/phd_utf8",
+            &[
+                (utf8, "6", true, "(803.10)"),
+                (utf8, "0", true, "(803.10)"),
+                (utf8, "6", true, "(803.10)"),
+            ],
+        ),
+    ];
+    for (db, calls) in cases {
+        let search = |databases: &mut HeldDatabases, (query, outfmt, ..): Search<'_>| {
+            let argv = [
+                "losat", "blastp", "-db", db, "-query", query, "-evalue", "1e-10", "-outfmt",
+                outfmt,
+            ];
+            search_called_on(
+                databases,
+                &argv,
+                &[(outfmt, false)],
+                false,
+                None,
+                None,
+                false,
+            )
+        };
+        let mut held = HeldDatabases::default();
+        let mut opened = 0;
+        for (place, &call) in calls.iter().enumerate() {
+            let (query, outfmt, ends_well, text) = call;
+            let what = format!("search {place}, {query} outfmt {outfmt}");
+            let fresh = search(&mut HeldDatabases::default(), call);
+            assert_eq!(
+                fresh.result.is_ok(),
+                ends_well,
+                "{what}: {:?}",
+                fresh.result
+            );
+            assert!(!fresh.sinks[0].is_empty(), "{what}: a report");
+            let mut later = None;
+            opened += openings(|| later = Some(search(&mut held, call)))[0];
+            let later = later.unwrap();
+            assert_eq!(later.result, fresh.result, "{what}: the end");
+            assert_eq!(
+                String::from_utf8_lossy(&later.posts),
+                String::from_utf8_lossy(&fresh.posts),
+                "{what}: the posts"
+            );
+            assert!(later.sinks == fresh.sinks, "{what}: the report");
+            assert!(
+                String::from_utf8_lossy(&fresh.posts).contains(text),
+                "{what}: posts {text}"
+            );
+        }
+        assert_eq!(opened, 1, "{db}: one opening for the searches of the call");
+    }
+    // Every search ran in blocks (`x_query_blocks::x_reach_block_search`).
+    crate::utils::xreach::write_report();
+    let sides = std::env::var_os("LOSAT_X_REACH").unwrap();
+    let report = std::fs::read_dir(sides).unwrap().next();
+    let report = std::fs::read_to_string(report.unwrap().unwrap().path()).unwrap();
+    let row = report
+        .lines()
+        .find(|row| row.starts_with("LOSAT_X_BPQBLOCK\t"))
+        .expect("the switch's row");
+    assert!(row.starts_with("LOSAT_X_BPQBLOCK\t1\t0\t"), "{row}");
+}
+
 // A database restricted by a list of Seq-ids or taxids, or with a database mask, is restricted
 // once, at the opening that the batches of a call read (`seqdb::held`), and each batch searches it
 // restricted: the records, the statistics and the diagnostics (the list's warnings, once) are those

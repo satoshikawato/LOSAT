@@ -1,0 +1,236 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 425 total letters
+
+Results from round 1
+
+
+Query= qry
+
+Length=290
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 A                                                          311     2e-113
+
+
+>AAA00001.1 A
+Length=150
+
+ Score = 311 bits (798),  Expect = 2e-113, Method: Composition-based stats.
+ Identities = 150/150 (100%), Positives = 150/150 (100%), Gaps = 0/150 (0%)
+
+Query  1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  60
+            SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG
+Sbjct  1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  60
+
+Query  61   AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  120
+            AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND
+Sbjct  61   AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  120
+
+Query  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGV  150
+            SYMQYAMDFLIGRATHSVNHDQMAPRHYGV
+Sbjct  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGV  150
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.146    0.561    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0446    0.140     1.90     42.6     43.6 
+
+Effective search space used: 89342
+Results from round 1
+
+
+Query= qry
+
+Length=290
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.2 B                                                          287     7e-104
+
+
+>AAA00001.2 B
+Length=140
+
+ Score = 287 bits (735),  Expect = 7e-104, Method: Composition-based stats.
+ Identities = 140/140 (100%), Positives = 140/140 (100%), Gaps = 0/140 (0%)
+
+Query  151  SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL  210
+            SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL
+Sbjct  1    SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL  60
+
+Query  211  PPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLF  270
+            PPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLF
+Sbjct  61   PPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLF  120
+
+Query  271  LWSSPGNVREMDTKDWIYPC  290
+            LWSSPGNVREMDTKDWIYPC
+Sbjct  121  LWSSPGNVREMDTKDWIYPC  140
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.146    0.561    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0446    0.140     1.90     42.6     43.6 
+
+Effective search space used: 89342
+Results from round 1
+
+
+Query= qry
+
+Length=290
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001 M                                                            293     3e-106
+
+
+>AAA00001 M
+Length=135
+
+ Score = 293 bits (750),  Expect = 3e-106, Method: Composition-based stats.
+ Identities = 135/135 (100%), Positives = 135/135 (100%), Gaps = 0/135 (0%)
+
+Query  76   CSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQNDSYMQYAMDFLIGRAT  135
+            CSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQNDSYMQYAMDFLIGRAT
+Sbjct  1    CSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQNDSYMQYAMDFLIGRAT  60
+
+Query  136  HSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRR  195
+            HSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRR
+Sbjct  61   HSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRR  120
+
+Query  196  GVDRFMAKCLLFIDL  210
+            GVDRFMAKCLLFIDL
+Sbjct  121  GVDRFMAKCLLFIDL  135
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.146    0.561    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0446    0.140     1.90     42.6     43.6 
+
+Effective search space used: 89342
+Results from round 2
+
+
+Query= qry
+
+Length=290
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+AAA00001.1 A                                                          311     2e-113
+
+Sequences not found previously or not previously below threshold:
+
+AAA00001 M                                                            293     3e-106
+
+
+>AAA00001.1 A
+Length=150
+
+ Score = 311 bits (798),  Expect = 2e-113, Method: Composition-based stats.
+ Identities = 150/150 (100%), Positives = 150/150 (100%), Gaps = 0/150 (0%)
+
+Query  1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  60
+            SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG
+Sbjct  1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  60
+
+Query  61   AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  120
+            AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND
+Sbjct  61   AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  120
+
+Query  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGV  150
+            SYMQYAMDFLIGRATHSVNHDQMAPRHYGV
+Sbjct  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGV  150
+
+
+ Score = 293 bits (750),  Expect = 3e-106, Method: Composition-based stats.
+ Identities = 135/135 (100%), Positives = 135/135 (100%), Gaps = 0/135 (0%)
+
+Query  76   CSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQNDSYMQYAMDFLIGRAT  135
+            CSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQNDSYMQYAMDFLIGRAT
+Sbjct  1    CSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQNDSYMQYAMDFLIGRAT  60
+
+Query  136  HSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRR  195
+            HSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRR
+Sbjct  61   HSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRR  120
+
+Query  196  GVDRFMAKCLLFIDL  210
+            GVDRFMAKCLLFIDL
+Sbjct  121  GVDRFMAKCLLFIDL  135
+
+
+ Score = 287 bits (735),  Expect = 7e-104, Method: Composition-based stats.
+ Identities = 140/140 (100%), Positives = 140/140 (100%), Gaps = 0/140 (0%)
+
+Query  151  SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL  210
+            SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL
+Sbjct  1    SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL  60
+
+Query  211  PPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLF  270
+            PPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLF
+Sbjct  61   PPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLF  120
+
+Query  271  LWSSPGNVREMDTKDWIYPC  290
+            LWSSPGNVREMDTKDWIYPC
+Sbjct  121  LWSSPGNVREMDTKDWIYPC  140
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.146    0.561    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0446    0.140     1.90     42.6     43.6 
+
+Effective search space used: 89342
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 425
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

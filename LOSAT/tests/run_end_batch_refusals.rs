@@ -225,10 +225,68 @@ fn blastp_refuses_the_title_read_of_a_batch_the_run_reaches() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The twin of K-N in BLASTP and psiblast: with the prefetch off the reports read each title, and
-/// LOSAT refuses a reported title with a byte outside ' ' to '~' (`tchar/tc_fam5_p`'s FAM A titles,
+/// The two tests above through BLASTP's blocks of whole query batches (`LOSAT_X_BPQBLOCK`: a block
+/// closes at the first batch end at or past that number of query letters; the default holds these
+/// three short queries in one block, the search of all queries). `mix2_u` has 140 letters, so
+/// blocks of 1 letter hold a batch each and the first of 141 holds two. The run's end is the one of
+/// the search of all queries (`0`), also where z1's batch, which LOSAT refuses, lies in a later
+/// block than the batch where the run ends. With outfmt 8 the run reaches z1's batch: the refusal
+/// comes before the first byte of the block that holds the batch and after the reports of the
+/// blocks before (decision X-98-1), which are those of a run of their queries alone (NCBI's bytes).
+#[test]
+fn blastp_ends_the_run_and_refuses_a_batch_in_query_blocks() {
+    const U: (&str, std::ops::Range<usize>) = ("multidb/mix2_qc.faa", 0..1);
+    const C: (&str, std::ops::Range<usize>) = ("multidb/mix2_qc.faa", 1..2);
+    const Z1: (&str, std::ops::Range<usize>) = ("tchar/tc_qv5z.faa", 1..2);
+    let dir = temp_dir("blastp-blocks");
+    let ucz = query(&dir, "ucz.faa", &[U, C, Z1]);
+    let uzc = query(&dir, "uzc.faa", &[U, Z1, C]);
+    let list = ["multidb/pa", "ids/noacc_v5", "tchar/tc_v5z_p"];
+    let blocks = |block, env: &[(&'static str, &'static str)]| {
+        [env, &[("LOSAT_X_BPQBLOCK", block)]].concat()
+    };
+    let reports_of = |name: &str, files: &[(&str, std::ops::Range<usize>)]| {
+        let path = query(&dir, name, files);
+        let env = blocks("0", BATCH_1_OFF);
+        let (output, reports) = run(&dir, "blastp", &path, &list, (&env, "8"));
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{name}"
+        );
+        assert!(!reports.is_empty(), "{name}");
+        reports
+    };
+    let u_reports = reports_of("u.faa", &[U]);
+    let uc_reports = reports_of("uc.faa", &[U, C]);
+    let refusal = z1_refusal(15, "BLASTP");
+    for (block, ucz_8, uzc_8) in [
+        ("0", &b""[..], &b""[..]),
+        ("1", &uc_reports[..], &u_reports[..]),
+        ("141", &uc_reports[..], &b""[..]),
+    ] {
+        let on = blocks(block, BATCH_1);
+        let off = blocks(block, BATCH_1_OFF);
+        let output = run(&dir, "blastp", &ucz, &list, (&on, "6"));
+        check(&format!("{block} stop"), output, STOP, MIX2_U_ROW, 2);
+        let output = run(&dir, "blastp", &ucz, &list, (&off, "6 qseqid slen"));
+        let rows = b"mix2_u\t140\nmix2_c\t140\n";
+        check(&format!("{block} load"), output, STOP, rows, 2);
+        for (name, path, reports) in [("ucz", &ucz, ucz_8), ("uzc", &uzc, uzc_8)] {
+            let output = run(&dir, "blastp", path, &list, (&off, "8"));
+            let cell = format!("{block} {name} 8");
+            check(&cell, output, refusal.as_bytes(), reports, 1);
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The twin of K-N in BLASTP and psiblast: with the prefetch off LOSAT refuses a reported title
+/// with a byte outside ' ' to '~' that the reports may read (`tchar/tc_fam5_p`'s FAM A titles,
 /// 0xE9, which the third query `qa` reports); NCBI's run ends at the second batch's load and reads
-/// none of them.
+/// none of them. The rows of `6 qseqid nident` load each subject, in both programs. Those of
+/// `6 qseqid slen` read its length alone: BLASTP's then refuse no title of a database without a
+/// seqid or taxid filter (`TitleReads::SeqAligns`), wherever the run ends, and only psiblast's
+/// (always `TitleReads::Reports`) need the run's end there.
 #[test]
 fn blastp_checks_the_reported_titles_of_the_batches_the_run_reaches() {
     let dir = temp_dir("blastp-kn");
@@ -239,8 +297,16 @@ fn blastp_checks_the_reported_titles_of_the_batches_the_run_reaches() {
     );
     let list = ["multidb/pa", "ids/noacc_v5", "tchar/tc_fam5_p"];
     for program in ["blastp", "psiblast"] {
-        let output = run(&dir, program, &ma, &list, (BATCH_1_OFF, "6 qseqid slen"));
-        check(program, output, STOP, b"mix2_u\t140\nmix2_c\t140\n", 2);
+        for outfmt in ["6 qseqid slen", "6 qseqid nident"] {
+            let output = run(&dir, program, &ma, &list, (BATCH_1_OFF, outfmt));
+            check(
+                &format!("{program} {outfmt}"),
+                output,
+                STOP,
+                b"mix2_u\t140\nmix2_c\t140\n",
+                2,
+            );
+        }
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -253,7 +319,9 @@ fn blastp_checks_the_reported_titles_of_the_batches_the_run_reaches() {
 /// walks `nnp` (no accession table) and throws where the row reads its length, and NCBI's run ends
 /// there; also with FAM A's titles (`tchar/tc_fam5_n`) and w1's (`tchar/tc_v5_n`, a subject with
 /// parsed Seq-ids whose title holds 0xE9), which the writer's checks of the reported titles refused
-/// (K-N's twins).
+/// (K-N's twins): they still do for the rows of `6 qseqid nident`, which load the subject, where
+/// the run reaches the batch; those of `6 qseqid slen` read its length alone and refuse no such
+/// title (`TitleReads::SeqAligns`).
 #[test]
 fn tblastx_writes_the_tables_where_the_run_ends_before_a_refused_batch() {
     let dir = temp_dir("tblastx-kx");
@@ -265,20 +333,19 @@ fn tblastx_writes_the_tables_where_the_run_ends_before_a_refused_batch() {
     ] {
         let path = query(&dir, name, &[("multidb/mix2_q.fna", 0..2), third]);
         let list = ["multidb/na", "multidb/nnp", db];
-        let output = run(
-            &dir,
-            "tblastx",
-            &path,
-            &list,
-            (BATCH_1_OFF, "6 qseqid slen"),
-        );
-        check(
-            &format!("tblastx {name}"),
-            output,
-            STOP,
-            b"mix2_u\t1043\nENST00000320868.9\t577\n",
-            2,
-        );
+        for (outfmt, rows) in [
+            ("6 qseqid slen", "mix2_u\t1043\nENST00000320868.9\t577\n"),
+            ("6 qseqid nident", "mix2_u\t332\nENST00000320868.9\t192\n"),
+        ] {
+            let output = run(&dir, "tblastx", &path, &list, (BATCH_1_OFF, outfmt));
+            check(
+                &format!("tblastx {name} {outfmt}"),
+                output,
+                STOP,
+                rows.as_bytes(),
+                2,
+            );
+        }
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

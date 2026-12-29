@@ -31,12 +31,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use rustc_hash::{FxHashMap, FxHasher};
 
 use super::defline_set::{
-    compare, general_id_match, local_str_match, object_id_number, object_str_match, scope_keys,
-    scope_keys_with, upper_part, Sic, KEY_PART,
+    compare, compare_ordered, general_id_match, local_str_match, object_id_number,
+    object_str_match, scope_keys, scope_keys_with, upper_part, Sic, KEY_PART,
 };
 use super::mask_handle::{
-    handle_tree, mask_handle_key, textseq_pack_prefix, with_handle_key, with_object_handle_key,
-    with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
+    handle_tree, mask_handle_key, one_handle, textseq_pack_prefix, with_handle_key,
+    with_object_handle_key, with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
 };
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
@@ -72,6 +72,26 @@ pub(crate) fn row_matches(a: SeqId<'_>, b: SeqId<'_>) -> bool {
             // An OID is below 2^31 (an `Int4` in NCBI, `report::seqid::SeqId::write`).
             general_id_match(BL_ORD_ID, oid.get() as i32, id)
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/align_format/showalign.hpp:598-601
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4306
+/// Whether the masks of the subject with the Seq-align id `subject` are those of a row whose Seq-id
+/// is `row`: equal in the order of the map of the subjects' masks (`m_SubjectMasks`,
+/// `CSeq_id::CompareOrdered`, `defline_set::compare_ordered`) and a `CSeq_id::Match`
+/// (`x_FillLocList`): one accession with one version in one alternative, whatever the names, or one
+/// id in any letter case (a PDB molecule in its own). One accession that packs is one id in GenBank,
+/// EMBL and DDBJ too (`mask_handle::one_handle`; probes `R/ad158/s7v/f15/c/r20` of line DBID). An id
+/// that matches the row's weakly alone (`gb|X|` and `gb|X.1|`, `gb|X.1|` and `tpg|X.1|`) is another.
+pub(crate) fn mask_id_is(row: SeqId<'_>, subject: SeqId<'_>) -> bool {
+    match (row, subject) {
+        (SeqId::Db(a), SeqId::Db(b)) => {
+            (compare_ordered(a, b) == Some(std::cmp::Ordering::Equal) && matches(a, b))
+                || (a.textseq().is_some() && one_handle(a, b))
+        }
+        _ => row_matches(row, subject),
     }
 }
 
@@ -137,8 +157,10 @@ pub(crate) fn name_kind_bit(id: &ParsedSeqId) -> u8 {
 /// name and the opposite accession presence (`!accession`) can hold, whatever its release:
 /// `Any`, `Is("reviewed")`, `Is("unreviewed")`, and `SwissprotWithout`. The two ids of two records
 /// that share one have the same name with and without an accession, which LOSAT's checks of two
-/// records of one role refuse (`fasta_reader::believed`, `query_batch::QueryScope`; a query and a
-/// subject, `id_scope`'s `add_record`, by [`weak_keys`]). NCBI's scope finds `gb|AAA00007.1|NAMEA`
+/// query records refuse (`fasta_reader::believed::duplicate_id`, `query_batch::QueryScope`; a
+/// query and a subject, `id_scope`'s `add_record`, by [`weak_keys`]); two `-subject` records of
+/// such a name are read, and the reports show them as NCBI's scope reads them, but for a pair with
+/// an untitled record (`believed::SubjectPairs`; line DBID item s7v). NCBI's scope finds `gb|AAA00007.1|NAMEA`
 /// by `gb||NAMEA`, though `scope_keys` tells them apart and `gb|AAA00008.1|NAMEA` is another
 /// sequence (probe of the review of DECISIONS 15, 2026-11-02).
 pub(crate) fn name_other_kind_keys(id: &ParsedSeqId) -> Option<[u64; 4]> {
@@ -2624,6 +2646,12 @@ impl<'a> FindsAtPrefetch<'a> {
         self.finds.holds_before(&keys.own, self.end)
     }
 
+    /// Whether these queries surely find it by its display id:
+    /// [`QueryIndex::surely_finds_display`] of an index of them.
+    pub(crate) fn surely_finds_display(self, keys: &ReportedKeys) -> bool {
+        self.finds.holds_before(&keys.display, self.end)
+    }
+
     /// Whether these queries find a reported sequence with the keys `keys`, by the id itself or
     /// weakly: whether [`QueryIndex::found`] of an index of them is `Some`.
     pub(crate) fn finds(self, keys: &ReportedKeys) -> bool {
@@ -2791,6 +2819,19 @@ impl QueryIndex {
             self.found(keys),
             Some(Found::Query { weak: false, .. } | Found::Several { weak: false })
         )
+    }
+
+    /// Whether the scope surely finds a query ([`QueryIndex::surely_finds`]) by the display id of a
+    /// reported sequence with the keys `keys`.
+    pub(crate) fn surely_finds_display(&self, keys: &ReportedKeys) -> bool {
+        self.display_found(keys)
+            .is_some_and(|found| !found.weak() && found != Found::Later)
+    }
+
+    /// Whether the scope finds, surely or not, one of these queries by the Seq-align id of a
+    /// reported sequence with the keys `keys` (not a later batch's, [`Found::Later`]).
+    pub(crate) fn may_find(&self, keys: &ReportedKeys) -> bool {
+        self.found(keys).is_some_and(|found| found != Found::Later)
     }
 
     /// What the scope finds among these queries by the display id of a reported sequence with the

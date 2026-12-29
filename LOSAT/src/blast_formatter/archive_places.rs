@@ -32,7 +32,8 @@ pub(super) struct SharedIds {
 
 impl SharedIds {
     /// Those of `queries` and `subjects`, `None` where no two Bioseqs have a key alike and none has
-    /// a `giim` id or an accession that finds another id's name (`finds_name`): every id then finds its own Bioseq (an ordinary archive).
+    /// a `giim` id or an accession that finds another id's name (`finds_name`): every id then finds
+    /// its own Bioseq (an ordinary archive).
     pub(super) fn of(queries: &[Bioseq<'_>], subjects: &[Bioseq<'_>]) -> Option<SharedIds> {
         let mut keys = Vec::with_capacity(2 * (queries.len() + subjects.len()));
         let mut more = false;
@@ -97,7 +98,7 @@ impl Places<'_, '_> {
         for source in &mut self.sources {
             let ids_of = |at: usize| bioseqs[at].ids();
             let ask =
-                |handles: &AddedHandles| handles.finds_if_any(id, NameBlockers::Unknown, ids_of);
+                |handles: &AddedHandles| handles.finds(id, NameBlockers::Unknown, None, ids_of);
             let found = match ask(&source.found).or_else(|| ask(&source.all)) {
                 Some(Finds::One(at)) => at,
                 Some(Finds::Several) => return Err(refused_in(ARCHIVE_FORMATS, SEVERAL_FOUND)),

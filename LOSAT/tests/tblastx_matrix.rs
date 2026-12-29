@@ -389,7 +389,8 @@ fn an_unlisted_matrix_reports_a_batch_without_a_valid_context() {
 
 /// The first batch with a valid context, on which NCBI BLAST+ 2.17.0 crashes, is refused: in the
 /// first batch before any report, in a later one after the reports and warnings of those before
-/// (`BATCH_SIZE`), as NCBI writes them before it crashes.
+/// (`BATCH_SIZE`). NCBI's output, cut by the crash, is the first bytes of that report (to `No hits
+/// found`).
 #[test]
 fn an_unlisted_matrix_refuses_a_batch_with_a_valid_context() {
     let [(_, x), _] = queries_without_context();
@@ -398,11 +399,11 @@ fn an_unlisted_matrix_refuses_a_batch_with_a_valid_context() {
         let bytes = temp_support::expected_losat_bytes(fixture(name));
         String::from_utf8(bytes).expect("the frozen file is text")
     };
-    let (first_report, warning) = (
-        expected("unlisted_xv_batch1_0.out"),
-        expected("unlisted_x.err"),
-    );
+    let warning = expected("unlisted_x.err");
     for (matrix, refusal) in UNLISTED {
+        // The report of the first batch's query, without the epilog.
+        let report = expected(&format!("{}_x_0.out", matrix.to_lowercase()));
+        let first_report = &report[..report.find("\n\n  Database: ").expect("the epilog")];
         for (format, split) in [
             ("0", None),
             ("6", None),

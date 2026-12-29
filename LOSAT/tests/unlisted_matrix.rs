@@ -3,8 +3,7 @@
 //! BLOSUM62's scores; `ALL1`: every score 1; `TEXTF`: not a matrix), in BLASTP and BLASTX.
 //! `tests/fixtures/unlisted_matrix` holds the bytes of NCBI BLAST+ 2.17.0 (`<program>.<query>.out`
 //! and `.err`: `PROGRAM -query Q -subject sp.fa -matrix MYMAT -ungapped -comp_based_stats 0
-//! -num_threads 1`, run there with `BLASTMAT` naming it; `all1` with `-matrix ALL1`; `xv.batch1` is
-//! the report that a run with `BATCH_SIZE=10` prints before it crashes on its second batch).
+//! -num_threads 1`, run there with `BLASTMAT` naming it; `all1` with `-matrix ALL1`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:498-523 (the score block of a
 //! query batch, then the Karlin blocks of its contexts)
@@ -33,6 +32,13 @@ fn fixture(name: &str) -> String {
 /// one difference).
 fn report(case: &str, matrix: &str) -> String {
     fixture(&format!("{case}.out")).replace("\nMatrix: MYMAT\n", &format!("\nMatrix: {matrix}\n"))
+}
+
+/// The part of the pairwise report `report` of one query before its epilog. NCBI BLAST+ 2.17.0's
+/// output, cut by its crash on the next batch, is the first bytes of it (to `No hits found`).
+fn report_without_epilog(report: &str) -> String {
+    let epilog = report.find("\n\n  Database: ").expect("the epilog");
+    report[..epilog].to_string()
 }
 
 /// The search of the query file `query` (`x`: no letter but X or N; `e`: no letters; `v`: a valid
@@ -137,7 +143,7 @@ fn a_batch_with_a_valid_context_is_refused_after_the_reports_before_it() {
                 }
                 // The first batch holds the X query alone.
                 let warnings = fixture(&format!("{program}.x.err"));
-                let first = fixture(&format!("{program}.xv.batch1.out"));
+                let first = report_without_epilog(&report(&format!("{program}.x"), matrix));
                 for (outfmt, report) in [("0", first.as_str()), ("6", "")] {
                     let (status, out, err) =
                         ends(&run(program, matrix, "xv", outfmt, threads, Some("10")));

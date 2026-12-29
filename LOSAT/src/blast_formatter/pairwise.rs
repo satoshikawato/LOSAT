@@ -2092,7 +2092,13 @@ pub(super) fn print_object(
             let table = !same_hit && table_runs && hit < num_descriptions;
             let letters = same_hit && view == PairwiseView::Pairwise;
             let aligned = hit < formatting.counts.num_alignments;
-            let when = read_when(sort.sorts(), table, aligned, letters);
+            // Under a sort `load_in_order` read the ids, or the report ends there
+            // (`sorted_read_hits`), or the prefetch loaded all.
+            let when = if sort.sorts() {
+                When::Never
+            } else {
+                read_when(table, aligned, letters)
+            };
             let (at, places) = (((hit, aligns.len()), in_hit), (inputs, &scope));
             let source = match read_hits.index((at, when), &mut subjects, places, id) {
                 Ok(source) => source,
@@ -8809,17 +8815,15 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
     read.is_none().then_some(groups)
 }
 
-/// When the pairwise report reads the subject id of a Seq-align that `ReadHits::load_in_order` did
-/// not look up: in an order that LOSAT does not follow (`sorts`), in the description table
-/// (`table`: the first id of one of its hits), or in the alignments (`aligned`: the id of a hit that
-/// they show), where they may show only `letters` of it (a further id of the hit at `-outfmt 0`,
-/// with `-html` too).
-fn read_when(sorts: bool, table: bool, aligned: bool, letters: bool) -> When {
-    match (sorts, table, aligned) {
-        (true, ..) => When::Sorted,
-        (_, true, _) => When::InTurn,
-        (.., true) if letters => When::Letters,
-        (.., true) => When::Alignments,
+/// When the pairwise report reads the subject id of a Seq-align: in the description table (`table`:
+/// the first id of one of its hits), or in the alignments (`aligned`: the id of a hit that they
+/// show), where they may show only `letters` of it (a further id of the hit at `-outfmt 0`, with
+/// `-html` too).
+fn read_when(table: bool, aligned: bool, letters: bool) -> When {
+    match (table, aligned) {
+        (true, _) => When::InTurn,
+        (_, true) if letters => When::Letters,
+        (_, true) => When::Alignments,
         _ => When::Never,
     }
 }
@@ -8989,8 +8993,8 @@ impl<'a> ReadHits<'a> {
     /// the plan reads the Seq-aligns, whose lookups then find them (`Subjects::index_of`). An id
     /// whose lookup throws can find a sequence at a later read (`thrown`): refused where the table
     /// meets the throw of a Seq-align whose subject the display then finds, but under `-html`,
-    /// where that throw ends the report. Each read is so in turn (`When::Ordered`); `letters`:
-    /// whether the display shows only letters of a further id of a hit (`-outfmt 0`).
+    /// where that throw ends the report. `letters`: whether the display shows only letters of a
+    /// further id of a hit (`-outfmt 0`).
     fn load_in_order<'db>(
         &mut self,
         subjects: &mut Subjects<'db>,
@@ -9003,8 +9007,7 @@ impl<'a> ReadHits<'a> {
         self.in_order = true;
         self.read = order.reads();
         for (at, id) in order.table {
-            let when = When::Ordered { letters: false };
-            let index = subjects.index_when(inputs, scope, id, when)?;
+            let index = subjects.index_when(inputs, scope, id, When::InTurn)?;
             let title = subjects.hit_title(inputs, scope, index, id)?;
             self.titles.push((at, title));
             if subjects.read_of_throw(index) {
@@ -9018,9 +9021,7 @@ impl<'a> ReadHits<'a> {
                 Some((read, index)) if read == id => index,
                 _ => {
                     let in_hit = last.is_some_and(|(read, _)| compare(read, id) == Sic::Yes);
-                    let when = When::Ordered {
-                        letters: letters && in_hit,
-                    };
+                    let when = read_when(false, true, letters && in_hit);
                     subjects.index_when(inputs, scope, id, when)?
                 }
             };

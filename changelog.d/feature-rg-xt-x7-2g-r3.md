@@ -78,17 +78,14 @@
   query that has the ID included. Previously, where that later query had the same ID, title and
   letters as the sequence, LOSAT showed the later query there without a message. LOSAT now
   refuses the search (exit status 1).
-- In library, `pylosat` and LOSAT Web calls of `-outfmt 5` with another format, in a `-db`
-  search of two or more batches, two mismatches without a message are fixed: in `blastp` and
-  `tblastx` (`-parse_deflines`), if an earlier batch has the sequence's own record (same ID,
-  title, letters) and the reporting batch a weak match (`gb|X.1|` for `gb|X|`), the other
-  format (such as `6`, `0` or `15`) now shows that query as NCBI BLAST+ does, not the sequence;
-  in `blastn` and `tblastx` over two databases sharing an ID (one a merged record, as `nr` and
-  `swissprot`), `stitle` or `salltitles` tables no longer show the wrong title in later batches
-  (`blastn` writes NCBI's; `tblastx` refuses, as for that table alone).
 - In `blastp` without `-parse_deflines`, searching two or more `-db` databases across two or
   more query batches, where another sequence holds a reported sequence's ID on a definition
   line of its own and that ID is a generated query ID (such as `lcl|Query_2`), a tabular format
   whose subject ID is the same for both (such as `-outfmt "6 qseqid sacc evalue"`, not one with
   `sallseqid` or `sallacc`) could previously be refused (exit status 1) and is now written as
   NCBI BLAST+ 2.17.0 writes it.
+- In library calls of `blastx` and `tblastn` with `-db` and `-parse_deflines` across two or
+  more query batches, where `-outfmt 5` is refused because a query of an earlier batch has the
+  ID of a reported sequence, a format listed after `-outfmt 5` (such as `0`, `18` or
+  `-outfmt "6 qseqid stitle"`) was previously not written. It is now written as its own command
+  line writes it. The call still fails with the error of `-outfmt 5`.

@@ -3643,7 +3643,9 @@ fn x_blastna_by_byte(
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1574-1589
 /// `x_blastna_by_byte` with the packed bytes read from the file (`x_packed_pieces`). A byte that a
-/// piece or a range cuts gives each of its bases to the range that holds it.
+/// piece or a range cuts gives each of its bases to the range that holds it. `inline(never)`: its
+/// buffer is not part of the frames of the decodes of letters held in memory.
+#[inline(never)]
 fn x_blastna_from_file(
     packed: XPackedInFile<'_>,
     runs: &[AmbiguityRun],
@@ -3651,7 +3653,8 @@ fn x_blastna_from_file(
     seq: &mut [u8],
     slices: bool,
 ) -> Result<(), SeqDbError> {
-    // On the stack: a heap buffer of this size makes glibc merge all its small free blocks.
+    // On the stack: a heap buffer of this size makes glibc merge its small free blocks
+    // (`malloc_consolidate`).
     let mut buffer = [0u8; X_PIECE];
     for (from, to, held) in x_packed_pieces(ranges, X_PIECE) {
         debug_assert!(to <= packed.stored);

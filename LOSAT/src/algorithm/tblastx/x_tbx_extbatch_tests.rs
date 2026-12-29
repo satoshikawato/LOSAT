@@ -123,7 +123,11 @@ fn batched_extensions_equal_scan_unit() {
             passed: None,
             subject_besthit: false,
         };
-        let mut scratch = XScratch::new(false);
+        // A table that units before filled, every other pair of cases near the limit of its offset;
+        // the reference scan of a unit starts on a fresh one.
+        let longest = s_frames.iter().map(|f| f.aa_len).max().unwrap_or(0);
+        let near_limit = case / 2 % 2 == 1;
+        let mut scratch = XScratch::x_used(&pp.groups, longest, window, near_limit, || rng.next());
         for (f, s_frame) in s_frames.iter().enumerate() {
             // Every other case scans a chunk that starts inside the frame (offset > 0).
             let offset = if case % 2 == 1 { s_frame.aa_len / 3 } else { 0 };
@@ -140,14 +144,9 @@ fn batched_extensions_equal_scan_unit() {
                 }
                 let unit = pp.x_unit(&inp, f, 0, chunk, g);
                 let mut reference: Vec<InitHSP> = Vec::new();
-                pp.scan_unit::<_, _, false>(
-                    &unit,
-                    &inp,
-                    &mut scratch,
-                    &mut reference,
-                    &mut XNoProbe,
-                );
-                let reference_diag = scratch.diag.clone();
+                let mut fresh = XScratch::new(false);
+                pp.scan_unit::<_, _, false>(&unit, &inp, &mut fresh, &mut reference, &mut XNoProbe);
+                let left = fresh.x_left(chunk.length, window);
                 for len in [1, 2, 3, 8, 16] {
                     let mut batched: Vec<InitHSP> = Vec::new();
                     let (cands, early) = if len == 8 {
@@ -172,7 +171,7 @@ fn batched_extensions_equal_scan_unit() {
                         "case {case} frame {f} group {g} batch {len}: records"
                     );
                     assert!(
-                        scratch.diag == reference_diag,
+                        scratch.x_left(chunk.length, window) == left,
                         "case {case} frame {f} group {g} batch {len}: table"
                     );
                     if len == 16 {
@@ -278,6 +277,7 @@ fn batch_resolution_equals_extend_hit_two_hit() {
             x_dropoff_per_context: &x_dropoff_per_context,
             subject: &subject,
             subject_sent: &[],
+            sent_keys: None,
             s_f_idx: 2,
             s_frame: -1,
             s_idx: 7,

@@ -24,6 +24,7 @@ use super::{
     GeneticCode, OwnedFrame, QueryContext, Result, Subjects, TbxScore, UngappedHit, XStage,
 };
 use crate::algorithm::tblastx::subjects::{XKept, XReadFailure};
+use crate::algorithm::tblastx::x_work_board::XTaker;
 use crate::algorithm::tblastx::x_work_board::{XBatch, XBoard};
 use crate::utils::threading::SearchPool;
 use std::sync::Arc;
@@ -159,6 +160,7 @@ pub(super) struct UnitPathArgs<'a> {
 pub(super) fn run_unit_path<'a, S: TbxScore>(
     args: &UnitPathArgs<'a>,
     x_units_stage: XSeedStage<'_, Option<x_pair_par::XPairPar<S>>>,
+    x_taker: &mut XTaker,
     x_lap: &mut XLap<'_>,
     x_pipe_seed: &mut XSeedGuard<'_>,
     combined_ungapped_hits: &mut Vec<UngappedHit>,
@@ -222,19 +224,24 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
                 subject_besthit,
             };
             x_lap.lap(XStage::Prepare);
-            let x_units = x.run_subject_units(&x_subject, parallel_pool);
+            let x_units = x.run_subject_units(&x_subject, parallel_pool, x_taker);
             x_lap.lap(XStage::Units);
-            x_pipe_seed.units_done(x_units.records());
+            let records = x_units.records();
+            x_pipe_seed.units_done(records);
+            // No NCBI counterpart: the worker keeps the units' scratch for its next subject only
+            // where nothing comes between the two. A subject with init HSPs goes on to its merge,
+            // its linking call and its re-evaluation, where a search's memory peaks: the scratch goes
+            // before them, as it went at the end of every subject's units.
+            if records > 0 {
+                x_taker.scratch = None;
+            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:616-617
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:102-115
             // The units' saved extensions are those of the frame loop's word finder calls (one
             // per frame chunk), which add them to the batch's `good_init_extends`
             // (`word_finder::finish_chunk_scan` in the frame loop).
-            if let Some(extensions) = extensions {
-                extensions.fetch_add(
-                    x_units.records() as u64,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+            if let Some(extensions) = extensions.filter(|_| records > 0) {
+                extensions.fetch_add(records as u64, std::sync::atomic::Ordering::Relaxed);
             }
             // EXPERIMENT (LOSAT_X_TBXBOARD): every unit of the batch taken: the next batch
             // may build its tables (tblastx/x_batch_pipe.rs `XSeedEnd::units_taken`).
@@ -245,7 +252,13 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
             }
             x_units_stage.end();
             x_lap.lap(XStage::UnitsRelease);
-            let x_hits = x_pair_par::XPairPar::<S>::merge_subject(x_units, &x_subject);
+            // Without init HSPs the merged list is empty, and the lists stay for the next subject.
+            let x_hits = if records > 0 {
+                x_pair_par::XPairPar::<S>::merge_subject(x_units, &x_subject)
+            } else {
+                x_units.keep_lists(x_taker);
+                Vec::new()
+            };
             x_lap.lap(XStage::Merge);
             *combined_ungapped_hits = x_hits;
             &[]

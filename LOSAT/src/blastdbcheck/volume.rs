@@ -372,8 +372,17 @@ impl<'a> Volume<'a, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:392-470
-    /// `CMetaDataTest`: its faults. Only the lookup of taxid 9606 can throw, before any line.
+    /// `CMetaDataTest`: its faults. The date of volumes whose dates differ and one of which does
+    /// not read throws, then the lookup of taxid 9606 can, both before any line.
     fn metadata(&mut self, log: &mut Log<'_>, prefix: &[u8]) -> Result<u32, Stop> {
+        let empty_date = match self.db.date() {
+            Ok(date) => date.is_empty(),
+            Err(exception) => {
+                return metadata_exception(log, prefix, Caught::ncbi(&exception, false), &|| {
+                    String::new()
+                });
+            }
+        };
         let mut texts = Vec::new();
         let lookup = self.taxdb.lookup(9606, &mut texts);
         self.post(texts)?;
@@ -398,7 +407,7 @@ impl<'a> Volume<'a, '_> {
             line.extend_from_slice(parts);
             log.line(BRIEF, &line)
         };
-        if db.date().is_empty() {
+        if empty_date {
             fault(log, &[b"[ERROR] db has empty date string"])?;
         }
         let mut volumes: Vec<&std::path::Path> = db.volumes().iter().map(|v| v.base()).collect();

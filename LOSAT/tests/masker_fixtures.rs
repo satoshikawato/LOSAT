@@ -3399,6 +3399,24 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a subject id that names no -subject Bioseq of the request, or several",
     },
+    // Line RG-F3, part of #2021: ids of one query Bioseq, whose records NCBI puts into memory in
+    // either order; a PDB chain that the query has with a release date and the -subject without.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_order_6",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names several query Bioseqs of the request",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_dated_6",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a PDB chain that several sequences of the request hold, one with a release date",
+    },
     // Line RG-F3, part of #2021: gb|AB000001.1| and emb|AB000001.1| in one -subject Bioseq.
     RefusedRow {
         program: "blast_formatter",

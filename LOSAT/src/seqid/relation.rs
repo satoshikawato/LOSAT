@@ -720,8 +720,8 @@ pub(crate) fn weak_match_ends_of(
     taken
 }
 
-/// The places that the record of a text Seq-id's handle can have among those that a run made,
-/// first the one made first ([`RecordPlaces`]).
+/// The places that the record of a text Seq-id's handle can have among those that a run made, each
+/// the number of the Bioseq that made it, first the one made first ([`RecordPlaces`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct RecordPlace {
     /// Its place in the order made, the last that it can have.
@@ -734,15 +734,19 @@ pub(crate) struct RecordPlace {
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
 /// Where the records (`CSeq_id_Info`) of the unpacked text Seq-ids of a run's Bioseqs lie in
 /// memory, which orders their handles in NCBI's set of matching handles ([`weak_match_ends_of`]):
-/// the first Seq-id of a handle makes its record, and those that a run makes one after another
-/// before it frees any lie in the order made (line RG-F3 item WKF-L3: the Bioseqs of an archive's
-/// first object; those of a later object lie in memory that the one before freed). A packed
+/// the first Seq-id of a handle makes its record, and those of one Bioseq lie before those of the
+/// next (line RG-F3 item WKF-L3: the Bioseqs of an archive's first object; those of a later object
+/// lie in memory that the one before freed). The records of one Bioseq lie in any order: NCBI
+/// BLAST+ 2.17.0 put the second before the first for some numbers of ids (in 23 of 83 archives,
+/// 2026-12-30; in none of 273 across Bioseqs). A packed
 /// accession, whose record is its family's (`mask_info_key`), has no place here: NCBI BLAST+
 /// 2.17.0 put such records out of the order made in 16 of 702 archives (2026-12-29).
 #[derive(Debug, Default)]
 pub(crate) struct RecordPlaces {
     /// By the handle (`mask_handle_key`).
     places: FxHashMap<Box<[u8]>, RecordPlace>,
+    /// The Bioseqs added.
+    bioseqs: usize,
 }
 
 impl RecordPlaces {
@@ -763,29 +767,25 @@ impl RecordPlaces {
     }
 
     /// Adds the records that the Bioseqs of the Seq-ids `bioseqs` make, which NCBI puts into a
-    /// vector of `entry` bytes each: each record at its place in the order made, or at any from
-    /// that of the list whose memory it may take ([`outgrown_list`]).
+    /// vector of `entry` bytes each: each record at the place of its Bioseq, or at any from that
+    /// of the list whose memory it may take ([`outgrown_list`]).
     fn add<'i, I>(&mut self, bioseqs: impl Iterator<Item = I>, entry: usize)
     where
         I: IntoIterator<Item = &'i ParsedSeqId>,
     {
-        // The records made once each number of these Bioseqs were added (0: before any).
-        let mut after = vec![0];
-        for (bioseq, ids) in (1..).zip(bioseqs) {
-            let list = outgrown_list(bioseq, entry).map(|added| after[added]);
+        let before = self.bioseqs;
+        for (at, ids) in bioseqs.enumerate() {
+            let nth = before + at;
+            let from = outgrown_list(at + 1, entry).map_or(nth, |added| before + added);
             for id in ids {
                 let unpacked = |text| textseq_pack_prefix(text).is_none();
                 if !id.textseq().is_some_and(unpacked) {
                     continue;
                 }
-                let nth = self.places.len();
-                let place = RecordPlace {
-                    nth,
-                    from: list.unwrap_or(nth),
-                };
+                let place = RecordPlace { nth, from };
                 with_handle_key(id, |key| self.places.entry(key.into()).or_insert(place));
             }
-            after.push(self.places.len());
+            self.bioseqs = nth + 1;
         }
     }
 

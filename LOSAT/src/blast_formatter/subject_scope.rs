@@ -136,8 +136,14 @@ fn pdb_tree_key(pdb: &PdbSeqId) -> Vec<u8> {
     [id.mol, chain.unwrap_or_default()].join(&b'_')
 }
 
-/// Whether two of the Bioseqs `bioseqs` hold one PDB chain, one of them with a release date:
-/// NCBI's match of two PDB ids leaves the date out, so its scope can give either (refused).
+/// Whether `id` is a PDB id with a release date.
+pub(super) fn dated_pdb(id: &ParsedSeqId) -> bool {
+    matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some())
+}
+
+/// Whether two of the Bioseqs `bioseqs` hold one PDB chain, one of them with a release date that the
+/// other's id does not have: NCBI's match of two PDB ids leaves the date out, so its scope can give
+/// either (refused).
 pub(super) fn dates_mix<'r>(bioseqs: impl Iterator<Item = Bioseq<'r>> + Clone) -> bool {
     let chains = || {
         let ids = (bioseqs.clone().enumerate())
@@ -151,7 +157,8 @@ pub(super) fn dates_mix<'r>(bioseqs: impl Iterator<Item = Bioseq<'r>> + Clone) -
         .filter(|(_, pdb)| pdb.rel.is_some())
         .any(|(with, pdb)| {
             let key = pdb_tree_key(pdb);
-            chains().any(|(at, other)| at != with && pdb_tree_key(other) == key)
+            chains()
+                .any(|(at, other)| at != with && other.rel != pdb.rel && pdb_tree_key(other) == key)
         })
 }
 

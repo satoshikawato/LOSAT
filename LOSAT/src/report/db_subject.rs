@@ -12342,8 +12342,9 @@ impl HitLoads {
     /// nothing). There is one report per query of the call, numbered by it (a query without hits
     /// gives one without entries), as the writers number the queries: the `_in` answers
     /// ([`HitLoads::anchored_row_in`]) and [`HitLoads::prefetch_of_report`] read that number.
-    /// Each load asks NCBI's places ([`ScopeWalk`], after the loads `before` of the run: its record of the batches,
-    /// rounds and calls before these reports; [`LoadsBefore::none`] for the run's first reports),
+    /// Each load asks NCBI's places ([`ScopeWalk`], after the loads `before` of the run: its record
+    /// of the batches, rounds and calls before these reports; [`LoadsBefore::none`] for the run's
+    /// first reports),
     /// which give the subject itself, another sequence (`HitLoad::Shown`) or a lookup that throws.
     /// The entries make `Hit`s as the XML writers make
     /// them (`blast_xml::hit_ranges`: a copy of one record that follows another joins its `Hit`,
@@ -13904,7 +13905,9 @@ impl HitLoads {
     /// reports (line DBID dlz-thr-f0: the hit of a subject whose lookup throws on its id had thrown
     /// where NCBI writes the query's record). So is a subject that the domain database serves
     /// ([`CallReads::domain`]), whose row is noted: the subjects that one sequence of it answers
-    /// are one Bioseq ([`AnchoredRow::Domain`]).
+    /// are one Bioseq ([`AnchoredRow::Domain`]). Where the line's subject of a hit without an
+    /// alignment is one of these two, or its load throws, the hit's other subjects take no record
+    /// of the line: they are passed.
     fn pairwise_report<'p>(
         &mut self,
         run: RunThrow,

@@ -449,11 +449,10 @@ fn run_inner(
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`): with outfmt 5
     // and 13 to 16 the read before the search makes them (`QueryScopes::read_ahead`), else the
     // batches add theirs where the loop takes them (`take`, `add_batch_scope`). Either way LOSAT's
-    // refusal of two queries with one id comes where the loop takes the batch of the second, after
-    // the reports of the batches before (line WQA D10 round 4, 2026-11-20), before the batch's
-    // request and search (round 5, `add_batch_scope`).
+    // refusal of two queries with one id comes where the loop takes the batch of the second, after the
+    // reports of the batches before and before the batch's request and search (line WQA D10).
     let strand = super::local::query_strand(std::slice::from_ref(&options));
-    let query_scopes_of = || {
+    let query_scopes_of = |met| {
         crate::blastinput::query_batch::QueryScopes::of_search(
             args.parse_deflines,
             database.is_none(),
@@ -465,6 +464,7 @@ fn run_inner(
                 .named(program.refusal)
                 .with_query_range(query_range)
                 .with_subject_ids(id_scope.as_deref())
+                .reads_twice(met)
                 .with_strand(strand)
         })
     };
@@ -531,7 +531,7 @@ fn run_inner(
             query_range.as_ref(),
             holds_back,
             xml_matrix.is_none(),
-            query_scopes_of().map(|scopes| scopes.with_xml_matrix_failure(xml_matrix)),
+            &|met| Some(query_scopes_of(met)?.with_xml_matrix_failure(xml_matrix)),
             subject_records.as_ref(),
         )?;
         query_file = file;
@@ -804,7 +804,7 @@ fn run_inner(
         }
         error
     };
-    let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(query_scopes_of));
+    let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(|| query_scopes_of(None)));
     // The requests of the archives (outfmt 11), with every `-subject` record, made once for every
     // batch at the first batch's archive, after the loop took that batch: with the first batch's
     // found queries in their records' places (`SubjectRecords::archived_queries`, line RG-XT item
@@ -2544,6 +2544,8 @@ pub(super) fn add_batch_scope(
             .iter()
             .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
         queries_before,
+        (earlier.map(super::held_record::given_queries).as_ref())
+            .map(|given| given as &crate::blastinput::query_batch::EarlierIds<'_>),
     );
     // `-subject`: the batch's finds of the records (line RG-XT item X7-6), whose refusal comes
     // before the batch's own, as the read of the query stopped before its batch.

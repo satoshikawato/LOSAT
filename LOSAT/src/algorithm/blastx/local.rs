@@ -470,10 +470,9 @@ fn scan_xml_titles(
     let holds_back =
         crate::report::blast_xml2::reports_held(subject_set, false) && !structured.contains(&5);
     // A found record that `-query_loc` skips, whose Bioseq the archive among the formats writes,
-    // is read again as the loop's resolve reads it (`read_records_again`).
-    let earlier = subject_finds
-        .is_some()
-        .then(|| read_records_again(query_records, lowercase, 0));
+    // is read again as the loop's resolve reads it (`read_records_again`), and so are the ids of an
+    // earlier batch's query (`scan_queries`).
+    let earlier = parse_deflines.then(|| read_records_again(query_records, lowercase, 0));
     super::blast_xml::scan_queries(
         &resolved[0],
         holds_back,

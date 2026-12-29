@@ -4987,14 +4987,18 @@ pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
     }
 }
 
-/// LOSAT's refusal `refusal` of a batch that brings ids which NCBI shows another way into a run that
-/// wrote a find, of each format of the call (`writers`, 1:1 with `refusals`) whose command line alone
-/// it stops. A call of no format is refused itself.
-pub(crate) fn refuse_shown_batch<R: FormatRefusals + ?Sized>(
-    refusal: crate::blastinput::query_batch::ShownRefusal,
-    writers: &FoundWriters<'_>,
+/// LOSAT's refusal `refusal`, if any, of a batch that brings ids which NCBI shows another way into a run
+/// that wrote a find, of each format of the call (`writers`, 1:1 with `refusals`) whose command line
+/// alone it stops. A call of no format is refused itself.
+pub(crate) fn refuse_shown_batch<'w, R: FormatRefusals + ?Sized>(
+    refusal: Option<crate::blastinput::query_batch::ShownRefusal>,
+    writers: impl FnOnce() -> FoundWriters<'w>,
     refusals: &mut R,
 ) -> anyhow::Result<()> {
+    let Some(refusal) = refusal else {
+        return Ok(());
+    };
+    let writers = writers();
     if writers.writers.is_empty() {
         return Err(refusal.into());
     }

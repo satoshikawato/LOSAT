@@ -8773,15 +8773,13 @@ fn one_batch_run<'s, 'r>(
 }
 
 /// The scope of a run that notes its ids, as every run does that finds a `-subject` record as a query
-/// (`QueryScopes::with_subject_ids`), and whose queries repeat an id.
+/// (`QueryScopes::with_subject_ids`).
 fn noting_scopes(program: &'static str) -> crate::blastinput::query_batch::QueryScopes {
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
     let subjects = crate::seqid::id_scope::IdScope::new();
     let ids = subject("gi|91011|gb|KCW91004|");
     subjects.add_record(ids.bioseq_ids(), None, "subject");
-    for _ in 0..2 {
-        subjects.add_record(&believed("gb|KCW91004.1|").ids, None, "query");
-    }
+    subjects.add_record(&believed("gb|KCW91004.1|").ids, None, "query");
     QueryScopes::new(QueryScopeSpan::Run, program).with_subject_ids(Some(&subjects))
 }
 

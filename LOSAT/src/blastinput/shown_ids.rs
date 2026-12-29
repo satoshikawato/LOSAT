@@ -48,7 +48,7 @@ use crate::seqid::relation::{exact_handle_key, OwnKeys};
 ///
 /// An ordinary run keeps none of it (`query_batch::QueryScopes::with_query_range`,
 /// `query_batch::QueryScopes::with_subject_ids`), and one that notes its ids keeps nothing of a query
-/// but of a name with a lower-case letter and of a scope with two queries of one id; the library's calls
+/// but of a name with a lower-case letter, and of two queries of one scope with one id; the library's calls
 /// of one run share theirs (`query_batch::BatchScope`), as NCBI's one process does.
 #[derive(Debug, Default)]
 pub(crate) struct ShownIds {
@@ -76,13 +76,14 @@ struct Noted {
     /// Whether a query of the scope has an id of an earlier one.
     met: bool,
     /// The queries' ids that `queries` does not hold yet: read where a report wrote a find, or at the
-    /// end of a scope in which a query met another. Those of a scope are listed only once one of its
-    /// queries meets another (`query_batch::QueryScopes::add_records`).
+    /// end of a scope in which a query met another. Of a scope those queries alone are listed that have an
+    /// id of an earlier one, after the first with it (`query_batch::QueryScopes::add_records`).
     unread: Vec<QueryId>,
-    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query of the
+    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query listed of the
     /// scope with it: [`QueryId::written`], and the query as LOSAT shows a later one that repeats it.
     queries: FxHashMap<u64, (u64, ShownQuery)>,
-    /// By [`QueryId::handle`], the first query of the scope with it, as which NCBI shows a later one.
+    /// By [`QueryId::handle`], the first query listed of the scope with it, as which NCBI shows a later one
+    /// (every query of a handle but the first of its key has an id of an earlier one).
     handles: FxHashMap<u64, ShownQuery>,
     /// The number of queries noted.
     count: usize,

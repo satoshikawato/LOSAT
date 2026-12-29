@@ -1194,7 +1194,14 @@ pub(super) struct QueryScan {
     /// the file): with outfmt 5 NCBI's scope keeps their generated ids `Query_1` to `Query_N` for
     /// the run (`native::reported_batch`, line RG item X7-1).
     pub queries: usize,
+    /// The queries of which a second read is told (`QueryScopes::listed_ahead`); empty: none is needed.
+    met: Vec<usize>,
 }
+
+/// The scopes, without a batch yet, of a read of the queries before the search (`prescan_queries`), by what
+/// the read before it met (`QueryScopes::reads_twice`; `None`: the first).
+pub(super) type ScopesOfRead<'a> =
+    &'a dyn Fn(Option<Vec<usize>>) -> Option<crate::blastinput::query_batch::QueryScopes>;
 
 /// Reads the query file once before the search (`scan_queries`), with the search's reader
 /// reading as the search reads (`settings`: same records and titles, cut to `range` as the search
@@ -1205,7 +1212,9 @@ pub(super) struct QueryScan {
 /// (a title that is not UTF-8). A batch size of 0 reads no query (NCBI's first batch is empty and
 /// the search stops at it): nothing is checked. Under `-parse_deflines` (`query_scopes`, without a
 /// batch yet) the read adds the batches to the scopes of the queries, `checks_titles` as
-/// `scan_queries` does.
+/// `scan_queries` does. Where the scopes note the run's ids (`shown_ids::ShownIds`) and a query has the id
+/// of one of a batch before, whose ids the read no longer holds, it reads the file a second time, told of
+/// those queries (`QueryScopes::reads_twice`): no other run keeps the ids of its queries for them.
 ///
 /// `file` is the query file the search reads (`-query`, a regular file, named `query` in NCBI's
 /// error when its position cannot be read or set): the read takes it and gives it back with the
@@ -1227,22 +1236,22 @@ pub(super) fn prescan_queries(
     range: Option<&crate::blastinput::seq_range::SequenceRange>,
     holds_back: bool,
     checks_titles: bool,
-    query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    query_scopes: ScopesOfRead<'_>,
     subject_records: Option<&super::native::SubjectRecords<'_>>,
 ) -> Result<(QueryScan, crate::blastinput::input_files::InputFile)> {
     use std::io::{Seek, SeekFrom};
     let inaccessible = || crate::cli::inaccessible("query", query);
     let mut file = file;
     let start = file.stream_position().map_err(|_| inaccessible())?;
-    let scan = if batch_size == 0 {
-        QueryScan::default()
-    } else {
+    let mut ahead = None;
+    let mut scan = QueryScan::default();
+    while batch_size > 0 {
         let (mut stream, ids) = settings.stream_in_copy(file, Default::default());
         // The command line's one format fails the run (`FormatRefusal::FailsCall`).
         let mut run_formats = [crate::api::local_blast::FormatRefusal::FailsCall];
         let mut run_refusals = &mut run_formats[..];
         let scan_refusals: &mut dyn crate::report::query_bioseq::FormatRefusals = &mut run_refusals;
-        let scan = scan_query_stream(
+        scan = scan_query_stream(
             &mut stream,
             options,
             lowercase,
@@ -1250,16 +1259,19 @@ pub(super) fn prescan_queries(
             range,
             holds_back,
             checks_titles,
-            query_scopes,
+            query_scopes(ahead.clone()),
             ids.as_deref()
                 .zip(subject_records)
                 .map(move |(ids, records)| (ids, records, scan_refusals)),
         )?;
         file = stream.into_input();
-        scan
-    };
-    file.seek(SeekFrom::Start(start))
-        .map_err(|_| inaccessible())?;
+        file.seek(SeekFrom::Start(start))
+            .map_err(|_| inaccessible())?;
+        if scan.met.is_empty() || ahead.is_some() {
+            break;
+        }
+        ahead = Some(std::mem::take(&mut scan.met));
+    }
     Ok((scan, file))
 }
 
@@ -1335,7 +1347,8 @@ fn scan_query_stream<R: std::io::Read>(
 /// fails the call, not one that only formats which fail alone refuse (the search goes on with the
 /// others); a found record that `-query_loc` skipped, whose Bioseq the archive among the formats
 /// writes, is read again (`earlier`: the library's records in memory; the command line's read
-/// writes no archive).
+/// writes no archive), and so are the ids of a query of a batch before that a later one's meet; the
+/// command line's read ends as one that reads its input a second time for them (`prescan_queries`).
 pub(super) fn scan_queries(
     options: &ResolvedOptions,
     holds_back: bool,
@@ -1374,6 +1387,8 @@ pub(super) fn scan_queries(
                     .iter()
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
+                (earlier.map(super::held_record::given_queries).as_ref())
+                    .map(|given| given as &crate::blastinput::query_batch::EarlierIds<'_>),
             );
             if let Some((ids, subjects, refusals)) = subject_finds.as_mut() {
                 if subjects
@@ -1456,8 +1471,15 @@ pub(super) fn scan_queries(
         written += batch.len();
         Ok(())
     });
-    scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
+    scan.query_scopes = query_scopes.map(|scopes| {
+        scan.met = scopes.listed_ahead();
+        scopes.read_ahead(refusals)
+    });
     scan.queries = written;
+    // A second read tells what this one found.
+    if !scan.met.is_empty() {
+        return Ok(scan);
+    }
     match scanned {
         Err(error) if error.is::<XmlRefusal>() => Err(error),
         // The end of the queries: the epilog writes the held report.

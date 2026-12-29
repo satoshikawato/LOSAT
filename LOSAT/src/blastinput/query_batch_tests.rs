@@ -2674,17 +2674,24 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
     }
 }
 
-// Line RG-XT item qloc-ownid, review RVQP P2: a run that notes its ids lists those of its queries once one
-// has an id of an earlier one of its scope, the earlier ones too, and answers as a run that lists every
-// query from its start (a caller that does not hold the earlier batches' records).
+// Line RG-XT item qloc-ownid, review RVQP P2: of the queries of a run that notes its ids, those alone are
+// listed that have an id of an earlier one of their scope, with the first that has it, whether the caller
+// holds the records of the batches before (`add_batch_of`, `add_batch_apart`) or reads its input a second
+// time for them (`reads_twice`).
 #[test]
-fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
+fn the_ids_of_a_scopes_queries_are_listed_where_one_repeats_another() {
     use super::{QueryScopeSpan, QueryScopes};
     use crate::blastinput::query_batch::RefusedFormats;
     use crate::blastinput::seq_range::SequenceRange;
     let range = Some(SequenceRange { from: 0, to: 1 });
     let (batch, run) = (QueryScopeSpan::Batch, QueryScopeSpan::Run);
-    // The queries' ids, by batch; the number listed by a caller that holds the records.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Caller {
+        Input,
+        Apart,
+        Twice,
+    }
+    // The queries' ids, by batch; the number listed.
     for (span, batches, listed, refused) in [
         (batch, "lcl|a lcl|b | lcl|a lcl|c", 0, false),
         (run, "lcl|a lcl|b | lcl|c lcl|d", 0, false),
@@ -2692,21 +2699,28 @@ fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
         (
             batch,
             "lcl|a | lcl|b gb|A00001.1|N gb|A00001.1| lcl|c | lcl|d",
-            4,
+            2,
             true,
         ),
-        (run, "gb|A00001.1|N lcl|b | gb|A00001.1| lcl|c", 4, true),
+        (run, "gb|A00001.1|N lcl|b | gb|A00001.1| lcl|c", 2, true),
         (
             run,
             "lcl|a | gb|A00001.1|N | gb|A00001.1| lcl|c | lcl|d",
-            5,
+            2,
             true,
         ),
         (
             run,
             "lcl|a gb|A00001.1| | gb|A00001.1| lcl|c | lcl|d",
-            5,
+            2,
             false,
+        ),
+        // The third shows in the letters of the second, and is listed after it.
+        (
+            run,
+            "gb|A00001.1| | lcl|b gb|A00001.1|N | gb|A00001.1|N lcl|b",
+            5,
+            true,
         ),
     ] {
         let fasta: String = (batches.split_whitespace())
@@ -2715,39 +2729,73 @@ fn the_ids_of_a_scopes_queries_are_listed_once_one_repeats_another() {
             .collect();
         let records = parsed_records(fasta.as_bytes());
         let skipped = vec![false; records.len()];
-        for whole in [true, false] {
-            for find_first in [true, false] {
-                let mut scopes = QueryScopes::new(span, "TBLASTX").with_query_range(range);
-                let find = |scopes: &QueryScopes| {
-                    (scopes.ids_under_range().unwrap()).refuses_find(RefusedFormats::Every)
+        let find = |scopes: &QueryScopes| {
+            (scopes.ids_under_range().unwrap()).refuses_find(RefusedFormats::Every)
+        };
+        // The scopes of the batches, and whether one of them is refused.
+        let read = |caller: Caller, find_first: bool, ahead: Option<Vec<usize>>| {
+            let mut scopes = QueryScopes::new(span, "TBLASTX")
+                .with_query_range(range)
+                .reads_twice(ahead);
+            let mut shown = find_first && find(&scopes);
+            let mut start = 0;
+            for batch in batches.split(" | ") {
+                let of_batch = start..start + batch.split(' ').count();
+                let own = &records[of_batch.clone()];
+                let added = match caller {
+                    Caller::Input => {
+                        scopes.add_batch_of((&records, &skipped), of_batch.clone(), start)
+                    }
+                    Caller::Apart => scopes.add_batch(own, &skipped[of_batch.clone()], start),
+                    Caller::Twice => {
+                        scopes.add_batch_ids(own.iter().map(|record| (record.believed(), 4)), start)
+                    }
                 };
-                let mut shown = find_first && find(&scopes);
-                let mut start = 0;
-                for batch in batches.split(" | ") {
-                    let of_batch = start..start + batch.split(' ').count();
-                    let added = match whole {
-                        true => scopes.add_batch_of(
-                            (&records, &skipped),
-                            (of_batch.clone(), true),
-                            start,
-                        ),
-                        false => scopes.add_batch(
-                            &records[of_batch.clone()],
-                            &skipped[of_batch.clone()],
-                            start,
-                        ),
-                    };
-                    shown |= added.is_err();
-                    start = of_batch.end;
+                shown |= added.is_err();
+                start = of_batch.end;
+            }
+            (scopes, shown)
+        };
+        for caller in [Caller::Input, Caller::Apart, Caller::Twice] {
+            for find_first in [true, false] {
+                let context = format!("{span:?} {batches} {caller:?} {find_first}");
+                let (mut scopes, mut shown) = read(caller, find_first, None);
+                let ahead = scopes.listed_ahead();
+                assert!(caller == Caller::Twice || ahead.is_empty(), "{context}");
+                if !ahead.is_empty() {
+                    (scopes, shown) = read(caller, find_first, Some(ahead));
+                    assert!(scopes.listed_ahead().is_empty(), "{context}");
                 }
-                let context = format!("{span:?} {batches} {whole} {find_first}");
                 assert_eq!(shown || find(&scopes), refused, "{context}");
                 let count = scopes.ids_under_range().unwrap().listed();
-                let every = span == run && !whole;
-                let listed = if every { records.len() } else { listed };
                 assert_eq!(count, listed, "{context}");
             }
         }
+    }
+}
+
+// Line RG-XT item qloc-ownid: LOSAT does not tell how a scope shows whose earlier query the caller no longer
+// gives (the query file changed during the search): a find is refused beside it.
+#[test]
+fn a_query_that_is_not_read_again_is_not_told() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::blastinput::query_batch::RefusedFormats;
+    let range = Some(crate::blastinput::seq_range::SequenceRange { from: 0, to: 1 });
+    let records = parsed_records(b">gb|A00001.1| x\nACGT\n>gb|A00001.1| x\nACGT\n");
+    for given in [true, false] {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "TBLASTX").with_query_range(range);
+        for start in 0..2 {
+            let batch = (&records[start..=start], &[false][..]);
+            let earlier = scopes.add_batch_apart(batch, start, &|items, list| {
+                assert_eq!(items, [0]);
+                if given {
+                    super::give_query(&records[0], list);
+                }
+            });
+            earlier.unwrap();
+        }
+        let shown = scopes.ids_under_range().unwrap();
+        assert_eq!(shown.refuses_find(RefusedFormats::Every), !given);
     }
 }
 
@@ -3513,7 +3561,7 @@ fn a_stopped_batch_adds_its_repeats_and_leaves_the_held_notes() {
         [repeat_of(1, Some(3), 0, 3)]
     );
     let held_before = format!("{:?}", stopped.held);
-    stopped.add_stopped_batch((&third, &[false]), (0..1, false), 2);
+    stopped.add_stopped_batch((&third, &[false]), 0..1, 2);
     assert_eq!(format!("{:?}", stopped.held), held_before);
     // The same batch added as a searched one changes the notes: the test is not vacuous.
     let mut added = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
@@ -3535,7 +3583,7 @@ fn a_stopped_batch_adds_its_repeats_and_leaves_the_held_notes() {
         .add_batch(&parsed_records(b">q1\nMK\n"), &[false], 0)
         .unwrap();
     let held_before = format!("{:?}", scopes.held);
-    scopes.add_stopped_batch((&parsed_records(b">q1\nMKV\n"), &[false]), (0..1, false), 1);
+    scopes.add_stopped_batch((&parsed_records(b">q1\nMKV\n"), &[false]), 0..1, 1);
     assert_eq!(
         QueryScopes::repeats_in(Some(&scopes), 0..9),
         [repeat_of(1, Some(2), 0, 2)]

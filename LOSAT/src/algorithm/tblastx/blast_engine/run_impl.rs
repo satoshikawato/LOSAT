@@ -4911,8 +4911,7 @@ fn add_batch_to_scopes(
     let Some(scopes) = scopes.as_mut() else {
         return (None, false, None);
     };
-    let (added, shown) =
-        ShownRefusal::split(scopes.add_batch_of((input, skipped), (batch, true), start));
+    let (added, shown) = ShownRefusal::split(scopes.add_batch_of((input, skipped), batch, start));
     let refusal = added.err();
     let viewed = export
         && refusal
@@ -5571,20 +5570,18 @@ fn run_batch_loop(
                 return Err(refusal);
             }
         };
-        if let Some(shown) = shown_refusal {
-            let outfmts = outputs.formats.iter().map(|format| format.outfmt);
-            let formats: Vec<_> = outfmts.map(report::output_format).collect();
-            let writers = found_writers(&formats, true);
-            let refused = crate::report::query_bioseq::refuse_shown_batch(
-                shown,
-                &writers,
-                &mut outputs.formats[..],
-            );
-            if let Err(refusal) = refused {
-                reports.write_before_failed_batch(outputs, done, &warnings)?;
-                batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-                return Err(refusal);
-            }
+        let outfmts: Vec<_> = (outputs.formats.iter())
+            .map(|format| report::output_format(format.outfmt))
+            .collect();
+        let writers = || found_writers(&outfmts, true);
+        if let Err(refusal) = crate::report::query_bioseq::refuse_shown_batch(
+            shown_refusal,
+            writers,
+            &mut outputs.formats[..],
+        ) {
+            reports.write_before_failed_batch(outputs, done, &warnings)?;
+            batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+            return Err(refusal);
         }
         // NCBI's view of the run's queries, from the batch that holds the first query that NCBI
         // reads past its earlier record (`BatchReports::note_repeats`).

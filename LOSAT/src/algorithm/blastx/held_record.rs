@@ -15,6 +15,7 @@
 //! letter is an IUPAC nucleotide code, else as bytes: either way they read back as they were.
 
 use super::input::FastaRecord;
+use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::archive::bioseq::SeqLocStrand;
 use crate::seqid::model::{ObjectId, ParsedSeqId};
@@ -108,6 +109,21 @@ pub(crate) struct HeldRecord {
     /// The letters of the whole record `whole_letters`, as its reader keeps them.
     letters: u32,
     flags: u8,
+}
+
+/// The ids of the queries of the batches before, as the run holds them or reads them again (`earlier`;
+/// `query_batch::EarlierIds`): kept once read, since the views of the queries that repeat them read them
+/// next (`BatchTake::deliver_views`). Their contents are not told: no report of BLASTX shows a query by its
+/// title.
+pub(super) fn given_queries<'e>(
+    earlier: &'e EarlierRecords<'_, HeldRecord>,
+) -> impl Fn(&[usize], &mut dyn FnMut(&BelievedIds, u64)) + 'e {
+    move |items, list| {
+        let records = earlier.records(items).unwrap_or_default();
+        for believed in (records.iter().flatten()).filter_map(|record| record.source()?.1) {
+            list(&believed, 0);
+        }
+    }
 }
 
 /// The parts of a held record that most records do not have.

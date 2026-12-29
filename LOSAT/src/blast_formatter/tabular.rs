@@ -2608,13 +2608,13 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
 
     /// Notes whether LOSAT before #2021 refused the object ([`RunRisk::refused_before`]), for a
     /// query or for one of the Seq-ids of its Seq-aligns, the subjects' `subject_ids` or the
-    /// queries' `query_ids`; and whether the object asks a Seq-id, of these, of its `locations` or
-    /// of `held` (a held report's), that a title may have bound (`kept`, the scope's answers where
-    /// one may; [`RunRisk::asked`]).
+    /// queries' `query_ids`; and whether the object asks a Seq-id, of these, of its queries
+    /// (`queries`) or of `held` (a held report's), that a title may have bound (`kept`, the
+    /// scope's answers where one may; [`RunRisk::asked`]).
     pub(super) fn note_answered(
         &self,
         (subject_ids, query_ids): (&[&ParsedSeqId], &[&ParsedSeqId]),
-        (locations, held): (&[&ParsedSeqId], &[&ParsedSeqId]),
+        (queries, held): (&[&ParsedSeqId], &[&ParsedSeqId]),
         kept: Option<&KeptAnswers>,
     ) {
         let Some(alone) = &self.alone else {
@@ -2623,12 +2623,14 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
         let mut risk = self.title_risk.get();
         risk.refused_before |= self.refused_alone(alone, subject_ids, query_ids);
         if let Some(kept) = kept {
-            let ids = subject_ids.iter().chain(query_ids).chain(held);
-            risk.asked |= ids.chain(locations).any(|id| {
-                let own = OwnKeys::of(id);
+            let ids = subject_ids
+                .iter()
+                .chain(query_ids)
+                .chain(held)
+                .chain(queries);
+            risk.asked |= ids.into_iter().any(|id| {
                 !ScopeHandle::of(id).is_some_and(|key| kept.contains(&key))
-                    && holds(&self.subject_ids, &own, id)
-                    && !holds(&alone.index, &own, id)
+                    && holds(&self.subject_ids, &OwnKeys::of(id), id)
             });
         }
         self.title_risk.set(risk);
@@ -9776,6 +9778,18 @@ impl<'a> HitTitles<'a> {
         }
         starts
     }
+}
+
+/// The subject ids at which the hits of the result set `set` start ([`HitTitles`]) in an XML or
+/// JSON report of the first `cut` subjects, whose Seq-aligns are read as the formatter reads them
+/// (`ungapped`).
+pub(super) fn hit_ids<'a>(set: &[V<'a>], (cut, ungapped): (u32, bool)) -> Vec<&'a ParsedSeqId> {
+    let kept = super::archive::prune_seqalign_len(set, cut, |_, _| {}).unwrap_or(set.len());
+    let mut hits = HitTitles::default();
+    iter_set(&set[..kept], ungapped)
+        .filter_map(|align| align.seq_id(1).ok())
+        .filter(|id| hits.starts(id))
+        .collect()
 }
 
 /// What a lookup of [`SubjectScope`] gives: the `-subject` Bioseq or Bioseqs found, or its miss.

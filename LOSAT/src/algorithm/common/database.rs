@@ -7204,12 +7204,11 @@ impl<'d> ShownHolders<'d> {
         // text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
         // warning 803.10 where the title of that sequence is a UTF8String; open).
         let own = holder.ordinal() == ordinal;
-        if line == crate::report::db_subject::NO_BIOSEQ as usize {
-            // The loader holds that sequence's blob for the id, but no Bioseq that the scope finds
-            // by it: nothing of the holder is written, so nothing of it is checked.
-            if finds.generated || queries.finds(holder.ordinal()) {
-                return Err(refuse(HOLDER_FOUND_BY_QUERY));
-            }
+        // Every check of the holder's load is made for an empty handle too: NCBI loads that blob,
+        // whose load writes and counts what any load of it does.
+        let empty = line == crate::report::db_subject::NO_BIOSEQ as usize;
+        let record = self.holder_record(holder)?;
+        let bioseq = if empty {
             let length = match (subject.given_length(), subject.load_reads_other()) {
                 (Some(length), _) => Some(length),
                 (None, _) if !subject.lookup_gives_sequence() => None,
@@ -7223,16 +7222,15 @@ impl<'d> ShownHolders<'d> {
                     "whose Bioseq NCBI BLAST+'s scope does not get for that id, where the lookup of that id gives no length",
                 ));
             };
-            let own = self.db.sequence(ordinal);
-            return Ok(Some(crate::report::shown_bioseq::ShownBioseq::empty(
+            crate::report::shown_bioseq::ShownBioseq::empty(
                 subject,
-                own,
+                self.db.sequence(ordinal),
                 (holder, length),
-            )));
-        }
-        let record = self.holder_record(holder)?;
-        let bioseq = crate::report::shown_bioseq::ShownBioseq::new(&record, holder, line, subject)
-            .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
+            )
+        } else {
+            crate::report::shown_bioseq::ShownBioseq::new(&record, holder, line, subject)
+                .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?
+        };
         if !own && self.db.has_positive_list() {
             return Err(refuse(
                 "under a positive list (the Seq-aligns' use_this_seqid)",
@@ -7242,7 +7240,7 @@ impl<'d> ShownHolders<'d> {
         // others do not: NCBI writes the query's record in the batches of the first and the
         // holder's in the others, LOSAT one record per subject and call (line DBID hr-2a, review
         // 2 of phase B, H1; review 3, M1: the holder's where the two write alike).
-        if !own && finds.generated && self.held_apart(subject, &bioseq, ordinal)? {
+        if !own && finds.generated && (empty || self.held_apart(subject, &bioseq, ordinal)?) {
             return Err(refuse(
                 "where the scope of a query that reports the subject finds its Seq-align id as a generated query id and that of another does not, and a report writes a value of that record that differs from the subject's own (NCBI writes that query's record in the first query's batch)",
             ));

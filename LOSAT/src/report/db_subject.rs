@@ -411,6 +411,9 @@ pub struct ScopeResolution {
     /// bytes than before line DBID hr-2a's review 3 M2 (max RSS with the prefetch off, 200,000
     /// subjects).
     pub gives_build: GivenBuild,
+    /// Whether the ids that earlier loads of the run registered give `gives`, and not the lookup
+    /// ([`ParsedSubject::emptied_by`]).
+    pub registered: bool,
     pub utf8: Option<crate::seqdb::VolumeRecord>,
     pub unrecorded: ScopeHolders,
 }
@@ -6550,6 +6553,7 @@ impl ParsedSubject {
                 found: Some(FoundInstead::Sequence(holder)),
                 gives: Some(holder),
                 gives_build: GivenBuild::Null(length),
+                registered: true,
                 ..ScopeResolution::default()
             },
             ..self.clone()
@@ -6570,7 +6574,13 @@ impl ParsedSubject {
     pub fn empty_handle_cause(&self) -> String {
         match &self.resolution.found {
             Some(FoundInstead::Sequence(other)) if self.scope_finds_none_of_other() => format!(
-                "by which NCBI BLAST+'s lookup gives database sequence {other} first, whose Bioseq NCBI BLAST+'s scope does not get for that id"
+                "by which {} database sequence {other}{}, whose Bioseq NCBI BLAST+'s scope does not get for that id",
+                if self.resolution.registered {
+                    "the ids that earlier loads of the run registered give"
+                } else {
+                    "NCBI BLAST+'s lookup gives"
+                },
+                if self.resolution.registered { "" } else { " first" }
             ),
             _ => "by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)".to_owned(),
         }

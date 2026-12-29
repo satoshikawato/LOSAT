@@ -6,7 +6,7 @@
 use std::hash::BuildHasher;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::seqid::mask_handle::{packed_family, PackedFamily};
@@ -71,6 +71,13 @@ struct Noted {
     found_lines: bool,
     /// Whether an id shows another way in NCBI's reports.
     misread: bool,
+    /// The ids of repeated queries that LOSAT shows as the earlier query's, which writes them another
+    /// way: the scope's key and [`QueryId::written`].
+    repeats: FxHashSet<(u64, u64)>,
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
+    /// Those that a description line's lookup bound to that query before NCBI's reader added the
+    /// repeated one ([`ShownIds::bind`]), so that NCBI shows it as LOSAT does.
+    bound: FxHashSet<(u64, u64)>,
     /// Whether the `-subject` records are noted.
     records: bool,
     /// Whether a query of the scope has an id of an earlier one.
@@ -108,14 +115,16 @@ impl Noted {
     fn read_ids(&mut self) {
         use std::collections::hash_map::Entry;
         for id in self.unread.drain(..) {
-            let misread = match self.queries.entry(id.key) {
+            match self.queries.entry(id.key) {
                 Entry::Vacant(place) => {
                     place.insert(id.written);
-                    id.repeats
+                    self.misread |= id.searched && id.repeats;
                 }
-                Entry::Occupied(first) => *first.get() != id.written,
-            };
-            self.misread |= id.searched && misread;
+                Entry::Occupied(first) if id.searched && *first.get() != id.written => {
+                    self.repeats.insert((id.key, id.written));
+                }
+                Entry::Occupied(_) => {}
+            }
         }
     }
 
@@ -160,7 +169,10 @@ impl Noted {
     /// Whether a run whose reports are of the formats that `lines` tells (whether one of them writes
     /// description lines) is refused.
     fn refused(&self, lines: bool) -> bool {
-        self.misread && (self.found || lines && self.found_lines)
+        // The description lines alone look the id up.
+        let unbound = || self.repeats.iter().any(|id| !self.bound.contains(id));
+        self.found && (self.misread || !self.repeats.is_empty())
+            || lines && self.found_lines && (self.misread || unbound())
     }
 }
 
@@ -279,6 +291,16 @@ impl ShownIds {
     pub(crate) fn has_read(&self, family: &PackedFamily) -> bool {
         let noted = self.noted();
         noted.types.contains_key(family) || noted.last.is_some_and(|(last, _)| last == *family)
+    }
+
+    /// Notes that a description line's lookup bound the id `id` to the first query of the scope's key of
+    /// it, before NCBI's reader added one of the id itself: a query of that one id, read later, is shown
+    /// as the first.
+    pub(crate) fn bind(&self, id: &ParsedSeqId) {
+        let key = OwnKeys::of(id).keys().first().copied();
+        let written = FxBuildHasher.hash_one(id);
+        let mut noted = self.noted();
+        noted.bound.extend(key.map(|key| (key, written)));
     }
 
     /// Notes that an id shows another way in a report.

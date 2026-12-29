@@ -347,6 +347,8 @@ pub struct FoundShown {
 /// alone give the same bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct HiddenParts {
+    /// Every id of the found query, its accession and version too: the reports write its title alone.
+    all_ids: bool,
     /// The found query's ids beyond an accession and its version.
     ids: HiddenIds,
     title: bool,
@@ -374,6 +376,7 @@ enum HiddenIds {
 
 impl HiddenParts {
     const ALL: Self = Self {
+        all_ids: false,
         ids: HiddenIds::All,
         title: true,
         length: true,
@@ -390,6 +393,7 @@ impl HiddenParts {
     fn of_lookup(lookup: DisplayLookup, letters: bool) -> Self {
         match lookup {
             DisplayLookup::Lines => Self {
+                all_ids: true,
                 title: false,
                 ..Self::ALL
             },
@@ -416,6 +420,7 @@ impl HiddenParts {
 
     fn of_both(self, other: Self) -> Self {
         Self {
+            all_ids: self.all_ids && other.all_ids,
             ids: self.ids.min(other.ids),
             title: self.title && other.title,
             length: self.length && other.length,
@@ -455,6 +460,11 @@ impl HiddenParts {
 struct DustedQueries {
     /// The searched queries masked, ascending.
     queries: Vec<usize>,
+    /// The first searched queries of the batches noted, ascending.
+    batches: Vec<usize>,
+    /// The handles of the ids with a name of the run's `-subject` records, which NCBI reads before its
+    /// queries ([`check_dusted_archive`]).
+    records: Option<rustc_hash::FxHashSet<u64>>,
     /// By the reverse-match keys of the ids of the first `read` of `queries`.
     bound: rustc_hash::FxHashMap<u64, DustedHolders>,
     read: usize,
@@ -480,19 +490,22 @@ impl DustedScopes {
 
     /// Notes the queries `masked` of the batch added last, in the scopes that start at the queries
     /// `starts`: every scope that starts elsewhere has ended.
-    fn note(&mut self, starts: [usize; 2], masked: &[usize]) {
+    fn note(&mut self, batch: usize, starts: [usize; 2], masked: &[usize]) {
         self.0.retain(|(start, _)| starts.contains(start));
         for (at, &start) in starts.iter().enumerate() {
             if starts[..at].contains(&start) {
                 continue;
             }
-            if let Some(dusted) = self.of(start) {
-                dusted.queries.extend(masked);
-            } else if !masked.is_empty() {
-                let mut dusted = DustedQueries::default();
-                dusted.queries.extend(masked);
-                self.0.push((start, dusted));
-            }
+            let dusted = match self.of(start) {
+                Some(dusted) => dusted,
+                None if masked.is_empty() => continue,
+                None => {
+                    self.0.push((start, DustedQueries::default()));
+                    &mut self.0.last_mut().expect("the scope pushed").1
+                }
+            };
+            dusted.batches.push(batch);
+            dusted.queries.extend(masked);
         }
     }
 }
@@ -561,14 +574,25 @@ impl DustedQueries {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3160-3205
     /// Whether an earlier masked query than `query`, of the record `found`, bound the id of its
-    /// Seq-loc: `gb|X.1|` after `gb|X.1|NAME`, whose synonyms are the id without its name too.
+    /// Seq-loc: `gb|X.1|` after `gb|X.1|NAME`, whose synonyms are the id without its name too; or an id
+    /// with a name, `gb|X.1|NAME` after `gb|X.1|` or `gb|X.1|OTHER`, which the synonyms hold where NCBI had
+    /// read it by then: with the batch of the two, or of a `-subject` record.
     fn takes_id_of(&self, found: QueryRecordRef<'_>, query: usize) -> bool {
         let Some(own) = found.believed else {
             return false;
         };
         let unnamed =
             |text: &crate::seqid::model::TextseqId| text.name.is_none() && text.release.is_none();
-        own.best.textseq().is_some_and(unnamed) && self.holders(&own.best, query).is_some()
+        let Some(text) = own.best.textseq() else {
+            return false;
+        };
+        self.holders(&own.best, query).is_some_and(|held| {
+            let batch = self.batches.partition_point(|&batch| batch <= query);
+            let known = |handle| (self.records.as_ref()).is_some_and(|held| held.contains(&handle));
+            unnamed(text)
+                || (batch.checked_sub(1)).is_some_and(|at| held.first >= self.batches[at])
+                || crate::seqid::relation::exact_handle_key(&own.best).is_some_and(known)
+        })
     }
 
     /// The masked queries before `end` that the id `id` is bound to, as [`Self::read_to`] read them.
@@ -1519,8 +1543,10 @@ impl FoundShown {
         Ok(holder)
     }
 
-    /// The first of the queries of `span` that the id `id` finds, where they have one accession and
-    /// version and the reports show nothing that tells them apart ([`HiddenParts`]).
+    /// A query of `span` that the id `id` finds, where the reports show nothing that tells the queries
+    /// that it finds apart ([`HiddenParts`]): they have one accession and version, the first of them, or
+    /// for the description lines one title, the first searched one. NCBI takes the first added of a
+    /// handle, so a later query of the same handle is none of them.
     fn alike_holder<'r>(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
@@ -1536,16 +1562,34 @@ impl FoundShown {
         }
         let start = span.start;
         let holders = &self.span_holders(span, known, held).ok()?.holders;
+        let mut handles = rustc_hash::FxHashSet::default();
         let mut first = None;
+        let mut first_title = None;
         for &holder in holders {
             let query = holder_record(holder, start, held.0, held.1)?;
             let found = |held: &&_| crate::seqid::relation::scope_finds(held, id);
             for held in query.bioseq_ids().iter().filter(found) {
-                let text = held.textseq()?;
+                let handle = crate::seqid::relation::exact_handle_key(held);
+                if handle.is_some_and(|handle| !handles.insert(handle)) {
+                    continue;
+                }
                 let own = query.believed?;
+                if hidden.all_ids {
+                    if query.title.is_empty()
+                        || *first_title.get_or_insert(query.title) != query.title
+                        || !hidden.hides(own.apart)
+                    {
+                        return None;
+                    }
+                    if first.is_none_or(|(first, _)| first >= SKIPPED_HOLDER) {
+                        first = Some((holder, None));
+                    }
+                    continue;
+                }
+                let text = held.textseq()?;
                 let gi = (hidden.ids == HiddenIds::Names).then_some(own.gi);
                 let accession = text.accession.as_ref()?.to_ascii_uppercase();
-                let shown = (accession, text.version, gi);
+                let shown = Some((accession, text.version, gi));
                 let (_, of_first) = first.get_or_insert_with(|| (holder, shown.clone()));
                 if holder >= SKIPPED_HOLDER || *of_first != shown || !hidden.hides(own.apart) {
                     return None;
@@ -1597,8 +1641,11 @@ impl FoundShown {
         ),
     ) -> bool {
         let own = (held.0)(query).and_then(|query| query.believed);
+        let Some(own) = own.filter(|own| own.apart != Apart::No) else {
+            return false;
+        };
         let hidden = self.hidden;
-        let other = |own: &&BelievedIds| match own.apart {
+        let other = |own: &BelievedIds| match own.apart {
             Apart::No => false,
             Apart::Yes(unlike) => {
                 let ids = match hidden.reporter_ids {
@@ -1611,16 +1658,16 @@ impl FoundShown {
                     || unlike.letters() == UnlikeLetters::Other && !hidden.reporter_letters
             }
         };
-        let Some(own) = own.filter(other) else {
-            return false;
-        };
         let Ok(holders) = self.span_holders(span, known, held) else {
-            return true;
+            return other(own);
         };
-        let mut earlier = holders.holders.iter().filter(|&&holder| holder < query);
-        !earlier.any(|&holder| {
-            (held.0)(holder).is_some_and(|earlier| has_handle_of(earlier.bioseq_ids(), &own.best))
-        })
+        // NCBI shows it as the first query of the handle of its Seq-loc's id, itself one that LOSAT
+        // reads as a repeat or not.
+        let earlier = holders.holders.iter().filter(|&&holder| holder < query);
+        let bound = earlier
+            .filter_map(|&holder| (held.0)(holder))
+            .find(|earlier| has_handle_of(earlier.bioseq_ids(), &own.best));
+        other(bound.map_or(own, |bound| bound.believed.unwrap_or(own)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3160-3205
@@ -1933,11 +1980,18 @@ impl FoundShown {
         let Ok(holders) = self.span_holders(span, run.known.clone(), held) else {
             return false;
         };
-        let mut searched = (holders.holders.iter().copied())
-            .filter(|&holder| holder < SKIPPED_HOLDER)
-            .filter_map(record);
-        searched
-            .any(|query| query.bioseq_ids() == skipped.bioseq_ids() && query.title == skipped.title)
+        let (repeated, read) = holders.repeated.entry(holder).or_default();
+        if !*repeated {
+            // Once a searched query repeats it, one does in every longer span.
+            let mut searched = (holders.holders[*read..].iter().copied())
+                .filter(|&holder| holder < SKIPPED_HOLDER)
+                .filter_map(record);
+            *repeated = searched.any(|query| {
+                query.bioseq_ids() == skipped.bioseq_ids() && query.title == skipped.title
+            });
+            *read = holders.holders.len();
+        }
+        *repeated
     }
 
     /// Whether the display id of the keys `keys` finds several searched queries of `span`, whatever
@@ -1956,18 +2010,10 @@ impl FoundShown {
         let Ok(holders) = self.span_holders(span, known, held) else {
             return true;
         };
-        let is_searched = |holder: &&usize| **holder < SKIPPED_HOLDER;
-        let found = several(holders.index.display_found(keys));
-        if !found || holders.holders.iter().all(|holder| is_searched(&holder)) {
-            return found;
+        if !several(holders.index.display_found(keys)) {
+            return false;
         }
-        let mut searched = SpanHolders::new(holders.first);
-        for &query in holders.holders.iter().filter(is_searched) {
-            if let Some(found) = (held.0)(query) {
-                searched.add(query, found);
-            }
-        }
-        several(searched.index.display_found(keys))
+        several(holders.searched(held.0).display_found(keys))
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
@@ -2007,6 +2053,10 @@ impl FoundShown {
         // the range skips and no searched one repeats, which LOSAT refused before in every run, also
         // where no line writes it (`-num_descriptions 0`).
         let line = !twin && lookup == DisplayLookup::Lines;
+        let first = self.first_reports.described(keys, query, lookup);
+        if line && !found.weak() && first.possible == first.sure.min(query) {
+            self.bind_later_repeats((display, keys, found), first.possible, (scopes, query), run);
+        }
         if line && matches!(found, Found::Several { .. }) {
             // Without a skipped record the scope's keys tell it, and no query is read for it.
             let span = (scopes.batch_span_of(query), run.known.clone());
@@ -2027,7 +2077,6 @@ impl FoundShown {
                 return Err(NotNoted::NoHolder);
             }
         }
-        let first = self.first_reports.described(keys, query, lookup);
         if first.possible > query {
             return Ok(());
         }
@@ -2092,6 +2141,35 @@ impl FoundShown {
         )
     }
 
+    /// Notes that the first lookup of the display id `display`, at the report of the searched query `of`,
+    /// binds the id to a query that does not have it itself (`gb|X.1|` to `gb|X.1|NAME`): NCBI then finds
+    /// that query for every later one whose id it is, as LOSAT reads it (`QueryScopes::bind_shown`).
+    fn bind_later_repeats(
+        &mut self,
+        (display, keys, found): (
+            &crate::seqid::model::ParsedSeqId,
+            &crate::seqid::relation::ReportedKeys,
+            crate::seqid::relation::Found,
+        ),
+        of: usize,
+        (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
+        run: &SeenRun<'_, '_>,
+    ) {
+        let start = scopes.read_span_of(of).start;
+        if self.dusted.of(start).is_some() {
+            return;
+        }
+        let pick = self.read_pick((display, keys, found), of, (scopes, query), run);
+        let Ok(Some(pick)) = pick else {
+            return;
+        };
+        let taken = pick.holder.ok().filter(|&holder| holder < SKIPPED_HOLDER);
+        let lacks = |query: QueryRecordRef<'_>| !has_handle_of(query.bioseq_ids(), display);
+        if !pick.weak && taken.and_then(&run.record).is_some_and(lacks) {
+            scopes.bind_shown(display);
+        }
+    }
+
     /// Notes, before the checks of the batch of BLASTN's from the searched query `first`, which of its
     /// queries the search masks (`masked`, by query; [`DustedQueries`]), in each scope of `scopes`
     /// that holds the batch.
@@ -2107,7 +2185,7 @@ impl FoundShown {
             .collect();
         let starts = [scopes.span_of(first), scopes.batch_span_of(first)];
         let starts = starts.map(|span| span.start);
-        self.dusted.note(starts, &masked);
+        self.dusted.note(first, starts, &masked);
     }
 
     /// The queries that DUST masks in the scope from the searched query `first`, where they are
@@ -2229,8 +2307,17 @@ impl FoundShown {
         let hidden = self.hidden;
         let at = keys.display.first().map(|&key| (key, read, hidden));
         let known = span.start >= run.known.start && span.end <= run.known.end;
+        // A query of the id's own key that does not have the id itself (`gb|X|NAME` for `gb|X|`) matches it
+        // weakly, as others do that the key does not tell (`gb|X.1|`).
+        let holds_id = |weak: bool, query: Option<QueryRecordRef<'_>>| {
+            weak || query.is_some_and(|query| has_handle_of(query.bioseq_ids(), id))
+        };
         if let Found::Query { item, weak } = found {
-            if item < read && known && scopes.numbers_queries() {
+            if item < read
+                && known
+                && scopes.numbers_queries()
+                && holds_id(weak, (run.record)(item))
+            {
                 let pick = ReadPick {
                     weak,
                     holder: Ok(item),
@@ -2262,14 +2349,29 @@ impl FoundShown {
         let held = (&run.record, run.skipped);
         let kept = self.holders.contains_key(&span);
         let holders = self.span_holders(span.clone(), run.known.clone(), held)?;
-        let mut pick = holders.index.display_found(keys).map(|found| ReadPick {
-            weak: found.weak(),
-            holder: match found {
-                Found::Query { item, .. } => Ok(holders.holder(item)),
-                Found::Several { .. } => holders.first_added(id, held).ok_or(NotNoted::NoHolder),
-                _ => Err(NotNoted::NoHolder),
-            },
-            alone: false,
+        let mut pick = holders.index.display_found(keys).map(|found| {
+            let mut weak = found.weak();
+            let holder = match found {
+                Found::Query { item, .. } => {
+                    let of_key = holders.holder(item);
+                    let record = holder_record(of_key, span.start, held.0, held.1);
+                    match holds_id(weak, record) {
+                        true => Some(of_key),
+                        false => {
+                            let taken = holders.first_added(id, held);
+                            weak = taken != Some(of_key);
+                            taken
+                        }
+                    }
+                }
+                Found::Several { .. } => holders.first_added(id, held),
+                _ => None,
+            };
+            ReadPick {
+                weak,
+                holder: holder.ok_or(NotNoted::NoHolder),
+                alone: false,
+            }
         });
         if let Some(pick) = pick.as_mut().filter(|pick| pick.holder.is_err()) {
             let alike = self.alike_holder(id, (span.clone(), run.known.clone()), held);
@@ -2653,6 +2755,14 @@ struct SpanHolders {
     /// Whether `read` left out records of its caller that the span's queries do not reach: a
     /// longer span cannot read on from here.
     cut: bool,
+    /// Whether one of `holders` is a skipped record.
+    skips: bool,
+    /// The searched queries alone of the first places (their number), read on at each lookup of
+    /// them ([`Self::searched`]); made at the first in a span that holds skipped records.
+    searched: Option<Box<(crate::seqid::relation::QueryIndex, usize)>>,
+    /// By a skipped record's holder, whether a searched query of the first places (their number)
+    /// repeats it ([`FoundShown::is_shown_searched`]).
+    repeated: rustc_hash::FxHashMap<usize, (bool, usize)>,
 }
 
 impl SpanHolders {
@@ -2667,6 +2777,9 @@ impl SpanHolders {
             handles: None,
             handled: 0,
             cut: false,
+            skips: false,
+            searched: None,
+            repeated: Default::default(),
         }
     }
 
@@ -2728,6 +2841,7 @@ impl SpanHolders {
         for id in found.bioseq_ids() {
             self.index.add(place, id);
         }
+        self.skips |= holder >= SKIPPED_HOLDER;
         self.holders.push(holder);
     }
 
@@ -2760,6 +2874,25 @@ impl SpanHolders {
                 .ok_or(NotNoted::NoHolder),
             _ => Err(NotNoted::NoHolder),
         }
+    }
+
+    /// The index of the searched queries alone (numbered by their places in `index`), of the records
+    /// that `record` gives.
+    fn searched<'r>(
+        &mut self,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    ) -> &crate::seqid::relation::QueryIndex {
+        if !self.skips {
+            return &self.index;
+        }
+        let (index, read) = &mut **self.searched.get_or_insert_default();
+        for (place, &holder) in self.holders.iter().enumerate().skip(*read) {
+            if let Some(query) = (holder < SKIPPED_HOLDER).then(|| record(holder)).flatten() {
+                query.bioseq_ids().iter().for_each(|id| index.add(place, id));
+            }
+        }
+        *read = self.holders.len();
+        index
     }
 
     /// The holder at the place `place` of `index`.
@@ -5754,11 +5887,9 @@ fn check_display_find(
     let found = found.and_then(|found| Some((found, subject.display_other_id()?)));
     let letters = |writer: &FoundWriter<'_>| matches!(writer, FoundWriter::Sam { target_letters, .. } if *target_letters);
     let letters = writers.writers.iter().any(letters);
-    // SAM wrote every reported sequence itself before in a search without a range, but in a run of a
-    // `-subject` record that a query of a later batch is found for (`SubjectFinds::resolve`): what
-    // LOSAT does not tell of its display id stays so.
-    let sam_as_before =
-        || scopes.ids_under_range().is_none() && scopes.note_shown_otherwise().is_ok();
+    // SAM wrote every reported sequence itself before, but in a run with a find that every format
+    // writes (`ShownIds`): what LOSAT does not tell of its display id stays so.
+    let sam_as_before = || scopes.note_shown_otherwise().is_ok();
     for lookup in lookups {
         if lookup == DisplayLookup::Rows {
             match subject.sam_lookup() {
@@ -6080,7 +6211,7 @@ pub(crate) fn check_replaced_queries<'s>(
 /// A `-db` search has no such id before a report of it, and posts none.
 pub(crate) fn check_dusted_archive<'s>(
     seen: &mut FoundShown,
-    subjects: impl IntoIterator<Item = &'s ParsedSubject>,
+    subjects: impl IntoIterator<Item = &'s ParsedSubject> + Clone,
     scopes: &crate::blastinput::query_batch::QueryScopes,
     run: &SeenRun<'_, '_>,
     program: &str,
@@ -6090,6 +6221,18 @@ pub(crate) fn check_dusted_archive<'s>(
     let Some(dusted) = seen.dusted_several(0).filter(|_| archives) else {
         return Ok(());
     };
+    if dusted.records.is_none() {
+        let ids = (subjects.clone().into_iter()).flat_map(ParsedSubject::bioseq_ids);
+        let named = |id: &&crate::seqid::model::ParsedSeqId| {
+            id.textseq().is_some_and(|text| text.name.is_some())
+        };
+        let named = ids.filter(named);
+        dusted.records = Some(
+            named
+                .filter_map(crate::seqid::relation::exact_handle_key)
+                .collect(),
+        );
+    }
     let read = dusted.read_to(usize::MAX, &run.record);
     if read && !dusted.rebinds {
         return Ok(());

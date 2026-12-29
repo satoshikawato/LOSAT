@@ -1372,9 +1372,10 @@ impl SubjectFinds {
     /// description lines and by SAM alone (`report::query_bioseq::FoundWriter::display_lookup`),
     /// whose check follows the first lookup
     /// (`report::query_bioseq::FoundShown::describe_record`), so it passes here whatever the batch
-    /// of its query. A record that SAM names by a third id of its own that finds a query is
-    /// refused (`ParsedSubject::sam_lookup`). What a report before a query's batch looked up may
-    /// take that query's place in the search (`report::query_bioseq::check_replaced_queries`).
+    /// of its query. SAM writes a record that it names by a third id of its own that finds a query
+    /// as itself (`ParsedSubject::sam_lookup`; `ShownIds::note_otherwise`). What a report before a
+    /// query's batch looked up may take that query's place in the search
+    /// (`report::query_bioseq::check_replaced_queries`).
     /// A call that holds none of the run's first batch (`read.start` 0, `QueryScopes::after_calls`)
     /// does not know what the calls before it read and looked up: there a record that the scope
     /// finds as another (`IdScope::collision`) is refused in every case, also where no query of
@@ -1460,17 +1461,13 @@ impl SubjectFinds {
             // `None`: no query of the call finds the record (`unseen`).
             let found = queries.record_found(keys);
             let unseen = found.is_none();
-            let sam_other = match sam.then(|| subject.sam_lookup()) {
-                Some(SamLookup::Other(id)) => Some(id).filter(|id| queries.finds_id(id)),
-                _ => None,
-            };
-            // Without a range SAM writes the record itself, as before the item.
-            let sam_other = sam_other.filter(|_| {
-                let shown = reads.shown.filter(|_| !reads.ranged);
-                shown.into_iter().for_each(ShownIds::note_otherwise);
-                reads.ranged
-            });
-            if unseen && read.start > 0 && sam_other.is_none() {
+            let sam_other = sam
+                && matches!(subject.sam_lookup(), SamLookup::Other(id) if queries.finds_id(id));
+            // SAM writes the record itself, as before the item.
+            if sam_other {
+                reads.shown.iter().for_each(|shown| shown.note_otherwise());
+            }
+            if unseen && read.start > 0 {
                 continue;
             }
             let ids = subject.bioseq_ids();
@@ -1479,8 +1476,19 @@ impl SubjectFinds {
             let (met, differs) = match scope.collision(ids, "subject") {
                 Collision::Differs { id } => (id, true),
                 // The repeat is of a batch that the scope does not hold yet (the read before the
-                // search met it): a query that the id matches weakly is found as any other.
-                Collision::Shared(_) if found.is_some_and(|find| find.found.weak()) => (0, false),
+                // search met it): a query that the id matches weakly is found as any other, but by the
+                // Seq-align id one of the run's first batch alone: a report before may have looked that id up.
+                Collision::Shared(_)
+                    if found.is_some_and(|find| {
+                        find.found.weak()
+                            && !(find.own
+                                && queries
+                                    .first_holder(&keys.weak)
+                                    .is_some_and(|first| first >= read.start))
+                    }) =>
+                {
+                    (0, false)
+                }
                 // The record repeats a query: another query that its id matches weakly may be what
                 // the first lookup took, before the repeat was read.
                 Collision::Shared(_) => {
@@ -1505,7 +1513,7 @@ impl SubjectFinds {
                             other.unwrap_or_else(|| (0, subject.alignment_id().clone()));
                         let repeat = match found {
                             Some(RecordFound {
-                                found: Found::Query { item, .. },
+                                found: Found::Query { item, weak: false },
                                 ..
                             }) => Some(item),
                             _ => None,
@@ -1575,7 +1583,6 @@ impl SubjectFinds {
                 );
             let by_display = found.is_some_and(|find| !find.own);
             let refused = unseen
-                || sam_other.is_some()
                 || read.start == 0
                 || (own && item.is_some_and(|item| item >= read.start))
                 || (mapper
@@ -1856,8 +1863,6 @@ pub(crate) struct RunReads<'s> {
     from: usize,
     holders: Option<&'s std::sync::Mutex<QueryHolders>>,
     shown: Option<&'s ShownIds>,
-    /// Whether the run has a `-query_loc` range.
-    ranged: bool,
 }
 
 /// The queries of a run that hold a key by which one of its `-subject` records is looked up
@@ -3679,6 +3684,12 @@ impl QueryScopes {
         (self.shown.as_deref()).is_none_or(|shown| shown.refuses_find(FindOf::Lines))
     }
 
+    /// Notes that a description line's lookup bound the id `id` to a query of an earlier batch
+    /// (`ShownIds::bind`).
+    pub(crate) fn bind_shown(&self, id: &crate::seqid::ParsedSeqId) {
+        self.shown.iter().for_each(|shown| shown.bind(id));
+    }
+
     /// Notes that BLASTN's archive or SAM shows an id another way than NCBI's, or that LOSAT does not
     /// tell; its refusal in a run with a find that every format writes (`shown_batch`).
     pub(crate) fn note_shown_otherwise(&self) -> anyhow::Result<()> {
@@ -3753,7 +3764,6 @@ impl QueryScopes {
             from,
             holders: Some(&self.holders),
             shown: self.shown.as_deref(),
-            ranged: self.reading.query_range.is_some(),
         };
         (self.first_end..end, reads)
     }

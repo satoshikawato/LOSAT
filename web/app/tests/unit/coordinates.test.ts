@@ -5,12 +5,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   clipToRecord,
+  commonStrand,
   covered,
   flanked,
   hspSpan,
   interval,
   intervalLength,
   intervalText,
+  isClipped,
   NO_FLANKS,
   spanning,
   spanOn,
@@ -95,6 +97,8 @@ describe('flanks, the ends of a record and spanning', () => {
     const clipped = flanked({ from: 5, to: 95 }, { left: 20, right: 20 }, 100);
     expect(clipped).toEqual({ requested: { from: -15, to: 115 }, actual: { from: 1, to: 100 }, clippedLeft: true, clippedRight: true });
     expect(clipToRecord({ from: 1, to: 100 }, 100)).toMatchObject({ clippedLeft: false, clippedRight: false });
+    expect(isClipped(clipped)).toBe(true);
+    expect(isClipped(clipToRecord({ from: 1, to: 100 }, 100))).toBe(false);
     expect(clipToRecord({ from: 0, to: 3 }, 100)).toMatchObject({ actual: { from: 1, to: 3 }, clippedLeft: true, clippedRight: false });
   });
 
@@ -118,6 +122,17 @@ describe('flanks, the ends of a record and spanning', () => {
       { from: 40, to: 60 },
     ]);
     expect(covered([])).toEqual([]);
+  });
+
+  it('gives the strand that spans share, or mixed', () => {
+    const plus = hspSpan(1, 5, null, 'nucleotide');
+    const minus = hspSpan(9, 6, null, 'nucleotide');
+    const one = hspSpan(3, 3, null, 'nucleotide');
+    expect(commonStrand([plus, plus])).toBe('plus');
+    expect(commonStrand([minus])).toBe('minus');
+    expect(commonStrand([one])).toBe('unknown');
+    expect(commonStrand([plus, minus])).toBe('mixed');
+    expect(commonStrand([plus, one])).toBe('mixed');
   });
 
   it('checks that an interval lies in its record', () => {

@@ -7,7 +7,9 @@
 // Files of the run and Additional options.
 import { computed, ref, watch } from 'vue';
 import type { Coordinator } from '../application/coordinator';
+import type { EngineDownloads } from '../application/engine-downloads';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
+import type { Store } from '../application/store';
 import type { ParameterField as Field } from '../domain/programs';
 import { changedMakeblastdbOptionsCount, toolValidationSummary } from '../domain/tool-argv';
 import { toolTakesValue, toToolParameterField } from '../domain/tools';
@@ -20,11 +22,15 @@ import ParameterForm from './ParameterForm.vue';
 import ToolRunBar from './ToolRunBar.vue';
 import ToolRunFiles from './ToolRunFiles.vue';
 import { inListRow, useKeepFocus } from './useKeepFocus';
+import { useEngineWait } from './useEngineWait';
 import { useStore } from './useStore';
 
 const props = defineProps<{
   draft: MakeblastdbDraft;
   coordinator: Coordinator;
+  /** Whether the tab is shown: the tool panels stay in the page, hidden, while another tab is (AppView). */
+  shown?: boolean;
+  engineDownloads?: Store<EngineDownloads>;
 }>();
 
 const emit = defineEmits<{ submitted: [runId: string] }>();
@@ -36,6 +42,8 @@ const describeState = computed(() => {
   if (state.value.description !== undefined) return 'ready';
   return state.value.descriptionError === undefined ? 'loading' : 'failed';
 });
+/** What the form waits for of the engine, in the row of Run LOSAT that was pressed last, where its message goes. */
+const engineWait = useEngineWait('tool', props, () => describeState.value === 'loading');
 
 const summary = computed(() => state.value.description?.description || 'Application to create BLAST databases');
 
@@ -279,6 +287,7 @@ announceMessages(() => state.value.message);
       :command-words="commandWords"
       :takes-value="takesValue"
       command-test-id="mk-command"
+      :engine-wait="messageBelow ? undefined : engineWait"
       @run="submit('top')"
     />
 
@@ -330,6 +339,7 @@ announceMessages(() => state.value.message);
           button-test-id="mk-run-losat-bottom"
           :command-words="commandWords"
           :takes-value="takesValue"
+          :engine-wait="messageBelow ? engineWait : undefined"
           @run="submit('bottom')"
         />
         <p v-if="state.message && messageBelow" class="error" data-testid="mk-message-bottom">{{ state.message.text }}</p>

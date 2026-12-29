@@ -601,6 +601,14 @@ pub(crate) fn textseq_pack_prefix(text: &TextseqId) -> Option<&[u8]> {
     textseq_packed_split(acc).map(|(prefix_len, _)| &acc[..prefix_len])
 }
 
+/// Whether the handle of the accession of the text Seq-id `id` alone, of any version, is packed
+/// ([`mask_handle_packed`]), whatever else `id` holds.
+pub(crate) fn accession_packs(id: &ParsedSeqId) -> bool {
+    id.textseq()
+        .and_then(|text| text.accession.as_deref())
+        .is_some_and(|accession| textseq_packed_split(accession).is_some())
+}
+
 /// The tree and upper-case accession of a text Seq-id whose handle is not packed and has an
 /// accession, which NCBI's text tree keeps by its accession (`m_ByAcc`).
 ///
@@ -816,7 +824,7 @@ pub(crate) fn handle_tree(id: &ParsedSeqId) -> u8 {
 /// characters and at most twice the digit count (the `prefix_len == 3` branch at 851 sits after
 /// `prefix_len <= 4` and never runs). With more than 6 digits and leading zeros, the zeros
 /// beyond 6 move into the prefix, which must then be at most 7 characters.
-pub(crate) fn textseq_packed_split(acc: &[u8]) -> Option<(usize, usize)> {
+fn textseq_packed_split(acc: &[u8]) -> Option<(usize, usize)> {
     let len = acc.len();
     let mut prefix_len = len;
     let mut most_significant = None;

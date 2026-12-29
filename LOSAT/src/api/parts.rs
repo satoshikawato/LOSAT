@@ -208,14 +208,22 @@ impl Parts {
         mut self,
         program: Program,
         inputs: Inputs<'_>,
-        hits: &[Arc<Vec<PairwiseHit>>],
+        hits: Vec<Arc<Vec<PairwiseHit>>>,
         query_range: Option<SequenceRange>,
         ordinals: Option<&[usize]>,
         first_index: usize,
     ) -> Result<(Finished, Vec<SubjectRow>), String> {
         let scores = std::mem::take(&mut self.scores);
+        // The records take the hit lists; `rows` finds the values by the lists' subject numbers.
+        let subjects: Vec<Vec<u32>> = match scores.is_empty() {
+            true => Vec::new(),
+            false => hits
+                .iter()
+                .map(|list| list.iter().map(|hit| hit.hit.s_idx).collect())
+                .collect(),
+        };
         let finished = self.finish(program, inputs, hits, query_range, ordinals, first_index)?;
-        let rows = rows(&scores, hits, ordinals, &finished);
+        let rows = rows(&scores, &subjects, ordinals, &finished);
         Ok((finished, rows))
     }
 
@@ -223,7 +231,8 @@ impl Parts {
     /// call, in the order of the calls), with `index` counted from `first_index`; the statistics
     /// and rounds of each query of `inputs`, whose searched queries are `ordinals`
     /// (`run::searched_queries`); the query of a PSSM search is the one the search reported
-    /// (`pssm_query`). A search that handed over no hit list has no records. The error is a fault
+    /// (`pssm_query`). A search that handed over no hit list has no records. The lists end here:
+    /// each record takes its hit's aligned rows (`run::records`). The error is a fault
     /// of the engine: a search of rounds whose hit lists are not one per round, a PSSM search with
     /// hits that reported no query.
     #[allow(clippy::too_many_arguments)]
@@ -231,7 +240,7 @@ impl Parts {
         self,
         program: Program,
         inputs: Inputs<'_>,
-        hits: &[Arc<Vec<PairwiseHit>>],
+        hits: Vec<Arc<Vec<PairwiseHit>>>,
         query_range: Option<SequenceRange>,
         ordinals: Option<&[usize]>,
         first_index: usize,
@@ -256,10 +265,17 @@ impl Parts {
         let mut hsps = Vec::new();
         let mut lengths = Vec::with_capacity(self.parts.len());
         for (part, list) in self.parts.iter().zip(hits) {
+            // The search has ended and its report code has dropped the list: this is the last
+            // reference, so the records take the list and nothing is copied.
+            debug_assert_eq!(
+                Arc::strong_count(&list),
+                1,
+                "a hit list held after its search"
+            );
             let mut records = records(
                 program,
                 inputs,
-                list,
+                Arc::unwrap_or_clone(list),
                 query_range,
                 ordinals,
                 (
@@ -322,8 +338,9 @@ impl Parts {
 }
 
 /// The rows of the subjects of `finished`'s records in the description table, from the values that
-/// the calls handed over, `scores` (in the order of the parts), and the calls' hit lists `hits`
-/// (one record per HSP, in their order): one for each run of HSPs of one query and subject
+/// the calls handed over, `scores` (in the order of the parts), and the subject numbers of the
+/// calls' hit lists, `subjects` (`Hit::s_idx`; one record per HSP, in their order): one for each
+/// run of HSPs of one query and subject
 /// (`QueryHits::subjects`; in psiblast's PHI-BLAST round, of one pattern occurrence too, whose
 /// table has a row of its own for the subject) that has a row, at its first record, in the order
 /// of the records. The query is the record's (`HspRecord::q_idx`, `records`; `ordinals` as
@@ -332,7 +349,7 @@ impl Parts {
 /// interval) heads the batch (`SubjectScores::q_idx`).
 fn rows(
     scores: &[PartScores],
-    hits: &[Arc<Vec<PairwiseHit>>],
+    subjects: &[Vec<u32>],
     ordinals: Option<&[usize]>,
     finished: &Finished,
 ) -> Vec<SubjectRow> {
@@ -342,7 +359,7 @@ fn rows(
     }
     let mut first = 0;
     let mut scores = scores.iter().peekable();
-    for (part, (list, &length)) in hits.iter().zip(&finished.lengths).enumerate() {
+    for (part, (list, &length)) in subjects.iter().zip(&finished.lengths).enumerate() {
         let records = &finished.hsps[first..first + length];
         first += length;
         let Some(PartScores { query, values, .. }) = scores.next_if(|of| of.part == part) else {
@@ -359,7 +376,7 @@ fn rows(
         let subjects: Vec<_> = list
             .iter()
             .zip(records)
-            .map(|(hit, record)| (record.q_idx, hit.hit.s_idx, record.occurrence))
+            .map(|(&s_idx, record)| (record.q_idx, s_idx, record.occurrence))
             .collect();
         let mut at = 0;
         for subject in subjects.chunk_by(|left, right| left == right) {

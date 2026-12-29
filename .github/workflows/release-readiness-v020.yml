@@ -205,7 +205,9 @@ jobs:
             executable_suffix: ""
             python: python3
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # LOSAT's library and its link, as in python-wheels.yml (job `wheel`, which has the times), on the
+    # same runners.
+    timeout-minutes: 150
     env:
       TARGET_TRIPLE: ${{ matrix.target_triple }}
       EXECUTABLE_SUFFIX: ${{ matrix.executable_suffix }}

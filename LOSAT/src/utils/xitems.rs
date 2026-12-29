@@ -1,8 +1,9 @@
 //! No NCBI counterpart: a set of independent items that its owner runs with the idle threads of the
 //! pool, where the owner never runs a pool job while it waits.
 //!
-//! The items are independent pieces of one NCBI loop (the units of a TBLASTX subject and the groups
-//! of a linking call, `tblastx/x_work_board.rs`; the contexts of a BLASTX query batch that SEG filters
+//! The items are independent pieces of one NCBI loop (the units of a TBLASTX subject, the groups of
+//! a linking call and the windows of a subject's six frames, `tblastx/x_work_board.rs` and
+//! `tblastx/translation.rs`; the contexts of a BLASTX query batch that SEG filters
 //! and whose statistical blocks are computed, and the chunks of a split query that are set up,
 //! `blastx/query_setup.rs`, `blastx/parameters.rs`, `blastx/split.rs`; the queries of a BLASTN
 //! gapped stage and the alignments made ahead of its loop, `blastn/blast_engine/x_qgroup_par.rs`,
@@ -30,12 +31,13 @@
 //! of the batch's subject loop without a subject) takes items until there is nothing left it may
 //! take, and a `rayon::spawn` job of the board takes one group; a helper job of an `x_each` set
 //! queues the set's next helper job and takes one item. Items are pure work: they make no pool call
-//! and wait for nothing, so an item that was taken always ends, and a blocked owner always wakes.
-//! The items of `x_beside` are helpers that work beside the owner's own loop: they may last until
-//! that loop ends (it makes no pool call either), and the owner takes none of them. `x_each_state`
-//! is `x_beside` whose helpers take indexes from the owner's counter, each with one state.
-//! Taking an item never runs a pool job, so no long task runs nested inside an owner's wait (the
-//! problem of `tblastx/x_batch_pipe.rs` item 6).
+//! and wait for no other item (a window of a subject's frames takes the two short locks that hand out
+//! the windows, always in the same order), so an item that was taken always ends, and a blocked owner
+//! always wakes. The items of `x_beside` are helpers that work beside the owner's own loop: they may
+//! last until that loop ends (it makes no pool call either), and the owner takes none of them.
+//! `x_each_state` is `x_beside` whose helpers take indexes from the owner's counter, each with one
+//! state. Taking an item never runs a pool job, so no long task runs nested inside an owner's wait
+//! (the problem of `tblastx/x_batch_pipe.rs` item 6).
 //!
 //! Lifetimes: an item set's closure borrows its owner's frame; the set holds it as a raw pointer
 //! that is read only for an index below the set's length, after a successful take, and the owner

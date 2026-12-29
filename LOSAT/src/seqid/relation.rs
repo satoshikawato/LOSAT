@@ -1299,7 +1299,7 @@ pub(crate) fn has_handle(id: &ParsedSeqId, handle: &[u8]) -> bool {
 /// under which [`AddedHandles`] keeps the Bioseqs that an id of that accession or name can match
 /// weakly (`x_FindMatchByAcc`, `x_FindMatchByName`; a `pir` or `prf` accession alone matches a
 /// name of its text, `eOnlyName`, so the two share one class).
-fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
+pub(crate) fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
     [&text.accession, &text.name]
         .into_iter()
         .flatten()
@@ -1937,7 +1937,7 @@ fn matching_object_id(tag: &ObjectId) -> Option<ObjectId> {
 }
 
 /// The 64-bit hash of a `mask_handle_key` byte slice for [`MapperHandleHashes`].
-fn hash_handle_bytes(bytes: &[u8]) -> u64 {
+pub(crate) fn hash_handle_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = FxHasher::default();
     hasher.write(bytes);
     hasher.finish()

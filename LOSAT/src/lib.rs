@@ -65,6 +65,7 @@ pub(crate) mod core;
 pub(crate) mod seqdb;
 // NCBI objects/seqloc (CSeq_id), objects/blastdb (CBlast_def_line_set) and the id helpers
 // of objtools/align_format: the Seq-ids of database sequences.
+pub(crate) mod scope;
 pub(crate) mod seqid;
 
 /// The mask readers and writers of NCBI's masking tools (`dustmasker`, `segmasker`,

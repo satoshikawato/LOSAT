@@ -4654,6 +4654,180 @@ fn a_psiblast_call_with_xml2_and_another_format_writes_each_format_alone_for_a_f
     }
 }
 
+/// The variable that runs [`blastp_blocks_hand_over_child`] and
+/// [`blastp_blocks_hand_over_writer_child`] in their child processes, with their `-outfmt`.
+const HAND_OVER_CHILD: &str = "LOSAT_TEST_HAND_OVER_CHILD";
+
+/// A `-query` file, its `-db` names and the options with which a blastp block alone refuses and the
+/// search of all queries writes `outfmt` (`BATCH_SIZE=1`, `PRE_FETCH_SEQS_LIMIT=2`, blocks of 1),
+/// the databases in `directory` where the case makes them. Outfmt 5: a lookup that is cut at two
+/// sequences (input M3 of review 13 of #2201). The others: definition lines of one record, which a
+/// query outside the block loads (input M1, `RefusedByBlocks` of `blastp_prelim_blocks.rs`).
+fn refused_by_blocks(outfmt: &str, directory: &Path) -> (String, String, &'static [&'static str]) {
+    if outfmt == "5" {
+        let db = ["psort_h2", "psort_hr"];
+        let db = db.map(|name| engine_tests(&format!("db_search/ids/{name}")));
+        let query = engine_tests("db_search/ids/psort_qb.faa");
+        return (query, db.join(" "), &["-evalue", "1e-3"]);
+    }
+    const FOUND: &str = "MAQYAAPRWGETVDKFVAPQPQMIMECHKMTWHTPDSQDYWATMYTYTRIDCNSQCHFETEWNHHQYYKRIIRFVSHEWGIMQHYAAKMMLDCTDIYTTGGQPLIIQTRACYEGHRLGKIPQLMDLIQPFACIDVYESESRNEWIRAMMRDKCMMHCFFY";
+    const OTHER: &str = "MVASTVSPWIRYVPALAQIQYETSQQFLVSSECCVEALMVWRHGFQYTYKQKSRIPYHMDVQTTCCSPQGAEQVSVMYDSFQWGNCNPHHITYTAWMICNMGSYIMSNESGNCLCKLMDEQ";
+    let subject = |at: usize, letters: usize| {
+        let (before, after) = OTHER[at..at + 40].split_at(20);
+        format!("{before}{}{after}", &FOUND[..letters])
+    };
+    let databases = [
+        format!(
+            ">gb|JHT00001.1| a\x01gb|JHT00001.2| b\n{}\n>gb|JHT00001| c\n{}\n",
+            subject(0, 120),
+            subject(40, 90)
+        ),
+        format!(">gb|JHT00001.2| d\n{}\n", subject(80, 60)),
+    ];
+    let names = [directory.join("m1a"), directory.join("m1b")];
+    let names = names.map(|name| name.to_str().unwrap().to_owned());
+    for (name, fasta) in names.iter().zip(&databases) {
+        let argv = [
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-title",
+            "m1",
+            "-out",
+            name,
+        ];
+        let (mut log, mut warnings) = (Vec::new(), Vec::new());
+        run_makeblastdb(&argv, &mut fasta.as_bytes(), &mut log, &mut warnings)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+    let query = directory.join("query.faa");
+    let queries = ["psq0", "gb|JHT00001.9|", "psq1"].map(|id| format!(">{id} q\n{FOUND}\n"));
+    std::fs::write(&query, queries.concat()).unwrap();
+    (
+        query.to_str().unwrap().to_owned(),
+        names.join(" "),
+        &["-evalue", "1e-3", "-parse_deflines"],
+    )
+}
+
+/// The record of `LOSAT_X_REACH` in `reach` shows a call's search in blocks and, after it, the
+/// search of all queries: without the hand-over a test of it would show nothing.
+fn assert_handed_over(reach: &Path, outfmt: &str) {
+    let sides: String = take_files(reach)
+        .into_iter()
+        .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
+        .collect();
+    assert!(
+        sides.contains("LOSAT_X_BPQBLOCK\t1\t1\t"),
+        "outfmt {outfmt} was not handed over: {sides}"
+    );
+}
+
+/// A blastp block that LOSAT refuses hands the call over to the search of all queries
+/// (`blast_engine/x_hand_over.rs`): a call's files get the bytes of the command line's search of all
+/// queries, each once.
+#[test]
+fn a_blastp_call_that_its_blocks_hand_over_writes_each_byte_once() {
+    for outfmt in ["0", "5", "13", "15"] {
+        hand_over_in_child("blastp_blocks_hand_over_child", outfmt);
+    }
+}
+
+/// The same for a call with one writer, which the blocks write through a journal of its bytes
+/// (`x_hand_over::XWritten`), with which the bytes of the search of all queries are compared. A call
+/// with several outputs is not searched in blocks (`x_query_block_plan`).
+#[test]
+fn a_blastp_call_with_a_writer_that_its_blocks_hand_over_writes_each_byte_once() {
+    for outfmt in ["0", "5", "15", "1"] {
+        hand_over_in_child("blastp_blocks_hand_over_writer_child", outfmt);
+    }
+}
+
+/// Runs the child test `test` for `outfmt`; its call must be handed over.
+fn hand_over_in_child(test: &str, outfmt: &str) {
+    let reach = temp_path("handoverreach");
+    run_in_child(
+        test,
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "2"),
+            ("BATCH_SIZE", "1"),
+            ("LOSAT_X_BPQBLOCK", "1"),
+            ("LOSAT_X_REACH", reach.to_str().unwrap()),
+            (HAND_OVER_CHILD, outfmt),
+        ],
+    );
+    assert_handed_over(&reach, outfmt);
+}
+
+/// The run of the first test above in its child process; without [`HAND_OVER_CHILD`] it does
+/// nothing.
+#[test]
+fn blastp_blocks_hand_over_child() {
+    let Ok(outfmt) = std::env::var(HAND_OVER_CHILD) else {
+        return;
+    };
+    let (inputs_directory, directory) = (temp_path("handoverinput"), temp_path("handover"));
+    std::fs::create_dir_all(&inputs_directory).unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    let (query, db, options) = refused_by_blocks(&outfmt, &inputs_directory);
+    let search = validate(Program::Blastp, options).unwrap();
+    let (records, _) = read_inputs(&search, &std::fs::read(&query).unwrap(), &[]).unwrap();
+    let inputs = Inputs::database(&records, &db).named(&query, "ignored");
+    let out = directory.join("report.out");
+    let mut diagnostics = Vec::new();
+    run_to_file(&search, inputs, &outfmt, &out, &mut diagnostics).unwrap();
+    losat::write_reach_report();
+    let files = take_files(&directory);
+    let output = command(env!("CARGO_BIN_EXE_losat"))
+        .args(["blastp", "-query", query.as_str(), "-db", db.as_str()])
+        .args(options)
+        .args(["-outfmt", outfmt.as_str(), "-out"])
+        .arg(&out)
+        .env("LOSAT_X_BPQBLOCK", "0")
+        .output()
+        .expect("run the command line");
+    assert!(output.status.success(), "{output:?}");
+    assert!(files == take_files(&directory), "outfmt {outfmt}: files");
+    assert_eq!(diagnostics, output.stderr, "outfmt {outfmt}: the posts");
+    let _ = std::fs::remove_dir_all(&inputs_directory);
+}
+
+/// The run of the second test above in its child process; without [`HAND_OVER_CHILD`] it does
+/// nothing.
+#[test]
+fn blastp_blocks_hand_over_writer_child() {
+    let Ok(outfmt) = std::env::var(HAND_OVER_CHILD) else {
+        return;
+    };
+    let directory = temp_path("handoverinput");
+    std::fs::create_dir_all(&directory).unwrap();
+    let (query, db, options) = refused_by_blocks(&outfmt, &directory);
+    let search = validate(Program::Blastp, options).unwrap();
+    let (records, _) = read_inputs(&search, &std::fs::read(&query).unwrap(), &[]).unwrap();
+    let inputs = Inputs::database(&records, &db).named(&query, "ignored");
+    let mut written = Vec::new();
+    let mut diagnostics = Vec::new();
+    run(
+        &search,
+        inputs,
+        &mut [(outfmt.as_str(), &mut written)],
+        &mut diagnostics,
+    )
+    .unwrap();
+    losat::write_reach_report();
+    let output = command(env!("CARGO_BIN_EXE_losat"))
+        .args(["blastp", "-query", query.as_str(), "-db", db.as_str()])
+        .args(options)
+        .args(["-outfmt", outfmt.as_str()])
+        .env("LOSAT_X_BPQBLOCK", "0")
+        .output()
+        .expect("run the command line");
+    assert!(output.status.success(), "{output:?}");
+    assert!(written == output.stdout, "outfmt {outfmt}: the writer");
+    assert_eq!(diagnostics, output.stderr, "outfmt {outfmt}: the posts");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// The variable that runs [`blastp_split_call_whose_lookup_throws`] in the child process of
 /// [`a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone`].
 const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
@@ -7390,10 +7564,8 @@ impl<'a> NcbiTable<'a> {
     /// Words of the refusal of the search's own `-outfmt 0`, if LOSAT refuses it.
     fn refusal(&self) -> Option<&'static str> {
         match self.name.split_once('.').unwrap().0 {
-            // Copies of one record, or neighbours that the sort makes: one hit, as NCBI shows it.
-            "so" | "m2" | "hs" => None,
             "kb12i" => Some("puts it next to database sequence"),
-            _ => Some("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
+            _ => None,
         }
     }
 }
@@ -7412,9 +7584,8 @@ impl<'a> NcbiTable<'a> {
 /// does not ask writes; the
 /// batches, which write outfmt 6, have the same rows (those of `kb12i` are refused by that format,
 /// asked or not). A call whose own format is 0, which writes the names and the letters of the
-/// sequences, writes NCBI's table where they are copies or the sort makes them neighbours; it is
-/// refused as without the rows where they follow each other in the search's order and are not
-/// copies, and where the sort joins an id that NCBI finds no Bioseq for.
+/// sequences, writes NCBI's table; it is refused as without the rows where the sort joins an id
+/// that NCBI finds no Bioseq for.
 #[test]
 fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
     let tables = engine_tests("fixtures/db_search/joined_rows.ncbi.txt");

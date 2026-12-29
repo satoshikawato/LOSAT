@@ -4764,6 +4764,17 @@ pub(crate) struct DroppedQuery {
     domain: Option<DomainAsk>,
 }
 
+impl DroppedQuery {
+    /// The sequence of `-db` that NCBI's scope loads for the query's id once it has dropped the
+    /// query, where that is another than `subject` (of ordinal id `ordinal`) and the two ids match:
+    /// the scope then holds it when the report's `Hit` of `subject` asks for that one's id.
+    pub(crate) fn loads_match_of(&self, subject: &ParsedSubject, ordinal: u32) -> Option<u32> {
+        let loaded = self.database.flatten().filter(|&held| held != ordinal)?;
+        crate::report::db_subject::joined_in_reports(&self.id, subject.alignment_id())
+            .then_some(loaded)
+    }
+}
+
 /// What the report of a dropped query shows for a reported sequence (`DroppedReport::hit`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DroppedHit {
@@ -5092,6 +5103,12 @@ pub(crate) struct DroppedQueries {
 }
 
 impl DroppedQueries {
+    /// The run searches its batches again from the first one (BLASTP's `x_hand_over`): no batch is
+    /// open (`batch_loads`). No NCBI counterpart.
+    pub(crate) fn restart_batch_loads(&self) {
+        *(self.batch_loads.lock()).unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
     /// Sets the run's dropped queries (`queries`: each with its number among the run's searched
     /// queries), and whether the run searches one query batch alone (`one_batch`); the searches of
     /// one call (`api::run`'s, of one query set) set the same ones, and the first stays.
@@ -6571,6 +6588,11 @@ impl EarlierQueries {
         crate::blastinput::query_batch::index_of_numbered_records(
             kept.chain(std::iter::once((first, batch))),
         )
+    }
+
+    /// The records kept, in the order read.
+    pub(crate) fn records(&self) -> &[crate::record::FastaRecord] {
+        &self.records
     }
 
     /// The record kept of the run's input record `number` and its input length.

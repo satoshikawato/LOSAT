@@ -4421,6 +4421,7 @@ fn check_found_queries(
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
+        load_throws: &|_, _| false,
         domain: &crate::report::query_bioseq::no_domain,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,
@@ -4543,7 +4544,7 @@ fn resolve_subject_finds(
         crate::blastinput::query_batch::SubjectFinds::resolve(
             scope,
             scopes.of_query(start),
-            scopes.read_items(),
+            (scopes.read_items(), &|a, b| scopes.judged_together(a, b)),
             parsed.iter().enumerate().filter_map(|(index, subject)| {
                 Some((u32::try_from(index).ok()?, subject.as_deref()?))
             }),

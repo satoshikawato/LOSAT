@@ -2316,6 +2316,7 @@ fn header_read_error(
             utf8: utf8.cloned(),
             title_reads: read.into_iter().collect(),
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         })
     } else {
         database_error(error, program)
@@ -15949,6 +15950,7 @@ fn prefetch_stop(
         utf8: None,
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
+        made_first_walk: None,
     })
 }
 
@@ -16696,6 +16698,17 @@ pub(crate) fn header_holds_handle(header: &crate::seqdb::SequenceHeader, key: &[
         crate::seqdb::SequenceHeader::Ordinal(lines) => {
             lines.iter().any(|line| of(&bl_ord_id(line.bl_ord_id)))
         }
+    }
+}
+
+/// Whether one of the ids of `header` compares equal to `id` ([`holds_loader_id`]).
+pub(crate) fn header_holds_match(
+    header: &crate::seqdb::SequenceHeader,
+    id: &crate::seqid::ParsedSeqId,
+) -> bool {
+    match header {
+        crate::seqdb::SequenceHeader::Parsed(set) => holds_loader_id(set.ids(), id),
+        crate::seqdb::SequenceHeader::Ordinal(_) => false,
     }
 }
 

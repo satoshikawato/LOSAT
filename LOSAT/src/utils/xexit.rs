@@ -97,6 +97,7 @@ pub(crate) fn write() {
     crate::core::composition_adjustment::smith_waterman::x_swinc_print_summary();
     crate::algorithm::pssm_search::lookup::x_pssm_cell_print_summary();
     crate::algorithm::rps_search::x_pair::x_rpspair_print_summary();
+    crate::algorithm::pssm_search::redo1::x_frame_seg::x_rpssegonce_print_summary();
     crate::algorithm::blastn::coordination::x_archive_dust_print_summary();
     crate::report::archive::bioseq::x_archpack_print_summary();
     // Diagnostic (LOSAT_TIMING): the common line, last (utils/xtiming.rs).

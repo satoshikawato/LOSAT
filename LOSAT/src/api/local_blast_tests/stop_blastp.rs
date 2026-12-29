@@ -7,7 +7,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use super::stop_support::{stop_everywhere, watched, Case};
+use super::stop_support::{step, stop_everywhere, watched, Case};
 use super::support::{read_records, temp_path};
 use crate::api::{run, validate, Error, Program, Search, StopSignal};
 use crate::lib_child_support;
@@ -112,6 +112,7 @@ fn a_stop_between_query_blocks_cuts_the_report() {
                     let formats: &mut [(&str, &mut (dyn Write + Send))] =
                         &mut [(outfmt, &mut report)];
                     let result = run(search, inputs, formats, &mut Vec::new());
+                    step();
                     (result, report)
                 };
                 let counting = StopSignal::at_look(0);

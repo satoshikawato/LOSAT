@@ -5,8 +5,8 @@
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
 
 use super::stop_support::{
-    collect, part, stop_everywhere, stop_in_the_second_batch, stop_while_written, watched, Case,
-    FORMATS,
+    collect, part, step, stop_everywhere, stop_in_the_second_batch, stop_while_written, watched,
+    Case, FORMATS,
 };
 use super::support::{fixture_sequence, temp_path};
 use crate::api::{
@@ -184,6 +184,7 @@ fn a_stop_in_a_later_search_of_the_call_is_not_held() {
         for at in [n / 4, n / 2, 3 * n / 4, n - 2, n] {
             let signal = StopSignal::at_look(at);
             let result = run_collect(search, case.inputs().stop(&signal), &formats);
+            step();
             assert_eq!(result, Err(Error::Stopped), "look {at} of {n}");
         }
     });
@@ -215,6 +216,7 @@ fn a_stop_from_a_writer_ends_the_report() {
                 &mut [(outfmt, &mut writer)],
                 &mut Vec::new(),
             );
+            step();
             assert_eq!(result, Err(Error::Stopped), "outfmt {outfmt}");
             assert!(!writer.1.is_empty());
         }
@@ -239,6 +241,7 @@ fn a_stopped_call_keeps_its_diagnostics() {
             let signal = StopSignal::at_look(counting.looks());
             let failed = run_collect_written(search, case.inputs().stop(&signal), formats)
                 .expect_err("stopped");
+            step();
             assert_eq!(failed.error, Error::Stopped, "{formats:?}");
             assert_eq!(failed.diagnostics, whole.diagnostics, "{formats:?}");
         }

@@ -490,7 +490,8 @@ where
     // The reference's `sort_hsps_by_ncbi_link_order(&mut hits, rev_compare_hsps_tbx)`.
     // `allow_parallel` goes to the sort (tblastx/x_link_sort.rs).
     lap.lap(LinkStage::Reset);
-    // The list of a stopped search may be long, and nothing reads it: it is dropped before the sorts.
+    // The list of a stopped search may be long, and nothing reads it: it is dropped before the
+    // sorts.
     if linking_params.stop.asked() {
         return Vec::new();
     }

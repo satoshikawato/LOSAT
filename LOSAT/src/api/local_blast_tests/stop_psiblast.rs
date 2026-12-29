@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::stop_support::{stop_everywhere, watched, Case};
+use super::stop_support::{step, stop_everywhere, watched, Case};
 use super::support::temp_path;
 use crate::api::{run_batches, run_collect, validate, Error, Program, Search, StopSignal};
 
@@ -77,13 +77,13 @@ fn stop_in_every_search(name: &str, mut case: Case, database: bool) {
         (&["-use_sw_tback"], "PSSM Smith-Waterman redo", false),
         (&[], "PHI", false),
     ] {
-        // (NCBI's later rounds of `-phi_pattern` stop with an error on `-subject`)
+        // (with rounds, `-phi_pattern` against `-subject` fails before the first search, as NCBI's)
         if path == "PHI" && !database {
             continue;
         }
         case.pattern = (path == "PHI").then(pattern);
         for threads in [1, 2, 4] {
-            let name = &format!("{name} {options:?} -num_threads {threads}");
+            let name = &format!("{name} {path} {options:?} -num_threads {threads}");
             let took = stop_everywhere(name, &search(threads, options), &case);
             assert!(took.contains(&"later round"), "{name}: {took:?}");
             assert!(took.contains(&"PSSM"), "{name}: {took:?}");
@@ -166,6 +166,7 @@ fn a_stopped_round_reaches_no_pssm_file() {
                     std::fs::remove_file(folder.join(name)).expect("remove");
                 }
                 let result = run_collect(&search, case.inputs().stop(signal), &["6"]);
+                step();
                 (result, files(&folder))
             };
             let counting = StopSignal::at_look(0);
@@ -223,6 +224,7 @@ fn a_stopped_search_of_one_round_leaves_whole_pssm_files() {
                     std::fs::remove_file(folder.join(name)).expect("remove");
                 }
                 let result = run_collect(search, case.inputs().stop(signal), &["6"]);
+                step();
                 (result, files(&folder))
             };
             for (threads, redo) in [(1, "2"), (2, "2"), (2, "0")] {
@@ -306,6 +308,7 @@ fn a_stopped_query_gives_no_part_of_its_rounds() {
             assert_eq!(batches.next(), Some(Ok(whole[0].clone())));
             assert_eq!(batches.next(), Some(Err(Error::Stopped)), "look {at}");
             assert_eq!(batches.next(), None);
+            step();
         }
     });
 }

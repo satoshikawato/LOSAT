@@ -152,8 +152,9 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
     track_scan_pause: bool,
 ) {
     // No NCBI counterpart: NCBI looks once per chunk (blast_engine.c:571), and the hits of a chunk
-    // of a long pair take seconds to extend. The scan of a stopped search goes on to its end, which
-    // is short without them.
+    // of a long pair take seconds to extend. The scan goes on to its next look
+    // (`run::scan_subject_kmers_in_pieces`) or to its end (a discontiguous table's, and
+    // `x_scan_tiled`), which is short without them.
     if scan.batch.parallel_pool.stop().asked() {
         *offset_pairs_len = 0;
         return;

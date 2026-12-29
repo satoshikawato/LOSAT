@@ -1590,7 +1590,7 @@ impl SubjectFinds {
             if sam_other && !reads.ranged {
                 reads.shown.iter().for_each(|shown| shown.note_otherwise());
             }
-            let sam_other = sam_other && reads.ranged;
+            let sam_other = sam_other && reads.ranged && refuses_finds;
             if unseen && read.start > 0 && !sam_other {
                 continue;
             }

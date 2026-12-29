@@ -1,0 +1,431 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "m"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|m ppn latearch 1"
+                  }
+                }
+              },
+              title "ppn latearch 1"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 180,
+              seq-data ncbi2na '8C35AB6DE383CCE4CF8E70FA7BB787FE31E7AFAE96EC71
+FFFFFDE079E5BA4DB7BA6C73A0AD3DF7FC3DE3E80EEB'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "KCNA",
+              accession "KCW99999",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW99999.1|KCNA ppn latearch 3"
+                }
+              }
+            },
+            title "ppn latearch 3"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 300,
+            seq-data ncbi2na '0EFCC05806CEAC03D65BBDE079B390CFFACE0206F3CEF0FB
+0DE407003E9B9D61D639080E3F74FF3FB390CEF4E7EE003FAC00C34E039B38F807ACF0139DE9CE
+00F3E002F4F778F3906D08E3'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "DustFiltering",
+          value boolean FALSE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 49761
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 49761",
+      "Effective search space used: 49761",
+      "Length adjustment: 9"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 269,
+          strand both,
+          id gi 7
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "KCNA",
+              accession "KCW99999",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW99999.1|KCNA ppn latearch 3"
+                }
+              }
+            },
+            title "ppn latearch 3"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 300,
+            seq-data ncbi2na '0EFCC05806CEAC03D65BBDE079B390CFFACE0206F3CEF0FB
+0DE407003E9B9D61D639080E3F74FF3FB390CEF4E7EE003FAC00C34E039B38F807ACF0139DE9CE
+00F3E002F4F778F3906D08E3'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "DustFiltering",
+          value boolean FALSE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 75400
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 120
+          },
+          {
+            id str "blast_score",
+            value int 120
+          },
+          {
+            id str "e_value",
+            value real { 679980967705463, 10, -77 }
+          },
+          {
+            id str "bit_score",
+            value real { 222718252514263, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 120
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 449444444444444, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            gi 7,
+            genbank {
+              name "KCNA",
+              accession "KCW99999",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            120
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 75400",
+      "Effective search space used: 75400",
+      "Length adjustment: 10"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 299,
+          strand both,
+          id genbank {
+            name "KCNA",
+            accession "KCW99999",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "KCNA",
+              accession "KCW99999",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW99999.1|KCNA ppn latearch 3"
+                }
+              }
+            },
+            title "ppn latearch 3"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 300,
+            seq-data ncbi2na '0EFCC05806CEAC03D65BBDE079B390CFFACE0206F3CEF0FB
+0DE407003E9B9D61D639080E3F74FF3FB390CEF4E7EE003FAC00C34E039B38F807ACF0139DE9CE
+00F3E002F4F778F3906D08E3'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "DustFiltering",
+          value boolean FALSE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 84100
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 300
+          },
+          {
+            id str "blast_score",
+            value int 300
+          },
+          {
+            id str "e_value",
+            value real { 658374159042385, 10, -177 }
+          },
+          {
+            id str "bit_score",
+            value real { 55511518993508, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 300
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              name "KCNA",
+              accession "KCW99999",
+              version 1
+            },
+            genbank {
+              name "KCNA",
+              accession "KCW99999",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            300
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 84100",
+      "Effective search space used: 84100",
+      "Length adjustment: 10"
+    }
+  }
+}

@@ -1,0 +1,146 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "KCW99999.1",
+          "s_kcb9"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 1e-10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "KCW99999.1",
+            "query_title": "unnamed protein product",
+            "query_len": 320,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gb|KCW99999.1|KCNA",
+                    "accession": "KCW99999",
+                    "title": "unnamed protein product"
+                  }
+                ],
+                "len": 320,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 672.159,
+                    "score": 1733,
+                    "evalue": 0,
+                    "identity": 320,
+                    "positive": 320,
+                    "query_from": 1,
+                    "query_to": 320,
+                    "hit_from": 1,
+                    "hit_to": 320,
+                    "align_len": 320,
+                    "gaps": 0,
+                    "qseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGHDNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "hseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGHDNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "midline": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGHDNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "s_kcb9",
+                    "title": "unnamed protein product"
+                  }
+                ],
+                "len": 200,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 424.091,
+                    "score": 1089,
+                    "evalue": 2.61828e-156,
+                    "identity": 200,
+                    "positive": 200,
+                    "query_from": 1,
+                    "query_to": 200,
+                    "hit_from": 1,
+                    "hit_to": 200,
+                    "align_len": 200,
+                    "gaps": 0,
+                    "qseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH",
+                    "hseq": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH",
+                    "midline": "GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEVVDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEHNWTGWIVPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 31,
+              "eff_space": 132362,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          },
+          {
+            "query_id": "KCW99999.1",
+            "query_title": "unnamed protein product",
+            "query_len": 320,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gb|KCW99999.1|KCNA",
+                    "accession": "KCW99999",
+                    "title": "unnamed protein product"
+                  }
+                ],
+                "len": 320,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 257.684,
+                    "score": 657,
+                    "evalue": 1.2546e-91,
+                    "identity": 120,
+                    "positive": 120,
+                    "query_from": 1,
+                    "query_to": 120,
+                    "hit_from": 201,
+                    "hit_to": 320,
+                    "align_len": 120,
+                    "gaps": 0,
+                    "qseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "hseq": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF",
+                    "midline": "DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEIVDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 25,
+              "eff_space": 63450,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

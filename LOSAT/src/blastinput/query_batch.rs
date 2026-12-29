@@ -2464,9 +2464,9 @@ pub(crate) struct SubjectFinds {
     /// The records of `finds` that a query repeats, where another query matches the id weakly
     /// (their subject indices, ascending; `report::query_bioseq::TwinOf::weak`).
     twins: Vec<u32>,
-    /// The records that a query repeats, those of `twins` too, in a run whose `-subject_loc`
-    /// interval starts past their first letter: their subject indices, ascending, each with its
-    /// Seq-align id (`report::query_bioseq::TwinOf::moved`).
+    /// The records that a query repeats, those of `twins` too, and those that a report before showed
+    /// as themselves, in a run whose `-subject_loc` interval starts past their first letter: their
+    /// subject indices, ascending, each with its Seq-align id (`report::query_bioseq::TwinOf::moved`).
     moved: Vec<(u32, crate::seqid::ParsedSeqId)>,
     /// Whether a record of `finds` is found by its Seq-align id, or is one of `twins`, or there is
     /// one of `moved`, which the reports of every format check (`asked_by`).
@@ -2622,7 +2622,7 @@ impl SubjectFinds {
             // stays so.
             let kept = scopes.and_then(|scopes| scopes.record_kept(subject.alignment_id()));
             let is_itself = |id| scopes.is_some_and(|scopes| scopes.is_shown_as_itself(index, id));
-            // A record that a query repeats, which the interval cuts: the report's check decides.
+            // A record cut by the interval, for the queries of its Seq-id: the reports' check decides.
             let note_moved = |resolved: &mut Self| {
                 if moved {
                     let id = subject.alignment_id().clone();
@@ -2634,9 +2634,7 @@ impl SubjectFinds {
                 && (subject.display_other_id())
                     .is_none_or(|id| is_itself(id) || !queries.finds_id(id))
             {
-                if let Collision::Shared(_) = scope.collision(subject.bioseq_ids(), "subject") {
-                    note_moved(&mut resolved);
-                }
+                note_moved(&mut resolved);
                 continue;
             }
             let found = match kept {

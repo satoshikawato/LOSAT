@@ -1105,7 +1105,7 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
         size <<= 1;
     }
     let mask = (size - 1) as i32;
-    let mut calls = 0;
+    let (mut calls, mut batched_calls) = (0, 0);
     // The cells with hits: the subject, the subject offset and the number of hits.
     let mut cells: Vec<(usize, i32, usize)> = Vec::new();
     for (k, subject) in subjects.iter().enumerate() {
@@ -1198,9 +1198,10 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
             let batched_cells = counts_from(X_DIAG_LANES);
             assert_eq!(every_cell.2 as usize, reference_log.len(), "candidates");
             assert!(
-                0 < batched_cells.0 && batched_cells.0 < every_cell.0 && batched_cells.2 > 0,
+                0 < batched_cells.0 && batched_cells.0 < every_cell.0,
                 "{batched_cells:?} of {every_cell:?}"
             );
+            batched_calls += batched_cells.2;
             for (mode, log, bits, counts) in &results[1..] {
                 assert!(
                     log == reference_log,
@@ -1221,7 +1222,10 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
             calls += reference_log.len();
         }
     }
-    assert!(calls > 100, "the subjects must give candidates: {calls}");
+    assert!(
+        calls > 100 && batched_calls > 100,
+        "the subjects must give candidates: {calls}, {batched_calls} in cells of eight hits or more"
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)

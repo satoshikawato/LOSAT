@@ -2065,6 +2065,52 @@ fn run_batches_later_batch_finds_child() {
     }
 }
 
+/// The variable that runs [`run_refuses_a_pair_of_queries_and_subjects_child`] in its child process.
+const QUERY_PAIR_CHILD: &str = "LOSAT_TEST_QUERY_PAIR_CHILD";
+
+/// Line DBID item s7v (review 15 of #2247): `gb|AAA00001.1|` and then `gb|AAA00001|` are the
+/// queries and the subjects of one call, one query a batch, and the first query hits the second
+/// subject: NCBI writes the first query in its place, then exits 3 (PSI-BLAST: crashes). The
+/// records of `read_inputs` carry no scope, so the call reads its own, and refuses the pair with
+/// the command line's words (row `db.x7.s7.v.bp.lat.reject`); in the scope of the subjects alone it
+/// wrote the second subject's own row. In the other order it writes NCBI's four rows. The variable
+/// is set in a child process (`QUERY_PAIR_CHILD`), not in this one, whose other tests run at once.
+#[test]
+fn run_refuses_a_pair_of_queries_and_subjects_in_two_batches() {
+    run_in_child(
+        "run_refuses_a_pair_of_queries_and_subjects_child",
+        &[("BATCH_SIZE", "1"), (QUERY_PAIR_CHILD, "1")],
+    );
+}
+
+/// The run of the test above in its child process; without [`QUERY_PAIR_CHILD`] it does nothing.
+#[test]
+fn run_refuses_a_pair_of_queries_and_subjects_child() {
+    if std::env::var_os(QUERY_PAIR_CHILD).is_none() {
+        return;
+    }
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let ncbi = std::fs::read(tests.join("fixtures/db_search/db.x7.s7.v.bp.latr.f6.out")).unwrap();
+    for program in [Program::Blastp, Program::Psiblast] {
+        let search = validate(program, &["-evalue", "1e-3", "-parse_deflines"]).unwrap();
+        let written = |name: &str| {
+            let bytes = std::fs::read(tests.join("db_search/x7s7").join(name)).unwrap();
+            let (queries, subjects) = read_inputs(&search, &bytes, &bytes).unwrap();
+            let inputs = Inputs::new(&queries, &subjects);
+            run_collect(&search, inputs, &["6 qseqid sseqid slen length"])
+        };
+        let refusal = written("v_lat.fa").expect_err("the pair: written");
+        assert!(
+            refusal
+                .to_string()
+                .contains("a query and a subject record have the Seq-id gb|AAA00001.1| under"),
+            "{program:?}: {refusal}"
+        );
+        let outcome = written("v_latr.fa").unwrap_or_else(|error| panic!("{program:?}: {error}"));
+        assert_eq!(outcome.reports[0].bytes, ncbi, "{program:?}");
+    }
+}
+
 /// The variable that runs [`run_archive_of_a_first_batch_find_child`] in its child process.
 const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
 

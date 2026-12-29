@@ -4487,6 +4487,12 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   after the first query's report. `v_unt_bq.fa` is BLASTX's form: `v_nq_bt.fa`'s letters, the second query only the 450
   of part A (with all of them NCBI's own XML ends at that query with `CAnnotMapperException::eBadAlignment`). Probes in
   `blastdb-ids-20261021/R/ad167/`.
+- `v_lat.fa` (`gb|AAA00001.1| v`, 50 letters; `gb|AAA00001| u`, those and 56 more), `v_latr.fa` (the same two, the
+  other order), `n_lat.fa` (`emb||LOCUSY x` and `gb||LOCUSY y`, 50 and 56 unrelated letters) and `n_latq.fa` (the
+  unrelated `q0 z`, then `n_lat.fa` back-translated), each searched against itself, one query a batch (rows
+  `db.x7.s7.v.*.lat*`, line DBID item s7v, #2247, review 15): NCBI keeps the first lookup of a record for the run, so a
+  record reported before its own query's batch, but not before the batch of the query found for it, is shown as that
+  query, and NCBI then stops at the record's own query. Probes in `blastdb-ids-20261021/R/ad158/s7v/f15/c/r17/`.
 - `s_xy.fa` (`emb||LOCUSY x`, 150 letters that are `v_q.fa`'s part A at 137 places; `gb||LOCUSY y`, part B's last
   50 letters), `s_xy_t.fa` (the same records, both titled `t`), `s_xyt.fa` (`s_xy_t.fa`'s, then `lcl|rnd m`, 30
   letters of part B with one change) and `v_xy.fa` (`s_xy.fa`'s letters as `gb|AAA00001| x` and

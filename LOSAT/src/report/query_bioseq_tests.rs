@@ -10030,22 +10030,24 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
         ..other
     });
     for batch in [BatchOfFind::Later, BatchOfFind::Earlier] {
-        assert!(!own_record_of_another_batch(
+        assert!(own_record_of_another_batch(
             Named::Database(&oid),
             (&own, 1),
             (query, batch),
             with_domain
-        ));
+        )
+        .is_none());
     }
     assert_eq!(asked.get(), 2);
     // Another record is refused without that lookup.
     let titled = db_record(&[("lcl|v3a", "another title", None)]);
-    assert!(!own_record_of_another_batch(
+    assert!(own_record_of_another_batch(
         Named::Database(&oid),
         (&titled, 1),
         (query, BatchOfFind::Later),
         with_domain
-    ));
+    )
+    .is_none());
     assert_eq!(asked.get(), 2);
 }
 

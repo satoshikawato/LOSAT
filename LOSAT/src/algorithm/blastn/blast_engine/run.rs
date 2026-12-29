@@ -10485,12 +10485,7 @@ impl SubjectFindRun {
             &BlastnArgs,
         ),
         start: usize,
-        batch: (
-            &'r [FastaRecord],
-            usize,
-            x_query_stream::Queries<'r>,
-            bool,
-        ),
+        batch: (&'r [FastaRecord], usize, x_query_stream::Queries<'r>, bool),
         kept: &'r x_query_stream::Kept,
         (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     ) -> Result<()> {

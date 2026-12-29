@@ -3790,7 +3790,7 @@ impl ListedTitles<'_> {
         let domain = reads
             .found
             .iter()
-            .filter(|(_, rank)| reads.domain.contains(rank));
+            .filter(|(_, rank)| reads.domain.contains_key(rank));
         found.extend(domain.copied());
         Some(crate::report::db_subject::CallReads {
             found,

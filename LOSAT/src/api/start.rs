@@ -258,10 +258,13 @@ impl CallStart {
     /// with the kind of the call's subject (`Search::command`: `-subject_loc` with a database fails
     /// here, dry run or not; it reads no record); then the settings that LOSAT refuses
     /// (`ApplicationStart::settings`), the call's error, as the command line refuses them after its
-    /// parse (`start.settings()?`).
+    /// parse (`start.settings()?`). `formats` are the `-outfmt` values of the call's reports, by
+    /// which the refusal of a `-logfile` that names a file the run reads knows whether the search
+    /// looks its subjects' names up (`Supplied::formats`; none for a call that writes no report).
     pub(super) fn new(
         search: &Search,
         inputs: Inputs<'_>,
+        formats: &[&str],
         diagnostics: &mut dyn Write,
     ) -> Result<CallStart, Error> {
         // The call is a run of its own: NCBI's application of it starts with a diagnostic stream
@@ -273,7 +276,11 @@ impl CallStart {
         // the inputs' words), so that the reader takes the reading of the start's `-logfile` check
         // (`Started::reading`) and the call reads its arguments once, as the command line does.
         let words = search.words(&inputs);
-        let started = begin(program, &words, inputs.supplied(), diagnostics)?;
+        let supplied = Supplied {
+            formats,
+            ..inputs.supplied()
+        };
+        let started = begin(program, &words, supplied, diagnostics)?;
         let command = search.command(inputs, words, &started.target, started.reading)?;
         let settings = started
             .settings

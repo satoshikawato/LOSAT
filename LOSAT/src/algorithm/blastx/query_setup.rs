@@ -207,7 +207,7 @@ pub(crate) fn context_frame(letters: usize, i: usize, strand: &str) -> (usize, b
 /// A run without a batch reads no file.
 pub(crate) fn matrix_error_message(records: &[FastaRecord], options: &ResolvedOptions) -> String {
     match &options.matrix_file {
-        Some(file) => crate::blastinput::ncbi_environment::matrix_file_refusal(
+        Some(file) => crate::algorithm::common::unknown_matrix::matrix_file_refusal(
             &options.matrix,
             file,
             options.app.name(),

@@ -2868,8 +2868,8 @@ fn write_tblastx_outputs(
     // search before any report has a hit, `run_batch_loop`); BLOSUM62's counts keep their
     // constant matrix (`Blosum62Score`).
     let matrix = match run.args.scoring_matrix() {
-        TblastxMatrix::Table(matrix) => matrix,
-        TblastxMatrix::Unknown | TblastxMatrix::Aborts => ScoringMatrix::Blosum62,
+        UngappedMatrix::Table(matrix) => matrix,
+        UngappedMatrix::Unknown | UngappedMatrix::IdentityNamed => ScoringMatrix::Blosum62,
     };
     let (engine_counts, seqalign_identities, pairwise, pairwise_masks) =
         if matrix == ScoringMatrix::Blosum62 {
@@ -4018,9 +4018,9 @@ fn run_in_pool(
     // (`TbxScore::word`).
     let word = args.word_size() as usize;
     let matrix_scores = match args.scoring_matrix() {
-        TblastxMatrix::Unknown | TblastxMatrix::Aborts => None,
-        TblastxMatrix::Table(ScoringMatrix::Blosum62) if word == 3 => None,
-        TblastxMatrix::Table(matrix) => Some(MatrixScore::with_word(matrix, word)),
+        UngappedMatrix::Unknown | UngappedMatrix::IdentityNamed => None,
+        UngappedMatrix::Table(ScoringMatrix::Blosum62) if word == 3 => None,
+        UngappedMatrix::Table(matrix) => Some(MatrixScore::with_word(matrix, word)),
     };
     // EXPERIMENT (LOSAT_X_TBXBOARD): one board for the search's batches (tblastx/x_work_board.rs).
     // Only when the batches use it (`search_query_batch`, `x_board_batch`): with the serial chunk
@@ -4816,7 +4816,7 @@ fn tblastx_query_scopes(
 /// (`check_query_split_environment`), and the first batch meets an error there; then, for a batch
 /// that LOSAT refuses (`scope_refusal`), `SetupQueries_OMF`'s failure with `CSeqVector_CI` /
 /// `Sequence contains no data` (`ScopeRefusal::setup_queries_error`), which comes before
-/// `BLAST_MainSetUp` checks the matrix name (`TblastxMatrix::Unknown`, line RG-KB item 7b).
+/// `BLAST_MainSetUp` checks the matrix name (`UngappedMatrix::Unknown`, line RG-KB item 7b).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:485-652
 fn batch_error_before_setup(
@@ -4865,9 +4865,9 @@ fn batch_matrix_error(
     scopes: Option<&QueryScopes>,
 ) -> Option<anyhow::Error> {
     let matrix = args.scoring_matrix();
-    if matrix == TblastxMatrix::Aborts {
+    if matrix == UngappedMatrix::IdentityNamed {
         return Some(
-            crate::algorithm::tblastx::args::identity_named_matrix_refusal(
+            crate::algorithm::common::unknown_matrix::identity_named_matrix_refusal(
                 args.matrix_name().as_bytes(),
                 args.app().name(),
             ),
@@ -4876,14 +4876,14 @@ fn batch_matrix_error(
     if let Some(file) = args.matrix_file.as_deref() {
         return Some(anyhow::anyhow!(
             "{}",
-            crate::blastinput::ncbi_environment::matrix_file_refusal(
+            crate::algorithm::common::unknown_matrix::matrix_file_refusal(
                 &args.matrix_name(),
                 file,
                 args.app().name()
             )
         ));
     }
-    if matrix != TblastxMatrix::Unknown {
+    if matrix != UngappedMatrix::Unknown {
         return None;
     }
     let text =

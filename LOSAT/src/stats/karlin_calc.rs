@@ -286,6 +286,21 @@ pub fn compute_score_freq_profile_for_matrix(
     score_max: i32,
     matrix: ScoringMatrix,
 ) -> ScoreFreqProfile {
+    compute_score_freq_profile_of(comp1, comp2, score_min, score_max, |a, b| {
+        protein_score(matrix, a, b)
+    })
+}
+
+/// `compute_score_freq_profile_for_matrix` with the scores `score_of` of the NCBISTDAA letters of
+/// the query and of the subject.
+#[inline(always)]
+pub(crate) fn compute_score_freq_profile_of(
+    comp1: &[f64; BLASTAA_SIZE],
+    comp2: &[f64; BLASTAA_SIZE],
+    score_min: i32,
+    score_max: i32,
+    score_of: impl Fn(u8, u8) -> i32,
+) -> ScoreFreqProfile {
     let mut sfp = ScoreFreqProfile::new(score_min, score_max);
 
     // Initialize all probabilities to zero
@@ -298,7 +313,7 @@ pub fn compute_score_freq_profile_for_matrix(
     for i in 0..BLASTAA_SIZE {
         for j in 0..BLASTAA_SIZE {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2171-2179:
-            let score = protein_score(matrix, i as u8, j as u8);
+            let score = score_of(i as u8, j as u8);
             if score >= score_min {
                 let prob = comp1[i] * comp2[j];
                 let current = sfp.get_prob(score);
@@ -366,7 +381,7 @@ pub(crate) fn blast_gcd(mut a: i32, mut b: i32) -> i32 {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2099-2109
-fn blast_score_chk(lo: i32, hi: i32) -> Result<(), String> {
+pub(crate) fn blast_score_chk(lo: i32, hi: i32) -> Result<(), String> {
     if lo >= 0 || hi <= 0 || lo < BLAST_SCORE_MIN || hi > BLAST_SCORE_MAX {
         return Err("Invalid score range".to_string());
     }

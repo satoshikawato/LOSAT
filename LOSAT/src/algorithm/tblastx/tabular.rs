@@ -24,9 +24,9 @@ use std::io::Write;
 
 use anyhow::Result;
 
-use super::args::TblastxMatrix;
 use super::blast_engine::{TblastxHsp, TblastxReportRun};
 use crate::algorithm::common::tabular::{TabularSubjects, COUNTS_BLOCK};
+use crate::algorithm::common::unknown_matrix::UngappedMatrix;
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::config::ScoringMatrix;
 use crate::core::subject_pos::SubjectPos;
@@ -241,8 +241,8 @@ pub(super) fn write_tblastx_tabular(
     // `-matrix`). A name without a table stops the search before any report has a hit
     // (`run_batch_loop`).
     let matrix = match args.scoring_matrix() {
-        TblastxMatrix::Table(matrix) => matrix,
-        TblastxMatrix::Unknown | TblastxMatrix::Aborts => ScoringMatrix::Blosum62,
+        UngappedMatrix::Table(matrix) => matrix,
+        UngappedMatrix::Unknown | UngappedMatrix::IdentityNamed => ScoringMatrix::Blosum62,
     };
     let table = TabularWriter::new(
         spec,

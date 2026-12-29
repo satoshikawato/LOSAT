@@ -195,7 +195,7 @@ pub(crate) struct CallStart {
 /// gets them (BLASTP, TBLASTN and BLASTX ungapped, TBLASTX); a search of `-db` looks the file up
 /// with its database entry's settings, which are the same.
 pub fn give_subject_matrix_search(command: &mut Commands, settings: &ApplicationSettings) {
-    use crate::algorithm::tblastx::args::TblastxMatrix;
+    use crate::algorithm::common::unknown_matrix::UngappedMatrix;
     let search = || Some(settings.matrix_search.clone());
     match command {
         Commands::Blastp(args) => {
@@ -204,12 +204,12 @@ pub fn give_subject_matrix_search(command: &mut Commands, settings: &Application
             }
         }
         Commands::Tblastn(args) => {
-            if args.unknown_matrix_name() == Some(TblastxMatrix::Unknown) {
+            if args.unknown_matrix_name() == Some(UngappedMatrix::Unknown) {
                 args.matrix_search = search();
             }
         }
         Commands::Tblastx(args) => {
-            if args.scoring_matrix() == TblastxMatrix::Unknown {
+            if args.scoring_matrix() == UngappedMatrix::Unknown {
                 args.matrix_search = search();
             }
         }

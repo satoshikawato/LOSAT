@@ -58,7 +58,7 @@ pub(crate) use crate::stats::{lookup_protein_params_ungapped, KarlinParams};
 pub(crate) use crate::utils::genetic_code::GeneticCode;
 pub(crate) use crate::utils::seg::SegMasker;
 
-pub(crate) use super::args::{TblastxArgs, TblastxMatrix};
+pub(crate) use super::args::TblastxArgs;
 pub(crate) use super::chaining::UngappedHit;
 pub(crate) use super::constants::GAP_TRIGGER_BIT_SCORE;
 pub(crate) use super::diagnostics::{
@@ -67,6 +67,7 @@ pub(crate) use super::diagnostics::{
 pub(crate) use super::extension::{
     convert_coords, extend_hit_two_hit_fitting, extend_hit_two_hit_with, QueryBatch,
 };
+pub(crate) use crate::algorithm::common::unknown_matrix::UngappedMatrix;
 // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): extension/x_two_hit_fast.rs.
 pub(crate) use super::extension::{x_tbx_sent_contexts, x_tbx_sent_frame, x_tbx_sent_subject};
 #[cfg(test)]

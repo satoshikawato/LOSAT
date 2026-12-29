@@ -334,7 +334,7 @@ pub struct ResolvedTblastnArgs {
     /// What NCBI's score block makes of an ungapped search's `-matrix` that its tables do not
     /// have (`unknown_matrix_name`); `None` for a matrix of the tables and for a gapped search,
     /// which refuses such a name first (`validate_protein_options`).
-    pub unknown_matrix: Option<crate::algorithm::tblastx::args::TblastxMatrix>,
+    pub unknown_matrix: Option<crate::algorithm::common::unknown_matrix::UngappedMatrix>,
     /// The file that NCBI reads for an `Unknown` matrix (`TblastnArgs::matrix_file`).
     pub matrix_file: Option<PathBuf>,
     /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
@@ -351,12 +351,12 @@ impl TblastnArgs {
     }
 
     /// What NCBI's score block makes of an ungapped search's `-matrix` name that its tables do
-    /// not have (`tblastx::args::ungapped_matrix`: IDENTITY without a table, or a name that it
+    /// not have (`common::unknown_matrix::ungapped_matrix`: IDENTITY without a table, or a name that it
     /// looks for as a file); `None` for a gapped search or a matrix of the tables.
     pub(crate) fn unknown_matrix_name(
         &self,
-    ) -> Option<crate::algorithm::tblastx::args::TblastxMatrix> {
-        use crate::algorithm::tblastx::args::{ungapped_matrix, TblastxMatrix};
+    ) -> Option<crate::algorithm::common::unknown_matrix::UngappedMatrix> {
+        use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
         if !self.ungapped {
             return None;
         }
@@ -366,7 +366,7 @@ impl TblastnArgs {
             .map(os_str_bytes)
             .unwrap_or(std::borrow::Cow::Borrowed(b"BLOSUM62"));
         match ungapped_matrix(&matrix) {
-            TblastxMatrix::Table(_) => None,
+            UngappedMatrix::Table(_) => None,
             other => Some(other),
         }
     }
@@ -381,7 +381,7 @@ impl TblastnArgs {
         search: &crate::blastinput::ncbi_environment::MatrixSearch,
     ) -> Result<()> {
         if self.unknown_matrix_name()
-            == Some(crate::algorithm::tblastx::args::TblastxMatrix::Unknown)
+            == Some(crate::algorithm::common::unknown_matrix::UngappedMatrix::Unknown)
         {
             let matrix = self
                 .matrix
@@ -748,11 +748,13 @@ pub(super) fn check_search_limits(args: &ResolvedTblastnArgs) -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105,3136
     // An ungapped search's matrix name that NCBI's loader reads as IDENTITY without a table, or
     // whose file it reads: NCBI 2.17.0 aborts when it sets up the first batch (as TBLASTX's,
-    // `tblastx::args::ungapped_matrix`). A name without a file fails the batch with NCBI's
+    // `common::unknown_matrix::ungapped_matrix`). A name without a file fails the batch with NCBI's
     // engine error (`stage_d_pipeline::SetupEngineError::unknown_matrix`).
-    if args.unknown_matrix == Some(crate::algorithm::tblastx::args::TblastxMatrix::Aborts) {
+    if args.unknown_matrix
+        == Some(crate::algorithm::common::unknown_matrix::UngappedMatrix::IdentityNamed)
+    {
         return Err(
-            crate::algorithm::tblastx::args::identity_named_matrix_refusal(
+            crate::algorithm::common::unknown_matrix::identity_named_matrix_refusal(
                 &args.matrix_name,
                 "TBLASTN",
             ),
@@ -761,7 +763,7 @@ pub(super) fn check_search_limits(args: &ResolvedTblastnArgs) -> Result<()> {
     if let Some(file) = args.matrix_file.as_deref() {
         anyhow::bail!(
             "{}",
-            crate::blastinput::ncbi_environment::matrix_file_refusal(
+            crate::algorithm::common::unknown_matrix::matrix_file_refusal(
                 &args.matrix_name,
                 file,
                 "TBLASTN"

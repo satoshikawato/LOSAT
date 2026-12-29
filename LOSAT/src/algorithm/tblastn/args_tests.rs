@@ -642,7 +642,7 @@ fn the_x_drops_reach_the_search_or_ncbis_errors() {
 // with NCBI's options error first.
 #[test]
 fn an_ungapped_search_keeps_a_matrix_of_no_table_for_its_setup() {
-    use crate::algorithm::tblastx::args::TblastxMatrix;
+    use crate::algorithm::common::unknown_matrix::UngappedMatrix;
     let ungapped = |matrix: &str| {
         parse(&["-ungapped", "-comp_based_stats", "0", "-matrix", matrix])
             .unwrap()
@@ -650,7 +650,7 @@ fn an_ungapped_search_keeps_a_matrix_of_no_table_for_its_setup() {
             .unwrap()
     };
     let resolved = ungapped("FOO");
-    assert_eq!(resolved.unknown_matrix, Some(TblastxMatrix::Unknown));
+    assert_eq!(resolved.unknown_matrix, Some(UngappedMatrix::Unknown));
     assert!(check_search_limits(&resolved).is_ok());
     let scoring = search_settings(&resolved).unwrap().scoring;
     assert!(scoring.unknown_matrix);
@@ -661,7 +661,7 @@ fn an_ungapped_search_keeps_a_matrix_of_no_table_for_its_setup() {
         assert!(!search_settings(&resolved).unwrap().scoring.unknown_matrix);
     }
     let resolved = ungapped("identityx");
-    assert_eq!(resolved.unknown_matrix, Some(TblastxMatrix::Aborts));
+    assert_eq!(resolved.unknown_matrix, Some(UngappedMatrix::IdentityNamed));
     let error = check_search_limits(&resolved).unwrap_err().to_string();
     assert!(
         error.contains("-matrix identityx is read as IDENTITY") && error.contains("TBLASTN"),

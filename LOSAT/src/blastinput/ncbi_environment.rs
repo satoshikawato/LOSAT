@@ -1209,7 +1209,7 @@ impl ApplicationSettings {
     /// finds none or cannot open the one it finds (its search then fails with "Unknown error
     /// code -1"). `Err` when a registry file's `[NCBI] Data` decides and LOSAT cannot read it.
     /// NCBI reads the file as a matrix: 2.17.0 aborts after a matrix that it reads (the length
-    /// adjustment's tables of the name are unset, `TblastxMatrix::Aborts`) and fails with the
+    /// adjustment's tables of the name are unset, `UngappedMatrix::IdentityNamed`) and fails with the
     /// reader's error code on another file; LOSAT reads no matrix file, and a program refuses
     /// the run in both cases (`matrix_file_refusal`).
     ///
@@ -1322,15 +1322,6 @@ fn split_os(value: &OsStr, delimiter: u8) -> Vec<OsString> {
             .map(OsString::from)
             .collect()
     }
-}
-
-/// The refusal of `program`'s run whose `-matrix name` NCBI BLAST+ reads from `file`
-/// (`ApplicationSettings::matrix_file`).
-pub fn matrix_file_refusal(name: &str, file: &Path, program: &str) -> String {
-    format!(
-        "-matrix {name} is not a matrix of NCBI BLAST+'s tables, and NCBI BLAST+ reads it from the file {} (2.17.0 then aborts without the matrix's statistics table, or fails on a file that is not a matrix); this is not supported by LOSAT's {program}",
-        file.display()
-    )
 }
 
 /// Whether `NStr::FindNoCase` finds `word` in `value` (a result other than `NPOS`), for an ASCII

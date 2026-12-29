@@ -12507,7 +12507,7 @@ fn ungapped_setup_failure(
             .find(|batch| !batch.searched.is_empty())
         {
             return Some(UngappedSetupFailure::Engine(match &args.matrix_file {
-                Some(file) => crate::blastinput::ncbi_environment::matrix_file_refusal(
+                Some(file) => crate::algorithm::common::unknown_matrix::matrix_file_refusal(
                     &args.matrix_name,
                     file,
                     "BLASTP",

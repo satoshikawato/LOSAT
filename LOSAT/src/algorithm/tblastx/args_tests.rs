@@ -72,7 +72,7 @@ fn test_custom_threshold() {
 // the name is kept as typed.
 #[test]
 fn test_matrix_suggests_threshold_and_window() {
-    use crate::algorithm::tblastx::args::TblastxMatrix;
+    use crate::algorithm::common::unknown_matrix::UngappedMatrix;
     use crate::config::ScoringMatrix;
     let args = parse_args(&[
         "-query",
@@ -86,7 +86,7 @@ fn test_matrix_suggests_threshold_and_window() {
     assert_eq!(args.matrix_name(), "pam30");
     assert!(matches!(
         args.scoring_matrix(),
-        TblastxMatrix::Table(ScoringMatrix::Pam30)
+        UngappedMatrix::Table(ScoringMatrix::Pam30)
     ));
     assert_eq!((args.word_threshold(), args.window()), (18.0, 15));
     let args = parse_args(&[

@@ -1404,10 +1404,10 @@ impl SubjectFinds {
     /// record that would be is no find, and shows as itself, and so is one whose first found query
     /// is not of the run's first batch. In the archive alone (outfmt 11) such a query's find is none
     /// beside two subjects of one weak family either, where no later query hides it: NCBI's scope
-    /// holds the subjects by then and lists each as itself. But where the query's id finds the
-    /// record too (a name with and without an accession) and the record is before the query's copy
-    /// among the subjects, NCBI takes the record for the query: it reads the query's letters in the
-    /// record's, or stops.
+    /// holds the subjects by then and lists each as itself. But where the query's id finds
+    /// another subject before the query's copy (`IdScope::finds_another_first`: a name with and
+    /// without an accession), NCBI takes that subject for the query: it reads the query's letters in
+    /// the subject's, or stops.
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1436,8 +1436,8 @@ impl SubjectFinds {
         program: &str,
     ) -> Result<Self, RefusedFind> {
         use crate::report::query_bioseq::{FoundWriter, WrittenFinds};
-        use crate::seqid::id_scope::Collision;
-        use crate::seqid::relation::{Found, RecordFound, ReportedKeys};
+        use crate::seqid::id_scope::{Collision, IdScope};
+        use crate::seqid::relation::{Found, RecordFound};
         let mut resolved = Self::default();
         if !scope.resolves() {
             return Ok(resolved);
@@ -1463,20 +1463,15 @@ impl SubjectFinds {
                 });
             }
         }
+        let listed = subjects.clone();
         let subjects = scope.differs().then_some(subjects);
         let refuses_finds = scope.refuses_finds();
         let pairwise = |writer: &FoundWriter<'_>| {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
         };
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
-        // The archive alone, beside two subjects of one weak family: the queries that are copies of
-        // the subjects read so far, whose finds past the run's first batch are none.
-        let mut copied = (archive
-            && refuses_finds
-            && !scope.finds_apart()
-            && (writers.writers.iter())
-                .all(|writer| matches!(writer, FoundWriter::SubjectArchive)))
-        .then(rustc_hash::FxHashSet::default);
+        let archive_alone = archive
+            && (writers.writers.iter()).all(|writer| matches!(writer, FoundWriter::SubjectArchive));
         let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All;
         // The pairwise report and the query-anchored formats write a record's find where the
         // program's write a `-subject` record's (`FoundWriters::pairwise_reads_subject_finds`).
@@ -1501,11 +1496,6 @@ impl SubjectFinds {
             // Whether a query of a later batch than the found one's has the record's id itself (in
             // a call after others: may have).
             let mut later = false;
-            if let (Some(copied), Some(find)) = (&mut copied, found) {
-                if !find.found.weak() {
-                    copied.extend(queries.first_query_of(keys, find));
-                }
-            }
             // TBLASTN's (hidden query, the later query that hides it): refused at the later one's
             // batch (`deferred`).
             let mut deferred: Option<(usize, usize)> = None;
@@ -1556,15 +1546,11 @@ impl SubjectFinds {
             // Whether a find of the query `first`, past the run's first batch, is none.
             let shows_itself = |first: usize| {
                 !refuses_finds
-                    || copied.as_ref().is_some_and(|copied| {
-                        copied.contains(&first)
-                            || (record(first).and_then(|query| query.believed)).is_some_and(
-                                |query| {
-                                    let keys = ReportedKeys::of(&query.best, None);
-                                    index_of_bioseq_ids(ids).found(&keys).is_none()
-                                },
-                            )
-                    })
+                    || (archive_alone && !scope.finds_apart())
+                        && (record(first).and_then(|query| query.believed)).is_some_and(|query| {
+                            let ids = listed.clone().map(|(_, subject)| subject.bioseq_ids());
+                            !IdScope::finds_another_first(&query.best, ids)
+                        })
             };
             if !later && first.is_some_and(|first| first >= read.start && shows_itself(first)) {
                 continue;

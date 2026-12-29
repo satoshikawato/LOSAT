@@ -510,6 +510,31 @@ impl IdScope {
         })
     }
 
+    /// Whether the lookup of the id `id` of a query among the subjects with the ids `subjects`, in
+    /// their order, finds one weakly before a subject that has the id itself: NCBI's archive run of a
+    /// later query batch (probes `R/ad158/s7v/f15/c/r17/n16` of line DBID).
+    pub(crate) fn finds_another_first<'a>(
+        id: &ParsedSeqId,
+        subjects: impl Iterator<Item = &'a [ParsedSeqId]>,
+    ) -> bool {
+        let (mut keys, mut weak) = (Vec::new(), Vec::new());
+        Self::keys_of(id, false, (&mut keys, &mut weak));
+        let (mut own, mut kinds) = (Vec::new(), Vec::new());
+        for id in subjects.flatten() {
+            own.clear();
+            scope_keys(id, &mut own);
+            if own.iter().any(|key| keys.contains(key)) {
+                return false;
+            }
+            kinds.clear();
+            kind_keys(id, &mut kinds);
+            if kinds.iter().any(|key| weak.contains(key)) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// The scope's own keys (`keys`) and the weak keys (`weak`) of the id `id` of a query (`query`)
     /// or a subject record.
     fn keys_of(id: &ParsedSeqId, query: bool, (keys, weak): (&mut Vec<u64>, &mut Vec<u64>)) {

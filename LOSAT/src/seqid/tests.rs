@@ -2481,6 +2481,21 @@ fn a_query_that_copies_one_subject_is_found_for_another() {
         assert_eq!(found, Collision::Shared(shared), "{id}");
         assert!(!scope.differs(), "{id}");
     }
+    // The first subject that a query's id finds: another one only where its lookup is weak there
+    // (a name with and without an accession, an accession without a version) and it comes first.
+    for (query, other, weak) in [
+        ("gb||LOCN", "gb|AAA00001.1|LOCN", true),
+        ("gb|AAA00001.1|LOCN", "gb||LOCN", true),
+        (version, query, true),
+        (query, version, false),
+    ] {
+        let first = |subjects: [&str; 2]| {
+            let subjects = subjects.map(ids);
+            IdScope::finds_another_first(&ids(query)[0], subjects.iter().map(Vec::as_slice))
+        };
+        assert!(!first([query, other]), "{query} {other}");
+        assert_eq!(first([other, query]), weak, "{query} {other}");
+    }
 }
 
 /// Which records are of the reading of a scope (`IdScope::has_read`): each id, with all that the

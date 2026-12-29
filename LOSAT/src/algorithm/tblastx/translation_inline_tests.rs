@@ -445,7 +445,7 @@ fn windows_of_the_subjects_of_a_loop_run_on_its_threads() {
     let made: [OnceLock<Vec<OwnedFrame>>; 2] = Default::default();
     crate::utils::threading::with_search_pool(3, "tblastx", |pool| {
         let board = XBoard::default();
-        let batch = board.batch(seqs.len());
+        let batch = board.batch(seqs.len(), pool.threads());
         let next = AtomicUsize::new(0);
         pool.install(|| {
             rayon::broadcast(|_| {

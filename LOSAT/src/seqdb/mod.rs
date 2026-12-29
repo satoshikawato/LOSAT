@@ -1376,7 +1376,7 @@ impl BlockRange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeqLocation {
     /// Index of the volume in the database.
-    volume: usize,
+    pub(crate) volume: usize,
     /// The sequence's OID in the volume.
     vol_oid: u32,
     /// The id the caller gave (an ordinal id or an OID): the first ordinal id of the block that
@@ -6106,6 +6106,19 @@ impl SeqDb {
             slot.push(at);
             read
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+    /// NCBI's caches of header records empty again: rpsblast and rpstblastn open each volume anew
+    /// for each query batch, and no load of the reports reads through what they open. The loads
+    /// still pending go too.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn reopen_header_caches(&self) {
+        self.with_title_caches(|caches| {
+            caches.headers = HeaderCache::default();
+            caches.pending_loads.clear();
+        });
     }
 
     /// A load of the sequence at `at` that NCBI may make or not, after the Seq-align reads of its

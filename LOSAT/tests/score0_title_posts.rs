@@ -348,6 +348,84 @@ fn a_subject_with_score_0_alone_posts_its_title_once_blastn() {
     .check("n3_x1bad", &[], x1_posts(1));
 }
 
+/// The codons that the BLASTX and RPSTBLASTN cases use for the letters of `protein`.
+fn codons(protein: &str) -> String {
+    let codon = |letter| match letter {
+        'A' => "GCA",
+        'C' => "TGC",
+        'D' => "GAC",
+        'E' => "GAA",
+        'G' => "GGA",
+        'H' => "CAC",
+        'I' => "ATA",
+        'K' => "AAA",
+        'L' => "CTA",
+        'N' => "AAC",
+        'S' => "TCA",
+        'V' => "GTA",
+        'W' => "TGG",
+        _ => panic!("no codon of {letter}"),
+    };
+    protein.chars().map(codon).collect()
+}
+
+// BLASTX: the one read of such a subject's id posts its title, and takes the slot of another
+// title: Q1 and Q3 align x257, whose title posts, at the Seq-align and at the prefetch's load
+// (once more in Q3's batch, where Q2's subject x1 has taken the slot).
+#[test]
+fn a_subject_with_score_0_alone_posts_its_title_once_blastx() {
+    let zero = codons("VLILLLLLLILLVL");
+    Case {
+        program: "blastx",
+        options: PROTEIN,
+        outfmt: "6",
+        environment: &[],
+        subjects: vec![(format!("x0 {ZERO}"), "LLLLLILLAY")],
+        queries: vec![zero.clone()],
+    }
+    .check("bx_p1", &[], (1, 20, "x0 zeroQ?QZP"));
+    let aligned = codons("HCDWNNHCWKDE");
+    Case {
+        program: "blastx",
+        options: &["-evalue", "1e4", "-seg", "no", "-strand", "plus"],
+        outfmt: "6",
+        environment: &[],
+        subjects: subjects("GG", (CLEAN, "LLLLLILLAY"), (POSTS, "HCDWNNHCWKDE")),
+        queries: vec![aligned.clone(), zero, aligned],
+    }
+    .check("bx2_ev", &["Q1 x257", "Q3 x257"], (3, 22, "x257 postQ?QZP"));
+}
+
+// NCBI's reader error at that read is the run's: "BLAST Database error", exit status 2.
+#[test]
+fn a_missing_header_file_ends_a_search_with_score_0_alone_blastx() {
+    let dir = std::env::temp_dir().join(format!("losat-score0-nophr-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let case = Case {
+        program: "blastx",
+        options: PROTEIN,
+        outfmt: "6",
+        environment: &[],
+        subjects: vec![("x0 zero".into(), "LLLLLILLAY")],
+        queries: vec![codons("VLILLLLLLILLVL")],
+    };
+    let (query, db) = case.write(&dir);
+    std::fs::remove_file(dir.join("s.phr")).unwrap();
+    let output = losat("blastx")
+        .args(PROTEIN)
+        .args(["-outfmt", "6", "-query"])
+        .arg(&query)
+        .arg("-db")
+        .arg(&db)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("s.phr) not found."), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
 /// BLASTN in two batches: Q1 meets x1 and aligns x257, whose loads take the slot of x1's record,
 /// and Q2 meets x1 again.
 fn two_batches(outfmt: &'static str, environment: &'static [(&'static str, &'static str)]) -> Case {

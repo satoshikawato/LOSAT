@@ -394,3 +394,48 @@ fn a_compared_seqalign_without_an_e_value_refuses_the_merge() {
         .collect();
     assert_eq!(oids, [1, 2, 3]);
 }
+
+/// A subject whose HSPs all have score 0 is compared with none in the merge and keeps its place
+/// among its own volume's lists, where NCBI read its id.
+#[test]
+fn a_subject_without_a_seqalign_keeps_its_place_in_its_volume() {
+    let lists_of = |hits: &[(u32, f64)], zero: &[u32]| {
+        let hits: Vec<_> = hits.iter().map(|&(oid, e)| (oid, e, 40.0)).collect();
+        let mut lists = one_hsp_lists(&hits);
+        for list in &mut lists.hsplist_array {
+            let score = if zero.contains(&list.oid) { 0 } else { 50 };
+            list.hsps[0].raw_score = score;
+        }
+        lists
+    };
+    let merged = |last: &[(u32, f64)], input: &[(u32, f64)], zero: &[u32]| -> Vec<u32> {
+        let mut lists = vec![Some(lists_of(last, zero))];
+        let volume = vec![Some(lists_of(input, zero))];
+        assert_eq!(super::merge_volume(&mut lists, volume), None);
+        let list = lists[0].as_ref().expect("merged");
+        assert_eq!(list.hsplist_count, list.hsplist_array.len());
+        list.hsplist_array.iter().map(|list| list.oid).collect()
+    };
+    // 1, 3 and 5 are the first volume's; 11 to 14 the second's.
+    let first = [(1, 1e-5), (3, 1.0), (5, 2.0)];
+    let second = [(11, 1e-9), (12, 1e-3), (13, 5.0), (14, 6.0)];
+    for zero in [
+        &[][..],
+        &[1],
+        &[3, 12],
+        &[5, 14],
+        &[1, 3, 5],
+        &[11, 12, 13, 14],
+    ] {
+        let oids = merged(&first, &second, zero);
+        let of = |from: u32| oids.iter().copied().filter(move |oid| oid / 10 == from);
+        assert!(of(0).eq([1, 3, 5]), "{zero:?}: {oids:?}");
+        assert!(of(1).eq([11, 12, 13, 14]), "{zero:?}: {oids:?}");
+        let aligned = oids.iter().copied().filter(|oid| !zero.contains(oid));
+        let ranked = [11, 1, 12, 3, 5, 13, 14];
+        assert!(
+            aligned.eq(ranked.into_iter().filter(|oid| !zero.contains(oid))),
+            "{zero:?}: {oids:?}"
+        );
+    }
+}

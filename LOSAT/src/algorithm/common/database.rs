@@ -7987,9 +7987,9 @@ impl TitleReads {
     ///   making Seq-aligns in volume order before `s_CombineSearchSets` merges them and before
     ///   `PruneSeqalign` cuts them to `-max_target_seqs`.
     ///
-    /// None of those extra reads or per-batch/per-volume caches is modelled, but the reads of the
-    /// longer hit list are, for a title that only a subject without a Seq-align has
-    /// (`ListedTitles::title_posts`).
+    /// Of those, the reads of the longer hit list and the caches of each batch and volume are
+    /// modelled, for a title that only a subject without a Seq-align has
+    /// (`ListedTitles::title_posts`, `seq_align_title_posts`).
     ///
     /// `limit` is the run's `PRE_FETCH_SEQS_LIMIT` ([`prefetch_seqs_limit`]), which the caller
     /// reads once for the run (review 3 of line RG-KB item 9b-2, R3-L2).
@@ -8410,10 +8410,17 @@ fn seq_align_title_posts(
     use crate::seqdb::HeaderRead;
     let prefix = program.to_ascii_lowercase();
     let mut posts = crate::report::diag_log::Posts::default();
-    for ordinal in reads {
-        let Some(at) = db.location_of(ordinal) else {
-            continue;
-        };
+    let mut reads: Vec<_> = reads
+        .filter_map(|ordinal| Some((ordinal, db.location_of(ordinal)?)))
+        .collect();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+    // rpsblast and rpstblastn open each volume anew for each batch and make the batch's Seq-aligns
+    // of one volume after the other (`TitleReads::of_outfmts`).
+    if matches!(prefix.as_str(), "rpsblast" | "rpstblastn") {
+        db.reopen_header_caches();
+        reads.sort_by_key(|(_, at)| at.volume);
+    }
+    for (ordinal, at) in reads {
         let read = db.read_header_record(at);
         if read == HeaderRead::Cached {
             continue;

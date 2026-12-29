@@ -651,15 +651,16 @@ fn a_query_that_a_report_found_as_its_record_is_read_as_itself_and_so_is_its_rep
 
 // Review RVS3 N1 (h11 P1 to P5, h12 R1 and R3): a report looks up a record that query 2 is, whose
 // synonyms DUST or its title then asks: a later query of the accession alone is that record, so a
-// repeat of query 2, whatever its own letters, in a later batch as in query 2's. Where query 2 is
-// not the record itself it is refused.
+// repeat of query 2, whatever its own letters, in a later batch as in query 2's. A longer one ends
+// NCBI's set-up past query 2's end (h13 T4), so its batch is refused, and so is query 2 where it is
+// not the record itself.
 #[test]
 fn a_later_query_that_the_scope_finds_as_the_record_of_a_query_is_its_repeat() {
-    let run = |outfmt: i32, dust: bool, batch_size: u32, second: &Case, record: &Case| {
+    let run_of = |outfmt: i32, dust: bool, batch_size, second: &Case, third: usize, record: &Case| {
         let queries = [
             titled("lcl|a", 70, &[0]),
             second.clone(),
-            titled("gb|KCW99999.2|", 90, &[0]),
+            titled("gb|KCW99999.2|", third, &[0]),
             titled("gb|KCW99999.2|KCNA", 50, &[]),
             titled("gb|KCW99999.2|", 40, &[]),
         ];
@@ -674,6 +675,9 @@ fn a_later_query_that_the_scope_finds_as_the_record_of_a_query_is_its_repeat() {
         });
         (found.queries, found.refused.map(|(batch, _)| batch.start))
     };
+    let run = |outfmt, dust, batch_size, second: &Case, record: &Case| {
+        run_of(outfmt, dust, batch_size, second, 55, record)
+    };
     let masked = Case {
         masked: true,
         ..titled("gb|KCW99999.2|KCNB", 60, &[])
@@ -686,6 +690,8 @@ fn a_later_query_that_the_scope_finds_as_the_record_of_a_query_is_its_repeat() {
             assert_eq!(found, repeats, "{outfmt} {batch_size}");
         }
     }
+    let longer = run_of(6, true, 1, &masked, 90, &masked);
+    assert_eq!(longer, (vec![0, 1, 2, 3, 4], Some(2)));
     let plain = titled("gb|KCW99999.2|KCNB", 60, &[]);
     assert_eq!(run(6, true, 1, &plain, &plain), (vec![0, 1, 2, 3, 2], None));
     let bare = untitled("gb|KCW99999.2|KCNB", 60, &[0]);

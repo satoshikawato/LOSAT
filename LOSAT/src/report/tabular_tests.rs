@@ -2834,14 +2834,14 @@ fn the_inserted_scores_follow_the_text_of_the_field_list() {
         TabularSpec::of_app(ReportFormat::Tabular, &choice, app)
     };
     let of = |text: &str| of_app(text, RequestKind::Blastn);
-    for (text, qcovs, qcovus) in [
-        ("qseqid qcovs", true, false),
-        ("qseqid qcovus", false, true),
-        ("qseqid qcovus -qcovs", true, true),
-        ("qseqid -qcovs", true, false),
-        ("qseqid xqcovs", true, false),
-        ("std -qcovus", false, true),
-        ("qseqid qcovhsp", false, false),
+    for (text, qcovs, qcovus, joins) in [
+        ("qseqid qcovs", true, false, true),
+        ("qseqid qcovus", false, true, true),
+        ("qseqid qcovus -qcovs", true, true, true),
+        ("qseqid -qcovs", true, false, false),
+        ("qseqid xqcovs", true, false, false),
+        ("std -qcovus", false, true, false),
+        ("qseqid qcovhsp", false, false, false),
     ] {
         let spec = of(text).expect("a spec of its own");
         assert_eq!(spec.scores, InsertedScores { qcovs, qcovus }, "{text}");

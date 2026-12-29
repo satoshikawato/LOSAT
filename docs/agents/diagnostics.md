@@ -398,6 +398,7 @@ export LOSAT_X_BNPVONCE=1
 export LOSAT_X_BNQGANY=1
 export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
+export LOSAT_X_BNREAD=1
 export LOSAT_X_BNSCANTILE=1
 export LOSAT_X_BNSEEDBOUND=1
 export LOSAT_X_BNSEEDLISTS=1
@@ -1901,7 +1902,7 @@ Rebuilding less:
   stage below) the large per-subject buffers of BLASTN are
   kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
   (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
-  `x_blastna`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
+  `x_blastna` and `x_blastna_whole`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
   scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`; only with `LOSAT_X_BNSORTINPLACE=0`: by
   default the hits are sorted in place, with no scratch). Such a buffer gets a capacity above glibc's
   largest dynamic mmap threshold (32 MiB and one page) once it needs 1 MiB, so glibc maps it; its pages beyond its
@@ -1930,7 +1931,8 @@ Rebuilding less:
   instructions). A block of 1 MiB or more takes a buffer of `X_BYTES` and gives it back, so a worker keeps at most a
   buffer below 1 MiB, freed when its stage (or the window's segment, or the `map_init` run) ends. NCBI reads the
   sequences in place in the mapped volume (seqsrc_seqdb.cpp:375, seqdbvol.cpp:1817) and allocates each search
-  thread's structures once (blast_engine.c:1376-1378). With `=0` every block is a new buffer (`read_block`).
+  thread's structures once (blast_engine.c:1376-1378). With `=0` every block is a new buffer (`read_block`), but one
+  job's bytes of a long sequence (LOSAT_X_BNREAD) come from the pool at both values.
   Measured on the workstation (line NP C4-3, dev bc182b374, node 1, 11 rounds, dev / null / head rotated; every output
   equal to NCBI 2.17.0's): task-clock many40 megablast x0.991 (10/11 rounds faster), the mlst example x0.994 (10/11),
   syn `-task blastn` x0.998 (10/11); syn megablast, many40 `-db_hard_mask`, SILVA at 1 and 16 threads and the zebrafish
@@ -2046,6 +2048,29 @@ Rebuilding less:
   0.99x; a pyani pair at 1 thread 0.95x, wall 0.99x, instructions 0.99x; Sakai against EDL933 `-subject` and the `r16`
   row within 0.2 % of dev in max RSS and instructions, wall 1.00x (n = 5; `=0` against dev spreads 0.7 % in RSS and
   0.4 % in instructions on these rows).
+- `LOSAT_X_BNREAD=1` (BLASTN `-db`, every task, memory; in the strict set since 2026-12-26, from the pull request that
+  added it (#2411, which holds its measurements): on unless it is `0`; acts on a database sequence whose stored
+  bytes and ambiguity data pass 1,250,001 bytes: every one of more than 5,000,003 letters, and one near that length
+  with ambiguity data) the preliminary stage reads a long sequence's bytes where its jobs need them instead of
+  keeping the whole sequence and its ambiguity data. Its block reads the sequence's length only
+  (`blastn/blast_engine/database.rs` `x_read_block`; where the stored bytes alone fit 1,250,001, all of them, without
+  the ambiguity data), and each loop over its chunks reads one job's bytes at a time,
+  1,250,001 at most for a full chunk, into one buffer of the shared pool (`database.rs` `StageWindow`; if that longer
+  read fails, the chunk's own bytes are read alone). NCBI lends the mapped volume and each job sees its chunk
+  (`seqsrc_seqdb.cpp:323-328, 375`; `blast_engine.c:243-250`). Every block check stays at the block, and a failed read
+  of a chunk is its block's error; what fails differently is in
+  `docs/decisions/OWNER_DECISIONS.d/2411.md`. `=0` reads every block whole, as before, and no chunk reads; blocks of
+  several sequences and the other sequences are read as before at both values. The traceback, and the re-evaluation of
+  an `-ungapped` search where the block does not hold all of the sequence, read only the last stored byte and the
+  ambiguity data of a sequence of `LOSAT_X_BNTBRANGEMIN` bases or more (default 1,048,576) and decode its letters from
+  the file in pieces of at most 64 KiB (`seqdb/volume.rs` `XListedLetters`; `database.rs` `x_read_listed`), as NCBI
+  touches only the bytes it decodes (`seqdbvol.cpp:1540-1592`); `=0`, `LOSAT_X_BNDECODE=0`, WebAssembly and a damaged database's irregular offsets read
+  the sequence whole. With `LOSAT_X_STATS=1`,
+  `[X_STATS] BNREAD reads=<n> bufs_high=<n>` counts the preliminary stage's reads of chunks and the most of their
+  buffers in use at once. Tests:
+  `blast_engine/database_stage_read_tests.rs`, `tests/blastn_chunk_bytes.rs` and, for the traceback,
+  `seqdb/volume_tests.rs`, `seqdb/damaged_files_tests.rs`, `tests/blastn_db_search.rs` and
+  `tests/blastn_db_hard_long.rs`.
 - `LOSAT_X_BNTBRANGE=1` (BLASTN `-db`, every task, memory and time; in the strict set from the pull request that added
   it (perf/bn-tb-range, evidence at the end of this entry): on unless it is `0`)
   the traceback of a database search (`blastn/blast_engine/database.rs` `traceback_listed`) decodes a sequence of

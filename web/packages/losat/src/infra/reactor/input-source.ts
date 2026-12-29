@@ -168,7 +168,7 @@ export class BlobRanges {
       start,
       end: start + read,
       take: (bytes) => {
-        if (bytes.length !== read) throw new Error(`a file gave ${bytes.length} of the ${read} bytes read`);
+        if (bytes.length !== read) throw new Error('the file is shorter than when it was chosen');
         let at = kept[1]!;
         for (let i = 2; i < kept.length; i += 2) {
           bytes.copyWithin(at, kept[i]!, kept[i + 1]!);

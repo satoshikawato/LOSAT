@@ -24,9 +24,7 @@ export async function startInTurn<T>(start: (started: () => void) => Promise<T>,
 }
 
 /**
- * What failed in a worker, from its error event. A script that does not load fires a plain Event, without a message: a
- * thread worker's then read "a thread worker failed: undefined" (the second review of line WQA's D1 and D2, L3,
- * 2026-11-19).
+ * What failed in a worker, from its error event. A script that does not load fires a plain Event, without a message.
  */
 export function workerError(event: ErrorEvent | Event): string {
   return ('message' in event && event.message) || 'its script did not load';

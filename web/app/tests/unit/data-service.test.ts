@@ -1727,6 +1727,21 @@ describe('DataService checkInput: the run input read from its sources, a window 
     }
   });
 
+  it('says of a file that is shorter than when it was chosen that it is, for a check and for a run', async () => {
+    let size = THREE.length;
+    class Cut extends File {
+      override slice(start = 0, end = this.size, type?: string): Blob {
+        return super.slice(Math.min(start, size), Math.min(end, size), type);
+      }
+    }
+    const { addFile, data } = checking();
+    const { revisionId } = await addFile(new Cut([THREE], 'x.fa'));
+    size = PIECE + 1;
+    const said = { name: 'Error', message: 'the file is shorter than when it was chosen' };
+    await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(said);
+    await expect(data.buildRunInput([revisionId])).rejects.toMatchObject(said);
+  });
+
   it('reads the records left in of a source with few reads, for a check and for a run', async () => {
     const { add, data, reads, given } = checking({}, {});
     const count = 20_000;

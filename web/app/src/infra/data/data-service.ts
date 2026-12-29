@@ -8,7 +8,7 @@
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
-import { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, pieceRanges, RunOutputReceiver, type BlobRange, type BlobReader, type SourceChecker } from 'losat';
+import { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, pieceRanges, RunOutputReceiver, UnavailableError, type BlobRange, type BlobReader, type SourceChecker } from 'losat';
 import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
@@ -386,6 +386,8 @@ export class DataService implements DataGateway {
     return pageMemory(async () => {
       const { ranges, parts, assembled } = await this.assembleRunInput(revisionIds);
       const bytes = await readWhole(ranges);
+      // The engine accepts any records of an assembled input, so nothing after this would notice a part that is missing.
+      if (bytes.length !== ranges.size) throw new UnavailableError(`LOSAT put together ${bytes.length} of the ${ranges.size} bytes of the input`);
       return {
         bytes,
         sha256: await this.deps.digest(bytes),

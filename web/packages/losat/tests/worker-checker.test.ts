@@ -320,4 +320,18 @@ describe('WorkerInputChecker', () => {
     expect((await ends).filter(({ status }) => status === 'rejected')).toHaveLength(2);
     expect(created.every((worker) => worker.ended)).toBe(true);
   });
+
+  it('answers 200 checks asked for together, each of its own worker, one start after the other', async () => {
+    const { checker, created } = checkerOf();
+    const checks = Array.from({ length: 200 }, () => checker.check(READER, source()));
+    for (let i = 0; i < checks.length; i++) {
+      await settled();
+      expect(created).toHaveLength(i + 1);
+      created[i]!.answer({ type: 'started' });
+      created[i]!.answer({ type: 'checked', check: { ok: true, records: { count: i } } });
+    }
+    expect(await Promise.all(checks)).toEqual(checks.map((_, i) => ({ ok: true, records: { count: i } })));
+    expect(created).toHaveLength(200);
+    expect(created.every((worker) => worker.ended)).toBe(true);
+  });
 });

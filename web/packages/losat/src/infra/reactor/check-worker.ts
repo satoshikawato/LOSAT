@@ -17,7 +17,11 @@ const scope = self as unknown as {
 
 const unread = (): void => scope.postMessage({ type: 'unread' });
 scope.onmessageerror = unread;
-scope.onmessage = (event) => (isUnread(event.data) ? unread() : void answer(event.data));
+scope.onmessage = (event) => {
+  if (isUnread(event.data)) return unread();
+  // An answer that could not be posted: thrown outside of the promise it is an error event, which ends the check.
+  answer(event.data).catch((error: unknown) => setTimeout(() => { throw error; }));
+};
 
 const lifeLock = `losat-web:check-life:${crypto.randomUUID()}`;
 /** Settles once the caller was told that this script runs, and which lock this worker holds, if it could take it. */

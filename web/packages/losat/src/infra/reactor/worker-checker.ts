@@ -71,7 +71,10 @@ export class WorkerInputChecker implements SourceChecker {
     }
   }
 
-  /** What a new worker answers to `command`; `started` is called when its script runs. */
+  /**
+   * What a new worker answers to `command`; `started` is called when its script runs. The end of a worker that the browser ends
+   * before is not seen: until `stop` is given, this check waits, and so does every later start of a worker (startInTurn).
+   */
   private answer(command: CheckCommand, source: BlobSource, started: () => void, stop: AbortSignal | undefined): Promise<SourceCheck> {
     return new Promise<SourceCheck>((resolve, reject) => {
       // Its event is over: a listener would not be called.

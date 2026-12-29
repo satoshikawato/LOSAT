@@ -189,7 +189,7 @@ describe('BlobSource', () => {
     expect(source.unread).toBe(4);
     expect(source.failed).toBe(true);
     // A file that gives fewer bytes than its size, and a thread that has no synchronous read.
-    expect(() => new BlobSource(new BlobRanges(ranges), () => new Uint8Array(2)).read(0, new Uint8Array(1))).toThrow('a file gave 2 of the 5 bytes read');
+    expect(() => new BlobSource(new BlobRanges(ranges), () => new Uint8Array(2)).read(0, new Uint8Array(1))).toThrow('the file is shorter than when it was chosen');
     expect(() => new BlobSource(new BlobRanges(ranges)).read(0, new Uint8Array(1))).toThrow('this thread cannot read a file synchronously (FileReaderSync)');
   });
 });

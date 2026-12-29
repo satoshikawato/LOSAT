@@ -44,7 +44,7 @@ added around its shared-memory operations, so its own SHA-256 is the one in `ENG
 SHA-256 of the module (`artifactSha256` is the record's, and `transform` names the guard of the threaded
 one). The package carries each module compressed with gzip, and the URLs are
 `new URL('./losat-web-<serial|threads>.wasm.gzip', import.meta.url)`, a form that bundlers follow: Vite's
-production build, for one, copies both files and the three worker modules of the host into its output.
+production build, for one, copies both files and the five worker modules of the host into its output.
 `loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and
 Edge 80, Firefox 113 and Safari 16.4 or later) and checks the module's SHA-256 before it runs it.
 

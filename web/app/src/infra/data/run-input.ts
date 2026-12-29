@@ -37,8 +37,8 @@ export async function readWhole(ranges: BlobRanges): Promise<Uint8Array> {
 /**
  * The line end that a run input puts before each of its parts (`parts`: the ranges of each, none for a part without bytes):
  * after a part that does not end with LF an LF, but none after a CR and a CR after anything else while the parts before held CR
- * and no LF, so that a pure-CR stream stays in CR mode and joining CR files does not switch NCBI's line reader to mixed mode
- * (line WQA's D17). The last byte of a part decides most cases. The bytes of a part are read only while no LF was seen, up to
+ * and no LF, so that a pure-CR stream stays in CR mode and joining CR files does not switch NCBI's line reader to mixed mode.
+ * The last byte of a part decides most cases. The bytes of a part are read only while no LF was seen, up to
  * the first one, and nothing is read of the last part. `inPieces` makes the reads of a part.
  */
 export async function lineEndsBefore(

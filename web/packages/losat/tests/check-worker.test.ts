@@ -178,6 +178,25 @@ describe("a check's worker", () => {
     });
   });
 
+  it.each(['started', 'failed'] as const)('throws what the browser says of a post of "%s" that it refused, as an error event for its caller', async (refused) => {
+    const full = new DOMException('the message could not be cloned', 'DataCloneError');
+    const { postMessage } = scope;
+    scope.postMessage = function (message) {
+      if (message.type === refused) throw full;
+      postMessage.call(this, message);
+    };
+    engine.instantiate = () => Promise.reject(new Error('no memory for an instance'));
+    await start();
+    const later = vi.spyOn(globalThis, 'setTimeout').mockReturnValue(0 as never);
+    try {
+      scope.onmessage?.({ data: commandOf(blobOf(TEXT), TEXT.length) } as MessageEvent<CheckCommand>);
+      await vi.waitFor(() => expect(later).toHaveBeenCalledOnce());
+      expect(later.mock.calls[0]![0]).toThrow(full);
+    } finally {
+      later.mockRestore();
+    }
+  });
+
   it('says that it could not read its command, as either event', async () => {
     await start();
     await vi.waitFor(() => expect(scope.posted).toHaveLength(1));

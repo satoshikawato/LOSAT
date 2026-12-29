@@ -16,8 +16,8 @@ export type InputCheck =
   | { readonly ok: false; readonly message: string };
 
 /**
- * The bytes of an input, which the engine reads while it registers it (ABI v2 §3 `losat_host.input_read`): in order, more
- * than once, a window at a time, so that neither side holds them whole for it. `size` is exact, known before the call.
+ * The bytes of an input, which the engine reads while it registers it (ABI v2 §3 `losat_host.input_read`): at any
+ * offset, more than once, a window at a time, so that neither side holds them whole for it. `size` is exact, known before the call.
  */
 export interface InputSource {
   readonly size: number;

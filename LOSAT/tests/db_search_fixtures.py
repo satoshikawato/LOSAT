@@ -2260,6 +2260,10 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # A failed write where NCBI's run ends with exit status 0 (`losat_end`, RGCUT-1).
     expected_rc, expected_out_losat, expected_err_losat, write_failure_problem = losat_end(
         row, expected_rc, expected_out_losat, expected_err_losat)
+    # LOSAT's one warning of a short taxdb.btd, also where standard error lands in the report.
+    expected_err_losat, run.stderr = losat_wording.without_short_btd(expected_err_losat, run.stderr)
+    if not files:
+        expected_out_losat, run.stdout = losat_wording.without_short_btd(expected_out_losat, run.stdout)
     # The library reads the whole query before it searches: a reader error ends the call there,
     # with the command line's message of it, before the reports of the batches before it.
     if library and run.returncode != 0 and expected_rc != 0 and run.stdout == b"" \

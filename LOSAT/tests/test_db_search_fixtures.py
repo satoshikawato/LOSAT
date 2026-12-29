@@ -419,6 +419,17 @@ class LosatWordsTests(unittest.TestCase):
         # An output cut short is no output of its own.
         self.assertNotEqual(subprocess.run(command, input=b"5\nabc", capture_output=True, timeout=300).returncode, 0)
 
+class ShortBtdTest(unittest.TestCase):
+    def test_one_warning_stands_for_every_post_of_a_short_btd(self):
+        post = b"Error: [blastp] Error: Offset error at end of taxdb file.\n"
+        warning = (b"Warning: [blastp] The taxonomy database is damaged or its two files are of different releases: "
+                   b"x\n")
+        rule = losat_wording.without_short_btd
+        self.assertEqual(rule(b"a\n" + post + b"b\n" + post, warning + b"a\nb\n"), (b"a\nb\n", b"a\nb\n"))
+        # No warning, two, or one where NCBI posts nothing: as they are, which differ.
+        for ncbi, losat in [(post, b""), (post, warning * 2), (b"", warning), (b"a\n", b"a\n")]:
+            self.assertEqual(rule(ncbi, losat), (ncbi, losat))
+
 
 if __name__ == "__main__":
     unittest.main()

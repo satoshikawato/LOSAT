@@ -6769,35 +6769,6 @@ impl SeqDb {
             },
         )
     }
-
-    /// [`SeqDb::visit_defline_taxids`] for a database of any Seq-ids: the taxid of every
-    /// definition line of each sequence of `range` (0 for none), decoded as [`SeqDb::defline_set`]
-    /// decodes the definition lines (parsed Seq-ids too), read as `visit_deflines` reads them.
-    pub fn visit_defline_set_taxids(
-        &self,
-        range: BlockRange,
-        mut visit: impl FnMut(u32, Result<Vec<i32>, SeqDbError>) -> bool,
-    ) -> bool {
-        let Some(vol) = self.volumes.get(range.volume) else {
-            return if range.is_empty() {
-                true
-            } else {
-                visit(range.first_ordinal, Err(volume_range_error(range, self)))
-            };
-        };
-        if self.excludes_all(range) {
-            return true;
-        }
-        vol.visit_defline_set_taxids(
-            range.first,
-            range.end,
-            header_piece_bytes(),
-            &mut |oid, taxids| match self.range_ordinal(range, oid) {
-                Some(ordinal) => visit(ordinal, taxids),
-                None => true,
-            },
-        )
-    }
 }
 
 fn volume_range_error(range: BlockRange, db: &SeqDb) -> SeqDbError {

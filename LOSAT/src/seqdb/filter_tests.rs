@@ -1505,9 +1505,9 @@ fn a_lookups_build_of_the_oid_list_owes_a_failed_search_no_line() {
 /// LOSAT's own reads of the titles and the taxids, which look through a database before its
 /// search (`taxdb_may_refuse`, the block search's title checks), stand for no read of NCBI: over
 /// `tests/db_search/dlz/dpigsl` each fails (`deflines`, `defline_taxids` and their two visits at a
-/// record with parsed Seq-ids, `visit_defline_set_taxids` at the list) and leaves no mark, so an
-/// error of the search's set-up after them owes no line (line DBID dlz-alias-sl, case B1 of review
-/// 2). The next read of the header as NCBI makes it marks.
+/// record with parsed Seq-ids) and leaves no mark, so an error of the search's set-up after them
+/// owes no line (line DBID dlz-alias-sl, case B1 of review 2). The next read of the header as NCBI
+/// makes it marks.
 #[test]
 fn the_reads_of_titles_and_taxids_before_a_search_mark_nothing() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
@@ -1517,7 +1517,7 @@ fn the_reads_of_titles_and_taxids_before_a_search_mark_nothing() {
     )
     .unwrap();
     assert!(!db.oid_list_cerr().is_empty());
-    let mut failed = [0_u32; 3];
+    let mut failed = [0_u32; 2];
     for range in db.header_ranges(crate::seqdb::HEADER_RANGE_SEQS) {
         db.visit_deflines(range, |_, read| {
             failed[0] += u32::from(read.is_err());
@@ -1525,10 +1525,6 @@ fn the_reads_of_titles_and_taxids_before_a_search_mark_nothing() {
         });
         db.visit_defline_taxids(range, |_, read| {
             failed[1] += u32::from(read.is_err());
-            true
-        });
-        db.visit_defline_set_taxids(range, |_, read| {
-            failed[2] += u32::from(read.is_err());
             true
         });
     }

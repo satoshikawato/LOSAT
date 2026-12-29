@@ -28,6 +28,7 @@ LIB_RS = ROOT / "LOSAT" / "src" / "lib.rs"
 CARGO_TOML = ROOT / "LOSAT" / "Cargo.toml"
 SAMPLES = ROOT / "LOSAT" / "tests" / "fixtures" / "wording" / "samples.tsv"
 OUTPUT_SAMPLES = SAMPLES.with_name("output_samples.tsv")
+TAXDB_RS = ROOT / "LOSAT" / "src" / "seqdb" / "taxdb.rs"
 
 
 def _versions() -> tuple[str, str]:
@@ -82,6 +83,28 @@ def _internal_names() -> list[tuple[bytes, bytes]]:
             raise RuntimeError(f"{WORDING_RS}: the section {name} of INTERNAL_NAMES holds an odd number of texts")
         pairs += list(zip(literals[::2], literals[1::2]))
     return pairs
+
+
+def _short_btd() -> bytes:
+    """`SHORT_BTD` of taxdb.rs: how LOSAT's warning of a `taxdb.btd` shorter than its `taxdb.bti` says begins."""
+    found = re.search(r'^const SHORT_BTD: &str =\s*"([^"\\]*)";$', TAXDB_RS.read_text(encoding="utf-8"), re.M)
+    if found is None:
+        raise RuntimeError(f"{TAXDB_RS}: cannot read SHORT_BTD")
+    return found.group(1).encode()
+
+
+# NCBI's post at each lookup of the last taxid of such a taxonomy database, and LOSAT's one warning a run.
+NCBI_OFFSET_POST = re.compile(rb"Error: (?:\[[a-z0-9_]+\] )?Error: Offset error at end of taxdb file\.\n")
+SHORT_BTD_WARNING = re.compile(rb"Warning: (?:\[[a-z0-9_]+\] )?" + re.escape(_short_btd()) + rb"[^\n]*\n")
+
+
+def without_short_btd(ncbi: bytes, losat: bytes) -> tuple[bytes, bytes]:
+    """`ncbi` (frozen, in LOSAT's words) without its posts of a `taxdb.btd` that is shorter than `taxdb.bti` says, and
+    `losat` without the one warning that stands for them all: neither their number nor their place is compared (AGENTS.md
+    rule 3, damaged input). Both as they are, so that they differ, unless NCBI posts and LOSAT warns once."""
+    if NCBI_OFFSET_POST.search(ncbi) and len(SHORT_BTD_WARNING.findall(losat)) == 1:
+        return NCBI_OFFSET_POST.sub(b"", ncbi), SHORT_BTD_WARNING.sub(b"", losat)
+    return ncbi, losat
 
 
 INTERNAL_NAMES = _internal_names()

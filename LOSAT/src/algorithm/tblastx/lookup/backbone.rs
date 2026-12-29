@@ -523,8 +523,7 @@ impl XCell for BackboneCell {
         self.num_used as usize
     }
 
-    // The loop `x_bp_table_ratio` had before LOSAT_X_BPLK16, for the instance of the table of
-    // 32-bit hits to keep its code.
+    // On the field itself, so that the instance of the table of 32-bit hits keeps its code.
     fn x_hits_and_used(cells: &[Self]) -> (u64, u64) {
         let (mut hits, mut used) = (0u64, 0u64);
         for cell in cells {

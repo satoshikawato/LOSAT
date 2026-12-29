@@ -33,7 +33,6 @@ use super::{
     SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
-use crate::algorithm::common::database::ScanEnd;
 use anyhow::Result;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1298
@@ -422,8 +421,9 @@ impl SubjectPasses<'_> {
     /// The finish of a database sequence's HSP list in an `-ungapped` search (the other instance never
     /// calls it), when its HSP list is not empty only: a sequence that the fetch excludes
     /// (`stage.excluded`) loses its HSPs unread; any other is unpacked (BLASTNA) from the block that
-    /// it was searched in (`subject.block`, `BlastnDatabase::with_blastna`; `masks` holds the masks
-    /// of that block) and re-evaluated there with the word cutoffs and spaces it was searched with
+    /// it was searched in, or from the files where the block holds a part of it only
+    /// (`subject.block`, `BlastnDatabase::with_blastna`; `masks` holds the masks of that block), and
+    /// re-evaluated there with the word cutoffs and spaces it was searched with
     /// (`self.prelim_batch`: the batch's, or `special_subject`'s copy with the subject's own). A read
     /// error, or a header that the fetch cannot read (`database::fetch_refusal`), goes to
     /// `stage.error` (the one of the smallest ordinal stays) and the sequence has no HSPs.
@@ -627,6 +627,12 @@ impl SubjectPasses<'_> {
                     excluded: database::fetch_excluded(database),
                     error: std::sync::Mutex::new(None),
                 });
+                // NCBI's search ends where the MegaBLAST database index throws, and searches no
+                // sequence from there on (`IndexSeeds::failure`).
+                let end = self
+                    .prelim_batch
+                    .mb_index
+                    .map_or(u32::MAX, |index| index.end());
                 // The database's blocks with the kernel `$search` (a subject's search, given
                 // its ordinal, its sequence and the worker's scratch), written into the blocks'
                 // callback, so that the callback captures what the kernel reads and no closure
@@ -635,6 +641,7 @@ impl SubjectPasses<'_> {
                     (|$ordinal:ident, $subject:ident, $state:ident| $search:expr) => {
                         database::search_blocks(
                             database,
+                            end,
                             parallel_pool,
                             use_parallel,
                             &new_scratch,
@@ -744,17 +751,6 @@ impl SubjectPasses<'_> {
                             })
                         })
                     }
-                };
-                // NCBI's search ends where the MegaBLAST database index throws: no read error of a
-                // sequence from there on is reported (`IndexSeeds::failure`).
-                let searched = match self.prelim_batch.mb_index {
-                    Some(index) if searched.is_err() && index.failure().is_some() => {
-                        match database::first_read_error(database, index.end()) {
-                            Some(error) => Err(error),
-                            None => Ok(ScanEnd::default()),
-                        }
-                    }
-                    _ => searched,
                 };
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
                 // Where a negative length stopped the scan, only LOSAT's threads searched the

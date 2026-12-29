@@ -66,11 +66,11 @@ export class NodeEngine implements EngineGateway {
 
   describe: EngineGateway['describe'] = (program) => this.control.describe(program);
   start: EngineGateway['start'] = (argv) => this.control.start(argv);
-  validate: EngineGateway['validate'] = (argv, registry) => this.control.validate(argv, registry);
+  validate: EngineGateway['validate'] = (argv, registry, strategy) => this.control.validate(argv, registry, strategy);
 
   describeTool: ToolControl['describeTool'] = (tool) => this.control.describeTool(tool);
 
-  async run({ runId, argv, query, subject, files, blastdb, conffile }: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void) {
+  async run({ runId, argv, query, subject, files, blastdb, conffile, strategy }: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void) {
     const program = argv[0]!;
     // As the gateway gives them to the Engine worker.
     const input = (role: 'query' | 'subject', given: EngineInput | undefined) => (given === undefined ? {} : { [role]: workerInput(program, given) });
@@ -82,6 +82,7 @@ export class NodeEngine implements EngineGateway {
         ...(files === undefined ? {} : { files: await held(files) }),
         ...(blastdb === undefined ? {} : { blastdb }),
         ...(conffile === undefined ? {} : { conffile }),
+        ...(strategy === undefined ? {} : { strategy }),
       },
       output,
       onPhase,

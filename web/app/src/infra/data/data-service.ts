@@ -430,7 +430,7 @@ export class DataService implements DataGateway {
       const file = this.source(revision.sourceId);
       const stop = revision.readerError?.offset;
       if (revision.excluded.length > 0) assembled = true;
-      const bytes = revision.excluded.length === 0 ? await file.whole() : await file.ranges(runInputRanges(revision, file.size));
+      const bytes = revision.excluded.length === 0 ? await file.whole() : await file.ranges(runInputRanges(revision, file.size), this.checkPieceBytes);
       if (bytes.length > 0) {
         const joint = joints.next();
         if (joint !== undefined) add(joint);

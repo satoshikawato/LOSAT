@@ -1,6 +1,6 @@
 // "Load settings" with a file that this page did not write, or that asks for what the form does not have (line WPUB, S15B):
 // what is applied, what is not and in which words, and the form as it was where the file is refused.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ProgramId } from 'losat/domain';
 import { SETTINGS_FORMAT, SETTINGS_MAX_BYTES, SETTINGS_SCHEMA } from '../../src/domain/settings-file';
 import { fasta, folderFile, settingsForm, type SettingsForm } from './support/settings-form';
@@ -247,9 +247,7 @@ describe('a settings file with options that the form does not take', () => {
       form.draft.setFilteringDbFiles([folderFile('dbs/a.nin'), folderFile('dbs/b.nin'), alias]),
     ];
     const loading = form.files.load(settingsFile('blastn', ['-db', 'dbs/b', '-filtering_db', 'dbs/b']));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(form.files.state.get().busy).toBe(true);
-    expect(form.draft.state.get().database.scanning).toBeDefined();
+    await vi.waitFor(() => expect([form.files.state.get().busy, form.draft.state.get().database.scanning !== undefined]).toEqual([true, true]));
     read();
     await Promise.all([...picked, loading]);
     expect(message(form)).toMatchObject({ kind: 'info', notApplied: [] });

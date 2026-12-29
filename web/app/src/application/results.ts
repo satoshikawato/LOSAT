@@ -17,6 +17,7 @@ import {
   filterQuery,
   flagGiven,
   hitLimits,
+  hitLimitsOverStrategy,
   NO_FILTERS,
   orientation,
   queryRound,
@@ -420,8 +421,8 @@ export class ResultsBrowser {
       const searched = searchedProgram(run) ?? run.snapshot.program;
       const program = programById(searched);
       const kinds = { query: program.query, subject: program.subject };
-      // The options of a search strategy file, not the argv's, limited the hits: nothing is claimed of them.
-      const limits = run.snapshot.strategy === undefined ? hitLimits(run.snapshot.argv, description.parameters, run.snapshot.task) : {};
+      const { argv, task, strategy } = run.snapshot;
+      const limits = strategy === undefined ? hitLimits(argv, description.parameters, task) : hitLimitsOverStrategy(argv);
       const loaded: LoadedRun = {
         run,
         index: buildResultIndex(table),

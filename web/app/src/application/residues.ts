@@ -5,7 +5,7 @@
 import { recordMismatch, recordReadings, type FastaReader, type InputRole, type RecordKeys } from 'losat/domain';
 import { databaseRuns } from '../domain/database-letters';
 import { firstWord, type ReadResidues, type RecordTitle, type ResidueRequest } from '../domain/extraction';
-import type { RunRecord, RunSnapshot } from '../domain/run';
+import { searchedProgram, type RunRecord, type RunSnapshot } from '../domain/run';
 import type { DataGateway, DatasetStore, InputIndex, ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
 
@@ -182,8 +182,10 @@ async function inputPlaces(
   const noRecord = (position: number) => new Error(`the ${source} of run ${run.snapshot.number} has no FASTA record ${position + 1}`);
   const role: InputRole = source === 'query' ? 'query' : 'subject';
   const input = run.snapshot[role];
-  const { reader, bytes } = input;
-  if (reader === undefined) throw noRecord(first);
+  const { bytes } = input;
+  if (input.reader === undefined) throw noRecord(first);
+  // The program that searched read the input, which a search strategy file can name.
+  const reader: FastaReader = { ...input.reader, program: searchedProgram(run) ?? input.reader.program };
   const engineRead = run.record.readRecords?.[role];
   const { recordStarts, recordEnds }: Partial<RecordPlaces> =
     engineRead === undefined ? input : await untilAborted(enginePlaces(engineRead, () => sources.data.indexInput(reader, whole(bytes))), signal);

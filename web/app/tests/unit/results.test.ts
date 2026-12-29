@@ -613,7 +613,7 @@ describe('approvedDifference', () => {
 
   // docs/evidence/tlosan_stage_a: `tblastn -db_gencode 32` ends with an argument error in NCBI BLAST+, with -subject and with -db.
   it('says that NCBI BLAST+ refuses the genetic code 32 of TBLASTN, with a database too', () => {
-    for (const words of [['-subject', 's.fa', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode= 32']]) {
+    for (const words of [['-subject', 's.fa', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode= 32'], ['-subject', 's.fa', '-db_gencode', '32', '-import_search_strategy', 's.asn']]) {
       expect(refusedByNcbi('tblastn', ['tblastn', ...words])).toBe(true);
       expect(approvedDifference('tblastn', ['tblastn', ...words])).toBe(
         'Approved exception (PD-TLOSAN-LOCAL-GENCODE-32): LOSAT accepts -db_gencode 32 in TBLASTN. NCBI BLAST+ refuses this genetic code, so it has no command for this search.',
@@ -896,14 +896,22 @@ describe('a run with a search strategy file', () => {
     await results.open('r1');
     return results.state.get().loaded!;
   };
-  it('has the kinds of the program that searched, and no limits from the command', async () => {
+  it('has the kinds of the program that searched, and of the limits only those that the command puts in place of the file\'s', async () => {
     const argv = ['blastx', '-query', 'q.fa', '-subject', 's.fa', '-max_target_seqs', '5'];
     const plain = await loaded({ argv, snapshot: { program: 'blastx' } });
     expect(plain.kinds).toEqual({ query: 'nucleotide', subject: 'protein' });
     expect(plain.limits).toEqual({ maxTargetSeqs: 5 });
     const other = await loaded({ argv, snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } });
     expect(other.kinds).toEqual({ query: 'nucleotide', subject: 'nucleotide' });
-    expect(other.limits).toEqual({});
+    expect(other.limits).toEqual({ maxTargetSeqs: 5 });
+    const limitsOf = async (...words: string[]) =>
+      (await loaded({ argv: [...argv.slice(0, 5), ...words], snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } })).limits;
+    expect(await limitsOf('-max_hsps', '1', '-sorthits', '1')).toEqual({});
+    expect(await limitsOf('-num_alignments', '3')).toMatchObject({ maxTargetSeqs: 3, subjectFlag: '-num_alignments', outfmt0: { alignments: 3 } });
+    // The FASTA files and the frames of an HSP are of the program that searched too.
+    const { results } = setup({ argv, snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } });
+    await results.open('r1');
+    expect(results.hitSources(results.hspIdsOfSubjects([1]))[0]!.run.program).toBe('tblastx');
     // The report named no program: the command's stands.
     expect((await loaded({ argv, snapshot: { program: 'blastx', strategy } })).kinds).toEqual({ query: 'nucleotide', subject: 'protein' });
   });

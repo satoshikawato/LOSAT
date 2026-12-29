@@ -488,8 +488,6 @@ const TOO_LARGE_REMEDY: Readonly<Record<InputRole, string>> = {
 const tooLargeText = (error: unknown, role: InputRole, lead: InputLead | undefined): string =>
   `${failureText(error).message}${lead === undefined ? ` ${TOO_LARGE_REMEDY[role]}` : ''}`;
 const PASTE_KEY = 'paste';
-/** The suffixes by which the engine's readers inflate a file, in any case (LOSAT/src/blastinput/compressed.rs). */
-const COMPRESSED_SUFFIX = /\.(?:gz|bz2|zst)$/i;
 /** More bytes than a compressed file has beyond its text where the text does not compress. */
 const COMPRESSED_MORE = 65_536;
 /** Bytes of a source read for its preview, and the lines shown. */
@@ -3494,9 +3492,9 @@ const isSame = (a: readonly unknown[], b: readonly unknown[]): boolean => a.leng
  * out. A run that read a compressed file keeps it inflated, so the file has the name without the suffix that would have it
  * inflated again.
  */
-function inputFile({ bytes, from, name }: InputSnapshot): File {
+function inputFile({ bytes, name, plainName }: InputSnapshot): File {
   // The data layer gave the bytes in an ArrayBuffer of their own (never a shared one); the File is the browser's, no copy here.
-  return new File([bytes as Uint8Array<ArrayBuffer>], from === undefined ? name.replace(COMPRESSED_SUFFIX, '') : name);
+  return new File([bytes as Uint8Array<ArrayBuffer>], plainName ?? name);
 }
 
 /** What `read` gives; undefined where the input cannot be read. A part of LOSAT that failed says nothing about the input: rejects. */

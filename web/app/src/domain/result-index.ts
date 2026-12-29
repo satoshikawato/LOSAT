@@ -405,6 +405,20 @@ export function hitLimits(argv: readonly string[], described: readonly Described
   };
 }
 
+/**
+ * The limits that the argv of a run with a search strategy file gives: those of its -max_target_seqs, -num_alignments and
+ * -num_descriptions, which BLAST+ takes in place of the file's (`s_CanOverrideCmdLine`). Nothing is claimed where the argv has
+ * none of them (the file's limits are not known here), nor of -max_hsps and -sorthits, which it does not take.
+ */
+export function hitLimitsOverStrategy(argv: readonly string[]): HitLimits {
+  const { maxTargetSeqs, subjectFlag, outfmt0 } = hitLimits(argv, [], undefined);
+  return {
+    ...(maxTargetSeqs === undefined ? {} : { maxTargetSeqs }),
+    ...(subjectFlag === undefined ? {} : { subjectFlag }),
+    ...(outfmt0 === undefined ? {} : { outfmt0 }),
+  };
+}
+
 // --- orientation ----------------------------------------------------------------------------------
 
 export type Orientation = 'forward' | 'reverse' | 'unknown';

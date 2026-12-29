@@ -46,11 +46,11 @@ export class SourceFile {
     return bytes;
   }
 
-  /** The bytes of `ranges`, in order and joined. */
-  async ranges(ranges: ReadonlyArray<readonly [number, number]>): Promise<Uint8Array> {
+  /** The bytes of `ranges`, in order and joined, read in pieces (`pieces`). */
+  async ranges(ranges: ReadonlyArray<readonly [number, number]>, pieceBytes: number): Promise<Uint8Array> {
     const joined = new Uint8Array(ranges.reduce((sum, [start, end]) => sum + end - start, 0));
     let at = 0;
-    for await (const piece of this.pieces(ranges, this.blockBytes)) {
+    for await (const piece of this.pieces(ranges, pieceBytes)) {
       joined.set(piece, at);
       at += piece.length;
     }
@@ -118,13 +118,29 @@ export class SourceFile {
       bytes = await pageMemory(async () => new Uint8Array(await part.arrayBuffer()));
     } catch (error) {
       const readBefore = this.digests.slice(first, last).some((digest) => digest !== undefined);
-      throw readBefore && !isInstanceOf(error, InputMemoryError) ? this.changed(error) : error;
+      if (readBefore && !isInstanceOf(error, InputMemoryError) && !(await this.stillReads(last))) throw this.changed(error);
+      throw error;
     }
     if (bytes.length !== end - start) throw this.changed();
     const same = this.same(first, bytes);
     // The caller awaits it after it has used the bytes; a caller that failed before then does not.
     same.catch(() => undefined);
     return { bytes, same };
+  }
+
+  /**
+   * Whether the browser still reads the last block before `last`, after a reading that ended with it failed. A file that was
+   * changed, moved, deleted or cut is refused there too; one that is still read is as it was, and the reading failed for
+   * another reason (Chromium gives the same error where it cannot make a large buffer).
+   */
+  private async stillReads(last: number): Promise<boolean> {
+    const start = (last - 1) * this.blockBytes;
+    const end = Math.min(this.size, last * this.blockBytes);
+    try {
+      return (await this.file.slice(start, end).arrayBuffer()).byteLength === end - start;
+    } catch {
+      return false;
+    }
   }
 
   /** Rejects unless `bytes`, from block `first` on, are those of the blocks' first readings, whose digests it keeps. */

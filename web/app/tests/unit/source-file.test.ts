@@ -112,6 +112,16 @@ describe('the pieces that a check reads of a chosen file', () => {
   });
 });
 
+it("keeps the browser's reason where a reading fails of a file that can still be read", async () => {
+  const file = new DiskFile(OLD, 'q.fa');
+  const source = new SourceFile(file, 5, sha256Hex, true);
+  await source.whole();
+  file.arrayBuffer = () => Promise.reject(new DOMException('The requested file could not be read', 'NotReadableError'));
+  await expect(source.whole()).rejects.toThrow('The requested file could not be read');
+  file.now = CHANGES.shorter;
+  await expect(source.whole()).rejects.toBeInstanceOf(ChangedFileError);
+});
+
 describe.each([
   ['a file of one block', undefined],
   ['a file of several blocks', 5],

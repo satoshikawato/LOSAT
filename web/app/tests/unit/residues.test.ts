@@ -260,6 +260,17 @@ describe('the letters of the records of a run\'s inputs', () => {
     expect(scan.mock.calls.map(([{ role }, bytes]) => [role, bytes.size])).toEqual([['query', texts.query.join('').length], ['subject', texts.subject.join('').length]]);
   });
 
+  it('reads an input as the program that searched, which a search strategy file can name', async () => {
+    const { coordinator, data, reader } = setup();
+    const runId = await search(coordinator, { program: 'blastx', query: { text: '>q\nACGTACGT\n' }, subject: { text: '>s\nACGT\n' }, parameters: [], requestedThreads: 'auto' });
+    const { snapshot, record } = find(coordinator, runId)!;
+    const run = { ...find(coordinator, runId)!, snapshot: { ...snapshot, strategy: { name: 's.asn', fileName: 'my.ss', size: 1, sha256: '0' } }, record: { ...record, program: 'tblastx' as const } };
+    const file = openRunResidues({ run: () => run, lettersTurn: (...args) => coordinator.lettersTurn(...args), data });
+    await text(file.read([{ runId, source: 'subject', position: 0, id: '', length: 4, intervals: [{ from: 1, to: 4 }] }]));
+    file.close();
+    expect(reader.given.map(({ request }) => request.reader.program)).toEqual(['tblastx']);
+  });
+
   it('reads the records of the engine from the whole input where that mixes a lone CR with LF', async () => {
     const { coordinator, read, reader, data } = setup();
     const texts = ['>a\nAC\n', 'GG\rGG\n', '>c\nTTT\n'];

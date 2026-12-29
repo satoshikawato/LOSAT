@@ -56,8 +56,11 @@ pub struct Report {
     pub spans: Vec<Option<Range<usize>>>,
     /// By `HspRecord::index`: the byte range in `bytes` of the heading of the HSP's subject (the
     /// defline and `Length=` line that the pairwise format writes before the first HSP of each
-    /// subject); every HSP of the subject in that query has the same range. `None` for the
-    /// formats without headings.
+    /// subject); every HSP of the subject in that query has the same range, but where the report
+    /// writes the subject's heading again between them. An HSP that the report shows without a
+    /// heading of its own, its Seq-id matching that of the HSP shown before it, has the range of
+    /// the heading above it, and one whose subject cannot be shown (`alignment skipped`) an empty
+    /// range. `None` for the formats without headings.
     pub subject_headings: Vec<Option<Range<usize>>>,
 }
 
@@ -468,9 +471,14 @@ impl FormatObserver for RangeRecorder {
         self.heading_start[format] = Some(self.position(format));
     }
 
-    fn subject_end(&mut self, format: usize, _first_hsp: HspIndex) {
+    // An HSP `first_hsp` written already: its heading stands above the next HSPs too.
+    fn subject_end(&mut self, format: usize, first_hsp: HspIndex) {
         if let Some(start) = self.heading_start[format].take() {
-            self.heading[format] = Some(start..self.position(format));
+            let written = self.headings[self.parts.current()][format].get(first_hsp);
+            self.heading[format] = match written {
+                Some(Some(heading)) => Some(heading.clone()),
+                _ => Some(start..self.position(format)),
+            };
         }
     }
 
@@ -1479,12 +1487,12 @@ pub fn run(
     reports: &mut [(&str, &mut (dyn Write + Send))],
     diagnostics: &mut (dyn Write + Send),
 ) -> Result<(), Error> {
-    let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
+    let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
+    let mut start = CallStart::new(search, inputs, &formats, &mut *diagnostics)?;
     if start.dry_run() {
         return start.take_log().end();
     }
     let mut log = start.take_log();
-    let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
     let (groups, threads, numbers, queries) = searches(
         search,
         inputs,
@@ -1722,7 +1730,7 @@ pub fn run_to_file(
         ));
     }
     let search = &search.writing_to(path);
-    let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
+    let mut start = CallStart::new(search, inputs, &[outfmt], &mut *diagnostics)?;
     // The command line's dry run does not make the `-out` file (line RG item E1b).
     if start.dry_run() {
         return start.take_log().end();
@@ -1909,8 +1917,9 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
 /// The HSP records of the final hit list of a search of `inputs`. `qlen` is the record's length
 /// or the length of the `-query_loc` interval as given; `slen` is the record's, or the database
 /// sequence's (`database_subjects`, which the hit list's subject numbers index), or, where the
-/// scope finds the subject as a query (`found_subjects`), that query's, with its id, as the
-/// tables write them.
+/// reports write the subject with another sequence's record (`found_subjects`: a query that the
+/// scope finds for the subject, or, for tblastn with query batches, a holder of the query's batch
+/// alone), that record's, with its id, as the tables write them.
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
@@ -2157,7 +2166,7 @@ fn collect(
     formats: &[&str],
     (diagnostics, groups, searched): (&mut Vec<u8>, &mut Vec<Vec<usize>>, &mut Vec<Searched>),
 ) -> Result<Outcome, Error> {
-    let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
+    let mut start = CallStart::new(search, inputs, formats, &mut *diagnostics)?;
     if start.dry_run() {
         start.take_log().end()?;
         return Ok(Outcome {

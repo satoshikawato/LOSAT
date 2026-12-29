@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "hb",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "hb",
+  "number-of-letters": 300,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-28T23:24:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49912,
+  "bytes-to-cache": 408,
+  "files": [
+    "hb.pdb",
+    "hb.phr",
+    "hb.pin",
+    "hb.pog",
+    "hb.pos",
+    "hb.pot",
+    "hb.psq",
+    "hb.ptf",
+    "hb.pto"
+  ]
+}

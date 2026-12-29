@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 
-use super::{DbUse, HeldIdKinds, IndexRead, MaskUse};
+use super::{DbUse, HeldIdKinds, IndexRead, MaskUse, TaxonomyRead};
 use crate::seqdb::id_list::IdListKind;
 
 /// The use of `program` with the options `options` (a name and its value, `None` for a flag),
@@ -482,6 +482,13 @@ fn a_search_that_ends_at_the_xinclude_error_opens_no_database_of_its_search() {
         shown.push(("show_domain_hits", None));
         let domain = DbUse::CDD_DELTA_SEARCH.opened_by(run("deltablast", &shown));
         assert!(domain.opens_database(), "{what}");
+        // Item E2: the reports of such a run look the names of the domains up with those of `-db`.
+        let names = if ends {
+            TaxonomyRead::None
+        } else {
+            TaxonomyRead::Names
+        };
+        assert_eq!(domain.database_taxonomy(), names, "{what}");
         assert!(domain.reads_extension("in", SeqType::Protein), "{what}");
         for ext in ["hr", "sq"] {
             assert_eq!(

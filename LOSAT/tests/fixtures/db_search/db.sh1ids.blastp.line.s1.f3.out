@@ -1,0 +1,83 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: za; zb
+           4 sequences; 410 total letters
+
+
+
+Query= q12
+
+Length=90
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+BBB00001.1 neighbour one                                              191      191    100%   2e-69  97%       
+BBB00002.1 neighbour two                                              185      185    100%   6e-67  96%       
+AAA00001.1 first                                                      166      302    89%    3e-60  98%       
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.133    0.436    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 24336
+
+
+Query= q1
+
+Length=50
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+BBB00001.1 neighbour one                                              107      107    100%   6e-37  96%       
+AAA00001.1 first                                                      104      206    100%   2e-36  94%       
+BBB00002.1 neighbour two                                              103      103    100%   2e-35  94%       
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.132    0.444    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 12744
+
+
+  Database: za
+    Posted date:  Dec 28, 2026  9:55 PM
+  Number of letters in database: 210
+  Number of sequences in database:  2
+
+  Database: zb
+    Posted date:  Dec 28, 2026  9:55 PM
+  Number of letters in database: 200
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

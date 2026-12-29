@@ -247,7 +247,7 @@ pub(crate) fn matrix_error_message(records: &[FastaRecord], options: &ResolvedOp
 /// reads: in BLASTX's batch views and in RPSTBLASTN's failure of a database without a matrix name
 /// (`rpstblastn::search`, `RpsVolumeError::ScoreBlock`) alike.
 pub(crate) fn unknown_matrix_message(records: &[FastaRecord]) -> String {
-    let errors = [crate::algorithm::rps_search::scoring::UNKNOWN_MATRIX.to_vec()];
+    let errors = [crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX.to_vec()];
     String::from_utf8(score_block_message(&errors, records)).expect("messages of text are text")
 }
 

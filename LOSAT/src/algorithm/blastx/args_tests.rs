@@ -276,11 +276,18 @@ fn resolved_options_request_kind_matches_rpstblastn_presence() {
     #[derive(Debug)]
     struct DummyRps;
     impl RpsTblastnSearch for DummyRps {
+        fn take_scoring(
+            &self,
+            _: &mut ResolvedOptions,
+            _: &crate::algorithm::blastx::database::BlastxDatabase,
+            _: &crate::blastinput::ncbi_environment::MatrixSearch,
+        ) -> std::sync::Arc<dyn RpsTblastnSearch> {
+            unreachable!()
+        }
         fn for_database(
             &self,
             _: &ResolvedOptions,
             _: Option<&crate::algorithm::blastx::database::BlastxDatabase>,
-            _: &crate::blastinput::ncbi_environment::MatrixSearch,
             _: bool,
         ) -> Result<std::sync::Arc<dyn RpsTblastnSearch>> {
             unreachable!()

@@ -29,6 +29,7 @@ use crate::algorithm::blastx::runtime::BatchResults;
 use crate::algorithm::rps_search::engine::{
     batch_gapped_k, RpsFrame, RpsFrameSegs, RpsQuery, RpsRun, RpsSearch, RpsWorkers, NUM_FRAMES,
 };
+use crate::algorithm::rps_search::scoring::RpsScoring;
 use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
     RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
@@ -71,11 +72,28 @@ pub(crate) struct TranslatedRpsSearch {
 }
 
 impl RpsTblastnSearch for TranslatedRpsSearch {
+    fn take_scoring(
+        &self,
+        options: &mut ResolvedOptions,
+        database: &BlastxDatabase,
+        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
+    ) -> Arc<dyn RpsTblastnSearch> {
+        if let Some(scoring) = RpsScoring::of_database(database.x_seqdb(), PROGRAM) {
+            options.matrix_bytes = scoring.name.as_bytes().to_vec();
+            options.matrix = scoring.name;
+            options.scoring = scoring.spec.matrix;
+            options.gap_open = scoring.spec.gap_open;
+            options.gap_extend = scoring.spec.gap_extend;
+        }
+        let mut search = self.clone();
+        search.search.matrix_search = matrix_search.clone();
+        Arc::new(search)
+    }
+
     fn for_database(
         &self,
         options: &ResolvedOptions,
         database: Option<&BlastxDatabase>,
-        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
         requests: bool,
     ) -> Result<Arc<dyn RpsTblastnSearch>> {
         let Some(database) = database else {
@@ -96,7 +114,7 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
         let mut setup = RpsVolumeSetup::new(PROGRAM)
-            .with_matrix_search(matrix_search)
+            .with_matrix_search(&self.search.matrix_search)
             .with_database(database.name(), volumes.volumes.len(), false);
         // The files open as each batch's set-up opens them (`search_window`'s `reopen`): with
         // composition-based statistics the `.freq` file too, in NCBI's order.
@@ -384,7 +402,7 @@ impl TranslatedRpsSearch {
                 }
             }
         }
-        // The ideal block of the `.aux`'s matrix (`take_profile_scoring`), BLASTX's, which
+        // The ideal block of the `.aux`'s matrix (`take_scoring`), BLASTX's, which
         // `check_ideal` takes for RPSTBLASTN as for BLASTX.
         //
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748

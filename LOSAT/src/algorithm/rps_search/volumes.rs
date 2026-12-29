@@ -25,7 +25,8 @@ pub(crate) enum RpsVolumeError {
     /// (`RpsVolumeFault::NoMatrix`).
     ScoreBlock(ScoreBlockErrors),
 }
-use super::scoring::{RpsScoring, ScoreBlockErrors, UNKNOWN_MATRIX};
+use super::scoring::{RpsScoring, ScoreBlockErrors};
+use crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX;
 use crate::blastinput::ncbi_environment::MatrixSearch;
 use crate::seqdb::{DbStatistics, SeqDb, Volume};
 

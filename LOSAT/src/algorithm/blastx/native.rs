@@ -379,13 +379,7 @@ fn run_inner(
         options.num_threads,
         &outfmt_bytes,
     )?;
-    if let Some(database) = database.as_ref() {
-        options.take_profile_scoring(database.x_seqdb());
-    }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
-    options.filtered_empty = database
-        .as_ref()
-        .is_some_and(|database| database.filtered_empty());
+    options.take_database(database.as_ref(), &settings.matrix_search);
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
     // names' formatters warn without it. A `-db` search asks its database; a `-subject` search
@@ -677,12 +671,7 @@ fn run_inner(
             .as_ref()
             .map(crate::report::archive::ArchiveHandle::options)
             .or_else(|| strategy.as_ref().map(|strategy| strategy.options()));
-        let search = search.for_database(
-            &options,
-            database.as_ref(),
-            &settings.matrix_search,
-            handle.is_some(),
-        )?;
+        let search = search.for_database(&options, database.as_ref(), handle.is_some())?;
         // What each batch's RPS set-up writes into the options handle, which the requests of the
         // archive and of the search strategy hold (`OptionsHandle::pass`): the search for the
         // database knows its volumes' costs and its units' database length.

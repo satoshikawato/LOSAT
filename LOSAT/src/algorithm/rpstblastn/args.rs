@@ -219,7 +219,7 @@ impl RpstblastnArgs {
             task: "blastx".to_string(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_rps_options.cpp:60-67
             // The word size, the threshold, the matrix and the gap costs are the profile
-            // database's (its `.aux`, `ResolvedOptions::take_profile_scoring`): BLASTX's
+            // database's (its `.aux`, `RpsTblastnSearch::take_scoring`): BLASTX's
             // defaults stand until it opens and are the formatter's matrix, whose threshold is 0
             // (`ResolvedOptions::threshold`).
             evalue: self.evalue.unwrap_or(10.0),

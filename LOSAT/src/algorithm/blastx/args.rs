@@ -287,17 +287,26 @@ impl BlastxArgs {
 /// query batches (`native::run_query_batches`) is this search's, once per run; nothing of BLASTX's
 /// own search runs. It is a trait of BLASTX's so that BLASTX does not depend on the RPS engine.
 pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+    /// Puts the scoring of the `.aux` of `database` in place of the defaults of `options`, as
+    /// rpsblast's `rps_hooks::take_scoring`, once per run where the database opens. Returns the
+    /// search with `matrix_search`, where NCBI looks for the file of a matrix that its tables do
+    /// not have.
+    fn take_scoring(
+        &self,
+        options: &mut ResolvedOptions,
+        database: &super::database::BlastxDatabase,
+        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
+    ) -> std::sync::Arc<dyn RpsTblastnSearch>;
     /// The run's search over `database`, once per run before the first byte of the reports
     /// (`native::run_inner`): LOSAT's refusals of the database's files and of the options come
     /// there, NCBI's own errors of the files where NCBI's search of a batch raises them.
-    /// `matrix_search` is where NCBI looks for the file of a matrix that its tables do not have;
     /// `requests` is whether the run writes an archive or a search strategy, whose requests hold
     /// what the search's set-up writes into the options handle (`handle_sets`).
     fn for_database(
         &self,
         options: &ResolvedOptions,
         database: Option<&super::database::BlastxDatabase>,
-        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
         requests: bool,
     ) -> Result<std::sync::Arc<dyn RpsTblastnSearch>>;
     /// `native::run_query_batches` of RPSTBLASTN: the query batches of `read`, searched against
@@ -572,7 +581,7 @@ pub struct ResolvedOptions {
     pub scoring: crate::config::ScoringMatrix,
     /// The matrix that outfmt 0 to 4 and the tabular rows count the positives with: `scoring`,
     /// or BLOSUM62 for RPSTBLASTN, whose formatter is made before the database's `.aux` gives the
-    /// search its matrix (`take_profile_scoring`).
+    /// search its matrix (`RpsTblastnSearch::take_scoring`).
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:160-190
     pub shown_scoring: crate::config::ScoringMatrix,
@@ -677,21 +686,17 @@ pub(crate) const AA_LOOKUP_TABLE: i32 = 3;
 pub(crate) const COMPRESSED_AA_LOOKUP_TABLE: i32 = 4;
 
 impl ResolvedOptions {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
-    /// RPSTBLASTN: the scoring of the profile database's `.aux` in place of the defaults, as
-    /// rpsblast's `rps_hooks::take_scoring`.
-    pub(crate) fn take_profile_scoring(&mut self, db: &crate::seqdb::SeqDb) {
-        if self.rpstblastn.is_none() {
-            return;
-        }
-        if let Some(scoring) =
-            crate::algorithm::rps_search::scoring::RpsScoring::of_database(db, "RPSTBLASTN")
-        {
-            self.matrix_bytes = scoring.name.as_bytes().to_vec();
-            self.matrix = scoring.name;
-            self.scoring = scoring.spec.matrix;
-            self.gap_open = scoring.spec.gap_open;
-            self.gap_extend = scoring.spec.gap_extend;
+    /// What the run's opened `database` gives the options: whether a list kept no sequence of it
+    /// and, for RPSTBLASTN, the scoring of its `.aux` (`RpsTblastnSearch::take_scoring`).
+    pub(crate) fn take_database(
+        &mut self,
+        database: Option<&super::database::BlastxDatabase>,
+        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
+    ) {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+        self.filtered_empty = database.is_some_and(|database| database.filtered_empty());
+        if let (Some(search), Some(database)) = (self.rpstblastn.clone(), database) {
+            self.rpstblastn = Some(search.take_scoring(self, database, matrix_search));
         }
     }
 

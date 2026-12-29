@@ -6,6 +6,7 @@
 
 use anyhow::{bail, Result};
 
+use crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX;
 use crate::blastinput::ncbi_environment::MatrixSearch;
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::seqdb::rps::RpsAux;
@@ -25,9 +26,6 @@ pub(crate) struct RpsScoring {
 /// The errors that NCBI's score block posts for each query of a batch, sorted and without
 /// repeats (`TSearchMessages::RemoveDuplicates`).
 pub(crate) type ScoreBlockErrors = Vec<Vec<u8>>;
-
-/// The error of a matrix that NCBI's loader does not know.
-pub(crate) const UNKNOWN_MATRIX: &[u8] = b"Unknown error code -1";
 
 impl RpsScoring {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1599-1680
@@ -73,7 +71,7 @@ impl RpsScoring {
                     bail!(
                         "the profile database's .aux names the matrix {}, which is not in NCBI BLAST+'s tables, and NCBI BLAST+ reads it from the file {} (its search then fails); this is not supported by LOSAT's {program}",
                         String::from_utf8_lossy(name),
-                        file.display()
+                        String::from_utf8_lossy(&crate::utils::os_bytes::path_bytes(&file))
                     );
                 }
                 return Ok(Err(vec![UNKNOWN_MATRIX.to_vec()]));

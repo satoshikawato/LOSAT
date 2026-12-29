@@ -16526,7 +16526,7 @@ fn unknown_matrix_message(
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     start: usize,
 ) -> String {
-    let errors = [crate::algorithm::rps_search::scoring::UNKNOWN_MATRIX.to_vec()];
+    let errors = [crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX.to_vec()];
     String::from_utf8(score_block_message(&errors, records, scopes, start))
         .expect("messages of text are text")
 }

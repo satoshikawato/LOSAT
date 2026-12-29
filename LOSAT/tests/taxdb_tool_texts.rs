@@ -23,7 +23,9 @@
 
 use std::process::{Command, Stdio};
 
+mod short_btd_support;
 mod temp_support;
+use short_btd_support::expected_short_btd;
 use temp_support::empty_home;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -270,6 +272,37 @@ fn fixture(name: &str) -> Vec<u8> {
     .unwrap()
 }
 
+/// The rule of `expected_short_btd` itself: one warning, of the posts' prefix, where the first
+/// post is; anything else leaves NCBI's bytes, which then differ.
+#[test]
+fn one_warning_stands_where_the_first_post_of_a_short_btd_does() {
+    let post = |prefix: &str| format!("Error: {prefix}Error: Offset error at end of taxdb file.\n");
+    let warning = |prefix: &str| format!("Warning: {prefix}{}: x\n", short_btd_support::SHORT_BTD);
+    let p = "[blastp] ";
+    let ncbi = format!("a{}b\n{}c", post(p), post(p));
+    let same = |losat: &str, ncbi: &str| {
+        expected_short_btd(ncbi.as_bytes(), losat.as_bytes()) == losat.as_bytes()
+    };
+    assert!(same(&format!("a{}b\nc", warning(p)), &ncbi));
+    assert!(same(
+        &format!("a{}b", warning("")),
+        &format!("a{}b", post(""))
+    ));
+    assert!(same("a\n", "a\n"));
+    for losat in [
+        "ab\nc".to_string(),
+        format!("ab\n{}c", warning(p)),
+        format!("a{}b\n{}c", warning(p), warning(p)),
+        format!("a{}b\nc", warning("")),
+        format!("a{}b\n{}c", warning(p), post(p)),
+        format!("a{}B\nc", warning(p)),
+    ] {
+        assert!(!same(&losat, &ncbi), "{losat}");
+    }
+    assert!(!same(&warning(p), ""));
+    assert!(!same(&warning(p), &format!("{}{}", post(p), post(""))));
+}
+
 #[test]
 fn the_texts_of_a_damaged_taxonomy_database_come_where_ncbi_reads_the_taxids() {
     for &(name, taxdb, program, words, logfile) in CASES {
@@ -283,14 +316,18 @@ fn the_texts_of_a_damaged_taxonomy_database_come_where_ncbi_reads_the_taxids() {
         let (bytes, status) = merged(&dir, taxdb, program, &words);
         assert_eq!(status, 0, "{name}: {}", String::from_utf8_lossy(&bytes));
         assert!(
-            bytes == fixture(&format!("{name}.txt")),
+            bytes == expected_short_btd(&fixture(&format!("{name}.txt")), &bytes),
             "{name}:\n{}",
             String::from_utf8_lossy(&bytes)
         );
         if logfile {
+            let logged = std::fs::read(&log).unwrap();
             assert_eq!(
-                String::from_utf8_lossy(&std::fs::read(&log).unwrap()),
-                String::from_utf8_lossy(&fixture(&format!("{name}.log"))),
+                String::from_utf8_lossy(&logged),
+                String::from_utf8_lossy(&expected_short_btd(
+                    &fixture(&format!("{name}.log")),
+                    &logged
+                )),
                 "{name}: the log file"
             );
         }
@@ -752,13 +789,16 @@ fn texts_land_after_ncbi_s_last_write_of_the_out_file() {
             ),
         };
         assert!(
-            out == losat::wording::losat_output_bytes(&want_out).as_ref(),
+            out == expected_short_btd(&losat::wording::losat_output_bytes(&want_out), &out),
             "{name}: standard output\n{}",
             String::from_utf8_lossy(&out)
         );
         assert_eq!(
             String::from_utf8_lossy(&err),
-            String::from_utf8_lossy(&losat::wording::losat_bytes(&want_err)),
+            String::from_utf8_lossy(&expected_short_btd(
+                &losat::wording::losat_bytes(&want_err),
+                &err
+            )),
             "{name}: standard error"
         );
     }

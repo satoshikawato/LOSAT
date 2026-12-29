@@ -1618,16 +1618,15 @@ Rows `db.tm.bp.fast.*`, `db.tm.bp.2vol.*` and `db.tm.*.cache*`, all with `BLASTD
   -taxid_map`, plus `nz_qcut.faa` and `nz_qcut.fna` (a non-hitting ASCII `>q0 none` query followed by `nz_q1` with a
   non-ASCII UTF-8 query title `>q1 a\xc3\xa9b z`), line NP item O4b2-8 (L6): 11-20 sequence two-batch rows
   (`db.tm.bp.cachegi12a.q2b1.lim0.6`, `db.tm.bp.cachegi.q2b1.lim0.*`), >20 sequence rows (`db.tm.bp.gi21.*`: outfmt 5 pins
-  all 21 prefetched blobs while outfmt 6 and prefetch-off report reads are refused), and end-to-end BLAST XML stream-cut
-  refusals (`db.nz.bp.c150.lim0.xmlcut.5.reject` anchored by `db.nz.bp.xmlcut.good.5`, and
-  `db.nz.bx.c150.lim0.xmlcut.5.reject`).
+  all 21 prefetched blobs while outfmt 6 and prefetch-off report reads load again), and end-to-end BLAST XML stream cuts
+  (`db.nz.bp.c150.lim0.xmlcut.5` anchored by `db.nz.bp.xmlcut.good.5`, and `db.nz.bx.c150.lim0.xmlcut.5`).
 - `tm_stop_gi`, `tm_stop_u`, `tm_stop_tie`, and `tm_stop_q2.faa`, line NP item O4b2-8 (b): `tm_stop_gi` holds 11 copies of
   P1 (`gi|5,1,3` taxid 99990, `gi|6,2,4` taxid 150, `ref|NP_000008.1|` taxid 99990, `gi|9..12` alternating 99990/150;
   `-parse_seqids`), `tm_stop_u` holds one unparsed v5 sequence of P2 (`-taxid 9606`, no `-parse_seqids`, so no accession
   table), `tm_stop_tie` adds `gi|8` (taxid 99990, same packed key 8 as `ref|NP_000008.1|`), and `tm_stop_q2.faa` holds P2
   then P1. Mixed with `tm_stop_u`, `gi|1..6` surely load before `ref|NP_000008.1|` stops with exit 2 and 3 offset errors
-  (`db.tm.bp.stopgi.{6,0,16,q2b1.6}`), while `tm_stop_tie`'s tied key varies across heap layouts and is refused
-  (`db.tm.bp.stopgi.tie.6.reject`).
+  (`db.tm.bp.stopgi.{6,0,16,q2b1.6}`), while with `tm_stop_tie`'s tied key NCBI's number of posts varies across heap layouts
+  (`db.tm.bp.stopgi.tie.6`: LOSAT's one warning stands for them).
 
 Rows `db.tm.psi.*` and `db.tm.bp.off0.*` (line DBID, item P1): psiblast's prefetch, and `PRE_FETCH_SEQS_LIMIT`, which turns
 NCBI's prefetch of a query batch off when it is 0 or below the batch's number of Seq-aligns (one per HSP; the count of
@@ -4111,9 +4110,8 @@ named one best (weaker E hits too), and `q2_A`, a copy of A's letters, hits A (E
 `BLASTDB=tests/seqdb/taxdb/offset_last_past_end` taxid 99990's lookup writes `Error: Offset error at end of taxdb file.`
 and D's 150 (= 99990 & 255) takes the same slot of `pc`'s taxonomy cache. With `BATCH_SIZE=1` and a table that reads
 nothing of the subject, NCBI's prefetch of `q2_A`'s batch reads C (the holder that its places give for A's
-`gi|7001`) and writes the offset error again; LOSAT refuses there (`db.bptg.{pc,cp}.q1?.b1.reject`, three holders
-`db.bptg.pbc.q1B.b1.reject`), and writes NCBI's bytes where the holder's texts equal A's (`pa pb`) or the queries share
-one batch.
+`gi|7001`) and writes the offset error again (`db.bptg.{pc,cp}.q1?.b1`, three holders `db.bptg.pbc.q1B.b1`), but not
+where the holder's texts equal A's (`pa pb`) or the queries share one batch; LOSAT writes one warning a run.
 
 Rows `db.pfb.*` (`tests/db_search_manifest/blastp.pfb.tsv`; line RG series D, item pf-batch, 2026-11-30) add `pb2.faa`
 (B2 `gi|7008|ref|XI_000001.1|`, its own letters, whose second line holds A's ids), the database files of `pb2` (the
@@ -4123,9 +4121,8 @@ batch's best hit is that subject. `gen.py` writes them too (B2's letters from se
 `makeblastdb -in pb2.faa -dbtype prot -parse_seqids -taxid 9606 -out pb2` of NCBI BLAST+ 2.17.0 (version 5). With
 `-db "…/pa …/pc …/pb2"` the volumes are opened in the order of their names (`pa`, `pb2`, `pc`), so the OIDs are A 0, E 1,
 B2 2, C 3, D 4. NCBI's places give C for A's `gi|7001` at `b3_A`'s prefetch (the offset error again, as above) and B2
-at `b5_A`'s; LOSAT checks each batch with its own prefetch's holder and refuses at `b3_A`
-(`db.pfb.bp.h2.6.reject`, `db.pfb.bp.h2ctl.6.reject`), and with `BLASTDB=tests/seqdb/taxdb/good`, where no lookup
-writes a text, writes NCBI's bytes (`db.pfb.bp.h2.ok.6`).
+at `b5_A`'s (`db.pfb.bp.h2.6`, `db.pfb.bp.h2ctl.6`); with `BLASTDB=tests/seqdb/taxdb/good` no lookup writes a text
+(`db.pfb.bp.h2.ok.6`).
 
 `pcn` (the database files `pcn.*`, the same twelve extensions) is `pc_noD.faa` of `gen.py bptg L1` (C only, taxid 99990), made with
 `makeblastdb -dbtype prot -parse_seqids -taxid_map pc.taxmap` of NCBI BLAST+ 2.17.0 (`mkdb_L1.log` of the survey). Rows

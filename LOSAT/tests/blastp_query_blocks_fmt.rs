@@ -29,8 +29,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod manifest_support;
 mod reach_support;
+mod short_btd_support;
 mod temp_support;
 use manifest_support::{frozen_stderr, frozen_stdout, manifest_row, row_run};
+use short_btd_support::expected_short_btd;
 use temp_support::TempPath;
 use temp_support::{empty_home, InLosatWords};
 
@@ -1200,7 +1202,12 @@ fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
                 output.stdout == expected_out,
                 "{what}: the bytes of NCBI differ"
             );
-            assert_eq!(stderr, expected_err, "{what}: standard error differs");
+            let expected_err = expected_short_btd(expected_err.as_bytes(), stderr.as_bytes());
+            assert_eq!(
+                stderr,
+                String::from_utf8_lossy(&expected_err),
+                "{what}: standard error differs"
+            );
         }
         rows += 1;
     }
@@ -2754,7 +2761,7 @@ fn a_block_searched_again_writes_the_text_of_opening_the_taxonomy_database_once(
 /// them; it runs on ws through `db_search_fixtures.check_row`, its debug runs being too long for CI.
 /// The last row is not of that probe: its second batch loads, after the title that posts, a subject
 /// that NCBI's data source may still hold from the first batch (`seqdb::BlobCache`).
-const PROBE_ROWS: [(&str, &str); 10] = [
+const PROBE_ROWS: [(&str, &str); 24] = [
     ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
     ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
     ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
@@ -2765,6 +2772,22 @@ const PROBE_ROWS: [(&str, &str); 10] = [
     ("blastp.x7.tsv", "db.x7.bp.tax.b1.f5.reject"),
     ("blastp.x7.tsv", "db.x7.bp.tax.n2.f5"),
     ("blastp.tchar.tsv", "db.tchar.blastp.slot.6t"),
+    // Rows that LOSAT refused in a later block until line RG-ID item S1 (`X_98_1_ROWS`), for the
+    // posts of a short `taxdb.btd` alone.
+    ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1"),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1B.b1"),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1C.b1"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1C.b1"),
+    ("blastp.bptg.tsv", "db.bptg.pbc.q1B.b1"),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2.6"),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2ctl.6"),
+    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.6"),
+    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.lim0.6"),
+    ("blastp.tsv", "db.tm.bp.gi21.q2b1.6"),
+    ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pslotscope.b1.5"),
+    ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t"),
 ];
 
 /// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
@@ -2777,32 +2800,14 @@ const PROBE_ROWS: [(&str, &str); 10] = [
 /// `seqdb::BlobCache`), with the number of the row's query records before the refusing batch: the
 /// search of all queries of those records alone writes the blocks' reports and messages (the
 /// probe of review 2 of PR #2201, `x981.py`).
-const X_98_1_ROWS: [(&str, &str, usize); 22] = [
-    ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.cp.q1B.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.pc.q1C.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.cp.q1C.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.pbc.q1B.b1.reject", 1),
+const X_98_1_ROWS: [(&str, &str, usize); 8] = [
     ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject", 2),
     ("blastp.ldo.tsv", "db.ldo.bp.loaded.6", 1),
     ("blastp.ldo.tsv", "db.ldo.bp.offread.6", 1),
-    ("blastp.pfb.tsv", "db.pfb.bp.h2.6.reject", 2),
-    ("blastp.pfb.tsv", "db.pfb.bp.h2ctl.6.reject", 2),
-    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.6.reject", 1),
-    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.lim0.6.reject", 1),
-    ("blastp.tsv", "db.tm.bp.gi21.q2b1.6.reject", 1),
-    (
-        "blastp.o4b2_10.tsv",
-        "db.o4b2_10.bp.pslotscope.b1.5.reject",
-        1,
-    ),
     ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5", 1),
     ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5", 1),
     ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5", 1),
     ("blastp.tchar.tsv", "db.tchar.blastp.fam.aba.r6t", 2),
-    ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t", 1),
     ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t", 2),
 ];
 
@@ -2900,7 +2905,7 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
             );
             assert_eq!(
                 stderr(&blocks),
-                String::from_utf8_lossy(&frozen_stderr(&row)),
+                String::from_utf8_lossy(&expected_short_btd(&frozen_stderr(&row), &blocks.2)),
                 "{row_id}: the frozen NCBI stderr"
             );
         }

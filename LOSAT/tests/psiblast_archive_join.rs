@@ -170,6 +170,17 @@ const WEAK: Rounds = Rounds {
     ..SHARED
 };
 
+/// The archive over a taxonomy database whose `taxdb.btd` is too short, whose last taxid the search
+/// looks up.
+const SHORT_BTD: Rounds = Rounds {
+    database: Some("tests/db_search/ids/prd_ax"),
+    query: &["tests/db_search/ids/prd_q.faa"],
+    envs: &["taxdb_offset_error_pfmax"],
+    end: End::ArchiveFails,
+    unwritten: &[1],
+    ..SHARED
+};
+
 /// The organism report and the archive at two rounds, where the taxonomy database's message comes
 /// from the reads of the first format.
 const ORGANISMS_COUNT_LARGER: Rounds = Rounds {
@@ -523,15 +534,28 @@ static ROUNDS: [Rounds; 74] = [
         reach: (true, true),
         ..SHARED
     },
-    // A load that posts a text: a taxonomy database whose lookup of its last taxid writes the
-    // offset error, whose place in the messages depends on the loads before it.
+    // A `taxdb.btd` shorter than its `taxdb.bti` says: NCBI saves a message of it in the archive at
+    // each lookup of the last taxid, so LOSAT's archive ends with an error before its first byte
+    // (line RG-ID item S1): read one by one, with the prefetch of the archive's own run at rounds
+    // and at one round, and after the organism report.
     Rounds {
-        name: "taxdb_lookup_posts",
-        database: Some("tests/db_search/ids/prd_ax"),
-        query: &["tests/db_search/ids/prd_q.faa"],
+        name: "short_btd_lookup",
         envs: &["taxdb_offset_error_pf0"],
-        reach: (true, true),
-        ..SHARED
+        ..SHORT_BTD
+    },
+    Rounds {
+        name: "short_btd_prefetch",
+        ..SHORT_BTD
+    },
+    Rounds {
+        name: "short_btd_prefetch_one_round",
+        options: &["-num_iterations", "1"],
+        ..SHORT_BTD
+    },
+    Rounds {
+        name: "short_btd_prefetch_organisms",
+        formats: &["18", "11"],
+        ..SHORT_BTD
     },
     // The texts of the prefetch's loads where a run of the archive alone prefetches too
     // (`PRE_FETCH_SEQS_LIMIT` `INT_MAX`): its first round's messages hold them. At rounds, at one
@@ -541,7 +565,7 @@ static ROUNDS: [Rounds; 74] = [
         name: "prefetch_posts",
         database: Some("tests/db_search/ids/prd_ax"),
         query: &["tests/db_search/ids/prd_q.faa"],
-        envs: &["taxdb_offset_error_pfmax", "taxdb_count_larger_pfmax"],
+        envs: &["taxdb_count_larger_pfmax"],
         reach: (true, true),
         ..SHARED
     },
@@ -550,7 +574,7 @@ static ROUNDS: [Rounds; 74] = [
         database: Some("tests/db_search/ids/prd_ax"),
         query: &["tests/db_search/ids/prd_q.faa"],
         options: &["-num_iterations", "1"],
-        envs: &["taxdb_offset_error_pfmax"],
+        envs: &["taxdb_count_larger_pfmax"],
         ..SHARED
     },
     Rounds {
@@ -558,7 +582,7 @@ static ROUNDS: [Rounds; 74] = [
         database: Some("tests/db_search/ids/prd_ax"),
         query: &["tests/db_search/ids/prd_q.faa"],
         formats: &["18", "11"],
-        envs: &["taxdb_offset_error_pfmax"],
+        envs: &["taxdb_count_larger_pfmax"],
         reach: (true, true),
         ..SHARED
     },
@@ -1516,7 +1540,7 @@ fn the_archive_joining_a_search_changes_no_output() {
 // without taxids, the taxonomy database present and absent, a list of seqids) are searched once,
 // and so are the `-subject` searches, whose archive fails alone or is whole after one round;
 // `WEAK` and the cases of another holder and of a load that posts take the archive's own search
-// besides; PHI-BLAST takes its own search only.
+// besides, an archive that a short `taxdb.btd` ends does not; PHI-BLAST takes its own search only.
 // Their reports are those of `=0` (`the_archive_joining_a_search_changes_no_output`, whose cases
 // make these calls, and `the_archive_of_rounds_writes_the_bytes_of_its_own_run`).
 #[test]

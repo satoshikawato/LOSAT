@@ -30,7 +30,9 @@
 
 use std::process::{Command, Stdio};
 
+mod short_btd_support;
 mod temp_support;
+use short_btd_support::expected_short_btd;
 use temp_support::empty_home;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -618,7 +620,7 @@ fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
         for threads in ["1", "4"] {
             let merged = merged(case, threads);
             assert!(
-                merged == expected,
+                merged == expected_short_btd(&expected, &merged),
                 "{} at {threads} threads:\n{}",
                 case.0,
                 String::from_utf8_lossy(&merged)

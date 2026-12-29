@@ -30,7 +30,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod short_btd_support;
 mod temp_support;
+use short_btd_support::short_btd_warnings;
 use temp_support::{worker_log_if_unset, TempFile};
 
 fn fixture(name: &str) -> PathBuf {
@@ -722,12 +724,8 @@ fn an_xml2_run_on_the_taxonomy_cache_slot_is_searched_in_blocks_as_in_one_search
             continue;
         }
         assert_eq!(
-            stderr.matches("Offset error at end of taxdb file.").count(),
-            2,
-            "outfmt {outfmt}: {stderr}"
-        );
-        assert!(
-            !stderr.contains("256-slot taxonomy cache"),
+            short_btd_warnings(stderr.as_bytes()),
+            1,
             "outfmt {outfmt}: {stderr}"
         );
     }

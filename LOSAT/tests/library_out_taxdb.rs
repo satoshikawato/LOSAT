@@ -20,7 +20,9 @@ use std::process::{Command, Output};
 
 use crate::library_examples::example_binary;
 
+mod short_btd_support;
 mod temp_support;
+use short_btd_support::{short_btd_warnings, SHORT_BTD};
 use temp_support::empty_home;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -359,15 +361,10 @@ fn run_multi_format_child(case: &str, taxdb_variant: &str, extra_envs: &[(&str, 
 /// Multi-format `losat::api::run_collect` with secondary XML2/JSON (`["6", "16"]`, `["5", "16"]`)
 /// and primary XML2/JSON (`["16", "6"]`, `["16", "5"]`):
 /// - opening-texts taxdb (`bad_magic`): opening texts are written once, not repeated for format 1;
-/// - non-collision `offset_last_past_end` (`tm_cache151`): volume offset error is not repeated;
-/// - cache-collision `offset_last_past_end` (`tm_cache_gi` / `tm_cache_ngi`): the call's search
-///   refuses the secondary XML2/JSON (`["6", "16"]`, `["5", "16"]`) across `blastx`, `blastn`, and
-///   `blastp` (both 1-query and 2-query `BATCH_SIZE=1`), which is then its run alone (line RG-XT
-///   X7-2h unit U1b, `api::alone`; the call was refused until then): the call is each format's call
-///   alone (each report that of the format alone and the diagnostics those of the first format
-///   alone, or, where a format's call alone refuses, the call's error that of its first such
-///   format); primary XML2/JSON (`["16", "6"]`, `["16", "5"]`) succeeds with stdout matching
-///   single-format runs and the same 12 diagnostics lines as single `["16"]`.
+/// - `offset_last_past_end` (`tm_cache151`; `tm_cache_gi` and `tm_cache_ngi`, where another taxid
+///   takes the last taxid's slot of NCBI's cache, with one query and with two at `BATCH_SIZE=1`,
+///   which LOSAT refused in part until line RG-ID item S1): each report is that of its format alone
+///   and the diagnostics are those of the first format alone, with one warning a call.
 #[test]
 fn multi_format_library_secondary_xml2_shares_open_and_runs_a_collision_alone() {
     run_multi_format_child("bad_magic", "bad_magic", &[]);
@@ -546,14 +543,9 @@ fn assert_pair_reports_match(
     (single_first, both)
 }
 
-/// The call `[first, "16"]` on a cache-colliding volume, whose search refuses the secondary XML2
-/// or JSON report (`256-slot taxonomy cache`): that report is its run alone (`api::alone`), so the
-/// call is each format's call alone. Where one of them refuses (2 queries with `BATCH_SIZE=1`:
-/// `6` and `16` alone refuse the second batch's load again, `5`, whose scope is the run's, does
-/// not), the library's call, whose formats all fail it, fails with the error of its first format
-/// whose call alone fails. Else each report is that of a call of its format alone, and the
-/// diagnostics are those of the first format alone (the refused report posted nothing in the call's
-/// search; its run alone's posts are its own, which the library's call does not take).
+/// The call `[first, "16"]` on a volume where another taxid takes the last taxid's slot of NCBI's
+/// cache: each report is that of a call of its format alone, and the diagnostics are those of the
+/// first format alone, with the one warning.
 fn assert_secondary_alone(
     program: losat::api::Program,
     db: &Path,
@@ -562,27 +554,8 @@ fn assert_secondary_alone(
     label: &str,
 ) {
     let formats = [first, "16"];
-    let both = run_db_formats(program, db, query, &formats);
-    let single_first = run_db_formats(program, db, query, &[first]);
-    let single_16 = run_db_formats(program, db, query, &["16"]);
-    let alone_error = [&single_first, &single_16]
-        .into_iter()
-        .find_map(|alone| alone.as_ref().err().map(ToString::to_string));
-    let (both, single_first, single_16) = match (both, alone_error) {
-        (Err(error), Some(alone)) => {
-            assert_eq!(
-                error.to_string(),
-                alone,
-                "{label} ({program:?} {formats:?}): the call's error vs its first format's alone"
-            );
-            return;
-        }
-        (Ok(both), None) => (both, single_first.unwrap(), single_16.unwrap()),
-        (both, alone) => panic!(
-            "{label} ({program:?} {formats:?}): the call {:?}, its formats alone {alone:?}",
-            both.map(|_| ()).map_err(|error| error.to_string())
-        ),
-    };
+    let run = |formats: &[&str]| run_db_formats(program, db, query, formats).unwrap();
+    let (both, single_first, single_16) = (run(&formats), run(&[first]), run(&["16"]));
     assert!(
         both.reports[0].bytes == single_first.reports[0].bytes,
         "{label} ({program:?} {formats:?}): report 0 vs [{first}]"
@@ -597,6 +570,11 @@ fn assert_secondary_alone(
         text(&single_first.diagnostics),
         "{label} ({program:?} {formats:?}): diagnostics vs [{first}]"
     );
+    assert_eq!(
+        short_btd_warnings(&both.diagnostics),
+        1,
+        "{label} ({program:?} {formats:?}): one warning"
+    );
 }
 
 #[test]
@@ -608,7 +586,7 @@ fn multi_format_taxdb_child() {
     let db_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
     let prot_q = fs::read(db_dir.join("tm_cache_q.faa")).unwrap();
     let nucl_q = first_fasta_record(&db_dir.join("tm_cache_ngi.fna"));
-    let offset_msg = "Offset error at end of taxdb file.";
+    let offset_msg = SHORT_BTD;
     let bad_magic_msg = "Tax database file has wrong magic number.";
 
     match case.as_str() {
@@ -637,13 +615,11 @@ fn multi_format_taxdb_child() {
             }
         }
         "tm_cache151" => {
-            // `tm_cache151` has 3 sequences: st1 (99990), st2 (151), st3 (99990) — no cache
-            // collision. Outfmt 16 alone posts 3 errors: its prefetch's volume load and 2 of its
-            // `Hit`s (st1, st3). After another format those 2 are a later format's own lines, which
-            // the diagnostics of the call, its first format's, do not hold.
+            // `tm_cache151` has 3 sequences: st1 (99990), st2 (151), st3 (99990). Outfmt 16 alone
+            // looks 99990 up three times (its prefetch, two `Hit`s) and warns once, as every call.
             let db = db_dir.join("tm_cache151");
             let single_16 = run_db_formats(Program::Blastp, &db, &prot_q, &["16"]).unwrap();
-            assert_eq!(text(&single_16.diagnostics).matches(offset_msg).count(), 3);
+            assert_eq!(text(&single_16.diagnostics).matches(offset_msg).count(), 1);
             for first in ["6", "5"] {
                 let (single_first, both) =
                     assert_pair_reports_match(Program::Blastp, &db, &prot_q, first, &single_16);
@@ -679,7 +655,6 @@ fn multi_format_taxdb_child() {
             let is_magic = case == "r1_placement_magic";
             let needle = if is_magic { bad_magic_msg } else { offset_msg };
             let utf8_err = "Source string is not in UTF8 format";
-            let expected_count = if is_magic { 1 } else { 2 };
 
             let single_16 = run_db_formats(Program::Blastp, &db, &r1_q, &["16"]).unwrap();
             let single_16_diag = text(&single_16.diagnostics);
@@ -700,7 +675,7 @@ fn multi_format_taxdb_child() {
             let prim_6_diag = text(&prim_6.diagnostics);
             assert_eq!(
                 prim_6_diag.matches(needle).count(),
-                expected_count,
+                1,
                 "{case} [16, 6] diag:\n{prim_6_diag}"
             );
             assert!(
@@ -724,7 +699,7 @@ fn multi_format_taxdb_child() {
             assert_eq!(prim_5.reports[1].bytes, single_5_q1.reports[0].bytes);
             assert_eq!(
                 text(&prim_5.diagnostics).matches(needle).count(),
-                expected_count,
+                1,
                 "{case} [16, 5] diag:\n{}",
                 text(&prim_5.diagnostics)
             );
@@ -739,11 +714,8 @@ fn multi_format_taxdb_child() {
             assert_eq!(sec_5_diag.matches(needle).count(), 1, "{case} [5, 16]");
         }
         "collision_q1" => {
-            // Cache-colliding volumes: the call's search refuses secondary XML2/JSON
-            // (`["6","16"]`, `["5","16"]`) across blastx, blastn, and blastp, which is then its
-            // run alone (`assert_secondary_alone`), while primary XML2/JSON (`["16","6"]`,
-            // `["16","5"]`) succeeds with the same reports and 12 diagnostic lines as single
-            // `["16"]`.
+            // blastx, blastn and blastp, XML2 after another format (`assert_secondary_alone`) and
+            // before it: the reports of the formats alone, and one warning a call.
             for (program, db_name, query) in [
                 (Program::Blastx, "tm_cache_gi", nucl_q.as_slice()),
                 (Program::Blastn, "tm_cache_ngi", nucl_q.as_slice()),
@@ -754,7 +726,7 @@ fn multi_format_taxdb_child() {
                 let single_16_diag = text(&single_16.diagnostics);
                 assert_eq!(
                     single_16_diag.matches(offset_msg).count(),
-                    12,
+                    1,
                     "{program:?} [16] {db_name} diag:\n{single_16_diag}"
                 );
                 for other in ["6", "5"] {
@@ -776,17 +748,14 @@ fn multi_format_taxdb_child() {
                     );
                     assert_eq!(
                         diag.matches(offset_msg).count(),
-                        12,
+                        1,
                         "{program:?} [16, {other}] {db_name} diag:\n{diag}"
                     );
                 }
             }
         }
         "collision_q2_b1" => {
-            // 2 identical queries with BATCH_SIZE=1: the call's search refuses secondary XML2/JSON
-            // on a colliding volume for both `["6","16"]` and `["5","16"]`, which is then its run
-            // alone (`assert_secondary_alone`): `6` and `16` alone refuse the second batch's load
-            // of the colliding sequence again, so the call fails with `6`'s error and with `16`'s.
+            // 2 identical queries with BATCH_SIZE=1.
             let mut two_nucl = nucl_q.clone();
             two_nucl.extend_from_slice(b"\n");
             two_nucl.extend_from_slice(&nucl_q);

@@ -645,15 +645,15 @@ fn check_entry_ids<'a>(
 /// request): NCBI's exception where two of its ids have one handle. A `giim` id, whose handle
 /// depends on the ids made before it, leaves it unchecked.
 pub(crate) fn check_bioseq_ids(bioseq: Bioseq<'_>, role: &str) -> Result<(), RenderError> {
-    // One handle is of one tree, so ids of a tree each have a handle each.
+    // Ids of different trees never have one handle.
     let mut trees = 0u32;
-    let one_tree = bioseq.ids().any(|id| {
+    let tree_repeats = bioseq.ids().any(|id| {
         let tree = 1 << handle_tree(id);
         let held = trees & tree != 0;
         trees |= tree;
         held
     });
-    if !one_tree || !bioseq.ids().all(|id| mask_handle_key(id).is_ok()) {
+    if !tree_repeats || !bioseq.ids().all(|id| mask_handle_key(id).is_ok()) {
         return Ok(());
     }
     check_entry_ids(std::iter::once(bioseq), role)
@@ -1180,8 +1180,8 @@ fn append_letters(
 }
 
 /// [`append_letters`] of the sequence map `pieces` in the coding `target`: ncbieaa or NCBIstdaa
-/// for a protein (whose letters are written as ncbieaa), IUPACna or NCBI4na for a nucleotide (written as IUPACna); the coding
-/// sets the number of the throw of a coding that does not convert.
+/// for a protein (whose letters are written as ncbieaa), IUPACna or NCBI4na for a nucleotide
+/// (written as IUPACna); the coding sets the number of the throw of a coding that does not convert.
 fn letters_in(
     pieces: &[Piece<'_>],
     length: u32,

@@ -1949,6 +1949,10 @@ fn the_setup_reads_a_subject_from_the_first_added_that_holds_its_best_id() {
         setup(&[(P, "p", "M"), (G, "one", "MK"), (G, "two", "MKV")]).1,
         2,
     );
+    // One handle, no letter case in the molecule of a PDB id (NCBI: exit status 3).
+    let pdb = |mol: &str| format!("pdb {{ mol \"{mol}\", chain 65 }}");
+    let (upper, lower) = (pdb("1ABC"), pdb("1abc"));
+    ends_at(setup(&[(&upper, "one", "MK"), (&lower, "two", "MKV")]).1, 2);
     let none = || (String::new(), None);
     assert_eq!(
         setup(&[(P, "one", "MKV"), (pg.as_str(), "two", "MK")]),

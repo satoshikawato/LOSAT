@@ -4244,6 +4244,7 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
             letters: &letters,
             load_throws: &load_throws,
             domain: &no_domain,
+            reloads: &|_, _| true,
         };
         let run = SeenRun {
             can_show: true,
@@ -5137,6 +5138,7 @@ fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries
                         letters: &letters,
                         load_throws: &|_, _| false,
                         domain: &no_domain,
+                        reloads: &|_, _| true,
                     }),
                 },
                 "BLASTP",
@@ -12314,6 +12316,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
                     letters: &letters,
                     load_throws: &|_, _| false,
                     domain: &no_domain,
+                    reloads: &|_, _| true,
                 }),
             },
             "BLASTP",
@@ -12444,6 +12447,7 @@ fn check_refuses_a_later_batchs_query_whose_sequence_the_domain_database_loads()
                     letters: &letters,
                     load_throws: &|_, _| false,
                     domain: &domain,
+                    reloads: &|_, _| true,
                 }),
             },
             "DELTABLAST",
@@ -12549,6 +12553,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
                     letters: &letters,
                     load_throws: &|_, _| false,
                     domain: &no_domain,
+                    reloads: &|_, _| true,
                 }),
             },
             "BLASTP",
@@ -12580,6 +12585,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
         letters: &stored,
         load_throws: &|_, _| false,
         domain: &no_domain,
+        reloads: &|_, _| true,
     });
     let lets = |found, batch| {
         own_record_of_another_batch(Named::Database(&oid), (&own, 1), (found, batch), other)
@@ -12699,6 +12705,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
                     letters: &letters,
                     load_throws: &|_, _| false,
                     domain: &no_domain,
+                    reloads: &|_, _| true,
                 }),
             },
             "BLASTP",

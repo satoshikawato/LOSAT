@@ -4423,6 +4423,7 @@ fn check_found_queries(
         letters: &other_letters,
         load_throws: &|_, _| false,
         domain: &crate::report::query_bioseq::no_domain,
+        reloads: &|_, _| true,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,
     // then the rows of these formats.

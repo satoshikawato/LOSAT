@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "sp_twovers",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "tests/db_search/qlo/sp_twovers.fa",
+  "number-of-letters": 320,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-30T07:17:00",
+  "number-of-volumes": 1,
+  "bytes-total": 717,
+  "bytes-to-cache": 435,
+  "files": [
+    "sp_twovers.phr",
+    "sp_twovers.pin",
+    "sp_twovers.pog",
+    "sp_twovers.psd",
+    "sp_twovers.psi",
+    "sp_twovers.psq"
+  ]
+}

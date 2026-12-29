@@ -13523,11 +13523,28 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
                 .answers(subject)
         })
     };
+    // The one sequence that the database's lookup of the id gives: another one of the accession
+    // (`gb|X.1|` beside `gb|X|`) is the loader's first answer, or in the scope where the batch loaded it.
+    let main_lookup = std::cell::OnceCell::new();
+    let reloads = |subject: &crate::report::db_subject::ParsedSubject, ordinal: u32| {
+        database.is_none_or(|database| {
+            let db = database.seqdb();
+            let lookup = main_lookup.get_or_init(|| db.seqid_lookup().ok());
+            let oids = lookup.as_ref().and_then(|lookup| {
+                let oids = lookup.seqid_to_oids(subject.alignment_id(), true).ok();
+                // LOSAT's own lookup posts nothing.
+                let _ = lookup.take_utf8();
+                oids
+            });
+            oids.is_some_and(|oids| matches!(oids[..], [oid] if db.ordinal_of(oid) == ordinal))
+        })
+    };
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
         load_throws: &section_throws,
         domain: &domain_answers,
+        reloads: &reloads,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`). A walk
     // after the first reads the batches again from the call's first: the scopes' queries too
@@ -13629,14 +13646,22 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone.
 /// `described` gives the subjects whose description lines each pairwise format of the call writes
 /// for a query (`report_prep::described_subjects`), asked only for a query that reports one of the
-/// finds: `None` where that is not known before the reports.
+/// finds: `None` where that is not known before the reports. `looked_up`, by query: the finds that
+/// a batch's prefetch looks up, also those that its reports leave out past `-max_target_seqs`
+/// (`report_prep::found_lookups`): NCBI's scope keeps those lookups too, so a later
+/// batch's query with the id of such a record is refused as of a reported one
+/// (`query_bioseq::check_looked_up`).
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn check_subject_finds(
     finds: &crate::blastinput::query_batch::SubjectFinds,
     records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
+    (hit_lists, looked_up, query_batches): (
+        &[Option<BlastpHitList>],
+        &[Vec<u32>],
+        &[seq_range::RangedBatch],
+    ),
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
     requested_formats: &[BlastpReport],
@@ -13707,15 +13732,33 @@ fn check_subject_finds(
             other_batches: None,
         };
         let mut check = |queries: std::ops::Range<usize>,
-                         run: &crate::report::query_bioseq::SeenRun<'_, '_>|
+                         batch_run: &crate::report::query_bioseq::SeenRun<'_, '_>|
          -> Result<()> {
             for query in queries {
-                let Some(Some(hit_list)) = hit_lists.get(query) else {
-                    continue;
-                };
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                let hit_list = hit_lists.get(query).and_then(Option::as_ref);
+                let count =
+                    hit_list.map_or(0, |list| list.hsplist_count.min(list.hsplist_array.len()));
+                let reported = hit_list.map_or(&[][..], |list| &list.hsplist_array[..count]);
+                for &index in looked_up.get(query).into_iter().flatten() {
+                    let subject = records_parsed
+                        .get(index as usize)
+                        .and_then(Option::as_deref);
+                    let found = finds.check_name(index).zip(subject);
+                    let Some(found) =
+                        found.filter(|_| reported.iter().all(|list| list.oid != index))
+                    else {
+                        continue;
+                    };
+                    crate::report::query_bioseq::check_looked_up(
+                        &mut seen,
+                        found,
+                        (scopes.run(), scopes.first() + query),
+                        &run,
+                        args.program_name(),
+                    )?;
+                }
                 let mut lines = None;
-                for hsp_list in &hit_list.hsplist_array[..count] {
+                for hsp_list in reported {
                     let index = hsp_list.oid;
                     let (Some(named), Some(Some(subject))) =
                         (finds.check_name(index), records_parsed.get(index as usize))
@@ -13742,7 +13785,7 @@ fn check_subject_finds(
                             minus: false,
                         },
                         &crate::blastinput::query_batch::BatchQueries::Shown(scopes.run()),
-                        run,
+                        batch_run,
                         args.program_name(),
                     )?;
                 }
@@ -15608,6 +15651,7 @@ fn prefetch_call<'a>(
         psi_found_before,
         psiblast_hits_found,
         mut record_reads,
+        found_lookups,
         mut engine_counts,
         mut uncut,
     } = report_prep::report_values(
@@ -15778,7 +15822,7 @@ fn prefetch_call<'a>(
         Some(finds) => check_subject_finds(
             finds,
             &records_parsed,
-            (&hit_lists, &query_batches),
+            (&hit_lists, &found_lookups, &query_batches),
             query_records,
             &args,
             &requested_formats,

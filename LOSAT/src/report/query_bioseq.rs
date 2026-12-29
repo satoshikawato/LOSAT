@@ -1914,6 +1914,32 @@ impl FoundShown {
         }))
     }
 
+    /// Whether the holder `holder` of `span` is a searched query, or a record that the range skips which a
+    /// searched one repeats, so that LOSAT showed its title before too.
+    fn is_shown_searched(
+        &mut self,
+        holder: usize,
+        span: std::ops::Range<usize>,
+        run: &SeenRun<'_, '_>,
+    ) -> bool {
+        if holder < SKIPPED_HOLDER {
+            return true;
+        }
+        let (start, held) = (span.start, (&run.record, run.skipped));
+        let record = |holder| holder_record(holder, start, held.0, held.1);
+        let Some(skipped) = record(holder) else {
+            return false;
+        };
+        let Ok(holders) = self.span_holders(span, run.known.clone(), held) else {
+            return false;
+        };
+        let mut searched = (holders.holders.iter().copied())
+            .filter(|&holder| holder < SKIPPED_HOLDER)
+            .filter_map(record);
+        searched
+            .any(|query| query.bioseq_ids() == skipped.bioseq_ids() && query.title == skipped.title)
+    }
+
     /// Whether the display id of the keys `keys` finds several searched queries of `span`, whatever
     /// records that the range skips it finds beside them; `true` where `known` does not hold the span.
     fn finds_several_searched<'r>(
@@ -1977,9 +2003,9 @@ impl FoundShown {
         (lookup, twin, to): (DisplayLookup, bool, NoteTo),
     ) -> Result<(), NotNoted> {
         use crate::seqid::relation::Found;
-        // A title found among several of the searched queries that the caller holds, or at a record
-        // that the range skips, which LOSAT refused before in every run, also where no line writes it
-        // (`-num_descriptions 0`).
+        // A title found among several of the searched queries that the caller holds, or at a record that
+        // the range skips and no searched one repeats, which LOSAT refused before in every run, also
+        // where no line writes it (`-num_descriptions 0`).
         let line = !twin && lookup == DisplayLookup::Lines;
         if line && matches!(found, Found::Several { .. }) {
             // Without a skipped record the scope's keys tell it, and no query is read for it.
@@ -1992,7 +2018,11 @@ impl FoundShown {
         }
         if line && scopes.skips_records() {
             let pick = self.read_pick((display, keys, found), query, (scopes, query), run);
-            let searched = |pick: ReadPick| pick.holder.is_ok_and(|holder| holder < SKIPPED_HOLDER);
+            let span = scopes.read_span_of(query);
+            let searched = |pick: ReadPick| {
+                let shown = |holder| self.is_shown_searched(holder, span, run);
+                pick.holder.is_ok_and(shown)
+            };
             if !pick.is_ok_and(|pick| pick.is_none_or(searched)) && scopes.refuses_shown_line() {
                 return Err(NotNoted::NoHolder);
             }

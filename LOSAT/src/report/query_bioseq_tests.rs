@@ -7577,6 +7577,8 @@ fn a_title_of_a_skipped_record_is_refused_beside_queries_that_losat_shows_as_one
         (".2r .1s xu yu", "0"),
         (".1s .2r xu yu", "1"),
         (".2r .1u xu yu", "!"),
+        // A skipped one that a searched one repeats, whose title LOSAT shows for both.
+        (".s .u qr xu yu", "0"),
     ] {
         assert_first_lookup(batches, wanted, DisplayLookup::Lines);
     }

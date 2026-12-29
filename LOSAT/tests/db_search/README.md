@@ -4747,6 +4747,9 @@ reported sequence found as a query by its own or weak id shows that query's whol
   of `sn_sevd.fa`) and `gb|KCW91004.1| skipped` (8 residues, 20 bases, which `-query_loc` skips) in either order, then
   `gb|ZZZ10010.1|` and `emb|ZZZ10011.1|` (random letters), two types of one series (rows
   `db.qlo.{bp,bn}.sub.disp.{beside,after}skip.f0`).
+- `qpp_disp_skiprep.faa`: `gi|1|gb|KCW91004| skipped` (8 residues, which `-query_loc` skips), `gb|KCW91004| repeats` (90 random
+  residues), `rep` (residues 1-100 of `sp_sevd.fa`), `gb|ZZZ10010.1|KCNA` and `gb|ZZZ10010.1|kcna` (random residues) (row
+  `db.qlo.bp.sub.disp.skiprep.f0`).
 - `qnn_lcase_versions.fna`: `gb|AAQ00004.1|` and `gb|AAQ00004.2|`, 200 random bases each, the first 60 in lower case, and `rep`:
   `-lcase_masking` masks what DUST does not (rows `db.qlo.bn.sub.lcase.versions.{f11,f17}`).
 - `qpp_latepair.faa`: `gb|KCW91004| skipped` (the first 20 residues of `sp_sevd.fa`, whose display ID it has; `-query_loc 31-120`

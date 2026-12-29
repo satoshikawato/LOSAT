@@ -219,6 +219,8 @@ struct Records {
     /// Whether a record was added that the scope finds as another record of the other role
     /// (`Collision::Differs`), so the search resolves its finds (`IdScope::differs`). Sticky.
     differs: bool,
+    /// Whether the scope finds such a record by a weak match (`IdScope::finds_weakly`). Sticky.
+    weakly: bool,
 }
 
 impl IdScope {
@@ -233,6 +235,13 @@ impl IdScope {
     /// (`query_batch::SubjectFinds::resolve`); none in an ordinary run.
     pub fn differs(&self) -> bool {
         self.lock().differs
+    }
+
+    /// Whether one of them is a `-subject` record whose id no query has and one matches weakly: a
+    /// synonym that BLASTN's DUST asked for may be it
+    /// (`query_batch::QueryScopes::open_log`).
+    pub(crate) fn finds_weakly(&self) -> bool {
+        self.lock().weakly
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Records> {
@@ -288,6 +297,7 @@ impl IdScope {
         let Records {
             roles: [queries, subjects],
             differs,
+            weakly,
         } = &mut *records;
         let (own, other) = if query {
             (queries, subjects)
@@ -301,6 +311,7 @@ impl IdScope {
             collision = Self::met(collision, index, other, (&keys, &weak), Some(mark));
             if let Collision::Differs { .. } = collision {
                 *differs = true;
+                *weakly |= !keys.iter().any(|key| other.own.contains_key(key));
             }
             for &key in &keys {
                 own.own.entry(key).or_insert(mark);

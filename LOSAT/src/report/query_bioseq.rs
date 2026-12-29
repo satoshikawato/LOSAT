@@ -1473,7 +1473,8 @@ impl FoundShown {
         let first = span.start;
         let several = OfSeveral::FirstAdded;
         let picked = self.span_holder(span, known, (&record, skipped), several, |holders| {
-            (holders.display_found(keys), display, false)
+            let beside = holders.display_found_beside_weak(keys);
+            (holders.display_found(keys), display, beside)
         })?;
         let holder = (picked.holder, picked.weak);
         let record = |holder| holder_record(holder, first, &record, skipped);
@@ -1554,6 +1555,10 @@ impl FoundShown {
         use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
         let first = |repeat: RepeatQuery| scopes.holder_of(repeat.first_input).number();
         let repeats = QueryScopes::repeats_in(Some(scopes), 0..usize::MAX);
+        if repeats.is_empty() && self.joined.queries.is_empty() {
+            // Nothing reads the rest where no query is read as an earlier one.
+            return;
+        }
         if repeats.len() != self.joined.queries.len() {
             let earlier = (repeats.iter()).map(|&(query, repeat)| (query, first(repeat)));
             self.joined.queries = earlier.collect();
@@ -1837,8 +1842,9 @@ impl FoundShown {
         let read = scopes.read_records_of(of);
         let at = keys.display.first().map(|&key| (key, read));
         let known = span.start >= run.known.start && span.end <= run.known.end;
+        let beside = || scopes.of_query(query).display_found_beside_weak(keys);
         if let Found::Query { item, weak } = found {
-            if item < read && known && scopes.numbers_queries() {
+            if item < read && known && scopes.numbers_queries() && !beside() {
                 let pick = ReadPick {
                     weak,
                     holder: Ok(item),
@@ -1873,7 +1879,8 @@ impl FoundShown {
         let holders = Self::read_holders(&mut self.holders, spans, held)?;
         let found = holders.index.display_found(keys);
         let several = OfSeveral::FirstAdded;
-        let taken = found.map(|_| holders.taken((found, id, false), held, several, &self.joined));
+        let beside = holders.index.display_found_beside_weak(keys);
+        let taken = found.map(|_| holders.taken((found, id, beside), held, several, &self.joined));
         let pick = found.zip(taken).map(|(found, taken)| ReadPick {
             weak: found.weak(),
             holder: taken.map(|picked| picked.holder),
@@ -4815,8 +4822,9 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// line RG-KB): `Default::default()` (not
     /// asked) in a walk's run; blastp's run of one batch of the walk, of the walk's writers,
     /// starts from a clone of the walk's (asked at most once per batch); [`check`]'s run of each
-    /// scope's part of the writers (`FoundWriters::split`) asks its own.
-    pub shown: std::cell::OnceCell<bool>,
+    /// scope's part of the writers (`FoundWriters::split`) asks its own. With it, what the walk's
+    /// first find of each sequence noted ([`WalkFinds`]).
+    pub shown: (std::cell::OnceCell<bool>, WalkFinds),
     pub taxdb: bool,
     /// Whether the run loads a reported sequence that its scope finds as a query, of which NCBI
     /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
@@ -4843,6 +4851,18 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// and TBLASTN's queries, of the other molecule, are never a database sequence's own record)
     /// or the check keeps LOSAT's refusal of such a find.
     pub other_batches: Option<OtherBatches<'s, 'r>>,
+}
+
+/// By ordinal id, the find of a reported database sequence that [`check`] noted first in a walk,
+/// where nothing of it is the reporting query's: every other query of the batch finds the sequence
+/// as that one, so that its pair is noted without the lookups.
+pub(crate) type WalkFinds = std::cell::RefCell<rustc_hash::FxHashMap<u32, WalkFind>>;
+
+#[derive(Clone)]
+pub(crate) struct WalkFind {
+    /// The searched queries of the batch, from the first that reported the sequence.
+    queries: std::ops::Range<usize>,
+    found: Arc<FoundBioseq>,
 }
 
 /// `SeenRun::other_batches`: what `check` reads of a query of another batch than the one that
@@ -4910,6 +4930,7 @@ impl SeenRun<'_, '_> {
     fn shows(&self) -> bool {
         *self
             .shown
+            .0
             .get_or_init(|| self.can_show && self.writers.is_none_or(FoundWriters::shows_shown))
     }
 }
@@ -5239,6 +5260,16 @@ pub(crate) fn check(
         }
     }
     let to = seen.notes_to(named, run.writers);
+    if matches!(named, Named::Database(_)) {
+        if let Some(find) = run.shown.1.borrow().get(&ordinal) {
+            if find.queries.contains(&query) {
+                seen.note_in(to, Arc::clone(&find.found), |notes, made| {
+                    notes.add_pair_of((query, ordinal), made, None);
+                });
+                return Ok(());
+            }
+        }
+    }
     // A found query whose whole Bioseq's titles LOSAT does not make is noted only where no
     // report of the run writes them (`QueryRecordRef::titles_read`); asked only after a find.
     let titles_read = || run.writers.is_none_or(FoundWriters::reads_found_title);
@@ -5325,6 +5356,8 @@ pub(crate) fn check(
         }
     };
     seen.note_joined(scopes, run.writers, query);
+    // Whether nothing that DUST or a repeat binds makes a find another query's (`WalkFind`).
+    let plain = seen.joined.queries.is_empty() && !scopes.dust_binds();
     if let Named::Twin(_) = named {
         return check_twin(
             seen,
@@ -5406,9 +5439,11 @@ pub(crate) fn check(
         Named::Database(_) if run.shows() && found_load_effect(run, subject).is_none() => scopes
             .dust_bound((query, first), subject.alignment_id())
             .filter(|_| !several_kept_refused(named, run, batch)),
-        // A `-subject` record that a report before showed as a query.
+        // A `-subject` record that a report before showed as a query, or whose id a synonym of one
+        // is.
         Named::Record(_) if run.shows() => (seen.records_shown.get(&ordinal).copied())
-            .or_else(|| scopes.record_shown(subject.alignment_id())),
+            .or_else(|| scopes.record_shown(subject.alignment_id()))
+            .or_else(|| scopes.dust_bound((query, first), subject.alignment_id())),
         _ => None,
     };
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
@@ -5542,6 +5577,7 @@ pub(crate) fn check(
         seen.note_own_unsure(to, (query, ordinal), (subject, named, found), program);
     }
     let unfollowed = later_own_id || (later_handle && find.is_none());
+    let plain = plain && find.is_none();
     seen.finds_kept.extend(find);
     // The run's scope may take an earlier batch's query beside the reporting batch's own that the
     // keys find (`QueryIndex::found_beside_weak`): one batch's scope does not hold it, as of several
@@ -5571,6 +5607,15 @@ pub(crate) fn check(
                 })
             },
         ) {
+            if plain && batch == BatchOfFind::Reporting && matches!(named, Named::Database(_)) {
+                if let Some(found) = seen.notes_at(to).pairs.get(&(query, ordinal)) {
+                    let find = WalkFind {
+                        queries: query..scopes.batch_span_of(query).end,
+                        found: Arc::clone(found),
+                    };
+                    run.shown.1.borrow_mut().insert(ordinal, find);
+                }
+            }
             return Ok(());
         }
         // An earlier batch's query that is the sequence's own record: those reports show the same
@@ -5795,7 +5840,10 @@ fn check_display_find(
 /// bound to another query of the batch (`QueryScopes::dust_bound_in_batch`; `gb|X.1|KCNA`, masked,
 /// and `gi|5|gb|X.1|` for the sequence `gi|5|gb|X.1|`): NCBI writes that other's title, or its
 /// length and letters, and LOSAT the found query's. For a scope that binds ids so
-/// (`QueryScopes::dust_binds`), which no ordinary run has.
+/// (`QueryScopes::dust_binds`), which no ordinary run has. So of a `-subject` record that the scope
+/// finds as `holder`, whose other id the run's scope resolved to another record
+/// (`QueryScopes::resolved_apart`): the `-subject` record `gi|22` that the query `gi|22|gb|X.1|` is,
+/// behind the masked query `gb|X.1|KCNA`.
 #[cold]
 #[inline(never)]
 fn refuse_display_bound_apart(
@@ -5806,9 +5854,6 @@ fn refuse_display_bound_apart(
     (run, to): (&SeenRun<'_, '_>, NoteTo),
     program: &str,
 ) -> anyhow::Result<()> {
-    let Named::Database(oid) = named else {
-        return Ok(());
-    };
     let (Some(writers), Some(found)) = (run.writers, seen.notes_at(to).of(query, ordinal)) else {
         return Ok(());
     };
@@ -5816,13 +5861,32 @@ fn refuse_display_bound_apart(
         DisplayLookup::Lines => found.record.display_id(),
         DisplayLookup::Rows => Some(subject.sam_id_found_as(&found.record)),
     };
-    let apart = |id| {
+    let database = matches!(named, Named::Database(_));
+    let title = |holder| (run.record)(holder).map(|held| held.title);
+    let apart = |lookup| {
+        let Some(id) = looked_up(lookup) else {
+            return false;
+        };
+        if !database {
+            let other = scopes.resolved_apart(id, HolderRecord::of(holder));
+            // Two of one title show one description line.
+            return other.is_some_and(|other| {
+                lookup != DisplayLookup::Lines
+                    || other.is_none_or(|other| title(other.number()) != title(holder))
+            });
+        }
         let bound = scopes.dust_bound_in_batch(query, id);
         bound.is_some_and(|bound| bound.number() != holder)
     };
-    if !writers.display_lookups().filter_map(looked_up).any(apart) {
+    if !writers.display_lookups().any(apart) {
         return Ok(());
     }
+    let oid = match named {
+        Named::Database(oid) => oid,
+        Named::Record(id) | Named::Twin(id) => {
+            return Err(crate::seqid::id_scope::subject_find_refusal(id, program));
+        }
+    };
     let found = crate::seqid::relation::Found::Query {
         item: holder,
         weak: false,

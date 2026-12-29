@@ -606,8 +606,9 @@ fn a_later_query_is_the_masked_one_whose_synonym_existed_before_it() {
         told(&record, &batches, Some(&[&[], &[], &[]])),
         (vec![3, 10, 10], false, vec![(2, repeat_of(1, 10))])
     );
+    // The record itself then, whose letters the reader counts.
     let (letters, refused, _) = told(&record, &batches, Some(&[&[0], &[], &[]]));
-    assert_eq!((letters, refused), (vec![3, 10, 4], true));
+    assert_eq!((letters, refused), (vec![3, 10, 5], true));
     // The accession alone is refused, whether or not another accession made its handle.
     let bare = ">gb|ZZZ91010| b\nACGT\n";
     let like = nucleotides(b">emb|ZZZ55555| s\nACGTT\n");

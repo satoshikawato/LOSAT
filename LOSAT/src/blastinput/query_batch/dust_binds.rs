@@ -332,7 +332,7 @@ impl QueryScopes {
     }
 
     /// The earlier query that the query `number` of the batches added is a repeat of.
-    fn first_of_repeat(&self, number: usize) -> Option<usize> {
+    pub(super) fn first_of_repeat(&self, number: usize) -> Option<usize> {
         match self.holder_of(number) {
             HolderRecord::Searched(query) => {
                 super::find_repeat(&self.repeats, query).map(|repeat| repeat.first_input)
@@ -534,6 +534,9 @@ impl QueryScopes {
         let queries: Vec<(usize, Arc<BelievedIds>)> = queries
             .map(|(number, query)| (number, Arc::clone(&query.ids)))
             .collect();
+        for (number, ids) in &queries {
+            log.note_own_record(*number, ids);
+        }
         let queries = queries.iter().map(|(number, ids)| (*number, &ids.best));
         for first in unread {
             let ids = log.ids_of(Taken::Query(first)).cloned();
@@ -679,6 +682,22 @@ impl QueryScopes {
         if of_run {
             self.adding.log = Some(log);
         } else if log.binds() {
+            if asks.orders.iter().any(|order| order.names_queries()) {
+                // The reports look the queries up in what DUST left: a sequence comes after them.
+                for peer in peers.iter().filter(|peer| !skipped[peer.place]) {
+                    let named = lookup_order::named_query(&log, peer.place);
+                    let read = counted.first_of_repeat(peer.place).unwrap_or(peer.place);
+                    let found = match named {
+                        None => continue,
+                        Some(Answer::Of(Taken::Query(found))) => Some(found),
+                        Some(_) => None,
+                    };
+                    if found != Some(read) {
+                        let letters = found.map(|found| records[found].seq().len());
+                        self.note_named(self.input_records + peer.place, letters);
+                    }
+                }
+            }
             self.batch_logs.push((self.starts.len(), log));
         }
         warnings
@@ -901,6 +920,9 @@ impl QueryScopes {
                 walked.untold.get_or_insert((peer.place, false));
             }
             let own_record = own == before + peer.place;
+            if own_record {
+                log.note_own_record(own, &peer.ids);
+            }
             // The record that the scope has, and the query that it is.
             let (taken, record) = match taken {
                 Some(Answer::Of(taken)) if log.read_as(taken).is_some() => {
@@ -949,8 +971,10 @@ impl QueryScopes {
                 return Dusted::No;
             }
             let own = record == before + peer.place;
-            // The archive holds the warnings of its batch.
-            let now = peer.of_several || asks.archive && own && log.warns_of(taken);
+            // The archive holds the warnings of its batch; and the batch's reports look up a
+            // `-subject` record whose id is a synonym.
+            let now = peer.of_several
+                || own && (log.decides_record(taken) || asks.archive && log.warns_of(taken));
             if !now && own && asks.masks_wait {
                 // The search masks the query's letters: DUST is not asked twice of them.
                 log.defer(Some(record), taken);
@@ -1007,6 +1031,23 @@ impl QueryScopes {
         }
         let record = log.resolved_by(&form, batch)?;
         Some(self.holder_of(start + record))
+    }
+
+    /// Whether the run's scope has resolved the Seq-id `id` to another record than the query
+    /// `holder`: that query, `None` for one that is no query or not known.
+    pub(crate) fn resolved_apart(
+        &self,
+        id: &ParsedSeqId,
+        holder: HolderRecord,
+    ) -> Option<Option<HolderRecord>> {
+        let log = (self.adding.log.as_deref())
+            .filter(|log| self.span == QueryScopeSpan::Run && log.binds())?;
+        let read = match log.resolved_to(&form_of(id)?)? {
+            Answer::Of(taken) => log.read_as(taken),
+            Answer::Untold => None,
+        };
+        let read = read.map(|query| self.holder_of(query));
+        (read != Some(holder)).then_some(read)
     }
 
     /// `dust_bound` of the id `id` to a query of the batch of the searched query `query`, which that

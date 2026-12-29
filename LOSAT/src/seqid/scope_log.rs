@@ -622,6 +622,25 @@ impl ScopeLog {
         self.copies.entry(taken).or_insert(query);
     }
 
+    /// [`Self::note_copy`] of the query `query` with the ids `ids`, where a `-subject` record of the
+    /// log is the same one (`BelievedIds::shared`): its lookup may take the query itself, and a
+    /// report before looked the record up by another id.
+    pub(crate) fn note_own_record(&mut self, query: usize, ids: &BelievedIds) {
+        if ids.shared.is_none() {
+            return;
+        }
+        let holders = form_of(&ids.best).and_then(|form| self.holders.get(&form));
+        let record = (holders.into_iter().flatten()).find_map(|&at| {
+            let peer = &self.peers[at];
+            let same = matches!(peer.taken, Taken::Record(_))
+                && peer.ids.as_ref().is_some_and(|of| of.ids == ids.ids);
+            same.then_some(peer.taken)
+        });
+        if let Some(record) = record {
+            self.note_copy(query, record);
+        }
+    }
+
     /// The query that the readers read for the record `taken`: itself, or the first of
     /// [`Self::note_copy`].
     pub(crate) fn read_as(&self, taken: Taken) -> Option<usize> {
@@ -709,6 +728,32 @@ impl ScopeLog {
                             .is_some_and(|other| id.reverse_matches(&other))
                     });
                 covered.map(|held| &held.form[..]).any(others)
+            })
+    }
+
+    /// Whether the synonyms of the record `of`, asked now, decide what the scope finds for a
+    /// `-subject` record: the id of one that no query has and that a lookup finds as another record.
+    pub(crate) fn decides_record(&self, of: Taken) -> bool {
+        let Some(peer) = self.at.get(&of).map(|&at| &self.peers[at]) else {
+            return false;
+        };
+        let decides = |held: &&Held| {
+            held.record
+                && held.query.is_none()
+                && !self.resolved.contains_key(&held.form)
+                && (self.first_id_of(&held.form))
+                    .is_some_and(|id| self.peek(id) != Some(Answer::Of(of)))
+        };
+        !peer.asked
+            && peer.forms.iter().any(|(_, form)| {
+                AccessionForm::of(form).is_some_and(|id| {
+                    (self.covered.get(&id.accession_key()).into_iter().flatten())
+                        .filter(decides)
+                        .any(|held| {
+                            AccessionForm::of(&held.form)
+                                .is_some_and(|other| id.reverse_matches(&other))
+                        })
+                })
             })
     }
 

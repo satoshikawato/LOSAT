@@ -39,7 +39,8 @@ pub(crate) struct SubjectLengths<'a> {
 /// `queries_before` is the number of queries earlier calls added (a query's reference key);
 /// `query_scopes`: the run's query scopes from the call's first query (`-parse_deflines`), by
 /// which a repeat's `@SQ` length is that of its earlier record (`RepeatQuery::first_length`:
-/// NCBI's `GetBioseqLength` of the Bioseq the scope finds for the id); `ungapped`: an `-ungapped`
+/// NCBI's `GetBioseqLength` of the Bioseq the scope finds for the id), or of the record that SAM
+/// finds by the query's accession (`QueryScopes::named_letters`); `ungapped`: an `-ungapped`
 /// search, whose Seq-align of a subject holds all its HSPs (one record per subject). A subject
 /// whose Bioseq the scope of the query finds as a query (`found`, line RG item X7-2b) is that
 /// query's Bioseq: its length (`@SQ LN:` and the clips), with `SQ` its letters, and the SAM id
@@ -152,7 +153,9 @@ pub(crate) fn add_blastn_sam<'s>(
         if queries.records[q_idx].believed().is_some() {
             query_record.id = fasta_sam_id(&queries.records[q_idx]);
         }
+        let named = query_scopes.and_then(|scopes| scopes.named_letters(q_idx));
         let length = match query_scopes.and_then(|scopes| scopes.repeat(q_idx)) {
+            _ if named.is_some() => named.unwrap_or_default(),
             Some(repeat) => repeat.first_length,
             None => queries
                 .placements

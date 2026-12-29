@@ -157,7 +157,8 @@ fn sequence_ids(subject: &crate::report::db_subject::ParsedSubject, found: bool)
 }
 
 /// `DustAsks::loaded` of the reported sequences `headers`: the scope of a batch loads one where it
-/// holds no query of its Seq-align id (`FoundShown::has_loaded`), else looks that id up alone.
+/// holds no query of its Seq-align id (`FoundShown::has_loaded`). The handle by which it finds a
+/// query is that query's, which goes with the batch's queries.
 pub(crate) fn give_loaded(
     headers: &Headers,
     seen: &crate::report::query_bioseq::FoundShown,
@@ -169,10 +170,7 @@ pub(crate) fn give_loaded(
         };
         let loaded = seen.has_loaded(ordinal);
         for id in subject.deflines().iter().flat_map(|line| &line.ids) {
-            give(
-                id,
-                loaded || id == subject.alignment_id() && seen.finds(ordinal),
-            );
+            give(id, loaded);
         }
     }
 }
@@ -235,7 +233,7 @@ impl QueryScopes {
     /// that shares an id or an accession with such a one. `believed`: the ids of each of the run's
     /// `total` input records, of which the first batch ends at `end`: a run of one batch has a log
     /// only for the warnings of its titles, where the reports title every query or a `-subject`
-    /// record has none.
+    /// record has none, and where DUST may bind the id of a record that no query has.
     pub(super) fn open_log(
         &mut self,
         asks: &DustAsks<'_>,
@@ -260,7 +258,12 @@ impl QueryScopes {
             (asks.orders.iter()).any(|order| order.titles_queries().is_some())
                 || records().any(|(_, titled)| !titled)
         };
-        if !(of_records || self.logs_from_start) || !(end < total || asks_synonyms()) {
+        let dust_binds =
+            || asks.masks.is_some() && asks.id_scope.is_some_and(|scope| scope.finds_weakly());
+        let several_batches = end < total;
+        if !(of_records || self.logs_from_start)
+            || !(several_batches || asks_synonyms() || dust_binds())
+        {
             return;
         }
         // The names that link two ids, one of them without an accession: as keys of their own.
@@ -668,20 +671,35 @@ impl QueryScopes {
             }
         };
         let before = (feed.reports.len() > 1).then(|| log.clone());
+        let mut named = Vec::new();
         let mut orders = feed.reports.iter_mut();
-        orders
-            .next()
-            .into_iter()
-            .for_each(|first| tell(first, &mut log));
+        if let Some(first) = orders.next() {
+            tell(first, &mut log);
+            named.extend(first.take_named());
+        }
         for (other, before) in orders.zip(before.iter().cycle()) {
             let mut own = before.clone();
             tell(other, &mut own);
+            named.extend(other.take_named());
             for (link, alike) in log.apart(&own) {
                 feed.apart.entry(link).or_insert(alike);
             }
         }
         let asked = log.take_asked();
         let warnings = super::dust_binds::report_warnings(&log, asked, self.program);
+        for (query, answer) in named {
+            let read = self.first_of_repeat(query).unwrap_or(query);
+            let (found, letters) = match answer {
+                Answer::Of(Taken::Query(found)) => {
+                    (Some(found), Some(self.adding.own_letter_count(found)))
+                }
+                Answer::Of(taken) => (log.read_as(taken), log.letters_of(taken)),
+                Answer::Untold => (None, None),
+            };
+            if found != Some(read) {
+                self.note_named(query, letters);
+            }
+        }
         self.adding.log = Some(log);
         warnings
     }

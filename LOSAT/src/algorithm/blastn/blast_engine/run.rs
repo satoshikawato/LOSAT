@@ -11435,6 +11435,10 @@ fn run_in_pool(
             (batch_records.input().iter()).flat_map(|record| record.warnings.iter().copied());
         asked_warnings.extend(read_warnings);
         let mut batch_title_warnings = Posts::of_lines(std::mem::take(&mut asked_warnings));
+        if let SubjectSource::Prepared(prepared) = source {
+            let believed = prepared.records.iter().map(FastaRecord::believed);
+            listing.read_first_batch(believed, batch_records.input(), args.app().name())?;
+        }
         // The reports of the batches before a batch at which the run stops (for the first batch,
         // the prologs that come with them), before the batch's messages and its error (`$ends`).
         macro_rules! write_reports_before {
@@ -12409,6 +12413,17 @@ fn run_in_pool(
             scope_asks(&args, source, scope, (&masks, &earlier_queries, &loaded)).as_ref(),
             (start, &batch_hit_lists, &batch_lengths),
         );
+        let mut sam_letters = output_formats.iter().filter_map(|format| match format {
+            BlastnOutputFormat::Sam(spec) => Some(spec.subject_as_reference && spec.sequence),
+            _ => None,
+        });
+        if let (Some(scopes), Some(letters)) = (query_scopes.as_ref(), sam_letters.next()) {
+            let letters = letters || sam_letters.any(|letters| letters);
+            if let Err(refusal) = scopes.refuse_named_queries(start..end, letters) {
+                write_refusal_warnings!();
+                return Err(refusal);
+            }
+        }
         // NCBI's `Int4` count of the batch's successful initial extensions.
         sizes.searched(batch.good_init_extends as u32 as i32);
         batching.batch_size = sizes.current();

@@ -9658,10 +9658,17 @@ pub fn refuse_weak_records(
 /// `K/kb/m79/i12d3c`, `K/kb/m82/i12d3g`). With `ArchiveQueries::Unknown` the handles are not
 /// known and such a match is refused.
 ///
+/// The scope asks those queries before the `-subject` records ([`FirstQueries`]): a record whose
+/// id one of them has is found as that query, and one that finds a query weakly is listed as it
+/// (`gb|X|` before the record `gb|X.1|` that a query is). Where the query is a `-subject` record,
+/// that record is listed; what else is found as a query is `query_batch::SubjectFinds`'.
+///
 /// The one producer of a run's listing: the run makes it once, after its `-subject` records are
-/// read and before its search, where a format writes the archive (`ArchiveListing::of_run`). Its
-/// working set is one sorted list of the records' kind keys (the records that a record's best id
-/// may find are those before it, listed as themselves, under one of its weak keys).
+/// read and before its search, where a format writes the archive (`ArchiveListing::of_run`), and
+/// again where a program that reads its batches one by one has read the first one and a record
+/// finds another (`ArchiveListing::read_first_batch`). Its working set is one sorted list of the
+/// records' kind keys (the records that a record's best id may find are those before it, listed as
+/// themselves, under one of its weak keys).
 pub fn archive_listed(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     queries: ArchiveQueries<'_>,
@@ -9699,6 +9706,9 @@ pub fn archive_listed(
         Some(held) => NameBlockers::Known(held, held.now()),
         None => NameBlockers::Unknown,
     };
+    let mut first_queries: Option<FirstQueries<'_>> = None;
+    // The records found as a query, which the scope has not read.
+    let mut unread: Vec<usize> = Vec::new();
     // The kind keys of every record with ids, each with its record, sorted: a key's records in
     // file order.
     let mut kinds: Vec<(u64, usize)> = Vec::new();
@@ -9731,17 +9741,54 @@ pub fn archive_listed(
         weak_keys_with(&ids.best, blockers, &mut weak);
         // The records read before this one (listed as themselves) that hold one of its weak keys.
         found.clear();
+        let mut finds_others = false;
         for &key in &weak {
             let from = kinds.partition_point(|&(held, _)| held < key);
             let mut holders = kinds[from..].iter().take_while(|&&(held, _)| held == key);
-            listing.finds_others |= holders.any(|&(_, held)| held != index);
+            finds_others |= holders.any(|&(_, held)| held != index);
             found.extend(
                 kinds[from..]
                     .iter()
                     .take_while(|&&(held, read)| held == key && read < index)
                     .map(|&(_, read)| read)
-                    .filter(|&read| listing.listed(read) == read),
+                    .filter(|&read| {
+                        listing.listed(read) == read && unread.binary_search(&read).is_err()
+                    }),
             );
+        }
+        listing.finds_others |= finds_others;
+        if let (true, ArchiveQueries::FirstBatch(first_batch)) = (finds_others, queries) {
+            let queries = first_queries.get_or_insert_with(|| FirstQueries::of(first_batch));
+            match queries.found(&ids.best, blockers) {
+                FirstFind::None => {}
+                FirstFind::Query(query) => {
+                    unread.push(index);
+                    // The record that the query is, whose Bioseq has the same contents.
+                    let is_query = |&record: &usize| {
+                        query.shared.is_some()
+                            && records[record].is_some_and(|ids| ids.ids == query.ids)
+                    };
+                    let holders = weak.iter().flat_map(|&key| {
+                        let from = kinds.partition_point(|&(held, _)| held < key);
+                        kinds[from..]
+                            .iter()
+                            .take_while(move |&&(held, _)| held == key)
+                            .map(|&(_, held)| held)
+                    });
+                    let mut holders = holders.filter(|&held| held != index);
+                    if let Some(record) = holders.find(is_query) {
+                        listing.others.push((index, record));
+                    }
+                    continue;
+                }
+                FirstFind::Unsure(query) => {
+                    let mut fasta = Vec::new();
+                    label::fasta(&query.best, &mut fasta);
+                    let query = String::from_utf8_lossy(&fasta).into_owned();
+                    listing.refuse(name(index), query, false);
+                    return listing;
+                }
+            }
         }
         found.sort_unstable();
         found.dedup();
@@ -9802,6 +9849,89 @@ pub enum ArchiveQueries<'q> {
     FirstBatch(&'q [crate::blastinput::fasta_reader::FastaRecord]),
 }
 
+/// The query records of the run's first batch as the lookups of the archive's listing find them
+/// (`archive_listed`).
+struct FirstQueries<'q> {
+    /// By handle (`scope_log::form_of`), the first query with it; every id of the queries that has
+    /// a handle.
+    holders: rustc_hash::FxHashMap<Vec<u8>, usize>,
+    queries: Vec<&'q crate::blastinput::fasta_reader::believed::BelievedIds>,
+    /// By kind key, sorted, the queries.
+    kinds: Vec<(u64, usize)>,
+}
+
+/// What a lookup finds among the [`FirstQueries`].
+enum FirstFind<'q> {
+    None,
+    Query(&'q crate::blastinput::fasta_reader::believed::BelievedIds),
+    /// NCBI's walk ends at one of several queries; the first of them.
+    Unsure(&'q crate::blastinput::fasta_reader::believed::BelievedIds),
+}
+
+impl<'q> FirstQueries<'q> {
+    fn of(first_batch: &'q [crate::blastinput::fasta_reader::FastaRecord]) -> Self {
+        let queries: Vec<_> = first_batch
+            .iter()
+            .filter_map(crate::blastinput::fasta_reader::FastaRecord::believed)
+            .collect();
+        let mut holders = rustc_hash::FxHashMap::default();
+        let (mut kinds, mut keys) = (Vec::new(), Vec::new());
+        for (query, ids) in queries.iter().enumerate() {
+            keys.clear();
+            for id in &ids.ids {
+                crate::seqid::relation::kind_keys(id, &mut keys);
+                if let Some(form) = crate::seqid::scope_log::form_of(id) {
+                    holders.entry(form).or_insert(query);
+                }
+            }
+            kinds.extend(keys.iter().map(|&key| (key, query)));
+        }
+        kinds.sort_unstable();
+        kinds.dedup();
+        Self {
+            holders,
+            queries,
+            kinds,
+        }
+    }
+
+    /// The query that the scope finds for `id`, by its handle, then weakly.
+    fn found(
+        &self,
+        id: &ParsedSeqId,
+        blockers: crate::seqid::relation::NameBlockers<'_>,
+    ) -> FirstFind<'q> {
+        use crate::seqid::relation::{weak_keys_with, weak_match_choice, weak_match_holds_with};
+        use crate::seqid::scope_log::form_of;
+        if let Some(&query) = form_of(id).and_then(|form| self.holders.get(&form)) {
+            return FirstFind::Query(self.queries[query]);
+        }
+        let mut keys = Vec::new();
+        weak_keys_with(id, blockers, &mut keys);
+        let mut found: Vec<usize> = Vec::new();
+        for &key in &keys {
+            let from = self.kinds.partition_point(|&(held, _)| held < key);
+            let holders = self.kinds[from..]
+                .iter()
+                .take_while(|&&(held, _)| held == key);
+            found.extend(holders.map(|&(_, query)| query));
+        }
+        found.sort_unstable();
+        found.dedup();
+        // Each handle is the first query's that has it.
+        let handles: Vec<(&ParsedSeqId, usize)> = (found.iter())
+            .flat_map(|&query| self.queries[query].ids.iter())
+            .filter(|held| weak_match_holds_with(id, held, blockers))
+            .filter_map(|held| Some((held, *self.holders.get(&form_of(held)?)?)))
+            .collect();
+        match (weak_match_choice(&handles), handles.first()) {
+            (Some(query), _) => FirstFind::Query(self.queries[query]),
+            (None, Some(&(_, query))) => FirstFind::Unsure(self.queries[query]),
+            (None, None) => FirstFind::None,
+        }
+    }
+}
+
 /// `archive_listed`'s answer for a run's `-subject` records: the records that the archive lists in
 /// another record's place (none, and nothing allocated, where each record lists itself), and its
 /// refusal, which the callers raise where they check the records (`check`), before any byte of
@@ -9810,6 +9940,8 @@ pub enum ArchiveQueries<'q> {
 pub struct ArchiveListing {
     /// Each record listed in another's place, with that record, in ascending order.
     others: Vec<(usize, usize)>,
+    /// `others` once the first batch's queries are read ([`Self::read_first_batch`]).
+    of_first_batch: std::sync::OnceLock<Vec<(usize, usize)>>,
     /// Whether a record's best id finds another record weakly, in whichever order they are read
     /// ([`Self::finds_others`]).
     finds_others: bool,
@@ -9834,6 +9966,7 @@ impl ArchiveListing {
     pub fn own() -> &'static ArchiveListing {
         static OWN: ArchiveListing = ArchiveListing {
             others: Vec::new(),
+            of_first_batch: std::sync::OnceLock::new(),
             finds_others: false,
             refusal: None,
         };
@@ -9858,20 +9991,39 @@ impl ArchiveListing {
         archive_listed(&records, queries)
     }
 
+    /// The program `program`, which makes the listing before it reads its query batches, has read
+    /// the first one, `first_batch`: the scope finds a record of the ids `believed` among those
+    /// queries first (`archive_listed`). Read once a run, and only where a record finds another.
+    pub(crate) fn read_first_batch<'r>(
+        &self,
+        believed: impl IntoIterator<
+            Item = Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>,
+        >,
+        first_batch: &[crate::blastinput::fasta_reader::FastaRecord],
+        program: &str,
+    ) -> anyhow::Result<()> {
+        if !self.finds_others || self.of_first_batch.get().is_some() {
+            return Ok(());
+        }
+        let records: Vec<_> = believed.into_iter().collect();
+        let listing = archive_listed(&records, ArchiveQueries::FirstBatch(first_batch));
+        listing.check(program)?;
+        self.of_first_batch.get_or_init(|| listing.others);
+        Ok(())
+    }
+
     /// The record that the archive lists in the place of record `index`.
     pub fn listed(&self, index: usize) -> usize {
-        match self
-            .others
-            .binary_search_by_key(&index, |&(record, _)| record)
-        {
-            Ok(at) => self.others[at].1,
+        let others = self.others();
+        match others.binary_search_by_key(&index, |&(record, _)| record) {
+            Ok(at) => others[at].1,
             Err(_) => index,
         }
     }
 
     /// The records listed in another's place, each with that record, in ascending order.
     pub fn others(&self) -> &[(usize, usize)] {
-        &self.others
+        self.of_first_batch.get().unwrap_or(&self.others)
     }
 
     /// Whether the archive's lookups resolve an id by which NCBI's scope may find several of the
@@ -9883,7 +10035,7 @@ impl ArchiveListing {
 
     /// Whether the archive lists each record as itself, without a refusal (`own`'s answer).
     pub fn lists_own(&self) -> bool {
-        self.others.is_empty() && self.refusal.is_none()
+        self.others().is_empty() && self.refusal.is_none()
     }
 
     /// The refusal of the records, in the words of the running application `program`.

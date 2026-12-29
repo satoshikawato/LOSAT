@@ -555,6 +555,9 @@ impl BatchCount {
             } if !skipped => first,
             _ => own,
         };
+        // A record that the range skips is not read by its ids: one that by their own keys is an
+        // earlier record's repeat is what a lookup of the scope meets, as that one's is.
+        let key_repeat = matches!(by_key, Meets::Repeat { first: Some(_) });
         let by_key = self.by_key(believed, by_key, record);
         let batch = &mut self.batch;
         let other_form = if batch.unexplained {
@@ -580,7 +583,8 @@ impl BatchCount {
                 Ok(other_form) => other_form,
                 Err(error) => {
                     // `duplicate_id` stopped at the id it refuses: the record's other keys.
-                    let repeat = matches!(meets, Meets::Repeat { first: Some(_) });
+                    let repeat =
+                        matches!(meets, Meets::Repeat { first: Some(_) }) || skipped && key_repeat;
                     // A skipped record's (`-query_loc`) repeat of one earlier record is no refusal
                     // (decision KB-B52-R1): NCBI's reader adds it to the scope and throws for
                     // its range before counting or setting it up (`blast_fasta_input.cpp:395`,
@@ -2859,6 +2863,10 @@ pub(crate) struct QueryScopes {
     /// With `QueryScopeSpan::Batch`: the log of each scope in which BLASTN's DUST bound an id, by
     /// the scope's number (`bind_dusted`); empty in every other run.
     batch_logs: Vec<(usize, Box<crate::seqid::scope_log::ScopeLog>)>,
+    /// The queries that SAM looks up by their accession, not by their Seq-loc id, and finds as
+    /// another record than the one that their batch reads (`report::lookup_order::named_query`), by
+    /// input record, each with that record's letters (`None`: not known); empty in every other run.
+    named_queries: Vec<(usize, Option<usize>)>,
     /// What the log of the run's scope is fed with (`scope_feed::LogFeed`), once it follows the
     /// batches.
     log_feed: Option<Box<scope_feed::LogFeed>>,
@@ -4108,6 +4116,7 @@ impl QueryScopes {
             after_calls: false,
             repeats: Vec::new(),
             batch_logs: Vec::new(),
+            named_queries: Vec::new(),
             log_feed: None,
             whole_run_shares: None,
             logs_from_start: false,
@@ -5478,6 +5487,52 @@ impl QueryScopes {
         }
     }
 
+    /// Notes that SAM finds the query of the input record `record` as another record of `letters`
+    /// letters (`named_queries`).
+    fn note_named(&mut self, record: usize, letters: Option<usize>) {
+        if self
+            .named_queries
+            .last()
+            .is_none_or(|&(last, _)| last < record)
+        {
+            self.named_queries.push((record, letters));
+        }
+    }
+
+    /// The letters of the record that SAM finds for the searched query `query` by its accession,
+    /// where it is not the record that the query's batch reads (`named_queries`).
+    fn named_letters(&self, query: usize) -> Option<Option<usize>> {
+        if self.named_queries.is_empty() {
+            return None;
+        }
+        let record = self.item_of(HolderRecord::Searched(query));
+        let at = (self.named_queries).binary_search_by_key(&record, |&(named, _)| named);
+        Some(self.named_queries[at.ok()?].1)
+    }
+
+    /// LOSAT's refusal of a batch with the searched queries `queries` whose reports are SAM, of a
+    /// query that SAM finds as another record (`named_queries`) whose letters it writes
+    /// (`writes_letters`), or whose length LOSAT does not know.
+    pub(crate) fn refuse_named_queries(
+        &self,
+        queries: std::ops::Range<usize>,
+        writes_letters: bool,
+    ) -> anyhow::Result<()> {
+        if self.named_queries.is_empty() {
+            return Ok(());
+        }
+        let refused =
+            |query| (self.named_letters(query)).is_some_and(|of| writes_letters || of.is_none());
+        anyhow::ensure!(
+            !queries.into_iter().any(refused),
+            "a query record has the accession of another record of its scope under -parse_deflines, by \
+             which SAM (outfmt 17) looks it up (NCBI BLAST+ writes the other record's length and with \
+             SQ its letters); this is not supported by LOSAT's {}",
+            self.name
+        );
+        Ok(())
+    }
+
     /// The input record of the query `holder` (`holder_of`).
     fn item_of(&self, holder: HolderRecord) -> usize {
         let query = match holder {
@@ -5992,6 +6047,11 @@ impl<'a> QueryScopesFrom<'a> {
                 empty_database,
             )
         }
+    }
+
+    /// `QueryScopes::named_letters` of the call's query `query`, where they are known.
+    pub(crate) fn named_letters(&self, query: usize) -> Option<usize> {
+        self.scopes.named_letters(self.first + query)?
     }
 
     /// `QueryScopes::repeat` of the call's query `query`.

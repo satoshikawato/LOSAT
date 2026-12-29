@@ -230,6 +230,8 @@ pub(crate) struct Reports {
     held: Vec<QueryResult>,
     /// Whether the run's archive looked the records up.
     archived: bool,
+    /// What SAM's lookup of each query by another id than its Seq-loc's found ([`named_query`]).
+    named: Vec<(usize, Answer)>,
 }
 
 impl Reports {
@@ -238,7 +240,14 @@ impl Reports {
             lookups,
             held: Vec::new(),
             archived: false,
+            named: Vec::new(),
         }
+    }
+
+    /// The queries that SAM looked up by another id than their Seq-loc's since the last call, each
+    /// with what it found.
+    pub(crate) fn take_named(&mut self) -> Vec<(usize, Answer)> {
+        std::mem::take(&mut self.named)
     }
 
     pub(crate) fn lookups(&self) -> Lookups {
@@ -304,6 +313,8 @@ impl Reports {
                 }
             }
             Order::Sam if result.aligned => {
+                let named = named_query(log, result.query);
+                self.named.extend(named.map(|found| (result.query, found)));
                 look_up_named(log, Taken::Query(result.query));
                 for hit in result.hits.iter().filter(|hit| hit.reported) {
                     load(log, hit.subject, ids);
@@ -472,19 +483,32 @@ fn look_up_query(log: &mut ScopeLog, query: usize) -> Option<Answer> {
 /// SAM's lookup of the record `of`: by its accession with a version, of the ids of the record that
 /// its Seq-loc or Seq-align id finds then.
 fn look_up_named(log: &mut ScopeLog, of: Taken) {
-    let Some(best) = best_id(log, of) else {
-        return;
-    };
+    if let Some(named) = sam_name(log, of) {
+        log.look_up(&named);
+    }
+}
+
+/// The id by which SAM names and looks up the record `of` ([`look_up_named`]).
+fn sam_name(log: &ScopeLog, of: Taken) -> Option<ParsedSeqId> {
+    let best = best_id(log, of)?;
     let found = match log.peek(&best) {
         Some(Answer::Of(found)) => found,
         _ => of,
     };
-    let named = log
-        .ids_of(found)
-        .map(|ids| crate::report::db_subject::forced_accession(&best, &ids.ids).clone());
-    if let Some(named) = named {
-        log.look_up(&named);
+    let ids = &log.ids_of(found)?.ids;
+    Some(crate::report::db_subject::forced_accession(&best, ids).clone())
+}
+
+/// What SAM's lookup of the query `query` by its accession with a version finds, whose length it
+/// writes for the query, where the query's Seq-loc id is another one (a GI): a synonym of another
+/// record, or an id of that record itself.
+pub(crate) fn named_query(log: &ScopeLog, query: usize) -> Option<Answer> {
+    let of = Taken::Query(query);
+    let named = sam_name(log, of)?;
+    if best_id(log, of).as_ref() == Some(&named) {
+        return None;
     }
+    log.peek(&named)
 }
 
 #[cfg(test)]

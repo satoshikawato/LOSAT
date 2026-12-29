@@ -5622,8 +5622,12 @@ fn run_batch_loop(
         // report of the batch's first query (`QueryWarnings`). Skipped records are read too.
         // NCBI's posts of the bytes replaced in the batch's search strategy request follow them
         // (below), so every error of the batch writes both.
-        let read_warnings = (query_runs.input_records[input_start..input_end].iter())
-            .flat_map(|record| record.warnings.iter().copied());
+        let batch_input = &query_runs.input_records[input_start..input_end];
+        if let ShownSubjects::Fasta { records, .. } = &subjects.shown {
+            let believed = records.iter().map(FastaRecord::believed);
+            (reports.listing).read_first_batch(believed, batch_input, args.app().name())?;
+        }
+        let read_warnings = (batch_input.iter()).flat_map(|record| record.warnings.iter().copied());
         asked_warnings.extend(read_warnings);
         let mut batch_warnings = Posts::of_lines(std::mem::take(&mut asked_warnings));
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-152

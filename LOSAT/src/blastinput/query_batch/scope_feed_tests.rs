@@ -713,7 +713,7 @@ fn a_query_counts_the_letters_of_the_record_that_its_id_is_resolved_to() {
     let other = untitled("gb|KCW88888.1|KCNA", 50, &[]);
     let run = |length, batch_size| {
         let queries = [
-            titled("gb|KCW55555|", 100, &[0]),
+            titled("gb|KCW55555|", 160, &[0]),
             record.clone(),
             titled("gb|KCW99999.2|", length, &[0]),
             titled("gb|KCW88888|", 20, &[1]),

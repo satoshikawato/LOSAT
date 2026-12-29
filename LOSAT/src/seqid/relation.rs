@@ -2444,6 +2444,14 @@ impl QueryFinds<'_> {
         }
     }
 
+    /// [`QueryIndex::display_found_beside_weak`]; `false` of the keys alone, which number no query.
+    pub(crate) fn display_found_beside_weak(self, keys: &ReportedKeys) -> bool {
+        match self {
+            QueryFinds::Keys(_) => false,
+            QueryFinds::Index(index) => index.display_found_beside_weak(keys),
+        }
+    }
+
     /// [`QueryFinds::found`] without the queries that have the Seq-align id itself: what the scope
     /// finds weakly, which the query of that id hides there.
     pub(crate) fn found_weakly(self, keys: &ReportedKeys) -> Option<Found> {
@@ -2720,10 +2728,19 @@ impl QueryIndex {
     /// it has none. Unless the one query holds the id's own handle, NCBI's walk of the matching
     /// handles decides between them ([`Self::first_added`]).
     pub(crate) fn found_beside_weak(&self, keys: &ReportedKeys) -> bool {
-        let (Some(Finds::One(own)), false) = self.shown.finds_keys(&keys.own, &[]) else {
+        self.beside_weak(&keys.own, &keys.weak)
+    }
+
+    /// [`Self::found_beside_weak`] of [`Self::display_found`].
+    pub(crate) fn display_found_beside_weak(&self, keys: &ReportedKeys) -> bool {
+        self.beside_weak(&keys.display, &keys.display_weak)
+    }
+
+    fn beside_weak(&self, own: &[u64], weak: &[u64]) -> bool {
+        let (Some(Finds::One(own)), false) = self.shown.finds_keys(own, &[]) else {
             return false;
         };
-        match self.shown.finds_keys(&[], &keys.weak).0 {
+        match self.shown.finds_keys(&[], weak).0 {
             Some(Finds::One(weak)) => weak != own,
             Some(Finds::Several) => true,
             None => false,

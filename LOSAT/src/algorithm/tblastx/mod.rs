@@ -49,6 +49,9 @@ mod ungapped_hit_sort;
 // Diagnostic (LOSAT_TIMING): the stage times of the two linking calls of a subject. No NCBI
 // counterpart; it computes no value the search reads.
 mod x_link_timing;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:521-553 (`BLAST_TranslateCompressedSequence`): the
+// codons of a 2-bit subject from its packed bytes, for TBLASTN and TBLASTX.
+pub(crate) mod x_packed_translate;
 // EXPERIMENT (LOSAT_X_TBXRPTPAR): the report stage on the search's pool.
 mod x_rpt_par;
 // EXPERIMENT (LOSAT_X_TBXSCANBF): the lookup scan without a branch on the presence vector.

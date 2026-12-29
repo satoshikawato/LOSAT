@@ -486,3 +486,108 @@ fn windows_of_the_subjects_of_a_loop_run_on_its_threads() {
         );
     }
 }
+
+/// LOSAT_X_TBXPACKXLATE: the frames that the windows make of 2-bit bases from their bytes, and
+/// from their letters (`=0`), are those of the one pass over the letters: every field of every
+/// frame.
+fn assert_packed_frames(
+    packed: &[u8],
+    len: usize,
+    window: usize,
+    code: &GeneticCode,
+    pool: &SearchPool<'_>,
+) {
+    let view = PackedRef::x_stored(packed, len, &[]);
+    let bases = &mut |from: usize, out: &mut [u8]| view.bases_into(from, out);
+    let expected = x_frames_in_windows(len, X_FRAME_WINDOW, bases, code);
+    for direct in [true, false] {
+        let what = format!(
+            "len {len} of {} bytes, window {window}, code {}, direct {direct}",
+            packed.len(),
+            code.id()
+        );
+        let got = x_frames_on_pool(len, window, &XStoredBases { view, direct }, code, pool);
+        assert_eq!(got.len(), expected.len(), "{what}");
+        for (g, e) in got.iter().zip(&expected) {
+            assert_eq!(
+                (g.frame, &g.aa_seq, g.aa_len, g.orig_len),
+                (e.frame, &e.aa_seq, e.aa_len, e.orig_len),
+                "{what}"
+            );
+            assert!(
+                g.aa_seq_nomask.is_none() && g.seg_masks.is_empty(),
+                "{what}"
+            );
+        }
+    }
+}
+
+/// LOSAT_X_TBXPACKXLATE: `assert_packed_frames` for every genetic code with every length up to 400
+/// bases and the lengths around the steps of the loops (24, 48 and 96 bases) in windows of 12, 60 and
+/// 96 codon starts, and for codes 1, 4 and 11 around one and two windows of `X_FRAME_WINDOW`; of
+/// random bytes that end with the last base or go on after it, on a pool of one and of four threads.
+#[test]
+fn packed_windows_give_the_frames_of_the_letters() {
+    let mut state = 11u64;
+    let mut bytes = |count: usize| -> Vec<u8> {
+        (0..count)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (state >> 33) as u8
+            })
+            .collect()
+    };
+    let mut lengths: Vec<usize> = (0..=400).collect();
+    for step in [24usize, 48, 96] {
+        lengths.extend((5..=12).flat_map(|k| k * step - 3..=k * step + 3));
+    }
+    lengths.sort_unstable();
+    lengths.dedup();
+    let mut subject = |len: usize, after: usize| (bytes(len.div_ceil(4) + after), len);
+    let short: Vec<(Vec<u8>, usize)> = lengths
+        .iter()
+        .flat_map(|&len| [0, 40].map(|after| (len, after)))
+        .map(|(len, after)| subject(len, after))
+        .collect();
+    let long: Vec<(Vec<u8>, usize)> = [X_FRAME_WINDOW, 2 * X_FRAME_WINDOW]
+        .into_iter()
+        .flat_map(|len| len - 3..=len + 5)
+        .map(|len| subject(len, len % 2 * 9))
+        .collect();
+    let codes: Vec<GeneticCode> = (0..=u8::MAX)
+        .filter_map(|id| GeneticCode::try_from_id(id).ok())
+        .collect();
+    assert_eq!(codes.len(), 27);
+    let run = |pool: &SearchPool<'_>| {
+        for code in &codes {
+            for (i, (packed, len)) in short.iter().enumerate() {
+                assert_packed_frames(packed, *len, [12, 60, 96][i % 3], code, pool);
+            }
+        }
+        for id in [1, 4, 11] {
+            for (packed, len) in &long {
+                let code = GeneticCode::from_id(id);
+                assert_packed_frames(packed, *len, X_FRAME_WINDOW, &code, pool);
+            }
+        }
+    };
+    run(&SearchPool::x_serial());
+    #[cfg(feature = "parallel")]
+    crate::utils::threading::with_search_pool(4, "tblastx", |pool| {
+        run(pool);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A window of packed bases that does not start at a byte and at class 0 is refused.
+#[test]
+#[should_panic(expected = "a window of packed bases starts at a byte")]
+fn a_packed_window_is_a_multiple_of_twelve() {
+    let view = PackedRef::x_stored(&[0x1b; 8], 32, &[]);
+    let bases = XStoredBases { view, direct: true };
+    let code = GeneticCode::from_id(1);
+    x_frames_on_pool(32, 8, &bases, &code, &SearchPool::x_serial());
+}

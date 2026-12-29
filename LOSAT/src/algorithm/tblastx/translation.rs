@@ -10,7 +10,11 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::constants::SENTINEL_BYTE;
+use super::x_packed_translate::{
+    x_code_tables, x_count_codons, x_phase_residues, x_xlate_simd, XCodonTables,
+};
 use super::x_work_board::XBoard;
+use crate::sequence::packed_subject::PackedRef;
 use crate::sequence::shared_letters::SharedLetters;
 use crate::utils::genetic_code::{complement, revcomp, GeneticCode};
 use crate::utils::matrix::aa_char_to_ncbistdaa;
@@ -374,6 +378,62 @@ pub(crate) fn x_subject_frames(
     }
 }
 
+// No NCBI counterpart: reads the LOSAT_X_TBXPACKXLATE variable once; it does not change any value
+// NCBI computes.
+/// EXPERIMENT (LOSAT_X_TBXPACKXLATE): a switch of the strict set (`utils/xswitch.rs`): on unless it
+/// is `0`.
+fn x_pack_xlate() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXPACKXLATE"))
+}
+
+/// The bases of a subject held as 2-bit codes (a record packed as read, a sequence of a database),
+/// for the windows of `x_frames_on_pool`: `direct` (LOSAT_X_TBXPACKXLATE) translates its bytes, else
+/// their letters are made first.
+struct XStoredBases<'a> {
+    view: PackedRef<'a>,
+    direct: bool,
+}
+
+impl XWindowLetters for XStoredBases<'_> {
+    type Start = ();
+
+    fn start(&self, _: usize) {}
+
+    fn fill(&self, (): (), from: usize, out: &mut [u8]) {
+        self.view.bases_into(from, out);
+    }
+
+    fn packed(&self) -> Option<&[u8]> {
+        self.direct.then(|| self.view.packed())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1071-1074,1080-1090
+// NCBI translates the 2-bit subject of the preliminary stage from its compressed bytes.
+/// The frames `generate_frames` makes of the bases of `view` (`PackedRef::bases_into`):
+/// `x_subject_frames` of a subject held as 2-bit codes. EXPERIMENT (LOSAT_X_TBXPACKXLATE, on unless
+/// it is `0`): the windows are translated from its bytes, without their letters.
+pub(crate) fn x_stored_frames(
+    view: PackedRef<'_>,
+    table: &GeneticCode,
+    pool: &SearchPool<'_>,
+) -> Vec<OwnedFrame> {
+    if x_frame_par() {
+        let bases = XStoredBases {
+            view,
+            direct: x_pack_xlate(),
+        };
+        x_frames_on_pool(view.len(), X_FRAME_WINDOW, &bases, table, pool)
+    } else {
+        x_generate_frames_in_windows(
+            view.len(),
+            &mut |from, out| view.bases_into(from, out),
+            table,
+        )
+    }
+}
+
 /// The board of the search whose subject this thread searches (LOSAT_X_TBXBOARD, `x_work_board.rs`:
 /// native searches with threads); none inside an item of a board, which makes no set of its own.
 fn x_board<'a>() -> Option<&'a XBoard> {
@@ -475,6 +535,23 @@ pub(crate) trait XWindowLetters: Sync {
     /// codon starts and the two letters after the last of them. Called on the thread that took the
     /// window, in any order.
     fn fill(&self, start: Self::Start, from: usize, out: &mut [u8]);
+
+    /// The letters as 2-bit codes, four a byte from the high bits (`PackedRef::packed`), where they
+    /// are held so and all are A, C, G or T: the windows are then translated from these bytes, and
+    /// `fill` is not called.
+    fn packed(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+/// What the windows of `x_frames_on_pool` are translated with.
+enum XWindowTables<'a> {
+    /// The letters that `XWindowLetters::fill` writes: the residues of the code and the words of the
+    /// letters.
+    Letters(&'a [u8; 4096], &'static XCodonWords),
+    /// The bytes of `XWindowLetters::packed`: the codon tables of the code and whether the vector
+    /// loops run.
+    Packed(&'a [u8], &'static XCodonTables, bool),
 }
 
 impl<F: Fn(usize, &mut [u8]) + Sync + ?Sized> XWindowLetters for F {
@@ -494,7 +571,9 @@ impl<F: Fn(usize, &mut [u8]) + Sync + ?Sized> XWindowLetters for F {
 /// (len - 3 - q) % 3 come before them (index (len - 3 - q) / 3). The windows run on the threads of
 /// `pool` (`x_each_on_pool`), each item taking the next one (`XCodonsLeft`); each fills its letters
 /// (`XWindowLetters::fill` from `w * window`) in a buffer that its thread keeps for the next
-/// window. The frames are those of `x_generate_frames_in_windows` (the same residues at the same
+/// window, or reads its codons from the subject's 2-bit bytes (`XWindowLetters::packed`; a window
+/// is then a multiple of 12, so that each starts at the first base of a byte and at class 0). The
+/// frames are those of `x_generate_frames_in_windows` (the same residues at the same
 /// indices, the same lengths and sentinels), whichever thread translates which window and in which
 /// order: one form for every subject, at every thread count.
 pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
@@ -537,9 +616,17 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
             residues[(len - 3 - r) % 3].1 = &mut frame.aa_seq[1..1 + frame.aa_len];
         }
         let left = std::sync::Mutex::new(XCodonsLeft { from: 0, residues });
-        let of_code = x_codon_residues(table);
-        let of_code: &[u8; 4096] = &of_code;
-        let words = x_codon_words();
+        let of_code;
+        let tables = match window_letters.packed() {
+            Some(packed) => {
+                assert_eq!(window % 12, 0, "a window of packed bases starts at a byte");
+                XWindowTables::Packed(packed, x_code_tables(table), x_xlate_simd())
+            }
+            None => {
+                of_code = x_codon_residues(table);
+                XWindowTables::Letters(&of_code, x_codon_words())
+            }
+        };
         // Every item takes the next window, whatever its own number.
         let run = |_: usize| {
             let (from, to, mut out, start) = {
@@ -547,6 +634,22 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
                 let to = (left.from + window).min(starts);
                 let (from, out) = left.take(to);
                 (from, to, out, window_letters.start(from / window))
+            };
+            let (of_code, words) = match tables {
+                XWindowTables::Letters(of_code, words) => (of_code, words),
+                XWindowTables::Packed(packed, tables, simd) => {
+                    // Every byte from the window's first on: the kernel's loads end with them.
+                    let packed = &packed[from / 4..];
+                    let (mut vector, mut all) = (0, 0);
+                    for (f, (forward, reverse)) in out.iter_mut().enumerate() {
+                        if !forward.is_empty() {
+                            vector += x_translate_packed(packed, f, forward, reverse, tables, simd);
+                            all += forward.len();
+                        }
+                    }
+                    x_count_codons(vector, all);
+                    return;
+                }
             };
             X_WINDOW_LETTERS.with(|kept| {
                 let mut letters = kept.take();
@@ -608,6 +711,22 @@ fn x_translate_codons(
         *out_f = residues[(word & 0xfff) as usize];
         *out_r = residues[(word >> 16 & 0xfff) as usize];
     }
+}
+
+// No NCBI counterpart for the attribute: a call of its own on wasm32, as `x_translate_codons`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:521-553
+/// Translates the codons at bases `class`, `class + 3`, ... of `packed` into `forward`, ascending,
+/// and their reverse complements into `reverse`, descending; returns those the vector loop read.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn x_translate_packed(
+    packed: &[u8],
+    class: usize,
+    forward: &mut [u8],
+    reverse: &mut [u8],
+    tables: &XCodonTables,
+    simd: bool,
+) -> usize {
+    x_phase_residues(packed, class, forward.len(), tables, forward, reverse, simd)
 }
 
 // No NCBI counterpart: counters for LOSAT_X_STATS that tell how a subject's frames were made

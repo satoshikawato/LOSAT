@@ -47,6 +47,19 @@ one). The package carries each module compressed with gzip, and the URLs are
 production build, for one, copies both files and the three worker modules of the host into its output.
 `loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and
 Edge 80, Firefox 113 and Safari 16.4 or later) and checks the module's SHA-256 before it runs it.
+When the download gives no data for 30 seconds, or its connection breaks or ends before the end of the file,
+`loadReactor` asks for the rest of the file (with a `Range` request; the whole file where the server has no
+ranges), until three requests in a row have brought nothing new. After the first such request the next one
+starts no earlier than 2 seconds after its start, and after the second no earlier than 8 seconds. Then it
+fails with an `UnavailableError` that names the file. After an HTTP error status it asks once more, past the
+browser's HTTP cache, which may have kept the error, and fails when that is refused too.
+
+While a download takes longer than a second, `loadReactor(asset, { onProgress })` says how many bytes came
+(`bytes`, also 0), how many the file has where the server says so (`total`), and
+`askedAgain` while the file was asked again and nothing came since. A run that waits for the download says
+the same to the `onDownload` of `engine.run` (its fourth argument) and of `engine.runTool` (an option). The
+`onDownload(module, progress)` option of `WasmEngine` says it for each module, whatever waits for it, and
+gives `undefined` once the module is loaded or could not be.
 
 Serve the files as stored: with any type (`application/gzip` or `application/octet-stream`, for
 example) and without `Content-Encoding`.

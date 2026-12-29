@@ -4307,7 +4307,7 @@ fn check_found_queries(
         std::ops::Range<usize>,
     ),
     ordered: &[super::TblastxHsp],
-    prefetch_format: crate::algorithm::common::database::PrefetchFormat,
+    loads_format: crate::algorithm::common::database::PrefetchFormat,
 ) -> Result<Option<anyhow::Error>> {
     let query_scopes = reports.query_scopes.borrow();
     let scopes = query_scopes.as_ref();
@@ -4421,6 +4421,7 @@ fn check_found_queries(
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
+        domain: &crate::report::query_bioseq::no_domain,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,
     // then the rows of these formats.
@@ -4456,7 +4457,7 @@ fn check_found_queries(
             }),
             database.oid_map(),
             &queries,
-            super::super::database::parsed_shown(&formats, prefetch_format, reports.prefetch_limit),
+            super::super::database::parsed_shown(&formats, loads_format, reports.prefetch_limit),
             &mut reports.seen.borrow_mut(),
             &run,
             database.program,
@@ -5686,6 +5687,7 @@ fn run_batch_loop(
         }
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
             let ordered = batch.hits.as_slice();
+            let loads_format = super::super::database::loads_format(&outputs.formats);
             // The refusals made now (`-parse_deflines` ids, `qseq` past the found query) come
             // after the reports of the batches before (`refused!`, D-SO-5); a generated id's is
             // held until after the batch's prefetch (`found_refusal`, below).
@@ -5715,7 +5717,7 @@ fn run_batch_loop(
                     input_start..input_end,
                 ),
                 ordered,
-                prefetch_format,
+                loads_format,
             ));
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report
@@ -5775,6 +5777,11 @@ fn run_batch_loop(
                         }
                     }
                 }};
+            }
+            if !run_loads.ended() {
+                let batch = (&outputs.formats[..], start..end);
+                let scope = || batch_scope(input_start..input_end);
+                refused!(reports.refuse_later_stop(database, batch, ordered, &scope));
             }
             if prefetches && !run_loads.ended() && (taxdb_found || database.parsed_seqids()) {
                 if let Err(error) = (|| -> Result<()> {
@@ -6265,6 +6272,33 @@ struct BatchReports<'a> {
 }
 
 impl BatchReports<'_> {
+    /// LOSAT's refusal of the batch of the searched queries `span`, whose reported hits are
+    /// `ordered`, where a later format of `formats` stops at its prefetch and the first goes on
+    /// (`database::refuse_later_stop`); `scope` makes the batch's query records.
+    fn refuse_later_stop(
+        &self,
+        database: &super::super::database::TblastxDatabase,
+        (formats, span): (
+            &[crate::api::local_blast::FormatOutput<'_>],
+            std::ops::Range<usize>,
+        ),
+        ordered: &[super::TblastxHsp],
+        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+    ) -> Result<()> {
+        if formats.len() < 2 {
+            return Ok(());
+        }
+        let seen = self.seen.borrow();
+        super::super::database::refuse_later_stop(
+            database,
+            (formats, self.prefetch_limit),
+            ordered,
+            &self.titles.borrow(),
+            &crate::algorithm::common::database::PrefetchQueries::new(span.start, None, scope)
+                .finding(seen.numbered_from(0), span),
+        )
+    }
+
     /// Notes the finds of the batch just resolved whose found query's Bioseq the archive writes
     /// (`SubjectFinds::archived`, `archived`).
     fn note_archived(&self, finds: &crate::blastinput::query_batch::SubjectFinds) {
@@ -6398,11 +6432,11 @@ impl BatchReports<'_> {
                     .iter()
                     .map(|format| report::output_format(format.outfmt))
                     .collect();
-                // The first format, whose prefetch the batches ask (`database::prefetch_format`).
-                let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
+                // The format whose prefetch the reports' loads take (`database::loads_format`).
+                let loads_format = super::super::database::loads_format(&outputs.formats);
                 let shown = super::super::database::parsed_shown(
                     &formats,
-                    prefetch_format,
+                    loads_format,
                     self.prefetch_limit,
                 );
                 // The queries of each batch (`done.spans`, in the numbering of `hits`), whose
@@ -6432,7 +6466,7 @@ impl BatchReports<'_> {
                         &self.lengths.borrow(),
                         *stream,
                     ),
-                    (shown, prefetch_format, &found_writers(&formats, false)),
+                    (shown, loads_format, &found_writers(&formats, false)),
                     (
                         super::super::database::after_throw(
                             outputs.formats.iter().map(|format| format.outfmt),

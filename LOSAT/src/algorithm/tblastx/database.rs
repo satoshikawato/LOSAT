@@ -869,6 +869,35 @@ pub(crate) fn batch_prefetch(
     )
 }
 
+/// LOSAT's refusal of the query batch whose reported hits are `ordered` where the prefetch of a
+/// later format of the call's `formats` (`shared::FormatBatches::later_prefetch`: outfmt 6 after
+/// 8), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`, stops that format's run alone
+/// (`shared::batch_stops`), not the first format's (`shared::later_stop_refusal`).
+pub(crate) fn refuse_later_stop(
+    database: &TblastxDatabase,
+    (formats, limit): (&[crate::api::local_blast::FormatOutput<'_>], Option<i32>),
+    ordered: &[TblastxHsp],
+    titles: &DatabaseTitles,
+    queries: &shared::PrefetchQueries<'_>,
+) -> Result<()> {
+    let prefetches = formats
+        .iter()
+        .map(|format| super::report::output_format(format.outfmt).prefetch_format());
+    let Some(later) = shared::FormatBatches::later_prefetch(prefetches, limit) else {
+        return Ok(());
+    };
+    if !later.runs_at(limit, seq_aligns_of(ordered))
+        || !shared::batch_stops(&database.db, prefetch_subjects(ordered, titles), queries)
+    {
+        return Ok(());
+    }
+    Err(shared::later_stop_refusal(
+        prefetch_subjects(ordered, titles).map(|subject| (subject.ordinal, subject.parsed)),
+        |ordinal| database.db.oid(ordinal),
+        database.program,
+    ))
+}
+
 /// The run's record of the sequences that NCBI's BLAST database data loader loaded for a query
 /// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded_with`;
 /// [`loaded_subjects`] of the batch alone, `format` and `rows`: the first format's, `limit`: the
@@ -1345,6 +1374,20 @@ pub(crate) fn prefetch_format(
     )
 }
 
+/// The format of `formats` whose prefetch the walk of the reports' loads takes
+/// ([`reported_subjects`], [`parsed_shown`]): the first that reads the subjects
+/// (`shared::FormatBatches::loads_index`: not outfmt 8, 9, 11 or 12, which NCBI writes without the
+/// prefetch), as [`prefetch_format`] gives it.
+pub(crate) fn loads_format(
+    formats: &[crate::api::local_blast::FormatOutput<'_>],
+) -> shared::PrefetchFormat {
+    let index = shared::FormatBatches::loads_index(
+        (formats.iter())
+            .map(|format| super::report::output_format(format.outfmt).prefetch_format()),
+    );
+    prefetch_format(&formats[index..])
+}
+
 /// Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of their
 /// titles (`common::database::TitleReads::Prefetched`, `batch_title_parts`), for the reports
 /// `formats` at the run's `PRE_FETCH_SEQS_LIMIT` `limit` ([`parsed_shown`]).
@@ -1356,7 +1399,7 @@ pub(crate) fn titles_prefetched(
         .iter()
         .map(|format| super::report::output_format(format.outfmt))
         .collect();
-    parsed_shown(&shown, prefetch_format(formats), limit).titles == shared::TitleReads::Prefetched
+    parsed_shown(&shown, loads_format(formats), limit).titles == shared::TitleReads::Prefetched
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
@@ -1401,9 +1444,9 @@ pub(crate) fn batches_prefetch(
 
 /// What the reports `formats` show of a reported sequence with parsed Seq-ids
 /// (`reported_subjects`, the batches' refusal of a subject with the id of a query): the batches
-/// prefetch the subjects for the first format, as NCBI's prefetch asks it (`prefetch_format`), at
-/// the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`shared::prefetch_seqs_limit`, read once by the run:
-/// review 3 of line RG-KB item 9b-2, R3-L2).
+/// prefetch the subjects for the format of the reports' loads (`prefetch_format`,
+/// [`loads_format`]), at the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`shared::prefetch_seqs_limit`,
+/// read once by the run: review 3 of line RG-KB item 9b-2, R3-L2).
 pub(crate) fn parsed_shown(
     formats: &[super::report::TblastxOutputFormat],
     prefetch_format: shared::PrefetchFormat,
@@ -1435,15 +1478,18 @@ pub(crate) fn parsed_shown(
             crate::report::tabular::PrintedIds::default(),
             |words, format| words.or(format.printed_ids()),
         ),
-        prefetched: formats
-            .first()
-            .is_some_and(|format| format.prefetches_subjects(limit))
+        prefetched: !formats.is_empty()
+            && shared::prefetches_subjects_at(Some(prefetch_format), limit)
             && !shared::prefetch_always_off_at(prefetch_format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastx,
             formats
                 .iter()
                 .map(|format| format.report_format().map_or(-1, |format| format as i32)),
+            limit,
+        ),
+        scopes_apart: shared::FormatBatches::scopes_apart(
+            formats.iter().map(|format| format.prefetch_format()),
             limit,
         ),
     }
@@ -1545,7 +1591,8 @@ fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
 /// `lengths`, `read_reported_lengths`; a holder that the call's batches do not report from
 /// `stream`, `written_letters`) are kept for the reports. A reported sequence whose stored title LOSAT does not
 /// report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports
-/// `shown` (with the first format `format`, whose prefetch the batches ask) do not write as NCBI (`common::database::check_reported_parsed`, and with
+/// `shown` (with the format `format`, whose prefetch the reports' loads take, [`loads_format`]) do
+/// not write as NCBI (`common::database::check_reported_parsed`, and with
 /// `shown.joined` `check_joined_hits`; where only the prefetch reads a subject, a batch whose
 /// prefetch is on reports it, `batches_prefetch` of the hits' `queries` queries and the queries of
 /// each batch `spans`; `after`: what the formats do after a subject whose lookup throws and how
@@ -1555,7 +1602,8 @@ fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
 /// number of queries; `writers`: the reports as line RG item X7 sorts them,
 /// `shared::ShownHolders`). Where each batch's reports are a call of their own, the call's batch is
 /// recorded after that walk, with the walk's loads that NCBI's places answered with another
-/// sequence and its order ([`note_loaded`]).
+/// sequence and its order ([`note_loaded`]). Over several batches formats of different scopes
+/// refuse what may differ (`FormatThrow::over_batches`, `shared::refuse_found_apart`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reported_subjects(
     database: &TblastxDatabase,
@@ -1595,15 +1643,24 @@ pub(crate) fn reported_subjects(
             .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
-    let after = (after, pairwise, before.loads, (queries, base));
+    // Outfmt 5 keeps one scope over the call's batches, another format one for each (a call of both
+    // holds every batch: `report_stream::Writes::Whole`).
+    let after = after.over_batches(spans.len() > 1, shown.scopes_apart);
     let (loads, walk) = hit_loads(
         &database.db,
         ordered,
         (&prefetch, seen),
-        after,
+        (after, pairwise, before.loads, (queries, base)),
         titles,
         identities,
     );
+    shared::refuse_found_apart(
+        &database.db,
+        (ordered.iter()).map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
+        &loads,
+        |ordinal| titled_parsed(titles, ordinal),
+        database.program,
+    )?;
     if let Some((limit, rows)) = before.note {
         note_loaded(
             database,

@@ -37,10 +37,40 @@
 //! - A run that NCBI ends without a word while it opens the database (`RunEnd::WithoutPost`) leaves
 //!   the session without an open database: each call opens it again and ends as `run`.
 //!
+//! # A database that changes on disk
+//!
+//! A process of NCBI BLAST+ opens its database once and never looks at its files again, so NCBI
+//! has no counterpart of this. Each call first asks the file system for every file that the open
+//! database was made from, and for every place where its opening looked for one
+//! (`utils::files_read`, which says how they are recorded and why that is all of them): alias
+//! files, the volumes' files, the lookup files, the lists that options and alias files name, the
+//! taxonomy database. Where one is another file, has other bytes, is gone or has appeared (a new
+//! alias file, a database of the name earlier on the search path), the call closes the database
+//! and opens it again: it gives the result or the error, and the opening's messages, that `run`
+//! gives at that moment. This costs one `stat` for each file and place.
+//!
+//! What is compared is the platform's: on Unix the device, the inode, the size and the times of the
+//! last change of the bytes and of the status, in the file system's resolution; on Windows the
+//! creation time, the size and the time of the last write; on WASI the size and the time of the
+//! last write, where the host gives one. Not seen are:
+//!
+//! - a file rewritten while a call runs, as `run` does not see it (the next call does);
+//! - a file rewritten so that all of these stay the same: a write of the same size in the same
+//!   tick of the file system's clock as the one before; on Windows and WASI also one that sets the
+//!   old times again.
+//!
+//! # A call that fails
+//!
+//! An error leaves the session as it was, and the next call reads the open database. A call that
+//! panics drops the database that its search was reading (`HeldDatabase::open` took it out of its
+//! slot), and the next call opens it again.
+//!
 //! # What is fixed at the opening
 //!
 //! The settings of the configuration files and of the environment variables that the application's
-//! start reads (`ApplicationSettings`: `BLASTDB`, ...). The variables that a search reads where it
+//! start reads (`ApplicationSettings`), and the search path of the database: the working directory
+//! and `BLASTDB` as they were at the opening (`files_read::search_environment`), on which a call
+//! looks the names up again. The variables that a search reads where it
 //! needs them (`BATCH_SIZE`, `CHUNK_SIZE`, `OLD_FSC`, the `LOSAT_X_*` switches) are read by each
 //! call, as by each `run`.
 
@@ -147,6 +177,11 @@ impl InputRecords {
 /// start's messages about the configuration files, which the opening had. Dropping the session
 /// closes the database.
 ///
+/// A call that finds the database changed on disk since it was opened (rebuilt, moved away, a volume
+/// or an alias file added, an id list edited) opens it again, so its result, or its error, is that
+/// of a search made at that moment. A file rewritten while a call reads it is not seen before the
+/// next call. A call that fails leaves the session usable.
+///
 /// The calls of a session run one at a time (`&mut self`), each with its own thread pool
 /// (`-num_threads`). A session can move to another thread, and several sessions can search at the
 /// same time.
@@ -203,6 +238,7 @@ pub fn open_session(
                 hits: None,
                 observer: None,
             };
+            start.record_files();
             start.databases().set_only_opens(true);
             let opened = run_local(start.command(), inputs, &mut outputs, &mut start);
             start.databases().set_only_opens(false);
@@ -224,8 +260,9 @@ pub fn open_session(
 
 impl Session {
     /// The start of every call: the search, the name of the database and the held start that the
-    /// call reads.
+    /// call reads, whose database is closed where its files have changed (module doc).
     fn call(&mut self) -> (&Search, &str, Opening<'_>) {
+        self.held.0.close_changed_databases();
         (&self.search, &self.database, Some(&mut self.held.0))
     }
 
@@ -301,3 +338,7 @@ impl Session {
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "session_change_tests.rs"]
+mod change_tests;

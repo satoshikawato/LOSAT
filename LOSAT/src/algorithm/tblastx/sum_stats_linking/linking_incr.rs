@@ -1184,6 +1184,8 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
         let queued = [&mut queued0[..], &mut queued1[..]];
         let [changed0, changed1] = sum_changed;
         let sum_changed = [&mut changed0[..], &mut changed1[..]];
+        // Its length in terms of `msz`, so that `f <= msz` is the bounds check of the sweep's loop.
+        let fen = &mut fen[..=msz];
 
         stats.rounds += 1;
         let mut best: [Option<usize>; 2] = [None, None];
@@ -1272,8 +1274,10 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                         *f = K::default();
                     }
                 }
-                let qlen = *q_left;
-                let ilen = *i_left;
+                // The remaining HSPs of the orders as slices of their own length: the loops below then
+                // index them without bounds checks.
+                let qorder = &mut qorder[..*q_left];
+                let iorder = &mut iorder[..*i_left];
                 let mut p = 0usize;
                 let mut qw = 0usize;
                 let mut qi = 0usize;
@@ -1287,7 +1291,7 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                     // the sweep (which also fills the Fenwick tree with the HSPs before it).
                     let x = if sweep {
                         let mut found = NONE;
-                        while qi < qlen {
+                        while qi < qorder.len() {
                             let i = qorder[qi] as usize;
                             qi += 1;
                             if !alive[i] {
@@ -1296,7 +1300,7 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                             qorder[qw] = i as u32;
                             qw += 1;
                             let h_qe = qe[i];
-                            while p < ilen {
+                            while p < iorder.len() {
                                 let j = iorder[p] as usize;
                                 if qo[j] <= h_qe {
                                     break;
@@ -1495,7 +1499,7 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                 if sweep {
                     *q_left = qw;
                     let mut kept = 0usize;
-                    for k in 0..ilen {
+                    for k in 0..iorder.len() {
                         let j = iorder[k];
                         if alive[j as usize] {
                             iorder[kept] = j;

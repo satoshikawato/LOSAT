@@ -5,6 +5,7 @@
 //! not have, Arrow and pickle, stays here and out of `LOSAT/`.
 
 mod search;
+mod session;
 mod table;
 mod table_row;
 
@@ -195,6 +196,7 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<table_row::TableRow>()?;
     module.add_class::<table_row::TableRowText>()?;
     module.add_class::<search::Batches>()?;
+    module.add_class::<session::Session>()?;
     module.add_function(wrap_pyfunction!(describe, module)?)?;
     module.add_function(wrap_pyfunction!(validate, module)?)?;
     module.add_function(wrap_pyfunction!(dry_run, module)?)?;

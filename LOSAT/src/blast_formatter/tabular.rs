@@ -7412,7 +7412,7 @@ impl<'p> PrePass<'p, '_, '_> {
                 let key = BioseqKey::Subject(at);
                 let place = |key: BioseqKey| key.bioseq(scope).place();
                 if subject_key.map(place) != Some(place(key)) {
-                    let declared = || key.bioseq(scope).length().map(|length| length as u32);
+                    let declared = || u32::try_from(key.bioseq(scope).length()?).ok();
                     row.subject_length = read_length(key)?.or_else(declared);
                 }
             }

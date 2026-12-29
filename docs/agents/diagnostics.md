@@ -4532,8 +4532,16 @@ Scheduling (each value computed by one thread with the original function; order 
   costs 13-22 ns more per position and about 40 ms per build, its scan saves about 3.2 ns per subject letter). v4-R R11 measured only a 5 Mb
   subject and found no gain. Evidence (ws, one core of node 0, three rounds, the same reports): draft200 x that volume
   ×0.72 of `=0` with max RSS ×0.90, 235 contigs x 1.5 Gnt of plasmids ×0.74 with ×0.86, Meles x 129 Mb of nt ×0.81 with
-  ×0.92; below the rule the same as `=0`. `LOSAT/tests/blastn_mb_csr.rs` checks both sides of the rule on whole
-  searches.
+  ×0.92; below the rule the same as `=0`. WebAssembly takes these tables since 2026-12-29 (perf/spd-wasm-mbcsr), under the
+  same rule; until then a platform condition kept its chains, from before the ring brought a group of words in with loads
+  where there is no prefetch instruction. Evidence (ws, node 1, the threaded command in Node, three rounds, dev 244d7c8fd6
+  against fca3788708, the same reports): draft200 x that volume 9.19 -> 6.07 s at 8 threads and 5.47 -> 3.59 s at 16,
+  max RSS x0.98-0.99; draft200 x 120 Mb x0.80 at 1 thread, x0.84 at 16; just above the rule, 416 kb x 25 Mb x0.93 and
+  x0.92, 160 kb x 25 Mb x0.95 at 1 thread, max RSS x0.85-0.88 at 1 thread and x0.94-1.03 at 16. The linear memory at the
+  end of these searches is 18-37 MiB larger (160 kb x 25 Mb at 1 thread: 59.6 -> 94.7 MiB): a build takes room for a whole
+  4-byte table (64 MiB) where 3-byte chains (`LOSAT_X_MB24`) take 48, and leaves most of it untouched.
+  `LOSAT/tests/blastn_mb_csr.rs` checks both sides of the rule on whole searches, and the `megablast-csr` case of
+  `LOSAT/tests/check_wasm_threading.py` (nightly, release readiness) one above it in WebAssembly.
 - `LOSAT_X_MBHITPF=1` (BLASTN, every task, x86_64, the loop over the offset pairs of `search_query_batch`, not the seed
   stage of `LOSAT_X_PAIRPAR`; speed; in the strict set from the pull request that added it, 2026-10-30 (perf/mb-csr12): on unless it is `0`) prefetches the query line of
   the hit 16 places on (`x_mb_hit_prefetch`, `X_HIT_AHEAD`). A hit's first extension reads the query at a place its
@@ -4586,8 +4594,8 @@ Scheduling (each value computed by one thread with the original function; order 
   free unmapped them and flushed their TLB entries on every CPU of the search. With the switch the loop holds the
   longest table built so far, and every next build takes its table through the keep: it writes 0 to its own cells, the
   start of the kept table (on the search pool when the build runs on a pool of two threads or more), and uses them as
-  its table, and a longer build frees the kept one first and
-  allocates its table zeroed (`calloc`, as the loop's first build does), which the keep takes back: the keep's growth,
+  its table, and a longer build frees the kept one first and allocates its table zeroed (`calloc`, as the loop's first
+  build does), which the keep takes back: the keep's growth,
   with no copy (no kept value is read again: every cell of a build's table is 0 before its fill). NCBI's
   `CBatchSizeMixer` alternates full batches with small probe batches (megablast of 31,168 cDNAs: 18 tables of 4^12
   cells, 19 of 4^8 or 4^11), so a probe batch's table is the start of the kept one, and no build allocates a second
@@ -4620,7 +4628,7 @@ Scheduling (each value computed by one thread with the original function; order 
   kept table and the time spent zeroing (also in `x_mb_lookup_split`'s `alloc=`). The keep holds room, not values (since
   2026-12-29, perf/spd-wasm-mbcsr): the first build of a packed head (`LOSAT_X_BNCSRPACK`) gets room for a whole table
   that nothing has written, where it got a zeroed table before; glibc maps such zeros, but WebAssembly's allocator writes
-  them, 64 MiB at 4^12 cells. Evidence. Premise probe (v4-D
+  them (16 MiB at 4^11 cells; it would be 64 at 4^12, which WebAssembly packs since the same change). Evidence. Premise probe (v4-D
   `results/d10d2_probe1_summary.md`, workstation node 1, `LOSAT_X_QBATCHPAR=0`): megablast of 31,168 D. melanogaster
   cDNAs against 3 Mb of chromosome 2L at 16 threads spent 0.141 s unmapping the batches' tables at their ends (serial,
   outside `[TIMING] total`) and 0.060 s in prefault rounds; keeping the table took 0.038 s of zeroing instead, with
@@ -5489,9 +5497,8 @@ Scheduling (each value computed by one thread with the original function; order 
   word loop reads at least a quarter as many positions as the table has cells get it: with NCBI's choice of table, a
   query batch of 1,048,576 positions or more (about 524 kb, both strands) at word size 11, 262,144 at 10, 65,536
   (and 16,384 for the reading-order table of 4^8 cells) at 9; word sizes 12 and above build 4^11-cell tables only
-  below that size and keep their chains, and so do megablast's 4^12-cell tables below `LOSAT_X_MBCSR`'s rule. Such a table takes nothing from the
-  batch loop's keep (`LOSAT_X_MBLUTKEEP`): its `offsets` is allocated per build and freed with the table (before the
-  traceback, BNLUTDROP), and a build laid out as CSR frees the table the keep holds. With a search pool
+  below that size and keep their chains, and so do megablast's 4^12-cell tables below `LOSAT_X_MBCSR`'s rule. Such a table builds its `offsets` in
+  the batch loop's kept table (`LOSAT_X_MBLUTKEEP`) and gives it back when the batch drops it. With a search pool
   of two threads or more (where PAIRPAR's fill would run) the table is built on the pool
   (`x_mb_lookup_once::csr`): the readers of `LOSAT_X_MBLUTONCE` put each chunk's words into the owners' sub-ranges of
   its arena, once to count and once to place (so the build holds one chunk's words, the fill's arena, not the whole
@@ -5545,8 +5552,8 @@ Scheduling (each value computed by one thread with the original function; order 
   more and frees nothing in the middle of a batch. The serial build (`x_serial_packed`) and the pool build
   (`x_mb_lookup_once::csr_on_pool`: each owner counts, marks and ranks its blocks, one barrier to publish its number
   of non-empty cells and one after the ranks) read the words twice, as the build of one offset per cell. With
-  `LOSAT_X_MBLUTKEEP` the kept table serves as the packed offsets (a fresh packed build hands the keep a zeroed table
-  of `cells + 2` elements, which a later chains build of the loop takes), and the keep's zeroing writes every cell of
+  `LOSAT_X_MBLUTKEEP` the kept table serves as the packed offsets (with nothing kept, the build gets room for
+  `cells + 2` elements that nothing has written, which a later chains build of the loop takes), and the keep's zeroing writes every cell of
   a chains build, also those no packed build wrote (`Keep::take`; its entry). The runs, their order, the presence
   vector and the counters are those of the unpacked head, so every value read from the table is the same. Not packed:
   the reading-order table (4^8, `ascending_cells`; it keeps the size rule), the discontiguous tables of

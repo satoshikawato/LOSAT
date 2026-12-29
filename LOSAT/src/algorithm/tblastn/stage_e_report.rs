@@ -1174,9 +1174,9 @@ pub(super) fn render(
             observer.query_stats(q_idx, stats);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
-        // The messages of each query's result, those of its warning.
+        // The messages of each query's result, those of its warning (an empty list for none).
         if let Some(messages) = xml_values.messages {
-            messages.hand_over(observer);
+            messages.hand_over(query_records.len(), observer);
         }
     }
     // What the archive reads of the report's data.

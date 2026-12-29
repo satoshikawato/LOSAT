@@ -838,6 +838,25 @@ fn query_warning_text(
     }
 }
 
+/// Hands each query's messages to the caller's observer (`FormatObserver::search_messages`), an
+/// empty list where it has none: PHI-BLAST's report's (`phi`, `phi_query_messages`), else those of
+/// the warnings of the call's `queries` queries (`kept`, `query_warning_lines`).
+pub(super) fn hand_over_messages(
+    (queries, kept): (usize, &crate::report::query_warnings::KeptMessages),
+    phi: Option<&[Vec<String>]>,
+    observer: &mut dyn crate::api::local_blast::FormatObserver,
+) {
+    let Some(phi) = phi else {
+        return kept.hand_over(queries, observer);
+    };
+    for (q_idx, messages) in phi.iter().enumerate() {
+        observer.search_messages(
+            q_idx,
+            crate::report::query_warnings::search_messages(messages),
+        );
+    }
+}
+
 /// psiblast `-phi_pattern`: each query's messages, those of `query_warning_lines` and NCBI's
 /// message of a matrix and gap costs without its table's Karlin block (`no_statistics`, for every
 /// query): the text of PHI-BLAST's warnings (`phi_result_warnings`) and of the message of its

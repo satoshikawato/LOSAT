@@ -1266,8 +1266,8 @@ fn the_o_message_is_that_of_the_places_of_the_o_letters() {
 }
 
 /// `KeptMessages`: a query's messages are replaced, or removed by none; those of the queries that
-/// are not reported are dropped; the observer gets the others by query, in the order and the words
-/// of the warning.
+/// are not reported are dropped; the observer gets each query's, an empty list for a query without
+/// messages, in the order and the words of the warning.
 #[test]
 fn the_kept_messages_are_handed_over_by_query() {
     #[derive(Default)]
@@ -1297,11 +1297,14 @@ fn the_kept_messages_are_handed_over_by_query() {
     assert!(kept.get(0).is_empty() && kept.get(7).is_empty() && kept.get(12).is_empty());
     kept.truncate(9);
     let mut told = Told::default();
-    kept.hand_over(&mut told);
+    kept.hand_over(6, &mut told);
     let expected = [
+        (0, texts(&[])),
         (1, texts(&["a", "b"])),
         (2, texts(&["g", EMPTY_DATABASE_MESSAGE])),
+        (3, texts(&[])),
         (4, texts(&["f"])),
+        (5, texts(&[])),
     ];
     assert_eq!(told.0, expected);
     kept.truncate(4);

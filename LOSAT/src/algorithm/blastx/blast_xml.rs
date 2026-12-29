@@ -222,8 +222,8 @@ fn gapped_karlin(options: &ResolvedOptions) -> crate::stats::tables::KarlinParam
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
 /// Hands the observer the statistics of every query of `batches`, the values of the XML reports,
-/// and the messages of each query that has some (`report::query_messages`), each query numbered
-/// among the run's queries (`queries_before` queries before `batches`, `queries` those of
+/// and its messages (`report::query_messages`; an empty list where it has none), each query
+/// numbered among the run's queries (`queries_before` queries before `batches`, `queries` those of
 /// `batches`); `repeats` are the repeats of `queries`.
 pub(super) fn observe_query_stats(
     options: &ResolvedOptions,
@@ -245,23 +245,21 @@ pub(super) fn observe_query_stats(
             let absolute = batch.query_ordinal + qidx;
             let query = &queries[absolute];
             // RPSTBLASTN's merged volumes keep no warning (`report::query_warning_cold`).
-            if options.merged_volumes()
-                || !query_may_warn(options, query, batch.search_skipped, !repeats.is_empty())
-            {
-                continue;
-            }
-            let messages = query_messages(
-                query,
-                repeats.get(absolute),
-                batch.search_skipped,
-                options.filtered_empty,
+            let may_warn = !options.merged_volumes()
+                && query_may_warn(options, query, batch.search_skipped, !repeats.is_empty());
+            let messages = match may_warn {
+                true => query_messages(
+                    query,
+                    repeats.get(absolute),
+                    batch.search_skipped,
+                    options.filtered_empty,
+                ),
+                false => Vec::new(),
+            };
+            observer.search_messages(
+                queries_before + absolute,
+                crate::report::query_warnings::search_messages(&messages),
             );
-            if !messages.is_empty() {
-                observer.search_messages(
-                    queries_before + absolute,
-                    crate::report::query_warnings::search_messages(&messages),
-                );
-            }
         }
     }
 }

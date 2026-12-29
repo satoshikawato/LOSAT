@@ -2724,7 +2724,7 @@ fn query_warning_text(
 /// query for the later formats (the second list, `later_lines`, one line per query). A query whose
 /// ids repeat an earlier record's has the messages of its read (`query_warnings::messages_of`) in
 /// place of those of its letters. The third value is each query's own messages for the caller's
-/// observer (`observed`; `None` without one), whichever formats the call writes.
+/// observer (`None` without one), whichever formats the call writes.
 fn own_query_warnings(
     queries: &[FastaRecord],
     query_validity: &[bool],
@@ -2735,12 +2735,21 @@ fn own_query_warnings(
     pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
     first_query_ordinal: usize,
     query_input: &QueryInput,
-    (result_warnings, later, observed): (bool, bool, bool),
+    outputs: &ReportOutputs<'_>,
 ) -> (
     Vec<Vec<u8>>,
     Vec<Vec<u8>>,
     Option<crate::report::query_warnings::KeptMessages>,
 ) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
+    // A structured format (outfmt 8, 12) writes none of a query's own warnings
+    // (`ReportFormat::writes_query_warnings`); the warnings go with the first written format
+    // where it writes them, and are also kept by query for the later formats that write them
+    // where the caller takes them (`later_lines`, `Posts::later`,
+    // `ReportOutputs::later_warnings`).
+    let result_warnings = outputs.first_writes_query_warnings();
+    let later = outputs.keeps_later_query_warnings();
+    let observed = outputs.observer.is_some();
     let mut kept = observed.then(crate::report::query_warnings::KeptMessages::default);
     let mut later_lines: Vec<Vec<u8>> = Vec::new();
     let mut query_warning_lines: Vec<Vec<u8>> = queries
@@ -3091,10 +3100,8 @@ fn search(
     // IDENTITY's reset (`search_settings`) writes through the memento's pointers into the options
     // that every query batch reuses: the first batch resets the mode and warns its queries, and
     // the later batches start in mode 0 without the warning. These are the searched queries of
-    // the reader's first batch (a repeat counts its earlier record's letters); a call of
-    // `api::run_batches` for a later batch has none.
-    let first_call = args.first_query_ordinal == 0;
-    let identity_warned = batches.identity_warned(identity_cbs_reset && first_call);
+    // the reader's first batch (a repeat counts its earlier record's letters).
+    let identity_warned = batches.identity_warned(identity_cbs_reset, args.first_query_ordinal);
     // NCBI crashes with IDENTITY's compressed lookup table once it searches a query batch, and
     // LOSAT's limits of the search apply where it searches (`check_search_limits`): a run that
     // stops at its first batch (or before it, `pssm_stop` above) gives NCBI's error.
@@ -3656,14 +3663,7 @@ fn search(
         // (`query_warning`): the O characters read as X, and the message of its set-up (a
         // query without letters) or of its Karlin-Altschul parameters (an invalid query
         // with letters).
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
-        // A structured format (outfmt 8, 12) writes none of a query's own warnings
-        // (`ReportFormat::writes_query_warnings`); the warnings go with the first written format
-        // where it writes them, and are also kept by query for the later formats that write them
-        // where the caller takes them (`later_lines`, `Posts::later`,
-        // `ReportOutputs::later_warnings`).
         let result_warnings = outputs.first_writes_query_warnings();
-        let later = outputs.keeps_later_query_warnings();
         let filtered_empty = database.is_some_and(|database| database.filtered_empty());
         // The texts of the subjects that the reports of the queries whose batch's prefetch is
         // off read one by one, by query, where the first format places them (`places_reads`).
@@ -3711,7 +3711,7 @@ fn search(
             pssm.as_deref(),
             args.first_query_ordinal,
             &query_input,
-            (result_warnings, later, outputs.observer.is_some()),
+            outputs,
         );
         // The query batches that were read and searched, by their searched queries (the batches
         // before a database failure or a reader stop): each is reported.

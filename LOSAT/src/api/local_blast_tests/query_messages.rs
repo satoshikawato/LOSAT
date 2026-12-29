@@ -10,8 +10,8 @@ use crate::lib_child_support;
 use crate::report::blast_xml::XmlStats;
 use crate::report::query_warnings::{MessageSeverity, SearchMessage};
 
-/// An observer that keeps each query's messages and which queries' statistics it is told of, by
-/// the searched query and psiblast's round (0 in a search without rounds).
+/// An observer that keeps each query's messages, an empty list too, and which queries' statistics
+/// it is told of, by the searched query and psiblast's round (0 in a search without rounds).
 #[derive(Default)]
 struct Told {
     /// The searched query and the round of psiblast's calls (`FormatObserver::round_begin`).
@@ -55,9 +55,10 @@ fn query_posts(program: &str, posts: &[u8]) -> Vec<(String, String)> {
 }
 
 /// Runs `argv` once per call of `calls` (its formats) with an observer: every call hands over the
-/// same messages, once per query and round and only for a query with statistics, and the queries'
-/// warnings of the first call, whose first format writes them, are those messages, each followed
-/// by a space. `titles` are the titles of the searched queries. Returns the messages.
+/// same messages, one list per query and round, those of the statistics, also where it is empty (a
+/// format's run alone counts the events, `api::alone`), and the queries' warnings of the first
+/// call, whose first format writes them, are those messages, each followed by a space. `titles` are
+/// the titles of the searched queries. Returns the messages of the queries that have some.
 fn assert_messages(
     argv: &[&str],
     titles: &[&str],
@@ -71,16 +72,14 @@ fn assert_messages(
         let formats: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
         let called = search_called(argv, &formats, hits, None, Some(&mut told));
         assert_eq!(called.result, Ok(()), "{context}");
-        for (at, (place, messages)) in told.messages.iter().enumerate() {
-            assert!(!messages.is_empty(), "{context}: {place:?} has a message");
-            assert!(
-                told.stats.contains(place),
-                "{context}: {place:?} is numbered as its statistics"
-            );
-            assert!(
-                at == 0 || told.messages[at - 1].0 < *place,
-                "{context}: {place:?} comes once and in order"
-            );
+        let places: Vec<(usize, u32)> = told.messages.iter().map(|(place, _)| *place).collect();
+        assert_eq!(places, told.stats, "{context}: an event for each query");
+        assert!(
+            places.windows(2).all(|pair| pair[0] < pair[1]),
+            "{context}: {places:?} once and in order"
+        );
+        told.messages.retain(|(_, messages)| !messages.is_empty());
+        for (_, messages) in &told.messages {
             assert!(messages
                 .iter()
                 .all(|message| message.severity == MessageSeverity::Warning));

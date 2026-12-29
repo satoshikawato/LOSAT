@@ -8394,10 +8394,9 @@ fn search_after_formatter(
     // IDENTITY's reset of the composition mode (`ResolvedBlastpArgs::identity_cbs_reset`) writes
     // through the options memento into the options that every query batch reuses: the first
     // batch resets the mode and warns its queries, and the later batches start in mode 0 without
-    // the warning. These are the searched queries of the first batch; a call of `api::run_batches`
-    // for a later batch has none.
-    let first_call = args.first_query_ordinal == 0;
-    let identity_warned = batches.identity_warned(args.identity_cbs_reset && first_call);
+    // the warning. These are the searched queries of the first batch.
+    let identity_warned =
+        batches.identity_warned(args.identity_cbs_reset, args.first_query_ordinal);
     // When a single letter-window of a compressed table absorbs all queries during in-build
     // block closing (case 3a), Block 0's already-built lookup moves here so the single-call
     // search below uses it without rebuilding.
@@ -16700,15 +16699,14 @@ fn report_call(
             observer.query_stats(q_idx, stats);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
-        // The messages of each query's result: PHI-BLAST's report's, or those of the warnings.
-        observed_messages.hand_over(observer);
-        for (q_idx, messages) in phi_messages.iter().flatten().enumerate() {
-            if !messages.is_empty() {
-                observer.search_messages(
-                    q_idx,
-                    crate::report::query_warnings::search_messages(messages),
-                );
-            }
+        // The messages of each query's result: none where the search of the call's first batch
+        // throws (`subject_start_exception`), which has no result.
+        if subject_start_exception.is_none() {
+            report_prep::hand_over_messages(
+                (query_records.len(), &observed_messages),
+                phi_messages.as_deref(),
+                observer,
+            );
         }
     }
     let rps_request_spaces = rps_request_spaces(

@@ -2357,8 +2357,8 @@ pub fn sorted_query_messages(messages: &[String]) -> Vec<&String> {
 }
 
 /// NCBI's severity of a query's search message (`EBlastSeverity`): the two that can stand with a
-/// query's result.
-// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:116-121
+/// query's result. Every message of a LOSAT result is a `Warning` (`search_messages`).
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_message.h:55-60
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageSeverity {
@@ -2438,10 +2438,19 @@ impl KeptMessages {
             .truncate(self.0.partition_point(|&(kept, _)| kept < queries));
     }
 
-    /// Hands each query's messages to `observer`, numbered as the call numbers its queries.
-    pub(crate) fn hand_over(&self, observer: &mut dyn crate::api::local_blast::FormatObserver) {
-        for (query, messages) in &self.0 {
-            observer.search_messages(*query, search_messages(messages));
+    /// Hands the messages of each of the call's `queries` queries to `observer`, an empty list
+    /// where it has none, numbered as the call numbers its queries.
+    pub(crate) fn hand_over(
+        &self,
+        queries: usize,
+        observer: &mut dyn crate::api::local_blast::FormatObserver,
+    ) {
+        let mut kept = self.0.iter().peekable();
+        for query in 0..queries {
+            let messages = kept
+                .next_if(|&&(of, _)| of == query)
+                .map_or_else(Vec::new, |(_, messages)| search_messages(messages));
+            observer.search_messages(query, messages);
         }
     }
 }

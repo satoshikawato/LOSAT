@@ -541,16 +541,14 @@ impl FormatObserver for RangeRecorder {
 /// records give the index in the inputs. `None` without `-query_loc` (every query is searched).
 pub(super) fn searched_queries(
     range: Option<SequenceRange>,
-    records: &[FastaRecord],
+    inputs: Inputs<'_>,
 ) -> Option<Vec<usize>> {
     let range = range?;
     Some(
-        records
-            .iter()
+        inputs
+            .lengths(Role::Query)
             .enumerate()
-            .filter(|(_, record)| {
-                record_interval(&range, record.seq().len()) != RecordInterval::PastEnd
-            })
+            .filter(|&(_, length)| record_interval(&range, length) != RecordInterval::PastEnd)
             .map(|(index, _)| index)
             .collect(),
     )
@@ -1488,7 +1486,7 @@ pub fn run(
     reports: &mut [(&str, &mut (dyn Write + Send))],
     diagnostics: &mut (dyn Write + Send),
 ) -> Result<(), Error> {
-    super::packed::check_call(search, inputs, false)?;
+    super::packed::check_call(search, inputs)?;
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
     let mut start = CallStart::new(search, inputs, &formats, &mut *diagnostics)?;
     if start.dry_run() {
@@ -1731,7 +1729,7 @@ pub fn run_to_file(
             "run_to_file writes a file: `run` gives a report to a writer".into(),
         ));
     }
-    super::packed::check_call(search, inputs, false)?;
+    super::packed::check_call(search, inputs)?;
     let search = &search.writing_to(path);
     let mut start = CallStart::new(search, inputs, &[outfmt], &mut *diagnostics)?;
     // The command line's dry run does not make the `-out` file (line RG item E1b).
@@ -1819,7 +1817,7 @@ fn collect_one(
     (joined, calls): (&[usize], Option<&SpanCalls>),
 ) -> Result<(Searched, anyhow::Result<()>), Error> {
     let query_range = query_range_of(&command);
-    let ordinals = searched_queries(query_range, inputs.query);
+    let ordinals = searched_queries(query_range, inputs);
     let mut writers: Vec<CountingWriter> =
         positions.iter().map(|_| CountingWriter::new()).collect();
     let mut recorder = RangeRecorder::new(
@@ -1966,9 +1964,7 @@ pub(super) fn records(
             let reported = occurrence.map_or(hit.q_idx, |occurrence| occurrence.query);
             let q_idx = query_ordinal(ordinals, query_base + reported as usize);
             let s_idx = hit.s_idx as usize;
-            let length = |records: &[FastaRecord], index: usize| {
-                records.get(index).map_or(0, |record| record.seq().len())
-            };
+            let length = |role: Role, index: usize| inputs.length(role, index).unwrap_or(0);
             let rank = ranks.entry(q_idx).or_default();
             let this_rank = *rank;
             *rank += 1;
@@ -1983,7 +1979,7 @@ pub(super) fn records(
                     shared_id(&mut subject_ids, s_idx, || {
                         report_id(&inputs.subject[s_idx], Role::Subject, subject_protein)
                     }),
-                    length(inputs.subject, s_idx),
+                    length(Role::Subject, s_idx),
                 ),
             };
             let (subject_id, subject_length) = match found_subjects
@@ -2002,9 +1998,7 @@ pub(super) fn records(
                 rank: this_rank,
                 round: 1,
                 occurrence: occurrence.map(|occurrence| occurrence.number),
-                query_id: shared_id(&mut query_ids, q_idx, || {
-                    report_id(&inputs.query[q_idx], Role::Query, false)
-                }),
+                query_id: shared_id(&mut query_ids, q_idx, || inputs.query_report_id(q_idx)),
                 subject_id,
                 raw_score: hit.raw_score,
                 bit_score: hit.bit_score,
@@ -2026,7 +2020,7 @@ pub(super) fn records(
                 query_length: match (occurrence, query_range) {
                     (Some(occurrence), _) => occurrence.query_length,
                     (None, Some(range)) => range.length(),
-                    (None, None) => length(inputs.query, q_idx),
+                    (None, None) => length(Role::Query, q_idx),
                 },
                 subject_length,
                 length: counts.length,
@@ -2184,7 +2178,7 @@ fn collect(
     formats: &[&str],
     (diagnostics, groups, searched): (&mut Vec<u8>, &mut Vec<Vec<usize>>, &mut Vec<Searched>),
 ) -> Result<Outcome, Error> {
-    super::packed::check_call(search, inputs, true)?;
+    super::packed::check_call(search, inputs)?;
     let mut start = CallStart::new(search, inputs, formats, &mut *diagnostics)?;
     if start.dry_run() {
         start.take_log().end()?;

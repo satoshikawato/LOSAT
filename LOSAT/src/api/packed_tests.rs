@@ -1,8 +1,10 @@
 use std::io::Write;
 
 use crate::api::{
-    read_fasta, read_input_records, run, run_batches, run_makeblastdb, run_to_file, search_groups,
-    validate, Error, FastaRecord, Inputs, PackedRecords, Program, QueryEnd, Role, Search,
+    read_fasta, read_input_records, run, run_batches, run_batches_written, run_collect,
+    run_collect_written, run_makeblastdb, run_to_file, search_groups, validate, Batch, Error,
+    Failed, FastaRecord, HspRecord, Inputs, Outcome, PackedRecords, Program, QueryEnd, Role,
+    Search,
 };
 use crate::lib_child_support;
 use crate::utils::test_dir::TempDir;
@@ -210,6 +212,39 @@ fn assert_same(found: &Ran, expected: &Ran, what: &str) {
     }
 }
 
+/// The steps of `run_batches_written` and what the failed one wrote before its error.
+type Steps = Result<(Vec<Result<Batch, Error>>, Vec<u8>), Failed>;
+
+fn steps(search: &Search, inputs: Inputs<'_>) -> Steps {
+    let mut batches = run_batches_written(search, inputs)?;
+    let steps = batches.by_ref().collect();
+    Ok((steps, batches.failed_diagnostics().to_vec()))
+}
+
+/// The batches of a run that ended without an error.
+fn batches(steps: Steps) -> Vec<Batch> {
+    let (steps, _) = steps.unwrap();
+    steps.into_iter().map(Result::unwrap).collect()
+}
+
+/// Fails at the first HSP records of two results that differ.
+fn assert_same_hsps(found: &[HspRecord], expected: &[HspRecord], what: &str) {
+    for (found, expected) in found.iter().zip(expected) {
+        assert_eq!(found, expected, "{what}");
+    }
+    assert_eq!(found.len(), expected.len(), "{what}");
+}
+
+/// The queries whose HSP records show the subject `id`.
+fn queries_of_subject(hsps: &[HspRecord], id: &str) -> Vec<usize> {
+    let shown = hsps
+        .iter()
+        .filter(|hsp| hsp.subject_id.to_string_lossy() == id);
+    let mut queries: Vec<usize> = shown.map(|hsp| hsp.q_idx).collect();
+    queries.dedup();
+    queries
+}
+
 /// One set of records in the forms that a caller can hold.
 struct Held {
     name: &'static str,
@@ -308,6 +343,51 @@ impl<'a> Call<'a> {
         self.both(&argv, &[format], |search, inputs| {
             ran_to_file(search, inputs, format, &dir)
         })
+    }
+
+    /// `run_collect_written` with `argv`, `threads` and `formats`, as `both`.
+    fn collected(&self, argv: &[&str], threads: &str, formats: &[&str]) -> Result<Outcome, Failed> {
+        let argv = [argv, &["-num_threads", threads]].concat();
+        let search = validate(Program::Blastn, &argv).unwrap();
+        let [found, expected] =
+            [self.packed, self.records].map(|inputs| run_collect_written(&search, inputs, formats));
+        let what = format!("{}, {argv:?}, collected outfmt {formats:?}", self.what);
+        if let (Ok(found), Ok(expected)) = (&found, &expected) {
+            assert_same_hsps(&found.hsps, &expected.hsps, &what);
+            assert_eq!(found.query_stats, expected.query_stats, "{what}");
+            assert_eq!(found.diagnostics, expected.diagnostics, "{what}");
+        }
+        assert!(
+            found == expected,
+            "{what}: {found:?}\nin place of\n{expected:?}"
+        );
+        expected
+    }
+
+    /// Every step of `run_batches_written` with `argv` and `threads`, as `both`.
+    fn batches(&self, argv: &[&str], threads: &str) -> Steps {
+        let argv = [argv, &["-num_threads", threads]].concat();
+        let search = validate(Program::Blastn, &argv).unwrap();
+        let [found, expected] = [self.packed, self.records].map(|inputs| steps(&search, inputs));
+        let what = format!("{}, {argv:?}, batches", self.what);
+        if let (Ok((found, _)), Ok((expected, _))) = (&found, &expected) {
+            for (found, expected) in found.iter().zip(expected) {
+                if let (Ok(found), Ok(expected)) = (found, expected) {
+                    assert_eq!(found.query_indices, expected.query_indices, "{what}");
+                    assert_same_hsps(&found.hsps, &expected.hsps, &what);
+                }
+            }
+        }
+        assert!(
+            found == expected,
+            "{what}: {found:?}\nin place of\n{expected:?}"
+        );
+        expected
+    }
+
+    /// The same call, which asks for the subjects' rows of the description table.
+    fn with_rows(self) -> Self {
+        self.with(|inputs| inputs.subject_rows(true))
     }
 
     /// The same call, both of whose inputs `change` changes.
@@ -471,6 +551,111 @@ fn options_give_the_report_of_the_records() {
 }
 
 #[test]
+fn the_calls_that_hand_over_records_give_those_of_the_records() {
+    if !in_child("the_calls_that_hand_over_records_give_those_of_the_records") {
+        return;
+    }
+    let [a, b] = two_sets();
+    let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    let [c, d] = long_sets();
+    let (c, d) = (Held::read("c", &c), Held::read("d", &d));
+    let calls = [a.against(&b), b.against(&a)].map(Call::with_rows);
+    let long_calls = [c.against(&d), d.against(&c)].map(Call::with_rows);
+    let query_loc = ["-query_loc", "201-1100"];
+    let subject_loc = ["-subject_loc", "201-1100"];
+    let both = [query_loc, subject_loc].concat();
+    let none: &[&str] = &[];
+    let one: &[&str] = &["-max_target_seqs", "1"];
+    // The options, the options that they must differ from, the calls, and whether one of them has
+    // several batches.
+    for (options, other, calls, several) in [
+        (none, one, &calls, true),
+        (one, none, &calls, true),
+        (&["-task", "blastn"], none, &calls, true),
+        (&query_loc, none, &long_calls, false),
+        (&subject_loc, none, &long_calls, false),
+        (&both, &query_loc, &long_calls, false),
+    ] {
+        let mut differs = false;
+        let mut most = 0;
+        for call in calls {
+            for threads in ["1", "4"] {
+                let table = call.collected(options, threads, &["6"]).unwrap();
+                assert!(table.hsps.len() > 1, "{}, {options:?}", call.what);
+                let row = |hsp: &HspRecord| hsp.query_aligned.clone().unwrap_or_default();
+                assert!(table.hsps.iter().all(|hsp| row(hsp).len() == hsp.length));
+                assert!(table.hsps.iter().all(|hsp| hsp.query_length > 0));
+                let batches = batches(call.batches(options, threads));
+                most = most.max(batches.len());
+                let hsps: Vec<HspRecord> =
+                    batches.into_iter().flat_map(|batch| batch.hsps).collect();
+                assert_same_hsps(&hsps, &table.hsps, &format!("{}, {options:?}", call.what));
+                let before = call.collected(other, threads, &["6"]).unwrap();
+                differs |= table.hsps != before.hsps;
+            }
+            // A format of each way in which a search holds its query letters, two searches of a
+            // call where the hit list sizes differ.
+            for formats in [&["0"][..], &["17 SQ SR", "6"], &["11", "5"]] {
+                let outcome = call.collected(options, "4", formats).unwrap();
+                assert!(outcome
+                    .reports
+                    .iter()
+                    .all(|report| !report.bytes.is_empty()));
+            }
+        }
+        assert!(differs, "{options:?} gives the records of {other:?}");
+        assert_eq!(most > 1, several, "{options:?}: {most} batches");
+    }
+    // Ranges that end past a record, skip one or meet one without letters, whatever the search
+    // makes of them.
+    for options in [
+        &query_loc[..],
+        &subject_loc,
+        &both,
+        &["-query_loc", "1000-1500"],
+    ] {
+        for call in &calls {
+            let _ = call.collected(options, "4", &["6", "0"]);
+            let _ = call.batches(options, "4");
+        }
+    }
+}
+
+#[test]
+fn one_collected_call_of_every_format_gives_that_of_the_records() {
+    if !in_child("one_collected_call_of_every_format_gives_that_of_the_records") {
+        return;
+    }
+    let [a, b] = two_sets();
+    let (a, b) = (Held::read("a", &a), Held::read("b", &b));
+    let formats: Vec<&str> = NUMBERS
+        .into_iter()
+        .filter(|format| !["13", "14", "18"].contains(format))
+        .chain(WITH_COLUMNS)
+        .collect();
+    let sizes = ["-num_descriptions", "1", "-num_alignments", "1"];
+    for call in [a.against(&b), b.against(&a), a.against(&a)] {
+        for options in [&[][..], &sizes] {
+            let outcome = call.collected(options, "4", &formats).unwrap();
+            assert_eq!(outcome.reports.len(), formats.len());
+            assert!(outcome
+                .reports
+                .iter()
+                .all(|report| !report.bytes.is_empty()));
+            let spans = |report: &crate::api::Report| report.spans.iter().flatten().count();
+            assert!(outcome.reports.iter().any(|report| spans(report) > 1));
+        }
+        // The IDs that the reader makes, of queries of a later batch too.
+        let batches = batches(call.batches(&[], "1"));
+        let later = batches.iter().filter(|batch| batch.query_indices.start > 0);
+        let generated = later
+            .flat_map(|batch| &batch.hsps)
+            .filter(|hsp| hsp.query_id.to_string_lossy() == format!("Query_{}", hsp.q_idx + 1));
+        assert!(generated.count() > 0, "{}", call.what);
+    }
+}
+
+#[test]
 fn the_archive_holds_the_definition_lines_as_read() {
     if !in_child("the_archive_holds_the_definition_lines_as_read") {
         return;
@@ -526,6 +711,22 @@ fn several_formats_in_one_call_give_the_reports_of_the_records() {
     }
 }
 
+/// The name of the database `name` made in `dir` of the records of `fasta` with `options`.
+fn made_database(dir: &TempDir, name: &str, fasta: &[u8], options: &[&str]) -> String {
+    let input = dir.join(format!("{name}.fna"));
+    std::fs::write(&input, fasta).unwrap();
+    let [input, database] = [input, dir.join(name)].map(|path| path.display().to_string());
+    let argv = ["-in", &input, "-dbtype", "nucl", "-out", &database];
+    run_makeblastdb(
+        &[&argv, options].concat(),
+        &mut std::io::empty(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    database
+}
+
 #[test]
 fn a_database_search_gives_the_report_of_the_records() {
     if !in_child("a_database_search_gives_the_report_of_the_records") {
@@ -538,16 +739,7 @@ fn a_database_search_gives_the_report_of_the_records() {
         record("e3", &mutated(&letters(4, 2400), 43)),
         record("e4", &mutated(&letters(1, 2000), 29)),
     ];
-    std::fs::write(dir.join("db.fna"), fasta.concat()).unwrap();
-    let [input, database] = ["db.fna", "db"].map(|name| dir.join(name).display().to_string());
-    let argv = ["-in", &input, "-dbtype", "nucl", "-out", &database];
-    run_makeblastdb(
-        &argv,
-        &mut std::io::empty(),
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap();
+    let database = made_database(&dir, "db", &fasta.concat(), &[]);
     let (a, c) = (
         Held::read("a", &two_sets()[0]),
         Held::read("c", &long_sets()[0]),
@@ -566,9 +758,79 @@ fn a_database_search_gives_the_report_of_the_records() {
         for format in KINDS {
             call.same(&options, "4", &[format]);
         }
+        for argv in [&options[..], &[]] {
+            let outcome = call.collected(argv, "4", &["6", "5"]).unwrap();
+            let batches = batches(call.batches(argv, "4"));
+            let hsps = batches.iter().map(|batch| batch.hsps.len()).sum::<usize>();
+            assert!(hsps > 1 && hsps == outcome.hsps.len(), "{argv:?}");
+        }
         let [with, without] = [&options[..], &[]].map(|argv| call.same(argv, "1", &["6"]));
         assert_eq!(with.result, Ok(()), "{options:?}");
         assert_ne!(with.report(), without.report(), "{options:?}");
+    }
+}
+
+#[test]
+fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
+    if !in_child("a_database_with_the_ids_of_queries_gives_the_results_of_the_records") {
+        return;
+    }
+    // Eight queries of parts of one sequence, three to a batch: each meets every sequence.
+    let sequence = letters(1, 900);
+    let query = |number: usize| mutated(&sequence, 30 + number);
+    let fasta: Vec<Vec<u8>> = (1..=8).map(|number| record("", &query(number))).collect();
+    // The queries that the caller names, which are not at the places of their numbers.
+    let named = [
+        "k1", "Query_2", "Query_7", "k4", "Query_5", "k6", "k7", "k8",
+    ];
+    let own: Vec<FastaRecord> = named
+        .iter()
+        .zip(1..)
+        .map(|(name, place)| {
+            let number = name.strip_prefix("Query_").map(|n| n.parse().unwrap());
+            FastaRecord::new(*name, b"", &query(number.unwrap_or(place)))
+        })
+        .collect();
+    let sets = [
+        Held::read("read queries", &fasta.concat()),
+        Held::own("pushed queries", &own),
+    ];
+    let dir = TempDir::unique("packed-found");
+    let ids = ["Query_2", "Query_5", "Query_7"];
+    // Sequences that are the queries of their ids, then others.
+    for (same, letters_of) in [(true, 0), (false, 9)] {
+        let mut sequences = record("e1", &query(20));
+        for (id, number) in ids.iter().zip([2, 5, 7]) {
+            sequences.extend(record(id, &query(number + letters_of)));
+        }
+        for parsed in [&[][..], &["-parse_seqids"]] {
+            let name = format!("same-{same}-parsed-{}", !parsed.is_empty());
+            let database = made_database(&dir, &name, &sequences, parsed);
+            for held in &sets {
+                let call = held.against_database(&database);
+                for format in ["5", "0", "6", "11", "17 SQ", "17 SQ SR"] {
+                    for threads in ["1", "4"] {
+                        let ran = call.same(&[], threads, &[format]);
+                        if same {
+                            assert!(ran.has_reports(), "{name}, outfmt {format}: {ran:?}");
+                        }
+                    }
+                    let _ = call.collected(&[], "4", &[format]);
+                }
+                let _ = call.collected(&[], "4", &["5", "6"]);
+                let steps = call.batches(&[], "4");
+                if same {
+                    let batches = batches(steps);
+                    assert_eq!(batches.len(), 3, "{name}");
+                    // A query of the second batch meets the sequences with the ids of queries of
+                    // the batches before, of its own and after.
+                    for id in ids {
+                        let queries = queries_of_subject(&batches[1].hsps, id);
+                        assert_eq!(queries, [3, 4, 5], "{name}, {}, {id}", call.what);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -615,6 +877,18 @@ fn pushed_records_keep_their_ids_in_both_roles() {
                 let ran = call.same(&[], "4", &[format]);
                 assert!(ran.has_reports(), "{}: {ran:?}", call.what);
             }
+            let outcome = call.collected(&[], "4", &["6", "0"]).unwrap();
+            let batches = batches(call.batches(&[], "4"));
+            let hsps: Vec<HspRecord> = batches.into_iter().flat_map(|batch| batch.hsps).collect();
+            assert_same_hsps(&hsps, &outcome.hsps, &call.what);
+            for id in ids {
+                let shows = |hsp: &HspRecord| {
+                    [&hsp.query_id, &hsp.subject_id]
+                        .iter()
+                        .any(|shown| shown.as_bytes() == id.as_bytes())
+                };
+                assert!(hsps.iter().any(shows), "{}, {id}", call.what);
+            }
             let table = call.same(&[], "1", &["6"]).report();
             for id in ids {
                 assert!(
@@ -631,7 +905,10 @@ fn pushed_records_keep_their_ids_in_both_roles() {
     for format in KINDS {
         let ran = c.against(&c).same(&options, "4", &[format]);
         assert!(ran.has_reports(), "{options:?}: {ran:?}");
+        let outcome = c.against(&c).collected(&options, "4", &[format]).unwrap();
+        assert!(!outcome.hsps.is_empty(), "outfmt {format}");
     }
+    assert!(batches(c.against(&c).batches(&options, "4")).len() > 1);
 }
 
 #[test]
@@ -700,10 +977,19 @@ fn names_and_the_end_of_the_queries_reach_the_search() {
             assert!(pairwise.report().contains("subjects.fna"), "{pairwise:?}");
             // The batches before the end are reported.
             assert!(!table.report().is_empty(), "{end:?}: {table:?}");
+            let outcome = call.collected(&[], threads, &["6", "0"]);
+            let (steps, _) = call.batches(&[], threads).unwrap();
+            assert!(steps[0].as_ref().is_ok_and(|batch| !batch.hsps.is_empty()));
             match end {
-                QueryEnd::Input => assert_eq!(table.result, Ok(())),
+                QueryEnd::Input => {
+                    assert_eq!(table.result, Ok(()));
+                    assert!(outcome.is_ok() && steps.iter().all(Result::is_ok));
+                }
                 QueryEnd::BlankLines => {}
-                QueryEnd::Error(_) => assert!(table.result.is_err(), "{table:?}"),
+                QueryEnd::Error(_) => {
+                    assert!(table.result.is_err(), "{table:?}");
+                    assert!(outcome.is_err() && steps.last().is_some_and(Result::is_err));
+                }
             }
         }
     }
@@ -720,7 +1006,9 @@ fn sets_without_a_record_end_as_the_records_do() {
             for format in ["6", "0", "11"] {
                 call.same(&[], "1", &[format]);
                 call.same_files(&[], format);
+                let _ = call.collected(&[], "1", &[format]);
             }
+            let _ = call.batches(&[], "1");
         }
     }
     let ended = empty.against(&a).same(&[], "1", &["6"]);
@@ -789,7 +1077,23 @@ fn another_program_and_parse_deflines_are_refused_before_anything_is_written() {
                     .all(|(name, bytes)| name == "6" && bytes.is_empty()));
             }
         }
+        for program in [Program::Tblastx, Program::Blastp] {
+            let search = validate(program, &[]).unwrap();
+            let collected = run_collect(&search, call.packed, &["6"]).map(drop);
+            let batches = run_batches(&search, call.packed).map(drop);
+            for refused in [collected, batches] {
+                let Err(Error::Argv(message)) = &refused else {
+                    panic!("{program:?}, {}: {refused:?}", call.what);
+                };
+                assert!(String::from_utf8_lossy(message).contains("blastn"));
+            }
+        }
         let argv = ["-parse_deflines"];
+        let collected = call.collected(&argv, "1", &["6"]).unwrap_err();
+        let batches = call.batches(&argv, "1").unwrap_err();
+        for failed in [collected, batches] {
+            assert!(matches!(failed.error, Error::Argv(_)), "{failed:?}");
+        }
         for ran in [call.same(&argv, "1", &["6"]), call.same_files(&argv, "6")] {
             assert!(matches!(ran.result, Err(Error::Argv(_))), "{ran:?}");
         }

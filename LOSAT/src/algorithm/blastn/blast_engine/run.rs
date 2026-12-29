@@ -4,7 +4,6 @@
 //! search process.
 
 use crate::api::local_blast::{FormatOutput, FormatProbe, OutputSink, ReportOutputs};
-use crate::api::packed::{PackedSide, PackedSides};
 use crate::common::{evalue_comp, GapEditOp};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::wording::{ENGINE_ERROR, QUERY_OPTIONS_ERROR};
@@ -91,6 +90,7 @@ use crate::blastinput::fasta_reader::{
     ReaderConfig,
 };
 use crate::blastinput::input_files::{open_input, write_empty_subject_warnings_by_length};
+use crate::blastinput::packed_records::{PackedSide, PackedSides};
 use crate::blastinput::query_batch::{
     BatchCount, LoopBatchSizes, QueryReading, ScopeRefusal, NO_DATA_MESSAGE,
 };
@@ -7751,8 +7751,8 @@ pub fn run_local(
     )
 }
 
-/// `run_local` of records whose letters are in `packed` (`api::packed`: the `sequence` of every
-/// record is then empty), or in the records (`None`).
+/// `run_local` of records whose letters are in `packed` (`blastinput::packed_records`: the
+/// `sequence` of every record is then empty), or in the records (`None`).
 pub(crate) fn run_local_letters(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
@@ -7873,7 +7873,7 @@ fn run_local_formats(
     let mut packed_subjects = packed.and_then(|packed| packed.subject);
     let unpacked_subjects = packed_subjects
         .take_if(|_| subject_range.is_some() || args.archive.is_some() || args.strategy.is_some())
-        .map(|side| side.unpacked(subject_records, crate::api::Role::Subject));
+        .map(|side| side.unpacked_subjects(subject_records));
     let subject_records = unpacked_subjects.as_deref().unwrap_or(subject_records);
     for record in &subject_records[..subjects_read(subject_records, subject_range.as_ref())] {
         outputs.diagnostics.write_all(&record.warnings)?;
@@ -7897,10 +7897,10 @@ fn run_local_formats(
         records: query_records,
         packed: packed.and_then(|packed| packed.query),
     };
-    let held = queries.held(&args, query_range.as_ref(), outputs, &output_formats, false);
+    let held = queries.for_search(&args, query_range.as_ref(), outputs, &output_formats, false);
     search(
         args,
-        held.queries(),
+        held.as_search_queries(),
         query_end.reading(),
         Ranges {
             query: query_range,
@@ -7940,8 +7940,8 @@ pub fn run_local_database(
     run_local_database_letters(args, query_records, None, query_end, settings, outputs)
 }
 
-/// `run_local_database` of records whose letters are in `packed` (`api::packed`: the `sequence` of
-/// every record is then empty), or in the records (`None`).
+/// `run_local_database` of records whose letters are in `packed` (`blastinput::packed_records`:
+/// the `sequence` of every record is then empty), or in the records (`None`).
 pub(crate) fn run_local_database_letters(
     args: BlastnArgs,
     query_records: &[FastaRecord],
@@ -8197,11 +8197,11 @@ fn search_database(
         opened,
     )?
     .ok_or_else(app::missing_subject_error)?;
-    let held = queries.held(&args, query_range.as_ref(), outputs, &output_formats, true);
+    let held = queries.for_search(&args, query_range.as_ref(), outputs, &output_formats, true);
     let no_placements = Placements::default();
     search(
         args,
-        held.queries(),
+        held.as_search_queries(),
         query_end.reading(),
         Ranges {
             query: query_range,
@@ -8217,8 +8217,8 @@ fn search_database(
     )
 }
 
-/// The query records of a library call: they hold their letters, or `packed` does (`api::packed`:
-/// the `sequence` of every record is then empty).
+/// The query records of a library call: they hold their letters, or `packed` does
+/// (`blastinput::packed_records`: the `sequence` of every record is then empty).
 #[derive(Clone, Copy)]
 struct LocalQueries<'a> {
     records: &'a [FastaRecord],
@@ -8234,7 +8234,7 @@ impl<'a> LocalQueries<'a> {
     /// outfmt 5 against a database, which finds a query of any batch for a sequence and reads the
     /// ids of the batches before by the reader's numbers where the loop takes the batches one by
     /// one (`check_batch_found_queries`).
-    fn held(
+    fn for_search(
         self,
         args: &BlastnArgs,
         query_range: Option<&SequenceRange>,
@@ -8247,7 +8247,7 @@ impl<'a> LocalQueries<'a> {
         };
         let run_ids = database && formats.contains(&BlastnOutputFormat::Xml);
         if query_range.is_some() || (run_ids && side.has_pushed()) {
-            return HeldQueries::Unpacked(side.unpacked(self.records, crate::api::Role::Query));
+            return HeldQueries::Unpacked(side.unpacked_queries(self.records));
         }
         let drops_letters = x_query_drop::Rule {
             formats,
@@ -8258,26 +8258,23 @@ impl<'a> LocalQueries<'a> {
             found_queries: database,
         }
         .acts();
-        HeldQueries::Packed(x_query_drop::Store::of_set(
-            self.records,
-            side,
-            !drops_letters,
-        ))
+        let store = x_query_drop::Store::of_set(self.records, side, !drops_letters);
+        HeldQueries::Packed(Box::new(store))
     }
 }
 
-/// The query records of a library call as its search holds them (`LocalQueries::held`).
+/// The query records of a library call as its search holds them (`LocalQueries::for_search`).
 enum HeldQueries<'a> {
     /// The caller's records, which hold their letters.
     Records(&'a [FastaRecord]),
     /// The caller's packed records with their letters.
     Unpacked(Vec<FastaRecord>),
     /// The store that the batch loop takes the caller's packed records out of.
-    Packed(x_query_drop::Store<'a>),
+    Packed(Box<x_query_drop::Store<'a>>),
 }
 
 impl HeldQueries<'_> {
-    fn queries(&self) -> SearchQueries<'_> {
+    fn as_search_queries(&self) -> SearchQueries<'_> {
         match self {
             HeldQueries::Records(records) => SearchQueries::Records(records),
             HeldQueries::Unpacked(records) => SearchQueries::Records(records),
@@ -8873,12 +8870,13 @@ fn database_search_error(
 pub(crate) struct QueryBatchSizes;
 
 impl QueryBatchSizes {
+    /// The sizes of a search of subject records of `lengths` letters.
     pub(crate) fn of_subjects(
         args: &BlastnArgs,
-        subjects: &[FastaRecord],
+        lengths: impl Iterator<Item = usize>,
     ) -> Result<LoopBatchSizes> {
         let total_length =
-            crate::blastinput::seq_range::subject_letters(args.subject_loc.as_deref(), subjects)?;
+            crate::blastinput::seq_range::subject_letters(args.subject_loc.as_deref(), lengths)?;
         Self::of_total_length(args, || total_length)
     }
 

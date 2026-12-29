@@ -2538,7 +2538,7 @@ fn library_batch_sizes_opened(
         None => (
             i64::from(crate::blastinput::seq_range::subject_letters(
                 args.subject_loc.as_deref(),
-                subjects,
+                subjects.iter().map(|record| record.seq().len()),
             )? as i32),
             None,
         ),

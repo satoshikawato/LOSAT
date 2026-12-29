@@ -107,11 +107,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::algorithm::blastn::coordination::QueryLetters;
 use crate::algorithm::blastn::hsp::BlastnOutputFormat;
-use crate::api::packed::PackedSide;
 use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, RecordSource,
 };
+use crate::blastinput::packed_records::PackedSide;
 use crate::blastinput::seq_range::QueryInput;
 use crate::sequence::packed_letters::{unpack_from, PackedAt, PackedLetters};
 use crate::sequence::packed_subject::PackedNucleotide;
@@ -198,7 +198,7 @@ struct PartsLeft {
     in_parts: bool,
 }
 
-/// The packed query records of a library caller (`api::packed`), whose `sequence` is empty. A
+/// The packed query records of a library caller (`api::PackedRecords`), whose `sequence` is empty. A
 /// search reads them and changes nothing, so one set serves several searches, and both roles of a
 /// search.
 #[derive(Clone, Copy)]

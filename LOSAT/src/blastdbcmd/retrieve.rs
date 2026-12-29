@@ -498,7 +498,7 @@ impl<'a> Source<'a> {
     ) -> Result<(), Stop> {
         let texts = self.taxdb.bioseq_texts(self.db, set, target)?;
         for text in texts {
-            out.post(&text)?;
+            out.post_taxdb(&text)?;
         }
         Ok(())
     }
@@ -541,6 +541,12 @@ impl Output<'_, '_> {
     /// after NCBI's writes of the output; a closed pipe ends the retrieval without the line.
     pub fn post(&mut self, message: impl AsRef<[u8]>) -> Result<(), Stop> {
         self.diag.err_post_bytes(message.as_ref());
+        self.closed()
+    }
+
+    /// A text of the taxonomy database (`Diag::taxdb_post`), after the output so far, as `post`.
+    pub fn post_taxdb(&mut self, text: &str) -> Result<(), Stop> {
+        self.diag.taxdb_post(text);
         self.closed()
     }
 

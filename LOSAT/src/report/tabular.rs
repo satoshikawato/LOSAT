@@ -1840,9 +1840,7 @@ impl TabularNames {
 
     /// What the lookup of `taxid` found (`None`: not found, or not looked up).
     fn get(&self, taxid: i32) -> Option<&crate::seqdb::taxdb::TaxNames> {
-        self.answers
-            .get(&taxid)
-            .and_then(Option::as_ref)
+        self.answers.get(&taxid).and_then(Option::as_ref)
     }
 
     /// The names of the organism report (outfmt 18), which looks each taxid up itself where NCBI's

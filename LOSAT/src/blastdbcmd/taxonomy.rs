@@ -355,7 +355,7 @@ pub(super) fn tax_info(db: &SeqDb, args: &Args, diag: &mut Diag, out: &mut Outpu
                 return 0;
             }
             for message in &messages {
-                diag.err_post(message);
+                diag.taxdb_post(message);
                 if diag.closed() {
                     return 0;
                 }

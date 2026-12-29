@@ -6819,9 +6819,7 @@ impl ListedTitles<'_> {
                         // throw (`shared::TaxdbRun`), which LOSAT does not model for the
                         // domain database's loads.
                         if !hit_loads.loaded(rank)
-                            && [domain_db, database]
-                                .iter()
-                                .any(|db| db.loads_can_post())
+                            && [domain_db, database].iter().any(|db| db.loads_can_post())
                         {
                             refusal.get_or_insert_with(|| {
                                 shared::parsed_refusal(

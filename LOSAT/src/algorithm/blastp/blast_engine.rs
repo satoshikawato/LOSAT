@@ -5263,6 +5263,11 @@ pub fn run(
     );
     // `~CBlastFormat` and `CATCH_ALL`: a failed report ends the run as NCBI's does.
     let result = stream.finish(result);
+    // A load after the last archive, whose messages the error archive would hold.
+    let result = result.and_then(|()| match &archive {
+        Some(handle) => handle.refuse_short_btd(),
+        None => Ok(()),
+    });
     // NCBI writes an error archive after the archives of the batches before when the
     // application stops with one of its own errors, and when the run ends with messages that
     // no archive carried (`PrintErrorArchive` after its `CATCH_ALL`, whatever the status).

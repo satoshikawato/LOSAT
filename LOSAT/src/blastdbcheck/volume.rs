@@ -217,7 +217,7 @@ impl<'a> Volume<'a, '_> {
     /// process there (`Diag::closed`: `Stop::Closed`).
     fn post(&mut self, texts: Vec<String>) -> Result<(), Stop> {
         for text in texts {
-            self.diag.err_post(&text);
+            self.diag.taxdb_post(&text);
         }
         self.closed()
     }

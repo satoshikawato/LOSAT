@@ -173,7 +173,7 @@ impl FormatSpec {
                     &mut texts,
                 );
                 for text in &texts {
-                    out.post(text)?;
+                    out.post_taxdb(text)?;
                 }
                 // A refusal stands for NCBI's crash (a `%l` length read), which loses the line
                 // it was writing.

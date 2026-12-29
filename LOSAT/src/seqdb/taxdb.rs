@@ -158,7 +158,7 @@ pub(crate) fn lookup_files(
 pub const MSG_WRONG_MAGIC: &str = "Error: Tax database file has wrong magic number.";
 
 /// The start of LOSAT's warning of a `taxdb.btd` that is shorter than `taxdb.bti` says
-/// ([`TaxDb::lookup`], [`err_post_line`]).
+/// ([`TaxDb::lookup`], [`post_severity`], [`is_short_btd_line`]).
 const SHORT_BTD: &str =
     "The taxonomy database is damaged or its two files are of different releases";
 
@@ -169,17 +169,11 @@ const SHORT_BTD: &str =
 /// `-version`, in lower case; `None` for blast_formatter, which sets none
 /// (`Error: Error: Offset error at end of taxdb file.`,
 /// `algorithm::common::database::TaxdbRun::unprefixed`).
-/// LOSAT's own warning of a short `taxdb.btd` ([`SHORT_BTD`]) has the severity `Warning`.
 /// A post of NCBI's main thread: its header alone after the stream failed
 /// (`ncbi_exception::post_line`).
 pub fn err_post_line(prefix: Option<&str>, text: &str) -> String {
-    let severity = if text.starts_with(SHORT_BTD) {
-        crate::ncbi_exception::Severity::Warning
-    } else {
-        crate::ncbi_exception::Severity::Error
-    };
     let mut line = String::from_utf8(crate::ncbi_exception::post_line(
-        severity,
+        post_severity(text),
         None,
         prefix,
         text.as_bytes(),
@@ -187,6 +181,28 @@ pub fn err_post_line(prefix: Option<&str>, text: &str) -> String {
     .expect("UTF-8 parts");
     line.pop();
     line
+}
+
+/// The severity of the post of `text`, a text of opening or of a lookup: NCBI's `ERR_POST` is an
+/// `Error`, LOSAT's own of a short `taxdb.btd` ([`SHORT_BTD`]) a `Warning`.
+pub(crate) fn post_severity(text: &str) -> crate::ncbi_exception::Severity {
+    if text.starts_with(SHORT_BTD) {
+        crate::ncbi_exception::Severity::Warning
+    } else {
+        crate::ncbi_exception::Severity::Error
+    }
+}
+
+/// Whether `line` is the post ([`err_post_line`]) of LOSAT's warning of a short `taxdb.btd`.
+pub(crate) fn is_short_btd_line(line: &[u8]) -> bool {
+    line.strip_prefix(b"Warning: ").is_some_and(|post| {
+        // After the application's prefix (`[psiblast] `), where it sets one.
+        let text = match post.iter().position(|&byte| byte == b']') {
+            Some(end) if post.starts_with(b"[") => post[end + 1..].trim_ascii_start(),
+            _ => post,
+        };
+        text.starts_with(SHORT_BTD.as_bytes())
+    })
 }
 
 /// The names of one taxid: `SSeqDBTaxInfo` (seqdb.hpp). The names are bytes as

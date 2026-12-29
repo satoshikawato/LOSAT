@@ -29,7 +29,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
-use super::subject_scope::{dates_mix, ids_meet, LookupPlan, RowLookups, SubjectScope};
+use super::subject_scope::{
+    dates_mix, ids_meet, line_id, LookupPlan, RowLookups, ScopeRows, SubjectScope,
+};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, loader_keeps, parsed_refusal, prefetch_messages, prefetch_warning_of,
@@ -1639,7 +1641,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `located` after them where the queries are locations ([`replayed_queries`]). In the run's
     /// `first` object the query Bioseq that an id of several matching ones finds is known too
     /// ([`Self::record_places`]).
-    fn follow_order(
+    pub(super) fn follow_order(
         &mut self,
         plan: Option<&LookupPlan<'_, 'r>>,
         located: Option<SubjectScope>,
@@ -1651,6 +1653,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let (Some(plan), None) = (plan, &self.subject_scope) else {
             return;
         };
+        // The lookups of query locations without a scope after them give none here either.
+        if !plan.locations.is_empty() {
+            self.places = None;
+            return;
+        }
         let unpacked = self.handles.as_ref().map(|held| held.borrow().clone());
         let mut scope = SubjectScope::new(self.subjects, plan.members.clone(), first, unpacked);
         let queries_answer = |id: &ParsedSeqId, blockers: NameBlockers<'_>| {
@@ -1871,6 +1878,48 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.with_blockers(|blockers| {
             subject_finds(&self.subject_ids, self.subjects, own, id, blockers)
         })
+    }
+
+    /// Whether the object's `-subject` Bioseqs are found in the order of NCBI's lookups.
+    pub(super) fn follows_order(&self) -> bool {
+        self.subject_scope.is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
+    /// The other Bioseq of the request whose title the description line of a hit shows: the one
+    /// that the line's Seq-id ([`line_id`]) finds, where it is not the Bioseq `source` of the
+    /// request, which the hit's subject id `id` found. `align` is the hit's first Seq-align.
+    /// `Err`: what LOSAT refuses.
+    pub(super) fn line_shows(
+        &self,
+        source: &SubjectSource,
+        id: &ParsedSeqId,
+        align: &ReadAlign<'_>,
+    ) -> std::result::Result<Option<Bioseq<'r>>, Cow<'static, str>> {
+        let bioseq = match *source {
+            SubjectSource::Bioseq(at) => Some(self.subjects[at]),
+            SubjectSource::Query(at) => self.queries[at].bioseq(),
+            _ => None,
+        };
+        let Some(bioseq) = bioseq else {
+            return Ok(None);
+        };
+        let Some(line) =
+            line_id(bioseq, self.deflines_field(source), align).filter(|line| **line != *id)
+        else {
+            return Ok(None);
+        };
+        let own = OwnKeys::of(&line);
+        let found = match self.queries_holding_own(&own, &line) {
+            Some(Finds::One(query)) => self.queries[query].bioseq(),
+            None => match self.subjects_holding(&own, &line)? {
+                Some(Finds::One(at)) => Some(self.subjects[at]),
+                Some(Finds::Several) => return Err(Cow::Borrowed(LINE_SEVERAL)),
+                None => None,
+            },
+            Some(Finds::Several) => return Err(Cow::Borrowed(LINE_SEVERAL)),
+        };
+        Ok(found.filter(|found| found.place() != bioseq.place()))
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
@@ -2235,7 +2284,7 @@ impl LoaderRun {
 
     /// Whether the object begun last is the run's first, whose query Bioseqs' records lie in
     /// memory in the order NCBI's process made them (`relation::RecordPlaces`).
-    fn first_object(&self) -> bool {
+    pub(super) fn first_object(&self) -> bool {
         self.objects.get() <= 1
     }
 
@@ -5155,7 +5204,7 @@ fn molecule_protein(molecule: i64) -> bool {
 // NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
 /// Whether `bioseq` is a protein (`CSeq_inst::IsAa`: its `inst.mol` is `aa`). A Bioseq of the
 /// molecule `other` or none is neither this nor a nucleotide sequence (`bioseq_protein`).
-fn bioseq_aa(bioseq: Bioseq<'_>) -> bool {
+pub(super) fn bioseq_aa(bioseq: Bioseq<'_>) -> bool {
     molecule_aa(bioseq.molecule())
 }
 
@@ -5826,11 +5875,11 @@ pub(super) fn print_object(
     let prefetches = prefetches(prefetch_limit, sets);
     let names_subjects =
         commented && inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some();
-    let rows = RowLookups {
+    let rows = ScopeRows::Fields(RowLookups {
         spec: &spec,
         blastn,
         ungapped,
-    };
+    });
     let plan = |index: &ScopeIndex| {
         lookup_plan(
             inputs,
@@ -6433,6 +6482,9 @@ const UNRESOLVED_FRAME: &str =
     "the query frame on the minus strand of a query location of a local or SRA Seq-id that \
      neither the database nor the subjects hold";
 
+/// LOSAT's words for a description line whose title NCBI takes by memory addresses.
+const LINE_SEVERAL: &str = "a display id that names several sequences of the request";
+
 /// The queries `queries` of an object whose `-subject` Bioseqs are `subjects` as every output
 /// format but `-outfmt 11` takes them (`ObjectInputs`): its query Bioseqs, or the sequences that
 /// NCBI's scope gives for the locations of a `seq-loc-list` (`located_queries`, refused in the
@@ -6447,11 +6499,11 @@ pub(super) fn object_queries<'r>(
 }
 
 /// [`lookup_plan`] of an object, by the index of its `-subject` Bioseqs.
-type PlanOf<'f, 'p, 'r> = &'f dyn Fn(&ScopeIndex) -> Result<Option<LookupPlan<'p, 'r>>>;
+pub(super) type PlanOf<'f, 'p, 'r> = &'f dyn Fn(&ScopeIndex) -> Result<Option<LookupPlan<'p, 'r>>>;
 
 /// [`object_queries`] of an object whose lookups `plan` gives, where their order decides which
 /// `-subject` Bioseq a Seq-id names: with the scope after them, where the queries are locations.
-fn replayed_queries<'r>(
+pub(super) fn replayed_queries<'r>(
     inputs: &ObjectInputs<'_>,
     queries: &'r Queries,
     subjects: &[Bioseq<'r>],
@@ -6481,16 +6533,16 @@ fn replayed_queries<'r>(
     Ok((queries, scope))
 }
 
-/// The lookups of a tabular object whose order decides which `-subject` Bioseq a Seq-id names,
+/// The lookups of an object whose order decides which `-subject` Bioseq a Seq-id names,
 /// `None` of another object ([`ids_meet`]). Refused where a PDB chain's release date decides it too
 /// ([`dates_mix`]).
-fn lookup_plan<'p, 'a>(
+pub(super) fn lookup_plan<'p, 'a>(
     inputs: &ObjectInputs<'_>,
     request: &'a Request,
     (subjects, index): (&[Bioseq<'a>], &ScopeIndex),
     (sets, alignments): (&'p [std::ops::Range<usize>], &'p [V<'a>]),
     prefetches: bool,
-    (rows, headers): (RowLookups<'p>, bool),
+    (rows, headers): (ScopeRows<'p>, bool),
 ) -> Result<Option<LookupPlan<'p, 'a>>> {
     // Whether the object looks up a text Seq-id that is a name alone.
     let names_asked = || {
@@ -6509,7 +6561,8 @@ fn lookup_plan<'p, 'a>(
     };
     let queries = request.queries.bioseqs();
     if dates_mix(queries.iter().chain(subjects).copied()) {
-        return Err(refused(
+        return Err(refused_in(
+            inputs.formats(),
             "a PDB chain that several sequences of the request hold, one with a release date",
         ));
     }

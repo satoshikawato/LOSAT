@@ -8,14 +8,16 @@
 //! [`SubjectScope`] makes them in NCBI's order for such an object; the lookups of any other object
 //! find one Bioseq in any order ([`ids_meet`]).
 
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
-use super::tabular::{asks_no_server, take_asked_ids, write_found_key, FoundKey};
+use super::pairwise::ReportOrder;
+use super::tabular::{asks_no_server, take_asked_ids, write_found_key, DeflinesField, FoundKey};
 use crate::report::archive::read::request::Bioseq;
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::seqalign_read::{iter_set, ReadAlign};
+use crate::report::serial::seqalign_read::{iter_set, ListReads, ReadAlign};
 use crate::report::tabular::{TabularField, TabularSpec};
 use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row_scores};
 use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
@@ -166,10 +168,86 @@ pub(super) struct LookupPlan<'p, 'a> {
     pub(super) alignments: &'p [V<'a>],
     /// The number of subjects whose Seq-aligns the rows reach (`PruneSeqalign`).
     pub(super) cut: u32,
-    pub(super) rows: RowLookups<'p>,
+    pub(super) rows: ScopeRows<'p>,
     /// The best ids of the `-subject` Bioseqs that the header of each result set names, in order
     /// (`BL2SEQ_LEGACY`, `x_CreateSubjectBioseq`).
     pub(super) headers: Vec<&'a ParsedSeqId>,
+}
+
+/// The lookups that a report makes of the Seq-aligns of each result set.
+#[derive(Clone, Copy)]
+pub(super) enum ScopeRows<'s> {
+    /// The rows of the tabular formats.
+    Fields(RowLookups<'s>),
+    /// The description table and the alignments of `-outfmt 0` to `4`.
+    Pairwise(PairwiseRows),
+}
+
+impl ScopeRows<'_> {
+    fn ungapped(self) -> bool {
+        match self {
+            ScopeRows::Fields(rows) => rows.ungapped,
+            ScopeRows::Pairwise(rows) => rows.order.ungapped,
+        }
+    }
+}
+
+/// What decides the lookups of `-outfmt 0` to `4` ([`SubjectScope::pairwise_rows`]).
+#[derive(Clone, Copy)]
+pub(super) struct PairwiseRows {
+    pub(super) order: ReportOrder,
+    /// The hits of the description table (0 where it does not run) and of the alignments.
+    pub(super) descriptions: usize,
+    pub(super) alignments: usize,
+    /// Whether each alignment has a heading with the subject's title (`-outfmt 0`).
+    pub(super) headings: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 459-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4793
+/// The Seq-id by which the description line of a hit looks its title up (`sdl->id`), where the
+/// hit's subject id found `bioseq`: the best id of the Bioseq, or of the one of its own definition
+/// lines (`field`) that the hit's first Seq-align `align` chooses. `None` where the lines or the
+/// Seq-align's list do not read, which the report refuses.
+pub(super) fn line_id<'b>(
+    bioseq: Bioseq<'b>,
+    field: Option<DeflinesField<'b>>,
+    align: &ReadAlign<'_>,
+) -> Option<Cow<'b, ParsedSeqId>> {
+    use crate::report::use_this_seq::shows;
+    if let Some(field) = field {
+        let set = (field.and_then(crate::writedb::deflines::decode_request_deflines)).ok()?;
+        if !set.deflines.is_empty() {
+            let list = match align.gives_hsp_num() {
+                true => align.use_this_seq(ListReads::Table).ok()?,
+                false => Vec::new(),
+            };
+            let shown = if list.is_empty() {
+                set.display_defline(align.seq_id(1).ok()?)
+            } else {
+                for line in &set.deflines {
+                    shows(&list, line)?;
+                }
+                set.display_defline_by(|line| shows(&list, line) == Some(true))
+            };
+            let id = set.deflines[shown?.index].display_id()?;
+            return Some(Cow::Owned(id.clone()));
+        }
+    }
+    crate::seqid::rank::find_best(bioseq.ids(), crate::seqid::rank::text_score).map(Cow::Borrowed)
+}
+
+/// The definition lines that `bioseq` of the request carries (`ScopeBioseqs::deflines_field`).
+fn own_lines(bioseq: Bioseq<'_>) -> Option<DeflinesField<'_>> {
+    crate::writedb::deflines::request_deflines_field(bioseq.value().value)
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4008
+/// Whether NCBI makes the title of `bioseq` of its annotations: it has none, or an empty one, and
+/// no PDB or patent id, which gives a title without them.
+fn untitled(bioseq: Bioseq<'_>) -> bool {
+    bioseq.title().is_none_or(<[u8]>::is_empty)
+        && !(bioseq.ids()).any(|id| matches!(id, ParsedSeqId::Pdb(_) | ParsedSeqId::Patent(_)))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096
@@ -318,6 +396,11 @@ pub(super) struct SubjectScope {
     /// Whether the prefetch of a [`Self::replay`] bound every subject id that it read to one
     /// Bioseq, of the `-subject` ones or the queries'.
     prefetch_bound: bool,
+    /// The [`untitled`] `-subject` Bioseqs whose titles the report has made.
+    titled: Vec<usize>,
+    /// Whether such a title came before the first lookup of a Seq-id that the Bioseq holds or
+    /// matches and that found another one: NCBI's title binds the Seq-id to its Bioseq.
+    title_binds: bool,
 }
 
 impl SubjectScope {
@@ -362,6 +445,8 @@ impl SubjectScope {
             lengths: Vec::new(),
             pick_shows: true,
             prefetch_bound: false,
+            titled: Vec::new(),
+            title_binds: false,
         }
     }
 
@@ -520,6 +605,11 @@ impl SubjectScope {
             )
         };
         if kept {
+            let mut titled = self.titled.iter();
+            let binds = |&at: &usize| {
+                found != Some(Finds::One(at)) && self.finds_one(request.subjects[at], id)
+            };
+            self.title_binds |= titled.any(binds);
             match found {
                 Some(Finds::One(at)) => self.found[at] = true,
                 Some(Finds::Several) => {
@@ -542,7 +632,8 @@ impl SubjectScope {
     /// Makes the lookups of `plan` in NCBI's order: the prefetch's, of the first subject id of each
     /// family that `CSeq_id::CompareOrdered` takes as one; then for each result set its query
     /// location's, its header's subject's and those of its rows, up to a read that throws. Returns
-    /// what each location found; `None` where NCBI's servers answer one of the prefetch's ids.
+    /// what each location found; `None` where NCBI's servers answer one of the prefetch's ids, or
+    /// a title that the report makes decides a later lookup (`title_binds`).
     pub(super) fn replay(
         &mut self,
         request: &Request<'_, '_>,
@@ -576,7 +667,9 @@ impl SubjectScope {
         let mut located = Vec::with_capacity(plan.locations.len());
         let mut ended = false;
         let several = |found| found == Some(Some(Finds::Several));
-        let mut pick_shows = false;
+        // The description lines then find among the Bioseqs that the prefetch found, in any order.
+        let mut pick_shows =
+            sets.len() < plan.sets.len() && matches!(plan.rows, ScopeRows::Pairwise(_));
         for at in 0..plan.locations.len().max(plan.headers.len()).max(sets.len()) {
             if let Some(id) = plan.locations.get(at) {
                 located.push(self.look(request, id, Read::Handle).flatten());
@@ -588,9 +681,17 @@ impl SubjectScope {
                 continue;
             };
             let set = &plan.alignments[set.clone()];
+            let rows = match plan.rows {
+                ScopeRows::Fields(rows) => rows,
+                ScopeRows::Pairwise(rows) => {
+                    let read = self.pairwise_rows(request, set, rows, &mut pick_shows);
+                    ended = read.is_none();
+                    continue;
+                }
+            };
             let mut row = |align: ReadAlign<'_>| {
                 let mut lengths = [None; 2];
-                let reads_on = plan.rows.walk(&align, |id, read| {
+                let reads_on = rows.walk(&align, |id, read| {
                     let found = self.look(request, id, read);
                     match read {
                         Read::Length(row) => lengths[row] = found.flatten(),
@@ -603,19 +704,108 @@ impl SubjectScope {
             };
             ended = super::archive::prune_seqalign_len(set, plan.cut, |_, _| {})
                 .map_or(true, |kept| {
-                    !iter_set(&set[..kept], plan.rows.ungapped).all(&mut row)
+                    !iter_set(&set[..kept], rows.ungapped).all(&mut row)
                 });
         }
         self.pick_shows = pick_shows;
-        Some(located)
+        (!self.title_binds).then_some(located)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1517-1560
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:659-726, 1577-1590
+    /// The lookups of `-outfmt 0` to `4` for the result set `set`, in the order of the report's
+    /// sort. The description table, where it runs (not for a first Seq-align of `type global`):
+    /// the query id of the first Seq-align, then for each hit its subject id and the id of its
+    /// description line ([`line_id`]). Then the alignments: the query and the subject id of each
+    /// Seq-align of the first hits (`PruneSeqalign`). `None` where a read throws, at which the
+    /// report ends. `several` is set where a lookup finds several.
+    fn pairwise_rows(
+        &mut self,
+        request: &Request<'_, '_>,
+        set: &[V<'_>],
+        rows: PairwiseRows,
+        several: &mut bool,
+    ) -> Option<()> {
+        let aligns = rows.order.of_set(set)?;
+        let mut look = |scope: &mut Self, id: &ParsedSeqId| {
+            let found = scope.look(request, id, Read::Handle);
+            *several |= found == Some(Some(Finds::Several));
+            found
+        };
+        let global = aligns.first().is_some_and(ReadAlign::is_global);
+        if rows.descriptions > 0 && !global {
+            let mut described: Vec<(&ParsedSeqId, &ReadAlign<'_>)> = Vec::new();
+            let mut previous: Option<&ParsedSeqId> = None;
+            for (at, align) in aligns.iter().enumerate() {
+                if described.len() >= rows.descriptions {
+                    break;
+                }
+                if at == 0 {
+                    look(self, align.seq_id(0).ok()?);
+                }
+                let id = align.seq_id(1).ok()?;
+                if previous.is_none_or(|previous| compare(id, previous) != Sic::Yes) {
+                    described.push((id, align));
+                }
+                previous = Some(id);
+            }
+            for (id, align) in described {
+                // The line of a query Bioseq finds a query Bioseq.
+                let Some(Some(Finds::One(at))) = look(self, id) else {
+                    continue;
+                };
+                let bioseq = request.subjects[at];
+                let line = line_id(bioseq, own_lines(bioseq), align);
+                let titled = match line.filter(|line| **line != *id) {
+                    Some(line) => look(self, &line),
+                    None => Some(Some(Finds::One(at))),
+                };
+                self.title(request, titled);
+            }
+        }
+        let cut = u32::try_from(rows.alignments).unwrap_or(u32::MAX);
+        let kept = super::archive::prune_seqalign_len(&aligns, cut, |_, _| {}).ok()?;
+        let mut previous: Option<&ParsedSeqId> = None;
+        for align in &aligns[..kept] {
+            // `CAlnVec::GetBioseqHandle` throws where it finds no Bioseq.
+            look(self, align.seq_id(0).ok()?)?;
+            let id = align.seq_id(1).ok()?;
+            let found = look(self, id)?;
+            let heads = previous.is_none_or(|previous| compare(id, previous) != Sic::Yes);
+            previous = Some(id);
+            if let (true, Some(Finds::One(at))) = (rows.headings && heads, found) {
+                // Definition lines of its own give the heading its title.
+                if own_lines(request.subjects[at]).is_none() {
+                    self.title(request, Some(found));
+                }
+            }
+        }
+        Some(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3158-3205
+    /// Notes that the report makes the title of the Bioseq `found`, which binds the Seq-ids that
+    /// the Bioseq holds or matches where NCBI makes it of the annotations (`GetSynonyms`).
+    fn title(&mut self, request: &Request<'_, '_>, found: Option<Option<Finds>>) {
+        if let Some(Some(Finds::One(at))) = found {
+            if untitled(request.subjects[at]) && !self.titled.contains(&at) {
+                self.titled.push(at);
+            }
+        }
     }
 
     /// Whether no row's lookup can bind a `-subject` Bioseq or find several, where the prefetch
     /// bound every subject id to one: the query ids of the rows find query Bioseqs, and no new
-    /// handle changes a match (`unpacked`). The rows then read their own Bioseqs' lengths.
+    /// handle changes a match (`unpacked`). The rows then read their own Bioseqs' lengths, and the
+    /// description lines find among the Bioseqs found.
     fn rows_find_the_bound(&self, request: &Request<'_, '_>, plan: &LookupPlan<'_, '_>) -> bool {
         // The pieces of an ungapped search's rows have ids of their own.
-        if self.unpacked.is_some() || !plan.locations.is_empty() || plan.rows.ungapped {
+        if self.unpacked.is_some() || !plan.locations.is_empty() || plan.rows.ungapped() {
+            return false;
+        }
+        let titles_bind = matches!(plan.rows, ScopeRows::Pairwise(_))
+            && (self.members.iter()).any(|&at| untitled(request.subjects[at]));
+        if titles_bind {
             return false;
         }
         plan.sets.iter().all(|set| {

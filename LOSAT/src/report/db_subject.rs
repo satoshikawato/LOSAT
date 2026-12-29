@@ -8550,7 +8550,7 @@ fn check_pairwise_record(
     program: &str,
 ) -> anyhow::Result<()> {
     let (_, title) = subject.description(protein);
-    if protein && title.reads_past_end {
+    if (protein || subject.description_protein(protein)) && title.reads_past_end {
         return Err(subject.record_refusal(
             concat!(
                 "has a title ",

@@ -67,7 +67,6 @@ pub(crate) use super::diagnostics::{
 pub(crate) use super::extension::{
     convert_coords, extend_hit_two_hit_fitting, extend_hit_two_hit_with, QueryBatch,
 };
-pub(crate) use crate::algorithm::common::unknown_matrix::UngappedMatrix;
 // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): extension/x_two_hit_fast.rs.
 pub(crate) use super::extension::{x_tbx_sent_contexts, x_tbx_sent_frame, x_tbx_sent_subject};
 #[cfg(test)]
@@ -176,6 +175,18 @@ pub(crate) struct TblastxBatch {
     /// with a UTF8String where a VisibleString is expected (`FetchExcluded::excludes`, in
     /// increasing ordinal): NCBI's warning comes there, before its Seq-aligns' reads.
     pub fetched_utf8: Option<crate::seqdb::SeqLocation>,
+}
+
+impl TblastxBatch {
+    /// The result of a batch of `queries` queries without a valid context: not searched, each query
+    /// reported with the `-1` statistics.
+    fn unsearched(queries: usize) -> Self {
+        Self {
+            searched: false,
+            queries: vec![TblastxQueryStats::default(); queries],
+            ..Self::default()
+        }
+    }
 }
 
 pub(crate) struct WorkerState<S> {

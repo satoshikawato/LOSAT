@@ -26,9 +26,7 @@ use anyhow::Result;
 
 use super::blast_engine::{TblastxHsp, TblastxReportRun};
 use crate::algorithm::common::tabular::{TabularSubjects, COUNTS_BLOCK};
-use crate::algorithm::common::unknown_matrix::UngappedMatrix;
 use crate::api::local_blast::{FormatProbe, HspIndex};
-use crate::config::ScoringMatrix;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::query_warnings::QueryWarnings;
@@ -238,17 +236,12 @@ pub(super) fn write_tblastx_tabular(
     let query_code = GeneticCode::from_id(args.query_gencode);
     let db_code = GeneticCode::from_id(args.db_gencode);
     // The positives of the rows: the formatter's `m_ScoringMatrix` (`GetAsciiProteinMatrix` of
-    // `-matrix`). A name without a table stops the search before any report has a hit
-    // (`run_batch_loop`).
-    let matrix = match args.scoring_matrix() {
-        UngappedMatrix::Table(matrix) => matrix,
-        UngappedMatrix::Unknown | UngappedMatrix::IdentityNamed => ScoringMatrix::Blosum62,
-    };
+    // `-matrix`). A name without a table has no hit, so no row.
     let table = TabularWriter::new(
         spec,
         crate::blastinput::app::Program::Tblastx,
         PROGRAM_VERSION,
-        Some(matrix),
+        args.scoring_matrix().table(),
     );
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.

@@ -7,6 +7,17 @@
 //! that `Blast_HSPGetTargetTranslation` never translates, with their refusal (TBLASTN, TBLASTX).
 
 use crate::core::subject_pos::{ChunkOrigin, SubjectPos};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:672-674
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1485-1490
+/// Whether NCBI makes a Seq-align of a gapped search's HSP of the score `score`: none of one of
+/// score 0 (kept by a very large `-evalue`), so no report shows it, and a batch's prefetch does
+/// not load a subject without another HSP. An ungapped search's HSPs all have one.
+#[inline]
+pub(crate) fn has_seqalign(score: i32) -> bool {
+    score != 0
+}
+
 /// Whether an HSP fails NCBI's percent identity or minimal hit length test (`Blast_HSPTest`,
 /// `s_HSPTest`: the HSP is deleted), for every program. The counts are NCBI's `Int4`s widened to
 /// `i64`, so that the programs that count in `usize` pass their lengths unchanged (every `Int4`

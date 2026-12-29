@@ -246,7 +246,9 @@ impl Lists {
             debug_window: None,
         };
         let s_len = self.subject.len();
-        let x_prelim_subject = XPrelimSubject::new(!form.dp, &packed, CHUNK_OFFSET + s_len);
+        let x_prelim_subject = XPrelimSubject::new(!form.dp);
+        let s_seq_packed = &packed[CHUNK_OFFSET / COMPRESSION_RATIO..];
+        let x_chunk_copy = XPrelimChunkCopy::new(s_seq_packed);
         let chunk = SubjectChunk {
             offset: CHUNK_OFFSET,
             length: s_len,
@@ -262,7 +264,8 @@ impl Lists {
             s_id: "s",
             x_prelim_subject: &x_prelim_subject,
             chunk: &chunk,
-            s_seq_packed: &packed[CHUNK_OFFSET / COMPRESSION_RATIO..],
+            x_chunk_copy: &x_chunk_copy,
+            s_seq_packed,
             s_len,
             reuse_prelim_hits: form.ahead,
             total_ungapped: self.hits.len(),

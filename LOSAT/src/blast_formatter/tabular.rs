@@ -76,7 +76,7 @@ use crate::seqid::defline_set::{
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
-    mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
+    mask_handle_key_into, one_handle, packed_genbank_family, unpacked_accession,
     PackedGenbankFamily, UnpackedAccessions, TEXT_TREES,
 };
 use crate::seqid::model::ObjectId;
@@ -184,16 +184,6 @@ impl<'a> ObjectInputs<'a> {
             believe: self.believe,
             format: self.formats(),
         }
-    }
-}
-
-// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
-/// Whether NCBI's `CSeq_id_Handle::GetHandle` gives the two ids one handle (`mask_handle_key`:
-/// `gb|X.1|` and `emb|X.1|` are one where the accession packs).
-fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
-    match (mask_handle_key(a), mask_handle_key(b)) {
-        (Ok(Some(a)), Ok(Some(b))) => a == b,
-        _ => a == b,
     }
 }
 

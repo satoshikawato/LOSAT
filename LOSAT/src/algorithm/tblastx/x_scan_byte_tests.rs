@@ -334,11 +334,11 @@ fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
     );
 }
 
-// No NCBI counterpart: LOSAT_X_TBXSCANBYTE decides from `pv` (`x_table_takes`) what the kept
-// bytes decide (`x_kept_presence` of `x_table_presence`), on sparse and dense tables, in every
-// mode, and the ones counted from `pv` are the ones of the bytes.
+// No NCBI counterpart: `x_table_takes` decides from `pv` what the presence bytes say, on sparse and
+// dense tables, in every mode; the ones counted from `pv` are the ones of the bytes; and
+// `x_table_presence` builds the bytes of the tables taken and of no other.
 #[test]
-fn table_takes_equals_kept_presence() {
+fn table_takes_follows_the_presence_bytes() {
     let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
     let modes = [
         XScanByte::Off,
@@ -355,18 +355,25 @@ fn table_takes_equals_kept_presence() {
             })
             .collect();
         let lookup = lookup_for(&queries, [11, 13, 15][case % 3]);
-        let kept = x_table_presence(&lookup);
-        let (bytes, _) = kept.as_ref().expect("a tblastn-shaped table fits");
+        assert!(fits(&lookup), "a tblastn-shaped table fits");
+        let bytes = build_presence(&lookup);
         let ones = bytes.iter().filter(|&&b| b == 1).count();
         assert_eq!(presence_ones(&lookup), ones, "case {case}");
         for mode in modes {
-            let want = x_kept_presence(mode, &kept).is_some();
+            let want = match mode {
+                XScanByte::Off => false,
+                XScanByte::On { .. } => true,
+                XScanByte::Sparse => ones * 10 <= lookup.backbone.len() * X_SPARSE_TENTHS,
+            };
             assert_eq!(x_table_takes(mode, &lookup), want, "case {case} {mode:?}");
+            let built = x_table_presence(mode, &lookup);
+            assert_eq!(built.is_some(), want, "case {case} {mode:?}");
+            assert!(built.is_none_or(|built| *built == *bytes), "case {case}");
             if mode == XScanByte::Sparse {
                 sides[usize::from(want)] += 1;
             }
         }
-        assert_eq!(*x_build_presence(&lookup), **bytes, "case {case}");
+        assert_eq!(*x_build_presence(&lookup), *bytes, "case {case}");
     }
     assert!(
         sides[0] > 0 && sides[1] > 0,
@@ -955,12 +962,19 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
 fn presence_bytes_are_rebuilt_for_another_table() {
     let one = Arc::new(lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11));
     let two = Arc::new(lookup_for(&[b"WWWWCCCCHHHHMMMM".to_vec()], 11));
-    assert_eq!(*presence_bytes(&one).0, *build_presence(&one));
-    assert_eq!(*presence_bytes(&two).0, *build_presence(&two));
-    assert_eq!(*presence_bytes(&one).0, *build_presence(&one));
+    let same = |table: &Arc<BlastAaLookupTable>| {
+        let bytes = presence_bytes(XScanByte::On { avx2: false }, table);
+        assert_eq!(
+            *bytes.expect("this mode takes every table"),
+            *build_presence(table)
+        );
+    };
+    same(&one);
+    same(&two);
+    same(&one);
     drop(one);
     let three = Arc::new(lookup_for(&[b"PPPPGGGGAAAA".to_vec()], 11));
-    assert_eq!(*presence_bytes(&three).0, *build_presence(&three));
+    same(&three);
 }
 
 // No NCBI counterpart: a table is sparse when at most three tenths of its backbone cells have
@@ -979,8 +993,8 @@ fn one_protein_makes_a_sparse_table_and_many_do_not() {
         let bytes = build_presence(table);
         let ones = bytes.iter().filter(|&&b| b == 1).count();
         let cells = table.backbone.len();
-        assert_eq!(sparse(&bytes, table), ones * 10 <= cells * X_SPARSE_TENTHS);
-        assert_eq!(presence_bytes(table).1, want, "{ones} of {cells} cells");
+        assert_eq!(sparse(table), ones * 10 <= cells * X_SPARSE_TENTHS);
+        assert_eq!(sparse(table), want, "{ones} of {cells} cells");
         assert_eq!(x_presence(XScanByte::Sparse, table).is_some(), want);
         let mode = XScanByte::On { avx2: false };
         assert!(x_presence(mode, table).is_some(), "{mode:?}");

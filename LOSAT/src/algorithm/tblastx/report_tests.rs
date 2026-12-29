@@ -661,7 +661,7 @@ fn the_structured_formats_read_no_displayed_counts_and_write_no_query_warnings()
     // P3, which the test process may have set; the XML2 and JSON documents too, line DBID
     // taxpf-1).
     let seq_annots = |number| {
-        crate::algorithm::common::database::seq_annots_prefetch(Some(
+        crate::algorithm::common::database::prefetches_subjects(Some(
             crate::algorithm::common::database::PrefetchFormat::of(number, false),
         ))
     };
@@ -876,6 +876,19 @@ fn each_formats_writer_says_whether_it_translates_the_found_querys_rows() {
                 "{outfmt} (-subject {subject_records})"
             );
         }
+    }
+}
+
+/// The formats whose reports make a title for a `-subject` record without one.
+#[test]
+fn the_formats_that_make_titles_are_pinned() {
+    for number in (0..=18).chain([20]) {
+        let writer = output_format(number.to_string()).found_writer(true);
+        assert_eq!(
+            writer.makes_titles(),
+            matches!(number, 0..=5 | 13..=16 | 18),
+            "{number}"
+        );
     }
 }
 

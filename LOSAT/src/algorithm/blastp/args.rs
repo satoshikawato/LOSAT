@@ -465,12 +465,11 @@ pub struct BlastpArgs {
     // line, whose records are the whole input.
     pub first_query_ordinal: usize,
     /// Whether these records are one query batch of a run (`api::run_batches`), which a later
-    /// batch may follow: the search notes what its prefetch loads for it (`SeqDb::note_prefetch`).
-    /// No argument of the command line sets this, as no later call of its run asks: BLASTP reads
-    /// all its titles in one call, or in the calls of the block search, which takes no database
-    /// with a title that posts (`database::x_titles_allow_blocks` and its siblings), and the search
-    /// again of the batches before a failed one starts the models of NCBI's caches again
-    /// (`BlastpDatabase::restart_taxonomy`).
+    /// batch may follow: the search notes what its prefetch loads for it (`SeqDb::prefetch_blobs`),
+    /// as a block of the block search before the last does (`BlastpReports::last_call`). No
+    /// argument of the command line sets this, as no later call asks where its run reads all its
+    /// titles in one call, and the search again of the batches before a failed one starts the
+    /// models of NCBI's caches again (`BlastpDatabase::restart_taxonomy`).
     pub(crate) one_query_batch: bool,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call

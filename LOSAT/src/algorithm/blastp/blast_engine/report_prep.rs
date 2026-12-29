@@ -6529,12 +6529,10 @@ pub(super) fn described_in<'r>(
 }
 
 // The steps from the final hit lists to the labels of the reports (`ReportSetup`), before the
-// rows of the reports. `hit_list_to_seqalign_order` is `blast_engine`'s import (from `hsp`),
-// which only this module reads.
+// rows of the reports.
 use super::{
-    blastp_subject_tag, hit_list_to_seqalign_order, psiblast_pssm_aligns, recount_shown_identities,
-    write_pairwise_prologs, write_request_posts, BlastpSubjectSource, ShownLetters, ShownQueries,
-    ShownSubjects,
+    blastp_subject_tag, psiblast_pssm_aligns, recount_shown_identities, write_pairwise_prologs,
+    write_request_posts, BlastpSubjectSource, ShownLetters, ShownQueries, ShownSubjects,
 };
 use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::tblastx::lookup::QueryContext;
@@ -7470,7 +7468,7 @@ fn records_joined_cut(
 }
 
 /// What the reports read of the Seq-aligns of the final hit lists, made from them before any
-/// report: the lists in the Seq-aligns' order, whether and how each batch prefetches the
+/// report (the lists are in the Seq-aligns' order, `ListedTitles::seqalign_order`): whether and how each batch prefetches the
 /// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (`PssmFiles`, each saved after its
 /// query's report) and a psiblast round's outcome, psiblast's cut of the lists to the formatter's
 /// (after the prefetch's ranks and the PSSMs, which read the lists before it; `records_parsed`
@@ -7501,11 +7499,6 @@ pub(super) fn report_values<'a>(
         gapped_params,
         ..
     } = *setup;
-    // The reports are made from the Seq-aligns of the final hit lists, in the order and with
-    // the HSPs that BlastHitList2SeqAlign_OMF gives them (`hit_list_to_seqalign_order`).
-    for hit_list in hit_lists.iter_mut().flatten() {
-        hit_list_to_seqalign_order(hit_list);
-    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:804-813
     // psiblast's Seq-aligns are those of its larger traceback hit lists (`traceback_hitlist_size`):
     // the `# N hits found` line of -outfmt 7 counts them all, and the formatter keeps the first

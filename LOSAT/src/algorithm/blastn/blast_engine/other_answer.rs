@@ -47,8 +47,8 @@ pub(super) struct AnswerBatch<'a> {
     pub(super) held: (&'a [Option<BlastnHitList>], &'a [Range<usize>]),
     /// The `-query_loc` offsets, and the number of the batch's first query in them.
     pub(super) placements: (&'a crate::blastinput::seq_range::Placements, usize),
-    /// NCBI's scope at the batch's prefetch.
-    pub(super) scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+    /// NCBI's scope at the batch's prefetch, for the format whose prefetch it is.
+    pub(super) scope: &'a dyn Fn(shared::PrefetchFormat) -> crate::seqid::relation::QueryIndex,
     /// The subjects that the scope finds as queries.
     pub(super) seen: crate::report::query_bioseq::FoundFrom<'a>,
 }
@@ -146,7 +146,8 @@ impl AnswerBatch<'_> {
         )
         .report_read(0, start);
         if seq_aligns > 0 && !shared::prefetch_off(prefetch_format, seq_aligns) {
-            let queries = shared::PrefetchQueries::new(start, read.batch, self.scope)
+            let scope = || (self.scope)(prefetch_format);
+            let queries = shared::PrefetchQueries::new(start, read.batch, &scope)
                 .where_reports_unchanged_by_load_throws(database::reports_unchanged_by_load_throws(
                     own,
                 ))

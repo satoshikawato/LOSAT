@@ -1591,7 +1591,9 @@ fn a_taxids_names_beside_outfmt_5_are_the_sequences() {
 // the query `gb|AF123456.1|`), so its receiver holds no offset error of the taxonomy database;
 // outfmt 6's scope holds the second batch alone, whose prefetch loads the sequence. The same in the
 // prefetch of the call's first format, before outfmt 8 (review RVG F4: BLASTN's and TBLASTX's read
-// one batch's scope for outfmt 5).
+// one batch's scope for outfmt 5). Beside outfmt 5 the prefetch of outfmt 6 asks its own scope too,
+// where the first batch's query has the id itself (`gb|AF123456.1|`): in one search with outfmt 5
+// it holds the second batch's queries alone, before or after outfmt 5.
 #[test]
 fn a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly() {
     let test = "a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly";
@@ -1633,6 +1635,21 @@ fn a_later_outfmt_5_loads_no_sequence_that_an_earlier_batchs_query_finds_weakly(
                     offsets(&called.posts),
                     errors,
                     "{program}, {outfmt} first: {what}"
+                );
+            }
+        });
+        let own = [("gb|AF123456.1| database sequence", queries[0].1.clone())];
+        let databases = [(&own[..], &["-taxid", "99990"][..])];
+        one_query_batches(program, &queries, &databases, &[], |argv| {
+            for (first, later, errors) in [("6", "5", 1), ("0", "5", 1), ("5", "6", 0)] {
+                let (called, _) =
+                    call_with_receivers_as_alone(argv, &[(first, false), (later, true)]);
+                assert_eq!(called.refused, [None, None], "{program}, {first}, {later}");
+                let what = String::from_utf8_lossy(&called.posts);
+                assert_eq!(
+                    offsets(&called.posts),
+                    errors,
+                    "{program}, {first}, {later}: {what}"
                 );
             }
         });

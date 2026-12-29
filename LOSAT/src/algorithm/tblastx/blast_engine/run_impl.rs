@@ -5225,14 +5225,21 @@ fn run_batch_loop(
     // The query records that NCBI's scope holds at the prefetch of the batch of the input records
     // `input` (`shared::PrefetchQueries`, made only where the batch stops): those that NCBI's
     // reader added for the batch (the records that `-query_loc` drops included, numbered in the
-    // run, `FastaRecord::local_id`), and in outfmt 5, whose scope the formatter keeps
-    // (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those of the batches before.
+    // run, `FastaRecord::local_id`), and where the format whose prefetch it is keeps its scope
+    // (outfmt 5, `shared::PrefetchFormat::keeps_scope`), those of the batches before.
     let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
         outputs.formats.iter().map(|format| format.outfmt),
     );
     let batch_scope = |input: std::ops::Range<usize>| {
-        let input = if xml_scope { 0..input.end } else { input };
         crate::blastinput::query_batch::index_of_shown_records(&query_runs.input_records[input])
+    };
+    let prefetch_scope = |format: crate::algorithm::common::database::PrefetchFormat,
+                          input: std::ops::Range<usize>| {
+        batch_scope(if format.keeps_scope() {
+            0..input.end
+        } else {
+            input
+        })
     };
     // Whether the first format writes the texts of the subjects that a query's report reads one
     // by one where it reads each (`ReportFormat::places_subject_reads`).
@@ -5786,7 +5793,7 @@ fn run_batch_loop(
             }
             if !run_loads.ended() {
                 let batch = (&outputs.formats[..], start..end);
-                let scope = || batch_scope(input_start..input_end);
+                let scope = |format| prefetch_scope(format, input_start..input_end);
                 refused!(reports.refuse_later_stop(database, batch, ordered, &scope));
             }
             if prefetches && !run_loads.ended() && (taxdb_found || database.parsed_seqids()) {
@@ -5846,7 +5853,7 @@ fn run_batch_loop(
                             &xml_cut,
                         );
                         let xml_before = xml_cuts.reports_before(&reads, &prefetched);
-                        let scope = || batch_scope(input_start..input_end);
+                        let scope = || prefetch_scope(prefetch_format, input_start..input_end);
                         // A subject that the batch's scope finds as a query
                         // (`report::query_bioseq::FoundShown`, by the run's searched query) is
                         // neither looked up nor loaded by its prefetch.
@@ -6280,7 +6287,8 @@ struct BatchReports<'a> {
 impl BatchReports<'_> {
     /// LOSAT's refusal of the batch of the searched queries `span`, whose reported hits are
     /// `ordered`, where a later format of `formats` stops at its prefetch and the first goes on
-    /// (`database::refuse_later_stop`); `scope` makes the batch's query records.
+    /// (`database::refuse_later_stop`); `scope` makes the query records of the batch's scope at
+    /// that format's prefetch.
     fn refuse_later_stop(
         &self,
         database: &super::super::database::TblastxDatabase,
@@ -6289,7 +6297,9 @@ impl BatchReports<'_> {
             std::ops::Range<usize>,
         ),
         ordered: &[super::TblastxHsp],
-        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        scope: &dyn Fn(
+            crate::algorithm::common::database::PrefetchFormat,
+        ) -> crate::seqid::relation::QueryIndex,
     ) -> Result<()> {
         if formats.len() < 2 {
             return Ok(());
@@ -6300,10 +6310,7 @@ impl BatchReports<'_> {
             (formats, self.prefetch_limit),
             ordered,
             &self.titles.borrow(),
-            &|later| {
-                crate::algorithm::common::database::PrefetchQueries::new(span.start, None, scope)
-                    .finding(later.own_scope(seen.numbered_from(0)), span.clone())
-            },
+            (scope, seen.numbered_from(0), span),
         )
     }
 

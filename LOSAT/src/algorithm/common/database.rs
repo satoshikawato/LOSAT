@@ -3412,20 +3412,28 @@ impl PrefetchFormat {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+    /// Whether the format's own run keeps the scope of the batches before at a batch's prefetch:
+    /// outfmt 5's formatter alone does, whatever other formats the call writes. The one choice for
+    /// the query records that the prefetch's scope holds ([`PrefetchQueries::new`]) and for the
+    /// finds ([`PrefetchFormat::own_scope`]).
+    pub(crate) fn keeps_scope(self) -> bool {
+        self.outfmt == crate::blastinput::app::output_format::XML
+    }
+
     /// The view `seen` of a database search's finds as the format's own run reads them at a batch's
     /// prefetch and at the reads of its reports one by one: outfmt 5's formatter keeps its scope,
     /// and so the queries of the batches before, for the run; every other format's holds one
-    /// batch's. The one choice of that scope in BLASTN and TBLASTX: for the texts and the stop of
-    /// the call's first format, and of a later one that prefetches where the first does not
-    /// (`FormatBatches::later_prefetch`), of which TBLASTX asks the stop alone
-    /// (`tblastx::database::refuse_later_stop`).
+    /// batch's ([`PrefetchFormat::keeps_scope`]). The one choice of that scope in BLASTN and
+    /// TBLASTX: for the texts and the stop of the call's first format, and of a later one that
+    /// prefetches where the first does not (`FormatBatches::later_prefetch`), of which TBLASTX asks
+    /// the stop alone (`tblastx::database::refuse_later_stop`).
     pub(crate) fn own_scope(
         self,
         seen: crate::report::query_bioseq::FoundFrom<'_>,
     ) -> crate::report::query_bioseq::FoundFrom<'_> {
-        let xml = self.outfmt == crate::blastinput::app::output_format::XML;
         seen.in_scope(crate::blastinput::query_batch::QueryScopeSpan::of(
-            false, xml,
+            false,
+            self.keeps_scope(),
         ))
     }
 

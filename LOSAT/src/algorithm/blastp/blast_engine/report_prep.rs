@@ -180,6 +180,21 @@ impl ReportPrep<'_, '_> {
     ) -> crate::seqid::relation::QueryIndex {
         self.batch_scopes().batch_scope(span, to_end)
     }
+
+    /// NCBI's scope at the prefetch of the batch of the searched queries `span` for the format
+    /// `format` whose prefetch it is: `BatchScopes::batch_scope` of that format's run
+    /// (`PrefetchFormat::keeps_scope`), also beside other formats.
+    fn prefetch_scope(
+        &self,
+        format: crate::algorithm::common::database::PrefetchFormat,
+        span: &Range<usize>,
+    ) -> crate::seqid::relation::QueryIndex {
+        let scopes = BatchScopes {
+            xml: format.keeps_scope(),
+            ..self.batch_scopes()
+        };
+        scopes.batch_scope(span, false)
+    }
 }
 
 /// What NCBI's scopes of queries of a call's batches are made of: `run_call`'s values of the same
@@ -1518,8 +1533,9 @@ pub(super) fn prefetch_reported_subjects(
         |span: std::ops::Range<usize>| ranks_of(psiblast_prefetched.as_deref(), span);
     // The query records that NCBI's scope holds at the prefetch of the batch of the searched
     // queries `span` (`shared::PrefetchQueries`, made only where the batch stops):
-    // `ReportPrep::batch_scope`.
-    let batch_scope = |span: &std::ops::Range<usize>| prep.batch_scope(span, false);
+    // `ReportPrep::prefetch_scope` of the call's first format.
+    let batch_scope =
+        |span: &std::ops::Range<usize>| prep.prefetch_scope(prep.prefetch_format, span);
     // The batch whose read of the titles LOSAT refused (`held_title_end`) ends the reports too.
     let (refused_batch, prefetch_stop, reported_end) =
         call_prefetch_stop(prep, &prefetched_ranks, &batch_scope)?;
@@ -1646,12 +1662,9 @@ pub(super) fn prefetch_reported_subjects(
         .iter()
         .any(|answer| answer.by_other)
         .then(|| {
-            other_call_reads(
-                prep,
-                (reported_lists, &call_reads),
-                &|traceback, span| ranks_of(traceback, span),
-                &batch_scope,
-            )
+            other_call_reads(prep, (reported_lists, &call_reads), &|traceback, span| {
+                ranks_of(traceback, span)
+            })
         });
     let reads_of = |by_other: bool| match other_reads.as_ref().filter(|_| by_other) {
         Some(other) => (&other.reads, other.reported_lists),
@@ -2876,8 +2889,7 @@ struct OtherCallReads<'p> {
 /// of their runs alone (`other_stop_error`): alone under `FailsAlone`, the call under `FailsCall`
 /// by the format of lowest position (`check_call_reports`, `query_bioseq::per_answer`). The
 /// PSSM's reads after the reports are the same. `ranks_of`: what the prefetch of a batch's queries
-/// reads, by the traceback lists; `batch_scope`, the batch's scope, as for the call's own stop
-/// (`ListedTitles::prefetch_stop`).
+/// reads, by the traceback lists.
 #[inline(never)]
 fn other_call_reads<'p>(
     prep: &ReportPrep<'_, '_>,
@@ -2886,7 +2898,6 @@ fn other_call_reads<'p>(
         &crate::report::db_subject::CallReads,
     ),
     ranks_of: &dyn Fn(Option<&[Vec<usize>]>, Range<usize>) -> Vec<usize>,
-    batch_scope: &dyn Fn(&Range<usize>) -> crate::seqid::relation::QueryIndex,
 ) -> OtherCallReads<'p> {
     let own = prep.answer_batches(true);
     let base = prep.ranges.batch_base();
@@ -2898,7 +2909,7 @@ fn other_call_reads<'p>(
             prep.batch_ranges,
             (own.batches, base),
             prefetched_ranks,
-            batch_scope,
+            &|span| prep.prefetch_scope(own.format, span),
         )
     });
     let reports = (stop.as_ref()).map_or(reported_lists.len(), |span| span.start);
@@ -3268,7 +3279,7 @@ fn other_batch_prefetch_posts(
     let taxids = database.taxdb_found();
     let span = span.clone();
     let lists = &prep.hit_lists[span.clone()];
-    let scope = || prep.batch_scope(&span, false);
+    let scope = || prep.prefetch_scope(own.format, &span);
     let number = own
         .batches
         .report_read(span.start, prep.ranges.batch_base())

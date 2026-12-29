@@ -3427,18 +3427,16 @@ fn search(
         // queries `span` (`shared::PrefetchQueries`, made only where the batch stops): the PSSM's
         // query of `-in_pssm` (`PsiSearch::query_scope`), else the input records that NCBI's
         // reader added for the batch (`RangedBatch::input`: the records that `-query_loc` drops
-        // included, numbered in the run, `FastaRecord::local_id`), and in outfmt 5, whose scope
-        // the formatter keeps (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those
+        // included, numbered in the run, `FastaRecord::local_id`), and where the format whose
+        // prefetch it is keeps its scope (outfmt 5, `shared::PrefetchFormat::keeps_scope`), those
         // of the batches before.
-        let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
-            outputs.formats.iter().map(|format| format.outfmt),
-        );
-        let batch_scope = |span: &std::ops::Range<usize>| {
+        let batch_scope = |format: crate::algorithm::common::database::PrefetchFormat,
+                           span: &std::ops::Range<usize>| {
             let input = ranged_batches
                 .iter()
                 .find(|batch| batch.searched == *span)
                 .map_or(0..0, |batch| batch.input.clone());
-            let xml_end = xml_scope.then_some(input.end);
+            let xml_end = format.keeps_scope().then_some(input.end);
             scope_of_batch(pssm.as_deref(), input_records, input, xml_end)
         };
         // A batch whose prefetch loads a subject whose lookup fails on a file stops the run in
@@ -3460,7 +3458,7 @@ fn search(
                 &results,
                 &spans,
                 (stopping, resolved.gapped, pssm.is_some()),
-                &batch_scope,
+                &|span| batch_scope(stopping.format, span),
             )
             .filter(|(span, _)| {
                 failed
@@ -3768,7 +3766,7 @@ fn search(
                                 };
                                 let xml_before =
                                     xml_cuts.reports_before(subject_reads.queries(), &prefetched);
-                                let scope = || batch_scope(span);
+                                let scope = || batch_scope(prefetch.format, span);
                                 // The batches before (`hits`): what NCBI's data loader loaded for them
                                 // (`super::database::LoadedBefore`), read only where this batch stops; a call
                                 // of the library's batches after the first (`api::run_batches`) has those of
@@ -3895,7 +3893,7 @@ fn search(
                     .map(|(_, posts)| posts)
             };
             let xml_before = xml_cuts.reports_before(subject_reads.queries(), &prefetched);
-            let scope = || batch_scope(&span);
+            let scope = || batch_scope(prefetch.format, &span);
             let error = database.prefetch_stop_error(
                 reported.as_ref(),
                 prefetch.loaded_before((&results, &batch_spans), first_rows, xml_cuts),

@@ -812,14 +812,20 @@ pub(crate) fn batch_prefetch(
 /// LOSAT's refusal of the query batch whose reported hits are `ordered` where the prefetch of a
 /// later format of the call's `formats` (`shared::FormatBatches::later_prefetch`: outfmt 6 after
 /// 8), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`, stops that format's run alone
-/// (`shared::batch_stops`), not the first format's (`shared::later_stop_refusal`). `queries` gives
-/// the batch's queries as that format's run finds them (`shared::PrefetchFormat::own_scope`).
-pub(crate) fn refuse_later_stop<'q>(
+/// (`shared::batch_stops`), not the first format's (`shared::later_stop_refusal`). The batch's
+/// searched queries `span`, as that format's run finds them in the run's finds `seen`
+/// (`shared::PrefetchFormat::own_scope`) and in the query records of its scope at the prefetch
+/// (`scope`).
+pub(crate) fn refuse_later_stop(
     database: &TblastxDatabase,
     (formats, limit): (&[crate::api::local_blast::FormatOutput<'_>], Option<i32>),
     ordered: &[TblastxHsp],
     titles: &DatabaseTitles,
-    queries: &dyn Fn(shared::PrefetchFormat) -> shared::PrefetchQueries<'q>,
+    (scope, seen, span): (
+        &dyn Fn(shared::PrefetchFormat) -> crate::seqid::relation::QueryIndex,
+        crate::report::query_bioseq::FoundFrom<'_>,
+        std::ops::Range<usize>,
+    ),
 ) -> Result<()> {
     let prefetches = formats
         .iter()
@@ -827,11 +833,13 @@ pub(crate) fn refuse_later_stop<'q>(
     let Some(later) = shared::FormatBatches::later_prefetch(prefetches, limit) else {
         return Ok(());
     };
+    let scope = || scope(later);
     if !later.runs_at(limit, seq_aligns_of(ordered))
         || !shared::batch_stops(
             &database.db,
             prefetch_subjects(ordered, titles),
-            &queries(later),
+            &shared::PrefetchQueries::new(span.start, None, &scope)
+                .finding(later.own_scope(seen), span),
         )
     {
         return Ok(());

@@ -11616,12 +11616,20 @@ fn run_in_pool(
             let taxdb_found = database.taxdb_found();
             let first_rows = database::format_rows(output_formats.first());
             // NCBI's scope at the batch's prefetch (`shared::PrefetchQueries`), made only where it
-            // stops (both forms of the prefetch below): `batch_scope` up to the batch's last
-            // record (outfmt 5 keeps the records read before the search, or `xml_scope` where
-            // the records are read batch by batch, as `query_scopes` above). A subject that it
-            // finds as a query (`query_bioseqs`, by the run's searched query) is neither looked up
-            // nor loaded there.
-            let scope = || batch_scope(input_end);
+            // stops (both forms of the prefetch below) for the format whose prefetch it is: in
+            // outfmt 5 `batch_scope` up to the batch's last record (the records read before the
+            // search, or `xml_scope` where the records are read batch by batch, as `query_scopes`
+            // above), else the batch's records, also beside outfmt 5. A subject that it finds as a
+            // query (`query_bioseqs`, by the run's searched query) is neither looked up nor loaded
+            // there.
+            let scope_of = |format: crate::algorithm::common::database::PrefetchFormat| {
+                if format.keeps_scope() {
+                    batch_scope(input_end)
+                } else {
+                    crate::blastinput::query_batch::index_of_shown_records(batch_records.input())
+                }
+            };
+            let scope = || scope_of(database::prefetch_format(&output_formats));
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
             // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter and no
             // prefetch of its subjects: it looks no subject up by its Seq-id (line WQA D41).
@@ -11835,7 +11843,7 @@ fn run_in_pool(
                     hit_lists: &batch_hit_lists,
                     held: (&hit_lists, &batch_spans),
                     placements: (batch_placements, batch_placements_first),
-                    scope: &scope,
+                    scope: &scope_of,
                     seen: query_bioseqs.numbered_from(0),
                 };
                 let warnings = batch_warnings_slice!();

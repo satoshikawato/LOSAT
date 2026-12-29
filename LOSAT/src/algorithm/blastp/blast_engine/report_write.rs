@@ -1780,6 +1780,7 @@ pub(super) fn write_pairwise(
         strandless_query_rows: Vec::new(),
         unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
+        sorted_hits_stand: false,
         rows_nucleotide: None,
     };
     // psiblast `-in_pssm`: the footer prints the PSSM's `kbp_psi` and `kbp_gap_psi`
@@ -2294,15 +2295,32 @@ pub(super) fn write_custom_tabular(
             .collect(),
         _ => Vec::new(),
     };
-    let asked = if found_taxonomy.is_empty() {
-        std::borrow::Cow::Borrowed(taxonomy.as_slice())
+    // The taxids of the holders that the reports of some query batches only write for a subject
+    // (line DBID hlb 2c-tax): their rows look the holder's names up
+    // (`TabularSubjects::values_for`).
+    // None (no heap) in a call without such a holder, and for the organism report (outfmt 18),
+    // which looks each taxid up itself (`database::tabular_names` does not read them).
+    let held_taxonomy: Vec<crate::report::tabular::TabularTaxonomy> = if needs.taxonomy_names
+        && spec.kind != crate::report::tabular::TabularKind::TaxReport
+        && !view.scoped_records.is_empty()
+    {
+        view.scoped_records
+            .iter()
+            .map(|(_, _, bioseq)| {
+                crate::report::tabular::TabularTaxonomy::of_deflines(bioseq.record.deflines())
+            })
+            .collect()
     } else {
-        std::borrow::Cow::Owned([taxonomy.as_slice(), &found_taxonomy].concat())
+        Vec::new()
     };
     // A `-subject` search's organism report (outfmt 18) looks names up in the run's
     // database.
     let names = match database {
-        Some(database) => database.tabular_names(spec, &asked, args.formatter_app().name())?,
+        Some(database) => database.tabular_names(
+            spec,
+            taxonomy.iter().chain(&found_taxonomy).chain(&held_taxonomy),
+            args.formatter_app().name(),
+        )?,
         None => args
             .subject_taxdb
             .as_ref()

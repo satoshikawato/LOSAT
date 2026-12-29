@@ -2,6 +2,7 @@
 export * from './counts.js';
 export * from './dataset.js';
 export * from './failure.js';
+export * from './unread.js';
 export * from './options.js';
 export * from './output-format.js';
 export * from './parameters.js';

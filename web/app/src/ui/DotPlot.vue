@@ -17,6 +17,7 @@
 // gathered and drawn once per animation frame. A TBLASTN or BLASTX plot counts 3 nt per aa for its
 // proportions (S13b decision 26).
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch } from 'vue';
+import type { Candidates } from '../application/candidates';
 import { sameHsp, type HspEntry, type HspId, type ResultsBrowser, type ResultsState } from '../application/results';
 import { querySpan } from '../domain/result-index';
 import { runInputRecord } from '../domain/run';
@@ -39,12 +40,16 @@ import {
 } from '../domain/plot-geometry';
 import { axisTicks, axisUnit, identityClass, IDENTITY_CLASSES, tickLabel, type AxisTicks } from '../domain/plot-scale';
 import { withUnit } from '../domain/units';
+import { allInCandidates, useAddToCandidates } from './add-to-candidates';
 import { formatCount, formatCounted, framesLabel, framesPhrase, framesText } from './format';
 import { usePreferredPlace } from './keep-in-place';
 
 const props = defineProps<{
   results: ResultsBrowser;
   state: ResultsState;
+  candidates: Candidates;
+  /** The keys of the HSPs that the candidates have. */
+  inCandidates: ReadonlySet<string>;
 }>();
 const emit = defineEmits<{ 'show-alignment': [id: HspId] }>();
 
@@ -114,18 +119,24 @@ const box = computed<Box>(() => ({ left: MARGIN.left, top: MARGIN.top, width: si
 
 /** What a protein axis's title adds against a nucleotide axis while the axes are to scale (S13b decision 26). */
 const scaleNote = (weight: number): string => (weight !== 1 && size.value.toScale ? `; drawn at ${withUnit(weight, 'nt')} per aa` : '');
-/** A context that measures the query's axis title (in its font) before the canvas is sized. */
+/** A context that measures the query's axis title (in its font) before the first drawing. */
 const measuring = document.createElement('canvas').getContext('2d');
 if (measuring !== null) measuring.font = TITLE_FONT;
+/** The query's axis title in the unit of the whole query (the longest it gets), its ID whole. */
+const wholeXTitle = computed(() => `Query ${queryId.value} (${axisUnit(extent.value.x, units.value.query).name}${scaleNote(weights.value?.x ?? 1)})`);
 /**
- * The width of the query's axis title in the unit of the whole query (the longest it gets). The
- * canvas of a narrow plot (a protein against a long nucleotide sequence) is widened to it, within
- * the stage, so that the title is not cut.
+ * The title's width as the plot's own canvas measures it (`measureXTitle`), which takes the place of `measuring`'s:
+ * Firefox can give the same title another width there (it cut the ID of a title that had been measured as fitting).
+ */
+const drawnXTitle = shallowRef<{ readonly title: string; readonly width: number }>();
+/**
+ * The width of that title. The canvas of a narrow plot (a protein against a long nucleotide sequence)
+ * is widened to it, within the stage, so that the title is not cut.
  */
 const xTitleWidth = computed(() => {
-  if (measuring === null) return 0;
-  const title = `Query ${queryId.value} (${axisUnit(extent.value.x, units.value.query).name}${scaleNote(weights.value?.x ?? 1)})`;
-  return Math.ceil(measuring.measureText(title).width) + 2 * PAD + 4;
+  const title = wholeXTitle.value;
+  const width = drawnXTitle.value?.title === title ? drawnXTitle.value.width : (measuring?.measureText(title).width ?? 0);
+  return Math.ceil(width) + 2 * PAD + 4;
 });
 const canvasWidth = computed(() => Math.max(MARGIN.left + size.value.width + MARGIN.right, Math.min(stageWidth.value, xTitleWidth.value)));
 const canvasHeight = computed(() => MARGIN.top + size.value.height + MARGIN.bottom);
@@ -271,7 +282,17 @@ function prepare(canvas: HTMLCanvasElement | undefined): CanvasRenderingContext2
 
 // --- drawing -------------------------------------------------------------------------------------
 
+/** Measures the query's axis title with the canvas that draws it, before that canvas gets its size. */
+function measureXTitle(): void {
+  const context = base.value?.getContext('2d');
+  if (context == null) return;
+  context.font = TITLE_FONT;
+  const [title, { width }] = [wholeXTitle.value, context.measureText(wholeXTitle.value)];
+  if (drawnXTitle.value?.title !== title || drawnXTitle.value.width !== width) drawnXTitle.value = { title, width };
+}
+
 function drawBase(): void {
+  measureXTitle();
   const context = prepare(base.value);
   if (context === null) return;
   const [W, H] = [canvasWidth.value, canvasHeight.value];
@@ -713,6 +734,14 @@ function showAlignment(): void {
   emit('show-alignment', hsp.id);
 }
 
+const selectedAdded = computed(() => selected.value !== undefined && allInCandidates(props.inCandidates, [selected.value.id]));
+const { add, refusedAt } = useAddToCandidates(props, selected);
+/** Adds the selected HSP to the candidates; the popup stays open. */
+function addSelected(): void {
+  const hsp = selected.value;
+  if (hsp !== undefined && !selectedAdded.value) add([hsp.id]);
+}
+
 /**
  * Puts the popup right of the plot level with the middle of the selected line's part in the frame
  * (a line out of view counts as the point of the frame nearest to its middle), within the canvas's
@@ -928,8 +957,12 @@ function pickSubject(event: Event): void {
           </div>
           <div class="plot-popup-actions">
             <button type="button" data-testid="dotplot-popup-alignment" @click="showAlignment">Show alignment</button>
+            <button type="button" :aria-disabled="selectedAdded || undefined" data-testid="dotplot-popup-add" @click="addSelected">
+              {{ selectedAdded ? 'In candidates' : 'Add to candidates' }}
+            </button>
             <button type="button" data-testid="dotplot-popup-close" @click="closePopup(true)">Close</button>
           </div>
+          <p v-if="refusedAt()" class="error" data-testid="dotplot-popup-add-problem">{{ refusedAt() }}</p>
         </dialog>
       </div>
     </div>

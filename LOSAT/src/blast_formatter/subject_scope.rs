@@ -17,6 +17,7 @@ use super::pairwise::ReportOrder;
 use super::tabular::{asks_no_server, take_asked_ids, write_found_key, DeflinesField, FoundKey};
 use crate::report::archive::read::request::Bioseq;
 use crate::report::serial::asn_types::view::V;
+use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{iter_set, ListReads, ReadAlign};
 use crate::report::tabular::{TabularField, TabularSpec};
 use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row_scores};
@@ -78,6 +79,60 @@ pub(super) fn ids_meet(
         }
     );
     (!met.is_empty() && subjects.len() > 1).then_some(met)
+}
+
+/// The `-subject` Bioseqs of an object of `-outfmt 0` to `4` whose title can bind a Seq-id that a
+/// query Bioseq answers ([`SubjectScope::title`]), or `Some` of none where the title of a query
+/// Bioseq can bind an id of another one; `None` where no title decides a lookup. `finds`: what a
+/// Seq-id finds among the `-subject` Bioseqs `subjects` alone.
+pub(super) fn titles_meet(
+    queries: &[Bioseq<'_>],
+    subjects: &[Bioseq<'_>],
+    finds: impl Fn(&ParsedSeqId) -> Option<Finds>,
+) -> Option<Vec<usize>> {
+    let mut members = Vec::new();
+    for query in queries {
+        let differs = |&at: &usize| {
+            untitled(subjects[at]) && subjects[at].value().value != query.value().value
+        };
+        for found in query.ids().filter_map(&finds) {
+            match found {
+                Finds::One(at) => members.extend(Some(at).filter(differs)),
+                Finds::Several => members.extend((0..subjects.len()).filter(differs)),
+            }
+        }
+    }
+    (!members.is_empty() || query_titles_meet(queries)).then_some(members)
+}
+
+/// Whether the title of one of the query Bioseqs `queries` can bind a Seq-id of another one that
+/// is not equal ([`SubjectScope::title`]).
+fn query_titles_meet(queries: &[Bioseq<'_>]) -> bool {
+    if queries.len() < 2 || !queries.iter().any(|&query| untitled(query)) {
+        return false;
+    }
+    let mut handles: FxHashMap<FoundKey, Vec<usize>> = FxHashMap::default();
+    let mut accessions: FxHashMap<_, Vec<(usize, &ParsedSeqId)>> = FxHashMap::default();
+    for (at, query) in queries.iter().enumerate() {
+        for id in query.ids() {
+            if let Some(key) = FoundKey::of(id) {
+                handles.entry(key).or_default().push(at);
+            }
+            if let Some(key) = accession_key(id) {
+                accessions.entry(key).or_default().push((at, id));
+            }
+        }
+    }
+    (queries.iter().filter(|&&query| untitled(query))).any(|query| {
+        let other = |at: usize| queries[at].value().value != query.value().value;
+        query.ids().any(|id| {
+            let mut held = FoundKey::of(id).into_iter().flat_map(|key| &handles[&key]);
+            let matched = accession_key(id);
+            let mut matched = matched.iter().flat_map(|key| &accessions[key]);
+            held.any(|&at| other(at))
+                || matched.any(|&(at, held)| version_of(id, held) && other(at))
+        })
+    })
 }
 
 /// Whether two of the Bioseqs `subjects` have ids of one name, of whatever kinds.
@@ -764,12 +819,14 @@ impl SubjectScope {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1517-1560
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:659-726, 1577-1590
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:413-426, 1941-2104
     /// The lookups of `-outfmt 0` to `4` for the result set `set`, in the order of the report's
     /// sort. The description table, where it runs (not for a first Seq-align of `type global`):
     /// the query id of the first Seq-align, then for each hit its subject id and the id of its
-    /// description line ([`line_id`]). Then the alignments: the query and the subject id of each
-    /// Seq-align of the first hits (`PruneSeqalign`). `None` where a read throws, at which the
-    /// report ends. `several` is set where a lookup finds several.
+    /// description line ([`line_id`]). Then the alignments of the first hits (`PruneSeqalign`): the
+    /// subject id of each Seq-align, then its query id (the letters of its rows); the
+    /// query-anchored formats look up every subject id before the query ids (`CAlnMix`). `None`
+    /// where a read throws, at which the report ends. `several` is set where a lookup finds several.
     fn pairwise_rows(
         &mut self,
         request: &Request<'_, '_>,
@@ -821,16 +878,25 @@ impl SubjectScope {
         let cut = u32::try_from(rows.alignments).unwrap_or(u32::MAX);
         let kept = super::archive::prune_seqalign_len(&aligns, cut, |_, _| {}).ok()?;
         let mut previous: Option<&ParsedSeqId> = None;
+        let mut shown = Vec::new();
         for align in &aligns[..kept] {
-            look(self, align.seq_id(0).ok()?);
             let id = align.seq_id(1).ok()?;
-            // The display writes a line in place of an alignment without a Bioseq and goes on.
+            // The display goes on past an alignment without a Bioseq.
             let Some(found) = look(self, id) else {
                 continue;
             };
+            if !rows.headings {
+                // The frame of a translated query's row on the minus strand reads its length.
+                if align.variant() == "std" && matches!(align.std_strand(0), Ok(Strand::Minus)) {
+                    look(self, align.seq_id(0).ok()?);
+                }
+                shown.push(align);
+                continue;
+            }
+            look(self, align.seq_id(0).ok()?);
             let heads = previous.is_none_or(|previous| compare(id, previous) != Sic::Yes);
             previous = Some(id);
-            if !(rows.headings && heads) {
+            if !heads {
                 continue;
             }
             // Definition lines of its own give the heading its title.
@@ -838,6 +904,9 @@ impl SubjectScope {
             if let Some((source, _)) = shown.filter(|&(_, bioseq)| own_lines(bioseq).is_none()) {
                 self.title(request, source);
             }
+        }
+        for align in shown {
+            look(self, align.seq_id(0).ok()?);
         }
         Some(())
     }

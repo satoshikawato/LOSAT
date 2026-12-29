@@ -30,7 +30,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
 use super::subject_scope::{
-    dated_pdb, dates_mix, ids_meet, line_id, LookupPlan, RowLookups, ScopeRows, SubjectScope,
+    dated_pdb, dates_mix, ids_meet, line_id, titles_meet, LookupPlan, RowLookups, ScopeRows,
+    SubjectScope,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -6535,8 +6536,8 @@ pub(super) fn replayed_queries<'r>(
 }
 
 /// The lookups of an object whose order decides which `-subject` Bioseq a Seq-id names,
-/// `None` of another object ([`ids_meet`]). Refused where a PDB chain's release date decides it too
-/// ([`dates_mix`]).
+/// `None` of another object ([`ids_meet`], [`titles_meet`]). Refused where a PDB chain's release
+/// date decides it too ([`dates_mix`]).
 pub(super) fn lookup_plan<'p, 'a>(
     inputs: &ObjectInputs<'_>,
     request: &'a Request,
@@ -6566,7 +6567,17 @@ pub(super) fn lookup_plan<'p, 'a>(
             "a PDB chain that several sequences of the request hold, one with a release date",
         ));
     }
-    let Some(members) = ids_meet(subjects, index, names_asked) else {
+    let mut members = ids_meet(subjects, index, names_asked);
+    if matches!(rows, ScopeRows::Pairwise(_)) {
+        let finds = |id: &ParsedSeqId| found_alone(index, subjects, id, NameBlockers::Unknown);
+        if let Some(titled) = titles_meet(&queries, subjects, finds) {
+            let members = members.get_or_insert_default();
+            members.extend(titled);
+            members.sort_unstable();
+            members.dedup();
+        }
+    }
+    let Some(members) = members else {
         return Ok(None);
     };
     let prefetched = match prefetches {

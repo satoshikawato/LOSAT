@@ -261,12 +261,12 @@ fn a_title_made_of_annotations_binds_the_ids_not_asked_before() {
         assert_eq!(scope.look(&request, &gb, Read::Prefetch), one(found));
         assert!(!scope.hides_a_find());
     }
-    // An id that no Bioseq holds has a handle before its lookup only where an earlier object of
-    // the archive made one.
+    // An id that no Bioseq holds, and whose lookup finds another Bioseq than the one of the title,
+    // has a handle before its lookup only where an earlier object of the archive made one.
     for first in [true, false] {
         let mut scope = SubjectScope::new(&subjects, all(&subjects), first, None);
-        scope.title(&request, TitleSource::Subject(1));
-        assert!(scope.look(&request, &bare, Read::Prefetch).is_some());
+        scope.title(&request, TitleSource::Subject(0));
+        assert_eq!(scope.look(&request, &bare, Read::Prefetch), one(1));
         assert_eq!(scope.hides_a_find(), !first);
     }
     // A PDB id gives the title without the annotations.
@@ -302,4 +302,31 @@ fn a_title_of_a_query_hides_a_later_query() {
         assert_eq!(scope.look(&request, &bare, Read::Handle), Some(None));
         assert_eq!(scope.hides_a_find(), !asked_before);
     }
+}
+
+// Archives `r24_gq835_386` and `r23_gp706_275` of the sweep (2026-12-30): a query and a `-subject`
+// Bioseq without a title hold one local id, which the subject's title binds before the query's
+// rows ask it.
+#[test]
+fn a_title_can_bind_an_id_of_a_query() {
+    let set = bioseq_set(&[NAMED, REF, "genbank { accession \"AB000001\" }", CHAIN_A]);
+    let all = bioseqs(&set);
+    let meet = |queries: &[usize], subject: usize| {
+        let queries: Vec<_> = queries.iter().map(|&at| all[at]).collect();
+        let held = |id: &ParsedSeqId| all[subject].ids().any(|own| own == id);
+        titles_meet(&queries, &[all[subject]], |id| {
+            held(id).then_some(Finds::One(0))
+        })
+    };
+    let changed = bioseq_set(&[&format!("{REF}, {GB_1}")]);
+    let other = bioseqs(&changed);
+    let one = |_: &ParsedSeqId| Some(Finds::One(0));
+    assert_eq!(titles_meet(&[all[1]], &other, one), Some(vec![0]));
+    // Equal Bioseqs, no common id, and a subject whose PDB id gives its title.
+    assert_eq!(meet(&[1], 1), None);
+    assert_eq!(meet(&[0], 1), None);
+    assert_eq!(titles_meet(&[all[1]], &[all[3]], one), None);
+    // The title of `AB000001.1` binds `AB000001` of the other query, not the reverse.
+    assert_eq!(meet(&[0, 2], 1), Some(Vec::new()));
+    assert_eq!(meet(&[0, 1], 3), None);
 }

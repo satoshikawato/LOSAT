@@ -988,9 +988,10 @@ impl DiagHashTable {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
     /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch): the reference
-    /// folds (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup`
-    /// for the other tables), which never read the memo (it lives in the strips stages of
-    /// dc-megablast only, made again at a stage's start after such a fold: `x_diag_lv.rs`), the one-hit strips folds
+    /// fold of a two-stage table (`pair_extend::extend_offset_pairs`), which never reads the memo
+    /// (it lives in the strips stages of dc-megablast only, made again at a stage's start after such
+    /// a fold: `x_diag_lv.rs`; `na_scan::word_hits`, the other tables' reference, has the same insert
+    /// inlined, `insert_inl::<false>`), the one-hit strips folds
     /// (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips fold of
     /// dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
     #[inline(never)]

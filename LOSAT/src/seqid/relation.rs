@@ -35,8 +35,9 @@ use super::defline_set::{
     object_str_match, scope_keys, scope_keys_with, upper_part, Sic, KEY_PART,
 };
 use super::mask_handle::{
-    handle_tree, mask_handle_key, one_handle, textseq_pack_prefix, with_handle_key,
-    with_object_handle_key, with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
+    handle_tree, mask_handle_key, one_handle, pdb_key_may_hold_another, textseq_pack_prefix,
+    with_handle_key, with_object_handle_key, with_textseq_handle_key, ObjectTagRef,
+    UnpackedAccessions, TEXT_TREES,
 };
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
@@ -965,8 +966,9 @@ pub(crate) struct ScopeIndex {
     only_name_trees: u32,
     /// The kinds of the accessions added: bit 0 without a version, bit 1 with one.
     version_kinds: u8,
-    /// Whether a PDB id with a release date was added.
-    pdb_dated: bool,
+    /// The PDB ids added: bit 0 one, bit 1 one whose key in NCBI's tree can hold another
+    /// (`pdb_key_may_hold_another`).
+    pdb_kinds: u8,
     /// The kinds of release of the names added, which their keys keep apart (`NameRelease`): bit
     /// 0 none, bit 1 none on a Swiss-Prot id, bits 2 and 3 the two of `SWISSPROT_RELEASES`, bit 4
     /// another.
@@ -974,6 +976,15 @@ pub(crate) struct ScopeIndex {
     /// The Bioseqs that have a key alike, each with the first that has it; `None` where nobody asks
     /// ([`Self::noting_pairs`]).
     pairs: Option<Vec<(usize, usize)>>,
+}
+
+/// Bit 0 of a PDB id, bit 1 where another PDB id, which has another own key, can match it in NCBI's
+/// scope (`pdb_key_may_hold_another`); 0 of any other id.
+pub(crate) fn pdb_kind_bits(id: &ParsedSeqId) -> u8 {
+    match id {
+        ParsedSeqId::Pdb(pdb) => 1 | u8::from(pdb_key_may_hold_another(pdb)) << 1,
+        _ => 0,
+    }
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -1206,7 +1217,7 @@ impl ScopeIndex {
         if let Some(text) = id.textseq().filter(|text| text.accession.is_some()) {
             self.version_kinds |= 1 << u8::from(text.version.is_some());
         }
-        self.pdb_dated |= matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some());
+        self.pdb_kinds |= pdb_kind_bits(id);
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
         if name_kind != 0 {
@@ -1285,9 +1296,9 @@ impl ScopeIndex {
         self.name_releases.count_ones() > 1
     }
 
-    /// Whether a PDB id with a release date was added, whose own key keeps the date.
-    pub(crate) fn holds_dated_pdb(&self) -> bool {
-        self.pdb_dated
+    /// The kinds of the PDB ids added ([`pdb_kind_bits`]).
+    pub(crate) fn pdb_kinds(&self) -> u8 {
+        self.pdb_kinds
     }
 
     /// Whether a Bioseq with a name and no accession was added.

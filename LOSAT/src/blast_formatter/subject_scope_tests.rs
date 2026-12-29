@@ -3,6 +3,7 @@ use super::*;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::{read_document, Value};
+use crate::seqid::relation::pdb_kind_bits;
 
 fn id(text: &str) -> ParsedSeqId {
     let flags = crate::seqid::accguide::parse_flags::ANY_RAW;
@@ -198,16 +199,78 @@ fn no_id_finds_a_bioseq_that_ids_meet_leaves_out() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3466-3523, 3552-3572
+// Line RG-F3 item WKF-L3 (rows `scope_dated_6`, `scope_chains_0`): NCBI's tree matches the PDB ids
+// of one molecule and chain, which are several handles where a date, or a `chain` beside another
+// `chain-id`, keeps them apart.
 #[test]
-fn a_date_matters_where_another_bioseq_holds_the_chain() {
-    let dated = "pdb { mol \"1ABC\", chain 65, rel str \"y\" }";
-    let mix = |ids: &[&str]| dates_mix(bioseqs(&bioseq_set(ids)).into_iter());
-    assert!(!mix(&[dated, REF]));
-    assert!(!mix(&[CHAIN_A, REF]));
-    assert!(mix(&[dated, CHAIN_A]));
-    assert!(!mix(&[dated, dated]));
-    assert!(!mix(&[dated, CHAIN_B]));
+fn a_pdb_chain_under_two_ids_is_told() {
+    let pdb = |rest: &str| format!("pdb {{ mol \"1ABC\"{rest} }}");
+    let [dated, other_date, both, differs, long, long_alone, no_chain, letter, low] = [
+        ", chain 65, rel str \"y\"",
+        ", chain 65, rel str \"z\"",
+        ", chain 65, chain-id \"A\"",
+        ", chain 66, chain-id \"A\"",
+        ", chain 65, chain-id \"AA\"",
+        ", chain-id \"AA\"",
+        "",
+        ", chain-id \"A\"",
+        ", chain 321, chain-id \"A\"",
+    ]
+    .map(pdb);
+    let of_mol = "pdb { mol \"1ABC_A\" }";
+    let mix = |held: &[&str], asked: &[&str]| {
+        let (held, asked) = (bioseq_set(held), bioseq_set(asked));
+        let (held, asked) = (bioseqs(&held), bioseqs(&asked));
+        let of = || held.iter().chain(&asked).flat_map(|bioseq| bioseq.ids());
+        let mixed = pdb_keys_mix(
+            held.iter().copied(),
+            asked.iter().flat_map(|bioseq| bioseq.ids()),
+        );
+        // The bits alone tell where no two can mix.
+        assert!(!mixed || of().any(|id| pdb_kind_bits(id) == 3));
+        mixed
+    };
+    let one_key = [&dated, &other_date, &both, &differs, &low, of_mol];
+    for (at, one) in one_key.iter().enumerate() {
+        assert!(!mix(&[one, REF, CHAIN_B, &long, &no_chain], &[]), "{one}");
+        assert!(!mix(&[one, one], &[one]), "{one}");
+        for other in &one_key[at + 1..] {
+            assert!(mix(&[one, REF, other], &[]), "{one} {other}");
+            // Of one Bioseq it does not matter which.
+            assert!(!mix(&[&format!("{one}, {other}")], &[one, other]));
+        }
+    }
+    // One handle.
+    assert!(!mix(&[CHAIN_A, &both, &letter], &[&letter]));
+    assert!(mix(&[&long, &long_alone], &[]));
+    // An id that no Bioseq holds finds one of its key; one with a date only that date.
+    assert!(mix(&[&long], &[&long_alone]));
+    assert!(mix(&[&dated], &[CHAIN_A]));
+    assert!(!mix(&[CHAIN_A], &[&dated]));
+    assert!(!mix(&[CHAIN_A], &[CHAIN_B, &no_chain, &long]));
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1494-1507, 3552-3572
+#[test]
+fn a_scope_matches_as_the_trees_of_ncbi_do() {
+    let subjects: [Bioseq<'_>; 0] = [];
+    let scope = SubjectScope::new(&subjects, Vec::new(), true, None);
+    let set = bioseq_set(&[
+        CHAIN_B,
+        "pdb { mol \"1ABC\", chain-id \"A\" }",
+        CHAIN_A,
+        "genbank { accession \"AB000001\" }",
+        GB_1,
+    ]);
+    let ids: Vec<&ParsedSeqId> = bioseqs(&set).iter().flat_map(|b| b.ids()).collect();
+    // `CSeq_id::Match` takes both pairs.
+    assert_eq!(compare(ids[0], ids[1]), Sic::Yes);
+    assert_eq!(compare(ids[4], ids[3]), Sic::Yes);
+    assert!(!scope.matches(ids[0], ids[1]));
+    assert!(scope.matches(ids[2], ids[1]));
+    assert!(!scope.matches(ids[4], ids[3]));
+    assert!(scope.matches(ids[3], ids[4]));
 }
 
 // Line RG-F3 item WKF-L3 (rows `scope_*`): a handle keeps what it found; a new one asks the

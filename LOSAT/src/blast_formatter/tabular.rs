@@ -30,8 +30,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
 use super::subject_scope::{
-    dated_pdb, dates_mix, ids_meet, line_id, titles_meet, LookupPlan, RowLookups, ScopeRows,
-    SubjectScope, TitleSource,
+    ids_meet, line_id, pdb_keys_mix, titles_meet, LookupPlan, RowLookups, ScopeRows, SubjectScope,
+    TitleSource,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -85,8 +85,8 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
-    asks_name_blockers, found_by_name_alone, loaded_find, AddedHandles, LoadedFind, NameBlockers,
-    OwnKeys, RecordPlaces, UNSURE_FIND,
+    asks_name_blockers, found_by_name_alone, loaded_find, pdb_kind_bits, AddedHandles, LoadedFind,
+    NameBlockers, OwnKeys, RecordPlaces, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -6619,9 +6619,13 @@ pub(super) fn replayed_queries<'r>(
     Ok((queries, scope))
 }
 
+/// Several PDB ids that NCBI keeps apart and matches ([`pdb_keys_mix`]).
+const PDB_KEYS_MIX: &str = "a PDB chain under several Seq-ids (such as one with a release date, \
+     or with a chain and another chain-id)";
+
 /// The lookups of an object whose order decides which `-subject` Bioseq a Seq-id names,
-/// `None` of another object ([`ids_meet`], [`titles_meet`]). Refused where a PDB chain's release
-/// date decides it too ([`dates_mix`]).
+/// `None` of another object ([`ids_meet`], [`titles_meet`]). Refused where the forms of a PDB id
+/// decide it too ([`pdb_keys_mix`]).
 pub(super) fn lookup_plan<'p, 'a>(
     inputs: &ObjectInputs<'_>,
     request: &'a Request,
@@ -6630,26 +6634,30 @@ pub(super) fn lookup_plan<'p, 'a>(
     prefetches: bool,
     (rows, headers): (ScopeRows<'p>, bool),
 ) -> Result<Option<LookupPlan<'p, 'a>>> {
-    // Whether the object looks up a text Seq-id that is a name alone.
+    // The Seq-ids that the object looks up.
+    let asked = || {
+        let aligns = (sets.iter()).flat_map(|set| iter_set(&alignments[set.clone()], false));
+        (request.queries.seq_locs())
+            .filter_map(|loc| location_id(&loc))
+            .chain(aligns.flat_map(|align| (0..2).filter_map(move |row| align.seq_id(row).ok())))
+    };
+    // Whether it looks up a text Seq-id that is a name alone.
     let names_asked = || {
-        let name_alone = |id: &ParsedSeqId| {
+        asked().any(|id| {
             (id.textseq()).is_some_and(|text| text.accession.is_none() && text.name.is_some())
-        };
-        let mut aligns = (sets.iter()).flat_map(|set| iter_set(&alignments[set.clone()], false));
-        (request.queries.seq_locs()).any(|loc| location_id(&loc).is_some_and(name_alone))
-            || aligns.any(|align| (0..2).any(|row| align.seq_id(row).is_ok_and(name_alone)))
+        })
     };
     if inputs.database.is_some() {
         return Ok(None);
     }
     let queries = request.queries.bioseqs();
-    if (index.holds_dated_pdb() || queries.iter().flat_map(|query| query.ids()).any(dated_pdb))
-        && dates_mix(queries.iter().chain(subjects).copied())
+    // Only a request that holds a PDB id looks for one that is asked under another form.
+    let queried = queries.iter().flat_map(|query| query.ids());
+    let pdb_kinds = queried.fold(index.pdb_kinds(), |kinds, id| kinds | pdb_kind_bits(id));
+    if (pdb_kinds & 2 != 0 || pdb_kinds != 0 && asked().any(|id| pdb_kind_bits(id) & 2 != 0))
+        && pdb_keys_mix(queries.iter().chain(subjects).copied(), asked())
     {
-        return Err(refused_in(
-            inputs.formats(),
-            "a PDB chain that several sequences of the request hold, one with a release date",
-        ));
+        return Err(refused_in(inputs.formats(), PDB_KEYS_MIX));
     }
     let mut members = ids_meet(subjects, index, names_asked);
     if let ScopeRows::Pairwise(rows) = rows {

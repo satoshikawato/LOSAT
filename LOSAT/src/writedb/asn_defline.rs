@@ -38,7 +38,7 @@ use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::defline_set::{cmp_nocase, compare, object_id_number, Sic};
 use crate::seqid::label;
 use crate::seqid::mask_handle::{
-    handle_tree, mask_handle_key, pdb_normalized, textseq_pack_prefix, unpacked_accession,
+    handle_tree, mask_handle_key, pdb_stored, pdb_str_key, textseq_pack_prefix, unpacked_accession,
     GiimTree, TreeHandle, UnpackedAccessions,
 };
 use crate::seqid::model::{Date, Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
@@ -6026,29 +6026,6 @@ fn canonical_non_negative(text: &[u8]) -> Option<i32> {
         return None;
     }
     std::str::from_utf8(text).ok()?.parse::<i32>().ok()
-}
-
-/// The Seq-id that NCBI's PDB tree keeps for the handle of `pdb` (`Normalize`): the normalized
-/// one, without its release date, or `pdb` itself when its date does not normalize.
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3463,3502-3523
-fn pdb_stored(pdb: &PdbSeqId) -> PdbSeqId {
-    pdb_normalized(pdb).unwrap_or_else(|| pdb.clone())
-}
-
-/// `x_IdToStrKey`: the molecule, then `_` and the `chain-id` or else the `chain` as a byte.
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3467-3481
-fn pdb_str_key(pdb: &PdbSeqId) -> Vec<u8> {
-    let mut key = pdb.mol.clone();
-    if let Some(chain_id) = &pdb.chain_id {
-        key.push(b'_');
-        key.extend_from_slice(chain_id);
-    } else if let Some(chain) = pdb.chain {
-        key.push(b'_');
-        key.push(chain as u8);
-    }
-    key
 }
 
 /// The Bioseq PDB Seq-ids of a TSE for `resolve_ids`: by the key of the Seq-id NCBI keeps

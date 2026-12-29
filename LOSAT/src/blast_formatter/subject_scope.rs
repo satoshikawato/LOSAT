@@ -25,7 +25,8 @@ use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row
 use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
 use crate::seqid::id_scope::Finds;
 use crate::seqid::mask_handle::{
-    accession_packs, handle_tree, mask_info_key, pdb_normalized, textseq_packs, UnpackedAccessions,
+    accession_packs, handle_tree, mask_info_key, pdb_stored, pdb_str_key, textseq_packs,
+    UnpackedAccessions,
 };
 use crate::seqid::model::PdbSeqId;
 use crate::seqid::relation::{
@@ -59,7 +60,8 @@ pub(super) fn ids_meet(
             }
         }
         let all = index.holds_name_alone()
-            || (index.holds_dated_pdb() && dates_mix(subjects.iter().copied()))
+            || (index.pdb_kinds() & 2 != 0
+                && pdb_keys_mix(subjects.iter().copied(), std::iter::empty()))
             || (index.names_of_several_releases() && names_asked() && names_repeat(subjects));
         if all {
             return (0..subjects.len()).collect();
@@ -227,37 +229,51 @@ fn shared(one: Bioseq<'_>, other: Bioseq<'_>) -> Option<Shared> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3466-3481, 3552-3572
-/// The key under which NCBI's tree of PDB ids keeps the handle of `pdb` (`x_IdToStrKey`): its
-/// molecule without case and its chain. The ids of one key match but for a release date.
+/// The key under which NCBI's tree of PDB ids keeps the handle of `pdb`: its normalized molecule
+/// and its chain. The ids of one key match, whatever else they hold, but for a release date.
 fn pdb_tree_key(pdb: &PdbSeqId) -> Vec<u8> {
-    let id = pdb_normalized(pdb).unwrap_or_else(|| pdb.clone());
-    let chain = (id.chain_id).or_else(|| id.chain.map(|chain| vec![chain as u8]));
-    [id.mol, chain.unwrap_or_default()].join(&b'_')
+    pdb_str_key(&pdb_stored(pdb))
 }
 
-/// Whether `id` is a PDB id with a release date.
-pub(super) fn dated_pdb(id: &ParsedSeqId) -> bool {
-    matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some())
-}
-
-/// Whether two of the Bioseqs `bioseqs` hold one PDB chain, one of them with a release date that the
-/// other's id does not have: NCBI's match of two PDB ids leaves the date out, so its scope can give
-/// either (refused).
-pub(super) fn dates_mix<'r>(bioseqs: impl Iterator<Item = Bioseq<'r>> + Clone) -> bool {
-    let chains = || {
-        let ids = (bioseqs.clone().enumerate())
-            .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
-        ids.filter_map(|(at, id)| match id {
-            ParsedSeqId::Pdb(pdb) => Some((at, pdb)),
-            _ => None,
-        })
+/// Whether two of the Bioseqs `bioseqs`, or one of them and an id of `asked` that none of them
+/// holds, have PDB ids of one key of NCBI's tree that are not one id: with another release date, or
+/// a `chain` beside another `chain-id`. NCBI's scope can then find either by one of them (refused).
+pub(super) fn pdb_keys_mix<'r>(
+    bioseqs: impl Iterator<Item = Bioseq<'r>>,
+    asked: impl Iterator<Item = &'r ParsedSeqId>,
+) -> bool {
+    struct Held {
+        first: usize,
+        several: bool,
+        ids: Vec<PdbSeqId>,
+    }
+    let of = |id: &ParsedSeqId| match id {
+        ParsedSeqId::Pdb(pdb) => Some(PdbSeqId {
+            rel: pdb.rel.clone(),
+            ..pdb_stored(pdb)
+        }),
+        _ => None,
     };
-    chains()
-        .filter(|(_, pdb)| pdb.rel.is_some())
-        .any(|(with, pdb)| {
-            let key = pdb_tree_key(pdb);
-            chains()
-                .any(|(at, other)| at != with && other.rel != pdb.rel && pdb_tree_key(other) == key)
+    let mut held: FxHashMap<Vec<u8>, Held> = FxHashMap::default();
+    for (at, bioseq) in bioseqs.enumerate() {
+        for id in bioseq.ids().filter_map(of) {
+            let of_key = held.entry(pdb_str_key(&id)).or_insert_with(|| Held {
+                first: at,
+                several: false,
+                ids: Vec::new(),
+            });
+            of_key.several |= of_key.first != at;
+            if !of_key.ids.contains(&id) {
+                of_key.ids.push(id);
+            }
+        }
+    }
+    held.values().any(|held| held.several && held.ids.len() > 1)
+        || (asked.filter_map(of)).any(|id| {
+            let held = held.get(&pdb_str_key(&id));
+            // A date finds its own alone.
+            let finds = |held: &PdbSeqId| id.rel.is_none() || held.rel == id.rel;
+            held.is_some_and(|held| !held.ids.contains(&id) && held.ids.iter().any(finds))
         })
 }
 
@@ -699,11 +715,17 @@ impl SubjectScope {
         })
     }
 
-    /// Whether `id` finds a Bioseq by its id `held`.
+    /// Whether `id` finds a Bioseq by its id `held`: `CSeq_id::Match` is wider for a PDB id (a
+    /// `chain` matches any `chain-id`) and for a text one (a version matches none).
     fn matches(&self, id: &ParsedSeqId, held: &ParsedSeqId) -> bool {
         FoundKey::of(id).is_some_and(|key| FoundKey::of(held) == Some(key))
-            || compare(id, held) == Sic::Yes
-            || weak_match_holds_with(id, held, self.blockers())
+            || match (id, held) {
+                (ParsedSeqId::Pdb(id), ParsedSeqId::Pdb(held)) => {
+                    pdb_tree_key(id) == pdb_tree_key(held)
+                }
+                _ if id.textseq().is_some() => weak_match_holds_with(id, held, self.blockers()),
+                _ => compare(id, held) == Sic::Yes,
+            }
     }
 
     /// What a lookup of `id`, whose handle is not bound, finds: among the Bioseqs found before, else

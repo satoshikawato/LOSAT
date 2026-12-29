@@ -933,6 +933,42 @@ pub(crate) fn pdb_normalized(pdb: &PdbSeqId) -> Option<PdbSeqId> {
     })
 }
 
+/// The Seq-id that NCBI's PDB tree keeps for the handle of `pdb` (`Normalize`): the normalized
+/// one, without its release date, or `pdb` itself when its date does not normalize.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3463,3502-3523
+pub(crate) fn pdb_stored(pdb: &PdbSeqId) -> PdbSeqId {
+    pdb_normalized(pdb).unwrap_or_else(|| pdb.clone())
+}
+
+/// `x_IdToStrKey`: the molecule, then `_` and the `chain-id` or else the `chain` as a byte.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3467-3481
+pub(crate) fn pdb_str_key(pdb: &PdbSeqId) -> Vec<u8> {
+    let mut key = pdb.mol.clone();
+    if let Some(chain_id) = &pdb.chain_id {
+        key.push(b'_');
+        key.extend_from_slice(chain_id);
+    } else if let Some(chain) = pdb.chain {
+        key.push(b'_');
+        key.push(chain as u8);
+    }
+    key
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3466-3523, 3552-3572
+/// Whether NCBI's tree of PDB ids can keep another id than that of `pdb` under its key
+/// ([`pdb_str_key`]), which the ids of the key then match: `pdb` has a release date, a `chain` and a
+/// `chain-id` that differ, or a molecule with a `_`. Of two other ids of one key neither has any of
+/// these, so they are one handle.
+pub(crate) fn pdb_key_may_hold_another(pdb: &PdbSeqId) -> bool {
+    let chains_differ = match (pdb.chain, &pdb.chain_id) {
+        (Some(chain), Some(id)) => !matches!(id[..], [one] if i32::from(one as i8) == chain),
+        _ => false,
+    };
+    pdb.rel.is_some() || chains_differ || pdb.mol.contains(&b'_')
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3293-3346
 /// The Seq-id of the handle of the PDB id `pdb` (`CSeq_id_Handle::GetSeqId()`, which
 /// `GetPackedSeqId` makes from the normalized id, [`pdb_normalized`]): the members that `pdb`

@@ -3415,7 +3415,15 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "a PDB chain that several sequences of the request hold, one with a release date",
+        losat_err: "a PDB chain under several Seq-ids (such as one with a release date, or with a chain and another chain-id)",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_chains_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a PDB chain under several Seq-ids (such as one with a release date, or with a chain and another chain-id)",
     },
     // Line RG-F3, part of #2021: the sort puts another -subject Bioseq of the hit first, whose title
     // LOSAT does not make.

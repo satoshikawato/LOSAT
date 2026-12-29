@@ -4740,7 +4740,7 @@ reported sequence found as a query by its own or weak id shows that query's whol
   then `gb|AAQ00004.1|NMX second` (random letters): no batch finds the record as one query, so the table is written (row
   `db.qlo.bn.sub.names.three.f6`). `qnn_twonames_itself.fna`: `rep`, `gb|AAQ00004.1| first`, `gb|AAQ00004.1|NMX second`
   (random letters), then the record of `sn_sevd.fa` itself, in query batches of one: `tblastx` reads the last before the
-  search, so no find of a later batch stops the run (row `db.qlo.tx.sub.names.itself.f6`). `qpn_threereps.fna`: `rep` (bases that translate to residues 1-80 of `sp_sevd.fa`), then
+  search, but the read of its batch comes after the find of the first, which stops the run beside the second (row `db.qlo.tx.sub.names.itself.f6.reject`). `qpn_threereps.fna`: `rep` (bases that translate to residues 1-80 of `sp_sevd.fa`), then
   one record `gb|KCW91004.1| again` three times, two in the second query batch and one in the third: one sequence to NCBI
   (rows `db.qlo.bx.sub.threereps.{f5,f6}`).
 - `sn_sevd.{nhr,nin,nnd,nni,nog,nsd,nsi,nsq}`: the database of `sn_sevd.fa` (rows `db.qlo.bn.sam.*`), made with NCBI BLAST+
@@ -4853,6 +4853,17 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `qpp_disp_typesskip.faa`: the same without the searched query (row `db.qlo.bp.sub.disp.typesskip.f0`).
   `qpp_disp_alikepair.faa`: `gb|KCW91004| skipped` (the same 8 residues), `rep` and the queries `gb|ZZZ10010.1|KCNA alike` and
   `gb|ZZZ10010.1| alike` of one sequence (row `db.qlo.bp.sub.disp.alikepair.f0`).
+  `qpp_disp_onehandle.faa`: `gb|KCW91004| skipped` (8 random residues), `rep` (residues 1-100 of `sp_sevd.fa`), the queries
+  `gb|ZZZ10010.1|KCNA one` and `gb|ZZZ10010.1| one` of one sequence, `gb|ZZZ10010.1| third`, `pat|US|7|1 upper case`,
+  `pat|us|7|1 lower case`, `gi|9|lcl|zz1 with a gi` and `lcl|zz1 without` (random residues) (row
+  `db.qlo.bp.sub.disp.onehandle.f0`). `qnn_disp_nohit.fna`: `gb|AAQ00004.1| skipped` (20 random bases), `rep` (bases 1-300 of
+  `sn_sevd.fa`), `gb|ZZZ10010.1|KCNA one title` and `gb|ZZZ10010.1| one title` (100 random bases each) (row
+  `db.qlo.bn.sub.disp.nohit.f0`). `qpp_disp_typeslate.faa`: a query of 100 random residues, `gb|KCW91004.1| skipped` and
+  `gb|KCW91004.2| skipped too` (8 each), `rep` (residues 1-100), `gb|ZZZ10010.1| one type` and `emb|ZZZ10011.1| another` (60
+  random residues each) (row `db.qlo.dl.sub.disp.typeslate.f0.reject`). `qpp_twin_pair.faa`: `rep` (residues 1-100),
+  `gb|KCW91004.1| weak` (70 random residues) and the record of `sp_sevd_one.fa`; `qpp_ownlater_pair.faa`: a query of 100 random
+  residues, `gb|KCW91004| first` and `gb|KCW91004| second` (70 and 75); each then `gb|ZZZ10010.1|KCNA named` and
+  `gb|ZZZ10010.1| not named` (80 and 70) (rows `db.qlo.bp.sub.{twin,ownlater}.pair.f5.reject`).
   `q{pp,nn}_disp_notitle.{faa,fna}`: `ref|KCW91004.1|` (8 residues; `AAQ00004`, 20 bases), which `-query_loc` skips, `gb|KCW91004.2|`
   (90; 200), both without a title and random, and `rep` (residues 1-100; bases 1-300) (rows `db.qlo.{bp,bn}.sub.disp.notitle.f0`).
   `qpp_disp_rounds.faa`: `gb|KCW91004.1| first`, `rep` (all of `sp_sevd.fa`), `gb|ZZZ10010.1|KCNA named`, `gb|ZZZ10010.1| not named`

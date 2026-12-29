@@ -377,7 +377,7 @@ function recordFields(frames, label) {
 }
 
 // The answer of `scan_end`, `register` or `register_inputs` (`kind` "scan", "register" or "inputs", abi_v2.md §9) in
-// the form of versions up to 21: its JSON of stream 2 with each input's `records` made from the columns of stream 16, after the
+// the form of versions up to 22: its JSON of stream 2 with each input's `records` made from the columns of stream 16, after the
 // host's checks (a value of each column per record, as many letter counts as the last count end, at most a shown ID
 // per record, no field of another input or column) and the scan's own (a record's letters in byte order, no count 0).
 // A letter is its own key in `residue_counts` from 0x21 to 0x7e, another byte `0xNN`, as version 20 wrote them.

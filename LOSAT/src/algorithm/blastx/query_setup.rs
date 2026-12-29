@@ -120,7 +120,8 @@ pub(crate) fn unit_places(
 }
 
 /// Whether BLASTX searches each reader batch of a search of `db` (`None`: `-subject`) as one
-/// unit (`unit_ranges`): with `-use_sw_tback`, and where the `-db_hard_mask` walk keeps a database
+/// unit (`unit_ranges`): with a `-matrix` that NCBI's tables do not have, whose batches fail or go
+/// unsearched as a whole (`matrix_error`), with `-use_sw_tback`, and where the `-db_hard_mask` walk keeps a database
 /// sequence apart (`keeps_sequences_apart`). NCBI's Smith-Waterman redo keeps state over the whole
 /// query batch, which a unit cannot see alone: the status of the batch's last redone match, the
 /// heap of its first query, and, in e-value mode, the heaps that a window's query context indexes
@@ -129,7 +130,7 @@ pub(crate) fn searches_batch_whole(
     options: &ResolvedOptions,
     db: Option<&crate::seqdb::SeqDb>,
 ) -> bool {
-    options.use_sw_tback || keeps_sequences_apart(options, db)
+    options.unknown_matrix || options.use_sw_tback || keeps_sequences_apart(options, db)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-291
@@ -200,24 +201,40 @@ pub(crate) fn context_frame(letters: usize, i: usize, strand: &str) -> (usize, b
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:577-587
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:620-641
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:997-1003
-/// The error of a query batch with a `-matrix` that NCBI's tables do not have
-/// (`ResolvedOptions::unknown_matrix`): NCBI's (`unknown_matrix_message`), or LOSAT's refusal when
-/// NCBI reads a file for the name (`ResolvedOptions::matrix_file`): NCBI 2.17.0 reads it where it
-/// sets up the batch, and aborts after a matrix or fails on another file (`matrix_file_refusal`).
-/// A run without a batch reads no file.
-pub(crate) fn matrix_error_message(records: &[FastaRecord], options: &ResolvedOptions) -> String {
-    match &options.matrix_file {
-        Some(file) => crate::algorithm::common::unknown_matrix::matrix_file_refusal(
-            &options.matrix,
-            file,
-            options.app.name(),
-        ),
-        None => unknown_matrix_message(records),
-    }
+/// The error of the query batch `records` for a `-matrix` that NCBI's tables do not have
+/// (`ResolvedOptions::unknown_matrix`; `common::unknown_matrix::batch_error`), with its
+/// `contexts` as masked in `buffer`; `None` where the batch goes on without a valid context.
+fn matrix_error(
+    records: &[FastaRecord],
+    contexts: &[QueryContext],
+    buffer: &[u8],
+    options: &ResolvedOptions,
+) -> Option<anyhow::Error> {
+    use crate::algorithm::common::unknown_matrix::{batch_error, NamedMatrix};
+    batch_error(
+        NamedMatrix {
+            name: &options.matrix_bytes,
+            file: options.matrix_file.as_deref(),
+            program: options.app.name(),
+        },
+        |scores| {
+            Ok(contexts
+                .iter()
+                .filter(|context| context.is_valid)
+                .any(|context| {
+                    let sequence = &buffer[context.offset..context.offset + context.length + 2];
+                    scores.is_valid_context(sequence, context.length)
+                }))
+        },
+        set_up_messages(records),
+    )
+    // LOSAT's refusal is not an error of NCBI's engine, and NCBI's error has its report already
+    // (`native::search_error_as_is`).
+    .map(|error| crate::blastinput::app::ErrorAfterBatchReports::new(error).into())
 }
 
 /// NCBI's error of a query batch whose score block cannot load the `-matrix` of an ungapped search
-/// (a name its matrix loader does not know, `args.rs` `unknown_matrix`): the message of each query
+/// (a name its matrix loader does not know: `matrix_error`): the message of each query
 /// of the batch, a query without letters with its own after it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 (the score block of
@@ -235,19 +252,23 @@ pub(crate) fn matrix_error_message(records: &[FastaRecord], options: &ResolvedOp
 /// reads: in BLASTX's batch views and in RPSTBLASTN's failure of a database without a matrix name
 /// (`rpstblastn::search`, `RpsVolumeError::NoMatrix`) alike.
 pub(crate) fn unknown_matrix_message(records: &[FastaRecord]) -> String {
+    crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(set_up_messages(records))
+}
+
+/// The messages that each query of the batch `records` has from its set-up, beside the error of
+/// the batch's score block.
+fn set_up_messages(records: &[FastaRecord]) -> impl Iterator<Item = Vec<String>> + '_ {
     use crate::report::query_warnings::{messages_of, QueryRead};
-    crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(records.iter().map(
-        |record| {
-            messages_of(
-                &record.sequence,
-                QueryRead::Translated,
-                record.repeat_query(),
-                true,
-                None,
-                false,
-            )
-        },
-    ))
+    records.iter().map(|record| {
+        messages_of(
+            &record.sequence,
+            QueryRead::Translated,
+            record.repeat_query(),
+            true,
+            None,
+            false,
+        )
+    })
 }
 
 pub fn prepare_queries(
@@ -343,18 +364,6 @@ pub(crate) fn prepare_unit_queries(
     };
     if fails {
         anyhow::bail!("{}", "Warning: Sequence contains no data ".repeat(empty));
-    }
-    // The matrix error comes after the set-up's errors above, with the messages of the whole
-    // query batch: a unit of a reader batch raises its batch's (`ReaderBatchShape::matrix_error`).
-    if options.unknown_matrix {
-        let message = match batch {
-            Some(batch) => batch.matrix_error.as_deref().map(str::to_string),
-            None => None,
-        };
-        anyhow::bail!(
-            "{}",
-            message.unwrap_or_else(|| matrix_error_message(records, options))
-        );
     }
     let nomask = buffer.clone();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1144-1158
@@ -457,6 +466,17 @@ pub(crate) fn prepare_unit_queries(
             )),
             context.frame,
         );
+    }
+    // The score block of the batch, after the errors above and the masks: `records` are the whole
+    // query batch (`searches_batch_whole`).
+    if options.unknown_matrix {
+        if let Some(error) = matrix_error(records, &contexts, &buffer, options) {
+            return Err(error);
+        }
+        // No context has a Karlin block: the batch is reported without a search.
+        for context in &mut contexts {
+            context.is_valid = false;
+        }
     }
     let lookup_segments = complement_masks(&contexts);
     // The sentinel walks take BLOSUM62's keys, or another matrix's where it has them (item SC6b,

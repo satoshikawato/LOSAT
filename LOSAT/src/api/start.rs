@@ -21,6 +21,7 @@ use crate::cli::Commands;
 use crate::ncbi_app::args::Reading;
 use crate::report::log_inputs::Supplied;
 use crate::report::run_files::RunFiles;
+use crate::utils::os_bytes::os_str_bytes;
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
 pub(super) struct Opened {
@@ -195,36 +196,23 @@ pub(crate) struct CallStart {
 /// gets them (BLASTP, TBLASTN and BLASTX ungapped, TBLASTX); a search of `-db` looks the file up
 /// with its database entry's settings, which are the same.
 pub fn give_subject_matrix_search(command: &mut Commands, settings: &ApplicationSettings) {
-    use crate::algorithm::common::unknown_matrix::UngappedMatrix;
-    let search = || Some(settings.matrix_search.clone());
-    match command {
-        Commands::Blastp(args) => {
-            if args.unknown_matrix_name() {
-                args.matrix_search = search();
-            }
-        }
-        Commands::Tblastn(args) => {
-            if args.unknown_matrix_name() == Some(UngappedMatrix::Unknown) {
-                args.matrix_search = search();
-            }
-        }
-        Commands::Tblastx(args) => {
-            if args.scoring_matrix() == UngappedMatrix::Unknown {
-                args.matrix_search = search();
-            }
-        }
-        Commands::Blastx(args) => {
-            if args.unknown_matrix_name() {
-                args.matrix_search = search();
-            }
-        }
+    use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
+    let (matrix, ungapped, search) = match command {
+        Commands::Blastp(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Blastx(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Tblastn(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Tblastx(args) => (&args.matrix, true, &mut args.matrix_search),
         Commands::Blastn(_)
         | Commands::Psiblast(_)
         | Commands::Rpsblast(_)
         | Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => {}
+        | Commands::Rpsbproc(_) => return,
+    };
+    let is_file = |name| ungapped_matrix(os_str_bytes(name)) == UngappedMatrix::Unknown;
+    if ungapped && matrix.as_deref().is_some_and(is_file) {
+        *search = Some(settings.matrix_search.clone());
     }
 }
 

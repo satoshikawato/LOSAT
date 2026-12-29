@@ -325,3 +325,58 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
         assert!(kept <= 2 - named, "{first:?} {second:?}: {kept}");
     }
 }
+
+// Line RG-XT item qloc-ownid, review RVQR S4: two spellings of one handle are never taken for one, also where
+// another handle has its hash (made here), in any order; a spelling that the 21 bits do not hold is not told.
+#[test]
+fn two_spellings_of_a_name_are_told_whatever_the_hash() {
+    let named = |id: &str, flags: u64| {
+        let named = NamedId::of(&query(id).ids[0], 1, flags).unwrap();
+        // One hash for every handle.
+        NamedId(named.0 << NamedId::HANDLE >> NamedId::HANDLE)
+    };
+    let misread = |ids: &[(&str, u64)]| {
+        let unread = ids.iter().map(|&(id, flags)| named(id, flags)).collect();
+        let mut ids = NamedIds {
+            unread,
+            ..Default::default()
+        };
+        ids.read().0
+    };
+    let long = "gb||abcdefghijklmnopqrstu";
+    let lower = NamedId::LOWER;
+    let after = NamedId::LOWER | NamedId::AFTER_UPPER;
+    for (ids, wanted) in [
+        (&[("gb||nam5", lower), ("gb||nam5", lower)][..], false),
+        (&[("gb||nam5", lower), ("gb||naM5", lower)], true),
+        (&[("gb||nam5", lower), ("gb||NAM5", 0)], true),
+        // Another handle of the hash between them, spelled as the first, or first of all.
+        (
+            &[
+                ("gb||nam5", lower),
+                ("gb||nax5", lower),
+                ("gb||naM5", lower),
+            ],
+            true,
+        ),
+        (
+            &[
+                ("gb||nax5", lower),
+                ("gb||nam5", lower),
+                ("gb||naM5", lower),
+            ],
+            true,
+        ),
+        (&[("gb||nax5", lower), ("gb||nam5", after)], true),
+        (&[("pat|US|5|1", 0), ("pat|us|5|1", 0)], true),
+        (&[("pat|US|5|1", 0), ("pat|US|5|1", 0)], false),
+        (&[(long, lower)], false),
+        (&[(long, lower), (long, lower)], true),
+    ] {
+        assert_eq!(misread(ids), wanted, "{ids:?}");
+    }
+    // Every two spellings of a name of at most 20 letters differ in the 21 bits.
+    let of = |name: &str| named(&format!("gb||{name}"), 0).letters();
+    let (upper, mixed) = ("ABCDEFGHIJKLMNOPQRST", "ABCDEFGHIJKLMNOPQRSt");
+    assert_eq!((of(upper), of(mixed)), (0, 1 << 19));
+}

@@ -103,7 +103,7 @@ struct Noted {
 /// name, and a patent's. Two text ids of one handle differ in the letter case of the name alone, so one of
 /// the two has a lower-case letter: of the queries, most of which no report names again, those alone are
 /// listed, 8 bytes each, and of the others a bit of the key. They are compared once a report writes a find
-/// ([`Self::read`]).
+/// ([`Self::read`]), by their spelling, not by a hash of it ([`NamedId`]).
 #[derive(Debug, Default)]
 struct NamedIds {
     /// In the order read: the sequences and records, the queries with a lower-case letter
@@ -145,7 +145,7 @@ impl NamedIds {
         let Some(named) = NamedId::of(id, key, flags) else {
             return;
         };
-        if of_query || self.shown.insert(named) {
+        if of_query || named.letters() == NamedId::UNTOLD || self.shown.insert(named) {
             self.unread.push(named);
         }
     }
@@ -165,7 +165,13 @@ impl NamedIds {
                     upper
                 }
                 Entry::Occupied(first) if *first.get() == Self::UPPER => named.has(NamedId::LOWER),
-                Entry::Occupied(first) => *first.get() != named.letters(),
+                // Two ids of one hash count as one handle: of two that spell alike either may stand for
+                // both, and two that do not, or of which one comes after a query of a bit, are refused.
+                Entry::Occupied(first) => {
+                    *first.get() != named.letters()
+                        || named.letters() == NamedId::UNTOLD
+                        || named.has(NamedId::AFTER_UPPER)
+                }
             };
             any |= misread;
             lines |= misread && named.has(NamedId::LINES);
@@ -176,9 +182,11 @@ impl NamedIds {
 
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:161-170, 193-200, 300-312
 // (`m_Variant`, the letter case, which `operator==` does not compare and `GetSeqId` gives back)
-/// An id of a name or a patent as [`NamedIds`] lists it, in hashes: 40 bits of its handle, and 21 of what NCBI
-/// shows of it in the spelling of the first id of its handle that its scope read: the letters of a name, a
-/// patent whole (its country's letter case). A handle keeps the type (`gb`, `emb`, `dbj`) and the release of
+/// An id of a name or a patent as [`NamedIds`] lists it: 40 bits of its handle's hash, and in 21 what NCBI
+/// shows of it in the spelling of the first id of its handle that its scope read, exactly: which letters of
+/// a name, or of a patent's country and number, are lower-case ([`Self::spelling`]). So two ids of one handle
+/// that are spelled apart never compare alike, whatever the hash: no find is written on a hash taken for
+/// equality. Two handles of one hash may be refused as one. A handle keeps the type (`gb`, `emb`, `dbj`) and the release of
 /// a name, and gives back the letter case of an accession, a local or general id and a PDB id (NCBI BLAST+
 /// 2.17.0, 2026-12-28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -193,26 +201,55 @@ impl NamedId {
     const LINES: u64 = 4;
     const FLAGS: u32 = 3;
     const HANDLE: u32 = 40;
+    /// The spelling of an id that the 21 bits do not hold: more letters, or a patent's document type. LOSAT
+    /// does not tell whether two of a handle are spelled alike.
+    const UNTOLD: u32 = (1 << (64 - Self::HANDLE - Self::FLAGS)) - 1;
 
     /// `id` with `flags`, of the scope's key `key`, which holds all of a handle but the type, the name and the
     /// release; `None` for an id without a handle.
     fn of(id: &ParsedSeqId, key: u64, flags: u64) -> Option<Self> {
-        let (handle, letters) = match id.textseq() {
+        let handle = match id.textseq() {
             Some(text) => {
                 let mut handle = FxHasher::default();
                 (key, id.alternative(), &text.release).hash(&mut handle);
                 for letter in text.name.iter().flatten() {
                     handle.write_u8(letter.to_ascii_uppercase());
                 }
-                (handle.finish(), FxBuildHasher.hash_one(&text.name))
+                handle.finish()
             }
-            None => (exact_handle_key(id)?, FxBuildHasher.hash_one(id)),
+            None => exact_handle_key(id)?,
         };
         // The high bits of a product depend on every bit of the hash.
         let mix = |hash: u64| (hash ^ (hash >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let handle = mix(handle) >> (64 - Self::HANDLE) << (64 - Self::HANDLE);
-        let letters = mix(letters) >> (Self::HANDLE + Self::FLAGS) << Self::FLAGS;
+        let letters = u64::from(Self::spelling(id)) << Self::FLAGS;
         Some(Self(handle | letters | flags))
+    }
+
+    /// Which letters of the name of `id`, or of a patent's country and number, are lower-case, a bit each
+    /// from the first; [`Self::UNTOLD`] of more than 20.
+    fn spelling(id: &ParsedSeqId) -> u32 {
+        let (first, second): (&[u8], &[u8]) = match id {
+            ParsedSeqId::Patent(patent) => {
+                use crate::seqid::model::PatentNumber::{AppNumber, Number};
+                let (Number(number) | AppNumber(number)) = &patent.cit.id;
+                if patent.cit.doc_type.is_some() {
+                    return Self::UNTOLD;
+                }
+                (&patent.cit.country, number)
+            }
+            _ => {
+                let name = id.textseq().and_then(|text| text.name.as_deref());
+                (name.unwrap_or_default(), &[])
+            }
+        };
+        let letters = first.iter().chain(second);
+        if letters.clone().count() > 20 {
+            return Self::UNTOLD;
+        }
+        (letters.enumerate()).fold(0, |bits, (at, letter)| {
+            bits | u32::from(letter.is_ascii_lowercase()) << at
+        })
     }
 
     fn handle(self) -> u64 {

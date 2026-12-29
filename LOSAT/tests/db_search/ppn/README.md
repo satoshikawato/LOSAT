@@ -257,3 +257,8 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   query's letters, and `gb|KCW99999.1|KCNA`, others, of `sp_ntlate.faa` (`sn_ntlate.fna`: one codon a residue); in `sp_ntlatehit.faa` that record holds 40 residues of
   the last query. `sp_ntoffself.faa`, for the queries of `ntoff`, the first of them and the first record of `s.faa`.
   `movedlate` (`qn_movedlate.fna`) `lcl|a`, the record of `sn_submoved.fna` and 60 bases more, and the queries of `submoved`.
+- Added 2026-12-29 (random letters, Python `random.Random('ST3M gi')`; the nucleotide files hold one codon a residue): `gititle` (`qp_gititle.faa`,
+  `qn_gititle.fna`) `gi|6|gb|KCW99999.1|`, `gi|5|gb|KCW99999.1|KCNA` without a title, `lcl|m` and `gb|KCW99999.1|`, for `lcl|s` of
+  `sp_gititle.faa` and `sn_gititle.fna`. `latearch` (`qp_latearch.faa`, `qn_latearch.fna`) `lcl|m`, `gi|7|gb|KCW99999.1|` and `gb|KCW99999.1|KCNA`,
+  the one record of `sp_latearch.faa` and `sn_latearch.fna`. `readyet` (`qp_readyet.faa`) `gi|7|gb|KCW99999|KCNB` and `gb|KCW99999.1|KCNA`,
+  for `gb|KCW99999|` of `sp_readyet.faa`, whose first 50 residues are the first query's.

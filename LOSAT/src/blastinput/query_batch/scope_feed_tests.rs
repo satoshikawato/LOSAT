@@ -1044,21 +1044,21 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
     // as well: the later query of it is refused, but for one that a query's Seq-loc id is.
     let beside = || titled("gi|6|gb|KCW99999.1|", 60, &[]);
     let of_gi = || untitled("gi|5|gb|KCW99999.1|KCNA", 60, &[]);
-    let bare = |length| titled("gb|KCW99999.1|", length, &[]);
+    let alone = |length| titled("gb|KCW99999.1|", length, &[]);
     let with_name = || titled("gb|KCW99999.1|KCNB", 60, &[]);
     for queries in [
-        [beside(), of_gi(), other(), bare(50)],
-        [of_gi(), beside(), other(), bare(50)],
-        [with_name(), of_gi(), beside(), bare(50)],
+        [beside(), of_gi(), other(), alone(50)],
+        [of_gi(), beside(), other(), alone(50)],
+        [with_name(), of_gi(), beside(), alone(50)],
     ] {
         assert!(untold_refusal(&[5], &queries).is_some(), "{queries:?}");
         assert!(untold_refusal(&[6], &queries).is_none(), "{queries:?}");
     }
     let has_title = || titled("gi|5|gb|KCW99999.1|KCNA", 60, &[]);
     for queries in [
-        [beside(), has_title(), other(), bare(50)],
-        [bare(60), of_gi(), other(), bare(50)],
-        [beside(), other(), bare(50), of_gi()],
+        [beside(), has_title(), other(), alone(50)],
+        [alone(60), of_gi(), other(), alone(50)],
+        [beside(), other(), alone(50), of_gi()],
     ] {
         assert!(untold_refusal(&[5], &queries).is_none(), "{queries:?}");
     }

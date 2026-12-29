@@ -1125,7 +1125,7 @@ struct UntitledQueries {
     /// The queries of the batch added last whose title waits for the next batch's results.
     held: Vec<usize>,
     /// By the number of the query in the scope, a bit: whether it has another Seq-id than its Seq-loc's
-    /// (`gi|6|gb|X.1|`), which its set-up looks up under no batch.
+    /// (`gi|6|gb|X.1|`), which no set-up looks up.
     of_several_ids: Vec<u64>,
 }
 

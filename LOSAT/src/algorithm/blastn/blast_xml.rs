@@ -15,7 +15,7 @@
 
 use anyhow::{Context, Result};
 
-use super::hsp::{BlastnHitList, BlastnHsp};
+use super::hsp::BlastnHitList;
 use super::pairwise::{found_rows_into, xml_rows_into};
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -280,8 +280,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                 return Ok(());
             };
             let lists = &hit_list.hsplist_array[..];
-            // A subject whose HSPs the `Hit` of an earlier one shows (`hit_ranges`:
-            // `XmlSubjects::joins` of the `Hit`'s first subject).
+            // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
             let ranges = hit_ranges(
                 lists,
                 |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
@@ -308,11 +307,20 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                 )?;
                 sink.hit(&hit, |hsps| {
                     let q_offset = xml.query_records.record(q_idx).map_or(0, |r| r.offset);
-                    // The rows of a sequence whose Bioseq the scope finds as a query read that
-                    // query's letters (line RG item X7-2c), each list's by its own subject.
-                    let lists = lists[range].iter().map(|hsp_list| &hsp_list.hsps[..]);
-                    let own = |hsp: &BlastnHsp| hsp.s_idx as usize;
-                    for (found, hsp) in xml.subjects.with_found(q_idx, lists, own) {
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+                    // Each HSP's rows are read by its own Seq-align's ids. The rows of a sequence
+                    // whose Bioseq the scope finds as a query read that query's letters
+                    // (`XmlSubjects::found`), asked for each list of the `Hit`: a later list can
+                    // be another subject's (`hit_ranges`).
+                    let found_and_hsps = lists[range].iter().flat_map(|hsp_list| {
+                        let found = hsp_list
+                            .hsps
+                            .first()
+                            .and_then(|hsp| xml.subjects.found(q_idx, hsp.s_idx as usize));
+                        hsp_list.hsps.iter().map(move |hsp| (found, hsp))
+                    });
+                    for (found, hsp) in found_and_hsps {
                         let identities = read_num_ident(hsp.num_ident as i64, None);
                         if hsps.unaligned([XmlHsp::unaligned(
                             hsp.raw_score,

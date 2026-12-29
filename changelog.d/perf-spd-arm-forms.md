@@ -5,4 +5,5 @@
   x0.98), and `megablast` at one thread with a genome-sized query (about 150 kb or more) against
   subjects that are not much larger builds its lookup table with the leaner word loop (E. coli Sakai
   against EDL933 x0.93-0.94). Measured on arm64 Linux (Neoverse-N2 and V3, one core). On every CPU
-  without AVX2 the byte table is no longer built for lookup tables that are not sparse.
+  without AVX2, `tblastn` and `blastx` no longer build the byte table for lookup tables that are not
+  sparse.

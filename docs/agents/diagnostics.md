@@ -6653,7 +6653,8 @@ Scheduling (each value computed by one thread with the original function; order 
   size 3, 5-bit letters) the lookup scan of the unit path (`x_scan_unit`) makes the table indexes of
   a block of 256 words from the letters directly (`l[s] << 10 | l[s+1] << 5 | l[s+2]`, 16 at a time
   with AVX2, no chain from word to word as in the rolled index) and lists the candidates from a
-  presence vector with one byte per index (32 KB, built once per table and thread). The copy then
+  presence vector with one byte per index (32 KB, built once per table, for
+  the tables this scan takes only). The copy then
   takes each candidate once: while three hits for every candidate left fit in the offset array (one
   test, made again only after a cell of more hits), a cell of up to three hits is written without a
   test (one 32-byte store with AVX2); a cell of more hits takes NCBI's test and is copied from the

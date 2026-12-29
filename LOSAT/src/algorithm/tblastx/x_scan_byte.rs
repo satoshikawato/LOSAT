@@ -137,8 +137,8 @@
 //! the time where few words are candidates, but x1.01-1.06 where most are: their copy of a cell's
 //! hits costs more than the copy before. So by default the switch takes the AVX2 forms where the
 //! CPU has AVX2 and POPCNT, and elsewhere the plain loops for sparse tables only: those where at
-//! most three tenths of the backbone cells have hits (`X_SPARSE_TENTHS`; known when the presence
-//! bytes are built). The first k proteins of AP027131 x E. coli (one core): the plain loops against
+//! most three tenths of the backbone cells have hits (`X_SPARSE_TENTHS`; decided from
+//! `pv` before any presence bytes are built). The first k proteins of AP027131 x E. coli (one core): the plain loops against
 //! the scan before took x0.84-0.95 in the LOSAT Web serial reactor and cycles x0.84-0.90 on x86-64
 //! at a fill of 0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16), and x1.02-1.03 and
 //! x0.99-1.00 at 0.42-0.46.
@@ -611,8 +611,8 @@ fn presence_ones(lookup: &BlastAaLookupTable) -> usize {
 // No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
 /// Whether `mode` scans `lookup` on presence bytes (it is on, the table `fits`, and it is sparse if
 /// `mode` asks), decided from `pv`, so that no bytes are built for a table that keeps the scan
-/// before. tblastx's unit-group tables (LOSAT_X_TBXSCANBYTE) ask here and build the bytes when a
-/// scan first needs them (`x_build_presence`).
+/// before. tblastx's unit-group tables (LOSAT_X_TBXSCANBYTE) ask here and build the bytes once
+/// the query batch's tables are made (`x_build_presence`).
 pub(crate) fn x_table_takes(mode: XScanByte, lookup: &BlastAaLookupTable) -> bool {
     mode.on() && fits(lookup) && (mode != XScanByte::Sparse || sparse(lookup))
 }
@@ -699,7 +699,7 @@ fn x_scan_byte_if_read() -> Option<XScanByte> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): `s_blast_aa_scan_subject_one_range` for a table that `fits`
 /// (see the module text). Same arguments, same result, same `s_range`; `presence` is
-/// `presence_bytes(lookup)` and `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
+/// `presence_bytes(mode, lookup)` and `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
 /// Its body, `x_scan_one_range_byte_at`, is not inlined: the switch-off scan of `x_scan_unit` keeps
 /// its code. Blastx's direct loop calls it
 /// too (LOSAT_X_BXSCANBYTE). The call's held block is made in place, in a variable of its list

@@ -1182,7 +1182,7 @@ fn a_found_sequence_is_not_joined_to_one_whose_load_throws() {
     let parted = [(0u32, &found), (2, &other), (1, &first)];
     let (result, _) = loads_refusal(&parted, &[0], (Some(1), None), 500, &throws(1));
     assert!(result.is_err());
-    let throwing = |ordinal: u32| ordinal != 1;
+    let throwing = |ordinal: u32| ordinal == 1;
     let covered = |joined| {
         refuse_joined_hits(
             0,

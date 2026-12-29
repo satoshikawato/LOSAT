@@ -3224,6 +3224,23 @@ impl LoadsBefore {
         }
     }
 
+    /// Whether the data loader still holds the handle of `id`, an id of a sequence that it loaded:
+    /// `None` where LOSAT does not know.
+    pub(crate) fn keeps(&self, id: &ParsedSeqId) -> Option<bool> {
+        if self.unrecorded {
+            return None;
+        }
+        // The loader keeps its last blobs, each with its Bioseq's ids.
+        if self.blobs <= BLOBS_KEPT {
+            return Some(true);
+        }
+        match self.ids.held(handle_key(id)?) {
+            Held::Present(_) => Some(true),
+            Held::Maybe(_) => None,
+            Held::Absent => Some(false),
+        }
+    }
+
     /// The query batch of the reports (`None`: not named).
     pub fn batch(&self) -> Option<usize> {
         self.batch

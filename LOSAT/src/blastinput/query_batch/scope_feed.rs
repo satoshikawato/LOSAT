@@ -156,21 +156,50 @@ fn sequence_ids(subject: &crate::report::db_subject::ParsedSubject, found: bool)
     }
 }
 
+/// The ids of a sequence by which the loader may drop what it holds of one after fewer than ten
+/// others ([`give_loaded`]).
+const MANY_IDS: usize = 100;
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:186, 271
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:93-95, 2326-2369
 /// `DustAsks::loaded` of the reported sequences `headers`: the scope of a batch loads one where it
 /// holds no query of its Seq-align id (`FoundShown::has_loaded`). The handle by which it finds a
-/// query is that query's, which goes with the batch's queries.
+/// query is that query's, which goes with the batch's queries. `kept`: whether the data loader
+/// still holds an id (`LoadsBefore::keeps`: its last 1,000), `None` where the run's one scope does.
+/// The loader's last ten sequences hold theirs too: those are among the last 1,000 ids but where
+/// one of the run's has more than [`MANY_IDS`].
 pub(crate) fn give_loaded(
     headers: &Headers,
     seen: &crate::report::query_bioseq::FoundShown,
+    kept: Option<&crate::report::db_subject::LoadsBefore>,
     give: &mut dyn FnMut(&ParsedSeqId, bool),
 ) {
+    let mut many = None;
+    let mut many_ids = || {
+        *many.get_or_insert_with(|| {
+            headers.keys().any(|&ordinal| {
+                let subject = sequence_of(headers, ordinal);
+                let ids = subject.map_or(0, |of| {
+                    of.deflines().iter().map(|line| line.ids.len()).sum()
+                });
+                ids > MANY_IDS
+            })
+        })
+    };
     for &ordinal in headers.keys() {
         let Some(subject) = sequence_of(headers, ordinal) else {
             continue;
         };
-        let loaded = seen.has_loaded(ordinal);
+        if !seen.has_loaded(ordinal) {
+            continue;
+        }
         for id in subject.deflines().iter().flat_map(|line| &line.ids) {
-            give(id, loaded);
+            match kept.map(|kept| kept.keeps(id)) {
+                None | Some(Some(true)) => give(id, true),
+                Some(None) => give(id, false),
+                Some(Some(false)) if many_ids() => give(id, false),
+                Some(Some(false)) => {}
+            }
         }
     }
 }
@@ -388,15 +417,18 @@ impl QueryScopes {
 
     /// The log of the scope of one batch exists, with what the sequences loaded for the batches
     /// before made: their infos outlive the scope that loaded them. Beside another format, the
-    /// archive of a database search, which loads none, does not tell alike what they made.
+    /// archive of a database search, which loads none, and SAM, whose header keeps the ids of its
+    /// queries, do not tell alike what they made: a reported id that this decides is refused
+    /// (`dust_unsure`).
     pub(super) fn start_batch_log(&mut self, asks: &DustAsks<'_>) {
         let log = (self.adding.log).get_or_insert_with(Default::default);
         log.of_run(false, true, self.program == "BLASTN");
         log.begin_batch(1);
-        let alike = !asks.archive || asks.orders.len() < 2;
+        let alike = asks.orders.len() < 2
+            || !asks.archive && !(asks.orders.iter()).any(|order| order.names_queries());
         (asks.loaded)(&mut |id, sure| {
-            if let Some(form) = form_of(id).filter(|_| sure) {
-                match alike {
+            if let Some(form) = form_of(id) {
+                match sure && alike {
                     true => log.note_made(&form, 0),
                     false => log.may_be_made(&form),
                 }

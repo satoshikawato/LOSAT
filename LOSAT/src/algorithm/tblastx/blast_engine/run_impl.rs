@@ -5401,7 +5401,9 @@ fn with_scope_asks<R>(
         },
         id_scope: args.id_scope.as_deref(),
         orders,
-        loaded: &|give| give_loaded(&reports.titles.borrow(), &reports.seen.borrow(), give),
+        loaded: &|give| {
+            give_loaded(&reports.titles.borrow(), &reports.seen.borrow(), None, give);
+        },
     }))
 }
 

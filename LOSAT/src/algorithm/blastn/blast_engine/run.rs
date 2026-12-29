@@ -9896,6 +9896,61 @@ fn tell_batch_reports(
     scopes.tell_reports(asks, &[told])
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:184-190
+/// Notes in `names` the ids that the header of the run's SAM keeps of a batch (its queries and
+/// their final hit lists, `batch`; `shown`: the database sequences and the queries found for them),
+/// whose handles live as long as the document: of each query with a hit, or with `SR` of its hits,
+/// the id that names it, where that is an accession alone, which decides what DUST binds in a later
+/// batch (`QueryScopes::start_batch_log`).
+fn note_sam_names(
+    names: &mut Vec<crate::seqid::ParsedSeqId>,
+    output_formats: &[BlastnOutputFormat],
+    (queries, hit_lists): (&[FastaRecord], &[Option<BlastnHitList>]),
+    (titles, seen): (
+        &database::DatabaseTitles,
+        crate::report::query_bioseq::FoundFrom<'_>,
+    ),
+) {
+    use crate::algorithm::common::database::ReportedHeader;
+    use crate::report::record::SeqId;
+    let mut references = output_formats.iter().filter_map(|format| match format {
+        BlastnOutputFormat::Sam(spec) => Some(spec.subject_as_reference),
+        _ => None,
+    });
+    let Some(subjects) = references.next() else {
+        return;
+    };
+    let mut note = |id: &crate::seqid::ParsedSeqId| {
+        let alone = |text: &crate::seqid::model::TextseqId| {
+            text.accession.is_some() && text.version.is_none() && text.name.is_none()
+        };
+        if id.textseq().is_some_and(alone) && !names.contains(id) {
+            names.push(id.clone());
+        }
+    };
+    for (at, (query, list)) in queries.iter().zip(hit_lists).enumerate() {
+        let lists =
+            (list.iter().flat_map(|list| &list.hsplist_array)).filter(|list| !list.hsps.is_empty());
+        if !subjects {
+            if let (Some(_), SeqId::Db(id)) = (
+                lists.clone().next(),
+                crate::report::sam::fasta_sam_id(query),
+            ) {
+                note(id);
+            }
+            continue;
+        }
+        for list in lists {
+            if let Some(ReportedHeader::Parsed(subject)) = titles.get(&list.oid) {
+                note(match seen.of(at, list.oid) {
+                    Some(found) => subject.sam_id_found_as(&found.record),
+                    None => subject.sam_id(),
+                });
+            }
+        }
+    }
+}
+
 /// Tells the run's scopes which queries of the batch just searched DUST masks, of those that they
 /// ask for after its reports (`QueryScopes::ask_deferred`): `ordinals`, the input record of each
 /// searched query, with the search's masks `query_masks`, where these are DUST's
@@ -11343,6 +11398,8 @@ fn run_in_pool(
     // What the reports ask NCBI's scope, and the warnings that it wrote in those of the batch before.
     let orders = report_orders(&args, source, outputs);
     let mut asked_warnings = Vec::new();
+    // The ids of the batches before that SAM's header keeps for the run (`note_sam_names`).
+    let mut sam_names: Vec<crate::seqid::ParsedSeqId> = Vec::new();
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything
     // (`database::QueryFetches`).
@@ -11371,7 +11428,30 @@ fn run_in_pool(
         )
     } {
         let loaded = |give: &mut dyn FnMut(&crate::seqid::ParsedSeqId, bool)| {
-            crate::blastinput::query_batch::give_loaded(&titles, &query_bioseqs, give);
+            let kept = match source {
+                // Outfmt 5's one scope holds every sequence that it loaded.
+                SubjectSource::Database(database) if !xml => Some(database.loads_so_far(
+                    &titles,
+                    database::LoadedBefore {
+                        hits: &hit_lists,
+                        spans: &batch_spans,
+                        format: database::prefetch_format(&output_formats),
+                        limit: crate::algorithm::common::database::prefetch_seqs_limit(),
+                        rows: database::format_rows(output_formats.first()),
+                        cuts: crate::algorithm::common::database::XmlCuts::of(false, &|_| false),
+                    },
+                    !args.ungapped,
+                    query_bioseqs.numbered_from(0),
+                )),
+                _ => None,
+            };
+            crate::blastinput::query_batch::give_loaded(
+                &titles,
+                &query_bioseqs,
+                kept.as_ref(),
+                give,
+            );
+            sam_names.iter().for_each(|id| give(id, true));
         };
         let placements = subject_ranges.placements;
         let scope = (&orders[..], outputs.writes_archive(), &listing, placements);
@@ -12404,7 +12484,7 @@ fn run_in_pool(
             &batch.query_masks,
         );
         let loaded = |give: &mut dyn FnMut(&crate::seqid::ParsedSeqId, bool)| {
-            crate::blastinput::query_batch::give_loaded(&titles, &query_bioseqs, give);
+            crate::blastinput::query_batch::give_loaded(&titles, &query_bioseqs, None, give);
         };
         let scope = (&orders[..], outputs.writes_archive(), &listing, placements);
         asked_warnings = tell_batch_reports(
@@ -12413,6 +12493,11 @@ fn run_in_pool(
             scope_asks(&args, source, scope, (&masks, &earlier_queries, &loaded)).as_ref(),
             (start, &batch_hit_lists, &batch_lengths),
         );
+        if query_scopes.is_some() && matches!(source, SubjectSource::Database(_)) {
+            let batch = (batch_records.searched(), &batch_hit_lists[..]);
+            let shown = (&titles, query_bioseqs.numbered_from(start));
+            note_sam_names(&mut sam_names, &output_formats, batch, shown);
+        }
         let mut sam_letters = output_formats.iter().filter_map(|format| match format {
             BlastnOutputFormat::Sam(spec) => Some(spec.subject_as_reference && spec.sequence),
             _ => None,

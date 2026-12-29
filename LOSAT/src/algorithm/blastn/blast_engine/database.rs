@@ -874,6 +874,19 @@ impl BlastnDatabase {
         )
     }
 
+    /// What NCBI's data loader loaded for the batches of the run so far: those recorded
+    /// (`note_written`), then `before`, those that the loop still holds.
+    pub(super) fn loads_so_far(
+        &self,
+        titles: &DatabaseTitles,
+        before: LoadedBefore<'_>,
+        gapped: bool,
+        seen: crate::report::query_bioseq::FoundFrom<'_>,
+    ) -> crate::report::db_subject::LoadsBefore {
+        self.taxdb
+            .loads_at_stop(Self::loaded_subjects(titles, before, gapped, seen))
+    }
+
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:307-308
     // A gapped search makes a Seq-align of each HSP; an ungapped one makes one Seq-align of a
     // subject's HSPs, a Dense-diag each (`shared::subject_seq_aligns`), whose strand is its

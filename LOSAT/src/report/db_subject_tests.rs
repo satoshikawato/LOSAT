@@ -14049,3 +14049,32 @@ fn a_hits_lists_take_the_place_of_the_positive_list() {
         crate::report::tax_report::TaxDefline::list_throws()
     );
 }
+
+// Review RVS5 H3 of PR #2244 (NCBI BLAST+ 2.17.0: a versionless id of a sequence loaded for the
+// first batch makes a masked query's synonym after 900 other sequences, not after 1,100): the data
+// loader holds an id while fewer than 1,000 others were used after it, or its last ten sequences.
+#[test]
+fn the_data_loader_holds_the_ids_of_its_last_uses() {
+    let id = gb_unversioned("AAC00001");
+    let first = sequence(vec![id.clone()], 5000);
+    let keeps = |others: u32, unrecorded| {
+        let others: Vec<ParsedSubject> = (0..others)
+            .map(|at| sequence(vec![gb(&format!("AAB{at:05}"), 1)], at))
+            .collect();
+        let mut record = ScopeRecord::default();
+        record.note(0, [&first]);
+        record.note(1, others.iter());
+        let record = std::sync::Arc::new(std::sync::RwLock::new(record));
+        LoadsBefore::new(&record, None, unrecorded).keeps(&id)
+    };
+    for (others, held) in [
+        (0, true),
+        (9, true),
+        (900, true),
+        (1000, false),
+        (1300, false),
+    ] {
+        assert_eq!(keeps(others, false), Some(held), "{others}");
+    }
+    assert_eq!(keeps(900, true), None);
+}

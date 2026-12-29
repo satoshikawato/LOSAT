@@ -900,11 +900,6 @@ impl ScopeLog {
         apart
     }
 
-    /// Whether the log does not know of some handle to which record it is resolved.
-    pub(crate) fn is_unsure(&self) -> bool {
-        (self.resolved.values()).any(|held| held.answer == Answer::Untold)
-    }
-
     /// What the handle `form` is resolved to.
     pub(crate) fn resolved_to(&self, form: &[u8]) -> Option<Answer> {
         self.resolved.get(form).map(|held| held.answer)

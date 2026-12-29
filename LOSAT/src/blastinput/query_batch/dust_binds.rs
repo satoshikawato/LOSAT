@@ -80,8 +80,8 @@ pub(crate) struct DustAsks<'r> {
     pub(crate) id_scope: Option<&'r IdScope>,
     /// What the run's reports ask the scope, by format. Empty where the caller tells none.
     pub(crate) orders: &'r [Lookups],
-    /// Gives each Seq-id of the database sequences that the batches before reported, and whether
-    /// one of their scopes surely made its handle (`give_loaded`).
+    /// Gives each Seq-id whose handle outlives the scopes of the batches before (`give_loaded`),
+    /// and whether it surely exists still.
     pub(crate) loaded: &'r Loaded<'r>,
 }
 
@@ -636,9 +636,7 @@ impl QueryScopes {
         let place = (peers.iter().find(|peer| peer.of_several)).map(|peer| peer.place);
         let searched = peers.iter().filter(|peer| !skipped[peer.place]);
         let walked = self.walk_batch(&mut log, counted, records, (searched, before), asks);
-        let mut asked = log.take_asked();
-        // No reader asks the log of one batch's scope what it does not know: the batch is refused.
-        asked.unexplained |= !of_run && log.is_unsure();
+        let asked = log.take_asked();
         let warnings = walked.and_then(|walked| {
             let texts = scope_warnings::Texts {
                 batch: records,
@@ -762,10 +760,9 @@ impl QueryScopes {
         let mut several = FxHashSet::default();
         let loaded_alone = || {
             let mut alone = false;
-            (asks.loaded)(&mut |id, sure| {
-                alone |= sure
-                    && AccessionForm::of(&form_of(id).unwrap_or_default())
-                        .is_some_and(|form| form.is_versionless());
+            (asks.loaded)(&mut |id, _| {
+                alone |= AccessionForm::of(&form_of(id).unwrap_or_default())
+                    .is_some_and(|form| form.is_versionless());
             });
             alone
         };
@@ -1031,6 +1028,23 @@ impl QueryScopes {
         }
         let record = log.resolved_by(&form, batch)?;
         Some(self.holder_of(start + record))
+    }
+
+    /// Whether LOSAT does not know if DUST bound the reported Seq-id `id` in the scope of the
+    /// batch of the searched query `query`: the infos of the sequences loaded before decide it
+    /// (`scope_feed::QueryScopes::start_batch_log`).
+    pub(crate) fn dust_unsure(&self, query: usize, id: &ParsedSeqId) -> bool {
+        if self.span == QueryScopeSpan::Run || self.batch_logs.is_empty() {
+            return false;
+        }
+        let scope = self.starts.partition_point(|&(start, _)| start <= query);
+        let at = (self.batch_logs).binary_search_by_key(&scope, |&(at, _)| at + 1);
+        at.is_ok_and(|at| {
+            let form = form_of(id);
+            form.is_some_and(|form| {
+                self.batch_logs[at].1.resolved_to(&form) == Some(Answer::Untold)
+            })
+        })
     }
 
     /// Whether the run's scope has resolved the Seq-id `id` to another record than the query

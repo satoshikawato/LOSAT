@@ -702,3 +702,61 @@ fn ids_of_both_forms_alone_make_no_log() {
         assert!(whole(&["gb|ZZZ91010.1|", "gb|ZZZ55555|", shared]).logs_from_start);
     }
 }
+
+// Review RVS5 H1 and H6: what the batches before left of a versionless id makes the handle of each
+// accession alone, which DUST binds to the first masked query; the archive beside another format,
+// or SAM, did not leave the same, so that LOSAT does not know the bind, and a report that asks for
+// that handle refuses, not the batch.
+#[test]
+fn a_handle_that_the_formats_left_otherwise_is_not_known_to_the_reports() {
+    use crate::report::lookup_order::{CallShape, Lookups};
+    let batch = nucleotides(b">gb|ZZZ91010.1| a\nACGTAAAACG\n>gb|ZZZ91010.2| b\nACGTAAAACC\n");
+    let (alone, bare) = (id("gb|ZZZ55555|"), id("gb|ZZZ91010|"));
+    let run = |outfmts: &[i32], left: Option<bool>| {
+        let shape = CallShape {
+            subject: false,
+            iterative: false,
+            archive_after_prefetch: false,
+            sorted: false,
+        };
+        let orders: Vec<_> = (outfmts.iter())
+            .map(|&outfmt| Lookups::of(outfmt, shape))
+            .collect();
+        let asks = DustAsks {
+            masks: Some(&masks),
+            masks_wait: true,
+            requested: false,
+            archive: outfmts.contains(&11),
+            earlier: &|_, _| Vec::new(),
+            subjects: ScopeSubjects::of(&[]),
+            id_scope: None,
+            orders: &orders,
+            loaded: &|give| {
+                left.iter().for_each(|&sure| give(&alone, sure));
+            },
+        };
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
+        let mut count = BatchCount::of(Some(&scopes)).unwrap();
+        for record in &batch {
+            count.count(record.believed(), record.seq().len(), false, None);
+        }
+        let mut counted = count.take_counted();
+        count.end_batch();
+        let skipped = [false; 2];
+        scopes.bind_dusted(&mut counted, &batch, &skipped, &asks);
+        let added = scopes.add_counted_batch(&batch, &skipped, 0, Some(counted));
+        added.unwrap();
+        (
+            scopes.dust_bound((1, 0), &bare),
+            scopes.dust_unsure(1, &bare),
+        )
+    };
+    let first = Some(HolderRecord::Searched(0));
+    assert_eq!(run(&[6], Some(true)), (first, false));
+    assert_eq!(run(&[17], Some(true)), (first, false));
+    assert_eq!(run(&[6], None), (None, false));
+    assert_eq!(run(&[6], Some(false)), (None, true));
+    for outfmts in [[11, 6], [6, 17]] {
+        assert_eq!(run(&outfmts, Some(true)), (None, true));
+    }
+}

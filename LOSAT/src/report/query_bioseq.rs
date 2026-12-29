@@ -1361,6 +1361,24 @@ impl FoundShown {
         Ok(picked)
     }
 
+    /// Keeps the find just noted of the pair `pair` for the walk's later queries of the batch
+    /// ([`WalkFinds`]).
+    fn keep_for_walk(
+        &self,
+        run: &SeenRun<'_, '_>,
+        to: NoteTo,
+        (query, ordinal): (usize, u32),
+        scopes: &crate::blastinput::query_batch::QueryScopes,
+    ) {
+        if let Some(found) = self.notes_at(to).pairs.get(&(query, ordinal)) {
+            let find = WalkFind {
+                queries: query..scopes.batch_span_of(query).end,
+                found: Arc::clone(found),
+            };
+            run.shown.1.borrow_mut().insert(ordinal, find);
+        }
+    }
+
     /// Notes that the noted query of the database sequence `named` in the report of the searched
     /// query `pair.0` is that query's own Bioseq or one like it ([`Picked::own_unsure`]), with
     /// LOSAT's refusal of the find `found` of `subject`, the sequence's record.
@@ -5260,7 +5278,7 @@ pub(crate) fn check(
         }
     }
     let to = seen.notes_to(named, run.writers);
-    if matches!(named, Named::Database(_)) {
+    if !matches!(named, Named::Twin(_)) {
         if let Some(find) = run.shown.1.borrow().get(&ordinal) {
             if find.queries.contains(&query) {
                 seen.note_in(to, Arc::clone(&find.found), |notes, made| {
@@ -5435,6 +5453,11 @@ pub(crate) fn check(
     // A database sequence's id that BLASTN's DUST resolved to a query before the first report
     // (`QueryScopes::dust_bound`), whichever queries hold it: that query, where no report beside
     // outfmt 5 keeps another scope.
+    if let (Named::Database(oid), true) = (named, scopes.dust_binds()) {
+        if scopes.dust_unsure(query, subject.alignment_id()) {
+            return refuse_found(subject, oid, found, program, Some(UNSURE_BIND));
+        }
+    }
     let bound = match named {
         Named::Database(_) if run.shows() && found_load_effect(run, subject).is_none() => scopes
             .dust_bound((query, first), subject.alignment_id())
@@ -5474,6 +5497,9 @@ pub(crate) fn check(
             let own = seen.joined.own == Some(holder) && matches!(named, Named::Record(_));
             if own && scopes.record_shown_like(ordinal) {
                 seen.note_own_unsure(to, (query, ordinal), (subject, named, found), program);
+            }
+            if plain {
+                seen.keep_for_walk(run, to, (query, ordinal), scopes);
             }
             return Ok(());
         }
@@ -5607,14 +5633,8 @@ pub(crate) fn check(
                 })
             },
         ) {
-            if plain && batch == BatchOfFind::Reporting && matches!(named, Named::Database(_)) {
-                if let Some(found) = seen.notes_at(to).pairs.get(&(query, ordinal)) {
-                    let find = WalkFind {
-                        queries: query..scopes.batch_span_of(query).end,
-                        found: Arc::clone(found),
-                    };
-                    run.shown.1.borrow_mut().insert(ordinal, find);
-                }
+            if plain && batch == BatchOfFind::Reporting {
+                seen.keep_for_walk(run, to, (query, ordinal), scopes);
             }
             return Ok(());
         }
@@ -5750,6 +5770,14 @@ fn check_display_find(
         // for outfmt 5 holds others that the display id matches: none for a later batch's query,
         // which the writer's scope does not hold.
         let span = scopes.batch_span_of(query);
+        if scopes.dust_binds() && scopes.dust_unsure(query, display_id) {
+            return match lookup {
+                DisplayLookup::Lines => {
+                    refuse_found(subject, oid, display, program, Some(UNSURE_BIND))
+                }
+                DisplayLookup::Rows => Err(sam_find_refusal(subject, named, display_id, program)),
+            };
+        }
         // An id that BLASTN's DUST resolved to a query of the batch before its reports is that
         // query's, whichever others hold it.
         if let Some(bound) = scopes.dust_bound_in_batch(query, display_id) {
@@ -5833,6 +5861,12 @@ fn check_display_find(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-141, 179-187
+/// What NCBI does with a database sequence whose id DUST may have bound to a query, by what the
+/// batches before loaded (`QueryScopes::dust_unsure`).
+const UNSURE_BIND: &str =
+    "takes the query for it that its DUST filter bound the Seq-id to, where a \
+                           batch before left the id's handle";
+
 /// LOSAT's refusal of the database sequence `subject` that the scope finds as the query `holder`
 /// (noted, `seen`) by its Seq-align id, in the report of the searched query `query`, where a report
 /// looks that query's Bioseq up again by another id of it ([`FoundWriter::display_lookup`]: the

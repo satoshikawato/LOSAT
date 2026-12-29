@@ -2526,10 +2526,19 @@ fn a_scope_has_read_the_records_of_its_reading() {
     scope.add_record(&ids("gi|6|gb|AAA00002.1|"), mark(b"MKV"), "subject");
     scope.add_record(&ids("gb|AAA00001.1|"), mark(b"MKV"), "query");
     scope.add_record(&ids("lcl|q"), None, "query");
+    let has_read = |records: &[(bool, &str, Option<&[u8]>)]| {
+        let read: Vec<_> = records.iter().map(|&(_, id, _)| ids(id)).collect();
+        let records = records.iter().zip(&read);
+        scope.has_read(records.map(|(&(query, _, letters), ids)| {
+            let mark = move || mark(letters.expect("no mark is asked"));
+            (query, ids.as_slice(), mark)
+        }))
+    };
+    let (subject, other) = ((false, "gi|6|gb|AAA00002.1|", None), (true, "lcl|q", None));
+    // The record in a call of as many records of each role as the reading has.
     let holds = |query: bool, id: &str, letters: Option<&[u8]>| {
-        let ids = ids(id);
-        let mark = || mark(letters.expect("no mark is asked"));
-        scope.has_read(std::iter::once((query, ids.as_slice(), mark)))
+        let third = if query { subject } else { other };
+        has_read(&[subject, other, third, (query, id, letters)])
     };
     // A record of both roles, by its mark.
     for query in [true, false] {
@@ -2550,6 +2559,8 @@ fn a_scope_has_read_the_records_of_its_reading() {
     ] {
         assert!(!holds(query, id, None), "{id}");
     }
+    // A call without one of the reading's records.
+    assert!(!has_read(&[subject, subject, other]) && !has_read(&[subject, other, other]));
     // The question adds nothing.
     assert!(!holds(false, "gb|AAA00001|", None) && !scope.differs());
 }

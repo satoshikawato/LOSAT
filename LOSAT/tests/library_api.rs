@@ -4036,7 +4036,7 @@ fn a_file_against_itself_runs_with_the_subjects_of_one_weak_key() {
             } else {
                 let refusal = whole.expect_err(file);
                 assert!(
-                    refusal.starts_with("two query records have the Seq-id "),
+                    refusal.starts_with("two query records have the name of gb|AAA00001.1|LOCN "),
                     "{file} {format}: {refusal}"
                 );
             }

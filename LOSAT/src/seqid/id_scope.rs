@@ -240,6 +240,8 @@ pub struct IdScope {
 struct Records {
     /// The queries', the subjects'.
     roles: [RoleIds; 2],
+    /// How many records were added of each role (`IdScope::has_read`).
+    added: [usize; 2],
     /// Whether a record was added that the scope finds as another record of the other role
     /// (`Collision::other`), so the search resolves its finds (`IdScope::differs`). Sticky.
     differs: bool,
@@ -279,7 +281,8 @@ impl IdScope {
     /// key that the other role's lookups ask of it (`weak_keys`, `kind_keys`: `gb|X.1|LOCN` is not
     /// held where `gb|X.1|` is); and where a record of the other role has the id too, which the
     /// marks tell apart or not (`met`), the mark is that of the record added. Only then is the mark
-    /// asked, which reads the record's letters. One lock for all the records.
+    /// asked, which reads the record's letters. And they are as many of each role as were added: a
+    /// call without one of the reading's queries would else find it. One lock for all the records.
     pub(crate) fn has_read<'a, M: FnOnce() -> Option<RecordMark>>(
         &self,
         records: impl Iterator<Item = (bool, &'a [ParsedSeqId], M)>,
@@ -287,7 +290,9 @@ impl IdScope {
         let scope = self.lock();
         let [queries, subjects] = &scope.roles;
         let (mut keys, mut weak) = (Vec::new(), Vec::new());
+        let mut asked = [0; 2];
         for (query, ids, mark) in records {
+            asked[usize::from(!query)] += 1;
             let (own, other) = if query {
                 (queries, subjects)
             } else {
@@ -315,7 +320,7 @@ impl IdScope {
                 }
             }
         }
-        true
+        asked == scope.added
     }
 
     /// Whether the search asks `query_batch::SubjectFinds::resolve`: a record was found as another
@@ -388,9 +393,11 @@ impl IdScope {
         let query = role == "query";
         let Records {
             roles: [queries, subjects],
+            added,
             differs,
             ..
         } = &mut *records;
+        added[usize::from(!query)] += 1;
         let (own, other) = if query {
             (queries, subjects)
         } else {

@@ -6055,7 +6055,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the reference fold took a chunk with the table since (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
   bucket's bound, which answers no cell exactly where the bound skips), so the reference fold
   (`extend_offset_pairs`: one thread without `LOSAT_X_BNDCONE`, and on a pool a chunk that finds no idle thread and the part
-  of a chunk before a split, `LOSAT_X_BNUNITS`) runs the code before the switch
+  of a chunk before a split, `LOSAT_X_BNUNITS`; with `=0` every subject or chunk task of the pool) runs the code before the switch
   (`DiagHashTable::insert_plain`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
   in the reference fold made 100 16S queries against a 16S database at 16 threads x1.008 slower, where the walks it
   saves are one cell long.) One-hit tables (megablast, blastn, blastn-short) keep no memo, and the one-hit strips folds

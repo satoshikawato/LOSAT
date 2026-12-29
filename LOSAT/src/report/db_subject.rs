@@ -12685,6 +12685,8 @@ impl HitLoads {
                                 let subject = parsed(key)?;
                                 let row = match answers.get(&key)? {
                                     HitLoad::Shown(shown) => AnchoredRow::of_shown(*shown, subject),
+                                    // Its handle is empty: no Bioseq, no row (`note_rows`).
+                                    _ if subject.empty_handle() => return None,
                                     HitLoad::Loaded | HitLoad::Placed => AnchoredRow::Own {
                                         sequence: None,
                                         line: NO_LINE,
@@ -13936,6 +13938,8 @@ impl HitLoads {
                     let subject = parsed(key)?;
                     let row = match state[load]? {
                         Read::Shown(shown) => AnchoredRow::of_shown(shown, subject),
+                        // Its handle is empty: no Bioseq of the section, no row (`note_rows`).
+                        Read::Loads(_) if subject.empty_handle() => return None,
                         Read::Loads(_) => AnchoredRow::Own {
                             sequence: places[load].map(|(sequence, _)| sequence),
                             line: places[load].map_or(NO_LINE, |(_, line)| line),

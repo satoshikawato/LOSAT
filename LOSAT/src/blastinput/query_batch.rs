@@ -574,7 +574,7 @@ impl BatchCount {
         } else {
             match self.scope.add(
                 earlier,
-                believed,
+                (believed, meets),
                 &self.handles,
                 record,
                 self.program,
@@ -1168,6 +1168,9 @@ struct ScopeAdder<'s> {
     /// Whether an earlier record holds an own key of an id added but not its handle
     /// (`QueryHandles::add`).
     other_handle: bool,
+    /// Whether the record's Seq-loc id is its own (`Meets::New`), whatever its other ids find: the
+    /// reader and the set-up look that one id up alone.
+    read_as_itself: bool,
 }
 
 impl<'s> ScopeAdder<'s> {
@@ -1203,9 +1206,10 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
         let before = handles_before(self.earlier, self.first);
         scope_keys.iter().any(|&key| {
             self.here.contains(&key)
-                || self
-                    .holder(key)
-                    .is_some_and(|first| self.handles.first_holder(before, handle, first).is_some())
+                || !self.read_as_itself
+                    && self.holder(key).is_some_and(|first| {
+                        self.handles.first_holder(before, handle, first).is_some()
+                    })
         })
     }
 
@@ -1238,7 +1242,8 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
 enum Meets {
     /// No id of an earlier record (an id whose own key holds other handles too, by its handle,
     /// `seqid::relation::QueryHandles`): the record is first in the scope with its ids, and NCBI's
-    /// set-up reads its own letters.
+    /// set-up reads its own letters. Also a record whose Seq-loc id is so, and whose ids all have the
+    /// own keys of one earlier record: `gb|X.1|KCNA|ref|Y.1|` after `gb|X.1||ref|Y.1|`.
     New,
     /// Every Seq-id of the record is one of an earlier record (by its handle, as for `New`; another
     /// id than the record's Seq-loc id may be held by its own key alone): NCBI's scope finds the
@@ -1329,12 +1334,12 @@ impl QueryScope {
     /// `index` (`believed::duplicate_id`), or LOSAT's refusal of a record whose id another record
     /// of the scope (`earlier` and its own) has, or whose Seq-loc id the run's scope keeps as an
     /// earlier record (`kept_query`). Whether an earlier id of the scope may be one of the
-    /// record's in another form (`add_version_form`). `program` and `name` as `duplicate_id` reads
-    /// them.
+    /// record's in another form (`add_version_form`). `meets`: how the record meets the scope.
+    /// `program` and `name` as `duplicate_id` reads them.
     fn add(
         &mut self,
         earlier: Earlier<'_>,
-        believed: &BelievedIds,
+        (believed, meets): (&BelievedIds, Meets),
         handles: &crate::seqid::relation::RecordHandles,
         record: (usize, usize),
         program: &str,
@@ -1354,6 +1359,7 @@ impl QueryScope {
             id_handles: handles,
             here: &mut self.record_keys,
             other_handle: false,
+            read_as_itself: meets == Meets::New,
         };
         if let Some(refusal) = crate::blastinput::fasta_reader::believed::duplicate_id(
             ids, &mut adder, "query", program, name, false,
@@ -1548,6 +1554,11 @@ impl QueryScope {
             }
         };
         let by_key = meeting(key_first.is_some(), key_new, key_other, key_first);
+        // A record whose Seq-loc id is its own beside an earlier one's of that key is read by that
+        // id alone, where its other ids are all of that earlier record's: they find that one.
+        if best_alone && !other && matches!(by_key, Meets::Repeat { first: Some(_) }) {
+            return (Meets::New, by_key);
+        }
         (meeting(known, new || best_alone, other, first), by_key)
     }
 

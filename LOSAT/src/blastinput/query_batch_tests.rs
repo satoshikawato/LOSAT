@@ -321,7 +321,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             );
             let error = scope.add(
                 None,
-                &believed(&gb_name),
+                (&believed(&gb_name), Meets::Other),
                 &made(one(&gb_name)),
                 (1, 2),
                 program,
@@ -339,7 +339,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             );
             let added = scope.add(
                 None,
-                &believed(&gb_unversioned),
+                (&believed(&gb_unversioned), Meets::Other),
                 &made(one(&gb_unversioned)),
                 (1, 2),
                 program,
@@ -369,10 +369,10 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
 /// (a name in another case, `gb|` and `emb|` of an accession that packs, `pgp|` and `pat|`, the
 /// Seq-loc id `gi|5` of both) counts the earlier record's; `gb|` and `emb|` of an accession that
 /// does not pack (the WGS accession `JAAAAA010000001.1`, a prefix of six letters: two handles,
-/// review 5 of the item, the rows `db.ppn.*.embwgs.*`) count their own. A record whose Seq-loc
-/// id is held by its own key alone and whose other id is an earlier record's stays LOSAT's
-/// refusal (`Meets::Other`; NCBI searches its own letters), as does one id twice by its own key
-/// in one record.
+/// review 5 of the item, the rows `db.ppn.*.embwgs.*`) count their own. So does a record whose
+/// other id is an earlier record's by its handle, where that one has the own key of each of its ids
+/// (NCBI looks the Seq-loc id up alone); of two earlier records it stays LOSAT's refusal
+/// (`Meets::Other`), as does one id twice by its own key in one record.
 #[test]
 fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
     use super::{BatchCount, QueryScopeSpan, QueryScopes};
@@ -396,6 +396,11 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
         ("gi|5|gb|KCW99999.1|KCNA", "gi|6|gb|KCW99999.1|KCNB", false),
         ("gi|5|gb|KCW99999.1|KCNA", "gb|KCW99999.1|KCNB", false),
         ("gb|KCW99999.1|KCNA", "gi|6|gb|KCW99999.1|KCNB", false),
+        (
+            "gb|KCW99999.1|KCNA|ref|NP_000001.1|NA",
+            "gb|KCW99999.1|KCNB|ref|NP_000001.1|NA",
+            false,
+        ),
         ("gb|KCW99999.1|KCNA", "gb|KCW99999.1|kcna", true),
         ("gb|KCW99999.1|", "emb|KCW99999.1|", true),
         ("gb|KCW99999.1|", "gb|KCW99999.1|", true),
@@ -423,10 +428,10 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
         }
     }
     // The Seq-loc id (`gb|`, better than `ref|`) is held by its own key alone, the other id by
-    // the first record: NCBI searches the record's own letters, LOSAT refuses the batch.
+    // another record: NCBI searches the record's own letters, LOSAT refuses the batch.
     let other = parsed_records(
         concat!(
-            ">gb|KCW99999.1|KCNA|ref|NP_000001.1|NA x\nMKV\n",
+            ">gb|KCW99999.1|KCNA x\nMKV\n>ref|NP_000001.1|NA z\nMKVL\n",
             ">gb|KCW99999.1|KCNB|ref|NP_000001.1|NA y\nMK\n"
         )
         .as_bytes(),
@@ -436,9 +441,9 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
         .iter()
         .map(|record| count.count(record.believed(), record.seq().len(), false, None))
         .collect();
-    assert_eq!(counted, [3, 2]);
+    assert_eq!(counted, [3, 4, 2]);
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    assert!(scopes.add_batch(&other, &[false, false], 0).is_err());
+    assert!(scopes.add_batch(&other, &[false; 3], 0).is_err());
     // One record with two ids of one own key: refused as before.
     let within = parsed_records(b">gb|KCW99999.1|KCNA|gb|KCW99999.1|KCNB x\nMKV\n");
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
@@ -2231,7 +2236,14 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     let others: Vec<bool> = (0..records.len())
         .map(|n| {
             scope
-                .add(None, believed(n), &made(n), (n, 3), "BLASTP", "BLASTP")
+                .add(
+                    None,
+                    (believed(n), Meets::Other),
+                    &made(n),
+                    (n, 3),
+                    "BLASTP",
+                    "BLASTP",
+                )
                 .unwrap()
         })
         .collect();
@@ -2241,11 +2253,25 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     );
     let mut first = super::QueryScope::default();
     assert!(!first
-        .add(None, believed(2), &made(2), (0, 3), "BLASTP", "BLASTP")
+        .add(
+            None,
+            (believed(2), Meets::Other),
+            &made(2),
+            (0, 3),
+            "BLASTP",
+            "BLASTP"
+        )
         .unwrap());
     let mut first = super::QueryScope::default();
     first
-        .add(None, believed(0), &made(0), (0, 3), "BLASTP", "BLASTP")
+        .add(
+            None,
+            (believed(0), Meets::Other),
+            &made(0),
+            (0, 3),
+            "BLASTP",
+            "BLASTP",
+        )
         .unwrap();
     assert!(first.add_after_refusal(None, ids(2), &made(2), (1, 3)));
 }

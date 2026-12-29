@@ -91,8 +91,9 @@
 //! parallel iterator over the listed sequences. Nesting cannot hang: the owner of a stage (`run`)
 //! and of a loop's look-ahead helpers or speculative batch runs no pool job while it waits; it
 //! blocks until the items other threads took have ended (`utils/xitems.rs`). A query's task runs
-//! without helpers, makes no pool call and waits for nothing, so it ends; so does a slot of a speculative
-//! batch; and a look-ahead helper ends with its owner's loop, which never waits on the pool.
+//! without helpers, makes no pool call and waits for nothing, so it ends; so does a slot of a
+//! speculative batch; and a look-ahead helper ends with its owner's loop, which never waits on the
+//! pool.
 //!
 //! With `LOSAT_X_STATS`, `main` prints `[X_STATS] QGROUPPAR` when a stage was counted: `prelim=`
 //! and `traceback=` the stages run per query (from the start or after a cut), `prelim_queries=` and
@@ -100,7 +101,8 @@
 //! the preliminary stages under LOSAT_X_BNQGANY that ran to their end on the owner (those with too
 //! few queries to be cut included), `cut=` those cut for an idle thread whose rest ran per query,
 //! `cut_queries=` their tasks, `posts=` the jobs that asked for an idle thread (`x_ask.rs`) and
-//! `helper_items=` the tasks after a cut that another thread than the owner ran. With `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
+//! `helper_items=` the tasks after a cut that another thread than the owner ran. With
+//! `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
 //! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries`. In the
 //! per-query form the `[TIMING]` steps inside the stages (alignment, purge passes, re-evaluation,
 //! final tree) are sums over the threads, while `gapped_extend` and `traceback_prune` stay the

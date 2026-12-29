@@ -6,8 +6,8 @@
 //! and whose statistical blocks are computed, and the chunks of a split query that are set up,
 //! `blastx/query_setup.rs`, `blastx/parameters.rs`, `blastx/split.rs`; the queries of a BLASTN
 //! gapped stage and the alignments made ahead of its loop, `blastn/blast_engine/x_qgroup_par.rs`,
-//! `prelim_hsp_list.rs`, `traceback_hsp.rs`, `traceback_list.rs`), whose results do not depend on the thread that runs
-//! them or on when it runs them. This file only chooses which thread runs which item, and when.
+//! `prelim_hsp_list.rs`, `traceback_hsp.rs`, `traceback_list.rs`), whose results do not depend on
+//! the thread that runs them or on when it runs them. This file only chooses which thread runs which item, and when.
 //!
 //! # Why
 //!

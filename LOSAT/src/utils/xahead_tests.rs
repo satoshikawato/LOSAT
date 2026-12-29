@@ -88,7 +88,7 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
             assert_eq!(ordered_sum(5000, window, helpers, "napping"), serial);
             // Whose waits nap and whose helpers stay (the flow across BLASTX chunks).
             assert_eq!(ordered_sum(5000, window, helpers, "flow"), serial);
-            // Whose owner blocks at the loop's end (the BLASTN traceback).
+            // Whose owner blocks at the loop's end (both loops of BLASTN).
             assert_eq!(ordered_sum(5000, window, helpers, "blocking"), serial);
         }
     }

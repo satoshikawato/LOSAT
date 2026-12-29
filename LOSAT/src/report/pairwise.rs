@@ -1252,8 +1252,8 @@ pub struct BlastpPairwiseReport {
 pub struct DatabaseInfo {
     /// `definition`: the title of the database, or its name for an empty title.
     pub definition: Vec<u8>,
-    /// `date`.
-    pub date: String,
+    /// `date`: the bytes of the index file.
+    pub date: Vec<u8>,
     /// `number_seqs`: NCBI's `int` of `GetNumSeqs` (negative for an alias file's negative
     /// `NSEQ`, or one of 2^31 or more).
     pub num_sequences: i32,
@@ -3875,7 +3875,9 @@ fn write_epilog_databases<W: ReportWrite>(
         write!(writer, "  Database: ")?;
         write_flatfile_wrapped(writer, &database.definition, 68)?;
         write_masked_using(writer, "  ", database)?;
-        writeln!(writer, "    Posted date:  {}", database.date)?;
+        write!(writer, "    Posted date:  ")?;
+        writer.write_all(&database.date)?;
+        writeln!(writer)?;
         writeln!(
             writer,
             "  Number of letters in database: {}",

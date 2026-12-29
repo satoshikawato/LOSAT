@@ -4210,8 +4210,11 @@ Rebuilding less:
   BLAST+ report of a subject of two windows; two such subjects, with and without the board; a subject with N blocks
   and IUPAC codes read by `-subject`, `-db`, `-lcase_masking`, `-outfmt 11` and `LOSAT_X_TBXSTORE=0`; the default and
   `=0` at one and four threads, with the counters).
-  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation); the wall and peak RSS
-  of this form at 1, 8 and 16 threads are in the pull request's tables.
+  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation); against dev on the
+  workstation, a short query x the EDL933 genome (`-subject`, `-db`, `-lcase_masking`, `-outfmt 11`) runs 17-20 %
+  fewer instructions at one thread, 14-17 % at 4 and 13-15 % at 8, a query set x MG1655 at 4 threads 1.6 % fewer, a
+  database of short records the same, the peak RSS of all within the spread of two equal builds; the wall and peak
+  RSS at 1, 8 and 16 threads are in the pull request's tables.
 - `LOSAT_X_TBXRESOLVE=1` (TBLASTX, speed; in the strict set from the pull request that added it, 2026-10-24;
   `=0` turns it off) the preliminary frames of a `-subject` (or `run_local`) record with a letter other than A,
   C, G and T (`Subjects::x_preliminary_frames`) read the base of each letter of one

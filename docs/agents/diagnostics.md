@@ -448,6 +448,7 @@ export LOSAT_X_BXDIAG=1
 export LOSAT_X_BXDIAGKEEP=1
 export LOSAT_X_BXENDMEM=1
 export LOSAT_X_BXFLOW=1
+export LOSAT_X_BXGAPKEEP=1
 export LOSAT_X_BXHITBF=1
 export LOSAT_X_BXKAONCE=1
 export LOSAT_X_BXKAPPAFIT=1
@@ -8676,6 +8677,32 @@ Scheduling (each value computed by one thread with the original function; order 
   128 KiB each for a batch of 10,002 bases: 4 MiB per batch at 32 threads, kept in that thread's glibc arena.
   Exactness: a subject's computation depends on the subject and the chunk alone, not on the table's history, while
   no diagonal offset passes 2^30 (`x_subject_flow.rs` module comment, the bound the flow already requires).
+- `LOSAT_X_BXGAPKEEP=1` (BLASTX, speed and allocations; in the strict set from the pull request that added it,
+  2026-12-29: on unless `=0`; class always, no rule of its own): each worker keeps the interval tree and the DP
+  memory of the gapped stage (`blastx/preliminary.rs` `XGapped`, in the worker's diagonal table) from one subject
+  to the next instead of making and dropping both for every (query chunk, subject) pair with an initial HSP (NCBI
+  keeps the DP memory per thread, `BlastGapAlignStruct`, and makes the tree for each subject); the chunk tasks of
+  `LOSAT_X_BXUNITCAP` hand theirs from task to task through one list for the split query, and the ordinary
+  traceback (`-comp_based_stats 0`) keeps one for a query batch. So a search makes at most one per thread for a query
+  batch that is not split, for each chunk of a split query, and in the capped waves for all chunks of the split query.
+  On threaded Wasm, whose allocator has one lock, these two objects took 58-60 % of the lock's waits
+  at 8 and 16 threads (100 genes x Swiss-Prot). The scratch is dropped when the search of the query batch or chunk
+  ends, so it is not held through the redo and the traceback. It saves little where a query batch meets few subjects
+  with an initial HSP.
+  Exactness: the tree is emptied and takes the next subject's bounds and grid cells before each use
+  (`reset_with_bounds_cells`, the values a new one got), and each extension starts by clearing what the last one
+  wrote in the DP memory (the vector kernels, `XdropScratch::reset`) or writes each cell before it reads it (the
+  scalar port), as it must between two HSPs of one subject; the unit test
+  `a_kept_scratch_gives_what_a_new_one_gives` compares both, HSP by HSP, on subjects of mixed lengths, and
+  `tests/blastx_gap_keep.rs` the reports with the frozen NCBI ones, with it and with `=0`; the counts below are
+  checked for the subject flow and for a split query's capped tasks (`tests/blastx_subject_flow.rs`,
+  `tests/blastx_unit_cap.rs`). With `LOSAT_X_STATS=1` the line `[X_STATS] BXGAPKEEP started= made=`
+  counts the gapped stages and ordinary tracebacks started and the scratches made for them (as many with `=0`).
+  Evidence (ws, node 1, timed lease, 2026-12-29, dev 9edf132533, medians of 3 rounds, the same reports; `=0` within
+  7 % of dev). Wasm in Node: 100 genes x Swiss-Prot 16.02 -> 14.36 s at 8 threads, 16.45 -> 7.66 at 16, 20.34 -> 7.55
+  at 32; 400 genes (one run) 45.62 -> 26.70 s at 16 and 65.53 -> 26.03 at 32 (NCBI 42.28 and 27.41); a 650 kb genome
+  x 1,711 proteins 1.94 -> 1.14 s at 16; 400 genes x 2 proteins and one thread within 3 %; max RSS -2.5 to +1.6 %.
+  Native: 100 genes x Swiss-Prot x0.98 at 1 to 32 threads (20 genes at one).
 - BXLUTPOOL (graduated 2026-10-27, in the set from the pull request that added it, 2026-10-24; no variable; always
   on; every word-size-3 table built in place, outside diagnostics mode; since `LOSAT_X_BXPOOLN1`, 2026-10-26, only in
   searches of two threads or more; the unpooled build of a one-thread search, `x_build_direct`, stays) (BLASTX,

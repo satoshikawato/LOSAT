@@ -14572,8 +14572,13 @@ impl HitLoads {
         !self.shown.contains_key(&key) && self.stops_report.contains(&key)
     }
 
-    /// The loads of a run in which the load of subject `key` throws `exception`.
-    #[cfg(test)]
+    /// The loads of a run in which the load of subject `key` throws `exception` (for the tests of
+    /// `blastn/x_tab_par.rs`, which are built with its pool).
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(crate) fn throwing(key: usize, exception: crate::ncbi_exception::NcbiException) -> Self {
         HitLoads {
             throws: [(key, exception)].into(),

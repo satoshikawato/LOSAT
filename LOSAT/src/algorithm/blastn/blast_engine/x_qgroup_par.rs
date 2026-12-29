@@ -41,11 +41,12 @@
 //!   subject's chunks and `-subject_besthit` see the same list.
 //! - Every other preliminary stage, with LOSAT_X_BNQGANY (on unless `=0`): the subjects that the
 //!   pool searches in parallel (`use_parallel`: `-db`, `-subject` with several records) and the
-//!   chunks of a long subject searched as tasks. The stage is the owner loop over the whole list
-//!   until another thread of the pool has nothing to do (`x_ask.rs`); the hits left then run per
-//!   query, each query's tree filled first with the HSPs the loop has kept for it
-//!   (`prelim_hsp_list::cut_rest`, which says why no result depends on where the loop stopped), and
-//!   the serial purge and sort follow. With `LOSAT_X_BNQGANY=0` the owner loop runs to its end.
+//!   chunks of a long subject searched as tasks. The stage asks for a thread of the pool that has
+//!   nothing to do (`x_ask.rs`), first while it numbers its hits, before it sorts them: when one
+//!   came by then, the stage runs per query from its first hit, as above. Otherwise it is the owner
+//!   loop over the whole list until a thread comes; the hits left then run per query, each query's
+//!   tree filled first with the HSPs the loop has kept for it (`prelim_hsp_list::cut_rest`, which
+//!   says why no result depends on where the loop stopped), and the serial purge and sort follow. With `LOSAT_X_BNQGANY=0` the owner loop runs to its end.
 //! - Traceback (`traceback_list::traceback_subject_hits`, which
 //!   `traceback_subject::traceback_subject` calls with the kept HSPs), per query from its first
 //!   HSP, with LOSAT_X_BNQGANY also for subjects searched in parallel: the kept HSPs are the hit
@@ -167,8 +168,9 @@ pub(super) fn count_uncut() {
     UNCUT.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Counts a preliminary stage cut for an idle thread (`plan` counts it as a stage run per query
-/// too): its query tasks after the cut, and those of them that other threads ran.
+/// Counts a preliminary stage cut for an idle thread, in its loop or before its first hit (`plan`
+/// counts it as a stage run per query too): its query tasks after the cut, and those of them that
+/// other threads ran (0 for a cut before the first hit, which does not count them).
 pub(super) fn count_cut(queries: usize, helper_items: usize) {
     CUT.fetch_add(1, Ordering::Relaxed);
     CUT_QUERIES.fetch_add(queries as u64, Ordering::Relaxed);

@@ -30,11 +30,12 @@
 //! left to take, then blocks until the items others took have run. A helper of the board (a thread
 //! of the batch's subject loop without a subject) takes items until there is nothing left it may
 //! take, and a `rayon::spawn` job of the board takes one group; a helper job of an `x_each` set
-//! queues the next helper job and takes one item (one job per owner thread waits at a time, `XPlace`). Items are pure work: they make no pool call
-//! and wait for no other item (a window of a subject's frames takes the two short locks that hand out
-//! the windows, always in the same order), so an item that was taken always ends, and a blocked owner
-//! always wakes. The items of `x_beside` are helpers that work beside the owner's own loop: they may
-//! last until that loop ends (it makes no pool call either), and the owner takes none of them.
+//! queues the next helper job and takes one item (one job per owner thread waits at a time,
+//! `XPlace`). Items are pure work: they make no pool call and wait for no other item (a window of a
+//! subject's frames takes the two short locks that hand out the windows, always in the same order),
+//! so an item that was taken always ends, and a blocked owner always wakes. The items of `x_beside`
+//! are helpers that work beside the owner's own loop: they may last until that loop ends (it makes
+//! no pool call either), and the owner takes none of them.
 //! `x_each_state` is `x_beside` whose helpers take indexes from the owner's counter, each with one
 //! state. Taking an item never runs a pool job, so no long task runs nested inside an owner's wait
 //! (the problem of `tblastx/x_batch_pipe.rs` item 6).

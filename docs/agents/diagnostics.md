@@ -5831,7 +5831,9 @@ Scheduling (each value computed by one thread with the original function; order 
   extends `LOSAT_X_QGROUPPAR`'s per-query gapped stages to every subject: also to the subjects that the pool searches
   in parallel (`use_parallel`: a `-db` search, `-subject` with several records) and to the chunk tasks of a subject
   above 5 Mb (`reuse_prelim_hits` false). Their traceback runs per query from its first HSP. Their preliminary gapped
-  stage is the owner loop over the whole list until another thread of the pool has nothing to do; the hits left then
+  stage asks for a thread of the pool that has nothing to do, first while it numbers its hits, before it sorts them
+  (`x_ask::idle_meanwhile`): when one came by then, the hits are grouped by query and the stage runs per query from its
+  first hit. Otherwise it is the owner loop over the whole sorted list until a thread comes; the hits left then
   run per query (`prelim_hsp_list::cut_rest`), each query's tree filled first with the HSPs the loop has kept for it,
   or, where `LOSAT_X_QGROUPPAR`'s rule keeps the owner loop, in that loop to its end. The loop asks before each hit
   (`blastn/blast_engine/x_ask.rs`; not when the list holds one query's hits, or fewer than four queries' where the
@@ -5858,13 +5860,14 @@ Scheduling (each value computed by one thread with the original function; order 
   a `-db` search at a time. For a subject its owner searches alone the switch only narrows the rule of a quarter (above,
   `LOSAT_X_QGROUPPAR`); with `=0` the quarter alone decides. `LOSAT_X_REACH`: the new side where a batch searches
   subjects in parallel within the
-  gate (`subject_env`) or a chunk task's gapped loop may be cut (`prelim_hsp_list::gapped_hsp_list`; also when no
+  gate (`subject_env`) or a chunk task's gapped stage may ask (`prelim_subject::chunk_hsp_list`; also when no
   thread was idle), the ref side where a batch within
   the gate searches one subject at a time. `LOSAT_X_STATS`: its tracebacks count in `QGROUPPAR`'s `traceback=`; of its
-  preliminary stages, `uncut=` those that ran to their end on the owner (lists of too few queries to ask included), `cut=` those cut
-  whose rest ran per query (also in `prelim=`), `cut_queries=` their tasks (also in `prelim_queries=`),
-  `helper_items=` the tasks that another thread than the owner ran, and `posts=` the jobs posted; a cut whose rest
-  kept the owner loop counts in `owner=` only. Except `traceback=`, these depend on timing. `LOSAT_TIMING`: inside
+  preliminary stages, `uncut=` those that ran to their end on the owner (lists of too few queries to ask included), `cut=` those cut,
+  in the loop or before the first hit, whose rest ran per query (also in `prelim=`), `cut_queries=` their tasks (also
+  in `prelim_queries=`), `helper_items=` the tasks that another thread than the owner ran after a cut in the loop, and `posts=` the jobs posted; a cut whose rest
+  kept the owner loop counts in `owner=` only, and a stage kept in that loop although a thread came before its first
+  hit in `owner=` and `uncut=`. Except `traceback=`, these depend on timing. `LOSAT_TIMING`: inside
   subjects searched in parallel `gapped_extend` and `traceback_prune` are sums over the threads
   (each call adds its own wall time), as noted under `LOSAT_X_QGROUPPAR`. Tests:
   `x_qgroup_par_tests.rs` (lazy states, nested runs, no hang inside the `-db` stream and the look-ahead helpers),

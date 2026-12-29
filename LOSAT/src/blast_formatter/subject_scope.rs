@@ -52,13 +52,23 @@ pub(super) fn ids_meet(
     let ids =
         (subjects.iter().enumerate()).flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
     let meets = any(&mut index.key_sharers(ids).into_iter())
-        || (index.holds_dated_pdb() && dates_mix(subjects.iter().copied()));
+        || (index.holds_dated_pdb() && dates_mix(subjects.iter().copied()))
+        || (index.names_of_several_releases() && names_asked() && names_repeat(subjects));
     let every = || {
         let all = 0..subjects.len();
         any(&mut all.flat_map(|other| (0..other).map(move |one| (one, other))))
     };
     debug_assert!(meets || subjects.len() > 100 || !every());
     meets
+}
+
+/// Whether two of the Bioseqs `subjects` have ids of one name, of whatever kinds.
+fn names_repeat(subjects: &[Bioseq<'_>]) -> bool {
+    let mut held: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    subjects.iter().enumerate().any(|(at, bioseq)| {
+        let mut names = (bioseq.ids()).filter_map(|id| id.textseq()?.name.as_ref());
+        names.any(|name| *held.entry(name.to_ascii_uppercase()).or_insert(at) != at)
+    })
 }
 
 /// What the ids of two Bioseqs have alike.
@@ -163,8 +173,8 @@ pub(super) struct RowLookups<'s> {
 impl RowLookups<'_> {
     /// The reads of the row of `align`, each made by `look` of its Seq-id, which returns whether
     /// it found a Bioseq: the query block's, the subject block's (a block whose lookup finds no
-    /// Bioseq, or whose query coverage throws, ends the row after both), the length of `slen`
-    /// without the subject block, the letters' of both rows (`CAlnVec`), then the frames' of a
+    /// Bioseq, or whose query coverage throws, ends the row after both), the lengths of `qlen` and
+    /// `slen` without the block of their row, the letters' of both rows (`CAlnVec`), then the frames' of a
     /// Std-seg. `false` where a read of the row throws, at which the object ends.
     fn walk(self, align: &ReadAlign<'_>, mut look: impl FnMut(&ParsedSeqId, Read) -> bool) -> bool {
         let spec = self.spec;
@@ -183,11 +193,14 @@ impl RowLookups<'_> {
         if !found {
             return true;
         }
-        if spec.light_length() {
-            let Ok(id) = align.seq_id(1) else {
-                return false;
-            };
-            look(id, Read::Length);
+        let query_length = spec.has(TabularField::QueryLength) && !spec.reads_query();
+        for (row, length) in [(0, query_length), (1, spec.light_length())] {
+            if length {
+                let Ok(id) = align.seq_id(row) else {
+                    return false;
+                };
+                look(id, Read::Length(row));
+            }
         }
         if !spec.opens_counts(&scores.identities()) {
             return true;
@@ -223,8 +236,9 @@ enum Read {
     Prefetch,
     /// `GetBioseqHandle`: among the Bioseqs found before, then among all.
     Handle,
-    /// `GetSequenceLength`: among all Bioseqs, and the scope does not keep what it finds.
-    Length,
+    /// `GetSequenceLength` by the Seq-id of a row (0 the query's, 1 the subject's): among all
+    /// Bioseqs, and the scope does not keep what it finds.
+    Length(usize),
 }
 
 /// What a lookup of [`SubjectScope`] reads besides its state.
@@ -257,9 +271,9 @@ pub(super) struct SubjectScope {
     bound: FxHashMap<FoundKey, Option<Finds>>,
     /// The unpacked accessions of the handles made so far, where a Bioseq holds a name alone.
     unpacked: Option<UnpackedAccessions>,
-    /// Of each row read, in order: the `-subject` Bioseq whose length `slen` reads by the Seq-id
-    /// (`Read::Length`), `None` where it does not or a query Bioseq answers.
-    lengths: Vec<Option<Finds>>,
+    /// Of each row read, in order: the `-subject` Bioseqs whose lengths `qlen` and `slen` read by
+    /// the Seq-ids (`Read::Length`), `None` where they do not or a query Bioseq answers.
+    lengths: Vec<[Option<Finds>; 2]>,
     /// Whether the report may show which of several Bioseqs a lookup found; cleared by a
     /// [`Self::replay`] in which no row and no header found several (a query location that does is
     /// refused).
@@ -398,8 +412,8 @@ impl SubjectScope {
         Some(holder.map_or(found, Finds::One))
     }
 
-    /// The Bioseq whose length each row reads ([`Self::lengths`]).
-    pub(super) fn lengths(&self) -> &[Option<Finds>] {
+    /// The Bioseqs whose lengths each row reads ([`Self::lengths`]).
+    pub(super) fn lengths(&self) -> &[[Option<Finds>; 2]] {
         &self.lengths
     }
 
@@ -423,10 +437,10 @@ impl SubjectScope {
         } else {
             Some(match read {
                 Read::Handle => self.finds_unbound(request.subjects, id),
-                Read::Prefetch | Read::Length => self.finds_in(request.subjects, id, false),
+                Read::Prefetch | Read::Length(_) => self.finds_in(request.subjects, id, false),
             }?)
         };
-        if read != Read::Length {
+        if !matches!(read, Read::Length(_)) {
             match found {
                 Some(Finds::One(at)) => self.found[at] = true,
                 Some(Finds::Several) => {
@@ -485,16 +499,16 @@ impl SubjectScope {
             };
             let set = &plan.alignments[set.clone()];
             let mut row = |align: ReadAlign<'_>| {
-                let mut length = None;
+                let mut lengths = [None; 2];
                 let reads_on = plan.rows.walk(&align, |id, read| {
                     let found = self.look(request, id, read);
                     match read {
-                        Read::Length => length = found.flatten(),
+                        Read::Length(row) => lengths[row] = found.flatten(),
                         _ => pick_shows |= several(found),
                     }
                     found.is_some()
                 });
-                self.lengths.push(length);
+                self.lengths.push(lengths);
                 reads_on
             };
             ended = super::archive::prune_seqalign_len(set, plan.cut, |_, _| {})

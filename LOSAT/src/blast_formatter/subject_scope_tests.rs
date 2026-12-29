@@ -69,6 +69,9 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     let isoforms = isoforms.each_ref().map(String::as_str);
     assert!(!meet(&isoforms));
     assert!(meet_asked(&isoforms, true));
+    // Also names of two kinds of release.
+    let named = "other { name \"NAMEX\", accession \"XP_000001\" }";
+    assert!(meet_asked(&[isoforms[0], named], true));
     assert!(!meet_asked(&[NAMED, REF], true));
     // The chains of one PDB molecule are apart.
     assert!(!meet(&[CHAIN_A, CHAIN_B, REF]));
@@ -150,9 +153,9 @@ fn a_length_read_asks_all_and_binds_nothing() {
     let (gb, xp) = (id("gb|AB000001.1|"), id("ref|XP_000002.1|"));
     let one = |at| Some(Some(Finds::One(at)));
     assert_eq!(scope.look(&request, &xp, Read::Handle), one(1));
-    assert_eq!(scope.look(&request, &gb, Read::Length), one(0));
+    assert_eq!(scope.look(&request, &gb, Read::Length(1)), one(0));
     assert_eq!(scope.look(&request, &gb, Read::Handle), one(1));
-    assert_eq!(scope.look(&request, &gb, Read::Length), one(1));
+    assert_eq!(scope.look(&request, &gb, Read::Length(1)), one(1));
 }
 
 // Rows `scope_unread_6` and `scope_later_tie_6`: a pick among several that no row shows is no

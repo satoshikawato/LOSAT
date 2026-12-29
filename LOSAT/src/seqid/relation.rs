@@ -924,6 +924,10 @@ pub(crate) struct ScopeIndex {
     version_kinds: u8,
     /// Whether a PDB id with a release date was added.
     pdb_dated: bool,
+    /// The kinds of release of the names added, which their keys keep apart (`NameRelease`): bit
+    /// 0 none, bit 1 none on a Swiss-Prot id, bits 2 and 3 the two of `SWISSPROT_RELEASES`, bit 4
+    /// another.
+    name_releases: u8,
     /// The Bioseqs that have a key alike, each with the first that has it; `None` where nobody asks
     /// ([`Self::noting_pairs`]).
     pairs: Option<Vec<(usize, usize)>>,
@@ -1157,6 +1161,16 @@ impl ScopeIndex {
         self.pdb_dated |= matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some());
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
+        if name_kind != 0 {
+            let release = id.textseq().and_then(|text| text.release.as_deref());
+            let kind = match release {
+                None => u8::from(matches!(id, ParsedSeqId::Swissprot(_))),
+                Some(release) => (SWISSPROT_RELEASES.iter())
+                    .position(|&each| each == release)
+                    .map_or(4, |at| at as u8 + 2),
+            };
+            self.name_releases |= 1 << kind;
+        }
         if name_kind & 1 != 0 {
             if let Some(tree) = only_name_tree(id) {
                 self.only_name_trees |= 1 << tree;
@@ -1208,6 +1222,12 @@ impl ScopeIndex {
             }));
         }
         pairs
+    }
+
+    /// Whether names of several kinds of release were added, whose keys differ where the names are
+    /// one.
+    pub(crate) fn names_of_several_releases(&self) -> bool {
+        self.name_releases.count_ones() > 1
     }
 
     /// Whether a PDB id with a release date was added, whose own key keeps the date.

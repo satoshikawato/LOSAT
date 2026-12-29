@@ -7061,9 +7061,10 @@ struct PrePass<'p, 'b, 'r> {
     fetches: [SubjectFetch; 2],
     /// The loads of the rows read, filled where an id's lookup throws (`registered_before`).
     loads: RefCell<RowLoads>,
-    /// The `-subject` Bioseq whose length `slen` reads by the Seq-id, of each row from the next one
-    /// (`SubjectScope::lengths`; none where the object's lookups find one Bioseq in any order).
-    lengths: std::slice::Iter<'p, Option<Finds>>,
+    /// The `-subject` Bioseqs whose lengths `qlen` and `slen` read by the Seq-ids, of each row from
+    /// the next one (`SubjectScope::lengths`; none where the object's lookups find one Bioseq in
+    /// any order).
+    lengths: std::slice::Iter<'p, [Option<Finds>; 2]>,
 }
 
 /// The ids that the loads of a table's blocks and rows registered in the loader's map of ids:
@@ -7308,7 +7309,7 @@ impl<'p> PrePass<'p, '_, '_> {
         before: (&[QueryPlan<'a>], &QueryPlan<'a>),
         subjects: &mut Subjects<'p>,
     ) -> Result<PlannedRow, RowEnd> {
-        let length_of = self.lengths.next().copied().flatten();
+        let lengths_of = self.lengths.next().copied().unwrap_or_default();
         let scores = row_scores(align, self.spec).map_err(end_of)?;
         let query_id = align
             .seq_id(0)
@@ -7424,21 +7425,24 @@ impl<'p> PrePass<'p, '_, '_> {
             }
         }
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
-        // `slen` alone does not bind the id, whose Bioseq the letters may find among those found
-        // before.
-        match length_of {
-            Some(Finds::One(at)) => {
-                let key = BioseqKey::Subject(at);
-                let place = |key: BioseqKey| key.bioseq(scope).place();
-                if subject_key.map(place) != Some(place(key)) {
-                    let declared = || u32::try_from(key.bioseq(scope).length()?).ok();
-                    row.subject_length = read_length(key)?.or_else(declared);
+        // `qlen` and `slen` alone do not bind their ids, whose Bioseqs the letters may find among
+        // those found before.
+        let place = |key: BioseqKey| key.bioseq(scope).place();
+        let declared = |key: BioseqKey| u32::try_from(key.bioseq(scope).length()?).ok();
+        for (at, own) in [query_key, subject_key].into_iter().enumerate() {
+            match lengths_of[at] {
+                Some(Finds::One(found)) => {
+                    let key = BioseqKey::Subject(found);
+                    if own.map(place) != Some(place(key)) {
+                        let length = read_length(key)?.or_else(|| declared(key));
+                        *[&mut row.query_length, &mut row.subject_length][at] = length;
+                    }
                 }
+                Some(Finds::Several) => {
+                    return Err(RowEnd::Refusal(refused_in(self.inputs.formats(), UNHELD)))
+                }
+                None => {}
             }
-            Some(Finds::Several) => {
-                return Err(RowEnd::Refusal(refused_in(self.inputs.formats(), UNHELD)))
-            }
-            None => {}
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
         // `slen` of a row without the subject block (a row with it has left above):
@@ -7582,7 +7586,8 @@ impl<'p> PrePass<'p, '_, '_> {
                     if let Some(key) = key {
                         row.frame_lengths[i] =
                             match self.made.map_length(key, key.bioseq(self.scope)) {
-                                None => None,
+                                // `qlen` may be another Bioseq's.
+                                None => lengths_of[i].and_then(|_| declared(key)),
                                 Some(Ok(length)) => Some(length),
                                 Some(Err(error)) => return Err(length_end(error, key, s_idx)),
                             };

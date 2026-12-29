@@ -4269,8 +4269,8 @@ Rebuilding less:
   are resolved, or, when it is still at work, that window's own start advanced by the number of its letters that draw
   (`XResolvedWindows`). So a thread that makes every window takes no draw twice but those of the two letters past a
   window's end, and no draw is stored.
-  Memory beyond the frames: one window of letters (192 KiB) per thread that translates letters (a subject of 2-bit
-  bases has none, `LOSAT_X_TBXPACKXLATE`), allocated once and kept to the end of the
+  Memory beyond the frames: one window of letters (192 KiB) per thread that translates letters (the preliminary
+  frames of a subject of 2-bit bases need none, `LOSAT_X_TBXPACKXLATE`), allocated once and kept to the end of the
   run (the pool's threads end with it: the command's one search, or all the searches of a library or Web call; the
   calling thread frees its own at the end of its search), and one number per window of a record of two or more windows
   that keeps its letters.
@@ -4306,10 +4306,13 @@ Rebuilding less:
   (`LOSAT_X_TBNXLATESIMD`), 16 with 128 bits (`LOSAT_X_TBNXLATE128`), else eight from one word. A window is a multiple
   of 12 codon starts, so it begins at the first base of a byte and at the first frame.
   The form holds for every 2-bit subject, at any length, genetic code and thread count (no rule); an ambiguous base is
-  read as resolved, as in the letters before. A subject that keeps its letters is translated from them: `-lcase_masking`,
-  `-outfmt 11`, a library or Web search of FASTA subjects, `LOSAT_X_TBXSTORE=0`, and the frames of the letters that
-  the re-evaluation reads again (an ambiguous letter gives X there). `LOSAT_X_TBXFRAMEPAR=0` keeps its one pass over the
-  letters. Memory: no window of letters (192 KiB per thread) for these subjects.
+  read as resolved, as in the letters before. A FASTA subject that keeps its letters is translated from them:
+  `-subject` with `-lcase_masking`, `-outfmt 11`, `-export_search_strategy` or `LOSAT_X_TBXSTORE=0`, and the FASTA
+  subjects of a library or Web search; a `-db` sequence is read from its bytes with any of these options. The frames of
+  the letters that the re-evaluation reads again (after ambiguity runs or with `-db_hard_mask`: a masked or ambiguous
+  letter gives X there) are translated from letters too. `LOSAT_X_TBXFRAMEPAR=0` keeps its one pass over the letters.
+  Memory: the preliminary frames need no window of letters (192 KiB per thread); a thread allocates it only when it
+  makes the frames of letters.
   With `LOSAT_X_STATS=1` the `[X_STATS] TBNXLATESIMD codons_vector= codons_scalar=` line counts the codons (TBLASTX
   prints it only when it read packed bytes, so not with `=0`).
   Tests: the lib tests of `tblastx::x_packed_translate` (the codon tables of every genetic code; every loop from any
@@ -4317,7 +4320,7 @@ Rebuilding less:
   genetic code, lengths 0 to 400 and around the steps of the loops and the window borders, one and four threads;
   `a_packed_window_is_a_multiple_of_twelve`) and of `tblastx::subjects` (`hard_masked_streams_give_the_frames_of_the_stored_bases`,
   `streamed_sequences_give_the_frames_of_the_copy`, `stored_records_give_the_frames_of_their_records`), and
-  `LOSAT/tests/tblastx_pack_xlate.rs` (frozen NCBI BLAST+ reports of `-subject` and `-db`; N blocks and IUPAC codes;
+  `LOSAT/tests/tblastx_pack_xlate.rs` (frozen NCBI BLAST+ reports of `-db`, and the rows of one with `-subject`; N blocks and IUPAC codes;
   `-db_gencode` 4 and 11; the default and `=0` at one and four threads, with the counter).
   Evidence: the pull request's tables (time and peak RSS against dev at 1 and 16 threads).
 - `LOSAT_X_TBXRESOLVE=1` (TBLASTX, speed; in the strict set from the pull request that added it, 2026-10-24;

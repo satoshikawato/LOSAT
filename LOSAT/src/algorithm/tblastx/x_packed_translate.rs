@@ -223,7 +223,7 @@ pub(crate) fn x_xlate_simd() -> bool {
 
 // No NCBI counterpart: whether the CPU has AVX2; it does not change any value NCBI computes.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn x_avx2_available() -> bool {
+fn x_avx2_available() -> bool {
     std::arch::is_x86_feature_detected!("avx2")
 }
 

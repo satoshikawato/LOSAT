@@ -7,8 +7,8 @@
 //! the strict set: on unless it is `0`) must change nothing a user sees: every test compares the
 //! report and the messages of the default with those of `LOSAT_X_TBXPACKXLATE=0` at one and four
 //! threads, and the `[X_STATS] TBNXLATESIMD` line, which counts the codons read from packed bytes,
-//! tells that the path ran by default and did not run with `=0`. Three tests also compare with what
-//! NCBI BLAST+ 2.17.0 wrote.
+//! tells that the path ran by default and did not run with `=0`. Two tests also compare with what
+//! NCBI BLAST+ 2.17.0 wrote; `tblastx_frame_par.rs` does so for a genome of two windows.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -150,24 +150,6 @@ fn make_database(subject: &str, db: &str) {
         "makeblastdb: {}",
         String::from_utf8_lossy(&made.stderr)
     );
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1071-1074,1080-1090
-/// The MelaMJNV genome against the MlPMNV genome (`-subject`, two windows): NCBI's report (row
-/// `tblastx.lc.7` of `tests/outfmt0_manifest.tsv`). Every codon of the subject is read from its
-/// bytes, once a query batch.
-#[test]
-fn a_genome_subject_gives_ncbi_report() {
-    let subject = "tests/fasta/LC738875.fasta";
-    let query = "tests/fasta/LC738874.fasta";
-    let args = ["-query", query, "-subject", subject, "-outfmt", "7"];
-    let (report, codons) = same_report_from_the_bytes("tblastx.lc.7", &args);
-    assert!(
-        report == fixture("outfmt0/tblastx.lc.7.out"),
-        "report differs from NCBI's"
-    );
-    let of_subject = letters("LC738875.fasta").len() as u64 - 2;
-    assert_eq!(codons % of_subject, 0, "{codons} codons");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1071-1074,1080-1090

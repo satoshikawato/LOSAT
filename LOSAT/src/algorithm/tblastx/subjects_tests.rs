@@ -313,8 +313,8 @@ fn hard_masked_streams_give_the_frames_of_the_stored_bases() {
     use crate::blastinput::db_mask::MaskKind;
     use crate::seqdb::{SeqDb, SeqType};
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
-    let mut ambiguous = 0;
-    for name in ["nucl_v4", "nucl_v5", "nucl_mv"] {
+    let (mut ambiguous, mut masked) = (0, 0);
+    for name in ["mask_nucl_v4", "mask_nucl_v5", "mask_nucl_mv"] {
         let db = SeqDb::open(tests.join(name).to_str().unwrap(), SeqType::Nucleotide).unwrap();
         let hard = Some(SearchMask {
             algo_id: 11,
@@ -341,8 +341,15 @@ fn hard_masked_streams_give_the_frames_of_the_stored_bases() {
         ambiguous += (0..subjects.count())
             .filter(|&oid| subjects.with_search_bases(oid, |_, bases| bases.is_some()))
             .count();
+        let runs = |store: &PackedNucleotide| store.ambiguity_runs().len();
+        masked += (0..subjects.count())
+            .filter(|&oid| {
+                runs(&stream.read_stage(oid).unwrap()) > runs(&stream.read(oid).unwrap())
+            })
+            .count();
     }
     assert!(ambiguous > 0, "a sequence with ambiguity runs");
+    assert!(masked > 0, "a sequence with stored masks");
 }
 
 /// A read of a `-db` stream that fails during the search (`XDbStream::x_failing`) is the
@@ -685,8 +692,8 @@ fn skipped_draws_are_draws() {
     }
 }
 
-/// LOSAT_X_TBXFRAMEPAR: the fills of stored sequences (`bases_into`, the preliminary stage's, and
-/// `letters_to`, the letters') and of records (a copy of the letters) give the pool form the
+/// LOSAT_X_TBXFRAMEPAR: the fills of stored sequences (`bases_into`, the preliminary stage's with
+/// `LOSAT_X_TBXPACKXLATE=0`, and `letters_to`, the letters') and of records (a copy of the letters) give the pool form the
 /// frames of the one pass, with ambiguity runs (stored bases under them arbitrary) and without,
 /// for small windows and `X_FRAME_WINDOW`, on both pools; and so do the views of a `-db` stream's
 /// blocks of every fixture database.

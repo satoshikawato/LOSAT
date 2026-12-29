@@ -553,8 +553,8 @@ fn x_w128_loops_write_the_residues_of_the_word_loop() {
                 x_phase_residues(packed, phase, codons, tables, plus_in, minus_in, false);
                 let mut w_plus = vec![UNTOUCHED; codons + 2];
                 let mut w_minus = vec![UNTOUCHED; codons + 2];
-                // SAFETY: on x86-64 the CPU has SSSE3 and SSE4.1 (checked above).
                 let (plus_in, minus_in) = (&mut w_plus[1..=codons], &mut w_minus[1..=codons]);
+                // SAFETY: on x86-64 the CPU has SSSE3 and SSE4.1 (checked above).
                 let done = unsafe {
                     x_phase_residues_w128(packed, phase, codons, tables, plus_in, minus_in)
                 };
@@ -583,13 +583,14 @@ fn x_w128_loops_write_the_residues_of_the_word_loop() {
                 for minus_strand in [false, true] {
                     let mut out = vec![0u8; codons + 2];
                     let mut w_out = vec![UNTOUCHED; codons + 2];
-                    // SAFETY: on x86-64 the CPU has SSSE3 and SSE4.1 (checked above).
                     let (out_in, w_in) = (&mut out[1..=codons], &mut w_out[1..=codons]);
                     let one = if minus_strand {
                         x_phase_one::<true>(packed, phase, codons, tables, out_in, false);
+                        // SAFETY: on x86-64 the CPU has SSSE3 and SSE4.1 (checked above).
                         unsafe { x_phase_one_w128::<true>(packed, phase, codons, tables, w_in) }
                     } else {
                         x_phase_one::<false>(packed, phase, codons, tables, out_in, false);
+                        // SAFETY: as above.
                         unsafe { x_phase_one_w128::<false>(packed, phase, codons, tables, w_in) }
                     };
                     assert_eq!(one, done, "{what}");

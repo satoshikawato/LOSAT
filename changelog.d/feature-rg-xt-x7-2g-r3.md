@@ -84,8 +84,3 @@
   whose subject ID is the same for both (such as `-outfmt "6 qseqid sacc evalue"`, not one with
   `sallseqid` or `sallacc`) could previously be refused (exit status 1) and is now written as
   NCBI BLAST+ 2.17.0 writes it.
-- In library calls of `blastx` and `tblastn` with `-db` and `-parse_deflines` across two or
-  more query batches, where `-outfmt 5` is refused because a query of an earlier batch has the
-  ID of a reported sequence, a format listed after `-outfmt 5` (such as `0`, `18` or
-  `-outfmt "6 qseqid stitle"`) was previously not written. It is now written as its own command
-  line writes it. The call still fails with the error of `-outfmt 5`.

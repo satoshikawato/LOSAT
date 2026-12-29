@@ -1174,6 +1174,32 @@ fn taxid_map_keys_drop_the_general_database_and_the_version() {
     assert_eq!(key(&ParsedSeqId::Gi(777)), "777");
 }
 
+/// A pair of subjects of one weak family asks the search to resolve, not as a find of the other
+/// role, and stays noted, in a copy of the scope too; the pairs are looked for only then.
+#[test]
+fn a_noted_pair_of_subjects_asks_the_search_to_resolve() {
+    use super::id_scope::IdScope;
+    let scope = IdScope::new();
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("the ids")
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let pair = [ids("gb|LOCUSV|"), ids("gb|LOCUSV.1|")];
+    let untitled = || pair.iter().map(|ids| (&ids[..], false));
+    assert!(!scope.resolves());
+    assert!(scope.subject_pairs(untitled()).is_none());
+    scope.note_subject_pair();
+    scope.add_record(&ids("lcl|q1"), None, "query");
+    for scope in [&scope, &scope.copy()] {
+        assert!(scope.resolves() && !scope.differs());
+        let pairs = scope.subject_pairs(untitled()).unwrap();
+        assert!(pairs.untitled_refusal("BLASTP").is_some());
+    }
+}
+
 /// `weak_keys` gives the ids that NCBI's scope matches weakly by an id (`GetMatchingHandles` with
 /// `eAllowWeakMatch`) and `kind_keys` the keys by which such an id is found, in the directions
 /// NCBI 2.17.0 showed a query read with `-parse_deflines` for a database sequence (probe of line

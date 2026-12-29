@@ -1380,7 +1380,10 @@ impl SubjectFinds {
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
         read: std::ops::Range<usize>,
-        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)> + Clone,
+        subjects: impl IntoIterator<
+            Item = (u32, &'s crate::report::db_subject::ParsedSubject),
+            IntoIter: Clone,
+        >,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
         program: &str,
@@ -1392,12 +1395,11 @@ impl SubjectFinds {
             return Ok(resolved);
         }
         let reports = |pick: &dyn Fn(&FoundWriter<'_>) -> bool| writers.writers.iter().any(pick);
+        let subjects = subjects.into_iter();
         let mut untitled_query = None;
-        if reports(&FoundWriter::makes_titles) {
-            let titled = subjects.clone().into_iter().map(|(_, subject)| {
-                let titled = subject.set.deflines.iter().any(|line| line.title.is_some());
-                (subject.bioseq_ids(), titled)
-            });
+        if (writers.writers.iter()).any(FoundWriter::makes_titles) {
+            let titled = (subjects.clone())
+                .map(|(_, subject)| (subject.bioseq_ids(), !subject.first_title().is_empty()));
             if let Some(pairs) = scope.subject_pairs(titled) {
                 if let Some(error) = pairs.untitled_refusal(program) {
                     return Err(RefusedFind {
@@ -3980,7 +3982,7 @@ impl QueryBatches {
                 starts[batch.saturating_sub(1)].1
             })
         };
-        let titles = |writer: &crate::report::query_bioseq::FoundWriter<'_>| writer.makes_titles();
+        let titles = crate::report::query_bioseq::FoundWriter::makes_titles;
         let others = !writers.writers.iter().all(titles);
         // A walk of the formats `writers`: the finds and the later batch's stop where it refuses
         // a find at a later batch; `Err` where it refuses one of the first batch.

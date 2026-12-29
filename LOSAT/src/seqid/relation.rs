@@ -139,8 +139,8 @@ pub(crate) fn name_kind_bit(id: &ParsedSeqId) -> u8 {
 /// that share one have the same name with and without an accession, which LOSAT's checks of two
 /// query records refuse (`fasta_reader::believed::duplicate_id`, `query_batch::QueryScope`; a
 /// query and a subject, `id_scope`'s `add_record`, by [`weak_keys`]); two `-subject` records of
-/// such a name are read, and the reports show them as NCBI's scope reads them (line DBID item
-/// s7v). NCBI's scope finds `gb|AAA00007.1|NAMEA`
+/// such a name are read, and the reports show them as NCBI's scope reads them, but for a pair with
+/// an untitled record (`believed::SubjectPairs`; line DBID item s7v). NCBI's scope finds `gb|AAA00007.1|NAMEA`
 /// by `gb||NAMEA`, though `scope_keys` tells them apart and `gb|AAA00008.1|NAMEA` is another
 /// sequence (probe of the review of DECISIONS 15, 2026-11-02).
 pub(crate) fn name_other_kind_keys(id: &ParsedSeqId) -> Option<[u64; 4]> {

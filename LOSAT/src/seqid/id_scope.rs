@@ -253,8 +253,8 @@ impl IdScope {
     }
 
     /// Whether a record added to this scope was found as another record of the other role
-    /// (`Collision::Differs`): the search then resolves its finds
-    /// (`query_batch::SubjectFinds::resolve`); none in an ordinary run.
+    /// (`Collision::Differs`), whose finds the search resolves (`resolves`); none in an ordinary
+    /// run.
     pub fn differs(&self) -> bool {
         self.lock().differs
     }

@@ -1333,11 +1333,11 @@ fn call_reading(program: Program, inputs: Inputs<'_>) -> CallReading {
 /// before its inputs (`strategy::before_inputs`): the import's warnings, to `diagnostics`, and the
 /// errors that come before the refusal of a value here (`-query_loc`'s, the `-out` file's, which
 /// `open` makes, and an earlier format's), which are then the call's. The call's own refusal of its
-/// records ends it here, without those lines (`check_inputs`). A query that the subjects find as a record with other contents
-/// is refused in the search's run, which meets the end of the query records that `CallQueries`
-/// gives after what the run writes after its database arguments (`strategy::after_database`: the
-/// index arguments' error, the warnings of the options that the strategy replaces). A search that
-/// goes on writes the lines before its inputs in its run.
+/// records ends it here, without those lines (`check_inputs`). A query that the subjects find as a
+/// record with other contents is refused in the search's run, which meets the end of the query
+/// records that `CallQueries` gives after what the run writes after its database arguments
+/// (`strategy::after_database`: the index arguments' error, the warnings of the options that the
+/// strategy replaces). A search that goes on writes the lines before its inputs in its run.
 fn searches(
     search: &Search,
     inputs: Inputs<'_>,

@@ -301,6 +301,8 @@ pub(super) struct SubjectScope {
     /// Of the archive's first object, whose records and Bioseqs lie in memory in the order made:
     /// the places of the `-subject` Bioseqs' records, made by the first lookup that asks them.
     places: Option<OnceCell<RecordPlaces>>,
+    /// Whether the queries of the archive's object are locations.
+    located: bool,
     /// Of a later object, whose copies of the Bioseqs NCBI adds in the order of their addresses:
     /// the handles that Bioseqs which are not equal hold, with those Bioseqs.
     tied: FxHashMap<FoundKey, Vec<usize>>,
@@ -360,6 +362,7 @@ impl SubjectScope {
             handles: AddedHandles::of_every_holder(ids),
             members,
             places: first.then(OnceCell::new),
+            located: false,
             tied,
             found: vec![false; subjects.len()],
             may_be_found: Vec::new(),
@@ -410,10 +413,9 @@ impl SubjectScope {
         if let (Finds::Several, Some(places)) = (found, &self.places) {
             // No query Bioseq's record is among those that `id` matches: that Bioseq would answer.
             let ids = subjects.iter().map(|bioseq| bioseq.ids());
-            found =
-                finds(Some(places.get_or_init(|| {
-                    RecordPlaces::of_request(std::iter::empty(), ids)
-                })))?;
+            found = finds(Some(places.get_or_init(|| {
+                RecordPlaces::of_request(std::iter::empty(), ids, self.located)
+            })))?;
         }
         let several = matches!(found, Finds::One(at) if self.tied_with(subjects[at], id, before));
         Some(if several { Finds::Several } else { found })
@@ -466,6 +468,15 @@ impl SubjectScope {
         } else {
             Some(Finds::Several)
         }
+    }
+
+    /// What `found`, the find of an id that finds none of the scope's Bioseqs, is of the others: the
+    /// report's index takes some ids for one that are two handles (`app-number` and `number` of a
+    /// patent), so it can give a Bioseq of the scope.
+    pub(super) fn of_others(&self, found: Option<Finds>) -> Option<Finds> {
+        found.filter(
+            |found| !matches!(found, Finds::One(at) if self.members.binary_search(at).is_ok()),
+        )
     }
 
     /// Whether `id` can find `bioseq`.
@@ -524,7 +535,7 @@ impl SubjectScope {
                     Read::Handle => self.finds_unbound(request.subjects, id),
                     Read::Prefetch | Read::Length(_) => self.finds_in(request.subjects, id, false),
                 }
-                .or_else(|| (request.others_answer)(id, self.blockers()))?,
+                .or_else(|| self.of_others((request.others_answer)(id, self.blockers())))?,
             )
         };
         if kept {
@@ -556,6 +567,7 @@ impl SubjectScope {
         request: &Request<'_, '_>,
         plan: &LookupPlan<'_, '_>,
     ) -> Option<Vec<Option<Finds>>> {
+        self.located = !plan.locations.is_empty();
         if let Some(ids) = &plan.prefetched {
             let mut firsts = ids.clone();
             take_asked_ids(&mut firsts);

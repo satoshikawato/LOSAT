@@ -1633,7 +1633,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             .filter(|query| query.location.is_none())
             .filter_map(QueryEntry::bioseq);
         let subjects = self.subjects.iter().copied();
-        RecordPlaces::of_request(queries.map(Bioseq::ids), subjects.map(Bioseq::ids))
+        let located = self.queries.iter().any(|query| query.location.is_some());
+        RecordPlaces::of_request(queries.map(Bioseq::ids), subjects.map(Bioseq::ids), located)
     }
 
     /// Makes the lookups of `plan`, where their order decides which `-subject` Bioseq a Seq-id
@@ -1679,8 +1680,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
-        (scope.finds(self.subjects, id))
-            .or_else(|| found_alone(&self.subject_ids, self.subjects, id, blockers))
+        scope.finds(self.subjects, id).or_else(|| {
+            scope.of_others(found_alone(&self.subject_ids, self.subjects, id, blockers))
+        })
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -1915,9 +1917,9 @@ pub(super) fn write_found_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
     matches!(mask_handle_key_into(id, out), Ok(true))
 }
 
-/// The key of a local or SRA Seq-id `id` that no place holds: such ids are one where they show the
-/// same, as a local tag written as a string and as a number do (`handle_superset_key`), though
-/// they are two handles (rows of `loc_db_l9` and `loc_subjl_l9`).
+/// The key of a local or SRA Seq-id `id` that no place holds: local tags that differ in case, or are
+/// the same as a string and as a number, are one (`handle_superset_key`), though the latter are two
+/// handles (rows of `loc_db_l9` and `loc_subjl_l9`).
 fn unheld_key(id: &ParsedSeqId) -> Vec<u8> {
     if let ParsedSeqId::Local(_) = id {
         let mut key = Vec::new();

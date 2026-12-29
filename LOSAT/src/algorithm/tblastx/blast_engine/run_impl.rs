@@ -2544,7 +2544,7 @@ pub(crate) fn library_batch_sizes(
         Some(name) => held.total_length(&name, settings, args.db_mask.option().is_some()),
         None => i64::from(crate::blastinput::seq_range::subject_letters(
             args.subject_loc.as_deref(),
-            subjects,
+            subjects.iter().map(|record| record.seq().len()),
         )? as i32),
     };
     blastn_app_batch_sizes(total_length)

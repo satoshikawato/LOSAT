@@ -782,6 +782,7 @@ pub(super) fn search_database_alone(
     crate::api::search_database(
         command,
         query,
+        None,
         query_end,
         crate::blastinput::ncbi_environment::ApplicationSettings::default(),
         &mut HeldDatabases::default(),
@@ -1170,7 +1171,7 @@ fn search_records(
     if let Some(databases) = databases {
         let settings = crate::blastinput::ncbi_environment::ApplicationSettings::default();
         return crate::api::search_database(
-            command, query, query_end, settings, databases, outputs,
+            command, query, None, query_end, settings, databases, outputs,
         );
     }
     match command {

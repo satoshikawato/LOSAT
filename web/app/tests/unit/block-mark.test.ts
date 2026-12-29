@@ -10,6 +10,13 @@ const sequence = (length: number) => {
 };
 
 describe('the mark of a block', () => {
+  // Values of the reference implementation (MurmurHash3_x86_128, seed 0).
+  it.each([
+    [new TextEncoder().encode('The quick brown fox jumps over the lazy dog'), '2f1583c3ecee2c675d7bf66ce5e91d2c'],
+    // Bytes of every size, and 15 after the last 16.
+    [Uint8Array.from({ length: 47 }, (_, i) => (i * 37 + 200) & 255), 'de8cf4e1a6bb740ea110339f3ebb8c66'],
+  ])('is MurmurHash3 of 128 bits (%#)', (bytes, mark) => expect(blockMark(bytes)).toBe(mark));
+
   it('is the same for the same bytes, wherever they lie in their buffer', () => {
     const bytes = sequence(1003);
     for (let at = 0; at < 5; at++) {

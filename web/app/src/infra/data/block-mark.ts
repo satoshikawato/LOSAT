@@ -1,36 +1,62 @@
-// The mark by which a block of a chosen file is told from another reading of it (source-file.ts). It is no SHA-256: nobody makes
-// a file to meet it, and it costs next to nothing beside the reading (0.14 s for 800 MB in V8, 2026-12-29), where the browser's
-// SHA-256 holds the thread that reads the file (Chromium), or needs a copy of the bytes for another one: 0.9 to 3 s.
+// The mark by which a block of a chosen file is told from another reading of it (source-file.ts): MurmurHash3 (x86, 128 bits,
+// seed 0; Austin Appleby, public domain). It is no SHA-256: nobody makes a file to meet it, and it costs little beside the
+// reading, where the browser's SHA-256 holds the thread that reads the file (Chromium), or needs a copy of the bytes for
+// another one: 0.9 to 3 s for 800 MB.
 
-/**
- * 128 bits of `bytes`, as text. Each step takes 16 bytes into a state of four numbers so that other bytes give another state, and
- * another state before it another one after it: blocks of one length that differ within one step always differ in the mark, and
- * others but for a chance of about one in 2^128.
- */
+/** The 128 bits of `bytes`, as text. Bytes of one length that differ within 16 bytes from a multiple of 16 on always differ in it. */
 export function blockMark(bytes: Uint8Array): string {
+  const whole = bytes.length >>> 4;
   const aligned = bytes.byteOffset % 4 === 0 ? bytes : bytes.slice();
-  const words = new Int32Array(aligned.buffer, aligned.byteOffset, (bytes.length >>> 4) * 4);
-  let a = 0x9e3779b1;
-  let b = 0x85ebca77;
-  let c = 0xc2b2ae3d;
-  let d = bytes.length | 0;
-  // Each line can be undone, given the words: the factors are odd, and each XOR is with a part of another number.
+  const words = new Int32Array(aligned.buffer, aligned.byteOffset, whole * 4);
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  let d = 0;
   for (let i = 0; i < words.length; i += 4) {
-    a = Math.imul(a ^ words[i]!, 0x9e3779b1);
-    b = Math.imul(b ^ words[i + 1]!, 0x85ebca77);
-    c = Math.imul(c ^ words[i + 2]!, 0xc2b2ae3d);
-    d = Math.imul(d ^ words[i + 3]!, 0x27d4eb2f);
-    a ^= b >>> 15;
-    b ^= c >>> 15;
-    c ^= d >>> 15;
-    d ^= a >>> 15;
+    a = (rotate(a ^ scramble(words[i]!, A, 15, B), 19) + b) | 0;
+    a = (Math.imul(a, 5) + 0x561ccd1b) | 0;
+    b = (rotate(b ^ scramble(words[i + 1]!, B, 16, C), 17) + c) | 0;
+    b = (Math.imul(b, 5) + 0x0bcaa747) | 0;
+    c = (rotate(c ^ scramble(words[i + 2]!, C, 17, D), 15) + d) | 0;
+    c = (Math.imul(c, 5) + 0x96cd1c35) | 0;
+    d = (rotate(d ^ scramble(words[i + 3]!, D, 18, A), 13) + a) | 0;
+    d = (Math.imul(d, 5) + 0x32ac3b17) | 0;
   }
-  for (let i = words.length * 4; i < bytes.length; i++) {
-    a = Math.imul(a ^ bytes[i]!, 0x9e3779b1);
-    b ^= a >>> 15;
-    c = Math.imul(c ^ b, 0xc2b2ae3d);
-    d ^= c >>> 13;
-    a ^= d;
-  }
-  return [a, b, c, d].map((part) => (part >>> 0).toString(16).padStart(8, '0')).join('');
+  // The bytes after the last 16, filled up with zeros.
+  const rest = new Uint8Array(16);
+  rest.set(bytes.subarray(whole * 16));
+  const last = new Int32Array(rest.buffer);
+  a ^= scramble(last[0]!, A, 15, B) ^ bytes.length;
+  b ^= scramble(last[1]!, B, 16, C) ^ bytes.length;
+  c ^= scramble(last[2]!, C, 17, D) ^ bytes.length;
+  d ^= scramble(last[3]!, D, 18, A) ^ bytes.length;
+  return joined(joined([a, b, c, d]).map(finished))
+    .map((part) => (part >>> 0).toString(16).padStart(8, '0'))
+    .join('');
+}
+
+const A = 0x239b961b;
+const B = 0xab0e9789;
+const C = 0x38b34ae5;
+const D = 0xa1e38b93;
+
+function rotate(word: number, by: number): number {
+  return (word << by) | (word >>> (32 - by));
+}
+
+function scramble(word: number, first: number, by: number, second: number): number {
+  return Math.imul(rotate(Math.imul(word, first), by), second);
+}
+
+/** The first number with the others added, and each of the others with that. */
+function joined([a, b, c, d]: readonly number[]): number[] {
+  const sum = (a! + b! + c! + d!) | 0;
+  return [sum, (b! + sum) | 0, (c! + sum) | 0, (d! + sum) | 0];
+}
+
+function finished(word: number): number {
+  let h = word;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return h ^ (h >>> 16);
 }

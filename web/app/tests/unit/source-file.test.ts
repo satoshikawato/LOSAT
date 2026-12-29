@@ -108,6 +108,13 @@ describe('the pieces that a check reads of a chosen file', () => {
     file.now = TEN;
     expect(decoder.decode(await source.whole())).toBe(TEN);
   });
+
+  it('are not given of a file that grew by whole blocks after its last one', async () => {
+    const { file, source } = reading(TEN);
+    await source.whole();
+    file.now = `${TEN}GGTT`;
+    await expect(source.whole()).rejects.toBeInstanceOf(ChangedFileError);
+  });
 });
 
 it("keeps the browser's reason where a reading fails of a file that can still be read", async () => {

@@ -1373,8 +1373,9 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
 /// `DEFERRED`: the subject is the deferred sequence of the block `deferred` (LOSAT_X_BNREAD): before
 /// a chunk whose letters the bytes at hand do not hold, they are read (`StageWindow::refill`), and a
 /// failed read ends the subject with no hits and no later chunk; the error is the block's, which
-/// the loop that searched the block returns in ordinal order. An instance of its own too: a subject
-/// in memory has all its letters in `subject`, tests nothing and cannot fail (`deferred`: `None`).
+/// the loop that searched the block returns in ordinal order (or `database::search_again`). An
+/// instance of its own too: a subject in memory has all its letters in `subject`, tests nothing and
+/// cannot fail (`deferred`: `None`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483,578-593
 /// (the chunk loop of `s_BlastSearchEngineOneContext`)
@@ -1601,8 +1602,8 @@ pub(super) fn collect_subject_prelim<
                         batch_jobs(&chunk_batch, &job_ends)
                             .par_iter()
                             .enumerate()
-                            .map_init(new_scratches, |(gap, scratch), (job_index, job)| {
-                                let mut known = job_index == 0 && begin_known(scratch);
+                            .map_init(new_scratches, |state, (job_index, job)| {
+                                let mut known = job_index == 0 && begin_known(&mut state.1);
                                 let mut lists = Vec::with_capacity(job.len());
                                 search_job::<UNGAPPED, HARD, DEFERRED>(
                                     scan,
@@ -1610,7 +1611,7 @@ pub(super) fn collect_subject_prelim<
                                     deferred,
                                     soft_ranges,
                                     job,
-                                    (gap, scratch),
+                                    state,
                                     |scratch, hits| {
                                         let known = std::mem::take(&mut known);
                                         lists.push((hits, scratch.diag_hash.hand_over(known)));
@@ -1624,8 +1625,8 @@ pub(super) fn collect_subject_prelim<
                         chunk_batch
                             .par_iter()
                             .enumerate()
-                            .map_init(new_scratches, |(gap, scratch), (index, chunk)| {
-                                let known = index == 0 && begin_known(scratch);
+                            .map_init(new_scratches, |state, (index, chunk)| {
+                                let known = index == 0 && begin_known(&mut state.1);
                                 // Empty after a failed read.
                                 let mut found = (Vec::new(), HandOver::Nothing);
                                 search_job::<UNGAPPED, HARD, DEFERRED>(
@@ -1634,7 +1635,7 @@ pub(super) fn collect_subject_prelim<
                                     deferred,
                                     soft_ranges,
                                     std::slice::from_ref(chunk),
-                                    (gap, scratch),
+                                    state,
                                     |scratch, hits| {
                                         found = (hits, scratch.diag_hash.hand_over(known));
                                     },
@@ -1654,12 +1655,33 @@ pub(super) fn collect_subject_prelim<
                     if unordered_hash && check.is_none() {
                         check = subject_scratch.diag_hash.take_over(subject.s_idx);
                     }
+                    // The bytes of a deferred sequence's chunks that are searched again here: one
+                    // read serves the short chunks that follow each other. Dropped with the batch.
+                    let mut again_window = if DEFERRED {
+                        deferred.map(StageBlock::x_window)
+                    } else {
+                        None
+                    };
+                    let mut again_held = HeldLetters::none(subject);
                     for (chunk, (mut hits, found)) in chunk_batch.iter().zip(chunk_results) {
                         let (offset, overlap) = (chunk.offset, chunk.overlap);
                         match check.as_mut() {
                             None => subject_scratch.diag_hash.append_spec_chunks(found),
                             Some(check) => {
                                 if let Err(found) = check.accepts(found) {
+                                    if DEFERRED && !again_held.has_chunk(chunk) {
+                                        match StageWindow::refill(&mut again_window, chunk) {
+                                            Some(letters) => {
+                                                again_held = HeldLetters::new(subject, letters);
+                                            }
+                                            None => return Vec::new(),
+                                        }
+                                    }
+                                    let held = if DEFERRED {
+                                        &again_held.subject
+                                    } else {
+                                        subject
+                                    };
                                     let Ok(again) = check.search_again(
                                         found,
                                         &mut *subject_scratch,
@@ -1669,23 +1691,19 @@ pub(super) fn collect_subject_prelim<
                                             diag_spec::take_back(counts, saved, batch);
                                         },
                                         |scratch| {
-                                            let mut hits = Vec::new();
-                                            search_job::<UNGAPPED, HARD, DEFERRED>(
+                                            Ok::<_, std::convert::Infallible>(prelim_chunk_hits::<
+                                                UNGAPPED,
+                                            >(
                                                 scan,
-                                                subject,
-                                                deferred,
+                                                held,
+                                                chunk,
                                                 soft_ranges,
-                                                std::slice::from_ref(chunk),
-                                                (&mut *gap_scratch, scratch),
-                                                |_, list| hits = list,
-                                            );
-                                            Ok::<_, std::convert::Infallible>(hits)
+                                                gap_scratch,
+                                                scratch,
+                                                false,
+                                            ))
                                         },
                                     );
-                                    // Its bytes are read again, which can fail too.
-                                    if DEFERRED && deferred.is_some_and(StageBlock::x_failed) {
-                                        return Vec::new();
-                                    }
                                     hits = again.unwrap_or(hits);
                                 }
                             }
@@ -1803,9 +1821,9 @@ pub(super) fn collect_subject_prelim<
     combined_prelim_hits
 }
 
-/// One job of a batch on the pool, or a chunk searched again at its merge (`collect_subject_prelim`,
-/// whose parameters these are): the chunks `job` in order with one scratch, which is given to `keep`
-/// after each chunk with the chunk's list. A deferred sequence's failed read ends the job.
+/// One job of a batch on the pool (`collect_subject_prelim`, whose parameters these are): the chunks
+/// `job` in order with one scratch, which is given to `keep` after each chunk with the chunk's list.
+/// A deferred sequence's failed read ends the job.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1817,9 +1835,10 @@ fn search_job<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
     deferred: Option<&StageBlock<'_>>,
     soft_ranges: &[(i32, i32)],
     job: &[SubjectChunk],
-    (gap_scratch, subject_scratch): (&mut GapAlignScratch, &mut SubjectScratch),
+    state: &mut (GapAlignScratch, SubjectScratch),
     mut keep: impl FnMut(&mut SubjectScratch, Vec<PrelimHit>),
 ) {
+    let (gap_scratch, subject_scratch) = state;
     let mut window = if DEFERRED {
         deferred.map(StageBlock::x_window)
     } else {

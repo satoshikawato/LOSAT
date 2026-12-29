@@ -249,8 +249,9 @@ fn x_read_block<'db>(
 /// block of `x_read_block` back for the worker's next block (`SequenceBlock::x_into_kept`: into
 /// `kept` below 1 MiB, else to `utils::x_mapped::X_BYTES`), and returns the block's error: the
 /// first read of its deferred sequence's bytes that failed (`StageBlock::record`), which the
-/// loop that searched the block returns right after its sequences (`search_read_error`), where
-/// the whole read of the block returns its error, so that it keeps its place in ordinal order.
+/// loop that searched the block (or `search_again`) returns right after its sequences
+/// (`search_read_error`), where the whole read of the block returns its error, so that it keeps its
+/// place in ordinal order.
 fn x_done_kept_block(block: StageBlock<'_>, kept: &mut Vec<u8>) -> Result<(), SeqDbError> {
     let error = block.error.into_inner().unwrap_or_else(|e| e.into_inner());
     if super::x_bn_mapped() {

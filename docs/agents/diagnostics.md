@@ -5779,9 +5779,10 @@ Scheduling (each value computed by one thread with the original function; order 
   alternating rounds): dc-megablast of 1,775 cDNAs against 3 Mb x0.966 / x0.941 at 4 / 16 threads, of 3,492 x0.963 /
   x0.922, of 31,168 x0.949 / x0.974; max RSS within 3 MiB.
 - `LOSAT_X_QGROUPPAR=1` (in the strict set since 2026-10-19 (perf/bn-query-groups, evidence at the end of this entry): on unless it is `0`)
-  BLASTN, every task, one subject at a time searched on one thread with two or more threads in the pool (one subject,
-  or several one at a time under `LOSAT_X_BNFEWSUBJ`): the preliminary gapped
-  loop of a subject chunk and the traceback of the subject run per query on the search pool instead of on the thread
+  BLASTN, every task, two or more threads, a subject that its owner searches while the pool has nothing else (one
+  subject, or several one at a time under `LOSAT_X_BNFEWSUBJ`; every other subject: `LOSAT_X_BNQGANY` below): the
+  preliminary gapped loop of a subject chunk and the traceback of the subject run per query on the search pool instead
+  of on the thread
   that owns the subject over all queries in one order (`blastn/blast_engine/x_qgroup_par.rs`, dispatched in
   `prelim_hsp_list::gapped_hsp_list` for the preliminary loop and in `traceback_list::traceback_subject_hits` for the traceback). NCBI runs both loops of a subject on one thread with one interval tree
   (`blast_gapalign.c:3850,3917-3922`, `blast_traceback.c:375,404-405`); with one subject (`-subject` with one record,
@@ -5791,26 +5792,40 @@ Scheduling (each value computed by one thread with the original function; order 
   by query in the order the seed stage saved them (a counting sort), each query task sorts its hits with the batch's
   comparator (stable), runs the same loop body (the loop is `prelim_hsp_list::gapped_score_list`, called once on the owner with
   the look-ahead helpers or once per query without them) and purges its list; the purged lists are concatenated in query
-  order and sorted by score as before (rayon's stable `par_sort_by` on the search pool). The kept HSPs of the traceback
+  order and sorted by score as before (rayon's stable `par_sort_by` on the search pool for a subject its owner searches
+  alone; serially on the owner for the stages of `LOSAT_X_BNQGANY`, which share the pool). The kept HSPs of the traceback
   are the queries' hit lists one after another, so each query's slice runs the traceback loop (`trace_hsp_list`, no
   helpers and no speculative batches in a task), the passes up to the second purge (`traceback_post_purge`) and the score sort,
-  final tree and e-values (`traceback_final_list`); the final lists are concatenated in query order and sorted stably by score.
+  final tree and e-values (`traceback_final_list`); the final lists go to the hit lists query by query
+  (`SubjectHits::ByQuery`).
   The queries are handed out from an atomic counter, the query with the most HSPs first (ungapped hits per query before
-  the preliminary loop, kept HSPs per query before the traceback), each thread with its own tree and alignment scratch.
+  the preliminary loop, kept HSPs per query before the traceback), each thread with its own tree and alignment
+  scratch, made when it takes its first query. The owner takes queries too, and once none is left it blocks until the
+  other threads' queries have run: it runs no other job of the pool meanwhile (`x_qgroup_par::run`,
+  `xitems::x_each_state`).
   Why exact: the tree answers per context, the purges sort by context first and compare within a context (both the
   preliminary purge and the traceback's two: kept HSPs, then trimmed ones in reverse removal order,
   per context the same in both forms), the re-evaluation and identity test read one HSP and its context's cutoff and
-  statistics, the sorts are stable and the serial purges' outputs are ordered by context first, so the concatenations in
-  query order are the serial purges' outputs and the stable score sorts give the serial lists element for element
-  (`chunk_prelim_hits` and the subject's final HSPs): the merge of a subject's chunks and `-subject_besthit` see the
-  same lists. The owner loop stays (counted as `owner=`) where a stage has fewer than two queries with HSPs or one query
-  holds more than a quarter of its HSPs (a long genome query: E. coli genomes against LC738868), on one thread, on the
+  statistics, the sorts are stable and the serial purges' outputs are ordered by context first, so the concatenation
+  in query order of the preliminary lists is the serial purge's output, the stable score sort gives the serial
+  `chunk_prelim_hits` element for element, and each query's final list is the serial one: the merge of a subject's
+  chunks and `-subject_besthit` see the
+  same lists. The owner loop stays (counted as `owner=`) where a stage has fewer than two queries with HSPs or one
+  query holds more than a quarter of its HSPs and the loop can have look-ahead helpers (a long genome query: E. coli
+  genomes against LC738868; a traceback always counts as such, a preliminary loop when it is its owner's serial call
+  over 32 hits or more; with `LOSAT_X_BNQGANY=0` the quarter alone decides), on one
+  thread, on the
   diagnostic paths (`-verbose`, `LOSAT_DEBUG_BLASTN`, `BLEMIR_DEBUG`, `BLEMIR_DEBUG_WINDOW`, `LOSAT_DEBUG_COORDS`, the
   blastn trace), which print in the loop's order, and, with `LOSAT_X_BNQGANY=0`, for chunks searched in parallel
   (subjects above 5 Mb; their traceback still runs per query) and with several subjects (the pool searches subjects).
+  In that loop the owner does not run other jobs of the pool either, at every setting of both switches: it blocks for
+  the slots of a traceback's speculative batch (`traceback_hsp::speculative_batch`) and, at the end of the loop of
+  either stage, for the look-ahead helpers (`xahead::with_blocking_helpers`), each of which makes its scratch when it
+  joins and drops it when it leaves.
   With the switch on,
-  the look-ahead and the speculative traceback (also for megablast) act only where the owner loop
-  stays. The chunk's ungapped hits are grouped by query in place (counting-sort destinations, 4
+  the look-ahead and the speculative traceback (also for megablast) act only where the owner loop stays (in a
+  preliminary stage of `LOSAT_X_BNQGANY` also until its cut). The chunk's ungapped hits are grouped by query in place
+  (counting-sort destinations, 4
   bytes per hit, applied by swaps), so the stage holds no second copy. The stages' bookkeeping follows the subject's
   HSPs, not the batch's queries (`x_qgroup_par::Census`): the counts, the plan, the slices, the results and their
   concatenation cover only the queries with HSPs (counted in a scratch per thread of 4 bytes per query of the batch,
@@ -5826,8 +5841,10 @@ Scheduling (each value computed by one thread with the original function; order 
   subjects searched in parallel (and a long subject's chunk tasks) these two are sums over the threads too, since each
   call adds its own wall time while other subjects' stages run. The one-thread path's instructions
   did not change (workstation, 1,775 cDNAs: blastn +0.003 %, megablast +0.001 %, dc-megablast -0.4 %).
-  `LOSAT_X_STATS`: `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries=
-  owner=` when a stage was planned (`owner=` counts the stages with HSPs that kept the owner loop); with
+  `LOSAT_X_STATS`: `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries= owner= uncut= cut=
+  cut_queries= posts= helper_items=` when a stage was counted: the stages that ran per query (from their first HSP, or
+  after a cut) and their query tasks, `owner=` the times the rule kept the owner loop, and the last five the
+  preliminary stages of `LOSAT_X_BNQGANY` (its entry); with
   `LOSAT_WASI_THREADS_DEBUG=1`, `[losat-thread-stage] program=blastn
   stage=prelim_queries|traceback_queries`. Tests: the
   unit tests of `x_qgroup_par.rs` (the rule and the plan's order, the in-place grouping, slices, `run` serially and on a
@@ -5852,28 +5869,55 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_BNQGANY=1` (BLASTN, every task, 2+ threads, `-db`, `-subject` with several records and subjects above 5 Mb;
   speed; in the strict set from the pull request that added it (perf/paud-d1b-bnqgany, #2078, evidence at the end of
   this entry): on unless it is `0`)
-  extends `LOSAT_X_QGROUPPAR`'s per-query gapped stages to every subject: also to the subjects that the pool searches in
-  parallel (`use_parallel`: a `-db` search, `-subject` with several records) and to the chunk tasks of a subject above
-  5 Mb (`reuse_prelim_hits` false), whose per-query claim jobs the threads that are idle or wait in a join take
-  (rayon's idle workers, the `-db` stream's waiters, a thread that waits in another join). A `-db` search's traceback
+  extends `LOSAT_X_QGROUPPAR`'s per-query gapped stages to every subject: also to the subjects that the pool searches
+  in parallel (`use_parallel`: a `-db` search, `-subject` with several records) and to the chunk tasks of a subject
+  above 5 Mb (`reuse_prelim_hits` false). Their traceback runs per query from its first HSP. Their preliminary gapped
+  stage asks for a thread of the pool that has nothing to do, first while it numbers its hits, before it sorts them
+  (`x_ask::idle_meanwhile`): when one came by then, the hits are grouped by query and the stage runs per query from its
+  first hit. Otherwise it is the owner loop over the whole sorted list until a thread comes; the hits left then
+  run per query (`prelim_hsp_list::cut_rest`), each query's tree filled first with the HSPs the loop has kept for it,
+  or, where `LOSAT_X_QGROUPPAR`'s rule keeps the owner loop, in that loop to its end. The loop asks before each hit
+  (`blastn/blast_engine/x_ask.rs`; not when the list holds one query's hits, or fewer than four queries' where the
+  loop has look-ahead helpers, since the rule of a quarter would keep the loop): with look-ahead helpers, whether a
+  helper has claimed an index; without, and before the sort of every stage that asks, whether another thread has taken
+  the empty job that the owner posts to the pool, at most one every 1 ms per thread (a stage that ends sooner may not be cut; no result depends on it) and none
+  while one waits (rayon's idle workers, the `-db` stream's waiters
+  and a thread that waits in a join take it). The threads that then take queries are of the same kind. A `-db`
+  search's traceback
   (`database::traceback_listed`) runs them inside its parallel iterator over the listed sequences, in listed order.
   Why exact: each stage's proof is `LOSAT_X_QGROUPPAR`'s, per chunk and per subject, and does not depend on the thread
-  that runs it. No deadlock: every job on the pool is finite except the look-ahead helpers (`utils/xahead.rs`), which end with their owner's loop,
-  and that loop never waits on the pool (a per-query task runs without helpers). The switch acts only within
+  that runs it. The hit at which the loop is cut depends on timing and no result does: the HSPs kept for a query
+  before the cut are all that its tree holds in the owner loop, in the same order, so each hit left meets the same
+  answer, and the purge that follows sorts stably by context first. No deadlock: the owner of a per-query stage, a
+  speculative batch or a loop's look-ahead blocks only for items that other threads have taken; those make no
+  pool call and wait for nothing, except the look-ahead helpers (`utils/xahead.rs`), which end with their owner's
+  loop, and that loop never waits on the pool. The switch acts only within
   `LOSAT_X_QGROUPPAR`'s gate (2+ threads, a search pool, not the diagnostic paths: the batch's `x_qgroup_batch`): with
   `LOSAT_X_BNQGANY=0` or `LOSAT_X_QGROUPPAR=0` the subjects searched in parallel and the chunk tasks keep the owner
-  loop, the form before this switch. Each job of `x_qgroup_par::run`
-  makes its state (tree, alignment scratch) when it takes its first query, on every path (`=0` too: a job that finds
-  every query taken makes none). `LOSAT_X_REACH`: the new side where a batch searches subjects in parallel within the
-  gate (`subject_env`) or a chunk task groups its hits by query (`prelim_hsp_list`), the ref side where a batch within
-  the gate searches one subject at a time. `LOSAT_X_STATS`: the stages it adds count in `QGROUPPAR`'s `prelim=` and
-  `traceback=`. `LOSAT_TIMING`: inside subjects searched in parallel `gapped_extend` and `traceback_prune` are sums over the threads
+  loop to its end (with `LOSAT_X_BNQGANY=0` a subject above 5 Mb searched alone still runs its traceback per query).
+  Two things do not follow the switch: each thread in `x_qgroup_par::run` makes its state (tree, alignment scratch)
+  when it takes its first query, and the waits of `x_qgroup_par::run` in both stages, of the speculative batch and of
+  both loops' look-ahead helpers run no other job of the pool, so with `=0` too a worker traces one listed sequence of
+  a `-db` search at a time. For a subject its owner searches alone the switch only narrows the rule of a quarter (above,
+  `LOSAT_X_QGROUPPAR`); with `=0` the quarter alone decides. `LOSAT_X_REACH`: the new side where a batch searches
+  subjects in parallel within the
+  gate (`subject_env`) or a chunk task's gapped stage may ask (`prelim_subject::chunk_hsp_list`; also when no
+  thread was idle), the ref side where a batch within
+  the gate searches one subject at a time. `LOSAT_X_STATS`: its tracebacks count in `QGROUPPAR`'s `traceback=`; of its
+  preliminary stages, `uncut=` those that ran to their end on the owner (lists of too few queries to ask included), `cut=` those cut,
+  in the loop or before the first hit, whose rest ran per query (also in `prelim=`), `cut_queries=` their tasks (also
+  in `prelim_queries=`), `helper_items=` the tasks that another thread than the owner ran after a cut in the loop, and `posts=` the jobs posted; a cut whose rest
+  kept the owner loop counts in `owner=` only, and a stage kept in that loop although a thread came before its first
+  hit in `owner=` and `uncut=`. Except `traceback=`, these depend on timing. `LOSAT_TIMING`: inside
+  subjects searched in parallel `gapped_extend` and `traceback_prune` are sums over the threads
   (each call adds its own wall time), as noted under `LOSAT_X_QGROUPPAR`. Tests:
   `x_qgroup_par_tests.rs` (lazy states, nested runs, no hang inside the `-db` stream and the look-ahead helpers),
-  `database_tests.rs` (per-query jobs inside the parallel traceback against the serial loop, the first error in listed
-  order), `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the
+  `database_tests.rs` (per-query jobs inside the parallel traceback against the serial loop with at most one scratch
+  per thread, the first error in listed order), `prelim_hsp_list_tests.rs` (a loop cut at every hit against the owner
+  loop, the rule of a quarter at 31 and 32 hits), `x_ask_tests.rs`, `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the
   default, `=0` and `LOSAT_X_QGROUPPAR=0` equal to one thread at 2, 4 and 16 threads, with the reach and the counters).
-  Evidence (workstation ws, node 1, 16 physical cores on a timed booking, 2026-12-22; dev 5ef9078c45 against the
+  Evidence for the form that added the switch, which ran every preliminary stage per query from its first hit
+  (workstation ws, node 1, 16 physical cores on a timed booking, 2026-12-22; dev 5ef9078c45 against the
   branch's ce9cafdf9e, m3.py, three rounds with the arm order rotated, wall and max RSS medians; every output equal per
   case and equal to NCBI's): SISTR's megablast (SIS_full: its whole cgMLST query set against its 80-subject database) at
   16 threads 2.915 -> 2.518 s (-13.6 %), max RSS 172.2 -> 166.1 MiB (-3.5 %), at 4 threads 3.730 -> 3.481 s (-6.7 %); a
@@ -5888,8 +5932,14 @@ Scheduling (each value computed by one thread with the original function; order 
   same commit without it, 3 to 5 rounds) the wall stayed within the null arm's spread on these rows, and dc-megablast
   of 2,000 mouse cDNAs against the human genome (`-max_target_seqs 5`) took 32.61 -> 32.37 s and 3,012 -> 2,758 MiB
   max RSS (-8.4 %): the order had the heaviest sequences, each decoded whole when its ranges met a fence, traced at
-  the same time. `LOSAT_X_BNQGANY=0` took 32.46 s and 2,337 MiB there: the per-query stages still cost that search
-  421 MiB and save it no time.
+  the same time. `LOSAT_X_BNQGANY=0` took 32.46 s and 2,337 MiB there: the per-query stages of that form cost that
+  search 421 MiB and saved it no time.
+  Evidence for the form that asks for an idle thread (#2510; ws, node 1, 16 physical cores on a timed booking,
+  2026-12-29; dev 2b66b62f07 against 4079bb033c, rounds with the arm order rotated, medians of wall and max RSS, the
+  same output in every arm): rmblastn of 8,000 queries against 50,000 sequences 4.771 -> 3.400 s and 34.8 -> 32.1 MiB
+  at 8 threads, 2.539 -> 1.868 s and 46.6 -> 39.2 MiB at 16 (`=0`: 3.363 and 1.858 s); megablast of 1e6 reads against
+  16S 292.6 -> 259.2 MiB with the wall unchanged; SIS_full at 4 and 16 threads and PYA_14100v2696 at 16 within the
+  spread of two copies of dev, where `=0` takes 11 %, 27 % and 16 % more time.
 - `LOSAT_X_DIAGLV=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`)
   blastn, every task, `-subject` and `-db`, with the diagonal hash (query block over 8000 letters): the
   table keeps per bucket an upper bound of the levels of its cells (the largest level an insert wrote since

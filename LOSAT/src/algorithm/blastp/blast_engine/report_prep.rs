@@ -3974,7 +3974,7 @@ fn answer_hit_loads(
     let after_throw = of_formats.throw;
     let batch_prefetch = prep.answer_batches(of_formats.by_other).batches;
     if let Some(loads) = super::proto_scope::hit_loads(
-        (prep, listed_titles.as_ref(), &prep.read_outfmts()),
+        (prep, listed_titles.as_ref()),
         (reported_lists, batch_prefetch),
         (after_throw, call_reads),
     ) {

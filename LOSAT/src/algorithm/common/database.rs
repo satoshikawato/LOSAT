@@ -3676,7 +3676,7 @@ pub(crate) fn batch_loads_at(
 }
 
 /// [`prefetch_off`] with the limit `limit` (`prefetch_seqs_limit`).
-fn prefetch_off_at(limit: Option<i32>, seq_aligns: usize) -> bool {
+pub(crate) fn prefetch_off_at(limit: Option<i32>, seq_aligns: usize) -> bool {
     limit.is_some_and(|limit| {
         limit != i32::MAX
             && (limit == 0 || i64::try_from(seq_aligns).unwrap_or(i64::MAX) > i64::from(limit))

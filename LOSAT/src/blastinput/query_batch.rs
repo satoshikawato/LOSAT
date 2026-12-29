@@ -3,6 +3,7 @@
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::{FastaRecord, ReadError};
 use crate::report::blast_xml::matrix::XmlMatrixFailure;
+use std::sync::Arc;
 
 /// The query batch size from the environment variable `BATCH_SIZE` (`value`; 0 when it is not
 /// set: blastn then uses `CBatchSizeMixer`, the other programs their default). `Err` is the
@@ -271,7 +272,11 @@ impl BatchCount {
     /// The count of a search whose scopes are `scopes` (`None` without `-parse_deflines`, whose
     /// records count their own letters).
     pub(crate) fn of(scopes: Option<&QueryScopes>) -> Option<Self> {
-        scopes.map(|scopes| Self::new(scopes.span, scopes.program))
+        scopes.map(|scopes| {
+            let mut count = Self::new(scopes.span, scopes.program);
+            count.scope.proto.reads = scopes.adding.proto.reads.clone();
+            count
+        })
     }
 
     /// The count of a search as `QueryScopes::of_search` makes its scopes: `None` without
@@ -322,7 +327,8 @@ impl BatchCount {
         }
         let meets = if proto {
             let number = self.scope.records;
-            self.scope.proto.add(number, believed, length)
+            let own = self.scope.proto.add(number, believed, length, skipped);
+            self.scope.proto.told(ProtoRead::Length, number, own)
         } else {
             meets
         };
@@ -567,6 +573,57 @@ pub(crate) struct QueryScope {
 struct ProtoQueries {
     scopes: crate::scope::Scopes,
     scope: Option<crate::scope::ScopeId>,
+    /// What the run's one state told of the reads ([`ProtoReads`]).
+    reads: Option<Arc<std::sync::Mutex<ProtoReads>>>,
+}
+
+/// A read of a query's id: the reader's length of it, or its set-up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ProtoRead {
+    Length,
+    SetUp,
+}
+
+/// Prototype of line RG-ID: LOSAT cuts and sets up every batch before it searches the first, NCBI
+/// each after the reports of those before, whose finds the scope of outfmt 5 keeps. `assumed`: how
+/// each query read, of the queries alone; `told`: how the run's one state, which has played the
+/// reports before, reads those that it reads otherwise ([`ProtoReads::judge`]).
+#[derive(Debug, Default)]
+pub(crate) struct ProtoReads {
+    assumed: rustc_hash::FxHashMap<(ProtoRead, usize), Meets>,
+    told: rustc_hash::FxHashMap<(ProtoRead, usize), Meets>,
+}
+
+impl ProtoReads {
+    /// Whether a query of a batch whose lookups the one state played reads otherwise than its
+    /// search assumed: the run then starts again with the state's answers. `answers`: of each
+    /// record that is not skipped its number, the reader's length and the set-up. An other length
+    /// may cut the batch elsewhere, so its set-ups are told only where every length holds.
+    pub(crate) fn judge(
+        &mut self,
+        answers: &[(usize, crate::scope::Answer, crate::scope::Answer)],
+    ) -> bool {
+        for read in [ProtoRead::Length, ProtoRead::SetUp] {
+            let mut again = false;
+            for (number, length, set_up) in answers {
+                let answer = match read {
+                    ProtoRead::Length => length,
+                    ProtoRead::SetUp => set_up,
+                };
+                let meets = ProtoQueries::meets(*number, answer.clone());
+                let key = (read, *number);
+                if self.assumed.get(&key).is_some_and(|&other| other != meets) {
+                    self.told.insert(key, meets);
+                    again = true;
+                }
+            }
+            if again {
+                self.assumed.clear();
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// A scope without a loader asks no database.
@@ -611,7 +668,14 @@ impl ProtoQueries {
 
     /// The record `number` of `length` letters joins the scope; how the reader's length of its id
     /// (`sequence::GetLength`, c++/src/algo/blast/blastinput/blast_input.cpp:138-170) finds it.
-    fn add(&mut self, number: usize, believed: &BelievedIds, length: usize) -> Meets {
+    /// A record that a `-query_loc` range skips joins the scope and is not read.
+    fn add(
+        &mut self,
+        number: usize,
+        believed: &BelievedIds,
+        length: usize,
+        skipped: bool,
+    ) -> Meets {
         let scopes = &mut self.scopes;
         let scope = *self.scope.get_or_insert_with(|| scopes.add_scope(&[]));
         let line = crate::seqid::defline_set::BlastDefline {
@@ -626,6 +690,9 @@ impl ProtoQueries {
             length: length as u32,
         };
         scopes.add_query(scope, number as u32, record);
+        if skipped {
+            return Meets::New;
+        }
         let answer = scopes.peek_length(&NoDatabase, scope, &believed.best);
         Self::meets(number, answer)
     }
@@ -634,11 +701,27 @@ impl ProtoQueries {
     fn set_up(&mut self, number: usize, believed: &BelievedIds) -> Meets {
         let scope = self.scope.expect("the record was added");
         let answer = self.scopes.resolve(&NoDatabase, scope, &believed.best);
-        Self::meets(number, answer)
+        self.told(ProtoRead::SetUp, number, Self::meets(number, answer))
+    }
+
+    /// How the record `number` reads: as the run's one state told it, else `own`.
+    fn told(&self, read: ProtoRead, number: usize, own: Meets) -> Meets {
+        let Some(reads) = self.reads.as_ref() else {
+            return own;
+        };
+        let mut reads = reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let meets = reads.told.get(&(read, number)).copied().unwrap_or(own);
+        reads.assumed.insert((read, number), meets);
+        meets
     }
 
     fn meets(number: usize, answer: crate::scope::Answer) -> Meets {
         match answer {
+            crate::scope::Answer::Found(found) if found.origin != crate::scope::Origin::Query => {
+                Meets::Other
+            }
             crate::scope::Answer::Found(found) if found.number as usize == number => Meets::New,
             crate::scope::Answer::Found(found) => Meets::Repeat {
                 first: Some((found.number as usize, found.length as usize)),
@@ -681,7 +764,7 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
 /// How the ids of a query record meet the ids of the records of its scope before it
 /// (`QueryScope::meets`; line WQA D10 rounds 5 and 5r, 2026-11-20).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Meets {
+pub(crate) enum Meets {
     /// No id of an earlier record: the record is first in the scope with its ids, and NCBI's
     /// set-up reads its own letters.
     New,
@@ -3315,9 +3398,11 @@ impl QueryScopes {
         let mut keys = Vec::new();
         // Prototype of line RG-ID: the batch's records join the scope, then its set-up asks it.
         let proto: Option<Vec<Meets>> = ProtoQueries::asked(self.program).then(|| {
-            for (place, (believed, length, _)) in batch_records.clone().enumerate() {
+            for (place, (believed, length, is_searched)) in batch_records.clone().enumerate() {
                 if let Some(believed) = believed {
-                    scope.proto.add(before + place, believed, length);
+                    scope
+                        .proto
+                        .add(before + place, believed, length, !is_searched);
                 }
             }
             let set_up = batch_records.clone().enumerate();
@@ -3481,6 +3566,12 @@ impl QueryScopes {
             repeats,
         }
         .into())
+    }
+
+    /// Prototype of line RG-ID: the reads that the run's one state tells ([`ProtoReads`]).
+    pub(crate) fn with_proto_reads(mut self, reads: Arc<std::sync::Mutex<ProtoReads>>) -> Self {
+        self.adding.proto.reads = (self.span == QueryScopeSpan::Run).then_some(reads);
+        self
     }
 
     /// `with_whole_run` of the ids of the input records `records` (every query of the run), where

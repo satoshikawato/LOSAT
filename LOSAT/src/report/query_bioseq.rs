@@ -642,6 +642,26 @@ impl FoundShown {
         self.notes.add_pair(query, ordinal, found);
     }
 
+    /// Prototype of line RG-ID: notes that the module `scope` finds the query record `found` (the
+    /// record `holder` of the run) for the sequence `ordinal` that `query` reports; `false` where
+    /// LOSAT makes no Bioseq of it.
+    pub(crate) fn note_played(
+        &mut self,
+        (query, ordinal): (usize, u32),
+        holder: usize,
+        found: QueryRecordRef<'_>,
+    ) -> bool {
+        let made = self
+            .made
+            .entry(holder)
+            .or_insert_with(|| FoundBioseq::of_query(found, true).map(Arc::new));
+        let Some(made) = made.clone() else {
+            return false;
+        };
+        self.add_pair(query, ordinal, made);
+        true
+    }
+
     /// [`FoundFrom::scope_finds`] of the call's notes, by the run's searched queries `queries`
     /// (the tests' view).
     #[cfg(test)]

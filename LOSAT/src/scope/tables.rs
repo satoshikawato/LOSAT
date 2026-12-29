@@ -25,9 +25,21 @@ pub(crate) struct QueryIn {
     pub(crate) number: u32,
     pub(crate) id: ParsedSeqId,
     pub(crate) record: Record,
+    /// A record that a `-query_loc` range skips joins the scope; its id is not read
+    /// (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 450-453).
+    pub(crate) skipped: bool,
+}
+
+/// What a batch's lookups gave.
+pub(crate) struct Played {
+    /// Of each query that is not skipped its number, the reader's length and the set-up.
+    pub(crate) queries: Vec<(usize, Answer, Answer)>,
+    /// Of each hit's load.
+    pub(crate) hits: Vec<Answer>,
 }
 
 /// A hit with parsed ids: its sequence and its record as the search read it.
+#[derive(Clone)]
 pub(crate) struct HitIn {
     pub(crate) oid: u32,
     pub(crate) subject: Arc<ParsedSubject>,
@@ -169,14 +181,8 @@ impl Run {
         }
     }
 
-    /// The answers of the hits of `batch`, in their order; `None` where the gate leaves it out:
-    /// every hit is itself.
-    pub(crate) fn batch(
-        &mut self,
-        db: &dyn Database,
-        batch: Batch,
-        gate: bool,
-    ) -> Option<Vec<Answer>> {
+    /// The answers of `batch`; `None` where the gate leaves it out: every query and hit is itself.
+    pub(crate) fn batch(&mut self, db: &dyn Database, batch: Batch, gate: bool) -> Option<Played> {
         let meets = self.meets(batch);
         let answers = if meets || !gate {
             self.played += 1;
@@ -198,19 +204,27 @@ impl Run {
 
     /// The lookups of a batch: the reader's length of each query as it is read, the set-up's
     /// letters of each, the prefetch of every hit, then the reports' rows or `Hit`s.
-    fn play(&mut self, db: &dyn Database, batch: &Batch) -> Vec<Answer> {
+    fn play(&mut self, db: &dyn Database, batch: &Batch) -> Played {
         let scopes = &mut self.scopes;
         let scope = *self.scope.get_or_insert_with(|| {
             let loader = scopes.add_loader();
             scopes.add_scope(&[(LOADER, loader)])
         });
+        let mut lengths = Vec::with_capacity(batch.queries.len());
         for query in &batch.queries {
             scopes.add_query(scope, query.number, query.record.clone());
-            scopes.peek_length(db, scope, &query.id);
+            if !query.skipped {
+                lengths.push(scopes.peek_length(db, scope, &query.id));
+            }
         }
-        for query in &batch.queries {
-            scopes.resolve(db, scope, &query.id);
-        }
+        let read = batch.queries.iter().filter(|query| !query.skipped);
+        let queries = read
+            .zip(lengths)
+            .map(|(query, length)| {
+                let set_up = scopes.resolve(db, scope, &query.id);
+                (query.number as usize, length, set_up)
+            })
+            .collect();
         let ids: Vec<_> = batch
             .hits
             .iter()
@@ -220,10 +234,10 @@ impl Run {
             // A throw leaves the rows to look their ids up one by one.
             let _ = scopes.prefetch(db, scope, &ids);
         }
-        let answers = ids.iter().map(|id| scopes.resolve(db, scope, id)).collect();
+        let hits = ids.iter().map(|id| scopes.resolve(db, scope, id)).collect();
         if !self.keeps {
             scopes.reset(scope);
         }
-        answers
+        Played { queries, hits }
     }
 }

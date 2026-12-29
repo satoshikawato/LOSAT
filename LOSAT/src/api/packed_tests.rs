@@ -1086,6 +1086,7 @@ fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
                     // A query of the second batch meets the sequences with the ids of queries of
                     // the batches before, of its own and after.
                     for id in ids {
+                        let id = id.split(' ').next().unwrap();
                         let queries = queries_of_subject(&batches[1].hsps, id);
                         assert_eq!(queries, [3, 4, 5], "{id}");
                     }

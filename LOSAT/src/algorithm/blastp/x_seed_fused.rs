@@ -4124,7 +4124,7 @@ where
         } else if X_FORM == 6 {
             x_cell_w128_many_out(hits, s, table, test, bf, candidate)
         } else if n >= X_DIAG_LANES {
-            if X_FORM == 1 || X_FORM == 5 {
+            if matches!(X_FORM, 1 | 5 | 7 | 8) {
                 x_cell_w128_long(hits, s, table, test, bf, candidate)
             } else {
                 x_cell_w128_long_out(hits, s, table, test, bf, candidate)
@@ -4138,10 +4138,15 @@ where
 }
 
 /// The probe's form (compile-time): 1 all inline; 2 cells of eight or more out of line; 3 = 2 with
-/// 1-3 / 4-7; 4 = 2 with today's loop and last hits; 5 cells of 3-7 out of line; 6 both out of line.
-const X_FORM: u32 = 6;
+/// 1-3 / 4-7; 4 = 2 with today's loop and last hits; 5 cells of 3-7 out of line; 6 both out of line;
+/// 7 = 1 with 1-3 / 4-7; 8 = 1 with the cells below eight one after the other.
+const X_FORM: u32 = 7;
 /// The most hits of a cell that go one after the other.
-const X_FORM_FEW: usize = if X_FORM == 3 { 3 } else { 2 };
+const X_FORM_FEW: usize = match X_FORM {
+    3 | 7 => 3,
+    8 => 7,
+    _ => 2,
+};
 
 /// A few hits one after the other.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
@@ -4302,7 +4307,7 @@ where
     // SAFETY: every call below passes i < n.
     let coord = |i: usize| (unsafe { (*p.add(i)).q() }.wrapping_sub(s) & mask) as u32;
     let lanes_s = [splat_i32(s), splat_i32(s)];
-    let held = if X_FORM == 3 {
+    let held = if matches!(X_FORM, 3 | 7) {
         let lane_coords: [u32; X_DIAG_LANES] =
             std::array::from_fn(|i| coord(if i < 4 { i } else { n + i - 8 }));
         // SAFETY: this function's contract (the coordinates are masked).

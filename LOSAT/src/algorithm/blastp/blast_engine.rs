@@ -8097,6 +8097,7 @@ fn blastp_query_scopes(
                             .is_ok_and(|choice| choice.number <= 4)
                     }),
             )
+            .with_held_reports(outfmts().any(crate::report::db_subject::FormatThrow::is_xml2))
             // A search of outfmt 5 alone reads a later batch by the finds of the reports before it
             // (`kept_finds::Settling`, `psi_round::search_rounds`).
             .with_finds_kept(
@@ -13406,10 +13407,11 @@ fn check_subject_finds(
             })
             .collect()
     };
-    let shown = (0..hit_lists.len())
-        .flat_map(of_query)
-        .map(|(record, ..)| record);
-    if let Some(refusal) = finds.unfollowed(shown, |_| false, args.app.name()) {
+    let shown = (0..hit_lists.len()).flat_map(|query| {
+        let pairs = of_query(query).into_iter();
+        pairs.map(move |(record, ..)| (scopes.first() + query, record))
+    });
+    if let Some(refusal) = finds.unfollowed(shown, |_| false, scopes.run(), args.app.name()) {
         return Err(refusal);
     }
     // The finds that the reports told, each with the end of its batch's input records.

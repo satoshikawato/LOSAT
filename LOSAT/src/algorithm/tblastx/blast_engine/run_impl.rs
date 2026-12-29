@@ -4622,10 +4622,10 @@ fn check_found_records(
     };
     let queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
     let program = reports.args.app().name();
-    let shown = || ordered.iter().map(|hsp| hsp.hit.s_idx);
+    let shown = || (ordered.iter()).map(|hsp| (start + hsp.hit.q_idx as usize, hsp.hit.s_idx));
     let shown_before = |record: u32| reports.seen.borrow().may_have_shown(start, record);
-    let unfollowed = finds.unfollowed(shown(), shown_before, program);
-    (reports.seen.borrow_mut()).note_reported_records(start, shown());
+    let unfollowed = finds.unfollowed(shown(), shown_before, scopes, program);
+    (reports.seen.borrow_mut()).note_reported_records(start, shown().map(|(_, record)| record));
     if let Some(refusal) = unfollowed {
         return Err(refusal);
     }
@@ -4981,6 +4981,7 @@ fn tblastx_query_scopes(
         .with_finds_kept(!subject_records && xml && !outfmts_have_both_spans(outfmts()))
         .with_batch_keys(!subject_records && outfmts_describe_beside_xml(outfmts()))
         .with_record_finds(subject_records, outfmts_look_records_up(outfmts()), false)
+        .with_held_reports(outfmts().any(crate::report::db_subject::FormatThrow::is_xml2))
         .with_queries_as_found(args.strategy.is_none() && outfmts_write_found_queries(outfmts()))
     })
 }

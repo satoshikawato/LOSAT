@@ -1990,9 +1990,16 @@ impl SubjectFound {
             return Ok(());
         };
         // The finds were resolved before the first batch's search.
-        let lists = batch_results.iter().flat_map(|hitlist| hitlist.lists());
-        let shown = lists.filter_map(|list| u32::try_from(list.oid).ok());
-        if let Some(refusal) = self.finds.unfollowed(shown, |_| false, "TBLASTN") {
+        let shown = range
+            .clone()
+            .zip(batch_results)
+            .flat_map(|(query, hitlist)| {
+                let records =
+                    (hitlist.lists().iter()).filter_map(|list| u32::try_from(list.oid).ok());
+                records.map(move |record| (query, record))
+            });
+        let unfollowed = (self.finds).unfollowed(shown, |_| false, scopes, "TBLASTN");
+        if let Some(refusal) = unfollowed {
             return Err(refusal);
         }
         // The archive's finds are those that `resolve_subject_finds` decided, which this check does

@@ -11554,7 +11554,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
         );
         resolved.is_ok_and(|finds| {
             let before = |record: u32| shown_before && record == 4;
-            finds.unfollowed([], before, "BLASTN").is_none()
+            (finds.unfollowed([], before, &scopes, "BLASTN")).is_none()
         })
     };
     let refused = |ids: &str, batches: &[&str], masked: &[usize], shown: bool| {
@@ -11934,10 +11934,10 @@ fn a_record_that_no_report_looks_up_is_followed_unshown_where_an_info_has_two_ty
         )
         .unwrap();
         assert_eq!(finds.finds().is_empty(), follows);
-        assert!(finds.unfollowed([3], |_| false, "BLASTN").is_none());
-        let shown = finds.unfollowed([4], |_| false, "BLASTN");
+        assert!((finds.unfollowed([(0, 3)], |_| false, &scopes, "BLASTN")).is_none());
+        let shown = finds.unfollowed([(0, 4)], |_| false, &scopes, "BLASTN");
         assert_eq!(shown.is_none(), follows);
-        let before = finds.unfollowed([], |record| record == 4, "BLASTN");
+        let before = finds.unfollowed([], |record| record == 4, &scopes, "BLASTN");
         assert_eq!(before.is_none(), follows);
     }
 }

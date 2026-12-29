@@ -5892,19 +5892,51 @@ fn finish_record_hit_lists(
     }
 }
 
-/// The pairs of a query and a `-subject` record of `hit_lists` as the reports show them
-/// ([`finish_record_hit_lists`]), for the scope's questions before the reports: the lists without
-/// their edit scripts.
-fn finished_record_pairs(
-    hit_lists: &[Option<BlastnHitList>],
-    query_lengths: &[usize],
-    args: &BlastnArgs,
-) -> Vec<Option<BlastnHitList>> {
-    let mut hit_lists: Vec<_> = (hit_lists.iter())
-        .map(|list| list.as_ref().map(BlastnHitList::without_scripts))
-        .collect();
-    finish_record_hit_lists(&mut hit_lists, query_lengths, args);
-    hit_lists
+/// The pairs of a query and a `-subject` record of a batch's hit lists as the reports show them
+/// ([`finish_record_hit_lists`]), for the scope's questions before the reports: the records alone,
+/// each query's list finished in a copy (without edit scripts) of its own.
+struct FinishedPairs {
+    /// The subject index of the record of each pair, by query and in the reports' order.
+    records: Vec<u32>,
+    /// The end in `records` of each query's.
+    ends: Vec<usize>,
+    /// The Seq-aligns of the pairs (`database::seq_aligns_of`).
+    seq_aligns: usize,
+}
+
+impl FinishedPairs {
+    fn of(hit_lists: &[Option<BlastnHitList>], query_lengths: &[usize], args: &BlastnArgs) -> Self {
+        let mut pairs = Self {
+            records: Vec::new(),
+            ends: Vec::with_capacity(hit_lists.len()),
+            seq_aligns: 0,
+        };
+        for (q_idx, hit_list) in hit_lists.iter().enumerate() {
+            let finished = &mut [hit_list.as_ref().map(BlastnHitList::without_scripts)];
+            let lengths = query_lengths.get(q_idx..).unwrap_or_default();
+            finish_record_hit_lists(finished, lengths, args);
+            let lists = database::seq_align_lists(finished);
+            let records = lists.filter_map(|hsp_list| Some(hsp_list.hsps.first()?.s_idx));
+            pairs.records.extend(records);
+            pairs.ends.push(pairs.records.len());
+            pairs.seq_aligns += database::seq_aligns_of(finished, !args.ungapped);
+        }
+        pairs
+    }
+
+    /// The records of the batch's query `q_idx`.
+    fn of_query(&self, q_idx: usize) -> &[u32] {
+        let start = q_idx.checked_sub(1).map_or(0, |before| self.ends[before]);
+        &self.records[start..self.ends[q_idx]]
+    }
+
+    /// Each pair: the query, the batch's first being `start`, and the record.
+    fn pairs(&self, start: usize) -> impl Iterator<Item = (usize, u32)> + '_ {
+        (0..self.ends.len()).flat_map(move |q_idx| {
+            let records = self.of_query(q_idx).iter();
+            records.map(move |&record| (start + q_idx, record))
+        })
+    }
 }
 
 fn post_process_hits_and_write(
@@ -9697,6 +9729,9 @@ fn blastn_query_scopes(
                     && (formats.iter())
                         .all(|format| matches!(format, BlastnOutputFormat::Pairwise(_))),
             )
+            .with_held_reports(
+                (formats.iter()).any(|format| matches!(format, BlastnOutputFormat::Xml2(_))),
+            )
             .with_finds_kept(
                 !subject_records
                     && formats
@@ -9900,20 +9935,18 @@ fn tell_batch_reports(
         return Ok(Vec::new());
     };
     let records = matches!(source, SubjectSource::Prepared(_));
-    let mut hit_lists = std::borrow::Cow::Borrowed(hit_lists);
-    if records {
-        hit_lists = finished_record_pairs(&hit_lists, lengths, args).into();
-    }
-    let subjects = |hit_list: &Option<BlastnHitList>| {
-        let lists = database::seq_align_lists(std::slice::from_ref(hit_list));
-        lists
-            .filter_map(|list| match records {
-                true => list.hsps.first().map(|hsp| hsp.s_idx),
-                false => Some(list.oid),
-            })
-            .collect()
+    let finished = records.then(|| FinishedPairs::of(hit_lists, lengths, args));
+    let subjects = |q_idx: usize| match &finished {
+        Some(pairs) => pairs.of_query(q_idx).to_vec(),
+        None => {
+            let lists = database::seq_align_lists(&hit_lists[q_idx..=q_idx]);
+            lists.map(|list| list.oid).collect()
+        }
     };
-    let queries = (hit_lists.iter().enumerate()).map(|(at, list)| (start + at, subjects(list)));
+    let seq_aligns = match &finished {
+        Some(pairs) => pairs.seq_aligns,
+        None => database::seq_aligns_of(hit_lists, !args.ungapped),
+    };
     let lines = ToldLines {
         descriptions: args.report_counts.num_descriptions,
         alignments: args.report_counts.num_alignments,
@@ -9921,8 +9954,9 @@ fn tell_batch_reports(
     };
     let prefetch = (
         crate::algorithm::common::database::prefetch_seqs_limit(),
-        database::seq_aligns_of(&hit_lists, !args.ungapped),
+        seq_aligns,
     );
+    let queries = (0..hit_lists.len()).map(|q_idx| (start + q_idx, subjects(q_idx)));
     let told = scopes.told_results(queries, (!records).then_some(titles), lines, prefetch);
     scopes.tell_reports(asks, &[told])
 }
@@ -10557,8 +10591,8 @@ fn resolve_subject_finds<'r>(
 /// records that NCBI's scope finds as a query with other contents (`finds`, their parsed records
 /// `parsed`; line RG-XT item X7-6), noting the found queries' Bioseqs in `query_bioseqs` where the
 /// run's reports write them (`report::query_bioseq::check` with `Named::Record`), as the check of
-/// a database's reported sequences (`check_batch_found_queries`) does, in the batch's finished hit
-/// lists (`finish_record_hit_lists`). Each format of the call is
+/// a database's reported sequences (`check_batch_found_queries`) does, in the batch's finished
+/// pairs (`FinishedPairs`). Each format of the call is
 /// judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h): `refusals`,
 /// 1:1 with `output_formats`, fail the call or the format alone.
 #[cold]
@@ -10569,7 +10603,7 @@ fn check_batch_subject_finds(
         &crate::blastinput::query_batch::SubjectFinds,
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     ),
-    batch_hit_lists: &[Option<BlastnHitList>],
+    batch_pairs: &FinishedPairs,
     (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     hits_collected: bool,
     (queries, run_skipped, earlier): (
@@ -10584,18 +10618,12 @@ fn check_batch_subject_finds(
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     program: &str,
 ) -> Result<()> {
-    let shown = || {
-        let lists = batch_hit_lists.iter().flatten().flat_map(|hit_list| {
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            &hit_list.hsplist_array[..count]
-        });
-        lists.filter_map(|hsp_list| Some(hsp_list.hsps.first()?.s_idx))
-    };
     let shown_before = |record: u32| query_bioseqs.may_have_shown(start, record);
-    if let Some(refusal) = finds.unfollowed(shown(), shown_before, program) {
+    let shown = batch_pairs.pairs(start);
+    if let Some(refusal) = finds.unfollowed(shown, shown_before, scopes, program) {
         return Err(refusal);
     }
-    query_bioseqs.note_reported_records(start, shown());
+    query_bioseqs.note_reported_records(start, batch_pairs.records.iter().copied());
     // The archive is checked in a batch without a find too (`check_dusted_archive`).
     if finds.is_empty() && !query_bioseqs.dusts_several() {
         return Ok(());
@@ -10726,8 +10754,7 @@ fn check_batch_subject_finds(
         }
         check_subject_find_pairs(
             (finds, parsed),
-            batch_hit_lists,
-            start,
+            batch_pairs.pairs(start),
             (&batch_queries, &hsps, &run),
             query_bioseqs,
             program,
@@ -10748,8 +10775,7 @@ fn check_subject_find_pairs(
         &crate::blastinput::query_batch::SubjectFinds,
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     ),
-    batch_hit_lists: &[Option<BlastnHitList>],
-    start: usize,
+    batch_pairs: impl Iterator<Item = (usize, u32)>,
     (batch_queries, hsps, run): (
         &crate::blastinput::query_batch::BatchQueries<'_>,
         &crate::report::query_bioseq::ReportedHsps<'_>,
@@ -10758,31 +10784,22 @@ fn check_subject_find_pairs(
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     program: &str,
 ) -> Result<()> {
-    for (q_idx, hit_list) in batch_hit_lists.iter().enumerate() {
-        let Some(hit_list) = hit_list else {
+    for (query, record) in batch_pairs {
+        let (Some(named), Some(Some(subject))) =
+            (finds.check_name(record), parsed.get(record as usize))
+        else {
             continue;
         };
-        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        for hsp_list in &hit_list.hsplist_array[..count] {
-            let Some(s_idx) = hsp_list.hsps.first().map(|hsp| hsp.s_idx) else {
-                continue;
-            };
-            let (Some(named), Some(Some(subject))) =
-                (finds.check_name(s_idx), parsed.get(s_idx as usize))
-            else {
-                continue;
-            };
-            crate::report::query_bioseq::check(
-                query_bioseqs,
-                subject,
-                named,
-                (start + q_idx, s_idx),
-                hsps,
-                batch_queries,
-                run,
-                program,
-            )?;
-        }
+        crate::report::query_bioseq::check(
+            query_bioseqs,
+            subject,
+            named,
+            (query, record),
+            hsps,
+            batch_queries,
+            run,
+            program,
+        )?;
     }
     Ok(())
 }
@@ -11124,10 +11141,10 @@ impl SubjectFindRun {
             (Some(scopes), Some(parsed)) => {
                 // The pairs that the reports show, whose lookups the scope keeps for the later
                 // batches (`QueryScopes::record_find_to_keep`).
-                let hit_lists = finished_record_pairs(batch_hit_lists, batch_lengths.0, args);
+                let pairs = FinishedPairs::of(batch_hit_lists, batch_lengths.0, args);
                 check_batch_subject_finds(
                     (&self.finds, parsed),
-                    &hit_lists,
+                    &pairs,
                     (output_formats, refusals),
                     hits_collected,
                     (queries, run_skipped, kept_before(kept, &self.taken, start)),

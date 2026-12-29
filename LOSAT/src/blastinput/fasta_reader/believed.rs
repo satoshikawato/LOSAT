@@ -39,7 +39,7 @@ use crate::writedb::fasta_source::reader::ReaderWarning;
 pub(crate) struct ReadMarks(u8);
 
 impl ReadMarks {
-    const UNTITLED: u8 = 1;
+    const NO_TITLE: u8 = 1;
     const FOUND: u8 = 2;
 
     fn with(self, mark: u8, holds: bool) -> Self {
@@ -49,14 +49,13 @@ impl ReadMarks {
         })
     }
 
-    /// Whether NCBI makes the title of the record from the source of its Bioseq
-    /// ([`BelievedIds::is_untitled`]), as it does where the defline has none.
-    pub(crate) fn untitled(self) -> bool {
-        self.0 & Self::UNTITLED != 0
+    /// Whether the defline has no title.
+    fn no_title(self) -> bool {
+        self.0 & Self::NO_TITLE != 0
     }
 
-    pub(crate) fn with_untitled(self, untitled: bool) -> Self {
-        self.with(Self::UNTITLED, untitled)
+    pub(crate) fn with_no_title(self, none: bool) -> Self {
+        self.with(Self::NO_TITLE, none)
     }
 
     /// Whether NCBI's scope finds a record that a reader of the other role read before it for the ids,
@@ -191,6 +190,12 @@ impl BelievedIds {
     pub(crate) fn is_untitled(&self, title: &[u8]) -> bool {
         use crate::report::defline::{bioseq_facts, bioseq_title_from_source};
         bioseq_title_from_source(title, || bioseq_facts(&self.ids))
+    }
+
+    /// [`Self::is_untitled`] of the record's own title, by what its reader noted: no other title is
+    /// made from the source.
+    pub(crate) fn is_read_untitled(&self) -> bool {
+        self.marks.no_title() && self.is_untitled(b"")
     }
 
     /// `CAlignFormatUtil::GetSeqIdString` of `ids` with `true`: the id of `Query=` and of the XML query.

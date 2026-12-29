@@ -3281,7 +3281,7 @@ fn a_records_find_may_be_of_any_batch_before_the_later_querys() {
         .unwrap();
         assert_eq!(resolved.finds(), [0]);
         assert_eq!(
-            resolved.unfollowed([0], |_| false, "BLASTP").is_some(),
+            (resolved.unfollowed([(0, 0)], |_| false, &scopes, "BLASTP")).is_some(),
             unshown
         );
     }
@@ -3292,8 +3292,9 @@ fn a_records_find_may_be_of_any_batch_before_the_later_querys() {
 // reports before showed it.
 #[test]
 fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
-    use super::SubjectFinds;
+    use super::{QueryScopeSpan, QueryScopes, SubjectFinds};
     let name = &parsed_records(b">gb|KCW91010.1| s\nMK\n")[0];
+    let scopes = &QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
     let refuses = |shown: &[u32], before: &[u32]| {
         let finds = SubjectFinds {
             finds: vec![1, 3],
@@ -3301,14 +3302,15 @@ fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
             unshown: vec![3],
             ..SubjectFinds::default()
         };
-        let shown = shown.iter().copied();
-        (finds.unfollowed(shown, |record| before.contains(&record), "BLASTN")).is_some()
+        let shown = shown.iter().map(|&record| (0, record));
+        let before = |record| before.contains(&record);
+        (finds.unfollowed(shown, before, scopes, "BLASTN")).is_some()
     };
     assert!(!refuses(&[0, 1], &[1]));
     assert!(refuses(&[0, 1, 3], &[]));
     assert!(refuses(&[], &[3]));
     let none = SubjectFinds::default();
-    assert!(none.unfollowed([0], |_| true, "BLASTN").is_none());
+    assert!((none.unfollowed([(0, 0)], |_| true, scopes, "BLASTN")).is_none());
     // A call of one record of the set (deltablast's round 1) refuses it alike.
     let set = SubjectFinds {
         finds: vec![1, 3],
@@ -3319,7 +3321,7 @@ fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
     for (record, refused) in [(1, false), (3, true)] {
         let one = set.of_one(record);
         assert_eq!(one.finds(), [0]);
-        let refusal = one.unfollowed([0], |_| false, "DELTABLAST");
+        let refusal = one.unfollowed([(0, 0)], |_| false, scopes, "DELTABLAST");
         assert_eq!(refusal.is_some(), refused);
     }
 }

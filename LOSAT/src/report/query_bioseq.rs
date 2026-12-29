@@ -3737,6 +3737,17 @@ impl FoundWriters<'_> {
         matches!(self.program, Program::Blastp | Program::Blastn)
     }
 
+    /// Whether the call's pairwise report or a query-anchored format of it does not write a
+    /// `-subject` record that the scope finds as a query by its Seq-align id
+    /// ([`Self::pairwise_reads_subject_finds`], [`Self::finds_of`]).
+    pub(crate) fn refuses_subject_finds(&self) -> bool {
+        let rows = self.pairwise_reads_subject_finds();
+        self.writers.iter().any(|writer| {
+            matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
+                && !(rows && self.finds_of(writer) != WrittenFinds::Refused)
+        })
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// Whether the call's pairwise report (outfmt 0, also with `-html` and `-show_gis`) or
     /// query-anchored formats (outfmt 1 to 4, whose description tables are the pairwise
@@ -5586,6 +5597,9 @@ pub(crate) fn check(
         });
     if matches!(named, Named::Record(_)) {
         scopes.refuse_unfollowed_record(found)?;
+        if (run.writers).is_some_and(FoundWriters::refuses_subject_finds) {
+            return Err(named.generated_refusal(subject, program, ""));
+        }
     }
     // A database sequence's id that BLASTN's DUST resolved to a query before the first report
     // (`QueryScopes::dust_bound`), whichever queries hold it: that query, where no report beside

@@ -289,9 +289,6 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
                 let (subject, length) = subjects.hit(Some(q_idx), s_idx, program)?;
-                // The rows of a sequence whose Bioseq the scope finds as a query read that
-                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
-                let found = xml.subjects.found(q_idx, s_idx);
                 let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.
@@ -310,7 +307,20 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                 )?;
                 sink.hit(&hit, |hsps| {
                     let q_offset = xml.query_records.record(q_idx).map_or(0, |r| r.offset);
-                    for hsp in lists[range].iter().flat_map(|hsp_list| &hsp_list.hsps) {
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+                    // Each HSP's rows are read by its own Seq-align's ids. The rows of a sequence
+                    // whose Bioseq the scope finds as a query read that query's letters
+                    // (`XmlSubjects::found`), asked for each list of the `Hit`: a later list can
+                    // be another subject's (`hit_ranges`).
+                    let found_and_hsps = lists[range].iter().flat_map(|hsp_list| {
+                        let found = hsp_list
+                            .hsps
+                            .first()
+                            .and_then(|hsp| xml.subjects.found(q_idx, hsp.s_idx as usize));
+                        hsp_list.hsps.iter().map(move |hsp| (found, hsp))
+                    });
+                    for (found, hsp) in found_and_hsps {
                         let identities = read_num_ident(hsp.num_ident as i64, None);
                         if hsps.unaligned([XmlHsp::unaligned(
                             hsp.raw_score,

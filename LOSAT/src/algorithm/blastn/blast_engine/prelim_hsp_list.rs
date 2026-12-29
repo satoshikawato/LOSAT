@@ -36,10 +36,9 @@ use super::{
 };
 use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
 use crate::utils::xahead::{with_blocking_helpers, Ahead};
-use std::sync::atomic::AtomicU64;
 
 /// The HSP list of one subject chunk of an ungapped (`-ungapped`) search, made from its initial
-/// hits: the hits sorted by score and counted, then the list in the subject's coordinates, sorted
+/// hits: the hits sorted by score, then the list in the subject's coordinates, sorted
 /// by score.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:503,522-526,560-563
@@ -60,7 +59,6 @@ pub(super) fn ungapped_hsp_list(
     ungapped_hits: &mut [UngappedHit],
     query_contexts: &[QueryContext],
     chunk: &SubjectChunk,
-    good_init_extends: &AtomicU64,
 ) -> Vec<PrelimHit> {
     // The same sort as the gapped search's (`sort_ungapped_hits_for_gapped`, review 2 S5;
     // `x_sort_chunk_hits`: in place with LOSAT_X_BNSORTINPLACE, else stable with the scratch of
@@ -68,10 +66,6 @@ pub(super) fn ungapped_hsp_list(
     // thread's arena). The order is `sort_by`'s with the comparator. LOSAT_X_QGROUPPAR is not used
     // for an ungapped search.
     x_sort_chunk_hits(ungapped_hits);
-    good_init_extends.fetch_add(
-        ungapped_hits.len() as u64,
-        std::sync::atomic::Ordering::Relaxed,
-    );
     let mut chunk_prelim_hits: Vec<PrelimHit> = ungapped_hits
         .iter()
         .map(|uh| {
@@ -131,7 +125,7 @@ fn x_enough_queries(
 }
 
 /// The initial hits of one subject chunk of a gapped search, sorted by score for the gapped loop
-/// or grouped by query for its query group tasks, and counted: returns `(x_census, x_order,
+/// or grouped by query for its query group tasks: returns `(x_census, x_order,
 /// x_asks, total_ungapped)`, where `x_census` (the hits of each query with hits,
 /// `x_qgroup_par::Census`) is `Some` when the hits are counted by query (`x_per_query` is
 /// `FromStart`, or `WhenIdle` and a thread was idle while the hits were numbered,
@@ -144,15 +138,14 @@ fn x_enough_queries(
 /// chunk task).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1692
-/// The end of NCBI's word finder (`BlastNaWordFinder`): the hits counted, then sorted. No NCBI
-/// counterpart for the query groups (scheduling only).
+/// The end of NCBI's word finder (`BlastNaWordFinder`): the hits sorted, after they are counted
+/// (`prelim_subject::chunk_hsp_list`). No NCBI counterpart for the query groups (scheduling only).
 pub(super) fn sort_ungapped_hits_for_gapped(
     ungapped_hits: &mut [UngappedHit],
     query_contexts: &[QueryContext],
     x_per_query: PerQuery,
     x_ahead_window: Option<usize>,
     queries: &[FastaRecord],
-    good_init_extends: &AtomicU64,
 ) -> (Option<x_qgroup_par::Census>, Option<Vec<u32>>, bool, usize) {
     // ============================================================
     // NCBI ARCHITECTURE: Batch process ungapped hits in score order
@@ -213,11 +206,7 @@ pub(super) fn sort_ungapped_hits_for_gapped(
         }
     }
 
-    let total_ungapped = ungapped_hits.len();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1689
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:106-112
-    good_init_extends.fetch_add(total_ungapped as u64, std::sync::atomic::Ordering::Relaxed);
-    (x_census, x_order, x_asks && !x_came, total_ungapped)
+    (x_census, x_order, x_asks && !x_came, ungapped_hits.len())
 }
 
 /// What the gapped preliminary loop of one subject chunk (`gapped_score_list`) and one hit's

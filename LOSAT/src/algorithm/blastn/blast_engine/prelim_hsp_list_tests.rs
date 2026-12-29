@@ -6,7 +6,7 @@ use super::super::{
 use super::x_ask::cut_at::CutAt;
 use super::*;
 use crate::utils::threading::{with_search_pool, SearchPool};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Where the chunk of these tests starts in its subject.
 const CHUNK_OFFSET: usize = 64;
@@ -432,7 +432,6 @@ fn a_dominant_query_keeps_the_owner_loop_from_two_windows_of_hits() {
             PerQuery::FromStart,
             window,
             &lists.queries,
-            &AtomicU64::new(0),
         );
         assert!(census.is_some());
         assert_eq!(total, n);

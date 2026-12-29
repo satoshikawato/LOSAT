@@ -449,7 +449,7 @@ impl FastaRecord {
     /// (`UncutSource::own_like`) its own ids.
     pub(crate) fn own_bioseq_ids(&self) -> Option<&believed::BelievedIds> {
         match self.source.as_deref()?.own_like() {
-            RecordParts::ALL => self.seq_loc_believed(),
+            like if RecordParts::ALL.within(like) => self.seq_loc_believed(),
             _ => self.believed(),
         }
     }

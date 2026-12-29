@@ -240,7 +240,7 @@ impl FastaRecord {
     fn own_bioseq_ids(&self) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
         use crate::blastinput::fasta_reader::RecordParts;
         match self.source.as_deref()?.own_like() {
-            RecordParts::ALL => self.seq_loc_believed(),
+            like if RecordParts::ALL.within(like) => self.seq_loc_believed(),
             _ => self.believed(),
         }
     }

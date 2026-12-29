@@ -684,6 +684,54 @@ impl BatchTitles {
             .iter()
             .filter_map(|(&oid, subject)| Some((u32::try_from(oid).ok()?, subject.as_ref())))
     }
+
+    /// Whether the prefetch of the query batch whose hit lists are `batches` (their subjects named
+    /// by ordinal id) stops the run at a Seq-align id whose lookup or Bioseq load fails
+    /// (`shared::batch_prefetch`): the batch's one answer, `shared::batch_stops`, of the subjects
+    /// that its prefetch reads (`ReportedSubjects::prefetch_subjects`).
+    fn stops(
+        &self,
+        database: &BlastxDatabase,
+        batches: &[BatchResults],
+        gapped: bool,
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> bool {
+        !self.parsed.is_empty()
+            && shared::batch_stops(
+                &database.db,
+                batches
+                    .iter()
+                    .flat_map(|batch| batch.queries.iter().flatten())
+                    .filter(|list| super::report::reported(list, gapped))
+                    .filter_map(|list| {
+                        Some(shared::PrefetchSubject::unflipped(
+                            u32::try_from(list.oid).ok()?,
+                            self.parsed.get(&list.oid).map(Arc::as_ref),
+                        ))
+                    }),
+                queries,
+            )
+    }
+
+    /// LOSAT's refusal of the batch where its prefetch, which a later format of the call runs and
+    /// the first does not, stops that format's run alone (`shared::later_stop_refusal`).
+    pub(crate) fn refuse_later_stop(
+        &self,
+        database: &BlastxDatabase,
+        batches: &[BatchResults],
+        gapped: bool,
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> Result<()> {
+        if !self.stops(database, batches, gapped, queries) {
+            return Ok(());
+        }
+        Err(shared::later_stop_refusal(
+            self.parsed_subjects()
+                .map(|(ordinal, subject)| (ordinal, Some(subject))),
+            |ordinal| database.db.oid(ordinal),
+            database.program,
+        ))
+    }
 }
 
 /// The records of the holders that the reports of a batch write for its subjects
@@ -1059,6 +1107,10 @@ impl ReportedSubjects {
         holder_tables: shared::HolderTables,
         prefetch_queries: &shared::PrefetchQueries<'_>,
     ) -> Result<Self> {
+        // A batch whose prefetch stops the run (`BatchTitles::stops`) stops it before any of its
+        // reports: none of their checks and reads is made.
+        let reports = !(prefetched && titles.stops(database, batches, gapped, prefetch_queries));
+        let scope = std::cell::OnceCell::new();
         let BatchTitles {
             listed,
             parsed,
@@ -1067,27 +1119,6 @@ impl ReportedSubjects {
             utf8: _,
             held,
         } = titles;
-        // A batch whose prefetch looks up a Seq-align id whose lookup or Bioseq load fails stops
-        // the run there (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`,
-        // of the subjects that its prefetch reads, `prefetch_subjects`), before any of its
-        // reports: none of their checks and reads is made.
-        let scope = std::cell::OnceCell::new();
-        let reports = !(prefetched
-            && !parsed.is_empty()
-            && shared::batch_stops(
-                &database.db,
-                batches
-                    .iter()
-                    .flat_map(|batch| batch.queries.iter().flatten())
-                    .filter(|list| super::report::reported(list, gapped))
-                    .filter_map(|list| {
-                        Some(shared::PrefetchSubject::unflipped(
-                            u32::try_from(list.oid).ok()?,
-                            parsed.get(&list.oid).map(Arc::as_ref),
-                        ))
-                    }),
-                prefetch_queries,
-            ));
         // The subjects that no report reads (`cut_to_shown`), but where a report takes every list.
         let mut past_cut = cut_to_shown(database, batches, &parsed, cut, reports)?;
         if every_list {
@@ -1285,20 +1316,33 @@ impl ReportedSubjects {
             if let Some(written) = written {
                 let (subject, load) = (written.record, written.load);
                 // A query of the batch's scope takes the subject's place
-                // (`ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`).
-                let seen_by_scope = written.seen_by_scope(
+                // (`ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`),
+                // nor where some format's scope may not hold that query (`HitLoads::scopes_apart`),
+                // whose report reads the subject itself: a hidden subject without a Bioseq of its
+                // own (`scope_finds_none`), which no check below refuses, is written apart from the
+                // query's record. (One whose lookup gives another sequence first is not hidden
+                // here: `refuse_ids_of_queries` refuses the find of an earlier batch's query.)
+                let hidden = written.seen_by_scope(
                     parsed[&oid]
                         .hidden_by_query(|keys| prefetch_queries.surely_finds(keys, &scope)),
                 );
+                let apart = loads.scopes_apart();
+                if apart && hidden && subject.empty_handle() {
+                    let oid = database.db.oid(ordinal);
+                    return Err(shared::found_apart_refusal(oid, subject, database.program));
+                }
+                let seen_by_scope = hidden && !apart;
                 // Asked of the reported subject and its own load, whose sequence may be the holder
                 // that is written.
                 if reports && (read_here && reads || prefetched) {
-                    // A load that would succeed is left out too where the scope finds a query.
+                    // A load that would succeed is left out too where the scope finds a query (every
+                    // format's scope: `apart`).
                     let found = || {
                         let keys = parsed[&oid].reported_keys();
                         prefetch_queries.surely_finds(keys, &scope)
                     };
-                    let titles = database.db.replaced_titles() && database.db.other_given();
+                    let titles =
+                        !apart && database.db.replaced_titles() && database.db.other_given();
                     shared::check_loaded_title(
                         &database.db,
                         &parsed[&oid],

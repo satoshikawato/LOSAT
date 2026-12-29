@@ -839,6 +839,8 @@ fn the_run_prefetch_answers_at_its_own_limit() {
         assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");
         assert_eq!(seq_aligns.off(0), !int_max, "{limit:?}");
         assert_eq!(seq_aligns.off(usize::MAX), !int_max, "{limit:?}");
+        // The walk of the reports' loads takes the prefetch of the format that reads the subjects.
+        assert_eq!(seq_aligns.loads_run(3), limit.is_none() || int_max);
     }
     // The record of the batches before a batch's prefetch walks them at the run's limit too
     // (`RunPrefetch::loaded_before`; review 6, R6-N1): a batch of 3 Seq-aligns (of no query

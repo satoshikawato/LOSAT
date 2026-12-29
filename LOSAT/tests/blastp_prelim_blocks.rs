@@ -1298,9 +1298,50 @@ fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
     }
 }
 
+/// A `blastp -db` run in batches of one query whose files end at `limit` bytes: its exit status,
+/// standard error and standard output, and the files that it left in `directory`, which it has
+/// for itself.
+#[cfg(target_os = "linux")]
+fn run_at_size_limit(
+    directory: &Path,
+    limit: u32,
+    query: &Path,
+    databases: &str,
+    vars: &[(&str, &str)],
+    extra: &[&str],
+) -> (Option<i32>, String, Vec<u8>, Files) {
+    std::fs::create_dir(directory).unwrap();
+    let output = Command::new("prlimit")
+        .arg(format!("--fsize={limit}"))
+        .args(["sh", "-c", "trap '' XFSZ; exec \"$@\"", "sh"])
+        .args([env!("CARGO_BIN_EXE_losat"), "blastp", "-query"])
+        .arg(query)
+        .args(["-db", databases, "-evalue", "0.001"])
+        .args(["-num_threads", "1"])
+        .args(extra)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("BATCH_SIZE", "1")
+        .envs(vars.iter().copied())
+        .output()
+        .expect("run LOSAT");
+    let mut files: Files = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            (name, std::fs::read(entry.path()).unwrap())
+        })
+        .collect();
+    files.sort();
+    std::fs::remove_dir_all(directory).unwrap();
+    let posts = String::from_utf8(output.stderr).unwrap();
+    (output.status.code(), posts, output.stdout, files)
+}
+
 /// A failed write that the search goes on after (a file at its size limit), then a block that
 /// LOSAT refuses: the run ends as the failed write that the search of all queries ends with
-/// (review 14 of #2201, L1), "BLAST failed to write output" and exit status 6.
+/// (review 14 of #2201, L1), "BLAST failed to write output" and exit status 6. The strategy file's
+/// first request fails at its `Close` alone, whose posts are made again too.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_block_that_refuses_after_a_failed_write_ends_the_run_as_that_write() {
@@ -1308,55 +1349,94 @@ fn a_block_that_refuses_after_a_failed_write_ends_the_run_as_that_write() {
     let directory = input.dir.join("out");
     let (out, strategy) = (directory.join("report"), directory.join("strategy.asn"));
     let (out, strategy) = (out.to_str().unwrap(), strategy.to_str().unwrap());
-    for (outfmt, options) in [
-        ("15", ["-out", out]),
-        ("16", ["-out", out]),
-        ("5", ["-out", out]),
-        ("13", ["-out", out]),
-        ("1", ["-export_search_strategy", strategy]),
+    let m1 = (input.short.clone(), input.databases.as_str(), None);
+    // Outfmt 5's scope is the run's, and with input M1 it has the refused lookup in both searches:
+    // the search of all queries refuses that run too (exit status 1). Input M3, whose lookups
+    // `PRE_FETCH_SEQS_LIMIT` cuts at two sequences, is refused by a block alone.
+    let m3 = (
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/psort_qb.faa"),
+        "tests/db_search/ids/psort_h2 tests/db_search/ids/psort_hr",
+        Some(("PRE_FETCH_SEQS_LIMIT", "2")),
+    );
+    // 1,000 bytes: the limit is in the first query's report or request.
+    let (limit, no_limit) = (1000, 1_000_000);
+    for (outfmt, options, input, limit, code) in [
+        ("15", ["-out", out], &m1, limit, 6),
+        ("16", ["-out", out], &m1, limit, 6),
+        ("5", ["-out", out], &m3, limit, 6),
+        // The case before is one of a hand-over: without the limit both write the run.
+        ("5", ["-out", out], &m3, no_limit, 0),
+        // Both searches refuse this run, before a write.
+        ("5", ["-out", out], &m1, limit, 1),
+        ("13", ["-out", out], &m1, limit, 6),
+        ("1", ["-export_search_strategy", strategy], &m1, limit, 6),
     ] {
+        let (query, databases, prefetch) = input;
+        let reach = reach_support::Reach::new("bpprelim-full");
         let run = |vars: &[(&str, &str)]| {
-            std::fs::create_dir(&directory).unwrap();
-            // 1,000 bytes: the limit is the first query's report or request.
-            let mut command = Command::new("prlimit");
-            command
-                .args([
-                    "--fsize=1000",
-                    "sh",
-                    "-c",
-                    "trap '' XFSZ; exec \"$@\"",
-                    "sh",
-                ])
-                .args([env!("CARGO_BIN_EXE_losat"), "blastp", "-query"])
-                .arg(&input.short)
-                .args(["-db", &input.databases, "-evalue", "0.001"])
-                .args(["-num_threads", "1", "-parse_deflines", "-outfmt", outfmt])
-                .args(options)
-                .env("BATCH_SIZE", "1")
-                .envs(vars.iter().copied());
-            let output = command.output().expect("run LOSAT");
-            let mut files: Files = std::fs::read_dir(&directory)
-                .unwrap()
-                .map(|entry| entry.unwrap())
-                .map(|entry| {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    (name, std::fs::read(entry.path()).unwrap())
-                })
-                .collect();
-            files.sort();
-            std::fs::remove_dir_all(&directory).unwrap();
-            let posts = String::from_utf8(output.stderr).unwrap();
-            (output.status.code(), posts, output.stdout, files)
+            let vars: Vec<_> = prefetch.iter().chain(vars).copied().collect();
+            let mut extra = vec!["-parse_deflines", "-outfmt", outfmt];
+            extra.extend(options);
+            run_at_size_limit(&directory, limit, query, databases, &vars, &extra)
         };
         let reference = run(&[SWITCH_OFF]);
-        let blocks = run(&[("LOSAT_X_BPQBLOCK", "1")]);
-        assert_eq!(reference.0, Some(6), "outfmt {outfmt}: {}", reference.1);
-        assert!(reference.1.ends_with("BLAST failed to write output\n"));
+        let blocks = run(&[("LOSAT_X_BPQBLOCK", "1"), reach.var()]);
+        assert_eq!(reference.0, Some(code), "outfmt {outfmt}: {}", reference.1);
+        let failed_write = reference.1.ends_with("BLAST failed to write output\n");
+        assert_eq!(failed_write, code == 6, "outfmt {outfmt}: {}", reference.1);
+        if code == 0 {
+            assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, true));
+        }
         assert_eq!(
             (blocks.0, &blocks.1),
             (reference.0, &reference.1),
             "outfmt {outfmt}"
         );
         assert!(blocks.3 == reference.3, "outfmt {outfmt}: the files differ");
+    }
+}
+
+/// A run that both searches refuse, after a failed write of its blocks: the search of all queries
+/// refuses a title of punctuation before its first request; the blocks have written the request of
+/// the query before by then. What they wrote stays before the error (decision X-98-1), here the
+/// strategy file up to its limit and the posts of its failed `Close`, each once; the error and the
+/// exit status are those of the search of all queries.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write() {
+    let (first, second) = (random_letters(1, 200), random_letters(2, 200));
+    let queries = format!(">q0\n{first}\n>q1\n{second}\n");
+    let (query, dir) = queries_of("bothrefuse", &queries);
+    let (fasta, database) = (dir.join("punct.faa"), dir.join("punct"));
+    std::fs::write(&fasta, format!(">s0\n{first}\n>, ,\n{second}\n")).unwrap();
+    let made = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .args(["makeblastdb", "-dbtype", "prot", "-in"])
+        .arg(&fasta)
+        .arg("-out")
+        .arg(&database)
+        .output()
+        .expect("run losat makeblastdb");
+    assert!(made.status.success());
+    let directory = dir.join("out");
+    let strategy = directory.join("strategy.asn");
+    let extra = ["-export_search_strategy", strategy.to_str().unwrap()];
+    for outfmt in ["0", "6"] {
+        let extra = [&["-outfmt", outfmt][..], &extra].concat();
+        let run = |vars| {
+            let database = database.to_str().unwrap();
+            run_at_size_limit(&directory, 100, &query, database, &[vars], &extra)
+        };
+        let (reference, blocks) = (run(SWITCH_OFF), run(("LOSAT_X_BPQBLOCK", "1")));
+        assert_eq!((reference.0, blocks.0), (Some(1), Some(1)), "{}", blocks.1);
+        assert!(
+            reference.1.contains("title of punctuation"),
+            "{}",
+            reference.1
+        );
+        assert_eq!(reference.1.lines().count(), 1, "{}", reference.1);
+        let posts = blocks.1.strip_suffix(&reference.1).expect("the refusal");
+        assert_eq!(posts.lines().count(), 4, "outfmt {outfmt}: {posts}");
+        assert!(posts.contains("Cannot close serializing output stream"));
+        assert_eq!(blocks.3[0].1.len(), 100, "outfmt {outfmt}");
     }
 }

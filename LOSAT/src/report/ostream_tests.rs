@@ -3174,10 +3174,10 @@ fn a_strategys_pieces_into_macos_file_buffer_are_written_as_the_report_stream_wr
     }
 }
 
-// BLASTP's hand-over (`algorithm::blastp` `x_hand_over`): a report written again from a mark leaves
-// out the bytes that the stream took before, wherever they end (inside an insertion too), also
-// with flushes between; the device gets the whole report once, and the count of the bytes still to
-// be left out names a report that ends early.
+// BLASTP's hand-over (`algorithm::blastp` `x_hand_over`): a report written again from a mark goes
+// to the device from where the stream wrote before, wherever that is (inside an insertion too), also
+// with flushes between; the device gets the whole report once. What the stream held is dropped, and
+// a report that ends before what the device took says so.
 #[test]
 fn a_report_written_again_leaves_out_the_bytes_written_before() {
     use std::io::Write;
@@ -3210,26 +3210,24 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
             stream.write_all(part).unwrap();
         }
         handle.ncbi_flush().unwrap();
-        handle.leave_out(mark);
+        handle.restart(mark);
         for (at, piece) in pieces.iter().enumerate() {
             stream.write_all(piece).unwrap();
             if at % 2 == 0 {
                 handle.ncbi_flush().unwrap();
             }
         }
-        assert_eq!(
-            handle.end_leaving_out().unwrap(),
-            0,
-            "{before} bytes before"
-        );
+        assert_eq!(handle.end_mark().unwrap(), 0, "{before} bytes before");
         stream.write_all(b"end").unwrap();
         // A report that ends before what was written.
         let mark = handle.written_mark();
         stream.write_all(b"twelve bytes").unwrap();
-        handle.leave_out(mark);
+        handle.ncbi_flush().unwrap();
+        stream.write_all(b" held").unwrap();
+        handle.restart(mark);
         stream.write_all(b"twelve").unwrap();
-        assert_eq!(handle.end_leaving_out().unwrap(), 6);
-        assert!(!handle.failed());
+        assert_eq!(handle.end_mark().unwrap(), 6);
+        assert!(!stream.failed());
         assert!(stream.end(Ok(())).is_ok());
         assert!(
             *lock(&taken) == [b"prolog\n", &whole[..], b"endtwelve bytes"].concat(),
@@ -3238,9 +3236,9 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
     }
 }
 
-// A release build's comparison (`WrittenBytes::drop_kept`): where the report written again has
-// another byte than the one before, the insertion that ends the bytes left out fails and so does
-// every later one, and the device is given nothing after those bytes.
+// Where the report written again has another byte than the one before among those that the device
+// took, the write that ends them (or the report's end, where the stream still holds them) fails and
+// so does every later insertion, and the device is given nothing after those bytes.
 #[test]
 fn a_report_written_again_with_another_byte_writes_nothing_after_it() {
     use std::io::Write;
@@ -3264,22 +3262,18 @@ fn a_report_written_again_with_another_byte_writes_nothing_after_it() {
             for part in whole[..before].chunks(1300) {
                 stream.write_all(part).unwrap();
             }
-            handle.leave_out(mark);
-            lock(&handle.0).leaving.as_mut().unwrap().drop_kept();
+            handle.ncbi_flush().unwrap();
+            handle.restart(mark);
             let mut again = whole.clone();
             again[other] ^= 1;
-            let mut end = 0;
-            for part in again.chunks(700) {
-                end += part.len();
-                let result = stream.write_all(part);
-                assert_eq!(result.is_err(), end >= before, "{before} {other} at {end}");
-            }
-            assert!(stream.write_all(b"").is_ok());
-            assert!(handle.ncbi_flush().is_ok());
-            let error = handle.end_leaving_out().unwrap_err();
+            let results = again.chunks(700).map(|part| stream.write_all(part));
+            // The stream writes whole blocks: the last ones of 18,000 bytes are held to the end.
+            assert_eq!(results.last().unwrap().is_err(), before < 18_000);
+            let error = handle.end_mark().unwrap_err();
             assert_eq!(error.to_string(), crate::report::left_out::DIFFERS);
             assert!(stream.write_all(b"more").is_err());
-            assert!(stream.finish(Err(error.into())).is_err());
+            let ended = stream.finish(Err(error.into()));
+            assert!(ended.is_err());
             drop((stream, handle));
             assert!(
                 *lock(&taken) == [b"prolog\n", &whole[..before]].concat(),

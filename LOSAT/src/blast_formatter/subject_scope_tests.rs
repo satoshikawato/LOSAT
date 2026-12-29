@@ -21,6 +21,11 @@ fn bioseq_set(ids: &[&str]) -> Value {
             )
         })
         .collect();
+    set_of(&seqs)
+}
+
+/// A Bioseq-set of the entries `seqs` in ASN.1 text.
+fn set_of(seqs: &[String]) -> Value {
     let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
     assert!(posts.is_empty(), "{posts:?}");
@@ -274,29 +279,38 @@ fn a_title_made_of_annotations_binds_the_ids_not_asked_before() {
         if asked_before {
             assert_eq!(scope.look(&request, &gb, Read::Handle), one(0));
         }
-        scope.title(&request, TitleSource::Subject(1));
+        scope.title(&request, TitleSource::Subject(1), true);
         // The first Bioseq's own id too, where no lookup bound it before.
         assert_eq!(scope.look(&request, &gb, Read::Prefetch), one(found));
-        assert!(!scope.hides_a_find());
+        assert!(!scope.find_unsure());
     }
     // An id that no Bioseq holds, and whose lookup finds another Bioseq than the one of the title,
     // has a handle before its lookup only where an earlier object of the archive made one.
     for first in [true, false] {
         let mut scope = SubjectScope::new(&subjects, all(&subjects), first, None);
-        scope.title(&request, TitleSource::Subject(0));
+        scope.title(&request, TitleSource::Subject(0), true);
         assert_eq!(scope.look(&request, &bare, Read::Prefetch), one(1));
-        assert_eq!(scope.hides_a_find(), !first);
+        assert_eq!(scope.find_unsure(), !first);
     }
-    // A PDB id gives the title without the annotations.
+    // The id of a query location has a handle from the start.
+    let located = Request {
+        locations: &[&bare],
+        ..request
+    };
     let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
-    scope.title(&request, TitleSource::Subject(2));
+    scope.title(&located, TitleSource::Subject(0), true);
+    assert_eq!(scope.look(&located, &bare, Read::Handle), one(0));
+    assert!(!scope.find_unsure());
+    // A PDB id with a chain gives the title without the annotations.
+    let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
+    scope.title(&located, TitleSource::Subject(2), true);
     assert!(scope.titled.is_empty());
 }
 
 // The title of a query Bioseq binds an id of a later query: NCBI's report shows the first of them
-// for the second, which LOSAT refuses. An id that the report asked before keeps its query.
+// for the second. An id that the report asked before keeps its query.
 #[test]
-fn a_title_of_a_query_hides_a_later_query() {
+fn a_title_of_a_query_takes_an_id_of_a_later_query() {
     let set = bioseq_set(&[NAMED, "genbank { accession \"AB000001\" }", REF]);
     let bioseqs = bioseqs(&set);
     let queries = [Some(bioseqs[0]), Some(bioseqs[1])];
@@ -317,9 +331,12 @@ fn a_title_of_a_query_hides_a_later_query() {
             assert_eq!(scope.look(&request, &bare, Read::Handle), Some(None));
         }
         assert_eq!(scope.look(&request, &named, Read::Handle), Some(None));
-        scope.title(&request, TitleSource::Query(0));
+        scope.title(&request, TitleSource::Query(0), true);
         assert_eq!(scope.look(&request, &bare, Read::Handle), Some(None));
-        assert_eq!(scope.hides_a_find(), !asked_before);
+        let taken = (!asked_before).then_some(TitleSource::Query(0));
+        assert_eq!(scope.taken(&bare), taken);
+        assert_eq!(scope.taken(&named), None);
+        assert!(!scope.find_unsure());
     }
 }
 
@@ -332,20 +349,49 @@ fn a_title_can_bind_an_id_of_a_query() {
     let all = bioseqs(&set);
     let meet = |queries: &[usize], subject: usize| {
         let queries: Vec<_> = queries.iter().map(|&at| all[at]).collect();
-        let held = |id: &ParsedSeqId| all[subject].ids().any(|own| own == id);
-        titles_meet(&queries, &[all[subject]], |id| {
-            held(id).then_some(Finds::One(0))
-        })
+        titles_meet(&queries, &[all[subject]], true)
     };
     let changed = bioseq_set(&[&format!("{REF}, {GB_1}")]);
     let other = bioseqs(&changed);
-    let one = |_: &ParsedSeqId| Some(Finds::One(0));
-    assert_eq!(titles_meet(&[all[1]], &other, one), Some(vec![0]));
+    assert_eq!(titles_meet(&[all[1]], &other, true), Some(vec![0]));
     // Equal Bioseqs, no common id, and a subject whose PDB id gives its title.
     assert_eq!(meet(&[1], 1), None);
     assert_eq!(meet(&[0], 1), None);
-    assert_eq!(titles_meet(&[all[1]], &[all[3]], one), None);
+    assert_eq!(titles_meet(&[all[1]], &[all[3]], true), None);
     // The title of `AB000001.1` binds `AB000001` of the other query, not the reverse.
     assert_eq!(meet(&[0, 2], 1), Some(Vec::new()));
     assert_eq!(meet(&[0, 1], 3), None);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4060
+// Which titles ask the annotations, a description line's and a heading's (archives `A1_suffix`,
+// `A2_nt_clone`, `A3_pdb_nochain` and `A4_htgs` of review 1, NCBI BLAST+ 2.17.0, 2026-12-30).
+#[test]
+fn the_title_maker_tells_what_it_asks() {
+    let asks = |id: &str, descr: &str, mol: &str| {
+        let letters = match mol {
+            "aa" => "length 3, seq-data ncbieaa \"MKV\"",
+            _ => "length 4, seq-data iupacna \"ACGT\"",
+        };
+        let descr = match descr {
+            "" => String::new(),
+            descr => format!("descr {{ {descr} }}, "),
+        };
+        let set = set_of(&[format!(
+            "seq {{ id {{ {id} }}, {descr}inst {{ repr raw, mol {mol}, {letters} }} }}"
+        )]);
+        [true, false].map(|description| title_asks(bioseqs(&set)[0], description))
+    };
+    use TitleAsks::{Features, Nothing};
+    let source = "source { org { taxname \"Homo sapiens\" } }";
+    let clone =
+        "source { org { taxname \"Homo sapiens\" }, subtype { { subtype clone, name \"c1\" } } }";
+    assert_eq!(asks(GB_1, "", "aa"), [Features; 2]);
+    assert_eq!(asks(GB_1, "title \"one\"", "aa"), [Nothing; 2]);
+    assert_eq!(asks(CHAIN_A, "", "aa"), [Nothing; 2]);
+    assert_eq!(asks("pdb { mol \"1ABC\" }", "", "aa"), [Features; 2]);
+    assert_eq!(asks(GB_1, clone, "na"), [Nothing; 2]);
+    assert_eq!(asks(GB_1, clone, "aa"), [Features; 2]);
+    let suffixed = format!("title \"one [Homo sapiens]\", {source}");
+    assert_eq!(asks(GB_1, &suffixed, "aa"), [Nothing, Features]);
 }

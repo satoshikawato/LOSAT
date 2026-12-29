@@ -297,7 +297,7 @@ impl QueryNotes<'_> {
                     .extend(key.map(|key| read_as(id, key, written)));
             }
         }
-        let mut ids = query.ids.iter();
+        let ids = query.ids.iter();
         ids.for_each(|id| noted.note_spelling(id, read.repeats));
         if noted.found || noted.found_lines {
             noted.read_ids();

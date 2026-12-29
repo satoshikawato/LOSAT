@@ -8900,8 +8900,9 @@ fn finds_of_writers(
         .map(|batch| batch.split(' ').collect())
         .collect();
     let ids: Vec<&str> = batches.iter().flatten().copied().collect();
-    let fasta: String = (ids.iter())
-        .map(|id| format!(">{} q\nACGTACGT\n", id.trim_start_matches('=')))
+    let titled = ids.iter().enumerate();
+    let fasta: String = titled
+        .map(|(n, id)| format!(">{} q{n}\nACGTACGT\n", id.trim_start_matches('=')))
         .collect();
     let read = parsed_queries(fasta.as_bytes());
     for (id, query) in ids.iter().zip(&read) {
@@ -9055,13 +9056,13 @@ fn reads_by_batch(
             };
             scope.add_record(sequence.bioseq_ids(), mark(letters), "subject");
         }
-        for query in &read {
-            scope.add_record(&query.believed().unwrap().ids, mark(b"ACGTACGT"), "query");
-        }
         scopes = scopes.with_subject_ids(Some(&scope));
         let mut start = 0;
         for batch in batches {
             let queries = &read[start..start + batch.len()];
+            for query in queries {
+                scope.add_record(&query.believed().unwrap().ids, mark(b"ACGTACGT"), "query");
+            }
             scopes
                 .add_batch(queries, &vec![false; queries.len()], start)
                 .unwrap();
@@ -9246,7 +9247,8 @@ fn a_report_of_a_found_record_keeps_and_reads_as_much_in_every_batch() {
                 .collect();
             let read = parsed_queries(fasta.as_bytes());
             let in_first = read.len() - BATCHES;
-            let mut scopes = noting_scopes("BLASTN");
+            // (BLASTN refuses an accession with and without a version.)
+            let mut scopes = noting_scopes("BLASTP");
             let (asked, end) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
             let record = |h: usize| {
                 asked.set(asked.get() + 1);
@@ -9278,7 +9280,7 @@ fn a_report_of_a_found_record_keeps_and_reads_as_much_in_every_batch() {
                     &hsps,
                     &BatchQueries::Shown(&scopes),
                     &run,
-                    "BLASTN",
+                    "BLASTP",
                 );
                 assert!(checked.is_ok(), "{first} {each} {lines:?} {to}");
                 let picks = &seen.first_reports.displays.as_ref().unwrap().read_picks;
@@ -9355,7 +9357,12 @@ fn a_later_calls_first_lookup_reads_on_from_the_call_before() {
         reads.push(asked.get());
         first_reports = seen.take_first_reports();
     }
-    assert!(reads.iter().all(|&asked| asked == reads[0]), "{reads:?}");
+    // The first call reads its two queries for the handles too.
+    assert!(
+        reads[1..].iter().all(|&asked| asked == reads[1]),
+        "{reads:?}"
+    );
+    assert!(reads[0] >= reads[1], "{reads:?}");
 }
 
 // Line RG-XT item qloc-ownid, reviews RVQLQ S1 and RVQLU N2, N5: a query that repeats an earlier

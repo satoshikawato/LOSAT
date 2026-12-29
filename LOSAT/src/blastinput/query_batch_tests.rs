@@ -3894,6 +3894,9 @@ fn run_with_subject(
             scope.add_record(&record.believed().unwrap().ids, Some(mark), role);
         }
     }
+    // A run that finds a record notes its ids, of which none shows another way here.
+    let scopes = batches.query_scopes.take();
+    batches.query_scopes = scopes.map(|scopes| scopes.with_subject_ids(Some(&scope)));
     let parsed = crate::report::db_subject::parsed_records(
         subjects
             .iter()

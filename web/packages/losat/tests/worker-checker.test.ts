@@ -1,7 +1,7 @@
-// WorkerInputChecker (src/infra/reactor/worker-checker.ts): a check of an input in a worker of its own, which is ended on every
-// way out: the verdict, a refusal, each failure and the caller's abort. With fake workers; the worker's side is
-// check-worker.test.ts, and the browsers run the real one (web/app/tests/e2e).
-import { describe, expect, it } from 'vitest';
+// WorkerInputChecker (src/infra/reactor/worker-checker.ts): the checks of inputs in workers that take one after another, and how
+// each worker ends: with each failure and the caller's abort, and without a check that waits. With fake workers; the worker's
+// side is check-worker.test.ts, and the browsers run the real one (web/app/tests/e2e).
+import { afterEach, describe, expect, it } from 'vitest';
 import type { FastaReader } from '../src/domain/dataset.ts';
 import { EngineAllocationError, EngineStoppedError, isOutOfMemory } from '../src/infra/reactor/abi.ts';
 import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
@@ -18,23 +18,44 @@ const DROPPED = new Error('the source was dropped');
 class FakeWorker {
   readonly posted: CheckCommand[] = [];
   terminated = 0;
+  started = false;
+  /** How many checks it has answered. */
+  answered = 0;
   onmessage: ((event: MessageEvent<CheckAnswer | null>) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   onmessageerror: (() => void) | null = null;
 
-  constructor(private readonly refusal?: unknown) {}
+  /** `refusal`: what the browser throws at a post of a command of the type `refused`. */
+  constructor(private readonly refusal?: unknown, private readonly refused: CheckCommand['type'] = 'check') {}
 
   postMessage(command: CheckCommand): void {
-    if (this.refusal !== undefined) throw this.refusal;
+    if (this.refusal !== undefined && command.type === this.refused) throw this.refusal;
     this.posted.push(command);
+  }
+
+  /** The checks that it was given. */
+  get checks(): number {
+    return this.posted.filter(({ type }) => type === 'check').length;
   }
 
   terminate(): void {
     this.terminated++;
   }
 
+  /** Whether it has a check to answer. */
+  get busy(): boolean {
+    return this.terminated === 0 && this.checks > this.answered;
+  }
+
   answer(answer: CheckAnswer | null): void {
+    if (answer?.type === 'started') this.started = true;
+    if (answer?.type === 'checked') this.answered++;
     this.onmessage?.({ data: answer } as MessageEvent<CheckAnswer>);
+  }
+
+  /** The verdict on an input of `count` records. */
+  accept(count = 1, grown = false): void {
+    this.answer({ type: 'checked', check: { ok: true, records: { count } }, grown });
   }
 
   /** An error event, whose default is to be prevented; without a message, that of a script that does not load. */
@@ -70,6 +91,17 @@ const rejection = (promise: Promise<unknown>) => promise.then((value) => Promise
 /** Lets every promise that can settle now settle. */
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+const everyWorker: FakeWorker[] = [];
+/** Fails the starts that go on: workers start one after the other, those of other checkers too. */
+async function endStarts(): Promise<void> {
+  for (let worker: FakeWorker | undefined; (worker = everyWorker.find(({ started, terminated }) => !started && terminated === 0)) !== undefined; ) {
+    worker.error();
+    await settled();
+  }
+  everyWorker.length = 0;
+}
+afterEach(endStarts);
+
 /** A checker whose workers are `workers`, in order, and then new ones; `created` are those that it started. */
 function checkerOf(workers: FakeWorker[] = [], module = async () => MODULE) {
   const created: FakeWorker[] = [];
@@ -77,19 +109,39 @@ function checkerOf(workers: FakeWorker[] = [], module = async () => MODULE) {
   const createWorker = () => {
     const worker = workers[created.length] ?? new FakeWorker();
     created.push(worker);
+    everyWorker.push(worker);
     return worker as unknown as Worker;
   };
   return { checker: new WorkerInputChecker(module, createWorker, locks), created, locks };
 }
 
-/** A check whose worker has its command. */
-async function begun(worker = new FakeWorker(), stop?: AbortSignal) {
-  const { checker, locks } = checkerOf([worker]);
+/** A check whose worker starts; with `started`, its script runs, and it has the check. */
+async function begun({ worker = new FakeWorker(), stop, started = true }: { worker?: FakeWorker; stop?: AbortSignal; started?: boolean } = {}) {
+  await endStarts();
+  const { checker, locks, created } = checkerOf([worker]);
   const input = source();
   const check = checker.check(READER, input, stop);
   check.catch(() => undefined);
   await settled();
-  return { worker, check, input, locks };
+  if (started) worker.answer({ type: 'started', lifeLock: 'life' });
+  await settled();
+  return { worker, check, input, locks, checker, created };
+}
+
+/** After a worker was lost: one other has started, which takes the next check. */
+async function replaced({ checker, created }: { readonly checker: WorkerInputChecker; readonly created: readonly FakeWorker[] }): Promise<void> {
+  await settled();
+  expect(created).toHaveLength(2);
+  const fresh = created[1]!;
+  fresh.answer({ type: 'started', lifeLock: 'of the next' });
+  await settled();
+  const next = checker.check(READER, source());
+  expect(fresh.checks).toBe(1);
+  fresh.accept(5);
+  expect(await next).toEqual({ ok: true, records: { count: 5 } });
+  expect(fresh.terminated).toBe(0);
+  await settled();
+  expect(created).toHaveLength(2);
 }
 
 describe('WorkerInputChecker', () => {
@@ -98,42 +150,119 @@ describe('WorkerInputChecker', () => {
     expect(checkers).toHaveLength(2);
   });
 
-  it('gives a worker of its own the module and the ranges, and ends it with the verdict', async () => {
-    const { worker, check, input, locks } = await begun();
+  it('gives a worker the module, then the ranges of one check after another, and keeps it', async () => {
+    const { worker, check, input, locks, checker, created } = await begun({ started: false });
     const { columns } = input.ranges;
-    expect(worker.posted).toEqual([{ reader: READER, module: MODULE, ranges: columns, windowBytes: 4 }]);
-    expect(worker.posted[0]!.module).toBe(MODULE);
+    expect(worker.posted).toEqual([{ type: 'open', module: MODULE }]);
+    expect(worker.posted[0]).toHaveProperty('module', MODULE);
     worker.answer({ type: 'started', lifeLock: 'life' });
+    await settled();
+    expect(worker.posted.slice(1)).toEqual([{ type: 'check', reader: READER, ranges: columns, windowBytes: 4 }]);
     expect([...locks.waiting.keys()]).toEqual(['life']);
-    expect(worker.terminated).toBe(0);
-    worker.answer({ type: 'checked', check: { ok: true, records: { count: 2 }, readerError: 'the reader stopped' } });
-    expect(worker.ended).toBe(true);
-    // Nothing waits for its lock any more.
-    expect(locks.waiting.size).toBe(0);
+    worker.answer({ type: 'checked', check: { ok: true, records: { count: 2 }, readerError: 'the reader stopped' }, grown: false });
     expect(await check).toEqual({ ok: true, records: { count: 2 }, readerError: 'the reader stopped' });
+    const refused = checker.check({ ...READER, role: 'subject' }, source());
+    // It is ready: no wait.
+    expect(worker.posted[2]).toMatchObject({ type: 'check', reader: { role: 'subject' } });
+    worker.answer({ type: 'checked', check: { ok: false, message: 'subject record 1 is refused' }, grown: false });
+    expect(await refused).toEqual({ ok: false, message: 'subject record 1 is refused' });
+    const last = checker.check(READER, source());
+    worker.accept(3);
+    expect(await last).toEqual({ ok: true, records: { count: 3 } });
+    await settled();
+    expect(created).toHaveLength(1);
+    expect(worker.terminated).toBe(0);
+    expect([...locks.waiting.keys()]).toEqual(['life']);
   });
 
-  it("gives the engine's refusal of the input as the verdict", async () => {
-    const { worker, check } = await begun();
-    worker.answer({ type: 'started' });
-    worker.answer({ type: 'checked', check: { ok: false, message: 'query record 1 is refused' } });
+  it('ends a worker whose engine has grown when no check waits, and has a new one ready', async () => {
+    const state = await begun();
+    state.worker.accept(1, true);
+    expect(state.worker.ended).toBe(true);
+    // Nothing waits for its lock any more.
+    expect(state.locks.waiting.size).toBe(0);
+    expect(await state.check).toEqual({ ok: true, records: { count: 1 } });
+    await replaced(state);
+  });
+
+  it('gives a worker whose engine has grown the checks that wait, and ends it after them', async () => {
+    const { worker, check, checker, created } = await begun();
+    const waits = [checker.check(READER, source()), checker.check(READER, source())];
+    await settled();
+    expect(created).toHaveLength(2);
+    worker.accept(1, true);
+    worker.accept(2, true);
+    expect(worker.checks).toBe(3);
+    expect(worker.terminated).toBe(0);
+    worker.accept(3, true);
     expect(worker.ended).toBe(true);
-    expect(await check).toEqual({ ok: false, message: 'query record 1 is refused' });
+    expect((await Promise.all([check, ...waits])).map((answer) => answer.ok && answer.records.count)).toEqual([1, 2, 3]);
+    // The one that started meanwhile is the next that is ready.
+    created[1]!.answer({ type: 'started' });
+    await settled();
+    expect(created).toHaveLength(2);
+    expect(created[1]!.terminated).toBe(0);
+  });
+
+  it('has a worker ready for the first check when it was prepared, once', async () => {
+    const { checker, created } = checkerOf();
+    checker.prepare();
+    checker.prepare();
+    await settled();
+    expect(created).toHaveLength(1);
+    created[0]!.answer({ type: 'started' });
+    await settled();
+    checker.prepare();
+    const check = checker.check(READER, source());
+    expect(created[0]!.checks).toBe(1);
+    created[0]!.accept();
+    expect(await check).toMatchObject({ ok: true });
+    await settled();
+    expect(created).toHaveLength(1);
+  });
+
+  it('fails no check when the worker that it was to have ready does not start; the next check starts one', async () => {
+    const { checker, created } = checkerOf();
+    checker.prepare();
+    await settled();
+    created[0]!.error();
+    await settled();
+    expect(created).toHaveLength(1);
+    const check = checker.check(READER, source());
+    await settled();
+    expect(created).toHaveLength(2);
+    created[1]!.answer({ type: 'started' });
+    await settled();
+    created[1]!.accept();
+    expect(await check).toMatchObject({ ok: true });
+  });
+
+  it.each<[string, (worker: FakeWorker, locks: FakeLocks) => void]>([
+    ['the browser ends it', (_, locks) => locks.waiting.get('life')!()],
+    ['it has an error', (worker) => worker.error('Uncaught Error: x')],
+    ['it cannot read a message', (worker) => worker.answer({ type: 'unread' })],
+  ])('replaces a worker without a check when %s; no check fails', async (_, lose) => {
+    const state = await begun();
+    state.worker.accept();
+    expect(await state.check).toMatchObject({ ok: true });
+    lose(state.worker, state.locks);
+    expect(state.worker.ended).toBe(true);
+    await replaced(state);
   });
 
   it('fails with the error of a read, and tells on the source that it was one and where it began', async () => {
-    const { worker, check, input } = await begun();
-    worker.answer({ type: 'started' });
+    const state = await begun();
+    const { worker, check, input } = state;
     worker.answer({ type: 'failed', name: 'NotReadableError', message: 'gone', outOfMemory: false, unread: 4, readFailed: true });
     expect(worker.ended).toBe(true);
     expect(await rejection(check)).toMatchObject({ name: 'NotReadableError', message: 'gone' });
     expect(input).toMatchObject({ unread: 4, failed: true });
+    await replaced(state);
   });
 
   it('gives an error the class by which its readers know it', async () => {
     const failed = async (name: string, outOfMemory = false) => {
       const { worker, check, input } = await begun();
-      worker.answer({ type: 'started' });
       worker.answer({ type: 'failed', name, message: `of ${name}`, outOfMemory, unread: 8, readFailed: false });
       expect(worker.ended).toBe(true);
       expect(input).toMatchObject({ unread: 8, failed: false });
@@ -157,34 +286,39 @@ describe('WorkerInputChecker', () => {
   });
 
   it('is unavailable when the script of the worker does not load', async () => {
-    const { worker, check } = await begun();
+    const { worker, check, created } = await begun({ started: false });
     expect(worker.error()).toBe(true);
     expect(worker.ended).toBe(true);
     const error = await rejection(check);
     expect(isUnavailable(error)).toBe(true);
     expect(error).toMatchObject({ message: 'LOSAT could not start its engine (its script did not load)' });
+    // Not again and again: the next check asks.
+    await settled();
+    expect(created).toHaveLength(1);
   });
 
   it('fails as a stopped engine when the worker fails after its start', async () => {
     for (const [message, words] of [['Uncaught Error: x', 'Uncaught Error: x'], [undefined, 'an error without a message']] as const) {
-      const { worker, check } = await begun();
-      worker.answer({ type: 'started' });
+      const state = await begun();
+      const { worker, check } = state;
       expect(worker.error(message)).toBe(true);
       expect(worker.ended).toBe(true);
       const error = await rejection(check);
       expect(error).toBeInstanceOf(EngineStoppedError);
       expect(error).toMatchObject({ message: `The engine stopped: ${words}`, outOfMemory: false });
+      await replaced(state);
     }
   });
 
   it('fails as a stopped engine when the browser ends the worker without an event: its lock is free then', async () => {
-    const { worker, check, locks } = await begun();
-    worker.answer({ type: 'started', lifeLock: 'life' });
+    const state = await begun();
+    const { worker, check, locks } = state;
     locks.waiting.get('life')!();
     expect(worker.ended).toBe(true);
     const error = await rejection(check);
     expect(error).toBeInstanceOf(EngineStoppedError);
     expect(error).toMatchObject({ message: 'The engine stopped: the browser ended its worker' });
+    await replaced(state);
   });
 
   it.each<[string, (worker: FakeWorker) => void]>([
@@ -193,8 +327,7 @@ describe('WorkerInputChecker', () => {
     ['a message of the worker cannot be read, as WebKit says it', (worker) => worker.onmessageerror?.()],
   ])('is unavailable when %s', async (_, lose) => {
     for (const started of [false, true]) {
-      const { worker, check } = await begun();
-      if (started) worker.answer({ type: 'started' });
+      const { worker, check } = await begun({ started });
       lose(worker);
       expect(worker.ended).toBe(true);
       const error = await rejection(check);
@@ -203,8 +336,8 @@ describe('WorkerInputChecker', () => {
     }
   });
 
-  it('is unavailable when the command cannot be posted, and ends the worker', async () => {
-    const { worker, check } = await begun(new FakeWorker(new DOMException('Data cannot be cloned, out of memory.', 'DataCloneError')));
+  it.each(['open', 'check'] as const)('is unavailable when the command "%s" cannot be posted, and ends the worker', async (refused) => {
+    const { worker, check } = await begun({ worker: new FakeWorker(new DOMException('Data cannot be cloned, out of memory.', 'DataCloneError'), refused) });
     expect(worker.ended).toBe(true);
     const error = await rejection(check);
     expect(isUnavailable(error)).toBe(true);
@@ -225,48 +358,74 @@ describe('WorkerInputChecker', () => {
     expect(created).toEqual([]);
     const next = checker.check(READER, source());
     await settled();
-    created[0]!.answer({ type: 'checked', check: { ok: true, records: { count: 1 } } });
+    created[0]!.answer({ type: 'started' });
+    await settled();
+    created[0]!.accept();
     expect(await next).toEqual({ ok: true, records: { count: 1 } });
   });
 
-  it('ends the worker as soon as the check is aborted, before its script runs and during the check, and rejects with the reason', async () => {
-    for (const started of [false, true]) {
-      const stop = new AbortController();
-      const { worker, check, input, locks } = await begun(new FakeWorker(), stop.signal);
-      if (started) worker.answer({ type: 'started', lifeLock: 'life' });
-      expect(worker.terminated).toBe(0);
-      stop.abort(DROPPED);
-      expect(worker.ended).toBe(true);
-      expect(locks.waiting.size).toBe(0);
-      expect(await rejection(check)).toBe(DROPPED);
-      expect(input).toMatchObject({ unread: 0, failed: false });
-    }
+  it('ends the worker as soon as its check is aborted, and rejects with the reason', async () => {
+    const stop = new AbortController();
+    const state = await begun({ stop: stop.signal });
+    const { worker, check, input, locks } = state;
+    expect(worker.terminated).toBe(0);
+    stop.abort(DROPPED);
+    expect(worker.ended).toBe(true);
+    expect(locks.waiting.size).toBe(0);
+    expect(await rejection(check)).toBe(DROPPED);
+    expect(input).toMatchObject({ unread: 0, failed: false });
+    await replaced(state);
+  });
+
+  it('leaves the worker that starts alone when the check is aborted before it was given: it is ready for the next', async () => {
+    const stop = new AbortController();
+    const { worker, check, input, checker, created } = await begun({ stop: stop.signal, started: false });
+    stop.abort(DROPPED);
+    expect(await rejection(check)).toBe(DROPPED);
+    expect(input).toMatchObject({ unread: 0, failed: false });
+    worker.answer({ type: 'started' });
+    await settled();
+    expect(worker.checks).toBe(0);
+    expect(worker.terminated).toBe(0);
+    const next = checker.check(READER, source());
+    worker.accept();
+    expect(await next).toMatchObject({ ok: true });
+    expect(created).toHaveLength(1);
   });
 
   it('does nothing at an abort after the answer', async () => {
     const stop = new AbortController();
-    const { worker, check } = await begun(new FakeWorker(), stop.signal);
-    worker.answer({ type: 'started', lifeLock: 'life' });
-    worker.answer({ type: 'checked', check: { ok: true, records: { count: 1 } } });
+    const { worker, check, checker } = await begun({ stop: stop.signal });
+    worker.accept();
+    const next = checker.check(READER, source());
     stop.abort(DROPPED);
     expect(await check).toEqual({ ok: true, records: { count: 1 } });
-    expect(worker.ended).toBe(true);
+    expect(worker.terminated).toBe(0);
+    worker.accept(2);
+    expect(await next).toEqual({ ok: true, records: { count: 2 } });
   });
 
-  it('starts no worker for a check that is aborted before: at its call, or while the module loads', async () => {
+  it('gives no worker a check that is aborted before: at its call, or while the module loads', async () => {
     let load!: { resolve: (module: WebAssembly.Module) => void; reject: (error: unknown) => void };
     const { checker, created } = checkerOf([], () => new Promise((resolve, reject) => (load = { resolve, reject })));
     expect(await rejection(checker.check(READER, source(), AbortSignal.abort(DROPPED)))).toBe(DROPPED);
     expect(load).toBeUndefined();
-    for (const settle of [() => load.resolve(MODULE), () => load.reject(new Error('no module'))]) {
+    for (const settle of [() => load.reject(new Error('no module')), () => load.resolve(MODULE)]) {
+      expect(created).toEqual([]);
       const stop = new AbortController();
       const check = rejection(checker.check(READER, source(), stop.signal));
       await settled();
       stop.abort(DROPPED);
-      settle();
+      // Without the load's end, and before its failure.
       expect(await check).toBe(DROPPED);
+      settle();
+      await settled();
     }
-    expect(created).toEqual([]);
+    // The start that was asked for goes on, for the next check.
+    expect(created).toHaveLength(1);
+    created[0]!.answer({ type: 'started' });
+    await settled();
+    expect(created[0]!.checks).toBe(0);
   });
 
   it('starts a worker once the script of the one before it runs or has failed; an aborted check leaves the queue', async () => {
@@ -288,9 +447,33 @@ describe('WorkerInputChecker', () => {
     expect(isUnavailable(await failures[0])).toBe(true);
     await settled();
     expect(created).toHaveLength(3);
-    for (const worker of [created[0]!, created[2]!]) worker.answer({ type: 'checked', check: { ok: true, records: { count: 1 } } });
+    created[2]!.answer({ type: 'started' });
+    await settled();
+    for (const worker of [created[0]!, created[2]!]) worker.accept();
     expect(await Promise.all([checks[0], checks[3]])).toEqual([{ ok: true, records: { count: 1 } }, { ok: true, records: { count: 1 } }]);
-    expect(created.map((worker) => worker.ended)).toEqual([true, true, true]);
+    // One of the two stays.
+    expect(created.map((worker) => worker.terminated)).toEqual([0, 1, 1]);
+    expect(created[2]!.ended).toBe(true);
+  });
+
+  it('answers a small check beside a large one, however long that takes', async () => {
+    const { worker, check, checker, created } = await begun();
+    const small = checker.check(READER, source());
+    await settled();
+    created[1]!.answer({ type: 'started' });
+    await settled();
+    created[1]!.accept(2);
+    expect(await small).toEqual({ ok: true, records: { count: 2 } });
+    for (let count = 3; count < 6; count++) {
+      const next = checker.check(READER, source());
+      created[1]!.accept(count);
+      expect(await next).toEqual({ ok: true, records: { count } });
+    }
+    expect(worker.checks).toBe(1);
+    worker.accept(1, true);
+    expect(await check).toEqual({ ok: true, records: { count: 1 } });
+    await settled();
+    expect(created.map(({ terminated }) => terminated)).toEqual([1, 0]);
   });
 
   it(`has at most ${MAX_CHECKS} workers at once; a check that ends in any way, and one that waits and is aborted, holds no other back`, async () => {
@@ -298,40 +481,52 @@ describe('WorkerInputChecker', () => {
     const waits = new AbortController();
     const checks = Array.from({ length: MAX_CHECKS + 3 }, (_, i) => checker.check(READER, source(), i === MAX_CHECKS ? waits.signal : undefined));
     const ends = Promise.allSettled(checks);
-    const started = async () => {
-      await settled();
+    const start = async () => {
       for (let i = 0; i < created.length; i++) {
-        if (created[i]!.terminated === 0) created[i]!.answer({ type: 'started' });
+        if (created[i]!.terminated === 0 && !created[i]!.started) created[i]!.answer({ type: 'started' });
         await settled();
       }
     };
-    await started();
+    await settled();
+    await start();
     expect(created).toHaveLength(MAX_CHECKS);
     waits.abort(DROPPED);
     expect(await rejection(checks[MAX_CHECKS]!)).toBe(DROPPED);
     expect(created).toHaveLength(MAX_CHECKS);
     created[3]!.answer({ type: 'failed', name: 'Error', message: 'x', outOfMemory: false, unread: 0, readFailed: false });
-    await started();
+    await settled();
+    await start();
     expect(created).toHaveLength(MAX_CHECKS + 1);
-    created[0]!.answer({ type: 'checked', check: { ok: false, message: 'refused' } });
-    await started();
-    expect(created).toHaveLength(MAX_CHECKS + 2);
-    for (const worker of created) if (worker.terminated === 0) worker.answer({ type: 'checked', check: { ok: true, records: { count: 1 } } });
+    created[0]!.answer({ type: 'checked', check: { ok: false, message: 'refused' }, grown: false });
+    await settled();
+    expect(created).toHaveLength(MAX_CHECKS + 1);
+    expect(created[0]!.checks).toBe(2);
+    for (const worker of created) while (worker.busy) worker.accept();
     expect((await ends).filter(({ status }) => status === 'rejected')).toHaveLength(2);
-    expect(created.every((worker) => worker.ended)).toBe(true);
+    await settled();
+    expect(created).toHaveLength(MAX_CHECKS + 1);
+    expect(created.filter((worker) => worker.terminated === 0)).toHaveLength(1);
+    expect(created.filter((worker) => worker.ended)).toHaveLength(MAX_CHECKS);
   });
 
-  it('answers 200 checks asked for together, each of its own worker, one start after the other', async () => {
+  it.each([[200, 1], [30, 4], [10, 6], [1, MAX_CHECKS]])('answers 200 checks asked for together; while each worker ends %i of them in the time of a start, %i workers start', async (inAStart, starts) => {
     const { checker, created } = checkerOf();
     const checks = Array.from({ length: 200 }, () => checker.check(READER, source()));
-    for (let i = 0; i < checks.length; i++) {
+    await settled();
+    let given = 0;
+    while (given < checks.length) {
+      const before = given;
+      const next = created.find(({ started }) => !started);
+      next?.answer({ type: 'started' });
       await settled();
-      expect(created).toHaveLength(i + 1);
-      created[i]!.answer({ type: 'started' });
-      created[i]!.answer({ type: 'checked', check: { ok: true, records: { count: i } } });
+      for (let i = 0; i < inAStart; i++) for (const worker of created) if (worker.busy) worker.accept(given++);
+      expect(given).toBeGreaterThan(before);
+      await settled();
     }
-    expect(await Promise.all(checks)).toEqual(checks.map((_, i) => ({ ok: true, records: { count: i } })));
-    expect(created).toHaveLength(200);
-    expect(created.every((worker) => worker.ended)).toBe(true);
+    const counts = (await Promise.all(checks)).map((answer) => (answer.ok ? answer.records.count : -1));
+    expect(counts.sort((a, b) => a - b)).toEqual(checks.map((_, i) => i));
+    expect(created.filter(({ started }) => started)).toHaveLength(starts);
+    // One stays, or starts.
+    expect(created.filter(({ terminated }) => terminated === 0).length).toBeLessThanOrEqual(2);
   });
 });

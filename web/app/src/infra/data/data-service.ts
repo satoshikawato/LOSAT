@@ -454,8 +454,8 @@ export class DataService implements DataGateway {
 
   /**
    * The engine's check of the run input of the revisions: it reads the bytes from the sources itself while it registers them, a
-   * window at a time and more than once (BlobSource), so that neither the page nor the engine holds them whole. It runs in a
-   * worker of its own (WorkerInputChecker), so this service answers its other calls meanwhile. What a check that fails had not
+   * window at a time and more than once (BlobSource), so that neither the page nor the engine holds them whole. It runs in
+   * another worker (WorkerInputChecker), so this service answers its other calls meanwhile. What a check that fails had not
    * read is read here, one window at a time, and it ends with the first error of those reads, else with its own: the words of
    * a file that cannot be read any more are then those of the page's other reads (FileReaderSync's differ).
    *

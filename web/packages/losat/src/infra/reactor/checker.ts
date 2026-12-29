@@ -5,9 +5,8 @@
 // fit in the instance's memory, a stopped instance, or an answer of the engine that does not fit
 // the ABI (EngineAnswerError, which is no EngineCallError) is a failure of the check itself.
 //
-// Each check runs on an instance of its own, dropped when it ends, as each inflation does (inflater.ts): the linear memory
-// holds the input's records, about as much as the input, and cannot shrink. The handle is released all the same, for a caller
-// of this package whose function gives one instance to every check.
+// The handle of a check is released at its end, so one instance can serve one check after another: a check's worker does so
+// (check-worker.ts), and ends when the linear memory, which holds about as much as the input and cannot shrink, has grown.
 import type { FastaReader } from '../../domain/dataset.js';
 import { isInstanceOf } from '../../domain/failure.js';
 import type { InputCheck, InputChecker, InputSource } from '../../ports/input-check.js';
@@ -15,7 +14,7 @@ import { EngineAllocationError, EngineCallError, ROLE_QUERY, ROLE_SUBJECT, type 
 import { openInstance } from './instance.js';
 
 export class ReactorInputChecker implements InputChecker {
-  /** `instantiate` opens an instance of the serial module for each check. */
+  /** `instantiate` gives the instance of the serial module for a check: a new one, or the one of the checks before it. */
   constructor(private readonly instantiate: () => Promise<ReactorAbi>) {}
 
   async check(reader: FastaReader, input: Uint8Array | InputSource): Promise<InputCheck> {

@@ -1831,11 +1831,12 @@ Rebuilding less:
   added it (perf/paud-d2-handany, evidence at the end of this entry); `=0` keeps the owner) runs the in-order driver
   (`blastn/blast_engine/x_bnstream.rs`) without an owner: one of the threads hands
   over the result at the start of the window, and those after it while they are there (one thread at a
-  time holds the hand-over and looks again after letting go). The hand-over stays with the thread that
-  held it last, as with the owner, so that the hit lists stay in one core's cache (handed over by the thread
+  time holds the hand-over and looks again after letting go). The hand-over starts with the thread that
+  calls the pass and stays with the thread that held it last, as with the owner, so that the hit lists stay in one
+  core's cache and grow in one thread's heap from pass to pass (handed over by the thread
   that finished the next subject, megablast of 100 16S queries against 336,000 short subjects took 1.2 % more
-  cycles and 8 MiB more than with `=0` at 16 threads); another thread takes it when half a window is claimed past the last item
-  handed over, or when it finds no item to claim. A thread with no item to claim runs a
+  cycles and 8 MiB more than with `=0` at 16 threads); another thread takes it after an item it claimed half a window
+  past the last item handed over, or when it finds no item to claim. A thread with no item to claim runs a
   pending job of the pool (also on the `-subject` path, whose `=0` loop runs none), else sleeps until
   there is an item to claim (woken by the thread that hands over, once for a run of results that are
   there or at half an open window, not after each of them; 20 us doubling to 1 ms without a wakeup;

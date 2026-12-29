@@ -1,7 +1,7 @@
 //! EXPERIMENT (LOSAT_X_BNSTREAM): the subjects of a subject set searched by the threads of
 //! the search pool, each subject claimed once in OID order, and the results handed over in OID
 //! order while the threads go on with the next subjects (by the owner thread with
-//! `LOSAT_X_BNHANDANY=0`; by default by one of the threads, the last holder of the hand-over
+//! `LOSAT_X_BNHANDANY=0`; by default by one of the threads, the one that calls the pass
 //! where it can, below). A thread claims a subject only while it is fewer than `window` subjects
 //! past the last one handed over, so that at most `window` subjects' results wait to be handed
 //! over (no block ends at which the threads wait for the slowest subject of the block).
@@ -25,9 +25,11 @@
 //! the owner. One of the threads hands over the result at the start of the window and those after it
 //! while they are there (`Window::hand_over_ready`; one thread at a time holds the hand-over,
 //! `handing`, and looks again after it lets go, so that a result stored meanwhile by a thread that
-//! found it held is not left behind). The hand-over stays with the thread that held it last until
-//! half a window is claimed or a thread has no item to claim (`Window::hands_over`): with 336,000
-//! short subjects the hit lists went from core to core for every one of them. Every thread runs the
+//! found it held is not left behind). The hand-over belongs to the thread that calls the
+//! pass, and then to the one that held it last, until half a window is claimed or a thread has no
+//! item to claim (`Window::hands_over`): with 336,000 short subjects the hit lists went from core to
+//! core for every one of them, and with a first holder left to chance they grew in the heap of
+//! another thread in every pass. Every thread runs the
 //! loop of the helpers (`Window::participant`): a thread with no item to claim runs a pending job
 //! of the pool whatever `assist` says, else sleeps until the window moves (`Window::sleep`: the
 //! thread that hands items over wakes it, once for a run of results that are there, and nobody
@@ -95,7 +97,7 @@ struct Window<'a, R> {
     /// LOSAT_X_BNHANDANY: a thread holds the hand-over (`hand_over_ready`).
     handing: Padded<AtomicBool>,
     /// LOSAT_X_BNHANDANY: the thread of the pass that held the hand-over last (its index in the
-    /// pool; `NO_HOLDER` before the first), with which it stays (`hands_over`).
+    /// pool; at first the thread that calls the pass, `drive`), with which it stays (`hands_over`).
     holder: Padded<AtomicUsize>,
     /// LOSAT_X_BNHANDANY: advances whenever a sleeping thread may find something new (an item to
     /// claim or none left, `wake_for_items`, or a failed search).
@@ -117,9 +119,6 @@ struct Window<'a, R> {
     /// (`XUnits::pass_source`), on a pool with the registry (`drive`).
     source: Option<super::x_bnunits::XSource<'a>>,
 }
-
-/// No NCBI counterpart: `Window::holder` before the first hand-over.
-const NO_HOLDER: usize = usize::MAX;
 
 /// No NCBI counterpart: what a claim found.
 enum Claim {
@@ -201,7 +200,7 @@ impl<'a, R> Window<'a, R> {
             ready: (0..window).map(|_| AtomicBool::new(false)).collect(),
             failed: AtomicBool::new(false),
             handing: Padded(AtomicBool::new(false)),
-            holder: Padded(AtomicUsize::new(NO_HOLDER)),
+            holder: Padded(AtomicUsize::new(0)),
             wakes: Padded(AtomicUsize::new(0)),
             waiting: Padded(AtomicUsize::new(0)),
             sleepers: Padded(AtomicUsize::new(0)),
@@ -355,19 +354,17 @@ impl<'a, R> Window<'a, R> {
         handed < self.n && self.ready[handed % self.window].load(Ordering::SeqCst)
     }
 
-    /// LOSAT_X_BNHANDANY: whether thread `me` of the pass, which has just stored a result, looks for
-    /// results to hand over now: the hand-over stays with the thread that held it last, as it did
-    /// with the owner, so that what `hand_over` keeps (the hit lists, and the freed lists of the
-    /// other threads) stays in one core's cache; another thread takes it when half a window is
-    /// claimed past the last item handed over (the holder searches a long item, or has left), and
-    /// any thread that finds no item to claim does before it waits or leaves (`participant`), so
-    /// that no result waits for the holder where a thread is free.
-    fn hands_over(&self, me: usize) -> bool {
-        let holder = self.holder.0.load(Ordering::Relaxed);
-        holder == me
-            || holder == NO_HOLDER
-            || self.next.0.load(Ordering::SeqCst)
-                >= self.handed.0.load(Ordering::SeqCst) + (self.window / 2).max(1)
+    /// LOSAT_X_BNHANDANY: whether thread `me` of the pass, which has just stored the result of an
+    /// item it claimed `ahead` items past the last one handed over then, looks for results to hand
+    /// over now: the hand-over stays with the thread that held it last, as it did with the owner, so
+    /// that what `hand_over` keeps (the hit lists, and the freed lists of the other threads) stays in
+    /// one core's cache, and, as every pass starts with the thread that calls it, in one thread's
+    /// heap from pass to pass; another thread takes it when it claimed half a window or more ahead
+    /// (the holder searches a long item, or has left), and any thread that finds no item to claim
+    /// does before it waits or leaves (`participant`), so that no result waits for the holder where a
+    /// thread is free. It reads no line that is written for every item.
+    fn hands_over(&self, me: usize, ahead: usize) -> bool {
+        self.holder.0.load(Ordering::Relaxed) == me || ahead >= (self.window / 2).max(1)
     }
 
     /// LOSAT_X_BNHANDANY: called by thread `me` of the pass after it stored a result
@@ -539,7 +536,8 @@ impl<'a, R> Window<'a, R> {
                     continue;
                 }
             }
-            match self.claim(self.handed.0.load(Ordering::SeqCst)) {
+            let handed = self.handed.0.load(Ordering::SeqCst);
+            match self.claim(handed) {
                 Claim::Item(i) => {
                     idle = 0;
                     micros = 20;
@@ -549,7 +547,7 @@ impl<'a, R> Window<'a, R> {
                     }
                     let state = state.get_or_insert_with(init);
                     self.search(i, state, search);
-                    if self.hands_over(me) {
+                    if self.hands_over(me, i - handed) {
                         self.hand_over_ready(me, hand_over);
                     }
                 }
@@ -768,7 +766,7 @@ fn nap(micros: u64) {
 /// No NCBI counterpart (scheduling only): runs `search` for items `0..n` on every thread of
 /// the pool this thread runs in (each thread with its own state from `init`, made when it
 /// first claims an item), and `hand_over` for every item in item order: with LOSAT_X_BNHANDANY,
-/// on one of the threads at a time, the last holder where it can (`Window::hands_over`); with
+/// on one of the threads at a time, this one where it can (`Window::hands_over`); with
 /// `=0`, on one thread (the owner). At most `window` items past the last one handed over are
 /// claimed. A thread that waits runs the pool's pending jobs first: with LOSAT_X_BNHANDANY
 /// always, with `=0` only with `assist` or with the batch's registry `units` (EXPERIMENT
@@ -844,6 +842,8 @@ fn drive<S, R: Send>(
         let _in_pass = shared.units.map(super::x_bnunits::XUnits::enter_pass);
         if hand_any {
             crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", true);
+            let caller = rayon::current_thread_index().unwrap_or(0);
+            shared.holder.0.store(caller, Ordering::Relaxed);
             let hand_over = Mutex::new(hand_over);
             rayon::broadcast(|ctx| {
                 wait_for_every_loop(&started, ctx.num_threads());

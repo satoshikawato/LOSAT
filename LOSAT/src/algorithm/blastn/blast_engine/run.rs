@@ -129,7 +129,7 @@ mod x_bnunits;
 
 // EXPERIMENT (LOSAT_X_BNSTREAM): the subjects of a subject set searched by the pool threads in
 // OID order with a bounded window of results handed over in OID order (by the owner with
-// LOSAT_X_BNHANDANY=0, else by the thread that did so last where it can,
+// LOSAT_X_BNHANDANY=0, else by the thread that calls the pass where it can,
 // `x_bnstream::Window::hands_over`).
 #[cfg(all(
     feature = "parallel",

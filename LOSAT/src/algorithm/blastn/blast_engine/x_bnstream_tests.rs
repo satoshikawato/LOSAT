@@ -1232,14 +1232,13 @@ fn a_thread_counts_as_waiting_until_its_next_item() {
 }
 
 // EXPERIMENT (LOSAT_X_BNHANDANY, `Window::hands_over`): after a result is stored the hand-over is
-// the thread's that held it last; another thread's from half a window claimed past the last item
-// handed over. Catches a hand-over that goes from thread to thread with every short subject, and
-// one that waits for its holder however much is waiting.
+// the thread's that held it last; another thread's from an item claimed half a window past the last
+// one handed over. Catches a hand-over that goes from thread to thread with every short subject,
+// and one that waits for its holder however much is waiting.
 #[test]
 fn the_hand_over_stays_with_its_last_holder_until_half_a_window_is_claimed() {
     let shared = Window::<usize>::new(20, 8, false, None);
     shared.next.0.store(1, Ordering::SeqCst);
-    assert!(shared.hands_over(1), "no holder yet");
     *shared.slots[0].lock().unwrap() = Some(0);
     shared.ready[0].store(true, Ordering::SeqCst);
     let mut handed = Vec::new();
@@ -1247,15 +1246,46 @@ fn the_hand_over_stays_with_its_last_holder_until_half_a_window_is_claimed() {
     assert!(shared.hand_over_ready(1, &std::sync::Mutex::new(&mut each)));
     assert!(!shared.hand_over_ready(2, &std::sync::Mutex::new(&mut each)));
     assert_eq!(handed, [0]);
-    for (next, other) in [(2, false), (4, false), (5, true), (9, true)] {
-        shared.next.0.store(next, Ordering::SeqCst);
-        assert!(shared.hands_over(1), "the holder, {next} claimed");
+    for (ahead, other) in [(0, false), (3, false), (4, true), (7, true)] {
+        assert!(shared.hands_over(1, ahead), "the holder, {ahead} ahead");
         assert_eq!(
-            shared.hands_over(2),
+            shared.hands_over(2, ahead),
             other,
-            "another thread, {next} claimed"
+            "another thread, {ahead} ahead"
         );
     }
+}
+
+// EXPERIMENT (LOSAT_X_BNHANDANY, `drive`): the hand-over of a pass starts with the thread that calls
+// it, whatever thread ends its item first. Four threads, a window of all 40 items: the caller's items
+// end after three of the other threads', whose further items wait for the first hand-over, so that at
+// most 7 items are claimed before it. Catches a first holder left to chance: the hit lists of each
+// pass then grew in another thread's heap.
+#[test]
+fn the_hand_over_of_a_pass_starts_with_the_thread_that_calls_it() {
+    use crate::utils::thread_wait_tests::wait_for;
+    use std::sync::atomic::AtomicBool;
+    let others = AtomicUsize::new(0);
+    let handed_0 = AtomicBool::new(false);
+    pool(4).install(|| {
+        let caller = rayon::current_thread_index();
+        let search = |_: &mut (), _: usize| {
+            if rayon::current_thread_index() == caller {
+                wait_for(|| others.load(Ordering::SeqCst) >= 3, "the others' items");
+            } else if others.fetch_add(1, Ordering::SeqCst) >= 3 {
+                wait_for(|| handed_0.load(Ordering::SeqCst), "the first hand-over");
+            }
+        };
+        let mut handed = Vec::new();
+        pass(true, 40, 40, false, None, &|| (), &search, &mut |i, ()| {
+            if i == 0 {
+                assert_eq!(rayon::current_thread_index(), caller);
+                handed_0.store(true, Ordering::SeqCst);
+            }
+            handed.push(i);
+        });
+        assert_eq!(handed, (0..40).collect::<Vec<_>>());
+    });
 }
 
 // EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a thread that finds no item left hands over
@@ -1268,7 +1298,7 @@ fn a_thread_that_finds_no_item_left_hands_over_before_it_leaves() {
     shared.holder.0.store(1, Ordering::SeqCst);
     *shared.slots[7].lock().unwrap() = Some(7);
     shared.ready[7].store(true, Ordering::SeqCst);
-    assert!(!shared.hands_over(2), "thread 1 holds it, 1 claimed");
+    assert!(!shared.hands_over(2, 0), "thread 1 holds it");
     let mut handed = Vec::new();
     let mut each = |i: usize, _: usize| handed.push(i);
     let search = |_: &mut (), i: usize| -> usize { panic!("no item is left, {i} searched") };

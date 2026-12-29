@@ -415,6 +415,17 @@ pub struct ScopeResolution {
     pub unrecorded: ScopeHolders,
 }
 
+/// LOSAT's words for a sequence whose blob the data loader holds for a Seq-align id, and whose
+/// Bioseq the scope does not find by it.
+const NO_BIOSEQ_OF_ID: &str = "whose Bioseq NCBI BLAST+'s scope does not get for that id";
+
+/// LOSAT's words, after a Seq-align id, for the empty handle of an id for which the ids of the
+/// run's earlier loads give the database sequence `holder` ([`GivenBuild::Registered`],
+/// [`NO_BIOSEQ`]).
+pub(crate) fn registered_cause(holder: DbSequence) -> String {
+    format!("by which the ids that earlier loads of the run registered give database sequence {holder}, {NO_BIOSEQ_OF_ID}")
+}
+
 /// What NCBI's data loader makes of the sequence that the lookup of a Seq-align id gives first
 /// where its record differs (`FoundInstead::Sequence`; `common::database::scope_bioseq`):
 /// whether the loader keeps it and what it builds (`x_GetOid`).
@@ -6580,13 +6591,10 @@ impl ParsedSubject {
     pub fn empty_handle_cause(&self) -> String {
         match &self.resolution.found {
             Some(FoundInstead::Sequence(other)) if self.scope_finds_none_of_other() => {
-                let given = match self.resolution.gives_build {
-                    GivenBuild::Registered(_) => format!(
-                        "the ids that earlier loads of the run registered give database sequence {other}"
-                    ),
-                    _ => format!("NCBI BLAST+'s lookup gives database sequence {other} first"),
-                };
-                format!("by which {given}, whose Bioseq NCBI BLAST+'s scope does not get for that id")
+                if matches!(self.resolution.gives_build, GivenBuild::Registered(_)) {
+                    return registered_cause(*other);
+                }
+                format!("by which NCBI BLAST+'s lookup gives database sequence {other} first, {NO_BIOSEQ_OF_ID}")
             }
             _ => "by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)".to_owned(),
         }

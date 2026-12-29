@@ -7189,8 +7189,21 @@ impl<'d> ShownHolders<'d> {
         if finds.every {
             return Ok(None);
         }
+        // The loader holds that sequence's blob for the id, but no Bioseq that the scope finds by it:
+        // an empty handle. Every check of the holder's load is made for it too: NCBI loads that
+        // blob, whose load writes and counts what any load of it does.
+        let empty = line == crate::report::db_subject::NO_BIOSEQ as usize;
         let refuse = |why: &str| {
-            shown_holder_refusal(self.db.oid(ordinal), subject, holder, why, self.program)
+            let oid = self.db.oid(ordinal);
+            if empty {
+                let reason = format!(
+                    "has the Seq-align id {}, {}: LOSAT does not write its reports {why}",
+                    String::from_utf8_lossy(&subject.alignment_fasta()),
+                    crate::report::db_subject::registered_cause(holder)
+                );
+                return parsed_refusal(oid, &reason, self.program);
+            }
+            shown_holder_refusal(oid, subject, holder, why, self.program)
         };
         // The subject's own record, which an earlier load of the run holds where its lookup alone
         // would leave the handle empty (`ScopeWalk::answer`): it is checked as a subject's own
@@ -7204,9 +7217,6 @@ impl<'d> ShownHolders<'d> {
         // text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
         // warning 803.10 where the title of that sequence is a UTF8String; open).
         let own = holder.ordinal() == ordinal;
-        // Every check of the holder's load is made for an empty handle too: NCBI loads that blob,
-        // whose load writes and counts what any load of it does.
-        let empty = line == crate::report::db_subject::NO_BIOSEQ as usize;
         let record = self.holder_record(holder)?;
         let bioseq = if empty {
             let length = match (subject.given_length(), subject.load_reads_other()) {
@@ -7218,9 +7228,7 @@ impl<'d> ShownHolders<'d> {
                 }
             };
             let Some(length) = length else {
-                return Err(refuse(
-                    "whose Bioseq NCBI BLAST+'s scope does not get for that id, where the lookup of that id gives no length",
-                ));
+                return Err(refuse("where the lookup of that id gives no length"));
             };
             crate::report::shown_bioseq::ShownBioseq::empty(
                 subject,

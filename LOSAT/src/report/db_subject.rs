@@ -411,9 +411,6 @@ pub struct ScopeResolution {
     /// bytes than before line DBID hr-2a's review 3 M2 (max RSS with the prefetch off, 200,000
     /// subjects).
     pub gives_build: GivenBuild,
-    /// Whether the ids that earlier loads of the run registered give `gives`, and not the lookup
-    /// ([`ParsedSubject::emptied_by`]).
-    pub registered: bool,
     pub utf8: Option<crate::seqdb::VolumeRecord>,
     pub unrecorded: ScopeHolders,
 }
@@ -436,6 +433,9 @@ pub enum GivenBuild {
     /// length, which NCBI's `GetSequenceLength` reads by the Seq-align id without the Bioseq
     /// (`ParsedSubject::given_length`).
     Null(usize),
+    /// As [`GivenBuild::Null`], of the sequence that the ids of the run's earlier loads give, and
+    /// not the lookup ([`ParsedSubject::emptied_by`]): the length of the lookup's sequence.
+    Registered(usize),
     /// A Bioseq that holds the Seq-align id (the scope finds it by an id of its definition line
     /// that holds the id or its local form, `scope_bioseq`'s `bioseq`): a holder whose record the
     /// writers write ([`ParsedSubject::lookup_gives_holder`]).
@@ -457,9 +457,11 @@ impl GivenBuild {
     pub fn thrown_length(self) -> Option<usize> {
         match self {
             GivenBuild::Throws(length) => Some(length),
-            GivenBuild::Unread | GivenBuild::Null(_) | GivenBuild::Bioseq | GivenBuild::Unsure => {
-                None
-            }
+            GivenBuild::Unread
+            | GivenBuild::Null(_)
+            | GivenBuild::Registered(_)
+            | GivenBuild::Bioseq
+            | GivenBuild::Unsure => None,
         }
     }
 
@@ -469,7 +471,9 @@ impl GivenBuild {
     /// ([`GivenBuild::Throws`]) or the scope gets none ([`GivenBuild::Null`]).
     pub fn read_length(self) -> Option<usize> {
         match self {
-            GivenBuild::Throws(length) | GivenBuild::Null(length) => Some(length),
+            GivenBuild::Throws(length)
+            | GivenBuild::Null(length)
+            | GivenBuild::Registered(length) => Some(length),
             GivenBuild::Unread | GivenBuild::Bioseq | GivenBuild::Unsure => None,
         }
     }
@@ -6496,7 +6500,10 @@ impl ParsedSubject {
     /// while the loads read that sequence's blob (its header, its taxids).
     pub fn scope_finds_none_of_other(&self) -> bool {
         matches!(self.resolution.found, Some(FoundInstead::Sequence(_)))
-            && matches!(self.resolution.gives_build, GivenBuild::Null(_))
+            && matches!(
+                self.resolution.gives_build,
+                GivenBuild::Null(_) | GivenBuild::Registered(_)
+            )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
@@ -6552,8 +6559,7 @@ impl ParsedSubject {
             resolution: ScopeResolution {
                 found: Some(FoundInstead::Sequence(holder)),
                 gives: Some(holder),
-                gives_build: GivenBuild::Null(length),
-                registered: true,
+                gives_build: GivenBuild::Registered(length),
                 ..ScopeResolution::default()
             },
             ..self.clone()
@@ -6573,15 +6579,15 @@ impl ParsedSubject {
     /// refusal at a row where NCBI has no result (`report::tabular::failed_database_subject`).
     pub fn empty_handle_cause(&self) -> String {
         match &self.resolution.found {
-            Some(FoundInstead::Sequence(other)) if self.scope_finds_none_of_other() => format!(
-                "by which {} database sequence {other}{}, whose Bioseq NCBI BLAST+'s scope does not get for that id",
-                if self.resolution.registered {
-                    "the ids that earlier loads of the run registered give"
-                } else {
-                    "NCBI BLAST+'s lookup gives"
-                },
-                if self.resolution.registered { "" } else { " first" }
-            ),
+            Some(FoundInstead::Sequence(other)) if self.scope_finds_none_of_other() => {
+                let given = match self.resolution.gives_build {
+                    GivenBuild::Registered(_) => format!(
+                        "the ids that earlier loads of the run registered give database sequence {other}"
+                    ),
+                    _ => format!("NCBI BLAST+'s lookup gives database sequence {other} first"),
+                };
+                format!("by which {given}, whose Bioseq NCBI BLAST+'s scope does not get for that id")
+            }
             _ => "by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)".to_owned(),
         }
     }

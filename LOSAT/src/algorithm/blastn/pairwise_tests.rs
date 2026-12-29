@@ -377,7 +377,8 @@ fn a_mask_past_a_found_row_lies_on_its_gap_characters() {
         query: false,
         subject: true,
     };
-    let (query_stored, subject_stored) = shown_rows_gaps(&found, b"CCGTA", row, past_end, false);
+    let (query_stored, subject_stored) =
+        shown_rows_gaps(&found, b"CCGTA", row, past_end, (false, false));
     let columns_of = |runs: &ColumnRuns| runs.columns().collect::<Vec<_>>();
     assert_eq!(
         (columns_of(&query_stored), columns_of(&subject_stored)),
@@ -385,7 +386,7 @@ fn a_mask_past_a_found_row_lies_on_its_gap_characters() {
     );
     // A row that its builder read within its letters is not scanned.
     let (unscanned_query, unscanned_subject) =
-        shown_rows_gaps(&found, b"CCGTA", row, PastEnd::default(), false);
+        shown_rows_gaps(&found, b"CCGTA", row, PastEnd::default(), (false, false));
     assert!(unscanned_query.is_empty() && unscanned_subject.is_empty());
     let columns = |mask: (usize, usize)| {
         let mut masks = crate::report::query_anchored::HspMasks::default();
@@ -420,7 +421,7 @@ fn a_minus_strand_rows_residue_gaps_follow_the_reversed_edit_script() {
         subject: true,
     };
     let (query_stored, subject_stored) =
-        shown_rows_gaps(&minus, b"--CG-", b"TTG--", past_end, false);
+        shown_rows_gaps(&minus, b"--CG-", b"TTG--", past_end, (false, false));
     assert_eq!(
         (
             query_stored.columns().collect::<Vec<_>>(),
@@ -450,7 +451,12 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
     assert!(!subjects.gap_letters(0, 0, 4) && !subjects.gap_letters(0, 5, 8));
     assert!(!subjects.gap_letters(0, 4, 4));
     assert!(!SubjectLetters::new(&records, Some(&plain[..])).gap_letters(0, 0, 8));
-    // A record's letters (the FASTA reader's) hold no `-`.
+    // A library caller's record can hold one in its letters; a range ends at their end.
+    let own = [record(letters)];
+    let own = SubjectLetters::new(&own, None);
+    assert!(own.gap_letters(0, 0, 8) && own.gap_letters(0, 4, 20));
+    assert!(!own.gap_letters(0, 0, 4) && !own.gap_letters(0, 5, 20));
+    assert!(!own.gap_letters(0, 4, 4) && !own.gap_letters(0, 9, 20));
     assert!(!SubjectLetters::new(&[record(b"ACGTAACG")], None).gap_letters(0, 0, 8));
     // An HSP whose subject range misses the `-` does not scan its row.
     let beside = hsp(1, (5, 8), (5, 8), None);
@@ -486,7 +492,7 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
         &query_row,
         &subject_row,
         past_end,
-        subject_row_gap_letters(&found, &subjects),
+        (false, subject_row_gap_letters(&found, &subjects)),
     );
     assert!(query_stored.is_empty());
     assert_eq!(subject_stored.columns().collect::<Vec<_>>(), vec![4]);
@@ -503,9 +509,44 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
     // Positions 6-8 (0-based 5..8) after the `-` residue at position 5: columns 5-7.
     assert_eq!(columns(&subject_stored), Some(vec![(5, 7, 0)]));
     // Taken for a gap (the row not scanned), the `-` shifts them one column left.
-    let (_, unscanned) = shown_rows_gaps(&found, &query_row, &subject_row, past_end, false);
+    let (_, unscanned) =
+        shown_rows_gaps(&found, &query_row, &subject_row, past_end, (false, false));
     assert!(unscanned.is_empty());
     assert_eq!(columns(&unscanned), Some(vec![(6, 7, 0)]));
+}
+
+// A library caller's query record can hold a `-` in its letters (`FastaRecord::new`): a residue of
+// the query row, in a column where the subject has a gap.
+#[test]
+fn a_callers_query_gap_character_is_a_residue_of_its_row() {
+    let letters = b"ACGT-ACG";
+    let ops = vec![GapEditOp::Sub(4), GapEditOp::Ins(1), GapEditOp::Sub(3)];
+    let plus = hsp(1, (0, 8), (0, 7), Some(ops));
+    assert!(query_row_gap_letters(&plus, whole(letters)));
+    assert!(!query_row_gap_letters(&plus, whole(b"ACGTAACG")));
+    let gap_letters = (query_row_gap_letters(&plus, whole(letters)), false);
+    let rows = (&letters[..], &b"ACGT-ACG"[..]);
+    let (query_stored, subject_stored) =
+        shown_rows_gaps(&plus, rows.0, rows.1, PastEnd::default(), gap_letters);
+    assert_eq!(query_stored.columns().collect::<Vec<_>>(), vec![4]);
+    assert!(subject_stored.is_empty());
+    // Only the HSP's letters count, on the minus strand from the record's end: its context offsets
+    // `[0, 3)` are the record's positions `[5, 8)`, `[0, 4)` those from the `-` on.
+    for (strand, range, holds) in [
+        (1, (0, 4), false),
+        (1, (4, 8), true),
+        (1, (5, 8), false),
+        (-1, (0, 3), false),
+        (-1, (0, 4), true),
+        (-1, (4, 8), false),
+    ] {
+        let part = hsp(strand, range, (0, range.1 - range.0), None);
+        assert_eq!(
+            query_row_gap_letters(&part, whole(letters)),
+            holds,
+            "{strand} {range:?}"
+        );
+    }
 }
 
 // A context in BLASTNA (either letter case, no uppercase copy) gives the block of the

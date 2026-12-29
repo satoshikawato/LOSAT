@@ -5,8 +5,7 @@
 //! `0`. It chooses between two LOSAT code
 //! paths that build the same table, so the property under test is that the report does not
 //! depend on it: the default run and `LOSAT_X_MBFILL=0` give the same bytes and print nothing on
-//! standard error, and the default run takes the run-based fill (`LOSAT_X_REACH`, on the targets
-//! where the fill takes its path: x86_64 and wasm32). Two searches build the
+//! standard error, and the default run takes the run-based fill (`LOSAT_X_REACH`). Two searches build the
 //! table on one thread: megablast (the contiguous megablast table) and blastn (word size 11 on a
 //! query of 4,000 letters, fewer than 12,000 on both strands: the small table's two-stage form,
 //! with its cells in the order of indexing) of a query cut from LC738874 with runs of N, against
@@ -111,7 +110,7 @@ fn search(task: &str, query: &Path, threads: u32, switches: &[(&str, &str)]) -> 
 // The default one-thread search runs the run-based fill; `LOSAT_X_MBFILL=0`
 // runs the queued loop, and at four threads the pool fills the table. The
 // reports are equal, no run prints a line on standard error, and the default one-thread run takes
-// the run-based fill where the fill takes its path.
+// the run-based fill.
 #[test]
 fn the_report_does_not_depend_on_the_run_based_fill() {
     let dir = TestDir::new("report");
@@ -120,12 +119,10 @@ fn the_report_does_not_depend_on_the_run_based_fill() {
         let (default, default_stderr) = search(task, &query, 1, &[reach.var()]);
         assert!(!default.is_empty(), "{task}: no hits");
         assert_eq!(default_stderr, "", "{task}");
-        if cfg!(any(target_arch = "x86_64", target_arch = "wasm32")) {
-            assert!(
-                reach.sides("LOSAT_X_MBFILL").0,
-                "{task}: the run-based fill did not take the table"
-            );
-        }
+        assert!(
+            reach.sides("LOSAT_X_MBFILL").0,
+            "{task}: the run-based fill did not take the table"
+        );
         let (report, stderr) = search(task, &query, 1, &[SWITCH_OFF]);
         assert_eq!(report, default, "{task} {SWITCH_OFF:?}");
         assert_eq!(stderr, "", "{task} {SWITCH_OFF:?}");

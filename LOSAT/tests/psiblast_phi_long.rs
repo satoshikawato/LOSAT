@@ -686,3 +686,55 @@ bitscore score gaps qcovhsp qcovs slen";
     }
     assert!(failed.is_empty(), "mismatches:\n{}", failed.join("\n"));
 }
+
+/// A database sequence of two definition lines whose first id is that of the query (`lcl|Query_1`):
+/// NCBI 2.17.0 shows the query in its place, whose `sallgi` is one `0`, and so does LOSAT.
+#[test]
+fn a_sequence_with_the_id_of_the_query_shows_the_querys_gis() {
+    let run_dir = RunDir {
+        path: std::env::temp_dir().join(format!("losat-psiblast-phi-gis-{}", std::process::id())),
+        keep: false,
+    };
+    let dir = run_dir.path.as_path();
+    std::fs::create_dir_all(dir).unwrap();
+    let letters = "YKNTARICGENSIPVEWIAHQKGPGDFYYRFFAAHHGGLMHVHGHPLANQGFKDMLYWAY\
+                   MDLNLSMGSSGCKANPAVQNPWARCGYHEI";
+    let files = [
+        (
+            "aa.fa",
+            format!(">lcl|Query_1 first\u{1}lcl|other second\n{letters}\n"),
+        ),
+        ("p.fa", format!(">p\n{letters}\n")),
+        ("pat.txt", "ID   PAT\nPA   W-I-A-H-Q-K.\n".to_string()),
+    ];
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let output = losat().current_dir(dir).args(args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{args:?}: {stderr}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(&[
+        "makeblastdb",
+        "-in",
+        "aa.fa",
+        "-dbtype",
+        "prot",
+        "-parse_seqids",
+        "-out",
+        "aa",
+    ]);
+    let psiblast = [
+        "psiblast",
+        "-query",
+        "p.fa",
+        "-db",
+        "aa",
+        "-phi_pattern",
+        "pat.txt",
+    ];
+    let table = ["-outfmt", "6 qseqid sseqid sallgi"];
+    assert_eq!(run(&[&psiblast[..], &table].concat()), "p\tQuery_1\t0\n");
+}

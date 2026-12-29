@@ -223,8 +223,8 @@ fn the_codon_tables_are_those_of_the_genetic_code() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474
 /// A subject of two windows with N blocks (one across the border of the windows) and IUPAC codes,
 /// from a database and as a FASTA file: the preliminary stage reads the resolved bases from the
-/// packed bytes, the re-evaluation the letters. With `LOSAT_X_TBXFRAMEPAR=0`, and for a subject that
-/// keeps its letters (`-lcase_masking`), no packed byte is read and the rows are the same.
+/// packed bytes, the re-evaluation the letters. With `LOSAT_X_TBXFRAMEPAR=0`, and for a subject
+/// that keeps its letters (`-lcase_masking`), no packed byte is read and the rows are the same.
 #[test]
 fn a_subject_with_ambiguous_letters_gives_the_same_report() {
     let dir = temp_support::unique_dir("tblastx_pack_xlate");

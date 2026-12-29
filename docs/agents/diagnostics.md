@@ -4322,6 +4322,7 @@ Rebuilding less:
   `streamed_sequences_give_the_frames_of_the_copy`, `stored_records_give_the_frames_of_their_records`), and
   `LOSAT/tests/tblastx_pack_xlate.rs` (frozen NCBI BLAST+ reports of `-subject` and `-db`; N blocks and IUPAC codes;
   `-db_gencode` 4 and 11; the default and `=0` at one and four threads, with the counter).
+  Evidence: the pull request's tables (time and peak RSS against dev at 1 and 16 threads).
 - `LOSAT_X_TBXRESOLVE=1` (TBLASTX, speed; in the strict set from the pull request that added it, 2026-10-24;
   `=0` turns it off) the preliminary frames of a `-subject` (or `run_local`) record with a letter other than A,
   C, G and T (`Subjects::x_preliminary_frames`) read the base of each letter of one

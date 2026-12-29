@@ -356,3 +356,7 @@ impl SubjectScope {
         Some(located)
     }
 }
+
+#[cfg(test)]
+#[path = "subject_scope_tests.rs"]
+mod subject_scope_tests;

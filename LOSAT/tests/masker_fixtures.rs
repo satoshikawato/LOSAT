@@ -3390,6 +3390,15 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
     },
+    // Line RG-F3, part of #2021: object 2, whose -subject Bioseqs hold one Seq-id twice.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_later_tie_6",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
     // Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|`, whose lookup gives `pdb|1ABC|A`
     // first, leaves NCBI's scope an empty Bioseq handle, after which blast_formatter's GenBank
     // loader asks NCBI's servers for the id (a GetRecords request; here it fails, exit 255).

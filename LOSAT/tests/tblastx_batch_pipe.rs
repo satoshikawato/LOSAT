@@ -79,9 +79,7 @@ fn subjects() -> TempFile {
 
 /// The binary with the given variables as its only `LOSAT_*` variables that choose a code path
 /// (`LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature needs it
-/// as soon as a search has more than one thread, and it selects nothing). `LOSAT_X_PAIRPARGATE=0`:
-/// the batches are short, and the gate would send them to the reference frame loop; the pipe acts
-/// on both, and the unit path is the one long batches take.
+/// as soon as a search has more than one thread, and it selects nothing).
 fn tblastx(
     query: &Path,
     subjects: &Path,
@@ -95,7 +93,6 @@ fn tblastx(
             command.env_remove(name);
         }
     }
-    command.env("LOSAT_X_PAIRPARGATE", "0");
     command.envs(switches.iter().copied());
     command
         .arg("tblastx")

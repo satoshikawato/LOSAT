@@ -192,8 +192,10 @@ pub(super) fn x_one_thread_error(
     };
     let mut next_ordinal = 0u32;
     let mut kept = Vec::new();
+    // Nothing is searched here, so nothing is counted.
+    let uncounted = std::sync::atomic::AtomicU64::new(0);
     while let Some(range) = cut.next_block(db, next_ordinal) {
-        let block = match x_read_block(db, range, &mut kept) {
+        let block = match x_read_block(db, range, &mut kept, &uncounted) {
             Ok(block) => block,
             Err(first) => return search_read_error(first, program),
         };
@@ -238,7 +240,7 @@ pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<super::ScanEnd>
 where
     R: Send + super::XWaitingBytes,
     I: Fn() -> T + Sync + Send,

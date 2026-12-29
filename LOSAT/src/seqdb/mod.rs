@@ -337,8 +337,9 @@ pub enum SeqDbError {
     Internal(String),
     /// An exception of NCBI's C++ Toolkit that is not a `CSeqDBException`: the
     /// `CStringException` of an alias file value that does not convert (`alias::walk_totals`,
-    /// `alias::compute_masks`). NCBI's programs report it as `Error: <what()>` with exit
-    /// status 255 ([`SeqDbError::ncbi_exception`]).
+    /// `alias::compute_masks`), or the `CTimeException` of a volume's date ([`SeqDb::date`]).
+    /// NCBI's programs report it as `Error: <what()>` with exit status 255
+    /// ([`SeqDbError::ncbi_exception`]).
     Ncbi(crate::ncbi_exception::NcbiException),
     /// A file of the taxonomy database (`taxdb.bti`, `taxdb.btd`) that does not open or whose
     /// first byte cannot be read (`taxdb::TaxDb::open`), with the system's text `reason`: NCBI's
@@ -1424,8 +1425,8 @@ impl VolumeRecord {
 pub(crate) struct LocatedDatabase {
     /// `GetTitle()`.
     pub title: Vec<u8>,
-    /// `GetDate()`, or the exception of the `CTime` that NCBI's `GetDBMetaData` builds from it.
-    pub date: Result<String, date::DateError>,
+    /// `GetDate()`, or the exception it throws where NCBI's `GetDBMetaData` asks for it.
+    pub date: Result<Vec<u8>, crate::ncbi_exception::NcbiException>,
     /// Whether every volume names an LMDB file: a version 5 database.
     pub version5: bool,
     /// The volume paths without extension, in NCBI's order.
@@ -1520,8 +1521,8 @@ pub struct NameRecord {
     pub name: Vec<u8>,
     /// The title of the database (`GetTitle`), empty when it has none.
     pub title: Vec<u8>,
-    /// `GetDate`.
-    pub date: String,
+    /// `GetDate`: the bytes of the index file.
+    pub date: Vec<u8>,
     /// `GetNumSeqs`: NCBI's `int` (the walk of `NSEQ` converted, so negative for a negative
     /// `NSEQ` or one of 2^31 or more).
     pub num_seqs: i32,
@@ -1844,7 +1845,6 @@ pub struct SeqDb {
     /// The number of OIDs across the volumes (the last volume range's `end`, 0 if empty).
     num_oids: u32,
     title: Vec<u8>,
-    date: String,
     /// The number of included OIDs: ordinal ids run from 0 to it (the OIDs of the alias files'
     /// ranges and of a list, `filter`). Iterations and schedules count these; NCBI's counts are
     /// `counts`.
@@ -2511,7 +2511,7 @@ impl SeqDb {
         // The volumes that the LMDB files list are kept only where the reports open names of
         // the list alone (`read_name_records`); a database of one name reads its files as NCBI.
         let mut lmdb = (!trees.is_empty()).then(filter::LmdbLists::default);
-        let mut db = Self::open_resolved(tree, name, seqtype, path, uses, &[], lmdb.as_mut())?;
+        let mut db = Self::open_resolved(tree, seqtype, path, uses, &[], lmdb.as_mut())?;
         if let Some(lmdb) = lmdb {
             db.opened_names = std::sync::Mutex::new(Some(Box::new(OpenedNames {
                 trees,
@@ -2525,7 +2525,6 @@ impl SeqDb {
     /// Opens the database that `path` resolved to `tree` (`open_tree`).
     fn open_resolved(
         mut tree: alias::AliasTree,
-        name: &[u8],
         seqtype: SeqType,
         path: &SearchPath,
         uses: Option<index::HeaderField>,
@@ -2533,7 +2532,7 @@ impl SeqDb {
         lmdb: Option<&mut filter::LmdbLists>,
     ) -> Result<Self, SeqDbError> {
         let gi_masks = tree.gi_masks.take();
-        let mut db = Self::open_tree(tree, name, seqtype, uses, open, lmdb)?;
+        let mut db = Self::open_tree(tree, seqtype, uses, open, lmdb)?;
         db.search_path = Some(path.clone());
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:81-91
         // (`m_UseGiMask` from the alias file's mask list): a database whose alias file names GI
@@ -2609,7 +2608,7 @@ impl SeqDb {
                     }
                 }
                 if earlier.is_none() {
-                    let mut record = self.name_record(one, masks);
+                    let mut record = self.name_record(one, masks)?;
                     record.open_cerr = lines;
                     self.set_name_records(None, masks, Vec::new(), vec![record]);
                 }
@@ -2643,7 +2642,6 @@ impl SeqDb {
                     };
                     let mut alone = Self::open_resolved(
                         tree,
-                        one,
                         self.seqtype,
                         &path,
                         OPEN_USES,
@@ -2794,16 +2792,18 @@ impl SeqDb {
 
     /// What the reports read of this database under the name `name`, before any list; with
     /// `masks`, its filtering algorithms too ([`SeqDb::mask_algorithms`], a copy of the table).
-    fn name_record(&self, name: &[u8], masks: bool) -> NameRecord {
-        NameRecord {
+    /// `Err` where the dates of its volumes differ and one does not read ([`SeqDb::date`]).
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:385-391
+    fn name_record(&self, name: &[u8], masks: bool) -> Result<NameRecord, SeqDbError> {
+        Ok(NameRecord {
             name: name.to_vec(),
             title: self.title.clone(),
-            date: self.date.clone(),
+            date: self.date().map_err(SeqDbError::Ncbi)?.to_vec(),
             num_seqs: self.printed_num_seqs(),
             total_length: self.printed_total_length(),
             mask_algorithms: masks.then(|| self.mask_algorithms().cloned()),
             open_cerr: Vec::new(),
-        }
+        })
     }
 
     /// One record per name of the `-db` list in the order of the list, a name given twice
@@ -3326,7 +3326,7 @@ impl SeqDb {
             alias::LocalCopy::CurrentDir,
             &SearchPath::current_dir,
         )?;
-        Self::open_tree(tree, name.as_bytes(), seqtype, OPEN_USES, &[], None)
+        Self::open_tree(tree, seqtype, OPEN_USES, &[], None)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1612-1616
@@ -3449,16 +3449,13 @@ impl SeqDb {
             &mut title,
         );
         let title = fix_string(&title).to_vec();
-        let dates: Vec<String> = headers
-            .iter()
-            .map(|header| String::from_utf8_lossy(fix_string(&header.date)).into_owned())
-            .collect();
-        let date_refs: Vec<&str> = dates.iter().map(String::as_str).collect();
+        let date = date::database_date(headers.iter().map(|header| fix_string(&header.date)))
+            .map(<[u8]>::to_vec);
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);
         Ok(LocatedDatabase {
             title,
-            date: date::database_date(&date_refs),
+            date,
             version5,
             volume_totals: headers
                 .iter()
@@ -3479,13 +3476,12 @@ impl SeqDb {
     // over the volumes when no alias file has the keys NSEQ and LENGTH, or
     // when their values equal the sums below their nodes (`alias::check_sums`,
     // which rejects every other value).
-    /// Opens the volumes of a resolved database (`name` is for messages), whose readers use the
+    /// Opens the volumes of a resolved database, whose readers use the
     /// fields `uses` of the volumes' index headers ([`SeqDb::open_in_using`]). The index file of a
     /// volume of `open` (the volumes of an open database, in its order) is not read again, nor,
     /// with `lmdb`, an LMDB file whose volumes it holds; the LMDB files read here are added to it.
     fn open_tree(
         tree: alias::AliasTree,
-        name: &[u8],
         seqtype: SeqType,
         uses: Option<index::HeaderField>,
         open: &[Volume],
@@ -3580,21 +3576,6 @@ impl SeqDb {
         );
         let title = fix_string(&title).to_vec();
 
-        let dates: Vec<String> = volumes
-            .iter()
-            .map(|volume| String::from_utf8_lossy(fix_string(&volume.index().date)).into_owned())
-            .collect();
-        let date_refs: Vec<&str> = dates.iter().map(String::as_str).collect();
-        let date = date::database_date(&date_refs).map_err(|error| SeqDbError::Unsupported {
-            path: path_from_bytes(name),
-            // LOSAT's refusal, in LOSAT's words: NCBI's `CTime` reads as a time
-            // (`crate::wording::internal_names_text`).
-            message: format!(
-                "the volumes carry different dates and {}",
-                crate::wording::internal_names_text(&error.to_string())
-            ),
-        })?;
-
         let counts = Counts {
             num_seqs: ncbi_num_oids as i32,
             total_length,
@@ -3607,7 +3588,6 @@ impl SeqDb {
             volume_ranges,
             num_oids,
             title,
-            date,
             num_seqs: num_oids,
             counts,
             stats_num_seqs: 0,
@@ -4302,10 +4282,18 @@ impl SeqDb {
         &self.title
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1010-1013
-    /// Date of the database: the latest date of its volumes (`date`).
-    pub fn date(&self) -> &str {
-        &self.date
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:999-1035
+    /// Date of the database, the latest date of its volumes (`date`), in the bytes of the index
+    /// files; the exception of NCBI's `GetDate` where the dates of two volumes differ and one does
+    /// not read as a time. It is worked out where it is asked, as NCBI's, and not at the opening:
+    /// a search asks it of each name of its list alone, for every format
+    /// ([`SeqDb::read_name_records`]), blastdbcmd once of the whole list (`blastdbcmd::open`).
+    pub fn date(&self) -> Result<&[u8], crate::ncbi_exception::NcbiException> {
+        date::database_date(
+            self.volumes
+                .iter()
+                .map(|volume| fix_string(&volume.index().date)),
+        )
     }
 
     /// The volumes, in the order of their ordinal ids.

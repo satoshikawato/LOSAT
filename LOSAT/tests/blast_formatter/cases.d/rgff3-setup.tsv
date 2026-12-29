@@ -1,0 +1,12 @@
+# What NCBI's formatter does with the request's Bioseqs before it writes an object (line RG-F3, part of #2021, 2026-12-29). NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each row run eight times (twice in each of four glibc malloc settings) with identical bytes. The archives are blastp -subject archives edited by hand.
+# subjsetup_short, _empty1, _empty2, _obj2: two -subject Bioseqs of one Seq-id, gb|AB000021.1|; the hits are on another subject but in _obj2. The search setup reads each subject's letters, over the subject's own length, and its title from the first added Bioseq that holds the subject's best id. _short: the first one is shorter, so the run ends with exit status 3. _empty1: the first has no letters: a warning for itself, then the same end for the second. _empty2: the second has no letters: its warning has the title of the first. _obj2: the short first one is in the archive's second object alone, whose subjects only a format with a formatter of its own for each object sets up (6, not 5).
+subjsetup_short_0	-archive in/subjsetup_short.asn -outfmt 0
+subjsetup_short_6	-archive in/subjsetup_short.asn -outfmt 6
+subjsetup_short_16	-archive in/subjsetup_short.asn -outfmt 16
+subjsetup_empty1_6	-archive in/subjsetup_empty1.asn -outfmt 6
+subjsetup_empty2_6	-archive in/subjsetup_empty2.asn -outfmt 6
+subjsetup_obj2_5	-archive in/subjsetup_obj2.asn -outfmt 5
+subjsetup_obj2_6	-archive in/subjsetup_obj2.asn -outfmt 6
+# One Bioseq with two ids that are one Seq-id to NCBI, which ends with exit status 255 as it adds the Bioseq. subjsetup_qid2: lcl|q1 and lcl|Q1 in the query. subjsetup_sid2: gb|AB000001.1| and emb|AB000001.1| in a subject (LOSAT refuses: NCBI's message can spell the id as another Bioseq's).
+subjsetup_qid2_6	-archive in/subjsetup_qid2.asn -outfmt 6
+subjsetup_sid2_5	-archive in/subjsetup_sid2.asn -outfmt 5

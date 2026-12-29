@@ -710,13 +710,20 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                     hit_len_array[diag_idx] = (s_end_pos - s_off_pos) as u8;
                 }
             } else if !use_array_indexing {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:858, 939-941
+                // Only a single word without an off-diagonal hit comes here, and for a single word
+                // NCBI has raised a negative Delta (a window shorter than the word) to 0, so its
+                // insert takes over cells more than window + 1 behind. The shorter
+                // `diag_hash_window` would take over cells that still reject words after a scan
+                // range that steps back (`-db_soft_mask`). Read here, not with the batch's other
+                // values: the loop of one-hit megablast never comes here.
                 diag_hash.insert_plain(
                     diag as i32,
                     s_end_pos as i32,
                     (s_end_pos - s_off_pos) as i32,
                     false,
                     s_off_pos as i32,
-                    diag_hash_window,
+                    scan.single_word_window,
                 );
             }
             continue;

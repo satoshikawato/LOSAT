@@ -491,6 +491,19 @@ impl QueryScopes {
         })
     }
 
+    /// Whether the reports of the batches before, whichever of the call's formats, resolved the
+    /// Seq-id `id` of the `-subject` record of the subject index `index` to that record itself.
+    pub(super) fn is_shown_as_itself(&self, index: u32, id: &ParsedSeqId) -> bool {
+        let Some(feed) = self.log_feed.as_deref().filter(|feed| feed.is_told()) else {
+            return false;
+        };
+        let resolved = |log: &ScopeLog| log.resolved_to(&form_of(id)?);
+        (self.adding.log.as_deref()).and_then(resolved) == Some(Answer::Of(Taken::Record(index)))
+            && !links_of(std::slice::from_ref(id))
+                .iter()
+                .any(|link| feed.apart.contains_key(link))
+    }
+
     /// Whether the log holds the query `number` of the scope.
     fn follows_query(&self, number: usize) -> bool {
         (self.adding.log.as_deref()).is_none_or(|log| log.holds(Taken::Query(number)))
@@ -734,6 +747,24 @@ impl QueryScopes {
         }
         self.adding.log = Some(log);
         warnings
+    }
+
+    /// `tell_reports` of the batch of the searched queries `queries`, added last, of a program that
+    /// has no hit of it yet: the titles of the queries themselves.
+    pub(super) fn tell_titles(&mut self, asks: &DustAsks<'_>, queries: std::ops::Range<usize>) {
+        if !self.follows_reports() {
+            return;
+        }
+        let results = queries.map(|query| ToldQuery {
+            query,
+            ..ToldQuery::default()
+        });
+        let told = ToldResults {
+            results: results.collect(),
+            ids: FxHashMap::default(),
+            prefetch: (None, 0),
+        };
+        self.tell_reports(asks, &[told]);
     }
 
     /// The run ends: its formatter writes the held reports (`Reports::make_held`). The warnings of

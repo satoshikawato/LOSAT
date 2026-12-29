@@ -231,6 +231,8 @@ pub struct RecordParts {
     pub length: bool,
     /// The letters of the whole record, in any case.
     pub letters: bool,
+    /// Of what two records have in common: how many of their first letters.
+    pub first_letters: usize,
 }
 
 impl RecordParts {
@@ -238,6 +240,7 @@ impl RecordParts {
         title: true,
         length: true,
         letters: true,
+        first_letters: 0,
     };
 
     /// The parts, of a title and letters each, that two records have in common.
@@ -246,6 +249,9 @@ impl RecordParts {
             title: one.0 == other.0,
             length: one.1.len() == other.1.len(),
             letters: one.1.eq_ignore_ascii_case(other.1),
+            first_letters: (one.1.iter().zip(other.1))
+                .take_while(|(one, other)| one.eq_ignore_ascii_case(other))
+                .count(),
         }
     }
 
@@ -262,6 +268,7 @@ impl RecordParts {
             title: self.title || other.title,
             length: self.length || other.length,
             letters: self.letters || other.letters,
+            first_letters: 0,
         }
     }
 }

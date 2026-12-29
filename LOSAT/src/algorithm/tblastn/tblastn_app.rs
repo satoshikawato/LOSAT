@@ -2422,6 +2422,15 @@ fn tblastn_query_scopes(
                 subjects.iter().map(FastaRecord::believed),
             )
             .with_record_finds(!has_database, false, false)
+            .with_own_titles(
+                outputs.formats.iter().map(|format| format.outfmt),
+                crate::report::lookup_order::CallShape {
+                    subject: !has_database,
+                    iterative: false,
+                    archive_after_prefetch: false,
+                    sorted: false,
+                },
+            )
             .with_batch_starts(
                 has_database
                     && crate::blastinput::query_batch::outfmts_have_both_spans(

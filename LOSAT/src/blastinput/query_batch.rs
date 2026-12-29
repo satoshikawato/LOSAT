@@ -2429,8 +2429,16 @@ impl SubjectFinds {
         for (index, subject) in subjects {
             let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`). A record that a report of
-            // an earlier batch showed as a query stays that one.
+            // an earlier batch showed as a query stays that one, and one that it showed as itself
+            // stays so.
             let kept = scopes.and_then(|scopes| scopes.record_kept(subject.alignment_id()));
+            let is_itself = |id| scopes.is_some_and(|scopes| scopes.is_shown_as_itself(index, id));
+            if is_itself(subject.alignment_id())
+                && (subject.display_other_id())
+                    .is_none_or(|id| is_itself(id) || !queries.finds_id(id))
+            {
+                continue;
+            }
             let found = match kept {
                 Some(item) => Some(RecordFound {
                     found: Found::Query { item, weak: false },
@@ -2881,6 +2889,8 @@ pub(crate) struct QueryScopes {
     /// Whether the program reads a later batch as the finds of the reports before it have it
     /// (`with_finds_kept`).
     finds_kept: bool,
+    /// `with_own_titles`.
+    title_orders: Vec<crate::report::lookup_order::Lookups>,
     /// Whether the program reads a later batch as the finds of the `-subject` records reported
     /// before it have it (`with_record_finds`).
     record_finds: bool,
@@ -4168,6 +4178,7 @@ impl QueryScopes {
             whole_run: None,
             whole_run_handles: crate::seqid::relation::QueryHandles::default(),
             finds_kept: false,
+            title_orders: Vec::new(),
             record_finds: false,
             display_finds: false,
             writes_found_queries: false,
@@ -4526,6 +4537,25 @@ impl QueryScopes {
     /// be read so, `BatchCount::later_batch_meets_earlier`).
     pub(crate) fn with_finds_kept(mut self, kept: bool) -> Self {
         self.finds_kept = kept && self.span == QueryScopeSpan::Run;
+        self
+    }
+
+    /// With the run's `-outfmt` values `outfmts` of the shape `call`, of a program that reads all its
+    /// batches before the search: where a format writes the title of each query (outfmt 5 and 13 to
+    /// 16), the reading of the batches follows the synonyms that NCBI's scope is asked for where a
+    /// query has no title (`own_titles`), as BLASTN's and TBLASTX's loops do with every report.
+    pub(crate) fn with_own_titles<O: AsRef<[u8]>>(
+        mut self,
+        outfmts: impl IntoIterator<Item = O>,
+        call: crate::report::lookup_order::CallShape,
+    ) -> Self {
+        if self.span == QueryScopeSpan::Run {
+            let orders = crate::report::lookup_order::Lookups::of_call(outfmts, call);
+            let titles = |order: &crate::report::lookup_order::Lookups| order.titles_queries();
+            if orders.iter().any(|order| titles(order).is_some()) {
+                self.title_orders = orders;
+            }
+        }
         self
     }
 
@@ -7010,6 +7040,42 @@ fn read_batches(
     batches
 }
 
+/// What the scopes of a program that reads all its batches before the search ask of it for the titles
+/// that the reports write of its queries (`QueryScopes::with_own_titles`).
+struct OwnTitles<'r> {
+    orders: Vec<crate::report::lookup_order::Lookups>,
+    earlier: Box<dyn Fn(&[usize], &dyn Fn(&[u8]) -> bool) -> Vec<Option<EarlierQuery>> + 'r>,
+}
+
+impl<'r> OwnTitles<'r> {
+    /// Of the run's scopes `scopes` and its input records `records`; `None` where no report titles
+    /// a query.
+    fn of(scopes: Option<&QueryScopes>, records: &'r [FastaRecord]) -> Option<Self> {
+        let orders = &scopes?.title_orders;
+        (!orders.is_empty()).then(|| Self {
+            orders: orders.clone(),
+            earlier: Box::new(|numbers, masked| {
+                let query = |&number: &usize| EarlierQuery::of(&records[number], masked);
+                numbers.iter().map(query).collect()
+            }),
+        })
+    }
+
+    fn asks(&self) -> DustAsks<'_> {
+        DustAsks {
+            masks: None,
+            masks_wait: false,
+            requested: false,
+            archive: false,
+            earlier: &*self.earlier,
+            subjects: ScopeSubjects::of(&[]),
+            id_scope: None,
+            orders: &self.orders,
+            loaded: &none_loaded,
+        }
+    }
+}
+
 /// `read_batches` before the end of its reading.
 #[allow(clippy::too_many_arguments)]
 fn read_batch_records(
@@ -7029,6 +7095,7 @@ fn read_batch_records(
     let mut input_start = 0;
     // NCBI's reader's count of the records into the batches (`BatchCount`).
     let mut count = BatchCount::of(query_scopes.as_ref());
+    let own_titles = OwnTitles::of(query_scopes.as_ref(), input_records);
     // The refusals that the run's XML failure may take (`QueryBatches::xml_refusals`).
     let mut xml_refusals = Vec::new();
     // The reader is at the end of its input after the last record, unless an `eEOF` or an
@@ -7037,17 +7104,29 @@ fn read_batch_records(
     while input_start < input.input_lengths.len()
         || (reading.reads_past_records() && !reading_ended)
     {
-        let (input_end, reached_size) = BatchCount::next_batch(
+        let titles = own_titles.as_ref().map(OwnTitles::asks);
+        let (input_end, reached_size) = BatchCount::next_dusted_batch(
+            query_scopes.as_mut(),
             count.as_mut(),
             &|record| input_records[record].believed_shared(),
-            &input.input_lengths,
-            &input.skipped,
+            (&input.input_lengths, &input.skipped),
             input_start,
             batch_size,
-            query_scopes.as_ref(),
+            titles.as_ref(),
         );
         // What the count read of the batch's records, for the scopes (read once).
         let mut counted = count.as_mut().map(BatchCount::take_counted);
+        if let (Some(scopes), Some(counted), Some(titles)) =
+            (query_scopes.as_mut(), counted.as_mut(), titles.as_ref())
+        {
+            let batch = input_start..input_end;
+            scopes.bind_dusted(
+                counted,
+                &input_records[batch.clone()],
+                &input.skipped[batch],
+                titles,
+            );
+        }
         let std::ops::Range { start, end } = input.searched_in(input_start..input_end);
         let reading_ends_here =
             input_end == input.input_lengths.len() && !reached_size && reading.reads_past_records();
@@ -7139,6 +7218,9 @@ fn read_batch_records(
                     };
                 }
             }
+        }
+        if let (Some(scopes), Some(titles)) = (query_scopes.as_mut(), titles.as_ref()) {
+            scopes.tell_titles(titles, start..end);
         }
         // NCBI made the batch's query factory before this set-up (`stop_batch`).
         let repeats = QueryScopes::repeats_in(query_scopes.as_ref(), start..end);

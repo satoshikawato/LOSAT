@@ -1117,7 +1117,9 @@ impl Document {
                         // report (`PlannedQuery::subject_of`; NCBI BLAST+ 2.17.0, line DBID s7wk
                         // S1, rows `d75_sra1_5`, `d75_sra1r_5`). No id of a hit past the end of
                         // the report (`left`) is looked up.
-                        if prev_id != Some(sid) && !left {
+                        if !prev_id.is_some_and(|prev| std::ptr::eq(prev, sid) || prev == sid)
+                            && !left
+                        {
                             let first = match group.subject {
                                 HitSubject::Source(first) => Some(first),
                                 HitSubject::Unscoped(_) => None,
@@ -2847,6 +2849,7 @@ impl OwnedHsp {
     /// Writes the HSP, its rows and edit operations in `data`, through `hsp_sink`; as `caught`
     /// writes it where NCBI's scope gets no Bioseq of its query (`conflicted`,
     /// `HeldPlace::conflicted`), which a held report knows only after its HSPs are made.
+    #[inline]
     fn write(
         &self,
         hsp_sink: &mut crate::report::blast_xml::writer::HspSink<'_>,

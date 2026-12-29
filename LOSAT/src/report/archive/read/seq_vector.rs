@@ -51,7 +51,29 @@ pub(crate) struct SeqMap<'a> {
     gap_letters: bool,
 }
 
+/// The segments of a `SeqMap` and their positions as slices, taken once by a caller that asks for
+/// them many times (`SeqVector`, `SeqMap::letters`): which of the two forms of `Few` holds them is
+/// then asked once.
+#[derive(Clone, Copy)]
+struct Segments<'m, 'a> {
+    pieces: &'m [Piece<'a>],
+    starts: &'m [u32],
+    first_invalid: Option<usize>,
+    declared: u32,
+}
+
 impl<'a> SeqMap<'a> {
+    /// The segments as slices.
+    #[inline]
+    fn segments(&self) -> Segments<'_, 'a> {
+        Segments {
+            pieces: &self.pieces,
+            starts: &self.starts,
+            first_invalid: self.first_invalid,
+            declared: self.declared,
+        }
+    }
+
     /// Whether this sequence map reads a protein Bioseq.
     pub(crate) fn is_protein(&self) -> bool {
         self.protein
@@ -172,9 +194,55 @@ impl<'a> SeqMap<'a> {
         &self.pieces
     }
 
+    /// `GetLength` (`Segments::length`).
+    pub(crate) fn length(&self) -> Result<u32, RenderError> {
+        self.segments().length()
+    }
+
+    /// Whether an iteration of the plus strand's positions `start..stop` throws
+    /// (`Segments::plus_range_throws`).
+    pub(crate) fn plus_range_throws(&self, start: u32, stop: u32) -> bool {
+        self.segments().plus_range_throws(start, stop)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1074-1104 (`sx_GetGapChar`)
+    /// Appends the letters `from..end` of the plus strand in the coding of `CAlnVec`'s vector
+    /// (ncbieaa for a protein, IUPACna otherwise; a gap's letter is `-` in ncbieaa and `N` in
+    /// IUPACna). Only for letters that a read gave (`RowVector::read` without a throw): the
+    /// segments and their Seq-data hold them.
+    pub(crate) fn letters(&self, from: u32, end: u32, out: &mut Vec<u8>) {
+        if from >= end {
+            return;
+        }
+        let segments = self.segments();
+        let Ok(Some(mut at)) = segments.find(from) else {
+            debug_assert!(false, "letters that a read gave");
+            return;
+        };
+        out.reserve((end - from) as usize);
+        let mut pos = from;
+        while pos < end && at < segments.count() {
+            let start = segments.starts[at];
+            let stop = start.saturating_add(segments.pieces[at].length()).min(end);
+            match segments.pieces[at] {
+                Piece::Gap(_) => out.extend(std::iter::repeat_n(
+                    if self.protein { b'-' } else { b'N' },
+                    (stop - pos) as usize,
+                )),
+                Piece::Data(data, _) => {
+                    data_range_letters(data, (pos - start) as usize, (stop - start) as usize, out)
+                }
+            }
+            pos = stop;
+            at += 1;
+        }
+    }
+}
+
+impl Segments<'_, '_> {
     /// `GetLength`: the declared length, else the end of the last segment, whose resolution
     /// throws at a segment of `kInvalidSeqPos` letters.
-    pub(crate) fn length(&self) -> Result<u32, RenderError> {
+    fn length(self) -> Result<u32, RenderError> {
         if self.declared != INVALID_SEQ_POS {
             Ok(self.declared)
         } else if self.first_invalid.is_some() {
@@ -185,7 +253,7 @@ impl<'a> SeqMap<'a> {
     }
 
     /// The end of the last segment (no segment of `kInvalidSeqPos` letters).
-    fn end(&self) -> u32 {
+    fn end(self) -> u32 {
         *self
             .starts
             .last()
@@ -194,7 +262,7 @@ impl<'a> SeqMap<'a> {
 
     /// `x_FindSegment`: the piece that holds `pos`, `None` past the last; the resolution of the
     /// lengths up to it throws at a segment of `kInvalidSeqPos` letters at `pos` or before.
-    fn find(&self, pos: u32) -> Result<Option<usize>, RenderError> {
+    fn find(self, pos: u32) -> Result<Option<usize>, RenderError> {
         if let Some(k) = self.first_invalid {
             if self.starts[k] <= pos {
                 return Err(invalid_length());
@@ -212,7 +280,7 @@ impl<'a> SeqMap<'a> {
     /// `start`, or the move from each piece that it visits to the next, which resolves the next
     /// one's length (that of the first piece that starts at `stop` or after too). An iteration
     /// that finds no piece throws nothing.
-    pub(crate) fn plus_range_throws(&self, start: u32, stop: u32) -> bool {
+    fn plus_range_throws(self, start: u32, stop: u32) -> bool {
         let mut at = match self.find(start) {
             Ok(Some(at)) => at,
             Ok(None) => return false,
@@ -236,7 +304,7 @@ impl<'a> SeqMap<'a> {
     /// map's (plus) positions whatever the strand (`SSeqMapSelector::SetRange`): a minus-strand
     /// iteration finds its first segment at the range's last letter and goes back from there,
     /// over the pieces that the find resolved.
-    fn can_resolve_range(&self, start: u32, length: u32, minus: bool) -> bool {
+    fn can_resolve_range(self, start: u32, length: u32, minus: bool) -> bool {
         let Ok(map_length) = self.length() else {
             return false;
         };
@@ -258,13 +326,13 @@ impl<'a> SeqMap<'a> {
     }
 
     /// The number of pieces.
-    fn count(&self) -> usize {
+    fn count(self) -> usize {
         self.pieces.len()
     }
 
     /// The position of the segment `idx` of an iterator (`0` and `count() + 1` the end
     /// markers).
-    fn seg_start(&self, idx: usize) -> u32 {
+    fn seg_start(self, idx: usize) -> u32 {
         match idx {
             0 => 0,
             _ if idx <= self.count() => self.starts[idx - 1],
@@ -273,7 +341,7 @@ impl<'a> SeqMap<'a> {
     }
 
     /// The length of the segment `idx` (0 for the end markers).
-    fn seg_length(&self, idx: usize) -> u32 {
+    fn seg_length(self, idx: usize) -> u32 {
         match idx {
             0 => 0,
             _ if idx <= self.count() => self.pieces[idx - 1].length(),
@@ -282,40 +350,8 @@ impl<'a> SeqMap<'a> {
     }
 
     /// Whether the segment `idx` is one of `kInvalidSeqPos` letters, whose resolution throws.
-    fn unresolved(&self, idx: usize) -> bool {
+    fn unresolved(self, idx: usize) -> bool {
         idx >= 1 && Some(idx - 1) == self.first_invalid
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1074-1104 (`sx_GetGapChar`)
-    /// Appends the letters `from..end` of the plus strand in the coding of `CAlnVec`'s vector
-    /// (ncbieaa for a protein, IUPACna otherwise; a gap's letter is `-` in ncbieaa and `N` in
-    /// IUPACna). Only for letters that a read gave (`RowVector::read` without a throw): the
-    /// segments and their Seq-data hold them.
-    pub(crate) fn letters(&self, from: u32, end: u32, out: &mut Vec<u8>) {
-        if from >= end {
-            return;
-        }
-        let Ok(Some(mut at)) = self.find(from) else {
-            debug_assert!(false, "letters that a read gave");
-            return;
-        };
-        out.reserve((end - from) as usize);
-        let mut pos = from;
-        while pos < end && at < self.count() {
-            let start = self.starts[at];
-            let stop = start.saturating_add(self.pieces[at].length()).min(end);
-            match self.pieces[at] {
-                Piece::Gap(_) => out.extend(std::iter::repeat_n(
-                    if self.protein { b'-' } else { b'N' },
-                    (stop - pos) as usize,
-                )),
-                Piece::Data(data, _) => {
-                    data_range_letters(data, (pos - start) as usize, (stop - start) as usize, out)
-                }
-            }
-            pos = stop;
-            at += 1;
-        }
     }
 }
 
@@ -427,7 +463,7 @@ struct Iter {
 /// A `CSeqVector` of a Bioseq's map on one strand, with its iterator (`m_Iterator`, made by the
 /// first read at its first position, `x_CreateIterator`, then moved, `SetPos`).
 struct SeqVector<'m, 'a> {
-    map: &'m SeqMap<'a>,
+    map: Segments<'m, 'a>,
     /// `m_Size`: the map's length when the vector is made (`GetBioseqLength`).
     size: u32,
     minus: bool,
@@ -440,7 +476,7 @@ impl<'m, 'a> SeqVector<'m, 'a> {
     /// The vector of `map` on the strand `minus`: its size throws where the map's length does.
     fn new(map: &'m SeqMap<'a>, minus: bool) -> Result<Self, RenderError> {
         Ok(SeqVector {
-            map,
+            map: map.segments(),
             size: map.length()?,
             minus,
             target: if map.protein { NCBIEAA } else { IUPACNA },

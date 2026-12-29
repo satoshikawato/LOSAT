@@ -29,7 +29,7 @@ use anyhow::Result;
 
 use super::{database, ReportOutputs, ResolvedBlastpArgs, XBlockFailure};
 use crate::algorithm::blastp::x_query_blocks::XBlockSink;
-use crate::api::local_blast::{FormatOutput, LaterPosts, OutputSink};
+use crate::api::local_blast::{FormatOutput, LaterPosts};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::cli::NativeError;
 use crate::report::archive::strategy::{StrategyExport, StrategyMark};
@@ -284,7 +284,7 @@ impl XRunStart {
         drop(restarted);
         // What was not made again: none after a whole report. The writes after it (the error's
         // message) are the run's own again.
-        let mut left = Ok(0);
+        let mut left: io::Result<u64> = Ok(0);
         for writer in written.writers() {
             let journal = writer.journal().take().unwrap_or_default();
             left = left.and_then(|left| Ok(left + journal.left()?));

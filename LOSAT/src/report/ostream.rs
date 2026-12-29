@@ -3,6 +3,8 @@
 //! `cli/stdio_buffer.rs`), the stream that NCBI's formatter writes to (`NcbiOstream`) and the tie of
 //! standard error to standard output (`tie_standard_output`).
 
+use std::io::Write as _;
+
 use crate::cli::{NcbiBuffer, NcbiStdio, Written, NCBI_BUFSIZ};
 use crate::report::left_out::{Journal, JournaledDevice, Journaling};
 use crate::report::serial::out_buffer::{BufferPiece, FailedWindow, PassSink};
@@ -1052,7 +1054,7 @@ impl Core {
         cuts: &[(usize, Cut)],
         to: usize,
     ) -> std::io::Result<()> {
-        let Some(mut buffer) = self.model().filter(|_| !self.bad && self.leaving.is_none()) else {
+        let Some(mut buffer) = self.model().filter(|_| !self.bad) else {
             let mut at = from;
             for &(cut_end, cut) in cuts.iter().chain(&[(to, Cut::Insertion)]) {
                 let end = cut_end.max(at);
@@ -1113,7 +1115,7 @@ impl Core {
     /// (`CutBuffer::of_writes`), followed by any tail up to `report.len()`: identical to
     /// `insert_cut_run` of those `Cut::Insertion` ends, without building a `Cuts` vector.
     fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
-        let Some(mut buffer) = self.model().filter(|_| !self.bad && self.leaving.is_none()) else {
+        let Some(mut buffer) = self.model().filter(|_| !self.bad) else {
             let mut at = 0;
             let mut i = 0;
             while i < deltas.len() {
@@ -2142,7 +2144,7 @@ impl ReportStream {
     /// its diagnostics fail): it takes no later post, and no post flushes the stream any more.
     pub(crate) fn note_cerr_failed(&self) {
         if let Some((_, cerr)) = &lock(&self.0).diagnostics {
-            cerr.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            cerr.bad.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 

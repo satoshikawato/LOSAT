@@ -7,8 +7,8 @@
 //! default it runs with: the report is NCBI's with no variable, with `LOSAT_X_BPGAP=0`, with
 //! `LOSAT_X_BPGAP16=0` (the sixteen-bit rows, also in the set), with `LOSAT_X_BPGAPBAND=0`
 //! (the rows' arrays sized for the subject letters instead of the band, also in the set) and with
-//! `LOSAT_X_BPGAP128=0` and `=2` (the sixteen-bit rows in 128 bits, the rows of WebAssembly and of
-//! x86-64 without AVX2, also in the set; `=2` runs them in place of the AVX2 rows).
+//! `LOSAT_X_BPGAP128=0` and `=2` (the sixteen-bit rows in 128 bits, the rows of WebAssembly, of
+//! aarch64 and of x86-64 without AVX2, also in the set; `=2` runs them in place of the AVX2 rows).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3777-3786,3955-3957
 //! The blastp fixtures of `ci_fast_regressions.py` and `check_losat.py` never reach this path

@@ -713,9 +713,9 @@ fn x_bpgap128_rows_match_the_reference_and_the_avx2_rows() {
     assert!(taken > 10_000, "{taken}");
 }
 
-/// The `arch` operations of LOSAT_X_BPGAP128 (`utils/xdrop_simd.rs`: `subs16`, `up16_1`,
-/// `up16_2`, `up16_4`, `lut32k`) against their definitions, on random and extreme lanes and
-/// every index below 32.
+/// The `arch` operations of LOSAT_X_BPGAP128 (`utils/xdrop_simd.rs`: `blend8`, `subs16`,
+/// `up16_1`, `up16_2`, `up16_4`, `lut32k`) against their definitions, on random and extreme lanes,
+/// masks of whole bytes and every index below 32.
 #[test]
 #[cfg(any(
     target_arch = "x86_64",
@@ -740,8 +740,10 @@ fn x_bpgap128_layer_operations_match_their_definitions() {
         let t0: [u8; 16] = std::array::from_fn(|_| rng.next() as u8);
         let t1: [u8; 16] = std::array::from_fn(|_| rng.next() as u8);
         let idx: [u8; 16] = std::array::from_fn(|_| rng.below(32) as u8);
+        let mask: [u8; 16] = std::array::from_fn(|_| if rng.below(2) == 0 { 0 } else { 255 });
         let mut w = [[0i16; 8]; 4];
         let mut bytes = [0u8; 16];
+        let mut blended = [0u8; 16];
         // SAFETY: SSSE3 and SSE4.1 on x86_64 (checked above), simd128 on wasm32, NEON on
         // aarch64; the loads and stores are of 16-byte arrays.
         unsafe {
@@ -753,6 +755,8 @@ fn x_bpgap128_layer_operations_match_their_definitions() {
             let tables = (load(t0.as_ptr()), load(t1.as_ptr()));
             let looked = lut32k(tables.0, tables.1, load(idx.as_ptr()), splat8(-16));
             store(bytes.as_mut_ptr(), looked);
+            let picked = blend8(tables.0, tables.1, load(mask.as_ptr()));
+            store(blended.as_mut_ptr(), picked);
         }
         let sat: [i16; 8] = std::array::from_fn(|i| a[i].saturating_sub(b[i]));
         assert_eq!(w[0], sat, "subs16 {a:?} {b:?}");
@@ -770,6 +774,8 @@ fn x_bpgap128_layer_operations_match_their_definitions() {
             }
         });
         assert_eq!(bytes, want, "lut32k {idx:?}");
+        let want: [u8; 16] = std::array::from_fn(|i| if mask[i] != 0 { t1[i] } else { t0[i] });
+        assert_eq!(blended, want, "blend8 {mask:?}");
     }
 }
 

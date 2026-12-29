@@ -2073,17 +2073,17 @@ mod x_avx2_16 {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:1112-1247
 // LOSAT_X_BPGAP128: the two row loops of `x_avx2_16` with eight 16-bit cells per step, over the
 // 128-bit layer of `utils/xdrop_simd.rs` (`arch`: x86_64 SSSE3 and SSE4.1, wasm32 simd128, aarch64
-// NEON). A step does for its eight cells what a block of `x_avx2_16::row` does for its sixteen: the same lane
-// operations, saturating as there, so the module comment ("Sixteen-bit rows") holds for these
+// NEON). A step does for its eight cells what a block of `x_avx2_16::row` does for its sixteen: the
+// same lane operations, saturating as there, so the module comment ("Sixteen-bit rows") holds for these
 // rows as stated. What is written differently gives the same values:
 // 1. Letters are looked up sixteen at a time for two steps (`look16`; `lut32k`: wasm32's swizzle
 //    gives 0 for an index of 16 or more, which selects the table half, so each table is the OR of
-//    two swizzles).
+//    two swizzles; aarch64's `tbl` reads both halves at once).
 // 2. Steps whose eight lanes all hold cells (`FULL`) apply no lane mask, and only the first step
 //    of a row (`FIRST`) clears lane 0's diagonal; both are const parameters, so no test of them
 //    runs per step.
 // 3. Lanes moved up across the vector take the lanes moved in from a second vector (`up16_*`,
-//    `palignr`): `M16` for the prefix maxima, the carry for the exclusive ones.
+//    `palignr`, aarch64's `ext`): `M16` for the prefix maxima, the carry for the exclusive ones.
 // 4. The row gap carried into the next step is a vector of one value (`fv`):
 //    `max(carry, lane 7 of the prefix) - n * gap_extend`, saturated at `i16::MIN`, the AVX2 rows'
 //    scalar `f_in`.

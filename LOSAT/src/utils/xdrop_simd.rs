@@ -1778,13 +1778,13 @@ pub(crate) mod arch {
     pub unsafe fn hoisted(v: V) -> V {
         v
     }
+    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
     /// The bytes of `b` where `mask`'s byte is all ones, those of `a` where it is zero (`mask` has
     /// no other bytes).
     #[inline(always)]
     pub unsafe fn blend8(a: V, b: V, mask: V) -> V {
         _mm_blendv_epi8(a, b, mask)
     }
-    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
     /// 16-bit lanes: `a - b` with signed saturation.
     #[inline(always)]
     pub unsafe fn subs16(a: V, b: V) -> V {
@@ -2103,13 +2103,13 @@ pub(crate) mod arch {
     pub unsafe fn hoisted(v: V) -> V {
         core::hint::black_box(v)
     }
+    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
     /// The bytes of `b` where `mask`'s byte is all ones, those of `a` where it is zero (`mask` has
     /// no other bytes).
     #[inline(always)]
     pub unsafe fn blend8(a: V, b: V, mask: V) -> V {
         v128_bitselect(b, a, mask)
     }
-    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
     /// 16-bit lanes: `a - b` with signed saturation.
     #[inline(always)]
     pub unsafe fn subs16(a: V, b: V) -> V {
@@ -2380,6 +2380,12 @@ pub(crate) mod arch {
         vreinterpretq_u8_s16(vqmovn_high_s32(vqmovn_s32(s32(a)), s32(b)))
     }
     // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
+    /// The bytes of `b` where `mask`'s byte is all ones, those of `a` where it is zero (`mask` has
+    /// no other bytes).
+    #[inline(always)]
+    pub unsafe fn blend8(a: V, b: V, mask: V) -> V {
+        vbslq_u8(mask, b, a)
+    }
     /// 16-bit lanes: `a - b` with signed saturation.
     #[inline(always)]
     pub unsafe fn subs16(a: V, b: V) -> V {
@@ -3840,7 +3846,8 @@ mod tests;
 
 // No NCBI counterpart: the aarch64 `arch` layer against a scalar model of each operation (the x86
 // and wasm definition of the wrapper; for `pick` and `lut32`, wasm's for every index byte), on
-// random vectors. The kernels themselves are compared with the scalar port by `tests` above.
+// random vectors; those only blastp's restricted alignment uses are in its tests
+// (`x_bpgap128_layer_operations_match_their_definitions`). The kernels themselves are compared with the scalar port by `tests` above.
 #[cfg(all(test, target_arch = "aarch64"))]
 #[path = "xdrop_simd_neon_arch_tests.rs"]
 mod neon_arch_tests;

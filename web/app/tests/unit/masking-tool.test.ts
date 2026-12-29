@@ -67,7 +67,6 @@ import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.js
 import { NodeInflater } from './support/node-inflater';
 import { shownField } from './support/ssr';
 import { until } from './support/wait';
-import { servedBlockDigests } from './support/hashing';
 
 const DUST = parseToolDescription(DUSTMASKER_XMLHELP_DOC.xml);
 const SEG = parseToolDescription(SEGMASKER_XMLHELP_DOC.xml);
@@ -87,7 +86,6 @@ function makeData() {
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `t-${++tok}`,
   });
 }

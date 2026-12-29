@@ -1,9 +1,9 @@
-// The SHA-256 beside the Data worker's writing and reading (infra/data-worker/hashing.ts) for the tests: the hash worker's service
+// The SHA-256 beside the OPFS store's writing (infra/data-worker/hashing.ts) for the tests: the hash worker's service
 // (hash-service.ts) served over rpc.ts on an in-memory endpoint, whose messages are cloned with their buffers moved and
 // come asynchronously, as a worker's do.
 import type { StartHashing } from '../../../src/infra/data/counts-store';
 import { HASH_METHODS, hashService } from '../../../src/infra/data-worker/hash-service';
-import { blockDigestsOver, hashingOver } from '../../../src/infra/data-worker/hashing';
+import { hashingOver } from '../../../src/infra/data-worker/hashing';
 import { serveRpc, type RpcEndpoint } from '../../../src/infra/data-worker/rpc';
 
 /** Two in-memory endpoints wired asynchronously with structuredClone and transfer; `stop` ends both. */
@@ -29,10 +29,3 @@ export const servedHashing: StartHashing = (state) => {
   serveRpc(ends[1], hashService(), HASH_METHODS);
   return hashingOver(ends[0], state, stop);
 };
-
-/** The digests of the blocks of chosen files, served in this thread: they take the buffers that they are given. */
-export const servedBlockDigests = blockDigestsOver(() => {
-  const { ends } = endpointPair();
-  serveRpc(ends[1], hashService(), HASH_METHODS);
-  return ends[0];
-});

@@ -23,7 +23,6 @@ import { FastaWriter, randomLetters, seeded, type LineEnd } from './support/fast
 import { memoryDownloader, type SavedFile } from './support/memory-downloader';
 import { NodeInflater } from './support/node-inflater';
 import { until } from './support/wait';
-import { servedBlockDigests } from './support/hashing';
 
 /** The -outfmt of blastdbcmd that gives the titles of a database's sequences (domain/database-letters.ts, `titles`, `titlesByIds`). */
 const TITLES = '%o %a %t';
@@ -111,7 +110,6 @@ function setup() {
     checker: new FakeInputChecker(),
     letters: reader,
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const coordinator = new Coordinator({

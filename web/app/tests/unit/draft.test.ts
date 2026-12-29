@@ -18,7 +18,6 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
 import { until } from './support/wait';
-import { servedBlockDigests } from './support/hashing';
 
 const rows = (t: RecordTable) => Array.from({ length: t.count }, (_, i) => tableRecord(t, i));
 
@@ -40,7 +39,6 @@ function setup(
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const checks: string[] = [];

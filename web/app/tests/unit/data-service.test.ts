@@ -11,7 +11,6 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { REFUSED_REASON } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
-import { servedBlockDigests } from './support/hashing';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -34,7 +33,6 @@ function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStor
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
     ...deps,
   });
@@ -78,23 +76,6 @@ describe('DataService sources and record tables', () => {
     ]);
   });
 
-  it('takes the SHA-256 of a run input once for all runs of it', async () => {
-    let taken = 0;
-    const { data } = service({ digest: async (bytes) => (taken++, sha256Hex(bytes)) });
-    const source = await data.addSource(new File(['>a\nACGT\n>b\nGGCC\n'], 'q.fa'));
-    const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
-    const input = await data.buildRunInput([revision.revisionId]);
-    expect(input.sha256).toBe(await sha256Hex(input.bytes));
-    expect(await data.buildRunInput([revision.revisionId])).toEqual(input);
-    expect(taken).toBe(1);
-    // Two of it, and a part of it, are other inputs.
-    const twice = await data.buildRunInput([revision.revisionId, revision.revisionId]);
-    expect(twice.sha256).toBe(await sha256Hex(twice.bytes));
-    const part = await data.buildRunInput([(await data.reviseDataset(revision.revisionId, [1])).revisionId]);
-    expect(part.sha256).toBe(await sha256Hex(part.bytes));
-    expect(taken).toBe(3);
-  });
-
   // Line WUX (2026-12-01): NCBI pdbaa as a subject (100.9 MB, 156,894 records, deflines up to 168,784 characters, with ^A
   // between the titles) stayed on "Reading the records…" with no change for 11-19 s: the data layer took a SHA-256 of
   // every record, which nothing read, and kept and sent every record's residue counts, where the page reads only the kind
@@ -102,7 +83,7 @@ describe('DataService sources and record tables', () => {
   it('reads many records with long deflines without a digest per record, keeps the kind of each, and tells how much it has read', async () => {
     const digested: number[] = [];
     const chunk = 64 * 1024;
-    const { data } = service({ readChunkBytes: chunk, blockDigests: async (bytes, blockBytes) => (digested.push(bytes.length), servedBlockDigests(bytes, blockBytes)) });
+    const { data } = service({ readChunkBytes: chunk, digest: async (bytes) => (digested.push(bytes.length), sha256Hex(bytes)) });
     const count = 20_000;
     const long = Array.from({ length: 6_000 }, (_, i) => `pdb|${1000 + i}|A Chain A, Protein`).join('\x01');
     const sequence = (i: number) => (i % 1000 === 1 ? 'ACGTACGTAC' : i === 3 ? '**' : 'MKVLAAGIVG');
@@ -111,8 +92,7 @@ describe('DataService sources and record tables', () => {
     const source = await data.addSource(new File([text], 'many.fa'));
     const reads: Array<readonly [number, number]> = [];
     const revision = await data.indexSource(source.sourceId, PROTEIN, (read, size) => reads.push([read, size]));
-    // One for each range read, which tells a changed file apart (source-file.ts), whatever the number of records.
-    expect(digested).toEqual(Array.from({ length: Math.ceil(source.size / chunk) }, (_, i) => Math.min(chunk, source.size - i * chunk)));
+    expect(digested).toEqual([]);
     expect(revision.records.count).toBe(count);
     expect(tableRecord(revision.records, 7).id).toBe(long.slice(0, long.indexOf(' ')));
     for (const record of rows(revision.records)) {

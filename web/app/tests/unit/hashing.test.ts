@@ -2,13 +2,11 @@
 // over rpc.ts, here on in-memory endpoints whose messages are cloned with their buffers moved, as a worker's are.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { isUnavailable } from 'losat/ports';
 import { Sha256 } from '../../src/domain/sha256';
-import { HASH_METHODS, hashService } from '../../src/infra/data-worker/hash-service';
-import { blockDigestsOver, HASH_NOT_STARTED, hashingOver } from '../../src/infra/data-worker/hashing';
-import { isMemoryFailure } from '../../src/infra/memory-failure';
+import { HASH_METHODS } from '../../src/infra/data-worker/hash-service';
+import { hashingOver } from '../../src/infra/data-worker/hashing';
 import { serveRpc, type RpcEndpoint } from '../../src/infra/data-worker/rpc';
-import { endpointPair, servedBlockDigests, servedHashing } from './support/hashing';
+import { endpointPair, servedHashing } from './support/hashing';
 
 const bytesOf = (length: number, seed: number) => {
   const bytes = new Uint8Array(length);
@@ -49,7 +47,7 @@ describe('the SHA-256 beside the writing', () => {
     const { ends, stop } = endpointPair();
     let stopped = 0;
     // A service that never answers a part.
-    serveRpc(ends[1], { begin: async () => undefined, update: () => new Promise<string>(() => undefined), blockDigests: async () => [] }, HASH_METHODS);
+    serveRpc(ends[1], { begin: async () => undefined, update: () => new Promise<string>(() => undefined) }, HASH_METHODS);
     const hashing = hashingOver(ends[0], new Sha256().state(), () => {
       stopped++;
       stop();
@@ -69,61 +67,5 @@ describe('the SHA-256 beside the writing', () => {
     target.dispatchEvent(new Event('error'));
     await expect(part).rejects.toThrow('the worker stopped');
     await expect(hashing.update(bytesOf(10, 2))).rejects.toThrow('the worker stopped');
-  });
-});
-
-describe('the digests of the blocks of a chosen file', () => {
-  it('are the SHA-256 of each block, the last one shorter, and take the buffer', async () => {
-    const bytes = bytesOf(10_000, 5);
-    const blocks = [bytes.slice(0, 4096), bytes.slice(4096, 8192), bytes.slice(8192)];
-    expect(await servedBlockDigests(bytes, 4096)).toEqual(blocks.map((block) => createHash('sha256').update(block).digest('hex')));
-    expect(bytes).toHaveLength(0);
-    expect(await servedBlockDigests(new Uint8Array(0), 4096)).toEqual([]);
-  });
-
-  it('fail as for want of memory where the hash worker had none', async () => {
-    const digests = blockDigestsOver(() => {
-      const { ends } = endpointPair();
-      serveRpc(ends[1], { ...hashService(), blockDigests: () => Promise.reject(new RangeError('Array buffer allocation failed')) }, HASH_METHODS);
-      return ends[0];
-    });
-    const error: unknown = await digests(bytesOf(10, 1), 8).catch((reason: unknown) => reason);
-    expect(isMemoryFailure(error)).toBe(true);
-  });
-
-  it('fail as LOSAT\'s own part where the worker could not start, and the next ones start another, which is kept', async () => {
-    let started = 0;
-    const target = new EventTarget();
-    const digests = blockDigestsOver(() => {
-      if (++started === 1) return { postMessage: () => undefined, addEventListener: (type, listener) => target.addEventListener(type, listener) };
-      const { ends } = endpointPair();
-      serveRpc(ends[1], hashService(), HASH_METHODS);
-      return ends[0];
-    });
-    const failed = digests(bytesOf(10, 1), 8);
-    target.dispatchEvent(new Event('error'));
-    const error: unknown = await failed.catch((reason: unknown) => reason);
-    expect(isUnavailable(error)).toBe(true);
-    expect((error as Error).message).toBe(HASH_NOT_STARTED);
-    expect(await digests(bytesOf(10, 1), 8)).toHaveLength(2);
-    expect(await digests(bytesOf(3, 1), 8)).toHaveLength(1);
-    expect(started).toBe(2);
-  });
-
-  it('come from as many workers as are asked at once, at most as many as told, and from one while each waits for the last', async () => {
-    let started = 0;
-    const digests = blockDigestsOver(() => {
-      started++;
-      const { ends } = endpointPair();
-      serveRpc(ends[1], hashService(), HASH_METHODS);
-      return ends[0];
-    }, 3);
-    await digests(bytesOf(10, 1), 8);
-    await digests(bytesOf(10, 2), 8);
-    expect(started).toBe(1);
-    const parts = [1, 2, 3, 4, 5].map((seed) => bytesOf(10, seed));
-    const expected = parts.map((part) => createHash('sha256').update(part).digest('hex'));
-    expect((await Promise.all(parts.map((part) => digests(part, 16)))).flat()).toEqual(expected);
-    expect(started).toBe(3);
   });
 });

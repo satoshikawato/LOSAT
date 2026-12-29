@@ -10,7 +10,5 @@ import { failureText, isInstanceOf } from 'losat/domain';
  */
 export function isMemoryFailure(error: unknown): boolean {
   if (isInstanceOf(error, RangeError)) return true;
-  // An error of a worker keeps its name and its message, not its class (rpc.ts).
-  const { name, message } = failureText(error);
-  return name === 'RangeError' || /\bout of memory\b/i.test(message);
+  return /\bout of memory\b/i.test(failureText(error).message);
 }

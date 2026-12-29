@@ -14,7 +14,6 @@ import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeLetterReader } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { settle } from './support/wait';
-import { servedBlockDigests } from './support/hashing';
 
 const FAILURE = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
 const REFUSED = { ok: false, message: withRemedy(FAILURE) };
@@ -69,7 +68,6 @@ function search(open: () => Promise<never>) {
     checker: new ReactorInputChecker(open),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => crypto.randomUUID(),
   });
   return new SearchDraft({

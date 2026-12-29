@@ -16,7 +16,6 @@ import type { ResidueRead, RunInput } from '../../src/ports/data';
 import { between, FastaWriter, pick, randomLetters, seeded, type LineEnd } from './support/fasta-writer';
 import { NodeInflater } from './support/node-inflater';
 import { until } from './support/wait';
-import { servedBlockDigests } from './support/hashing';
 
 const encoder = new TextEncoder();
 const text = (bytes: Uint8Array) => new TextDecoder('latin1').decode(bytes);
@@ -35,7 +34,6 @@ function service(overrides: Partial<DataServiceDeps> & { readonly store?: Memory
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
     ...deps,
   });

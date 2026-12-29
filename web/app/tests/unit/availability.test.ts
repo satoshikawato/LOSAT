@@ -23,7 +23,6 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import { NodeInflater } from './support/node-inflater';
 import { newRuns } from './support/runs';
 import { settle } from './support/wait';
-import { servedBlockDigests } from './support/hashing';
 
 const SERIAL = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
 
@@ -60,7 +59,6 @@ function setup(
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const unavailable = () => Promise.reject(new UnavailableError(SERIAL));

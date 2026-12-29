@@ -301,7 +301,7 @@ function finish(builder: Builder, index: number, end: number): IndexedRecord {
 export class FakeInputChecker implements InputChecker {
   async check({ program, role }: FastaReader, input: Uint8Array | InputPieces<AsyncIterable<Uint8Array>>): Promise<InputCheck> {
     const pieces: Uint8Array[] = [];
-    if (!(input instanceof Uint8Array)) for await (const piece of input.pieces) pieces.push(piece.slice());
+    if (!(input instanceof Uint8Array)) for await (const piece of input.pieces) pieces.push(piece);
     const bytes = input instanceof Uint8Array ? input : concatBytes(pieces);
     let scanned: FakeRecords;
     try {

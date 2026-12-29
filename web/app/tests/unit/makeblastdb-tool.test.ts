@@ -33,7 +33,6 @@ import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.js
 import { makeblastdbFormModel } from '../../src/ui/form-model';
 import { NodeInflater } from './support/node-inflater';
 import { shownField } from './support/ssr';
-import { servedBlockDigests } from './support/hashing';
 
 const MK_DESC = parseToolDescription(MAKEBLASTDB_XMLHELP_DOC.xml);
 
@@ -610,7 +609,6 @@ describe('the results of a makeblastdb run', () => {
       checker: new FakeInputChecker(),
       letters: new FakeLetterReader(),
       digest: sha256Hex,
-      blockDigests: servedBlockDigests,
       newToken: () => `t-${++tok}`,
     });
     const saved: { readonly name: string; readonly blob: Blob }[] = [];

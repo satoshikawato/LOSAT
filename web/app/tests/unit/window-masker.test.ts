@@ -39,7 +39,6 @@ import {
   type FileInfo,
 } from '../../../packages/losat/src/infra/reactor/abi';
 import type { InputPieces } from '../../../packages/losat/src/ports/input-check';
-import { servedBlockDigests } from './support/hashing';
 
 // --- the form and the argv ---------------------------------------------------------------------
 
@@ -87,7 +86,6 @@ function draftSetup() {
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const fake = new FakeEngine();

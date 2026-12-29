@@ -13,7 +13,6 @@ import { ENGINE_INPUT_CASES } from '../contract/engine-input.contract';
 import { RECORD_SCANNER_CASES } from '../contract/record-scanner.contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../contract/run-output.contract';
 import { NodeInflater } from './support/node-inflater';
-import { servedBlockDigests } from './support/hashing';
 
 describe('BlockStore contract: memory', () => {
   for (const contractCase of BLOCK_STORE_CASES) {
@@ -57,7 +56,6 @@ describe('Run output contract: DataService with the memory store, in one thread'
         checker: new FakeInputChecker(),
         letters: new FakeLetterReader(),
         digest: sha256Hex,
-        blockDigests: servedBlockDigests,
         newToken: () => `token-${++token}`,
       });
       await contractCase.run({

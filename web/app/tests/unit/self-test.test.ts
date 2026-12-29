@@ -17,7 +17,6 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
-import { servedBlockDigests } from './support/hashing';
 
 const MODES: readonly ProgramId[] = smallExampleSearches().map((search) => search.program);
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -93,7 +92,6 @@ function setup(options: { threads?: readonly number[]; unavailable?: string; loa
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const sources = { added: [] as string[], dropped: [] as string[] };

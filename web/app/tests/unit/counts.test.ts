@@ -28,7 +28,7 @@ import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_BUSY, COUNTS_CHANGED, COUNTS_EXISTS, COUNTS_IN_USE, type CountsCopy, type CountsStore, type SavedCountsEntry } from '../../src/ports/counts';
 import type { DownloadProgress } from '../../src/ports/example';
-import { servedHashing, servedBlockDigests } from './support/hashing';
+import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
@@ -167,7 +167,6 @@ function draftSetup() {
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const fake = new FakeEngine();

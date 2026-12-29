@@ -23,7 +23,6 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import { NodeInflater } from './support/node-inflater';
 import { newRuns } from './support/runs';
 import { settle, until } from './support/wait';
-import { servedBlockDigests } from './support/hashing';
 
 const READING = 'Wait until the opened files finish reading.';
 const ENGINE_FILE = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
@@ -42,7 +41,6 @@ function dataService(): DataService {
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `t-${++token}`,
   });
 }

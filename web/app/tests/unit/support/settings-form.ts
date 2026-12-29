@@ -17,7 +17,6 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../../src/in
 import type { DatabaseMemory, DatabaseSlot, RememberedDatabase } from '../../../src/ports/db-memory';
 import { NodeInflater } from './node-inflater';
 import { runEnd } from './run-end';
-import { servedBlockDigests } from './hashing';
 
 export interface SettingsFormOptions {
   /** `file`: the file of the argv's -conffile or -import_search_strategy that the form gives the engine, if it does. */
@@ -39,7 +38,6 @@ export function settingsForm(options: SettingsFormOptions = {}) {
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
   });
   const engine = new FakeEngine();

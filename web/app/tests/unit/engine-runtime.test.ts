@@ -50,7 +50,6 @@ vi.mock('../../../packages/losat/src/infra/engine-worker/warm-up', async (import
   return { ...actual, warmUp: vi.fn(actual.warmUp) };
 });
 import { RECORD_SCANNER_CASES } from '../contract/record-scanner.contract';
-import { servedBlockDigests } from './support/hashing';
 
 describe('chooseThreads', () => {
   it('keeps an explicit request', () => {
@@ -1656,7 +1655,6 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
         checker: new ReactorInputChecker(instantiate),
         letters: new ReactorLetterReader(instantiate),
         digest: sha256Hex,
-        blockDigests: servedBlockDigests,
         newToken: () => `token-${++token}`,
       });
       const shares: number[] = [];

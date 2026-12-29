@@ -80,7 +80,7 @@ import { concatBytes } from '../bytes';
 import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
 import { inflateAndScan, inflateHead, InflatedTooLargeError, inflateToWriter, type Settled } from './inflate';
 import { pageMemory, withinMemory } from './input-memory';
-import { SourceFile, type BlockDigests } from './source-file';
+import { SourceFile } from './source-file';
 import { hasEntryBytes } from './zip-entries';
 
 /** The storage of the working session (session.ts, startDataSession). */
@@ -111,8 +111,6 @@ export interface DataServiceDeps {
   readonly letters: RecordLetterReader;
   /** Lower-case hex SHA-256. */
   readonly digest: (bytes: Uint8Array) => Promise<string>;
-  /** The digests of the blocks of the chosen files. */
-  readonly blockDigests: BlockDigests;
   /** A new random token; tokens name blocks, so they never contain input names. */
   readonly newToken: () => string;
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
@@ -255,8 +253,6 @@ export class DataService implements DataGateway {
   private readonly sources = new Map<string, SourceFile>();
   private readonly firstScans = new Map<string, FirstScan>();
   private readonly revisions = new Map<string, DatasetRevision>();
-  /** The SHA-256 of the run input of revisions, by their IDs: a later run of them has the same bytes, or a ChangedFileError (SourceFile). */
-  private readonly runDigests = new Map<string, string>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
   /** The readings of records in progress (`openResidues`). */
@@ -331,7 +327,7 @@ export class DataService implements DataGateway {
     const file = first?.file ?? given;
     if (file.size > this.maxInputBytes) throw new InputTooLargeError();
     const sourceId = this.deps.newToken();
-    this.sources.set(sourceId, new SourceFile(file, this.chunkBytes, this.deps.blockDigests, file === given));
+    this.sources.set(sourceId, new SourceFile(file, this.chunkBytes, file === given));
     if (reader !== undefined && first?.scanned !== undefined) this.firstScans.set(sourceId, { reader, scanned: first.scanned });
     return { sourceId, name: file.name, size: file.size, ...(first === undefined ? {} : { inflatedFrom: given.name }) };
   }
@@ -396,12 +392,9 @@ export class DataService implements DataGateway {
   async buildRunInput(revisionIds: readonly string[]): Promise<RunInput> {
     return pageMemory(async () => {
       const { bytes, parts, assembled } = await this.assembleRunInput(revisionIds);
-      const key = revisionIds.join(' ');
-      const sha256 = this.runDigests.get(key) ?? (await this.deps.digest(bytes));
-      this.runDigests.set(key, sha256);
       return {
         bytes,
-        sha256,
+        sha256: await this.deps.digest(bytes),
         records: includedKeys(parts.map(({ revision }) => revision)),
         ...includedPlaces(parts),
         ...(assembled ? { assembled: true } : {}),
@@ -635,7 +628,6 @@ export class DataService implements DataGateway {
   async dropSource(sourceId: string): Promise<void> {
     this.sources.delete(sourceId);
     this.firstScans.delete(sourceId);
-    this.runDigests.clear();
     for (const [revisionId, revision] of this.revisions) {
       if (revision.sourceId === sourceId) {
         this.revisions.delete(revisionId);

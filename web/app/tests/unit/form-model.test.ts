@@ -10,7 +10,6 @@ import { DataService } from '../../src/infra/data/data-service';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { searchFormModel, type FormModel } from '../../src/ui/form-model';
 import { REFUSAL_ID } from '../../src/ui/refusal';
-import { servedBlockDigests } from './support/hashing';
 
 function makeDraft() {
   const engine = new FakeEngine();
@@ -21,7 +20,6 @@ function makeDraft() {
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: async () => '0'.repeat(64),
-    blockDigests: servedBlockDigests,
     newToken: () => crypto.randomUUID(),
   });
   const draft = new SearchDraft({

@@ -3,11 +3,10 @@ import { sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
 import { ChangedFileError, changedFileMessage, currentFile } from '../../src/domain/chosen-file';
 import { DataService } from '../../src/infra/data/data-service';
-import { DIGESTS_AT_ONCE, SourceFile, type BlockDigests } from '../../src/infra/data/source-file';
+import { SourceFile } from '../../src/infra/data/source-file';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
-import { servedBlockDigests } from './support/hashing';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -48,7 +47,6 @@ function service(readChunkBytes?: number): DataService {
     checker: new FakeInputChecker(),
     letters: new FakeLetterReader(),
     digest: sha256Hex,
-    blockDigests: servedBlockDigests,
     newToken: () => `token-${++token}`,
     ...(readChunkBytes === undefined ? {} : { readChunkBytes }),
   });
@@ -64,7 +62,7 @@ const CHANGES = {
 
 describe('the pieces that a check reads of a chosen file', () => {
   const TEN = 'ACGTACGTAC';
-  const reading = (text: string, digests: BlockDigests = servedBlockDigests) => {
+  const reading = (text: string) => {
     const file = new DiskFile(text, 'q.fa');
     const reads: Array<readonly [number, number]> = [];
     const slice = file.slice.bind(file);
@@ -72,7 +70,7 @@ describe('the pieces that a check reads of a chosen file', () => {
       reads.push([start, end]);
       return slice(start, end);
     };
-    return { file, reads, source: new SourceFile(file, 2, digests, true) };
+    return { file, reads, source: new SourceFile(file, 2, true) };
   };
   const taken = async (pieces: AsyncIterable<Uint8Array>) => {
     const texts: string[] = [];
@@ -97,98 +95,24 @@ describe('the pieces that a check reads of a chosen file', () => {
     file.now = 'ACGTACGAAC';
     const pieces = source.pieces([[0, 10]], 4);
     expect(decoder.decode((await pieces.next()).value as Uint8Array)).toBe('ACGT');
-    // The changed block is of the second piece, whose digests are made while the third one is read and used.
-    await pieces.next();
-    await pieces.next();
+    // The changed block is of the second piece, which is not given.
     await expect(pieces.next()).rejects.toBeInstanceOf(ChangedFileError);
-    // Also where the reader takes no piece after it.
-    const last = source.pieces([[4, 8]], 4);
-    await last.next();
-    await expect(last.return(undefined)).rejects.toBeInstanceOf(ChangedFileError);
   });
 
-  it('go to the digests once the reader asks for the next one, which is read meanwhile', async () => {
-    let hold = Promise.resolve();
-    const digested: number[] = [];
-    const { file, reads, source } = reading(TEN, async (bytes, blockBytes) => {
-      const digests = await servedBlockDigests(bytes, blockBytes);
-      await hold;
-      digested.push(digests.length);
-      return digests;
-    });
-    await taken(source.blocks());
-    reads.length = 0;
-    digested.length = 0;
-    let go = () => {};
-    hold = new Promise((resolve) => (go = resolve));
-    file.now = 'ACGAACGTAC';
-    const pieces = source.pieces([[0, 10]], 4);
-    const first = (await pieces.next()).value as Uint8Array;
-    expect(decoder.decode(first)).toBe('ACGA');
-    // The second piece comes while the digests of the first are held back; its buffer has moved to them.
-    expect(decoder.decode((await pieces.next()).value as Uint8Array)).toBe('ACGT');
-    expect(first).toHaveLength(0);
-    expect(digested).toEqual([]);
-    // No third one is read before they are made: the pieces in memory stay two.
-    const third = pieces.next();
-    third.catch(() => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(reads).toEqual([[0, 4], [4, 8]]);
-    go();
-    await expect(third).rejects.toBeInstanceOf(ChangedFileError);
-    expect(digested).toEqual([2]);
-  });
-
-  it('tell of a changed file only when the reader asks, however long it uses a piece', async () => {
+  it('keep no mark of a block that was first read in a file found changed', async () => {
     const { file, source } = reading(TEN);
-    await taken(source.blocks());
-    file.now = 'ACGAACGTAC';
-    const pieces = source.pieces([[0, 10]], 4);
-    await pieces.next();
-    await pieces.next();
-    const unhandled: unknown[] = [];
-    const heard = (reason: unknown) => unhandled.push(reason);
-    process.on('unhandledRejection', heard);
-    // The digests of the first piece fail while the second one is used.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    process.off('unhandledRejection', heard);
-    expect(unhandled).toEqual([]);
-    await expect(pieces.next()).rejects.toBeInstanceOf(ChangedFileError);
-  });
-
-  it('of a file read whole have a few digests made at a time, and no more once one of them fails', async () => {
-    let open = 0;
-    let most = 0;
-    let asked = 0;
-    const { file, source } = reading('ACGT'.repeat(10), async (bytes, blockBytes) => {
-      asked++;
-      most = Math.max(most, ++open);
-      await new Promise((resolve) => setTimeout(resolve, 1));
-      open--;
-      return servedBlockDigests(bytes, blockBytes);
-    });
-    expect(decoder.decode(await source.whole())).toBe('ACGT'.repeat(10));
-    expect(asked).toBe(20);
-    expect(most).toBe(DIGESTS_AT_ONCE);
-    asked = 0;
-    file.now = `T${file.now.slice(1)}`;
+    await taken(source.pieces([[2, 4]], 2));
+    file.now = 'TTTTTTTTTT';
     await expect(source.whole()).rejects.toBeInstanceOf(ChangedFileError);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(asked).toBeLessThan(2 * DIGESTS_AT_ONCE);
-  });
-
-  it('keep no digest that the page had no memory for: the block can be read again', async () => {
-    let full = true;
-    const { source } = reading(TEN, (bytes, blockBytes) => (full ? Promise.reject(new RangeError('Array buffer allocation failed')) : servedBlockDigests(bytes, blockBytes)));
-    await expect(source.whole()).rejects.toMatchObject({ name: 'InputMemoryError' });
-    full = false;
+    // The edit undone: the blocks before and after the second one were never those of the file.
+    file.now = TEN;
     expect(decoder.decode(await source.whole())).toBe(TEN);
   });
 });
 
 it("keeps the browser's reason where a reading fails of a file that can still be read", async () => {
   const file = new DiskFile(OLD, 'q.fa');
-  const source = new SourceFile(file, 5, servedBlockDigests, true);
+  const source = new SourceFile(file, 5, true);
   await source.whole();
   file.arrayBuffer = () => Promise.reject(new DOMException('The requested file could not be read', 'NotReadableError'));
   await expect(source.whole()).rejects.toThrow('The requested file could not be read');

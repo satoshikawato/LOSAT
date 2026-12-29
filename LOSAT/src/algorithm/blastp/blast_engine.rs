@@ -13315,10 +13315,12 @@ struct SearchedCall<'a> {
     /// lists); `None` for a call of the whole set.
     subject: Option<usize>,
     x_meta: Option<&'a x_subject_meta::XSubjectMeta>,
-    phi_call: Option<phi_hooks::PhiCall>,
+    // Boxed: only a call of a database or PHI-BLAST holds them, and a result of a split `-subject`
+    // set (`psi_round::subject_results`) holds none.
+    phi_call: Option<Box<phi_hooks::PhiCall>>,
     hit_lists: Vec<Option<BlastpHitList>>,
-    listed_subjects: Option<database::ListedSubjects>,
-    titles: Option<database::HeldTitles>,
+    listed_subjects: Option<Box<database::ListedSubjects>>,
+    titles: Option<Box<database::HeldTitles>>,
     utf8: crate::algorithm::common::database::CallUtf8,
     /// The `-subject` finds of a result of a set that has some (`psi_round::subject_results`),
     /// which are its record's alone; `None`: those of `shared.args`.
@@ -14601,10 +14603,10 @@ fn search_call<'a>(
         }),
         subject: None,
         x_meta,
-        phi_call,
+        phi_call: phi_call.map(Box::new),
         hit_lists,
-        listed_subjects,
-        titles,
+        listed_subjects: listed_subjects.map(Box::new),
+        titles: titles.map(Box::new),
         utf8,
         own_finds: None,
     }))
@@ -14674,7 +14676,7 @@ fn call_share(
     // `None`) gives nothing: its finds decide nothing and are not made.
     let may_warn = titles.prefetch_may_warn(database, &searched.hit_lists, &searched.query_batches);
     if pass.is_none() && !may_warn {
-        searched.titles = Some(titles.held());
+        searched.titles = Some(Box::new(titles.held()));
         return Ok((false, false, Vec::new()));
     }
     let seen = titles.seen_state();
@@ -14747,7 +14749,7 @@ fn call_share(
                 .is_some_and(|lists| titles.prefetch_fails(lists, batch.searched.clone()))
         });
     titles.restore_seen(seen);
-    searched.titles = Some(titles.held());
+    searched.titles = Some(Box::new(titles.held()));
     Ok((warns?, fails, subjects))
 }
 
@@ -14816,13 +14818,16 @@ fn prefetch_call<'a>(
         shared,
         subject,
         x_meta,
-        mut phi_call,
+        phi_call,
         mut hit_lists,
         listed_subjects,
         titles,
         utf8,
         own_finds,
     } = searched;
+    let mut phi_call = phi_call.map(|phi| *phi);
+    let listed_subjects = listed_subjects.map(|listed| *listed);
+    let titles = titles.map(|held| *held);
     let CallShared {
         args,
         requested_formats,
@@ -15697,10 +15702,10 @@ fn prefetch_call<'a>(
         shared,
         subject,
         x_meta,
-        phi_call,
+        phi_call: phi_call.map(Box::new),
         hit_lists,
-        listed_subjects,
-        titles,
+        listed_subjects: listed_subjects.map(Box::new),
+        titles: titles.map(Box::new),
         utf8,
         own_finds,
     };
@@ -15848,6 +15853,9 @@ fn report_call(
         utf8,
         ..
     } = searched;
+    let phi_call = phi_call.map(|phi| *phi);
+    let listed_subjects = listed_subjects.map(|listed| *listed);
+    let titles = titles.map(|held| *held);
     let CallShared {
         args,
         requested_formats,

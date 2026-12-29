@@ -804,7 +804,7 @@ fn round_io(
     state: &IterationState,
     group_first: bool,
     extra_result: bool,
-    cdd_query: Option<&FastaRecord>,
+    pssm_letters: Option<Arc<[u8]>>,
     first_round_ancillary: Option<PssmAncillary>,
     phi_handle: Option<crate::report::archive::SearchedContext0>,
 ) -> PsiRoundIo {
@@ -820,7 +820,7 @@ fn round_io(
         silent: args.delta.is_some() && plan.num_iterations == 1,
         extra_result,
         later_subject: false,
-        pssm_letters: cdd_query.map(|query| query.seq().to_vec()),
+        pssm_letters,
         scope_letters: None,
         first_round_ancillary,
         phi_handle,
@@ -1104,7 +1104,7 @@ impl crate::report::archive::AlignSource for DeltaBatchAligns<'_> {
                     title,
                     parsed: searched
                         .titles
-                        .as_ref()
+                        .as_deref()
                         .map_or(&[][..], super::database::HeldTitles::parsed),
                 },
                 _ => SubjectNames::Records(call.call_source.fasta_records()),
@@ -1312,7 +1312,7 @@ struct DeltaCall<'s> {
     io: PsiRoundIo,
     call_source: BlastpSubjectSource<'s>,
     call_placements: seq_range::Placements,
-    query_input: seq_range::QueryInput,
+    query_input: Arc<seq_range::QueryInput>,
 }
 
 impl DeltaCall<'_> {
@@ -2185,6 +2185,13 @@ fn search_delta_batch(
         // The round's one search of the query (`CPsiBl2Seq` for a subject set), then its results
         // (`subject_results`): each is held as a call of its own from its search to its report,
         // its query's report of its subject alone, after the first an extra result of the batch.
+        // What the query's results share: its PSSM's letters and its round's query input.
+        let cdd_letters: Arc<[u8]> = Arc::from(cdd.query.seq());
+        let call_query_input = Arc::new(delta_round_query_input(
+            query_input,
+            query,
+            &query_records[ordinal],
+        ));
         let delta_call = |result_index: usize, call_source, call_placements| DeltaCall {
             query,
             ordinal,
@@ -2198,14 +2205,14 @@ fn search_delta_batch(
                     &state,
                     index == 0,
                     index > 0 || result_index > 0,
-                    Some(&cdd.query),
+                    Some(cdd_letters.clone()),
                     None,
                     None,
                 )
             },
             call_source,
             call_placements,
-            query_input: delta_round_query_input(query_input, query, &query_records[ordinal]),
+            query_input: call_query_input.clone(),
         };
         let call = delta_call(0, subject_source, subjects.placements.clone());
         // The library's records of the round (`FormatObserver::round_begin`), one for each result.
@@ -2785,16 +2792,15 @@ fn search_delta_batch(
                 outputs,
             )?);
         }
-        let outcome = call
-            .io
-            .outcome
-            .lock()
-            .expect("the round's outcome")
-            .take()
-            .expect("every round's search reaches its outcome hook");
-        // A query's first result is its round's outcome (`(*results)[0]` of its search).
+        let outcome = call.io.outcome.lock().expect("the round's outcome").take();
+        // A query's first result is its round's outcome (`(*results)[0]` of its search); the
+        // later results keep none (`round_outcome`).
         if call.query - batch_queries.start == outcomes.len() {
-            outcomes.push(outcome);
+            outcomes.push(
+                outcome
+                    .map(|outcome| *outcome)
+                    .expect("every round's search reaches its outcome hook"),
+            );
         }
     }
     *calls += ids.len() * per_query;
@@ -3245,7 +3251,7 @@ fn run_queries(
                                 &state,
                                 group_first,
                                 false,
-                                cdd_query.as_ref(),
+                                cdd_query.as_ref().map(|query| Arc::from(query.seq())),
                                 first_round_ancillary.filter(|_| round >= 2),
                                 phi_handle.filter(|_| round > 1),
                             );
@@ -3336,6 +3342,7 @@ fn run_queries(
                                 .lock()
                                 .expect("the round's outcome")
                                 .take()
+                                .map(|outcome| *outcome)
                                 .expect("every round's search reaches its outcome hook");
                             result_sets += outcome.result_sets;
                             if round == 1 {
@@ -4624,7 +4631,12 @@ pub(super) fn round_outcome(
         let karlin = super::pssm_hooks::psi_karlin(psi, contexts, gapped);
         (engine_block(&karlin.ungapped), engine_block(&karlin.gapped))
     });
-    *io.outcome.lock().expect("the round's outcome") = Some(RoundOutcome {
+    // A later subject's result of round 1 of a subject set keeps none: its query's first result's
+    // is the round's (`search_delta_batch`).
+    if io.later_subject {
+        return Ok((found_before, next));
+    }
+    *io.outcome.lock().expect("the round's outcome") = Some(Box::new(RoundOutcome {
         has_alignments,
         set,
         next: None,
@@ -4640,7 +4652,7 @@ pub(super) fn round_outcome(
         last: None,
         apart: Vec::new(),
         archive_keys: None,
-    });
+    }));
     Ok((found_before, next))
 }
 

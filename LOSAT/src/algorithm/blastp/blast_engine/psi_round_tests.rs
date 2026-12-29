@@ -1147,22 +1147,18 @@ fn an_archive_stops_where_its_own_run_makes_another_pssm() {
 
 #[test]
 fn tmp_print_sizes() {
-    use super::super::report_prep::ReportedPrefetch;
+    use super::super::report_prep::{HeldLetters, ReportedPrefetch, UncutLists};
     use super::super::{CallPrefetch, CallShared, SearchedCall, SetWrites};
     use crate::algorithm::psiblast::pssm::PssmFiles;
     use crate::blastinput::query_batch::SubjectFinds;
     use std::mem::size_of;
-    eprintln!(
-        "SIZES SearchedCall {} CallShared {} DeltaCall {} PsiRoundIo {} CallPrefetch {} ReportedPrefetch {} SetWrites {} PssmFiles {} SubjectFinds {} RoundOutcome {}",
-        size_of::<SearchedCall<'_>>(),
-        size_of::<CallShared<'_>>(),
-        size_of::<DeltaCall<'_>>(),
-        size_of::<PsiRoundIo>(),
-        size_of::<CallPrefetch<'_>>(),
-        size_of::<ReportedPrefetch>(),
-        size_of::<SetWrites>(),
-        size_of::<PssmFiles>(),
-        size_of::<SubjectFinds>(),
-        size_of::<RoundOutcome>(),
-    );
+    macro_rules! sz {
+        ($($t:ty),*) => { $( eprintln!("SIZE {} {}", stringify!($t), size_of::<$t>()); )* };
+    }
+    sz!(SearchedCall<'_>, CallShared<'_>, DeltaCall<'_>, PsiRoundIo, CallPrefetch<'_>, ReportedPrefetch, SetWrites, PssmFiles, SubjectFinds, RoundOutcome);
+    sz!(crate::algorithm::blastp::seqalign::EngineCounts, UncutLists, HeldLetters, FoundBefore, crate::report::pairwise::PairwiseDatabase, crate::report::ReportContext);
+    sz!(seq_range::KeptSearched, seq_range::QueryInput, seq_range::Placements, IterationState, crate::algorithm::psiblast::pssm::PssmRequest);
+    sz!(super::super::phi_hooks::PhiCall, super::super::database::ListedSubjects, super::super::database::HeldTitles, crate::algorithm::common::database::CallUtf8);
+    sz!(crate::algorithm::psiblast::pssm::PssmAncillary, crate::report::query_bioseq::FoundShown, super::super::empty_alignments::SubjectStartException, BlastpSubjectSource<'_>);
+    sz!(crate::algorithm::blastp::hsp::BlastpHitList, super::super::DeltaResult<'_>);
 }

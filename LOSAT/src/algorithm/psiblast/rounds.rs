@@ -25,7 +25,7 @@ use crate::algorithm::pssm_search::in_pssm::InPssmFile;
 #[derive(Debug, Clone, PartialEq)]
 pub struct PsiRoundPlan {
     pub(crate) num_iterations: u32,
-    pub(crate) request: PssmRequest,
+    pub(crate) request: std::sync::Arc<PssmRequest>,
     pub(crate) save_last: bool,
     pub(crate) input: Option<InPssmRounds>,
 }
@@ -47,7 +47,7 @@ impl PsiRoundPlan {
         let input = file.map(|file| super::in_pssm_files::rounds_input(file, &request));
         Some(Self {
             num_iterations,
-            request,
+            request: std::sync::Arc::new(request),
             save_last: options.save_pssm_after_last_round,
             input,
         })
@@ -323,7 +323,7 @@ pub(crate) struct PsiRoundIo {
     pub(crate) state: IterationState,
     pub(crate) save_last: bool,
     /// The PSSM engine's options and the files' requests (`PsiRoundPlan::request`).
-    pub(crate) request: PssmRequest,
+    pub(crate) request: std::sync::Arc<PssmRequest>,
     /// The Seq-id of the next PSSM's query: the PSSM query's of `-in_pssm`, `None` for a FASTA
     /// query (`Query_<n>`).
     pub(crate) query_id: Option<crate::seqid::ParsedSeqId>,
@@ -349,7 +349,7 @@ pub(crate) struct PsiRoundIo {
     /// deltablast: the letters of the round's query and of the next PSSM's, the query of the
     /// domains' PSSM's Bioseq (the record's with each O and the lower case of `-lcase_masking` as
     /// X, `delta_hooks::CddPssm`); `None` for psiblast (the record's).
-    pub(crate) pssm_letters: Option<Vec<u8>>,
+    pub(crate) pssm_letters: Option<std::sync::Arc<[u8]>>,
     /// psiblast's query that repeats an earlier record's ids (`query_batch::RepeatQuery`): that
     /// record's whole letters (the Bioseq of the scope), of which its next PSSMs are made where
     /// `pssm_letters` is `None`; its rounds search the record's (`searched_letters`).
@@ -358,7 +358,9 @@ pub(crate) struct PsiRoundIo {
     /// with which NCBI makes the last PSSM of `-save_pssm_after_last_round`
     /// (deltablast_app.cpp:569-577 reads the function's round-1 result, `results_1st_query`).
     pub(crate) first_round_ancillary: Option<super::pssm::PssmAncillary>,
-    pub(crate) outcome: std::sync::Mutex<Option<RoundOutcome>>,
+    /// Boxed, and made by no later subject's result of deltablast's round 1 of a subject set
+    /// (`later_subject`): only a query's first result's outcome is its round's.
+    pub(crate) outcome: std::sync::Mutex<Option<Box<RoundOutcome>>>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
     /// The run's result reported before this call's is its query's (its round before, its
     /// subject before in deltablast's round 1 of `-subject`, or its section of deltablast's

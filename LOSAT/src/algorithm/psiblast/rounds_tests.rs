@@ -322,7 +322,7 @@ fn a_key_is_unsure_against_a_previous_set_only_where_the_handles_can_be_one() {
 fn a_deltablast_round_has_no_o_message_of_its_record() {
     let record = b"MKOLAo";
     let io = |pssm_letters: Option<&[u8]>| PsiRoundIo {
-        pssm_letters: pssm_letters.map(<[u8]>::to_vec),
+        pssm_letters: pssm_letters.map(std::sync::Arc::from),
         ..round_io(1, 0, false)
     };
     let messages =

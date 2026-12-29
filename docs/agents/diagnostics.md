@@ -8678,6 +8678,11 @@ Scheduling (each value computed by one thread with the original function; order 
   checked for the subject flow and for a split query's capped tasks (`tests/blastx_subject_flow.rs`,
   `tests/blastx_unit_cap.rs`). With `LOSAT_X_STATS=1` the line `[X_STATS] BXGAPKEEP started= made=`
   counts the gapped stages and ordinary tracebacks started and the scratches made for them (as many with `=0`).
+  Evidence (ws, node 1, timed lease, 2026-12-29, dev 9edf132533, medians of 3 rounds, the same reports; `=0` within
+  7 % of dev). Wasm in Node: 100 genes x Swiss-Prot 16.02 -> 14.36 s at 8 threads, 16.45 -> 7.66 at 16, 20.34 -> 7.55
+  at 32; 400 genes (one run) 45.62 -> 26.70 s at 16 and 65.53 -> 26.03 at 32 (NCBI 42.28 and 27.41); a 650 kb genome
+  x 1,711 proteins 1.94 -> 1.14 s at 16; 400 genes x 2 proteins and one thread within 3 %; max RSS -2.5 to +1.6 %.
+  Native: 100 genes x Swiss-Prot x0.98 at 1 to 32 threads (20 genes at one).
 - BXLUTPOOL (graduated 2026-10-27, in the set from the pull request that added it, 2026-10-24; no variable; always
   on; every word-size-3 table built in place, outside diagnostics mode; since `LOSAT_X_BXPOOLN1`, 2026-10-26, only in
   searches of two threads or more; the unpooled build of a one-thread search, `x_build_direct`, stays) (BLASTX,

@@ -146,15 +146,16 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// The holder's length of a database subject whose letters are another sequence's
     /// (`SubjectLetters::held`, line DBID hr-2): its rows read what `GetSeqString` reads of the
     /// holder's vector (outfmt 0's `row_letters::shown_subject_row`); a found query's Bioseq
-    /// likewise (line RG item X7-3). A subject's own letters hold every row.
+    /// likewise (line RG item X7-3), and so the record of a copy of the query, whose row holds the
+    /// HSPs of the records found as the query too (`pairwise::section_hsps_of`). Any other
+    /// subject's own letters hold every row.
     fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
         if let Some((found, _)) = self.found_at(q_idx, s_idx) {
             return Some(found.letters().len() as u64);
         }
-        let s_idx = s_idx as usize;
-        self.subjects
-            .held(s_idx)
-            .then(|| self.subjects.len(s_idx) as u64)
+        let s = s_idx as usize;
+        (self.subjects.held(s) || self.subject_is_query(q_idx, s_idx))
+            .then(|| self.subject_placements.length(s, self.subjects.len(s)) as u64)
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {

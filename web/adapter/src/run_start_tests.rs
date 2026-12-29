@@ -3195,6 +3195,60 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
     }
 }
 
+// A query after psiblast's first (one query a batch) that is a copy of one of such a pair, in each
+// output as the CLI's run of that format alone (line DBID item s7v, review 17). The query with the
+// version, which the other record finds: the archive lists each record as itself, and the argv's own
+// `-outfmt 11` is written while the outputs 0, 6 and 7 fail alone. The query without the version,
+// for which NCBI's archive takes the other record (its psiblast crashes): the archive fails, alone
+// beside the argv's `-outfmt 6`.
+#[test]
+fn a_later_query_of_a_weak_pair_fails_the_outputs_that_refuse_it() {
+    use super::tests::try_registered_streams;
+    const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
+    let versioned = format!(">gb|AAA00001.1| v\n{LETTERS}\n");
+    let unversioned = format!(">gb|AAA00001| u\n{LETTERS}MKVLA\n");
+    let subject = format!("{versioned}{unversioned}");
+    let run = |query: &str, outfmt: &str| {
+        let words = [
+            "psiblast",
+            "-query",
+            "q",
+            "-subject",
+            "s",
+            "-parse_deflines",
+        ];
+        let words = [&words[..], &["-outfmt", outfmt]].concat();
+        let query = format!(">q0 z\n{}\n{query}", "WCHMYPFNQDERWCHMYPFNQDER");
+        try_registered_streams(&words, query.as_bytes(), subject.as_bytes())
+    };
+    let refusal = |id: &str| format!("a query and a subject record have the Seq-id {id} under");
+    let refused = |streams: &std::collections::BTreeMap<u32, Vec<u8>>, id: &str| {
+        let messages = text(&streams[&STREAM_DIAGNOSTICS]);
+        assert!(messages.contains(&refusal(id)), "{messages}");
+    };
+    let own_11 = run(&versioned, "11").unwrap();
+    let archive = text(&own_11[&STREAM_CUSTOM]);
+    assert_eq!(
+        archive.matches("Blast4-archive ::= {").count(),
+        2,
+        "{archive}"
+    );
+    for stream in [0, 6, 7] {
+        assert!(own_11.get(&stream).is_none_or(Vec::is_empty), "{stream}");
+    }
+    refused(&own_11, "gb|AAA00001.1|");
+
+    let table = run(&unversioned, "6").unwrap();
+    for stream in [6, 7] {
+        let table = text(&table[&stream]);
+        assert!(table.contains("gb|AAA00001|"), "{stream}: {table}");
+    }
+    assert!(table.get(&STREAM_ARCHIVE).is_none_or(Vec::is_empty));
+    refused(&table, "gb|AAA00001|");
+    let error = run(&unversioned, "11").unwrap_err();
+    assert!(error.contains(&refusal("gb|AAA00001|")), "{error}");
+}
+
 /// LOSAT's refusal in `program` of the subjects `ref|NP_000001|` and `ref|NP_000001.1|`, one of
 /// them without a title.
 fn untitled_pair_refusal(program: &str) -> String {

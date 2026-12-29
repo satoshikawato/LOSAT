@@ -1307,8 +1307,9 @@ fn left_reading(search: &Search, inputs: Inputs<'_>, paired: bool) -> CallReadin
             ..CallReading::default()
         };
     }
-    // The queries before the refused one are read again without it and those after it, whose own
-    // ids hide no find in their batches: one of them may then be refused.
+    // The queries before the refused one are read again without it and those after it, so that the
+    // scope and the marks are of the queries searched. The refusal compares a query with the
+    // subjects alone, so that second reading refuses none.
     let (program, mut inputs, mut end) = (search.program(), inputs, None);
     loop {
         let reading = call_reading(program, inputs, paired);

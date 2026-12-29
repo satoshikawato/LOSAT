@@ -8477,7 +8477,18 @@ mod pairs_with_an_untitled_record {
             "BLASTP",
         )
         .err()
-        .map(|refused| (refused.query, refused.error.to_string(), refused.made_title))
+        .map(|refused| {
+            (
+                refused.query,
+                refused.error.to_string(),
+                makes_title(&refused),
+            )
+        })
+    }
+
+    /// Whether the refusal is of the formats that make titles alone.
+    fn makes_title(refused: &crate::blastinput::query_batch::RefusedFind) -> bool {
+        refused.formats == crate::blastinput::query_batch::RefusedFormats::MakingTitles
     }
 
     fn pairwise(subjects: &str, queries: &str) -> Option<(Option<usize>, String, bool)> {
@@ -8615,7 +8626,7 @@ mod pairs_with_an_untitled_record {
                 vec![FoundWriter::Pairwise],
                 WrittenFinds::Refused,
             )
-            .map(|(query, _, made_title)| (query, made_title))
+            .map(|(query, _, titles)| (query, titles))
         };
         // The pair's records do not find the query `gb|AB000001|`.
         let untitled_first = query(">gb|AB000001|\nMKI\n>lcl|kco1 t\nMKI\n");

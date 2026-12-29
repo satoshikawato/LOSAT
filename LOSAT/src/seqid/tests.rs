@@ -2491,7 +2491,8 @@ fn a_query_that_copies_one_subject_is_found_for_another() {
     ] {
         let first = |subjects: [&str; 2]| {
             let subjects = subjects.map(ids);
-            IdScope::finds_another_first(&ids(query)[0], subjects.iter().map(Vec::as_slice))
+            super::id_scope::ListedSubjects::of(subjects.iter().map(Vec::as_slice))
+                .finds_another_first(&ids(query)[0])
         };
         assert!(!first([query, other]), "{query} {other}");
         assert_eq!(first([other, query]), weak, "{query} {other}");

@@ -3004,8 +3004,11 @@ where
 /// the run's: it fails the call before the batch's search, under `FailsAlone` too, with the error
 /// that `FailsCall` gives (the first live format's alone, step 3 of [`per_format`]; with one live
 /// format or none, the walk's), and no format fails alone by it. A walk of more writers refuses
-/// what a walk of fewer refuses, so every format refuses it alone. Else [`per_format`]; the walk
-/// that finds no refusal is the one walk of the ordinary path.
+/// what a walk of fewer refuses, so every format refuses it alone; but for a refusal that some of
+/// the call's formats do not make (`query_batch::RefusedFormats`: the `-subject` archive shows a
+/// find of a later batch as itself), of which the walk of no writer returns no error, so that each
+/// format is walked alone. Else [`per_format`]; the walk that finds no refusal is the one walk of
+/// the ordinary path.
 pub(crate) fn per_format_or_run_wide<T: Default, R: FormatRefusals + ?Sized>(
     writers: &FoundWriters<'_>,
     refusals: &mut R,

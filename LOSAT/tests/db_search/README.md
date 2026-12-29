@@ -4503,6 +4503,12 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   those bases and 150 more): queries that are subjects too beside a subject of their name or accession that is no query
   (rows `db.x7.s7.v.*.lat3.*`, `.latq.f11`, `.latnm.*`, `.rep.*`, line DBID item s7v, #2247, review 16). Probes in
   `blastdb-ids-20261021/R/ad158/s7v/rv16/p/` and `s7v/f15/c/r17/n16/`.
+- `v_repm.fa` (`gb|AAA00001| u`, 171 bases, 168 others and the reverse complement of `v_rep.fa`'s record, then that
+  record), `v_gene.fa` (`gb|AAA00001.1| v`, one gene), `v_genes.fa` (that record, then `gb|AAA00001| u`, which has the
+  gene on the minus strand), `v_name3.fa` (`v_name.fa`, then `emb|BBB00001.2|LOCUSN b`, 57 letters), `v_nameqb.fa`
+  (`q0 z`, then that record) and `v_latqu.fa` (`v_latq.fa`'s `q0 z`, then `gb|AAA00001| u` of `v_lat.fa`): the rows
+  `db.x7.s7.v.bn.repm.f1`, `.bn.gene.f1`, `.bp.latnb.f11` and `.bp.latu.reject` (line DBID item s7v, #2247, review 17).
+  Probes in `blastdb-ids-20261021/R/ad158/s7v/rv17/p/`.
 - `s_xy.fa` (`emb||LOCUSY x`, 150 letters that are `v_q.fa`'s part A at 137 places; `gb||LOCUSY y`, part B's last
   50 letters), `s_xy_t.fa` (the same records, both titled `t`), `s_xyt.fa` (`s_xy_t.fa`'s, then `lcl|rnd m`, 30
   letters of part B with one change) and `v_xy.fa` (`s_xy.fa`'s letters as `gb|AAA00001| x` and

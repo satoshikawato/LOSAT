@@ -254,6 +254,52 @@ struct Records {
     subject_pair: bool,
 }
 
+/// The keys of the `-subject` records that NCBI's scope holds once the run's first archive is
+/// written, each with the first record of the key.
+pub(crate) struct ListedSubjects {
+    /// By the scope's own keys (`scope_keys`).
+    own: FxHashMap<u64, usize>,
+    /// By the keys that a weak lookup matches (`kind_keys`).
+    kinds: FxHashMap<u64, usize>,
+}
+
+impl ListedSubjects {
+    /// Of the records with the ids `subjects`, in their order: those that the archive lists as
+    /// themselves (`report::db_subject::archive_listed`), as the scope reads no other.
+    pub(crate) fn of<'a>(subjects: impl Iterator<Item = &'a [ParsedSeqId]>) -> Self {
+        let (mut own, mut kinds) = (FxHashMap::default(), FxHashMap::default());
+        let mut keys = Vec::new();
+        for (index, ids) in subjects.enumerate() {
+            for id in ids {
+                for (add, first) in [
+                    (scope_keys as fn(&ParsedSeqId, &mut Vec<u64>), &mut own),
+                    (kind_keys, &mut kinds),
+                ] {
+                    keys.clear();
+                    add(id, &mut keys);
+                    for &key in &keys {
+                        first.entry(key).or_insert(index);
+                    }
+                }
+            }
+        }
+        Self { own, kinds }
+    }
+
+    /// Whether the lookup of the id `id` of a query finds one of the records weakly before one that
+    /// has the id itself. NCBI's archive of a later query batch then takes that record for the
+    /// query: it holds the record in the query's place, or the run stops (exit 3).
+    pub(crate) fn finds_another_first(&self, id: &ParsedSeqId) -> bool {
+        let (mut keys, mut weak) = (Vec::new(), Vec::new());
+        IdScope::keys_of(id, false, (&mut keys, &mut weak));
+        let first = |keys: &[u64], of: &FxHashMap<u64, usize>| {
+            keys.iter().filter_map(|key| of.get(key).copied()).min()
+        };
+        first(&weak, &self.kinds)
+            .is_some_and(|other| first(&keys, &self.own).is_none_or(|own| other < own))
+    }
+}
+
 impl IdScope {
     /// A scope of a search, which keeps the records it finds as records of the other role
     /// (`differs`) and resolves them after its reads (line RG-XT item X7-6).
@@ -508,31 +554,6 @@ impl IdScope {
                     && (!itself.contains(key) || queries.weak_of_several.contains(key))
             })
         })
-    }
-
-    /// Whether the lookup of the id `id` of a query among the subjects with the ids `subjects`, in
-    /// their order, finds one weakly before a subject that has the id itself: NCBI's archive run of a
-    /// later query batch (probes `R/ad158/s7v/f15/c/r17/n16` of line DBID).
-    pub(crate) fn finds_another_first<'a>(
-        id: &ParsedSeqId,
-        subjects: impl Iterator<Item = &'a [ParsedSeqId]>,
-    ) -> bool {
-        let (mut keys, mut weak) = (Vec::new(), Vec::new());
-        Self::keys_of(id, false, (&mut keys, &mut weak));
-        let (mut own, mut kinds) = (Vec::new(), Vec::new());
-        for id in subjects.flatten() {
-            own.clear();
-            scope_keys(id, &mut own);
-            if own.iter().any(|key| keys.contains(key)) {
-                return false;
-            }
-            kinds.clear();
-            kind_keys(id, &mut kinds);
-            if kinds.iter().any(|key| weak.contains(key)) {
-                return true;
-            }
-        }
-        false
     }
 
     /// The scope's own keys (`keys`) and the weak keys (`weak`) of the id `id` of a query (`query`)

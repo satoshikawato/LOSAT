@@ -9683,8 +9683,8 @@ pub fn refuse_weak_records(
 /// read and before its search, where a format writes the archive (`ArchiveListing::of_run`). Its
 /// working set is one sorted list of the records' kind keys (the records that a record's best id
 /// may find are those before it, listed as themselves, under one of its weak keys).
-pub fn archive_listed(
-    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+pub fn archive_listed<R: ListedIds>(
+    records: &[Option<&R>],
     queries: ArchiveQueries<'_>,
 ) -> ArchiveListing {
     use crate::seqid::relation::{
@@ -9698,19 +9698,19 @@ pub fn archive_listed(
             if records
                 .iter()
                 .flatten()
-                .any(|ids| asks_name_blockers(&ids.best)) =>
+                .any(|ids| asks_name_blockers(ids.best())) =>
         {
             Some(crate::seqid::mask_handle::UnpackedAccessions::of(
                 records
                     .iter()
                     .flatten()
-                    .copied()
+                    .flat_map(|ids| ids.ids())
                     .chain(
                         first_batch
                             .iter()
-                            .filter_map(crate::blastinput::fasta_reader::FastaRecord::believed),
+                            .filter_map(crate::blastinput::fasta_reader::FastaRecord::believed)
+                            .flat_map(|ids| ids.ids.iter()),
                     )
-                    .flat_map(|ids| ids.ids.iter())
                     .filter_map(crate::seqid::mask_handle::unpacked_accession),
             ))
         }
@@ -9729,7 +9729,7 @@ pub fn archive_listed(
             continue;
         };
         keys.clear();
-        for id in &ids.ids {
+        for id in ids.ids() {
             kind_keys(id, &mut keys);
         }
         keys.sort_unstable();
@@ -9741,7 +9741,10 @@ pub fn archive_listed(
     let (mut weak, mut found) = (Vec::new(), Vec::new());
     let name = |index: usize| {
         let mut fasta = Vec::new();
-        label::fasta(&records[index].expect("a record with ids").best, &mut fasta);
+        label::fasta(
+            records[index].expect("a record with ids").best(),
+            &mut fasta,
+        );
         String::from_utf8_lossy(&fasta).into_owned()
     };
     for (index, ids) in records.iter().enumerate() {
@@ -9749,7 +9752,7 @@ pub fn archive_listed(
             continue;
         };
         weak.clear();
-        weak_keys_with(&ids.best, blockers, &mut weak);
+        weak_keys_with(ids.best(), blockers, &mut weak);
         // The records read before this one (listed as themselves) that hold one of its weak keys.
         found.clear();
         for &key in &weak {
@@ -9772,11 +9775,11 @@ pub fn archive_listed(
         let mut handles = Vec::new();
         for &read in &found {
             let before = handles.len();
-            let read_ids = &records[read].expect("a read record has ids").ids;
+            let read_ids = records[read].expect("a read record has ids").ids();
             handles.extend(
                 read_ids
                     .iter()
-                    .filter(|id| weak_match_holds_with(&ids.best, id, blockers))
+                    .filter(|id| weak_match_holds_with(ids.best(), id, blockers))
                     .map(|id| (id, read)),
             );
             if handles.len() == before {
@@ -9788,10 +9791,10 @@ pub fn archive_listed(
                     (0..index)
                         .filter(|&other| listing.listed(other) == other)
                         .filter_map(|other| records[other])
-                        .flat_map(|other| other.ids.iter())
+                        .flat_map(|other| other.ids())
                 };
                 let unsure =
-                    crate::seqid::relation::loaded_find(read_ids, registered, &ids.best, blockers)
+                    crate::seqid::relation::loaded_find(read_ids, registered, ids.best(), blockers)
                         == LoadedFind::Unsure;
                 listing.refuse(name(index), name(read), unsure);
                 return listing;
@@ -9804,6 +9807,35 @@ pub fn archive_listed(
         listing.others.push((index, best));
     }
     listing
+}
+
+/// A `-subject` record whose Bioseq `archive_listed` finds, by its ids.
+pub trait ListedIds {
+    /// The id by which the archive's writer looks the record up.
+    fn best(&self) -> &ParsedSeqId;
+    /// The ids of its Bioseq.
+    fn ids(&self) -> &[ParsedSeqId];
+}
+
+impl ListedIds for crate::blastinput::fasta_reader::believed::BelievedIds {
+    fn best(&self) -> &ParsedSeqId {
+        &self.best
+    }
+
+    fn ids(&self) -> &[ParsedSeqId] {
+        &self.ids
+    }
+}
+
+/// The record as the reports hold it (`ParsedSubject::of_record`).
+impl ListedIds for ParsedSubject {
+    fn best(&self) -> &ParsedSeqId {
+        self.alignment_id()
+    }
+
+    fn ids(&self) -> &[ParsedSeqId] {
+        self.bioseq_ids()
+    }
 }
 
 /// The query records whose handles NCBI's process holds at the run's first archive, whose

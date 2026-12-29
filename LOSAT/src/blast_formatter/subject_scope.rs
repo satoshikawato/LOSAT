@@ -8,6 +8,8 @@
 //! [`SubjectScope`] makes them in NCBI's order for such an object; the lookups of any other object
 //! find one Bioseq in any order ([`ids_meet`]).
 
+use std::cell::OnceCell;
+
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::tabular::{asks_no_server, FoundKey};
@@ -25,41 +27,56 @@ use crate::seqid::relation::{
 };
 use crate::seqid::ParsedSeqId;
 
-/// Whether a Seq-id can match two of the `-subject` Bioseqs `subjects` that are not equal: ids of
-/// two of them share an accession, a number or a PDB chain; or one holds a name alone, which an
-/// accession matches too; or two share the name of two accessions, as a UniProt sequence and its
-/// isoform do, and the object asks for an id that is a name alone (`names_asked`). Elsewhere each
-/// lookup finds the one Bioseq that it can match, whatever was found before. `index` is the report's
-/// index of these Bioseqs, which knows the few that have a key alike.
+/// The `-subject` Bioseqs of `subjects` that a Seq-id can match with another one that is not
+/// equal, `None` where no id can match two: ids of two of them share an accession, a number or a
+/// PDB chain; or one holds a name alone, which an accession matches too; or two share the name of
+/// two accessions, as a UniProt sequence and its isoform do, and the object asks for an id that is
+/// a name alone (`names_asked`). Where a name decides, all of them. Any other lookup finds the one
+/// Bioseq that it can match, whatever was found before. `index` is the report's index of these
+/// Bioseqs, which knows the few that have a key alike.
 pub(super) fn ids_meet(
     subjects: &[Bioseq<'_>],
     index: &ScopeIndex,
     names_asked: impl Fn() -> bool,
-) -> bool {
-    let meet = |&(one, other): &(usize, usize)| {
-        let (one, other) = (subjects[one], subjects[other]);
-        let equal = one.value().value == other.value().value;
-        (!equal).then(|| shared(one, other)).flatten()
-    };
-    let decides = |shared: Option<Shared>| match shared {
-        Some(Shared::Id) => true,
-        Some(Shared::Name) => names_asked(),
-        None => false,
-    };
-    let any = |pairs: &mut dyn Iterator<Item = (usize, usize)>| {
-        index.holds_name_alone() || decides(pairs.filter_map(|pair| meet(&pair)).max())
+) -> Option<Vec<usize>> {
+    let meeting = |pairs: &mut dyn Iterator<Item = (usize, usize)>| {
+        let mut met = Vec::new();
+        let mut names = index.names_of_several_releases();
+        for (one, other) in pairs {
+            let alike = shared(subjects[one], subjects[other]);
+            if alike.is_some() && subjects[one].value().value != subjects[other].value().value {
+                match alike {
+                    Some(Shared::Id) => met.extend([one, other]),
+                    _ => names = true,
+                }
+            }
+        }
+        let all = index.holds_name_alone()
+            || (index.holds_dated_pdb() && dates_mix(subjects.iter().copied()))
+            || (names && names_asked() && names_repeat(subjects));
+        if all {
+            return (0..subjects.len()).collect();
+        }
+        met.sort_unstable();
+        met.dedup();
+        met
     };
     let ids =
         (subjects.iter().enumerate()).flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
-    let meets = any(&mut index.key_sharers(ids).into_iter())
-        || (index.holds_dated_pdb() && dates_mix(subjects.iter().copied()))
-        || (index.names_of_several_releases() && names_asked() && names_repeat(subjects));
+    let met = meeting(&mut index.key_sharers(ids).into_iter());
     let every = || {
         let all = 0..subjects.len();
-        any(&mut all.flat_map(|other| (0..other).map(move |one| (one, other))))
+        meeting(&mut all.flat_map(|other| (0..other).map(move |one| (one, other))))
     };
-    debug_assert!(meets || subjects.len() > 100 || !every());
-    meets
+    debug_assert!(
+        subjects.len() > 100 || {
+            let every = every();
+            // Of Bioseqs that are equal, the first stands for the others.
+            let value = |at: usize| subjects[at].value().value;
+            (every.iter()).all(|&at| met.iter().any(|&held| value(held) == value(at)))
+        }
+    );
+    (!met.is_empty() && subjects.len() > 1).then_some(met)
 }
 
 /// Whether two of the Bioseqs `subjects` have ids of one name, of whatever kinds.
@@ -139,6 +156,8 @@ pub(super) fn dates_mix<'r>(bioseqs: impl Iterator<Item = Bioseq<'r>> + Clone) -
 
 /// The lookups of an object's report in NCBI's order ([`SubjectScope::replay`]).
 pub(super) struct LookupPlan<'p, 'a> {
+    /// The `-subject` Bioseqs that the order of the lookups can decide between ([`ids_meet`]).
+    pub(super) members: Vec<usize>,
     /// The subject ids of every Seq-align that the prefetch read, in order; `None` where no
     /// prefetch runs or one of NCBI's exceptions ended its reads.
     pub(super) prefetched: Option<Vec<&'a ParsedSeqId>>,
@@ -247,6 +266,9 @@ pub(super) struct Request<'h, 'r> {
     /// Whether a query Bioseq, which NCBI's scope asks for first, answers a Seq-id at the handles'
     /// unpacked accessions of the lookup.
     pub(super) queries_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> bool,
+    /// The one `-subject` Bioseq that answers a Seq-id which no member of the scope does
+    /// ([`LookupPlan::members`]).
+    pub(super) others_answer: &'h dyn Fn(&ParsedSeqId, NameBlockers<'_>) -> Option<usize>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2117-2157, 2195-2229, 2935-2969
@@ -255,10 +277,13 @@ pub(super) struct Request<'h, 'r> {
 /// The `-subject` Bioseqs of an archive object as NCBI's scope holds them while it makes the
 /// object's lookups. Line RG-F3 item WKF-L3.
 pub(super) struct SubjectScope {
-    /// Every `-subject` Bioseq of each handle, in the order added.
+    /// Every Bioseq of the scope of each handle, in the order added.
     handles: AddedHandles,
-    /// Of the archive's first object, whose records and Bioseqs lie in memory in the order made.
-    places: Option<RecordPlaces>,
+    /// The Bioseqs of the scope, but for one equal to an earlier one.
+    members: Vec<usize>,
+    /// Of the archive's first object, whose records and Bioseqs lie in memory in the order made:
+    /// the places of the `-subject` Bioseqs' records, made by the first lookup that asks them.
+    places: Option<OnceCell<RecordPlaces>>,
     /// Of a later object, whose copies of the Bioseqs NCBI adds in the order of their addresses:
     /// the handles that Bioseqs which are not equal hold, with those Bioseqs.
     tied: FxHashMap<FoundKey, Vec<usize>>,
@@ -281,37 +306,38 @@ pub(super) struct SubjectScope {
 }
 
 impl SubjectScope {
-    /// The scope before any lookup; `places` of the records of the request's query and `-subject`
-    /// Bioseqs in the archive's first object, `unpacked` the handles' unpacked accessions at the
-    /// start.
+    /// The scope of the Bioseqs `members` of `subjects` ([`LookupPlan::members`]) before any
+    /// lookup, in the archive's `first` object or a later one; `unpacked` the handles' unpacked
+    /// accessions at the start.
     pub(super) fn new(
         subjects: &[Bioseq<'_>],
-        places: Option<RecordPlaces>,
+        mut members: Vec<usize>,
+        first: bool,
         unpacked: Option<UnpackedAccessions>,
     ) -> Self {
         // The Bioseqs of each handle; one equal to an earlier one is that one, as in `scope_index`.
         let mut tied: FxHashMap<FoundKey, Vec<usize>> = FxHashMap::default();
         let value = |at: usize| subjects[at].value().value;
-        let mut added = Vec::with_capacity(subjects.len());
-        for (at, bioseq) in subjects.iter().enumerate() {
-            let keys: Vec<FoundKey> = bioseq.ids().filter_map(FoundKey::of).collect();
+        members.retain(|&at| {
+            let keys: Vec<FoundKey> = subjects[at].ids().filter_map(FoundKey::of).collect();
             let mut earlier = keys.iter().filter_map(|key| tied.get(key)).flatten();
             if earlier.any(|&held| value(held) == value(at)) {
-                continue;
+                return false;
             }
-            added.push(at);
             for key in keys {
                 let holders = tied.entry(key).or_default();
                 if holders.last() != Some(&at) {
                     holders.push(at);
                 }
             }
-        }
-        tied.retain(|_, holders| places.is_none() && holders.len() > 1);
-        let ids = (added.into_iter()).flat_map(|at| subjects[at].ids().map(move |id| (at, id)));
+            true
+        });
+        tied.retain(|_, holders| !first && holders.len() > 1);
+        let ids = (members.iter()).flat_map(|&at| subjects[at].ids().map(move |id| (at, id)));
         SubjectScope {
             handles: AddedHandles::of_every_holder(ids),
-            places,
+            members,
+            places: first.then(OnceCell::new),
             tied,
             found: vec![false; subjects.len()],
             may_be_found: Vec::new(),
@@ -336,7 +362,16 @@ impl SubjectScope {
                 .into_iter()
                 .flatten()
         };
-        let found = (self.handles).finds(id, self.blockers(), self.places.as_ref(), ids_of)?;
+        let finds = |places| self.handles.finds(id, self.blockers(), places, ids_of);
+        let mut found = finds(None)?;
+        if let (Finds::Several, Some(places)) = (found, &self.places) {
+            // No query Bioseq's record is among those that `id` matches: that Bioseq would answer.
+            let ids = subjects.iter().map(|bioseq| bioseq.ids());
+            found =
+                finds(Some(places.get_or_init(|| {
+                    RecordPlaces::of_request(std::iter::empty(), ids)
+                })))?;
+        }
         let several = matches!(found, Finds::One(at) if self.tied_with(subjects[at], id, before));
         Some(if several { Finds::Several } else { found })
     }
@@ -396,8 +431,8 @@ impl SubjectScope {
     }
 
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` now, which no query Bioseq
-    /// answers: what its handle is bound to, else among the Bioseqs found before, else among all.
-    /// Of several, the first that `id` matches where the report does not show which.
+    /// answers: what its handle is bound to, else among the Bioseqs found before, else among all;
+    /// `None` also where the Bioseq is none of the scope's (`Request::others_answer`). Of several, the first that `id` matches where the report does not show which.
     pub(super) fn finds(&self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> Option<Finds> {
         let found = match FoundKey::of(id).and_then(|key| self.bound.get(&key)) {
             Some(bound) => *bound,
@@ -406,10 +441,8 @@ impl SubjectScope {
         if self.pick_shows || matches!(found, Finds::One(_)) {
             return Some(found);
         }
-        let holder = subjects
-            .iter()
-            .position(|&bioseq| self.finds_one(bioseq, id));
-        Some(holder.map_or(found, Finds::One))
+        let holder = (self.members.iter()).find(|&&at| self.finds_one(subjects[at], id));
+        Some(holder.map_or(found, |&at| Finds::One(at)))
     }
 
     /// The Bioseqs whose lengths each row reads ([`Self::lengths`]).
@@ -437,16 +470,19 @@ impl SubjectScope {
         let found = if (request.queries_answer)(id, self.blockers()) {
             None
         } else {
-            Some(match read {
-                Read::Handle => self.finds_unbound(request.subjects, id),
-                Read::Prefetch | Read::Length(_) => self.finds_in(request.subjects, id, false),
-            }?)
+            Some(
+                match read {
+                    Read::Handle => self.finds_unbound(request.subjects, id),
+                    Read::Prefetch | Read::Length(_) => self.finds_in(request.subjects, id, false),
+                }
+                .or_else(|| (request.others_answer)(id, self.blockers()).map(Finds::One))?,
+            )
         };
         if kept {
             match found {
                 Some(Finds::One(at)) => self.found[at] = true,
                 Some(Finds::Several) => {
-                    let picks: Vec<usize> = (0..request.subjects.len())
+                    let picks: Vec<usize> = (self.members.iter().copied())
                         .filter(|&at| self.finds_one(request.subjects[at], id))
                         .collect();
                     self.may_be_found.extend(picks);

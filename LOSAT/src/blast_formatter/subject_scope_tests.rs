@@ -38,6 +38,11 @@ fn bioseqs(set: &Value) -> Vec<Bioseq<'_>> {
 const GB_1: &str = "genbank { accession \"AB000001\", version 1 }";
 const GB_2: &str = "genbank { accession \"AB000001\", version 2 }";
 const NAMED: &str = "genbank { name \"NAMEX\", accession \"AB000001\", version 1 }";
+/// Every Bioseq as a member of the scope.
+fn all(subjects: &[Bioseq<'_>]) -> Vec<usize> {
+    (0..subjects.len()).collect()
+}
+
 const NAME: &str = "genbank { name \"NAMEX\" }";
 const CHAIN_A: &str = "pdb { mol \"1ABC\", chain 65 }";
 const CHAIN_B: &str = "pdb { mol \"1ABC\", chain 66 }";
@@ -50,7 +55,7 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     let meet_asked = |ids: &[&str], names_asked: bool| {
         let set = bioseq_set(ids);
         let bioseqs = bioseqs(&set);
-        ids_meet(&bioseqs, &scope_index(&bioseqs), || names_asked)
+        ids_meet(&bioseqs, &scope_index(&bioseqs), || names_asked).is_some()
     };
     let meet = |ids: &[&str]| meet_asked(ids, false);
     assert!(!meet(&[GB_1, REF]));
@@ -87,7 +92,17 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     // Equal Bioseqs are one.
     let set = bioseq_set(&[GB_1, REF]);
     let one = bioseqs(&set)[0];
-    assert!(!ids_meet(&[one, one], &scope_index(&[one, one]), || true));
+    assert_eq!(
+        ids_meet(&[one, one], &scope_index(&[one, one]), || true),
+        None
+    );
+    // Only the Bioseqs that meet are of the scope.
+    let set = bioseq_set(&[REF, GB_1, CHAIN_A, GB_2]);
+    let some = bioseqs(&set);
+    assert_eq!(
+        ids_meet(&some, &scope_index(&some), || true),
+        Some(vec![1, 3])
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
@@ -110,16 +125,15 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     let request = Request {
         subjects: &subjects,
         queries_answer: &|_, _| false,
+        others_answer: &|_, _| None,
     };
-    let ids = || subjects.iter().map(|bioseq| bioseq.ids());
-    let first = || RecordPlaces::of_request(std::iter::empty(), ids());
     let (gb, named, xp) = (
         id("gb|AB000001.1|"),
         id("gb|AB000001.1|NAMEX"),
         id("ref|XP_000002.1|"),
     );
     // The first added that holds the id.
-    let mut scope = SubjectScope::new(&subjects, Some(first()), None);
+    let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
     assert_eq!(scope.finds(&subjects, &gb), Some(Finds::One(0)));
     assert!(scope.look(&request, &xp, Read::Handle).is_some());
     assert_eq!(scope.finds(&subjects, &xp), Some(Finds::One(1)));
@@ -131,7 +145,7 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     assert_eq!(scope.finds(&subjects, &id("gb|AB000009.1|")), None);
     // In a later object two unequal holders of one id are a pick by memory addresses, until one of
     // them alone was found.
-    let mut later = SubjectScope::new(&subjects, None, None);
+    let mut later = SubjectScope::new(&subjects, all(&subjects), false, None);
     assert_eq!(later.finds(&subjects, &xp), Some(Finds::Several));
     assert!(later.look(&request, &named, Read::Handle).is_some());
     assert_eq!(later.finds(&subjects, &xp), Some(Finds::One(1)));
@@ -147,9 +161,9 @@ fn a_length_read_asks_all_and_binds_nothing() {
     let request = Request {
         subjects: &subjects,
         queries_answer: &|_, _| false,
+        others_answer: &|_, _| None,
     };
-    let places = RecordPlaces::of_request(std::iter::empty(), subjects.iter().map(|one| one.ids()));
-    let mut scope = SubjectScope::new(&subjects, Some(places), None);
+    let mut scope = SubjectScope::new(&subjects, all(&subjects), true, None);
     let (gb, xp) = (id("gb|AB000001.1|"), id("ref|XP_000002.1|"));
     let one = |at| Some(Some(Finds::One(at)));
     assert_eq!(scope.look(&request, &xp, Read::Handle), one(1));
@@ -163,11 +177,12 @@ fn a_length_read_asks_all_and_binds_nothing() {
     let request = Request {
         subjects: &subjects,
         queries_answer: &|_, _| false,
+        others_answer: &|_, _| None,
     };
     let (gb, named, pir) = (id("gb||AB12"), id("gb|AB000004|AB12"), id("pir|AB12|"));
     for (read, found) in [(Read::Length(1), 0), (Read::Handle, 1)] {
         let kept = UnpackedAccessions::in_trees(u32::MAX, []);
-        let mut scope = SubjectScope::new(&subjects, None, Some(kept));
+        let mut scope = SubjectScope::new(&subjects, all(&subjects), false, Some(kept));
         assert_eq!(scope.look(&request, &gb, Read::Handle), one(0));
         assert_eq!(scope.look(&request, &named, read), one(0));
         assert_eq!(scope.look(&request, &pir, Read::Handle), one(found));
@@ -181,12 +196,12 @@ fn a_pick_that_no_row_shows_is_any_holder() {
     let set = bioseq_set(&[REF, GB_1, &format!("{GB_1}, {CHAIN_A}")]);
     let subjects = bioseqs(&set);
     let gb = id("gb|AB000001.1|");
-    let mut later = SubjectScope::new(&subjects, None, None);
+    let mut later = SubjectScope::new(&subjects, all(&subjects), false, None);
     assert_eq!(later.finds(&subjects, &gb), Some(Finds::Several));
     later.pick_shows = false;
     assert_eq!(later.finds(&subjects, &gb), Some(Finds::One(1)));
     let copies = [subjects[0], subjects[1], subjects[1]];
-    let later = SubjectScope::new(&copies, None, None);
+    let later = SubjectScope::new(&copies, all(&copies), false, None);
     assert_eq!(later.finds(&copies, &gb), Some(Finds::One(1)));
 }
 
@@ -199,8 +214,9 @@ fn a_lookup_after_a_pick_by_address_depends_on_it() {
     let request = Request {
         subjects: &subjects,
         queries_answer: &|_, _| false,
+        others_answer: &|_, _| None,
     };
-    let mut later = SubjectScope::new(&subjects, None, None);
+    let mut later = SubjectScope::new(&subjects, all(&subjects), false, None);
     let several = Some(Some(Finds::Several));
     let gb = id("gb|AB000001.1|");
     assert_eq!(later.look(&request, &gb, Read::Prefetch), several);

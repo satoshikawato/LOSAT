@@ -980,6 +980,20 @@ fn repeated_bioseq(
     }
 }
 
+/// The one Bioseq of `subjects` that `id` finds by their index `index` (`subject_finds`), `None`
+/// where it finds none or several.
+fn found_alone(
+    index: &ScopeIndex,
+    subjects: &[Bioseq<'_>],
+    id: &ParsedSeqId,
+    blockers: NameBlockers<'_>,
+) -> Option<usize> {
+    match subject_finds(index, subjects, &OwnKeys::of(id), id, blockers) {
+        Ok(Some(Finds::One(at))) => Some(at),
+        _ => None,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
 /// The `-subject` Bioseq or Bioseqs of `subjects` that NCBI's scope finds for `id`, whose own keys
@@ -1579,7 +1593,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             .filter(|_| !self.query_of.is_empty())
         {
             // A query location's Bioseq is the `-subject` Bioseq that the scope finds.
-            return match scope.finds(self.subjects, id)? {
+            return match self.scope_finds(scope, id, blockers)? {
                 Finds::One(at) => {
                     let bioseq = ScopeSequence::Bioseq(self.subjects[at].place());
                     self.query_of.get(&bioseq).copied().map(Finds::One)
@@ -1632,19 +1646,33 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             return;
         };
         let unpacked = self.handles.as_ref().map(|held| held.borrow().clone());
-        let places = first.then(|| self.request_places());
-        let mut scope = SubjectScope::new(self.subjects, places, unpacked);
+        let mut scope = SubjectScope::new(self.subjects, plan.members.clone(), first, unpacked);
         let queries_answer = |id: &ParsedSeqId, blockers: NameBlockers<'_>| {
             (self.queries_holding_keys(&OwnKeys::of(id), id, blockers)).is_some()
         };
         let request = super::subject_scope::Request {
             subjects: self.subjects,
             queries_answer: &queries_answer,
+            others_answer: &|id, blockers| {
+                found_alone(&self.subject_ids, self.subjects, id, blockers)
+            },
         };
         self.subject_scope = scope.replay(&request, plan).map(|_| scope);
         if self.subject_scope.is_none() {
             self.places = None;
         }
+    }
+
+    /// What `scope`, the object's `-subject` Bioseqs after NCBI's lookups, finds for `id`, whose
+    /// Bioseq may be none of those that the order of the lookups decides between.
+    fn scope_finds(
+        &self,
+        scope: &SubjectScope,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
+        (scope.finds(self.subjects, id))
+            .or_else(|| found_alone(&self.subject_ids, self.subjects, id, blockers).map(Finds::One))
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -1832,7 +1860,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
         if let Some(scope) = &self.subject_scope {
-            return Ok(scope.finds(self.subjects, id));
+            return Ok(self.with_blockers(|blockers| self.scope_finds(scope, id, blockers)));
         }
         self.with_blockers(|blockers| {
             subject_finds(&self.subject_ids, self.subjects, own, id, blockers)
@@ -6464,9 +6492,12 @@ fn lookup_plan<'p, 'a>(
         (request.queries.seq_locs()).any(|loc| location_id(&loc).is_some_and(name_alone))
             || aligns.any(|align| (0..2).any(|row| align.seq_id(row).is_ok_and(name_alone)))
     };
-    if inputs.database.is_some() || !ids_meet(subjects, index, names_asked) {
+    if inputs.database.is_some() {
         return Ok(None);
     }
+    let Some(members) = ids_meet(subjects, index, names_asked) else {
+        return Ok(None);
+    };
     let queries = request.queries.bioseqs();
     if dates_mix(queries.iter().chain(subjects).copied()) {
         return Err(refused(
@@ -6487,6 +6518,7 @@ fn lookup_plan<'p, 'a>(
         false => Vec::new(),
     };
     Ok(Some(LookupPlan {
+        members,
         prefetched,
         locations: request
             .queries
@@ -6588,13 +6620,13 @@ pub(super) fn located_queries<'r>(
             None => None,
         };
         let replayed = replay.and_then(|(plan, out)| {
-            let bioseqs = subjects.iter().copied().map(Bioseq::ids);
-            let places = (inputs.loaders.first_object())
-                .then(|| RecordPlaces::of_request(std::iter::empty(), bioseqs));
-            let mut scope = SubjectScope::new(subjects, places, handles.clone());
+            let first = inputs.loaders.first_object();
+            let mut scope =
+                SubjectScope::new(subjects, plan.members.clone(), first, handles.clone());
             let request = super::subject_scope::Request {
                 subjects,
                 queries_answer: &|_, _| false,
+                others_answer: &|id, blockers| found_alone(&index, subjects, id, blockers),
             };
             let located = scope.replay(&request, &plan)?;
             *out = Some(scope);

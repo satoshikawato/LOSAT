@@ -556,3 +556,115 @@ fn nothing_of_the_sequences_after_a_negative_length_sizes_the_next_query_batch()
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:260-267,812-857
+/// A MegaBLAST index that ends NCBI's search where the scan of the database reaches a place: the
+/// second volume of a new-style index with another version, and the first sequence past an
+/// old-style index in the searches after the first. One thread reaches it and fails; the scan of
+/// four threads stops before it and gives the rows of the sequences before the stop.
+#[test]
+fn an_index_that_fails_after_a_negative_length_does_not_end_a_multithreaded_search() {
+    let database = StoppedDatabase::new("index");
+    let dir = database.dir();
+    let tool = |program: &str, args: &[&str]| {
+        let output = losat()
+            .current_dir(dir)
+            .arg(program)
+            .args(args)
+            .output()
+            .expect("run losat");
+        assert!(
+            output.status.success(),
+            "{program}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    // The queries as the second volume, after `ug`.
+    tool(
+        "makeblastdb",
+        &[
+            "-in",
+            "ugq.fna",
+            "-dbtype",
+            "nucl",
+            "-parse_seqids",
+            "-out",
+            "later",
+        ],
+    );
+    std::fs::write(dir.join("mv.nal"), "TITLE two volumes\nDBLIST ug later\n").unwrap();
+    // The index of `ug` is made from its sequences without the negative length.
+    let stopped = database.read("ug.nin");
+    tool(
+        "makeblastdb",
+        &[
+            "-in",
+            "ug.fna",
+            "-dbtype",
+            "nucl",
+            "-parse_seqids",
+            "-out",
+            "ug",
+        ],
+    );
+    tool("makembindex", &["-input", "mv"]);
+    let version_7 = dir.join("later.00.idx");
+    let mut index = std::fs::read(&version_7).unwrap();
+    index[..4].copy_from_slice(&7u32.to_le_bytes());
+    std::fs::write(&version_7, index).unwrap();
+    std::fs::write(dir.join("ug.nin"), stopped).unwrap();
+    let records = std::fs::read_to_string(dir.join("ug.fna")).unwrap();
+    let end = records.find(&format!(">u{} ", FIRST_DAMAGED + 1)).unwrap();
+    std::fs::write(dir.join("short.fna"), &records[..end]).unwrap();
+    tool(
+        "makembindex",
+        &[
+            "-input",
+            "short.fna",
+            "-iformat",
+            "fasta",
+            "-old_style_index",
+            "true",
+            "-output",
+            "short",
+        ],
+    );
+    let run = |args: &[&str], threads: &str, rounds: bool| {
+        let mut command = losat();
+        // Each query is a search of its own.
+        command.env("BATCH_SIZE", "1");
+        if rounds {
+            command.env("LOSAT_X_BNDBSTREAM", "0");
+        }
+        let output = command
+            .current_dir(dir)
+            .args(["blastn", "-query", "ugq.fna", "-use_index", "true"])
+            .args(["-evalue", "1e-10", "-outfmt", "6", "-num_threads", threads])
+            .args(args)
+            .output()
+            .expect("run losat blastn");
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    let row = "ugq3\tu4\t93.556\t450\t29\t0\t1\t450\t29\t478\t0.0\t704\n";
+    for args in [
+        ["-db", "mv"].as_slice(),
+        &["-db", "ug", "-index_name", "short"],
+    ] {
+        let (success, _, messages) = run(args, "1", false);
+        assert!(!success && messages.contains("engine error"), "{messages}");
+        for rounds in [false, true] {
+            if !runs_threads() {
+                break;
+            }
+            assert_eq!(
+                run(args, "4", rounds),
+                (true, row.to_string(), String::new()),
+                "{args:?}, rounds {rounds}"
+            );
+        }
+    }
+}

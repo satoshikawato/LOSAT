@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -29,11 +30,11 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, row_keys, shown_of, start_handles_of, BindAnswer, BioseqKey,
-    DatabaseBioseq, Handles, IdEntry, KeptAnswers, LetterCache, LetterEnd, LoaderRun,
-    LocatedHandles, MadeMaps, ObjectInputs, PrefetchAligns, PrefetchRead, QueryBinds, QueryEntry,
-    QueryIds, QueryLookups, QueryPick, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs, SubjectRead,
-    SubjectSource, Subjects,
+    object_queries, prefetch_object, row_keys, shown_of, start_handles_of, title_may_bind,
+    BindAnswer, BioseqKey, DatabaseBioseq, Handles, IdEntry, KeptAnswers, LetterCache, LetterEnd,
+    LoaderRun, LocatedHandles, MadeMaps, ObjectInputs, PrefetchAligns, PrefetchRead, QueryBinds,
+    QueryEntry, QueryIds, QueryLookups, QueryPick, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs,
+    SubjectRead, SubjectSource, Subjects, TitleBinds,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1184,19 +1185,6 @@ impl Document {
                 rows.note(id, &mut table);
             }
         }
-        // The earlier objects' query Bioseqs that these Seq-ids and the held reports' queries and
-        // Seq-aligns (`held_lookups`) find, with the held reports' queries, and below the query
-        // data sources of those and of the object's own query Bioseqs ([`ScopeSources`]).
-        let (mut earlier_found, held_new) = if self.obj1_queries.is_some() {
-            let (held_ids, held_at) = held_lookups(&self.held_iters);
-            let held_new = table.note_new(held_ids);
-            let ids = rows.entries().chain(held_new.iter().copied());
-            (self.earlier.found(&table, ids, held_at), held_new)
-        } else {
-            (EarlierFound::default(), Vec::new())
-        };
-        let holders = std::mem::take(&mut earlier_found.holders);
-        let earlier = earlier_found.queries(&obj1_bioseqs);
         let read = PrefetchRead::of(
             prefetch_limit,
             sets,
@@ -1210,6 +1198,37 @@ impl Document {
         let prefetch_ids = (read.as_ref())
             .filter(|_| is_xml2 && self.obj1_queries.is_some())
             .and_then(PrefetchRead::firsts);
+        let may_bind =
+            numbered && ScopeBioseqs::titles_may_bind(&subject_bioseqs, args.run.loaders);
+        let titles = may_bind.then(|| {
+            let results: Vec<_> = if inputs.seq_loc_list {
+                request_queries.seq_locs().map(seq_loc_id).collect()
+            } else {
+                own_bioseqs.ids.iter().map(|&[_, best]| best).collect()
+            };
+            let results = results.into_iter().take(sets.len());
+            let flushes = HeldValues::flushes(&self.held_iters, last, results);
+            let reports = if flushes { &self.held_iters[..] } else { &[] };
+            self.bindings
+                .title_binds(&subject_bioseqs, reports, (prefetch_ids, &table))
+        });
+        let titles = titles.flatten();
+        // The earlier objects' query Bioseqs that these Seq-ids and the held reports' queries and
+        // Seq-aligns (`held_lookups`) find, with the held reports' queries, and below the query
+        // data sources of those and of the object's own query Bioseqs ([`ScopeSources`]).
+        let (mut earlier_found, held_new) = if self.obj1_queries.is_some() {
+            let (held_ids, held_at) = held_lookups(&self.held_iters);
+            let held_new = table.note_new(held_ids);
+            let ids = rows.entries().chain(held_new.iter().copied());
+            (
+                self.earlier.found(&table, ids, held_at, titles.as_deref()),
+                held_new,
+            )
+        } else {
+            (EarlierFound::default(), Vec::new())
+        };
+        let holders = std::mem::take(&mut earlier_found.holders);
+        let earlier = earlier_found.queries(&obj1_bioseqs);
         let query_sources = (is_xml2 && self.obj1_queries.is_some()).then(|| {
             let made = (subject_bioseqs.iter().flat_map(|&bioseq| bioseq.ids()))
                 .chain(request_queries.seq_locs().filter_map(seq_loc_id))
@@ -1225,7 +1244,7 @@ impl Document {
                 &self.earlier,
                 (&earlier, holders),
                 (&own_bioseqs.bioseqs, own_bioseqs.base),
-                args.run.loaders,
+                (args.run.loaders, titles.clone()),
                 made,
             )
         });
@@ -1263,6 +1282,7 @@ impl Document {
             aligns.numbered = numbered.then_some(NumberedRows {
                 held: &held_rows,
                 located: &held_values.located,
+                titles: may_bind,
                 own: &rows,
             });
             let mut rest = held_values.entries(
@@ -1277,7 +1297,11 @@ impl Document {
             let bioseqs = rest.iter().any(|entry| entry.location().is_none());
             let rest_scope = bioseqs.then(|| {
                 // Asked for its query data source alone: no database load.
-                ScopeBioseqs::new(&rest, &subject_bioseqs, inputs.loaders, false)
+                let mut scope = ScopeBioseqs::new(&rest, &subject_bioseqs, inputs.loaders, false);
+                if titles.is_some() {
+                    scope.set_own_bioseqs(Vec::new(), &[], titles.clone());
+                }
+                scope
             });
             let given = std::cell::Cell::new(table);
             let located = object_queries(
@@ -1320,6 +1344,7 @@ impl Document {
             aligns.numbered = numbered.then_some(NumberedRows {
                 held: &held_rows,
                 located: &held_values.located,
+                titles: may_bind,
                 own: &rows,
             });
             let mut rest = held_values.entries(
@@ -1397,6 +1422,36 @@ impl Document {
             }
         };
         scope.own_queries = own_queries;
+        if may_bind {
+            let own = (0..queries.len()).filter(|&at| {
+                let query = &queries[at];
+                let bioseq = query.bioseq().filter(|_| query.location().is_none());
+                bioseq.is_some_and(|bioseq| own_bioseqs.at(bioseq).is_some())
+            });
+            let own: Vec<usize> = own.collect();
+            // A query of object 1's data source, or of a location of object 1, stands for the own
+            // Bioseq in its place.
+            let answered: Vec<usize> = if inputs.seq_loc_list {
+                (0..own_queries).collect()
+            } else {
+                let stands = |at: usize, first: Option<&ParsedSeqId>| {
+                    queries[at].is_in_obj1_source()
+                        || first.is_some_and(|id| query_scope.located_in_obj1(id))
+                };
+                (own_bioseqs.bioseqs.iter().zip(&own_bioseqs.ids).enumerate())
+                    .filter_map(|(q, (bioseq, &[first, _]))| {
+                        if q < own_queries && stands(q, first) {
+                            return Some(q);
+                        }
+                        let place = |at: &usize| {
+                            (queries[*at].bioseq()).is_some_and(|b| b.place() == bioseq.place())
+                        };
+                        own.iter().copied().find(place)
+                    })
+                    .collect()
+            };
+            scope.set_own_bioseqs(own, &answered, titles.clone());
+        }
         // XML2/JSON: the single lookups of the query data sources' Seq-ids that this object's
         // reports make, in NCBI's order after the prefetch ([`ObjectLookups`]: the held report's
         // where a result or the archive's end flushes it, then each own report's written in this
@@ -1450,6 +1505,25 @@ impl Document {
         // object, and the question would make the rows' lookups (`ScopeBioseqs::subject_scope`).
         if let Some(lookups) = is_xml2.then(|| scope.subject_scope()).flatten() {
             self.bindings.answers.keep_from(lookups, 0);
+        }
+        if may_bind {
+            let (mut subject_ids, mut query_ids) = (Vec::new(), Vec::new());
+            for set in sets {
+                let set = &alignments[set.clone()];
+                // The prefetch reads the Seq-aligns that the hit limit cuts too.
+                let kept = match &read {
+                    Some(_) => set.len(),
+                    None => prune_seqalign_len(set, inputs.hitlist, |_, _| {}).unwrap_or(set.len()),
+                };
+                for align in iter_set(&set[..kept], ungapped) {
+                    query_ids.extend(align.seq_id(0));
+                    subject_ids.extend(align.seq_id(1));
+                }
+            }
+            let flushed = !held_sets.is_empty();
+            let (held_ids, _) = held_lookups(if flushed { &self.held_iters } else { &[] });
+            let kept = Some(&self.bindings.answers).filter(|kept| kept.by_source);
+            scope.note_answered((&subject_ids, &query_ids), &held_ids, kept);
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:481-487
         // XML2/JSON: the bindings of the earlier objects' lookups stay in the one scope.
@@ -2030,6 +2104,14 @@ impl Document {
         Ok(())
     }
 
+    /// [`ScopeBindings::title_binds`] of the titles made so far, at the end of the archive or at an
+    /// Error object.
+    fn title_binds_now(&self) -> Option<Rc<TitleBinds>> {
+        let subjects = self.head.subjects.as_ref().map(Subject::bioseqs);
+        let subjects = subjects.unwrap_or_default();
+        (self.bindings).title_binds(&subjects, &[], (None, &Handles::default()))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:582-596
     /// Makes each held report's query the Bioseq that the document's one scope `scope` gives its
     /// Seq-id, or its `-subject` location, at the flush ([`QueryScope::answer`]), with that
@@ -2186,7 +2268,10 @@ impl Document {
                 .filter_map(StaleQuery::lookup_id),
         );
         let stale_ids = || stale_new.iter().copied();
-        let mut found = self.earlier.found(&table, stale_ids(), []);
+        let titles = self.title_binds_now();
+        let mut found = self
+            .earlier
+            .found(&table, stale_ids(), [], titles.as_deref());
         let holders = std::mem::take(&mut found.holders);
         let earlier = found.queries(&obj1_bioseqs);
         let sources = one_scope.then(|| {
@@ -2200,7 +2285,13 @@ impl Document {
                 (&earlier, None),
                 (&self.bindings.answers, &self.scope_ids),
             );
-            (self.bindings).sources(&self.earlier, (&earlier, holders), own, run.loaders, made)
+            (self.bindings).sources(
+                &self.earlier,
+                (&earlier, holders),
+                own,
+                (run.loaders, titles.clone()),
+                made,
+            )
         });
         for (q_idx, q_stale) in self.stale_queries.iter().enumerate() {
             let query_scope = QueryScope::new(
@@ -2275,7 +2366,10 @@ impl Document {
         let mut table = Handles::default();
         let held_new = table.note_new(held_ids);
         let held_ids = || held_new.iter().copied();
-        let mut found = self.earlier.found(&table, held_ids(), held_at);
+        let titles = self.title_binds_now();
+        let mut found = self
+            .earlier
+            .found(&table, held_ids(), held_at, titles.as_deref());
         let holders = std::mem::take(&mut found.holders);
         let earlier = found.queries(&obj1_bioseqs);
         let sources = (self.writer.is_xml2() && self.obj1_queries.is_some()).then(|| {
@@ -2289,7 +2383,13 @@ impl Document {
                 (&earlier, None),
                 (&self.bindings.answers, &self.scope_ids),
             );
-            (self.bindings).sources(&self.earlier, (&earlier, holders), own, run.loaders, made)
+            (self.bindings).sources(
+                &self.earlier,
+                (&earlier, holders),
+                own,
+                (run.loaders, titles.clone()),
+                made,
+            )
         });
         // The flush's single lookups ([`flush_lookups`]), as at a search object's.
         let query_scope = QueryScope::new(
@@ -2497,12 +2597,15 @@ impl ScopeBindings {
         store: &EarlierStore,
         (earlier, holders): (&EarlierQueries<'v>, Holders),
         own: (&[Bioseq<'v>], usize),
-        loaders: &LoaderRun,
+        (loaders, titles): (&LoaderRun, Option<Rc<TitleBinds>>),
         made: impl IntoIterator<Item = &'i ParsedSeqId>,
     ) -> ScopeSources<'v> {
-        self.carry_over(store, &holders, earlier);
+        self.carry_over(store, &holders, earlier, titles.as_deref());
         let touched = std::mem::take(&mut self.touched);
-        ScopeSources::new(store, earlier, own, loaders, made, touched, Some(holders))
+        ScopeSources {
+            titles,
+            ..ScopeSources::new(store, earlier, own, loaders, made, touched, Some(holders))
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157
@@ -2518,6 +2621,7 @@ impl ScopeBindings {
         store: &EarlierStore,
         holders: &Holders,
         earlier: &EarlierQueries<'_>,
+        titles: Option<&TitleBinds>,
     ) {
         let obj1 = store.obj1.unwrap_or(0);
         for &at in holders.contested.iter().filter(|&&at| at >= obj1) {
@@ -2529,13 +2633,53 @@ impl ScopeBindings {
                 if !self.touched.take_asked(store.slot(at, nth)) {
                     continue;
                 }
-                if let Some(key) = ScopeHandle::of(id) {
+                // Of an id that a title may have bound first, no answer is kept.
+                if let Some(key) =
+                    ScopeHandle::of(id).filter(|_| !titles.is_some_and(|t| t.took(id)))
+                {
                     self.answers.bind_query(key, QueryPick::One(at));
                 }
                 let number = *store.sources_of(at).start();
                 self.touched.known.insert((number, at), true);
             }
         }
+    }
+
+    /// The Seq-ids of the `-subject` Bioseqs `subjects` that titles may have bound before an
+    /// object's lookups; `None` where none may: no title made so far binds
+    /// (`KeptAnswers::by_source`), nor one of the held reports `flushed` that the object writes,
+    /// after the lookups of its prefetch (`prefetched`, numbered in its table): of the
+    /// `-subject` Bioseq of a report's query, or of one that a hit's id finds.
+    fn title_binds(
+        &self,
+        subjects: &[Bioseq<'_>],
+        flushed: &[HeldReport<'_>],
+        (prefetched, table): (Option<&[Asked<'_>]>, &Handles),
+    ) -> Option<Rc<TitleBinds>> {
+        if self.answers.by_source {
+            return Some(Rc::new(TitleBinds::new(subjects, None)));
+        }
+        let binds = |at: usize| (subjects.get(at)).is_some_and(|&subject| title_may_bind(subject));
+        let firsts = prefetched.unwrap_or_default();
+        let bound = |id: &ParsedSeqId| {
+            let bound = ScopeHandle::of(id).and_then(|key| self.answers.subject(&key));
+            bound.or_else(|| {
+                (firsts.iter().any(|(_, first)| *first == id))
+                    .then(|| (subjects.iter()).position(|s| s.ids().any(|held| held == id)))
+                    .flatten()
+            })
+        };
+        let of_report = |report: &HeldReport<'_>| match &report.set {
+            HeldSet::Kept { query, ids, .. } => {
+                matches!(query, HeldQuery::Subject { taken, .. } if binds(*taken))
+                    || ids.iter().filter_map(bound).any(binds)
+            }
+            HeldSet::Empty | HeldSet::Object(_) => false,
+        };
+        flushed.iter().any(of_report).then(|| {
+            let before = (firsts.iter()).filter_map(|&(number, _)| table.at(number?).handle);
+            Rc::new(TitleBinds::new(subjects, Some(before.collect())))
+        })
     }
 
     /// The bindings that the prefetch's bulk lookup makes of the handles that it asks (`ids`,
@@ -2911,6 +3055,17 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     /// makes it then), the scope binds nothing for it yet (no answer kept, of the `-subject`
     /// Bioseqs or a query binding), and object 1 does not answer it.
     fn unbound(&self, asked: Asked<'_>, table: &Handles) -> Option<(ScopeHandle, OwnKeys)> {
+        // Nor is an id that a title may have bound bound here.
+        if let Some(titles) = self.sources.and_then(|sources| sources.titles.as_ref()) {
+            let (number, id) = asked;
+            let entry = match number {
+                Some(number) => Some(table.at(number)),
+                None => table.kept(id),
+            };
+            if entry.is_some_and(|entry| titles.takes(&entry, id)) {
+                return None;
+            }
+        }
         if self.looks_up_alone(asked, table) {
             return None;
         }
@@ -3454,14 +3609,7 @@ fn group_set<'a, 'r, 'db>(
         let source = if conflict.is_some() || query_conflict.is_some() || unheld(sid, number)? {
             None
         } else {
-            let at = subjects.index_of(inputs, scope, sid)?;
-            if is_xml2 && subjects.length_by_spelling(inputs, scope, sid, at)? {
-                return Err(refused(
-                    "a hit on a local Seq-id that a query location names in another letter case, \
-                     where NCBI BLAST+ shows no sequence but the length that the database gives",
-                ));
-            }
-            Some(at)
+            Some(subjects.index_of(inputs, scope, sid)?)
         };
         Ok(SubjectFound {
             source,
@@ -3561,6 +3709,14 @@ fn group_set<'a, 'r, 'db>(
                 query_conflict,
             } = find(subjects, sid, subject_number)?;
             if let Some(source) = source {
+                // The hit's `len`, which its first Seq-align's id gives.
+                if is_xml2 && subjects.length_by_spelling(inputs, scope, sid, source)? {
+                    return Err(refused(
+                        "a hit on a local Seq-id that a query location names in another letter \
+                         case, where NCBI BLAST+ shows no sequence but the length that the \
+                         database gives",
+                    ));
+                }
                 // The hit's report reads its subject's Bioseq (where NCBI makes the hit: a held
                 // report's at its flush).
                 inputs
@@ -3721,16 +3877,25 @@ impl HeldValues {
     fn flushed<'i>(
         held: &[HeldReport<'_>],
         last: bool,
-        mut result_ids: impl Iterator<Item = Option<&'i ParsedSeqId>>,
+        result_ids: impl Iterator<Item = Option<&'i ParsedSeqId>>,
     ) -> Self {
-        let kept = held
-            .iter()
-            .any(|report| matches!(report.set, HeldSet::Kept { .. }));
-        if kept && (last || result_ids.any(|id| ends_held(held, id))) {
+        if Self::flushes(held, last, result_ids) {
             Self::of(held)
         } else {
             HeldValues::default()
         }
+    }
+
+    /// Whether [`Self::flushed`] gives the values of the kept reports.
+    fn flushes<'i>(
+        held: &[HeldReport<'_>],
+        last: bool,
+        mut result_ids: impl Iterator<Item = Option<&'i ParsedSeqId>>,
+    ) -> bool {
+        let kept = held
+            .iter()
+            .any(|report| matches!(report.set, HeldSet::Kept { .. }));
+        kept && (last || result_ids.any(|id| ends_held(held, id)))
     }
 
     /// The Seq-aligns of each kept result set (`PrefetchAligns::held`, `group_set`).
@@ -3785,7 +3950,9 @@ impl HeldValues {
                     continue;
                 };
                 let entry = QueryEntry::new(bioseq, believe);
-                entries.push(match location {
+                // A query Bioseq whose id the scope gives this Bioseq is a query at that id: the
+                // query data source does not hold it.
+                entries.push(match location.or_else(|| shown.result_id()) {
                     Some(location) => entry.at_location(location),
                     None => entry,
                 });
@@ -3925,12 +4092,14 @@ impl EarlierStore {
     /// of the id reads: its own keys and its weak keys, `ScopeIndex::finds`), and those at the
     /// positions `held`, each once, in order, with the values of objects 2..N's expanded, and
     /// which of them can answer each handle ([`Holders::note`]). Each id comes once, with the
-    /// number of its entry in the object's table `table`.
+    /// number of its entry in the object's table `table`. An id that `titles` takes finds none of
+    /// the objects 2..N before.
     fn found<'i>(
         &self,
         table: &Handles,
         ids: impl IntoIterator<Item = (u32, &'i ParsedSeqId)>,
         held: impl IntoIterator<Item = usize>,
+        titles: Option<&TitleBinds>,
     ) -> EarlierFound {
         let mut at: Vec<usize> = held.into_iter().collect();
         let mut keys = Vec::new();
@@ -3946,6 +4115,14 @@ impl EarlierStore {
                     at.push(first);
                     at.extend(self.more.get(&key).into_iter().flatten().copied());
                 }
+            }
+            if at.len() > start && titles.is_some_and(|titles| titles.takes(&entry, id)) {
+                let kept = self.obj1.unwrap_or(0)..self.len();
+                let own = at
+                    .split_off(start)
+                    .into_iter()
+                    .filter(|p| !kept.contains(p));
+                at.extend(own);
             }
             holders.note(entry.handle, &at[start..]);
         }
@@ -4159,6 +4336,8 @@ struct ScopeSources<'v> {
     /// The verdicts of the object, whose contested Bioseqs alone the data sources of objects 2..N
     /// hold; `None`: they hold every Bioseq found, and answer every lookup.
     holders: Option<Holders>,
+    /// The Seq-ids that a title may have bound, to which these data sources bind none.
+    titles: Option<Rc<TitleBinds>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:443-489, 832-853, 956-971
@@ -4349,6 +4528,7 @@ impl<'v> ScopeSources<'v> {
             ranks,
             handles,
             holders,
+            titles: None,
         }
     }
 
@@ -5198,10 +5378,15 @@ fn made_at_error<'q>(
         table,
         |at| queries[at].seq_ids(),
     );
+    if kept.answers.by_source {
+        let titles = TitleBinds::new(&subject_bioseqs, None);
+        scope.set_own_bioseqs(Vec::new(), &[], Some(Rc::new(titles)));
+    }
     let mut aligns = object_aligns((&[], &[]), &sets, head.hitlist);
     aligns.numbered = Some(NumberedRows {
         held: &held_rows,
         located: &values.located,
+        titles: ScopeBioseqs::titles_may_bind(&subject_bioseqs, run.loaders),
         own: &own_rows,
     });
     let query_scope = QueryScope::new(sources, scope_ids, &kept.answers, kept.readded);
@@ -5681,7 +5866,7 @@ fn bioseq_subject_names<'s>(
     if (bioseq.ids()).any(|id| scope.first_of_another_type(id) && shown(id)) {
         return Err(refused(
             "a subject Bioseq whose GenBank, EMBL or DDBJ id NCBI BLAST+ writes with the type of \
-             an earlier Bioseq's accession of the same prefix and digit count",
+             an earlier Bioseq's accession of the same prefix, digit count and version",
         ));
     }
     // A Bioseq without Blast-def-line-set (including a local-id self-hit query in a `-db`

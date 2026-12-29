@@ -9,7 +9,8 @@
   the reports (sorted ones, SAM and the organism report too) and the `-outfmt 11` archive show the
   sequence that NCBI shows; LOSAT refused such archives or showed another sequence before. An
   archive with a subject id that none of its sequences holds and that NCBI asks its servers for is
-  now always refused, also where its row would be cut.
+  refused, now also where its row would be cut; without the prefetch the XML and JSON reports write
+  it.
 - The XML2 and JSON reports (`-outfmt` 13 to 16) of an archive of several objects follow NCBI across
   the objects: a query or hit whose id an earlier object already used shows that earlier sequence,
   and an id that NCBI can no longer tell apart is shown alone, without title or alignment. LOSAT
@@ -25,8 +26,9 @@
 - `losat blast_formatter -archive` ends as NCBI does, with exit status 255 and no report, where one
   sequence of the archive holds the same id twice (`lcl|q1` and `lcl|Q1`), and refuses it for ids
   such as `gb|AB000001.1|` and `emb|AB000001.1|`, on which NCBI ends too; it wrote a report.
-- The XML and JSON reports (`-outfmt` 5, 13 to 16) of `losat blast_formatter` refuse an archive
-  whose accessions of one series have different types (`gb`, `emb`, `dbj`), as the tabular ones do;
+- The XML and JSON reports (`-outfmt` 5, 13 to 16) of `losat blast_formatter` refuse a hit that
+  they would write with an accession whose type (`gb`, `emb`, `dbj`) is not that of the archive's
+  first one of its series and version, as the tabular ones do where they show the type (`sseqid`);
   the type that they wrote was not NCBI's.
 - The SAM report (`-outfmt 17`) of `losat blast_formatter` reads a sequence's length and letters by
   the name that it writes, as NCBI does, where two sequences of the archive share that name.

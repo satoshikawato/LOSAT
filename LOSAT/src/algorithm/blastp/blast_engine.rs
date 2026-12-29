@@ -7664,6 +7664,31 @@ fn held_report_maker(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-368
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-264
+/// LOSAT's refusals of the call's XML2 and JSON reports, which NCBI makes after it dropped the
+/// call's queries: `refuse_dropped_loads` of the call's loads (`loads`), then, where such a query
+/// is dropped (`dropped`), `refuse_dropped_hits`.
+fn refuse_dropped(
+    prep: &report_prep::ReportPrep<'_, '_>,
+    loads: &[(std::ops::Range<usize>, Vec<usize>)],
+    dropped: bool,
+) -> Result<()> {
+    let titles = prep.listed_titles.as_ref();
+    let ends_batch = prep.reports.scope_records.is_none();
+    refuse_dropped_loads(prep.args, prep.database, titles, loads, ends_batch)?;
+    match titles {
+        Some(titles) if dropped => refuse_dropped_hits(
+            titles,
+            prep.hit_lists,
+            prep.args,
+            prep.query_records,
+            prep.ranges.searched_base,
+        ),
+        _ => Ok(()),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-368
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-264
 /// The call's part of LOSAT's check of the dropped queries' Seq-ids against `-db`'s loads
 /// (`BlastpDatabase::refuse_dropped_loads`; the rule's owner is
 /// `report::query_bioseq::DroppedQueries::refuse_batch_loads`: once per batch, at its end): the
@@ -11126,6 +11151,10 @@ struct DomainResults<'a> {
     /// `deltablast_app.cpp:405-417`; with one round after them, 364-375): the `-db` `Hit`s of the
     /// report that its arrival makes are made before that prefetch (`HeldCarry::made_first`).
     before_prefetch: bool,
+    /// Whether the section's query is in its batch's trailing joined run
+    /// (`QueryBatches::dropped_run`): no later section of the batch makes the XML2 or JSON report
+    /// that holds the section's result (`BlastpReports::held_report_unmade`).
+    batch_last: bool,
     /// The walk of `-db` that loads the `-db` `Hit`s of the report that the section's arrival
     /// makes (`blast_xml::BlastpXml::db_walk`): the made reports and their records
     /// (`report_prep::ReportedPrefetch`) of the `-db` call of the section's query that the run
@@ -11596,10 +11625,37 @@ impl<'a> BlastpReports<'a> {
     /// results NCBI formats with no prefetch (`DomainPrefetch::None`), as a prefetch at the limit 0
     /// loads nothing (`s_PreFetchSeqs`, the one reader of the limit), else `limit`.
     fn prefetch_limit(&self, limit: Option<i32>) -> Option<i32> {
-        match self.domain_results.map(|domain| domain.prefetch) {
-            Some(DomainPrefetch::None) => Some(0),
-            _ => limit,
+        if self.results_prefetched() {
+            limit
+        } else {
+            Some(0)
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-491
+    /// Whether NCBI prefetches the call's results: not a domain section with rounds
+    /// (`DomainPrefetch::None`), which NCBI formats before the batch's round 1 is prefetched, and
+    /// whose call reads no `PRE_FETCH_SEQS_LIMIT` then (`report_prep::refuse_prefetch_environment`):
+    /// a value that NCBI cannot convert fails round 1's prefetch, after the sections
+    /// (`psi_round::phase_error`).
+    fn results_prefetched(&self) -> bool {
+        !matches!(
+            self.domain_results.map(|domain| domain.prefetch),
+            Some(DomainPrefetch::None)
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417,490-491
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2399
+    /// Whether NCBI never makes the XML2 or JSON report that holds the call's result: a domain
+    /// section with rounds (`DomainPrefetch::None`) in its batch's trailing joined run
+    /// (`DomainResults::batch_last`), where the read of `PRE_FETCH_SEQS_LIMIT` at the batch's
+    /// round 1 prefetch, which comes next, ends the run (`psi_round::phase_error`). Its scope
+    /// then never asks the domain database's loader for the section's subjects.
+    fn held_report_unmade(&self) -> bool {
+        self.domain_results
+            .is_some_and(|domain| domain.prefetch == DomainPrefetch::None && domain.batch_last)
+            && crate::blastinput::app::prefetch_seqs_limit().is_err()
     }
 
     /// The database whose walk loads the call's `Hit`s of its held reports
@@ -14989,14 +15045,22 @@ fn prefetch_call<'a>(
     // throw answer's subjects (`report_prep::prefetch_reported_subjects`) and those below, which
     // fail alone once the prep leaves the call's outputs (below).
     let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
+    // deltablast's walk of `-db` that makes the report a domain section's arrival made before this
+    // prefetch, which a failure of this prefetch after it, or the refusal of an unreportable
+    // subject below, carries to that section (`ErrorAfterBatchReports::with_made_first_walk`).
+    let mut made_first_walk = None;
     let mut prefetched = report_prep::prefetch_reported_subjects(
         &prep,
         &mut query_warning_lines,
         &mut psiblast_pssms,
         &mut refusals,
+        &mut made_first_walk,
     )
     .map_err(|error| {
-        crate::blastinput::app::ErrorAfterBatchReports::after_reads(error, reads.utf8())
+        crate::blastinput::app::ErrorAfterBatchReports::with_made_first_walk(
+            crate::blastinput::app::ErrorAfterBatchReports::after_reads(error, reads.utf8()),
+            made_first_walk.take(),
+        )
     })?;
     // An ungapped HSP of length 0 at the first letter of a `-subject`'s searched part ends the call
     // with NCBI's exception in the search of its query's batch (`empty_alignments`).
@@ -15018,24 +15082,7 @@ fn prefetch_call<'a>(
     // line alone does (line RG item X7-2h, review RV2H-1 A3).
     let (xml2_live, _) = live_reports(&requested_formats, &outputs.formats);
     let dropped_refusal = match xml2_live {
-        true => refuse_dropped_loads(
-            &args,
-            database,
-            listed_titles.as_ref(),
-            &prefetched.dropped_loads,
-            reports.scope_records.is_none(),
-        )
-        .and_then(|()| match &listed_titles {
-            Some(titles) if dropped => refuse_dropped_hits(
-                titles,
-                &hit_lists,
-                &args,
-                query_records,
-                ranges.searched_base,
-            ),
-            _ => Ok(()),
-        })
-        .err(),
+        true => refuse_dropped(&prep, &prefetched.dropped_loads, dropped).err(),
         false => None,
     };
     report_prep::refuse_unreportable(
@@ -15048,7 +15095,10 @@ fn prefetch_call<'a>(
         // The batch's title posts before its prefetch's, as written before its report.
         let mut posts = std::mem::take(&mut prefetched.title_posts);
         posts.append(&mut prefetched.posts);
-        crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
+        crate::blastinput::app::ErrorAfterBatchReports::with_made_first_walk(
+            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts),
+            prefetched.made_first_walk(),
+        )
     })?;
     let refused_alone = refusals.into_alone();
     crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;

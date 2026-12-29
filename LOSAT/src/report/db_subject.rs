@@ -7927,6 +7927,15 @@ impl ParsedSubject {
         &self.target().ids
     }
 
+    /// Whether NCBI makes the title of the `-subject` record from the source of its Bioseq, as the
+    /// record has none (`BelievedIds::is_untitled`).
+    pub(crate) fn is_untitled_record(&self) -> bool {
+        use crate::report::defline::{bioseq_facts, bioseq_title_from_source};
+        let target = self.target();
+        let title = target.title.as_deref().unwrap_or_default();
+        bioseq_title_from_source(title, || bioseq_facts(&target.ids))
+    }
+
     /// The taxid of the first definition line that has one (0 for none; a `-subject` record has
     /// no Blast-def-line), the `<@taxid@>` of a local id's `-html` link (showdefline.cpp:484-491).
     pub fn first_taxid(&self) -> i32 {

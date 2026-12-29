@@ -2115,7 +2115,8 @@ fn resolve_subject_finds(
         &parsed,
         input,
         (&writers, &mut outputs.formats[..]),
-        "TBLASTN",
+        // No record is a query's, of the other molecule.
+        ("TBLASTN", false),
     )?;
     Some(SubjectFound { finds, parsed })
 }

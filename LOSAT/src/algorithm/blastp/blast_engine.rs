@@ -7259,13 +7259,8 @@ impl<'r> RunReader<'r> {
                 expected_record_finds(args, (&subjects.records, query_records), scopes)
             });
         if database.is_none() && self.record_finds.is_empty() {
-            args.subject_finds = resolve_subject_finds(
-                args,
-                &subjects.records,
-                query_records,
-                outputs,
-                &mut batches,
-            );
+            args.subject_finds =
+                resolve_subject_finds(args, subjects, query_records, outputs, &mut batches);
         }
         // psiblast `-in_pssm`: the object manager's stop as the query joins the scope, NCBI's check of
         // the PSSM, or the search strategy's request without a database, stops the run at its query
@@ -7950,7 +7945,7 @@ fn refuse_rounds_join(
 #[inline(never)]
 fn resolve_subject_finds(
     args: &ResolvedBlastpArgs,
-    subjects: &[FastaRecord],
+    subjects: &SubjectSet<'_>,
     input: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
     batches: &mut crate::blastinput::query_batch::QueryBatches,
@@ -7965,18 +7960,17 @@ fn resolve_subject_finds(
         writers.search_reads = BlastpReport::pssm_reads_of(args.app);
     }
     let parsed = crate::report::db_subject::parsed_records(
-        subjects
-            .iter()
-            .map(|record| (record.believed(), record.title.as_slice())),
+        (subjects.records.iter()).map(|record| (record.believed(), record.title.as_slice())),
         args.show_gis,
     );
+    let moved = subjects.placements.moves_records();
     batches
         .resolve_run_finds(
             scope,
             &parsed,
             input,
             (&writers, &mut outputs.formats[..]),
-            args.app.name(),
+            (args.app.name(), moved),
         )
         .map(Arc::new)
 }
@@ -13237,7 +13231,7 @@ fn looked_up_records(
     let mut pairs = Vec::new();
     for (query, hit_list) in hit_lists.iter().enumerate() {
         let found = (listed_hits(hit_list.as_ref()).iter())
-            .filter(|hsp_list| finds.named(hsp_list.oid).is_some());
+            .filter(|hsp_list| finds.check_name(hsp_list.oid).is_some());
         pairs.extend(found.map(|hsp_list| {
             FoundPair {
                 query,

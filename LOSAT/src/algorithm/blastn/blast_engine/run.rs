@@ -10271,9 +10271,9 @@ fn resolve_subject_finds<'r>(
     scope: &crate::seqid::id_scope::IdScope,
     scopes: &crate::blastinput::query_batch::QueryScopes,
     start: usize,
-    (records, show_gis, parsed): (
+    (records, (show_gis, moved), parsed): (
         &[FastaRecord],
-        bool,
+        (bool, bool),
         &std::cell::OnceCell<ParsedSubjectRecords>,
     ),
     (input, input_start, queries): (&'r [FastaRecord], usize, x_query_stream::Queries<'r>),
@@ -10311,7 +10311,7 @@ fn resolve_subject_finds<'r>(
                 _: crate::report::query_bioseq::FormatWalk| {
         crate::blastinput::query_batch::SubjectFinds::resolve(
             scope,
-            scopes.read_finds(start, true),
+            scopes.read_finds(start, true, moved),
             parsed.iter().enumerate().filter_map(|(index, subject)| {
                 Some((u32::try_from(index).ok()?, subject.as_deref()?))
             }),
@@ -10370,7 +10370,7 @@ fn check_batch_subject_finds(
     }
     query_bioseqs.note_reported_records(start, shown());
     // The archive is checked in a batch without a find too (`check_dusted_archive`).
-    if finds.finds().is_empty() && !query_bioseqs.dusts_several() {
+    if finds.is_empty() && !query_bioseqs.dusts_several() {
         return Ok(());
     }
     let searched = batch_records.searched();
@@ -10695,8 +10695,9 @@ impl SubjectFindRun {
     #[inline]
     fn resolve<'r>(
         &mut self,
-        (source, query_scopes, args): (
+        (source, placements, query_scopes, args): (
             SubjectSource<'_>,
+            &Placements,
             Option<&crate::blastinput::query_batch::QueryScopes>,
             &BlastnArgs,
         ),
@@ -10720,7 +10721,11 @@ impl SubjectFindRun {
                 scope,
                 scopes,
                 start,
-                (prepared.records, args.show_gis, &self.parsed),
+                (
+                    prepared.records,
+                    (args.show_gis, placements.moves_records()),
+                    &self.parsed,
+                ),
                 batch,
                 kept_before(kept, &self.taken, input_start),
                 (output_formats, &mut *refusals),
@@ -11467,7 +11472,12 @@ fn run_in_pool(
         // (line RG-XT item X7-6): a refusal stops the run where the read's refusal of such a
         // record did (`batch_read_error` above), with no SAM bytes (`SamAtStop::Unwritten`).
         if let Err(refusal) = subject_finds.resolve(
-            (source, query_scopes.as_ref(), &args),
+            (
+                source,
+                subject_ranges.placements,
+                query_scopes.as_ref(),
+                &args,
+            ),
             start,
             (batch_records.input(), input_start, queries),
             &kept,

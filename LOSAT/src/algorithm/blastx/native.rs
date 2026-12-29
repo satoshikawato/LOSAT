@@ -2684,7 +2684,8 @@ impl<'a> SubjectRecords<'a> {
                     _: crate::report::query_bioseq::FormatWalk| {
             crate::blastinput::query_batch::SubjectFinds::resolve(
                 ids,
-                scopes.read_finds(queries_before, true),
+                // No record is a query's, of the other molecule.
+                scopes.read_finds(queries_before, true, false),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),

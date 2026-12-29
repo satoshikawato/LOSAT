@@ -205,3 +205,6 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `founddustctl` with `lcl|z` as the first Seq-id. `foundname` (`qn_foundname.fna`) `lcl|z`, the third sequence's letters, then
   `ref|NP_000111.1|NMA` and `gb||KCNA|ref|NP_000111.1|NMB` without titles, and `ref|NP_000111.1|`, of other letters.
   `dustweaktwo` (`qn_dustweaktwo.fna`) `dustweak` with `ref|NP_000111.1|` before the first record's id.
+- Added 2026-12-29 (review RVS3 N3; random letters, Python `random.Random('ST3H moved')`): `submoved` (`qn_submoved.fna`)
+  `gb|KCW91014.1|`, 240 bases, which is the one record of `sn_submoved.fna`, and `gb|KCW91014.1|KCNA`, those bases between 60
+  others on either side; `qp_submoved.faa` and `sp_submoved.faa` the proteins that the bases translate to.

@@ -4368,6 +4368,12 @@ fn library_hits_of_a_found_query_have_its_length_and_title() {
         let (query, database) = (db(query), db(database));
         let mut argv = vec!["losat", program, "-query", &query, "-db", &database];
         argv.extend(more);
-        super::support::assert_a_found_querys_hits(&argv, shown);
+        // LOSAT refuses BLASTN's outfmt 0 for this input.
+        let outfmts: &[&str] = if program == "blastn" {
+            &["6"]
+        } else {
+            &["6", "0"]
+        };
+        super::support::assert_a_found_querys_hits(&argv, outfmts, shown);
     }
 }

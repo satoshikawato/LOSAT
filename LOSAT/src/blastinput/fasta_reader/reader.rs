@@ -1104,10 +1104,12 @@ impl<R: Read> FastaReader<R> {
             Collision::Shared(shared) => Some(shared),
             Collision::None | Collision::Differs { .. } => None,
         };
+        let found = collision != Collision::None;
+        let named = found && self.config.role == "query" && scope.subject_names(&believed.best);
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {
             ids.shared = shared;
-            ids.marks = ids.marks.with_found(collision != Collision::None);
+            ids.marks = (ids.marks.with_found(found)).with_named_by_subject(named);
         }
     }
 

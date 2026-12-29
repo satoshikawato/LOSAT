@@ -272,3 +272,9 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   the same with b c for the last query. `heldlookup` queries `gb|KCW99999.2|KCNA` without a title (a b) and `gb|KCW99999.2|` (a c), records `lcl|r` (a),
   `gb|KCW99999.2|` without a title (a d) and `lcl|q` (a). `typeshit`, `typesother`, `typesnamed` queries `dbj|KCW99999.1|` (`typesnamed`:
   `dbj|KCW99999.1|KCNA`) (a b) and `lcl|m` (c d), records `gb|KCW99999.1|` (c, e, a) and `lcl|r` (e, a, c). A file that no row reads is not kept.
+- Added 2026-12-30 (random letters, Python `random.Random('ST3O found')`; segments a to e of 60 residues; the nucleotide files hold one codon a
+  residue): `ntunshown` queries `gb|KCW99999.1|KCNA` without a title (a b) and `gb|KCW99999.1|` (a c), records `gb|KCW99999.1|KCNA` (e) and `lcl|r`
+  (c). `ntrecord` queries `gb|KCW99999.1|` without a title (a b), `lcl|m` (b) and `gb|KCW99999.1|KCNA` (a c), records `gb|KCW99999.1|` (a d) and
+  `lcl|r` (c); `sp_ntnamed.faa` `gb|KCW99999.1|KCNA` (e) and `lcl|r` (c) for the same queries. `movedpssm` queries `gb|KCW99999.2|KCNA` (a b c) and
+  `lcl|m` (b e), records `gb|KCW99999.2|` (parts of a, d and b, 20 others, c) and `lcl|r` (e). `boundtwin` queries `gi|5|gb|KCW99999.1|` (a b),
+  also the one record, and `gb|KCW99999.1|KCNA` without a title (b, 30 times AT, c).

@@ -949,12 +949,17 @@ fn a_query_past_the_end_of_the_record_that_it_is_is_searched_where_nothing_shows
     }
 }
 
-/// LOSAT's refusal of `queries`, one a batch, in a program that tells no report (BLASTP), in outfmt
-/// `outfmts`.
-fn untold_refusal(outfmts: &[i32], queries: &[Case]) -> Option<String> {
-    let (queries, _, _) = inputs(queries, &[titled("lcl|s", 70, &[])], Some(false));
+/// LOSAT's refusal of `queries`, one a batch, in the program `program`, which tells no report, in
+/// outfmt `outfmts` with the `-subject` record `subject`.
+fn untold_refusal(
+    program: &'static str,
+    outfmts: &[i32],
+    queries: &[Case],
+    subject: &Case,
+) -> Option<String> {
+    let (queries, _, _) = inputs(queries, std::slice::from_ref(subject), Some(false));
     let outfmts = outfmts.iter().map(|outfmt| outfmt.to_string());
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program)
         .with_untitled_queries(outfmts, (true, false));
     let mut added = (queries.iter().enumerate())
         .map(|(at, query)| scopes.add_batch(std::slice::from_ref(query), &[false], at));
@@ -988,7 +993,7 @@ fn read_untold(
 /// A program that tells the scope's log none of its reports reads the later `gb|X.1|` of an untitled
 /// `gb|X.1|KCNA` as that one, by the own keys of its ids, from the batch on that comes after its title:
 /// in outfmt 5 the next, in 13 to 16 the one after (psiblast's with a database too), in a report of
-/// the hits' titles alone where a `-subject` record finds the query, never in a table. Every other pair of that
+/// the hits' titles alone where a `-subject` record is the query, never in a table. Every other pair of that
 /// key is two queries: with a title on the first, another name or another tree.
 #[test]
 fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_own_keys() {
@@ -1012,21 +1017,24 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
         assert_eq!(read(outfmts, &spaced), [0, 1, after, after], "{outfmts:?}");
     }
     assert_eq!(read_untold(&[15], true, &spaced, &subjects), [0, 1, 0, 0]);
-    // A record that the scope finds as the first query may be its hit: that query itself, or one with
-    // other letters or another name. The held documents title the query alone.
+    // A record that is the first query is its hit. The held documents title the query alone.
+    let of_record = |outfmt| read_untold(&[outfmt], false, &pair, &[named()]);
+    assert_eq!(
+        [0, 18, 6, 15].map(of_record),
+        [[0, 0], [0, 0], [0, 1], [0, 1]]
+    );
+    // One with other contents that the scope finds as that query may be shown or not: refused, but in
+    // the programs whose remap stops at most such pairs.
     let of_name = |ids: &str| titled(ids, 70, &[]);
-    for record in [
-        named(),
-        of_name("gb|KCW99999.1|KCNA"),
-        of_name("gb|KCW99999.1|KCNB"),
-    ] {
-        let of_record =
-            |outfmt| read_untold(&[outfmt], false, &pair, std::slice::from_ref(&record));
-        assert_eq!(
-            [0, 18, 6, 15].map(of_record),
-            [[0, 0], [0, 0], [0, 1], [0, 1]],
-            "{record:?}"
-        );
+    for ids in ["gb|KCW99999.1|KCNA", "gb|KCW99999.1|KCNB", "gb|KCW99999|"] {
+        let refused = |program, outfmt, queries: &[Case]| {
+            untold_refusal(program, &[outfmt], queries, &of_name(ids)).is_some()
+        };
+        for (outfmt, refuses) in [(0, true), (18, true), (5, false), (6, false), (15, false)] {
+            assert_eq!(refused("BLASTP", outfmt, &pair), refuses, "{ids} {outfmt}");
+            assert!(!refused("TBLASTN", outfmt, &pair), "{ids} {outfmt}");
+        }
+        assert!(!refused("BLASTP", 0, &two(bare(), named())), "{ids}");
     }
     // Two queries, whatever the key.
     let named_other = || titled("gb|KCW99999.1|KCNB", 50, &[]);
@@ -1036,10 +1044,19 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
     }
     let with_title = two(titled("gb|KCW99999.1|KCNA", 60, &[]), bare());
     assert_eq!(read(&[5], &with_title), [0, 1]);
-    // A `-subject` record made the handle of the other name before.
+    // A `-subject` record made the handle of the other name before, or found it by another one.
     let queries = two(named(), named_other());
-    for record in [named_other(), of_name("gb|KCW99999.1|KCNB")] {
-        assert_eq!(read_untold(&[5], false, &queries, &[record]), [0, 0]);
+    for (record, first) in [
+        (named_other(), 0),
+        (of_name("gb|KCW99999.1|KCNB"), 0),
+        (of_name("ref|NP_000777.1||gb|KCW99999.1|kcnb"), 0),
+        (of_name("gb|KCW99999.1|"), 1),
+        (of_name("gb|KCW99999|"), 1),
+        (of_name("gb|KCW99999.1|KCNC"), 1),
+    ] {
+        let ids = record.ids.clone();
+        let read = read_untold(&[5], false, &queries, &[record]);
+        assert_eq!(read, [0, first], "{ids}");
     }
     // An accession that a query holds beside its Seq-loc id is bound by the title of a query with a name
     // as well: the later query of it is refused, but for one that a query's Seq-loc id is.
@@ -1047,13 +1064,16 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
     let of_gi = || untitled("gi|5|gb|KCW99999.1|KCNA", 60, &[]);
     let alone = |length| titled("gb|KCW99999.1|", length, &[]);
     let with_name = || titled("gb|KCW99999.1|KCNB", 60, &[]);
+    let refused = |outfmt, queries: &[Case]| {
+        untold_refusal("BLASTP", &[outfmt], queries, &subjects[0]).is_some()
+    };
     for queries in [
         [beside(), of_gi(), other(), alone(50)],
         [of_gi(), beside(), other(), alone(50)],
         [with_name(), of_gi(), beside(), alone(50)],
     ] {
-        assert!(untold_refusal(&[5], &queries).is_some(), "{queries:?}");
-        assert!(untold_refusal(&[6], &queries).is_none(), "{queries:?}");
+        assert!(refused(5, &queries), "{queries:?}");
+        assert!(!refused(6, &queries), "{queries:?}");
     }
     let has_title = || titled("gi|5|gb|KCW99999.1|KCNA", 60, &[]);
     for queries in [
@@ -1061,7 +1081,7 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
         [alone(60), of_gi(), other(), alone(50)],
         [beside(), other(), alone(50), of_gi()],
     ] {
-        assert!(untold_refusal(&[5], &queries).is_none(), "{queries:?}");
+        assert!(!refused(5, &queries), "{queries:?}");
     }
     // The first repeats a query with a title: that one's is written.
     let first = titled("gb|KCW99999.1|KCNA", 60, &[]);

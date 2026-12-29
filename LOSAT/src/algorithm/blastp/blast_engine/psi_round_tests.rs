@@ -1,4 +1,5 @@
 use super::*;
+use crate::blastinput::seq_range::{KeptSearched, Placements, RecordPlacement};
 
 fn id(text: &str) -> SetKey {
     use crate::seqid::accguide::parse_flags::{ANY_LOCAL, PARTIAL_OK, RAW_TEXT};
@@ -415,17 +416,19 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
         FastaRecord::new("s2", b"subject two", b"RSTV"),
     ];
     let subjects = ShownSubjects::Records(&records);
+    let places = &Placements::default();
+    let letters = |found| FoundReads::Letters(found, (places, KeptSearched::none()));
     let read = |found, s_idx| {
         keys(found)
             .letters(subjects, 0, s_idx)
             .map(|letters| letters.map(Cow::into_owned))
     };
     assert_eq!(
-        read(FoundReads::Letters(found), 0).unwrap(),
+        read(letters(found), 0).unwrap(),
         Some(ncbistdaa_letters(b"ACDEFG"))
     );
     assert_eq!(
-        read(FoundReads::Letters(found), 1).unwrap(),
+        read(letters(found), 1).unwrap(),
         Some(ncbistdaa_letters(b"RSTV"))
     );
     assert_eq!(
@@ -440,6 +443,19 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
         read(FoundReads::Refused(found), 1).unwrap(),
         Some(ncbistdaa_letters(b"RSTV"))
     );
+    // `-subject_loc`: the Seq-align has the record's coordinates, but where the remap keeps the pair
+    // at the interval's; one past the query's letters is not read.
+    for (offset, kept, seen) in [
+        (2, vec![], &b"DEFG"[..]),
+        (2, vec![(0, 0)], b"ACDEFG"),
+        (7, vec![], b""),
+    ] {
+        let places = &Placements(vec![RecordPlacement { offset, length: 9 }]);
+        let kept = &KeptSearched::of(kept);
+        let letters = FoundReads::Letters(found, (places, kept));
+        assert_eq!(read(letters, 0).unwrap(), Some(ncbistdaa_letters(seen)));
+        assert_eq!(read(letters, 1).unwrap(), Some(ncbistdaa_letters(b"RSTV")));
+    }
 }
 
 // Line RG-XT item X7-2d (sweep cells `ps.msb.qs1.*`, `de.sb.two_b.sv.*`; rows `db.x7d.ps.sb.short.*`,
@@ -930,6 +946,7 @@ fn pssm_archive_keys(
         shown_subjects: ShownSubjects::Records(&[]),
         listed_ordinals: None,
         parsed: &[],
+        places: (&Placements::default(), KeptSearched::none()),
         made: false,
     };
     let reads = super::super::database::PssmReads::default();

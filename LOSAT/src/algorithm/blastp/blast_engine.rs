@@ -13407,13 +13407,18 @@ fn check_subject_finds(
             })
             .collect()
     };
-    let shown = (0..hit_lists.len()).flat_map(|query| {
-        let looked_up = of_query(query).into_iter().map(|(record, ..)| record);
-        let listed = listed_hits(hit_lists.get(query).and_then(Option::as_ref)).iter();
-        let records = looked_up.chain(listed.map(|hsp_list| hsp_list.oid));
-        records.map(move |record| (scopes.first() + query, record))
-    });
-    if let Some(refusal) = finds.unfollowed(shown, |_| false, scopes.run(), args.app.name()) {
+    let first = scopes.first();
+    let shown = (0..hit_lists.len())
+        .flat_map(|query| (of_query(query).into_iter()).map(move |(record, ..)| (query, record)))
+        .map(|(query, record)| (first + query, record));
+    // Outfmt 8, 9 and 12 write the ids of hits that no lookup asks for.
+    let listed = (hit_lists.iter().enumerate())
+        .filter(|(_, hit_list)| !listed_hits(hit_list.as_ref()).is_empty())
+        .map(|(query, _)| first + query);
+    let program = args.app.name();
+    if let Some(refusal) = (finds.unfollowed(shown, |_| false, scopes.run(), program))
+        .or_else(|| finds.retyped_refusal(listed, scopes.run(), program))
+    {
         return Err(refusal);
     }
     // The finds that the reports told, each with the end of its batch's input records.

@@ -203,6 +203,22 @@ struct RoleIds {
     /// Whether an id was added after another with one of its keys of `weak`
     /// ([`IdScope::queries_share`]).
     shares: bool,
+    /// Of the subjects, the handles that [`named_handle`] keys.
+    named: FxHashSet<u64>,
+}
+
+/// The key of the handle of `id`, an accession with a name or a release, which tells it from the
+/// accession alone and beside another; `None` for every other id.
+fn named_handle(id: &ParsedSeqId) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let text = id.textseq()?;
+    text.accession.as_ref()?;
+    text.name.as_ref().or(text.release.as_ref())?;
+    crate::seqid::mask_handle::with_handle_key(id, |handle| {
+        let mut hasher = DefaultHasher::new();
+        handle.hash(&mut hasher);
+        hasher.finish()
+    })
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -320,8 +336,16 @@ impl IdScope {
                 own.shares |= !own.weak.insert(key);
             }
             own.forms |= match_form(id);
+            if !query {
+                own.named.extend(named_handle(id));
+            }
         }
         collision
+    }
+
+    /// Whether a `-subject` record added has the Seq-id `id` itself, an accession with a name or a release.
+    pub(crate) fn subject_names(&self, id: &ParsedSeqId) -> bool {
+        named_handle(id).is_some_and(|handle| self.lock().roles[1].named.contains(&handle))
     }
 
     /// The forms ([`match_form`]) of the ids of the `-subject` records added.

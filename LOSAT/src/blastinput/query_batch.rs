@@ -519,10 +519,14 @@ impl BatchCount {
             (self.scope).meetings(earlier, believed, handles, self.program, &mut self.keys)
         };
         let (mut meets, mut by_key) = meetings(&self.handles);
-        if by_key != meets
-            && !matches!(meets, Meets::Repeat { first: Some(_) })
-            && (self.scope).reads_by_own_keys(earlier, believed, &self.handles)
-        {
+        let apart = by_key != meets && !matches!(meets, Meets::Repeat { first: Some(_) });
+        let by_title = match apart {
+            true => (self.scope).reads_by_own_keys(earlier, believed, &self.handles),
+            false => Some(false),
+        };
+        if by_title.is_none() {
+            meets = Meets::Other;
+        } else if by_title == Some(true) {
             self.handles.read_by_own_keys();
             (meets, by_key) = meetings(&self.handles);
         } else if let Meets::Repeat {
@@ -1119,9 +1123,15 @@ struct UntitledQueries {
     /// of each hit, and the queries' as hits alone.
     of_queries: Option<bool>,
     of_hits: bool,
+    /// Of BLASTX and TBLASTN, whose remap stops at most pairs with a record found as a query: such a
+    /// record counts as shown.
+    shows_found: bool,
     /// By the number of the query in the scope, a bit: whether its title is written by the batch that
     /// is read next.
     titled: Vec<u64>,
+    /// Alike: whether its title may be written, as that of a `-subject` record of other contents that
+    /// the scope finds it for, where a report shows that record.
+    unsure: Vec<u64>,
     /// The queries of the batch added last whose title waits for the next batch's results.
     held: Vec<usize>,
     /// By the number of the query in the scope, a bit: whether it has another Seq-id than its Seq-loc's
@@ -1131,7 +1141,7 @@ struct UntitledQueries {
 
 impl UntitledQueries {
     /// Of reports that ask the scope in the orders `orders`; `None` where these write no title.
-    fn of(orders: &[crate::report::lookup_order::Lookups]) -> Option<Self> {
+    fn of(orders: &[crate::report::lookup_order::Lookups], program: &str) -> Option<Self> {
         let of_queries = (orders.iter())
             .filter_map(|order| order.titles_queries())
             .reduce(|one, other| one && other);
@@ -1139,6 +1149,7 @@ impl UntitledQueries {
         (of_queries.is_some() || of_hits).then(|| Self {
             of_queries,
             of_hits,
+            shows_found: matches!(program, "BLASTX" | "TBLASTN"),
             ..Self::default()
         })
     }
@@ -1160,13 +1171,16 @@ impl UntitledQueries {
         Self::set(&mut self.titled, query);
     }
 
-    fn is_titled(&self, query: usize) -> bool {
-        Self::holds(&self.titled, query)
+    /// Whether a report of a batch before writes the title of the query: `None` where it may.
+    fn is_titled(&self, query: usize) -> Option<bool> {
+        let titled = Self::holds(&self.titled, query);
+        (titled || !Self::holds(&self.unsure, query)).then_some(titled)
     }
 
     /// Notes the batch of the records `records` (`QueryScopes::add_batch_records`), of which its
-    /// count read `reads` and whose first is numbered `first`. A hit may be such a query where the
-    /// scope finds it for a `-subject` record (`ReadMarks::found`).
+    /// count read `reads` and whose first is numbered `first`. A hit is such a query where a
+    /// `-subject` record is the same one (`BelievedIds::shared`), and may be where the scope finds it
+    /// for another (`ReadMarks::found`).
     fn note_batch<'r>(
         &mut self,
         records: impl Iterator<Item = (Option<&'r BelievedIds>, usize, bool)>,
@@ -1188,9 +1202,16 @@ impl UntitledQueries {
             if repeats {
                 continue;
             }
-            if self.of_queries == Some(false) || self.of_hits && ids.marks.found() {
+            let found = ids.marks.found();
+            let is_hit = ids.shared.is_some() || self.shows_found && found;
+            if self.of_queries == Some(false) || self.of_hits && is_hit {
                 self.mark(first + place);
-            } else if self.of_queries.is_some() {
+                continue;
+            }
+            if self.of_hits && found {
+                Self::set(&mut self.unsure, first + place);
+            }
+            if self.of_queries.is_some() {
                 self.held.push(first + place);
             }
         }
@@ -1671,8 +1692,8 @@ impl QueryScope {
     /// Whether the reader reads a query with the ids `believed`, whose handles are `handles`, by the own
     /// keys of its ids alone: its Seq-loc id, which no query of the scope holds itself, is a synonym of
     /// the first query with its own key, whose title a report of a batch before writes
-    /// (`UntitledQueries`). One with a name is so where a `-subject` record made its handle before: it
-    /// is where one has its key, by whatever handle.
+    /// (`UntitledQueries`); `None` where one may, and it is refused. One with a name is so where a
+    /// `-subject` record made its handle before.
     #[cold]
     #[inline(never)]
     fn reads_by_own_keys(
@@ -1680,27 +1701,26 @@ impl QueryScope {
         earlier: Earlier<'_>,
         believed: &BelievedIds,
         handles: &crate::seqid::relation::RecordHandles,
-    ) -> bool {
+    ) -> Option<bool> {
         use crate::seqid::mask_handle::AccessionForm;
         let Some((earlier, untitled)) =
             earlier.and_then(|earlier| Some((earlier, earlier.untitled.as_deref()?)))
         else {
-            return false;
+            return Some(false);
         };
         let best = believed.ids.iter().position(|id| *id == believed.best);
-        let Some(own) = best.and_then(|at| AccessionForm::of(handles.get(at)?)) else {
-            return false;
+        let own = best.and_then(|at| AccessionForm::of(handles.get(at)?));
+        let read = |own: &AccessionForm<'_>| !own.is_named() || believed.marks.named_by_subject();
+        let Some(own) = own.filter(read) else {
+            return Some(false);
         };
         let is_of =
             |held: &[u8]| AccessionForm::of(held).is_some_and(|held| held.reverse_matches(&own));
-        (!own.is_named() || believed.marks.found())
-            && (crate::seqid::relation::OwnKeys::of(&believed.best)
-                .keys()
-                .iter())
-            .filter_map(|&key| earlier_holder(Some(earlier), self.first, key))
-            .any(|first| {
-                untitled.is_titled(first) && earlier.handles.first_holds_like(first, is_of)
-            })
+        let keys = crate::seqid::relation::OwnKeys::of(&believed.best);
+        (keys.keys().iter())
+            .find_map(|&key| earlier_holder(Some(earlier), self.first, key))
+            .filter(|&first| earlier.handles.first_holds_like(first, is_of))
+            .map_or(Some(false), |first| untitled.is_titled(first))
     }
 
     /// Whether a query with the ids `believed`, whose handles are `handles`, that repeats the query
@@ -1739,8 +1759,9 @@ impl QueryScope {
         let keys = crate::seqid::relation::OwnKeys::of(&believed.best);
         let mut of_key =
             (keys.keys().iter()).filter_map(|&key| earlier_holder(Some(earlier), self.first, key));
-        of_key.any(|held| untitled.is_titled(held) && earlier.handles.first_holds_like(held, is_of))
-            || (earlier.handles.others_like(is_of)).any(|held| untitled.is_titled(held))
+        let may_bind = |held: usize| untitled.is_titled(held) != Some(false);
+        of_key.any(|held| may_bind(held) && earlier.handles.first_holds_like(held, is_of))
+            || earlier.handles.others_like(is_of).any(may_bind)
     }
 
     /// The first of `meetings`.
@@ -3018,12 +3039,8 @@ impl SubjectFinds {
         }
         let before = (self.unshown.iter().copied()).find(|&record| shown_before(record));
         let refused = |(query, record): (usize, u32)| {
-            if self.unshown.binary_search(&record).is_ok() {
-                return self.named(record);
-            }
-            let is_shown =
-                |&&(item, _): &&(usize, _)| scopes.holder_of(item) == HolderRecord::Searched(query);
-            self.retyped.iter().find(is_shown).map(|(_, named)| named)
+            let unshown = self.unshown.binary_search(&record).ok();
+            (unshown.and_then(|_| self.named(record))).or_else(|| self.retyped_id(query, scopes))
         };
         let named = match before {
             Some(record) => self.named(record),
@@ -3032,6 +3049,28 @@ impl SubjectFinds {
         Some(crate::seqid::id_scope::subject_find_refusal(
             named?, program,
         ))
+    }
+
+    /// The id that the refusal of a hit of the searched query `query` names, where it is of `retyped`.
+    fn retyped_id(&self, query: usize, scopes: &QueryScopes) -> Option<&crate::seqid::ParsedSeqId> {
+        (self.retyped.iter())
+            .find(|&&(item, _)| scopes.holder_of(item) == HolderRecord::Searched(query))
+            .map(|(_, named)| named)
+    }
+
+    /// [`Self::unfollowed`] of hits that a report shows without a lookup of their records: of
+    /// `queries`, the searched queries that have one.
+    pub(crate) fn retyped_refusal(
+        &self,
+        mut queries: impl Iterator<Item = usize>,
+        scopes: &QueryScopes,
+        program: &str,
+    ) -> Option<anyhow::Error> {
+        if self.retyped.is_empty() {
+            return None;
+        }
+        let named = queries.find_map(|query| self.retyped_id(query, scopes))?;
+        Some(crate::seqid::id_scope::subject_find_refusal(named, program))
     }
 
     /// The Seq-id that LOSAT's refusals of the found record `subject` (its subject index) name
@@ -4836,7 +4875,7 @@ impl QueryScopes {
                 sorted: false,
             };
             let orders = crate::report::lookup_order::Lookups::of_call(outfmts, call);
-            self.adding.untitled = UntitledQueries::of(&orders).map(Box::new);
+            self.adding.untitled = UntitledQueries::of(&orders, self.program).map(Box::new);
         }
         self
     }
@@ -5925,18 +5964,18 @@ impl QueryScopes {
     }
 
     /// LOSAT's refusal of a batch with the searched queries `queries` whose reports are SAM, of a
-    /// query that SAM finds as another record (`named_queries`) whose letters it writes
-    /// (`writes_letters`), or whose length LOSAT does not know.
+    /// query that SAM finds as another record (`named_queries`) of which it writes more than the
+    /// query's length (told with each query), or whose length LOSAT does not know.
     pub(crate) fn refuse_named_queries(
         &self,
-        queries: impl IntoIterator<Item = usize>,
-        writes_letters: bool,
+        queries: impl IntoIterator<Item = (usize, bool)>,
     ) -> anyhow::Result<()> {
         if self.named_queries.is_empty() {
             return Ok(());
         }
-        let refused =
-            |query| (self.named_letters(query)).is_some_and(|of| writes_letters || of.is_none());
+        let refused = |(query, writes_more): (usize, bool)| {
+            (self.named_letters(query)).is_some_and(|of| writes_more || of.is_none())
+        };
         anyhow::ensure!(
             !queries.into_iter().any(refused),
             "a query record has the accession of another record of its scope under -parse_deflines, by \

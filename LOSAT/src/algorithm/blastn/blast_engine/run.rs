@@ -10030,11 +10030,18 @@ fn tell_batch_scopes(
     });
     if let Some(letters) = sam_letters.next() {
         let letters = letters || sam_letters.any(|letters| letters);
+        // A query that a `-subject` record is too: the record's lines have that length.
+        let is_record = |at: usize| {
+            queries[at]
+                .believed()
+                .is_some_and(|ids| ids.shared.is_some())
+        };
         let written = hit_lists.iter().enumerate().filter_map(|(at, list)| {
             let list = list.as_ref()?;
-            (!list.hsplist_array.is_empty()).then_some(start + at)
+            let reads = letters || is_record(at);
+            (!list.hsplist_array.is_empty()).then_some((start + at, reads))
         });
-        scopes.refuse_named_queries(written, letters)?;
+        scopes.refuse_named_queries(written)?;
     }
     Ok(warnings)
 }

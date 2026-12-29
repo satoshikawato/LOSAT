@@ -835,11 +835,11 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 
 // A `-subject` record that a later batch's query is, and that NCBI finds as a query of the first
 // batch until then (line RG-XT item pp-names-distinct-bioseq, rows `db.ppn.tx.repeatlater.*` and
-// `db.ppn.tx.repeatshown.*`; the first record padded past its query batch): outfmt 0 refuses it
-// only where the first batch's report shows it, and then alone: outfmt 6 beside it writes the
-// record as that query.
+// `db.ppn.tx.repeatshown.*`; the first record padded past its query batch): written where no report
+// of the first batch shows it, whatever the formats; else each refuses it, outfmt 6 at the later
+// query's batch, which NCBI reads as the query found.
 #[test]
-fn a_pairwise_format_refuses_a_record_of_a_later_query_only_where_it_shows_it() {
+fn a_record_of_a_later_query_is_refused_only_where_a_report_shows_it() {
     for (name, refuses) in [("repeatlater", false), ("repeatshown", true)] {
         let padded = super::support::with_padded_first_record(
             &format!("tests/db_search/ppn/qn_{name}.fna"),
@@ -860,8 +860,8 @@ fn a_pairwise_format_refuses_a_record_of_a_later_query_only_where_it_shows_it() 
             "no",
             "-parse_deflines",
         ];
-        assert_formats_as_alone(&argv, &[("6", false), ("0", refuses)]);
-        assert_formats_as_alone(&argv, &[("0", refuses), ("6", false), ("7", false)]);
+        assert_formats_as_alone(&argv, &[("6", refuses), ("0", refuses)]);
+        assert_formats_as_alone(&argv, &[("0", refuses), ("6", refuses), ("7", refuses)]);
     }
 }
 

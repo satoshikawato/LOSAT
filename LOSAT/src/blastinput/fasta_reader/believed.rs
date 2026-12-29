@@ -41,6 +41,7 @@ pub(crate) struct ReadMarks(u8);
 impl ReadMarks {
     const NO_TITLE: u8 = 1;
     const FOUND: u8 = 2;
+    const NAMED: u8 = 4;
 
     fn with(self, mark: u8, holds: bool) -> Self {
         Self(match holds {
@@ -66,6 +67,16 @@ impl ReadMarks {
 
     pub(crate) fn with_found(self, found: bool) -> Self {
         self.with(Self::FOUND, found)
+    }
+
+    /// Whether a `-subject` record read before the query has its Seq-loc id itself, an accession with
+    /// a name or a release.
+    pub(crate) fn named_by_subject(self) -> bool {
+        self.0 & Self::NAMED != 0
+    }
+
+    pub(crate) fn with_named_by_subject(self, named: bool) -> Self {
+        self.with(Self::NAMED, named)
     }
 }
 

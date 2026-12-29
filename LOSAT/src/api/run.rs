@@ -1195,7 +1195,7 @@ impl CallQueries {
             if let Some(ids) = believed {
                 let ids = Arc::make_mut(ids);
                 ids.shared = Some(crate::seqid::id_scope::SharedRecord);
-                ids.marks = ids.marks.with_found(true);
+                ids.marks = (ids.marks.with_found(true)).with_named_by_subject(true);
             }
         }
         records

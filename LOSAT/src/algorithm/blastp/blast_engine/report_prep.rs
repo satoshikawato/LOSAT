@@ -7726,6 +7726,7 @@ pub(super) fn report_values<'a>(
                 .as_ref()
                 .map(|listed| listed.ordinals.as_slice()),
             parsed,
+            places: (ranges.subject_placements, ranges.subject_kept),
             made: pssm_made,
         },
         psi_found_before,

@@ -327,16 +327,24 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
 }
 
 // Line RG-XT item qloc-ownid, review RVQR S4: two spellings of one handle are never taken for one, also where
-// another handle has its hash (made here), in any order; a spelling that the 21 bits do not hold is not told.
+// another handle has its hash (made here), in any order, nor is one spelling for two: of a long name and of a
+// patent with a document type too, whose spelling the 21 bits number.
 #[test]
 fn two_spellings_of_a_name_are_told_whatever_the_hash() {
-    let named = |id: &str, flags: u64| {
-        let named = NamedId::of(&query(id).ids[0], 1, flags).unwrap();
+    let named = |id: &str, flags: u64, long: &mut LongSpellings| {
+        let mut id = query(id).ids.swap_remove(0);
+        if let (ParsedSeqId::Patent(patent), true) = (&mut id, flags & NamedId::LINES != 0) {
+            patent.cit.doc_type = Some(b"A1".to_vec());
+        }
+        let named = NamedId::of(&id, 1, flags, long).unwrap();
         // One hash for every handle.
         NamedId(named.0 << NamedId::HANDLE >> NamedId::HANDLE)
     };
     let misread = |ids: &[(&str, u64)]| {
-        let unread = ids.iter().map(|&(id, flags)| named(id, flags)).collect();
+        let long = &mut LongSpellings::default();
+        let unread = (ids.iter())
+            .map(|&(id, flags)| named(id, flags, long))
+            .collect();
         let mut ids = NamedIds {
             unread,
             ..Default::default()
@@ -344,7 +352,8 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
         ids.read().0
     };
     let long = "gb||abcdefghijklmnopqrstu";
-    let lower = NamedId::LOWER;
+    let last = "gb||abcdefghijklmnopqrstU";
+    let (lower, typed) = (NamedId::LOWER, NamedId::LINES);
     let after = NamedId::LOWER | NamedId::AFTER_UPPER;
     for (ids, wanted) in [
         (&[("gb||nam5", lower), ("gb||nam5", lower)][..], false),
@@ -370,13 +379,35 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
         (&[("gb||nax5", lower), ("gb||nam5", after)], true),
         (&[("pat|US|5|1", 0), ("pat|us|5|1", 0)], true),
         (&[("pat|US|5|1", 0), ("pat|US|5|1", 0)], false),
-        (&[(long, lower)], false),
-        (&[(long, lower), (long, lower)], true),
+        (&[(long, lower), (long, lower)], false),
+        (&[(long, lower), (last, lower)], true),
+        (&[("pat|US|5|1", typed), ("pat|US|5|1", typed)], false),
+        (&[("pat|US|5|1", typed), ("pat|US|5|1", 0)], true),
     ] {
         assert_eq!(misread(ids), wanted, "{ids:?}");
     }
-    // Every two spellings of a name of at most 20 letters differ in the 21 bits.
-    let of = |name: &str| named(&format!("gb||{name}"), 0).letters();
+    // Every two spellings of a name of at most 20 letters differ in the bits, and longer names of one form
+    // share a number.
+    let mut numbers = LongSpellings::default();
+    let mut of = |name: &str| named(&format!("gb||{name}"), 0, &mut numbers).letters();
     let (upper, mixed) = ("ABCDEFGHIJKLMNOPQRST", "ABCDEFGHIJKLMNOPQRSt");
     assert_eq!((of(upper), of(mixed)), (0, 1 << 19));
+    let forms = [
+        "locus_tag_number_0000001",
+        "locus_tag_number_0000002",
+        "Locus_tag_number_0000003",
+    ];
+    assert_eq!(
+        forms.map(&mut of),
+        [0, 0, 1].map(|form| NamedId::LONG + form)
+    );
+    // Past the last number an id that comes twice is not told.
+    let untold = NamedId(u64::from(NamedId::UNTOLD) << NamedId::FLAGS | lower);
+    for (times, wanted) in [(1, false), (2, true)] {
+        let mut ids = NamedIds {
+            unread: vec![untold; times],
+            ..Default::default()
+        };
+        assert_eq!(ids.read().0, wanted);
+    }
 }

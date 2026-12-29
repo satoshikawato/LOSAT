@@ -13744,18 +13744,20 @@ fn check_subject_finds(
                     hit_list.map_or(0, |list| list.hsplist_count.min(list.hsplist_array.len()));
                 let reported = hit_list.map_or(&[][..], |list| &list.hsplist_array[..count]);
                 for (format, writer) in all_writers.iter().enumerate() {
-                    let Some((reads, batches)) = record_reads.filter(|_| walks(format)) else {
+                    let Some((reads, prefetch)) = record_reads.filter(|_| walks(format)) else {
                         continue;
                     };
                     let plan = (format, read_plans[format], args);
-                    for index in reads.lookups_of(plan, query, first_subject, batches) {
+                    for index in reads.lookups_of(plan, query, first_subject, prefetch) {
                         let subject = records_parsed.get(index as usize);
                         let found =
                             (finds.check_name(index)).zip(subject.and_then(Option::as_deref));
                         // The check of the reported pairs below takes the others.
-                        let checked = writer.looks_seq_align_id_up()
-                            && reported.iter().any(|list| list.oid == index);
-                        if let Some(found) = found.filter(|_| !checked) {
+                        let unchecked = |_: &_| {
+                            !writer.looks_seq_align_id_up()
+                                || reported.iter().all(|list| list.oid != index)
+                        };
+                        if let Some(found) = found.filter(unchecked) {
                             crate::report::query_bioseq::check_looked_up(
                                 &mut seen,
                                 found,

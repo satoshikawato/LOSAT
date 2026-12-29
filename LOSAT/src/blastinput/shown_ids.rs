@@ -117,6 +117,8 @@ struct NamedIds {
     kept: KeyBits,
     /// The scope's keys of the queries' ids that are not listed.
     upper: KeyBits,
+    /// The spellings that an id's 21 bits do not hold ([`NamedId::spelling`]).
+    long: LongSpellings,
 }
 
 impl NamedIds {
@@ -142,7 +144,7 @@ impl NamedIds {
         let flags = flag(lower, NamedId::LOWER)
             | flag(after_upper, NamedId::AFTER_UPPER)
             | flag(lines, NamedId::LINES);
-        let Some(named) = NamedId::of(id, key, flags) else {
+        let Some(named) = NamedId::of(id, key, flags, &mut self.long) else {
             return;
         };
         if of_query || named.letters() == NamedId::UNTOLD || self.shown.insert(named) {
@@ -186,9 +188,9 @@ impl NamedIds {
 /// shows of it in the spelling of the first id of its handle that its scope read, exactly: which letters of
 /// a name, or of a patent's country and number, are lower-case ([`Self::spelling`]). So two ids of one handle
 /// that are spelled apart never compare alike, whatever the hash: no find is written on a hash taken for
-/// equality. Two handles of one hash may be refused as one. A handle keeps the type (`gb`, `emb`, `dbj`) and the release of
-/// a name, and gives back the letter case of an accession, a local or general id and a PDB id (NCBI BLAST+
-/// 2.17.0, 2026-12-28).
+/// equality. Two handles of one hash may be refused as one. A handle keeps the type (`gb`, `emb`, `dbj`)
+/// and the release of a name, and gives back the letter case of an accession, a local or general id and a
+/// PDB id (NCBI BLAST+ 2.17.0, 2026-12-28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct NamedId(u64);
 
@@ -201,13 +203,15 @@ impl NamedId {
     const LINES: u64 = 4;
     const FLAGS: u32 = 3;
     const HANDLE: u32 = 40;
-    /// The spelling of an id that the 21 bits do not hold: more letters, or a patent's document type. LOSAT
-    /// does not tell whether two of a handle are spelled alike.
+    /// The first number of the spellings that the bits do not hold ([`LongSpellings`]).
+    const LONG: u32 = 1 << 20;
+    /// A spelling past the last number of those: LOSAT does not tell whether two of a handle are spelled
+    /// alike.
     const UNTOLD: u32 = (1 << (64 - Self::HANDLE - Self::FLAGS)) - 1;
 
     /// `id` with `flags`, of the scope's key `key`, which holds all of a handle but the type, the name and the
     /// release; `None` for an id without a handle.
-    fn of(id: &ParsedSeqId, key: u64, flags: u64) -> Option<Self> {
+    fn of(id: &ParsedSeqId, key: u64, flags: u64, long: &mut LongSpellings) -> Option<Self> {
         let handle = match id.textseq() {
             Some(text) => {
                 let mut handle = FxHasher::default();
@@ -222,34 +226,37 @@ impl NamedId {
         // The high bits of a product depend on every bit of the hash.
         let mix = |hash: u64| (hash ^ (hash >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let handle = mix(handle) >> (64 - Self::HANDLE) << (64 - Self::HANDLE);
-        let letters = u64::from(Self::spelling(id)) << Self::FLAGS;
+        let letters = u64::from(Self::spelling(id, long)) << Self::FLAGS;
         Some(Self(handle | letters | flags))
     }
 
     /// Which letters of the name of `id`, or of a patent's country and number, are lower-case, a bit each
-    /// from the first; [`Self::UNTOLD`] of more than 20.
-    fn spelling(id: &ParsedSeqId) -> u32 {
-        let (first, second): (&[u8], &[u8]) = match id {
+    /// from the first; of more than 20, or beside a patent's document type, the number of that spelling in
+    /// `long`.
+    fn spelling(id: &ParsedSeqId, long: &mut LongSpellings) -> u32 {
+        let (first, second, doc_type): (&[u8], &[u8], _) = match id {
             ParsedSeqId::Patent(patent) => {
                 use crate::seqid::model::PatentNumber::{AppNumber, Number};
                 let (Number(number) | AppNumber(number)) = &patent.cit.id;
-                if patent.cit.doc_type.is_some() {
-                    return Self::UNTOLD;
-                }
-                (&patent.cit.country, number)
+                (&patent.cit.country, number, &patent.cit.doc_type)
             }
             _ => {
                 let name = id.textseq().and_then(|text| text.name.as_deref());
-                (name.unwrap_or_default(), &[])
+                (name.unwrap_or_default(), &[], &None)
             }
         };
         let letters = first.iter().chain(second);
-        if letters.clone().count() > 20 {
-            return Self::UNTOLD;
+        let lower = letters.clone().map(u8::is_ascii_lowercase);
+        if letters.count() > 20 || doc_type.is_some() {
+            let next = Self::LONG + long.len() as u32;
+            let spelling = (lower.collect(), doc_type.clone());
+            return match long.get(&spelling) {
+                Some(&number) => number,
+                None if next == Self::UNTOLD => next,
+                None => *long.entry(spelling).or_insert(next),
+            };
         }
-        (letters.enumerate()).fold(0, |bits, (at, letter)| {
-            bits | u32::from(letter.is_ascii_lowercase()) << at
-        })
+        (lower.enumerate()).fold(0, |bits, (at, lower)| bits | u32::from(lower) << at)
     }
 
     fn handle(self) -> u64 {
@@ -264,6 +271,10 @@ impl NamedId {
         self.0 & flag != 0
     }
 }
+
+/// By the letters that are lower-case and a patent's document type, the number of each spelling that a
+/// [`NamedId`]'s bits do not hold, from [`NamedId::LONG`] on in the order read: names of one form share one.
+type LongSpellings = FxHashMap<(Vec<bool>, Option<Vec<u8>>), u32>;
 
 /// A set of keys in 64 KiB, made with its first key: it holds every key inserted, and may hold
 /// others.

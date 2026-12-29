@@ -1220,6 +1220,8 @@ impl Runtime<'_> {
     ) -> Result<()> {
         #[cfg(test)]
         self.stop.note("blastx ordinary traceback");
+        // One interval tree and one DP memory for the batch's lists (`preliminary::XGapped`).
+        let mut kept = None;
         for lists in result_batches {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1540-1551
             // One subject's lists: the unit of a look.
@@ -1234,6 +1236,7 @@ impl Runtime<'_> {
                     full,
                     self.options,
                     &encoded,
+                    &mut kept,
                     &mut |h, contained| self.observer.containment(h, contained),
                 )?;
                 let (output, _) = finalize_redone(

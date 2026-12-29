@@ -64,15 +64,22 @@ def main() -> int:
         raise SystemExit(f"build identity check failed: {identity['failures']}")
 
     config = tomllib.loads((ADAPTER / ".cargo/config.toml").read_text())
-    rust = subprocess.check_output(["rustc", "-vV"], text=True)
-    sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+    rust = subprocess.check_output(["rustc", "-vV"], cwd=ADAPTER, text=True)
+    sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], cwd=ADAPTER, text=True).strip())
     node = json.loads(subprocess.check_output([args.node, "-p", "JSON.stringify(process.versions)"], text=True))
     records = {}
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
     remap = [f"--remap-path-prefix={ROOT}=/losat", f"--remap-path-prefix={cargo_home}=/cargo"]
-    argvs = {name: ["cargo", "build", "--release", "--locked", "--target", triple, *options,
+    crts = {triple: sysroot / "lib/rustlib" / triple / "lib/self-contained/crt1-reactor.o"
+            for triple, _, _, _ in SPECS.values()}
+    # Rust's cdylib link omits the reactor start-up object, whose `_initialize` runs the C library's and
+    # the module's constructors; as the entry it also keeps LLD from wrapping every export with them
+    # (LOSAT/tests/build_wasi_artifacts.py, `cargo_argv`, links LOSAT's own reactors in the same way).
+    # `cargo rustc` gives the arguments to this crate's link alone.
+    argvs = {name: ["cargo", "rustc", "--release", "--locked", "--target", triple, *options,
                     "--target-dir", str(target / name),
-                    "--config", f"target.{triple}.rustflags={json.dumps(remap)}"]
+                    "--config", f"target.{triple}.rustflags={json.dumps(remap)}",
+                    "--", "-C", f"link-arg={crts[triple]}", "-C", "link-arg=--entry=_initialize"]
              for name, (triple, options, _, _) in SPECS.items()}
     # Both builds run at once: most of each is the single-threaded fat-LTO link of one module
     # (codegen-units = 1), so in series they left the other CPUs idle. On 4 CPUs (2026-11-12,
@@ -111,7 +118,7 @@ def main() -> int:
                                "--entry=_initialize"],
             environment={k: v for k, v in os.environ.items()
                          if k.startswith(("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS"))},
-            reactor_crt_sha256=digest(sysroot / "lib/rustlib" / triple / "lib/self-contained/crt1-reactor.o"),
+            reactor_crt_sha256=digest(crts[triple]),
             cargo_lock_sha256=digest(ADAPTER / "Cargo.lock"),
             engine_cargo_lock_sha256=digest(ENGINE / "Cargo.lock"),
             build_rs_sha256=digest(ENGINE / "build.rs"),

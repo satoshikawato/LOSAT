@@ -1,0 +1,154 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: nv6
+           3 sequences; 2,880 total letters
+
+
+
+Query= psq1 query one
+
+Length=960
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+JHT00002.1 record two                                                 494      722    53%    5e-143  94%       
+1ABC record one again                                                 494      988    34%    5e-143  94%       
+
+
+>JHT00002.1 record two
+Length=960
+
+ Score = 494 bits (267),  Expect = 5e-143
+ Identities = 310/331 (94%), Gaps = 2/331 (1%)
+ Strand=Plus/Plus
+
+Query  451  AAAAAAGATCACCAGGGTGATATGATGTTCTGCGAAGGTAACTCTCACGCTCACTGGGAT  510
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AAAAAAGATCACCAGGGTGATATGATGTTCTGCGAAGGTAACTCTCACGCTCACTGGGAT  60
+
+Query  511  GTTGCTTGGTCTTCTTGGCTGGAAGGTGGTAAACAGCGTCCGTACCGTGCTCCGCTGTGG  570
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GTTGCTTGGTCTTCTTGGCTGGAAGGTGGTAAACAGCGTCCGTACCGTGCTCCGCTGTGG  120
+
+Query  571  GATTGCCTGAACAAATCTAACTCTTTCACCTCTCCGCGTTCTATGTGGGATAAAATGCTG  630
+             | |||||||||   |||||||||||||||   ||||||||||||||| | |||||||||
+Sbjct  121  AAATGCCTGAACCGTTCTAACTCTTTCACCATGCCGCGTTCTATGTGGAACAAAATGCTG  180
+
+Query  631  TTCCTGCGTCCGCAGATGGGTGATCAGCAGTCTTCTAAACCGCAGCTGACCACCAAAATC  690
+            ||||||||||||  ||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TTCCTGCGTCCGTGGATGGGTGATCAGCAGTCTTCTAAACCGCAGCTGACCACCAAAATC  240
+
+Query  691  TCTGTTTGCTGGCTGTGGTACAAATACATGCTGTCTGTTCAGGATTGCATGCGTAACGCT  750
+               |||||||||||||||||||||||||||||| |  | |||||||||||||||||||||
+Sbjct  241  AACGTTTGCTGGCTGTGGTACAAATACATGCTGCCGCTGCAGGATTGCATGCGTAACGCT  300
+
+Query  751  TAC-TGCATCGTTCAGATGGCTAACCACCAC  780
+            ||| |||| ||||||||||||||||||||||
+Sbjct  301  TACCTGCA-CGTTCAGATGGCTAACCACCAC  330
+
+
+ Score = 228 bits (123),  Expect = 5e-63
+ Identities = 158/175 (90%), Gaps = 2/175 (1%)
+ Strand=Plus/Plus
+
+Query  61   CAGGAAATCTACGGTGAAGGTTCTATGAAAGAAGATGCTTGGGCTTGCGCTACCGAATGG  120
+            ||||||   |||||||||||||     ||||||||||||||||||||||||||||||   
+Sbjct  781  CAGGAACAGTACGGTGAAGGTTGGGGTAAAGAAGATGCTTGGGCTTGCGCTACCGAAGAA  840
+
+Query  121  GAAGATGTTACCTCTCAG-ATCCCGCACCAGTGGGTTTGCGATTGCGGTGCTTGCACCAC  179
+            ||||||||||||||||||     | |||||||||||||||||||||||||||||||||||
+Sbjct  841  GAAGATGTTACCTCTCAGTGGTTC-CACCAGTGGGTTTGCGATTGCGGTGCTTGCACCAC  899
+
+Query  180  CCTGGGTACCTCTTACCGTGAAGATTGCACCGCTTCTGCTCGTCGTCCGTTCGAT  234
+            |||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  900  CCTGGGTACCTCTTACCGTGAAGATTGCACCGCTTCTGCTCGTCGTCCGTTCGAT  954
+
+
+>1ABC record one again
+Length=960
+
+ Score = 494 bits (267),  Expect = 5e-143
+ Identities = 310/331 (94%), Gaps = 2/331 (1%)
+ Strand=Plus/Plus
+
+Query  451  AAAAAAGATCACCAGGGTGATATGATGTTCTGCGAAGGTAACTCTCACGCTCACTGGGAT  510
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AAAAAAGATCACCAGGGTGATATGATGTTCTGCGAAGGTAACTCTCACGCTCACTGGGAT  60
+
+Query  511  GTTGCTTGGTCTTCTTGGCTGGAAGGTGGTAAACAGCGTCCGTACCGTGCTCCGCTGTGG  570
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GTTGCTTGGTCTTCTTGGCTGGAAGGTGGTAAACAGCGTCCGTACCGTGCTCCGCTGTGG  120
+
+Query  571  GATTGCCTGAACAAATCTAACTCTTTCACCTCTCCGCGTTCTATGTGGGATAAAATGCTG  630
+             | |||||||||   |||||||||||||||   ||||||||||||||| | |||||||||
+Sbjct  121  AAATGCCTGAACCGTTCTAACTCTTTCACCATGCCGCGTTCTATGTGGAACAAAATGCTG  180
+
+Query  631  TTCCTGCGTCCGCAGATGGGTGATCAGCAGTCTTCTAAACCGCAGCTGACCACCAAAATC  690
+            ||||||||||||  ||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TTCCTGCGTCCGTGGATGGGTGATCAGCAGTCTTCTAAACCGCAGCTGACCACCAAAATC  240
+
+Query  691  TCTGTTTGCTGGCTGTGGTACAAATACATGCTGTCTGTTCAGGATTGCATGCGTAACGCT  750
+               |||||||||||||||||||||||||||||| |  | |||||||||||||||||||||
+Sbjct  241  AACGTTTGCTGGCTGTGGTACAAATACATGCTGCCGCTGCAGGATTGCATGCGTAACGCT  300
+
+Query  751  TAC-TGCATCGTTCAGATGGCTAACCACCAC  780
+            ||| |||| ||||||||||||||||||||||
+Sbjct  301  TACCTGCA-CGTTCAGATGGCTAACCACCAC  330
+
+
+ Score = 494 bits (267),  Expect = 5e-143
+ Identities = 310/331 (94%), Gaps = 2/331 (1%)
+ Strand=Plus/Plus
+
+Query  451  AAAAAAGATCACCAGGGTGATATGATGTTCTGCGAAGGTAACTCTCACGCTCACTGGGAT  510
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AAAAAAGATCACCAGGGTGATATGATGTTCTGCGAAGGTAACTCTCACGCTCACTGGGAT  60
+
+Query  511  GTTGCTTGGTCTTCTTGGCTGGAAGGTGGTAAACAGCGTCCGTACCGTGCTCCGCTGTGG  570
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GTTGCTTGGTCTTCTTGGCTGGAAGGTGGTAAACAGCGTCCGTACCGTGCTCCGCTGTGG  120
+
+Query  571  GATTGCCTGAACAAATCTAACTCTTTCACCTCTCCGCGTTCTATGTGGGATAAAATGCTG  630
+             | |||||||||   |||||||||||||||   ||||||||||||||| | |||||||||
+Sbjct  121  AAATGCCTGAACCGTTCTAACTCTTTCACCATGCCGCGTTCTATGTGGAACAAAATGCTG  180
+
+Query  631  TTCCTGCGTCCGCAGATGGGTGATCAGCAGTCTTCTAAACCGCAGCTGACCACCAAAATC  690
+            ||||||||||||  ||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TTCCTGCGTCCGTGGATGGGTGATCAGCAGTCTTCTAAACCGCAGCTGACCACCAAAATC  240
+
+Query  691  TCTGTTTGCTGGCTGTGGTACAAATACATGCTGTCTGTTCAGGATTGCATGCGTAACGCT  750
+               |||||||||||||||||||||||||||||| |  | |||||||||||||||||||||
+Sbjct  241  AACGTTTGCTGGCTGTGGTACAAATACATGCTGCCGCTGCAGGATTGCATGCGTAACGCT  300
+
+Query  751  TAC-TGCATCGTTCAGATGGCTAACCACCAC  780
+            ||| |||| ||||||||||||||||||||||
+Sbjct  301  TACCTGCA-CGTTCAGATGGCTAACCACCAC  330
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 2684748
+
+
+  Database: nv6
+    Posted date:  Dec 22, 2026  10:18 PM
+  Number of letters in database: 2,880
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

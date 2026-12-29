@@ -861,18 +861,25 @@ fn typed_argv(argv: &[&str]) -> Vec<String> {
     argv.iter().map(|word| (*word).to_owned()).collect()
 }
 
-/// The command of `argv` ([`typed_argv`]'s words) as a call takes it: its search strategy imported,
-/// its file of `-export_search_strategy` made where `files` (as LOSAT Web makes it, on the disk,
+/// The command of `argv` ([`typed_argv`]'s words), its search strategy imported.
+fn parsed_command(argv: &[String]) -> crate::cli::Commands {
+    let command = crate::cli::try_parse_from(argv).expect("argv").command;
+    let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) else {
+        return command;
+    };
+    let bytes = std::fs::read(&path).expect("the imported strategy");
+    crate::api::strategy::apply(command, Some(&bytes))
+        .expect("the strategy's import")
+        .command
+}
+
+/// The command of `argv` ([`parsed_command`]) as a search of a call takes it: psiblast's with a
+/// search strategy file as BLASTP's arguments (as LOSAT Web and the command line make them), and its
+/// file of `-export_search_strategy` made where `files` (as LOSAT Web makes it, on the disk,
 /// with the first format's number `outfmt`), else written by no one (a run alone's, which writes it
-/// nowhere, and the command that the call's searches are grouped by).
+/// nowhere).
 fn call_command(argv: &[String], outfmt: Option<i32>, files: bool) -> crate::cli::Commands {
-    let mut command = crate::cli::try_parse_from(argv).expect("argv").command;
-    if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
-        let bytes = std::fs::read(&path).expect("the imported strategy");
-        command = crate::api::strategy::apply(command, Some(&bytes))
-            .expect("the strategy's import")
-            .command;
-    }
+    let mut command = parsed_command(argv);
     let run_files = match files {
         true => crate::report::run_files::RunFiles::Disk,
         false => crate::report::run_files::RunFiles::unkept(),
@@ -880,6 +887,9 @@ fn call_command(argv: &[String], outfmt: Option<i32>, files: bool) -> crate::cli
     let strategy =
         crate::web_adapter::open_strategy_file(&command, &run_files).expect("the strategy file");
     if let Some(file) = strategy {
+        if let crate::cli::Commands::Psiblast(args) = command {
+            command = crate::cli::Commands::Blastp(args.into_blastp_args().expect("psiblast args"));
+        }
         crate::web_adapter::give_strategy(&mut command, file, outfmt);
     }
     command
@@ -915,7 +925,7 @@ fn search_grouped(
     let mut databases = HeldDatabases::default();
     let groups = match numbers {
         Some(numbers) => {
-            let command = call_command(&typed_argv(argv), None, false);
+            let command = parsed_command(&typed_argv(argv));
             crate::api::run::search_groups(&command, &numbers, None)
         }
         // A value that does not parse fails the call's one search.
@@ -1003,9 +1013,10 @@ fn search_group(
     let (others, later_search) = owner.unwrap_or((&[], false));
     let outfmt = formats.first().and_then(|(outfmt, _)| outfmt.parse().ok());
     let command_of = |files: bool| call_command(&argv, outfmt, files);
-    let mut command = command_of(true);
+    // The call's strategy file is its first search's, as in LOSAT Web.
+    let mut command = command_of(!later_search);
     let program = match command {
-        Commands::Blastp(_) => crate::api::Program::Blastp,
+        Commands::Blastp(_) if argv[1] != "psiblast" => crate::api::Program::Blastp,
         Commands::Blastn(_) => crate::api::Program::Blastn,
         Commands::Blastx(_) => crate::api::Program::Blastx,
         Commands::Tblastn(_) => crate::api::Program::Tblastn,

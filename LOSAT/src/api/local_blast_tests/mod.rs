@@ -4,6 +4,7 @@
 //! `losat` binary are integration tests and go through `losat::api` (`LOSAT/tests/run_local_*.rs`).
 
 mod alone_files;
+mod archive_after_refused;
 mod blastn;
 mod blastp;
 mod blastx;
@@ -15,6 +16,7 @@ mod later_warnings;
 mod outfmt13_14;
 mod phi;
 mod scope_spans;
+mod several_formats;
 mod stop;
 mod stop_blastn;
 mod stop_blastp;

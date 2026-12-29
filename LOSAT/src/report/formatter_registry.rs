@@ -437,6 +437,19 @@ impl InitConfig {
         matches!(self.file, ConfigFile::Throws { .. })
     }
 
+    /// The reports that have written the posts (`call_posts`), for a report written again from
+    /// here (`restore_reported`; BLASTP's `x_hand_over`). No NCBI counterpart.
+    pub(crate) fn reported(&self) -> Vec<bool> {
+        (self.reported.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Back to the reports `reported` (`reported`).
+    pub(crate) fn restore_reported(&self, reported: Vec<bool>) {
+        *(self.reported.lock()).unwrap_or_else(std::sync::PoisonError::into_inner) = reported;
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3383-3415
     /// What one call of `InitConfig` (an id URL, `map_protocol`) by the report of the search's
     /// `report`th format writes, where the report reaches it: the posts of the read, to the run's

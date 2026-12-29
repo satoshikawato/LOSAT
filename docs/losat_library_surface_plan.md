@@ -31,7 +31,7 @@
 
 ### 1.1 crate
 
-- `LOSAT/Cargo.toml`: package 名 `LOSAT`、version `0.2.0`、`rust-version = "1.92"`、`[lib] crate-type = ["rlib", "cdylib"]`、`[[bin]] name = "losat"`、`readme = "../README.md"`、license / keywords / categories / exclude あり。feature は `parallel`（既定）、`wasm-threads`、`xstats`、`diagnostics`、`blastx-worker-probe`、`tblastx-wasm-scalar`。
+- `LOSAT/Cargo.toml`: package 名 `LOSAT`、version `0.2.0`、`rust-version = "1.92"`、`[lib] crate-type = ["rlib"]`（2026-12-29 まで `cdylib` も）、`[[bin]] name = "losat"`、`readme = "../README.md"`、license / keywords / categories / exclude あり。feature は `parallel`（既定）、`wasm-threads`、`xstats`、`diagnostics`、`blastx-worker-probe`、`tblastx-wasm-scalar`。
 - `cd LOSAT && cargo package --list --allow-dirty --no-verify` は通る（497 ファイル、`README.md` と `build.rs` を含む）。`exclude` の `"/matrix"` は、そのディレクトリがもう無いので死んでいる。非 test の `include_str!` に package の外を読むものは無い。
 - `build.rs` は `wasm32-wasip1` / `wasm32-wasip1-threads` 以外では何もしない（cfg の宣言だけ）ので、docs.rs（Linux、既定 feature）でそのまま build できる。
 - README §Installation（114 行目）は「crates.io、Homebrew、PyPI、Docker Hub、npm には出していない。Bioconda だけ」と明記している。この計画の各段が終わるごとに、この文を直す。
@@ -227,7 +227,7 @@ LIB-1、LIB-1b、LIB-2 は `LOSAT/src` を触るので `AGENTS.md` の規則の�
 ## 8. 対象外と決めないこと
 
 - wasm-bindgen（§4.2）。pyo3 は §9.1 で対象に入った（LIB-5、段階 3）。
-- ネイティブの C ABI（`cdylib` は wasm のために既にあるが、C のヘッダと FFI は作らない）。（2026-12-25 注: 検索セッション（§19）の使い方を確かめてから設計する。§19.5）
+- ネイティブの C ABI（`cdylib` は wasm の reactor の build だけが作る（`build_wasi_artifacts.py`）; C のヘッダと FFI は作らない）。（2026-12-25 注: 検索セッション（§19）の使い方を確かめてから設計する。§19.5）
 - 検索の途中での中断。バッチの境界で止めることは対象に入った（段階 2、§10.1）：Python の Ctrl-C は同じ process の中で止めるほかない。ブラウザではホストが worker を止める。バッチの中で止めるには NCBI の `SetInterruptCallback` に当たるものをエンジンに入れる（まだやらない）。
 - 内部モジュールの `pub(crate)` 化（別の線。`#[doc(hidden)]` で足りる間はやらない）。（2026-11-07 注: 対象に入った。`#[doc(hidden)]` は文書を隠すだけで、外の crate からの呼び出しを止めない。§14 の P-V1〜P-V5）
 
@@ -447,7 +447,7 @@ engine の変更は 2 つで、どちらも CLI の出力に触れない：統�
 | BLASTX の複数形式 | `report_batches`：`-subject` と `-db` が同じ batch loop を通る。1 回の検索で全形式を書き、`for_batch` の引数は全形式の和（`ReportedAsks::or`） | CLI の `run_inner` は 1 形式で、ライブラリは 1 回の検索で全形式を書く |
 | HSP の subject | `FormatObserver::database_subjects`（`ReportedSubject`：OID、`saccver`、長さ）。`HspRecord::s_idx` は database の順序 ID（`gnl\|BL_ORD_ID\|n` の n） | engine の `Hit::s_idx` は報告の rank で、バッチごとに意味が変わる。ID は表形式の報告が拒否するときも検索を失敗させない（`library_subject`） |
 | `-parse_deflines` | `read_inputs(&search, query, b"")`。query の id のスコープは各 program が batch を切る所で作る（`query_batch::QueryScopes`、線 RG の Q1c） | NCBI は batch ごとにスコープを空にする（outfmt 5 と `-subject` は空にしない）。データベースの配列は報告する batch のスコープに query の id を尋ねるだけ |
-| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。`-parse_deflines` で最初の語に範囲のある record は、archive と search strategy に NCBI と同じ Seq-hist alignment とともに書く（読み手がその record に印を付け、保持した defline から読む。line RG-XT U11 で拒否をやめた）。弱い id の family（version の有無、accession の有無）の 2 つの subject record は archive の読み手と同じく読み、outfmt 11 以外を求める検索で拒否する（`check_subject_id_families`）。この拒否は記録を検索する全入口（`run`、`run_to_file`、`run_collect`、`run_batches`）が `api::run::check_inputs` で形式とともに行う。後の reader error（後の subject、`read_inputs` では query）があるとそちらを先に返す（CLI は形式の読み手がこの拒否を先に出す。どちらも exit 1、文が違う） | 読むときに形式が分からない。archive は defline をそのまま書く |
+| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。`-parse_deflines` で最初の語に範囲のある record は、archive と search strategy に NCBI と同じ Seq-hist alignment とともに書く（読み手がその record に印を付け、保持した defline から読む。line RG-XT U11 で拒否をやめた）。弱い id の family（version の有無、accession の有無）の subject record は、どの形式の検索でも NCBI の読み手と同じく読んで検索する（線 DBID の s7v。それまでは outfmt 11 以外を求める検索で拒否した）。一方に題が無い組だけは、NCBI が題を作る形式（outfmt 0〜5、13〜16、18）の出力で拒否する（`query_batch::SubjectFinds::resolve`、CLI と同じ場所） | 読むときに形式が分からない。archive は defline をそのまま書く |
 | BLASTN のバッチ | `QueryBatchSizes::of_database`：全体の文字数（リストがあっても全体）で `CBatchSizeMixer` を始める | `run_in_pool` と同じ値 |
 | archive | `ReportOutputs::finish_archive`：失敗と、どの archive にも載らなかったメッセージの error archive を CLI と同じく書く | `PrintErrorArchive` |
 
@@ -546,7 +546,7 @@ binding は API が持つものを Python の形にするだけで、engine の�
 |---|---|
 | 名前 | package と library crate が `losat`（`use losat::api`、依存の key は `losat = { path = ".../LOSAT" }`）。directory `LOSAT/`、実行ファイル `losat`、製品名、`LOSAT_*` の変数、release の archive の名前（`LOSAT-<版>-<triple>`）と SBOM の名前は変えない |
 | 名前を照合する検査 | adapter の `engine_boundary.rs`、pylosat の `test_boundary.py`、`check_fp_contract.py`（demangle した symbol 名は crate 名で始まる）が新しい名前を読む。古い名前のままだと、前の 2 つは何も見ずに通り、最後の 1 つは失敗する |
-| reactor の file | ABI v1 の WASI reactor（cdylib）の build 物は `release/losat.wasm` で、WASI の command と同じ名前。command を作る WASI の build はみな `--bin losat` を付ける（付けないと Cargo が両方を同じ path に置き、"output filename collision" の警告で片方が上書きされる）。`build_wasi_artifacts.py` が公開する名前（`losat-<kind>.wasm`）は変わらない。gbdraw Web の build 手順は `LOSAT.wasm` を写すので、gbdraw が LOSAT を更新するときに直す |
+| reactor の file | ABI v1 の WASI reactor（cdylib）の build 物は `release/losat.wasm` で、WASI の command と同じ名前。command を作る WASI の build はみな `--bin losat` を付ける（付けないと Cargo が両方を同じ path に置き、"output filename collision" の警告で片方が上書きされる）。`build_wasi_artifacts.py` が公開する名前（`losat-<kind>.wasm`）は変わらない。gbdraw Web の build 手順は `LOSAT.wasm` を写すので、gbdraw が LOSAT を更新するときに直す（2026-12-29 から library の crate は rlib だけ: reactor は `python3 LOSAT/tests/build_wasi_artifacts.py --kind serial-reactor …` で作る） |
 | 版の道具 | v0.2.0 の contract・workflow・`prepare_release_candidate_v020.py` は同じ commit の crate 名に従う（`losat-0.2.0.crate`、crate の root は contract の file 名から）。v0.1.0 の道具は v0.1.0 の commit を作るので `LOSAT-0.1.0.crate` のまま |
 | メタデータ | `[package.metadata.docs.rs]`（Linux x86-64、既定 feature）、死んだ `exclude` の `/matrix` を削除、`rust-version` はそのまま。crate 名のためだけだった `[lints.rust] non_snake_case = "allow"` を削除（隠していた 1 件、分割代入の局所名を直した） |
 | 確認（2026-11-13） | `cargo publish --dry-run --locked` 成功：659 file、25.7 MiB、圧縮 6.3 MiB（6,571,648 B、crates.io の上限 10 MB の内）。`cargo doc --no-deps` の crate の頁は module `api` だけ。release の binary は dev と出力・help の文字が同じ（`.text` は fat LTO の symbol 名の違いで +512 B、関数 5 つの大きさが違う）。`cargo publish --dry-run` の段は最初の公開（版 0.3.0、保守者）の release workflow に置く。v0.2.0 の workflow には足さない（v0.2.0 は crates.io に出さない） |

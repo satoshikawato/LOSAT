@@ -19,7 +19,7 @@
 //!   held database's searches share: one `Search`), and never by a search; or read from the
 //!   files at first use and the same for every later read (`lookup_files`, `lookup_isams`,
 //!   `mask_algorithms`, `included_length`, `parsed_seqids`, `taxdb`, the volumes' lazily opened
-//!   files): `seqtype`, `volumes`, `volume_ranges`, `num_oids`, `title`, `date`, `num_seqs`,
+//!   files): `seqtype`, `volumes`, `volume_ranges`, `num_oids`, `title`, `num_seqs`,
 //!   `counts`, `stats_num_seqs`, `stats_total_length`, `printed_num_seqs`, `printed_total_length`,
 //!   `volume_set_length`, `included_length`, `alias_totals`, `all_bits_shape`, `list_applied`,
 //!   `alias_scanned`, `alias_range`, `oid_list_error`, `oid_list_fails_scan`, `listed_tree`,
@@ -35,20 +35,19 @@
 //!   of those records (the room for the files counts from it before that, at the opening): where
 //!   that read failed, the next one resolves the names and reads their files again, as a fresh
 //!   opening's.
-//! - Search state ([`SearchState`]): written while a search runs, read by the same search
-//!   later (message-once flags of NCBI's run, the models of its caches, the lines of the
-//!   formatter's opening of the names), or set by each search for itself (`reports_show_gis`,
-//!   `mt_stop_at_negative`, `formatter_keeps_scope`). One is a mark of each volume: whether a
-//!   read of its headers failed (`Volume::header_read_failed`), by which the writer of a failed
-//!   search knows that NCBI had built its OID list. Their values right after the opening are
-//!   taken once ([`SeqDb::search_state`]) and given back before each later search
+//! - Search state ([`SearchState`]): written while a search runs, read by the same search later
+//!   (message-once flags of NCBI's run, the models of its caches, the lines of the formatter's
+//!   opening of the names), or set by each search for itself (`reports_show_gis`,
+//!   `reads_tax_names`, `mt_stop_at_negative`, `formatter_keeps_scope`). One is a mark of each
+//!   volume: whether a read of its headers failed (`Volume::header_read_failed`), by which the
+//!   writer of a failed search knows that NCBI had built its OID list. Their values right after the
+//!   opening are taken once ([`SeqDb::search_state`]) and given back before each later search
 //!   ([`SeqDb::begin_search`]), so each search starts from the opening's values. A later query
 //!   batch of the run of the searches before (`api::run_batches`) differs on purpose: NCBI's
-//!   process reads all its batches through one `CSeqDB`, so what a batch posted or read stays
-//!   (the warning of a UTF8String title, 803.10, once per process; the caches of header records
-//!   and of released blobs, which decide the title posts, 803.7; the lines of the alias files' id
-//!   lists, once per build of the OID list), and only what each search sets for itself starts
-//!   again.
+//!   process reads all its batches through one `CSeqDB`, so what a batch posted or read stays (the
+//!   warning of a UTF8String title, 803.10, once per process; the caches of header records and of
+//!   released blobs, which decide the title posts, 803.7; the lines of the alias files' id lists,
+//!   once per build of the OID list), and only what each search sets for itself starts again.
 //!
 //! The opening's own writes (the list's and the alias files' warnings and `cerr` lines) are
 //! kept with their kinds and written again where a later search would open the database
@@ -65,10 +64,10 @@
 //! header and column files (`Volume::seq`, `hdr`, `columns`: the files' bytes, opened at first
 //! use; a failed open is tried again, not kept), the ISAM and LMDB lookups and the masks' files
 //! (`lookup_files`, `lookup_isams`, `mask_algorithms`; the lookups' caches of one read are the
-//! reader's, not the database's). BLASTP's block checks of the titles (LOSAT_X_BPQBLOCK,
-//! `x_titles_allow_blocks` and its siblings) read the database again for each search and keep
-//! nothing; what their reads note (the UTF-8 posts, the title caches' models) is search state
-//! above. The answers of the reads at the formatter (`common::database::FormatterReads`: whether
+//! reader's, not the database's). BLASTP's blocks of queries (LOSAT_X_BPQBLOCK) hand the search
+//! state on from block to block within one search, and a return to a block's start or to the
+//! search's (`SeqDb::restore_reads`, `SeqDb::restart_run`) goes back to what this search began with,
+//! a later batch's too. The answers of the reads at the formatter (`common::database::FormatterReads`: whether
 //! the database has parsed Seq-ids, its statistics) are kept by the program's database type and are
 //! the same for every search; an error is not kept, so a later search meets it again.
 
@@ -83,12 +82,13 @@ pub(crate) struct SearchState {
     alias_cerr_taken: bool,
     name_cerr: Vec<Vec<u8>>,
     reports_show_gis: bool,
+    reads_tax_names: bool,
     utf8_run: super::Utf8RunState,
     scope_utf8: bool,
     scope_utf8_held: bool,
     mt_stop_at_negative: bool,
     replaced_titles: bool,
-    unmodelled_prefetch: bool,
+    other_given: bool,
     formatter_keeps_scope: bool,
 }
 
@@ -103,7 +103,6 @@ impl SeqDb {
             volume_ranges: _,
             num_oids: _,
             title: _,
-            date: _,
             num_seqs: _,
             counts: _,
             stats_num_seqs: _,
@@ -131,6 +130,7 @@ impl SeqDb {
             search_path: _,
             taxdb: _,
             reports_show_gis,
+            reads_tax_names,
             positive_list: _,
             list_taxids: _,
             list_gis: _,
@@ -147,17 +147,23 @@ impl SeqDb {
             scope_utf8_held,
             mt_stop_at_negative,
             replaced_titles,
+            other_given,
+            version_reads,
             title_caches,
-            unmodelled_prefetch,
             formatter_keeps_scope,
         } = self;
         // The models of NCBI's caches are made by a search's reads of a reported title
-        // (`SeqDb::note_replaced_title`) or its noted loads (`SeqDb::note_prefetch`) only, never
-        // by the opening.
+        // (`SeqDb::note_replaced_title`) or its batches' loads (`SeqDb::prefetch_blobs`) only, and
+        // the versions that the lookups compared are noted by its reported subjects
+        // (`SeqDb::note_version_reads`), never by the opening.
         debug_assert!(title_caches
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_none());
+        debug_assert!(version_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty());
         SearchState {
             oid_list_set_up: oid_list_set_up.bits(),
             failed_header_volumes: (volumes.iter().enumerate())
@@ -170,12 +176,13 @@ impl SeqDb {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
             reports_show_gis: *reports_show_gis,
+            reads_tax_names: *reads_tax_names,
             utf8_run: self.utf8_run_state(),
             scope_utf8: scope_utf8.load(Relaxed),
             scope_utf8_held: scope_utf8_held.load(Relaxed),
             mt_stop_at_negative: *mt_stop_at_negative,
             replaced_titles: replaced_titles.load(Relaxed),
-            unmodelled_prefetch: unmodelled_prefetch.load(Relaxed),
+            other_given: other_given.load(Relaxed),
             formatter_keeps_scope: *formatter_keeps_scope,
         }
     }
@@ -200,16 +207,18 @@ impl SeqDb {
             alias_cerr_taken,
             name_cerr,
             reports_show_gis,
+            reads_tax_names,
             utf8_run,
             scope_utf8,
             scope_utf8_held,
             mt_stop_at_negative,
             replaced_titles,
-            unmodelled_prefetch,
+            other_given,
             formatter_keeps_scope,
         } = state;
         // What each search sets for itself.
         self.reports_show_gis = *reports_show_gis;
+        self.reads_tax_names = *reads_tax_names;
         self.mt_stop_at_negative = *mt_stop_at_negative;
         self.formatter_keeps_scope = *formatter_keeps_scope;
         // The lines of the formatter's opening of the names, which its read makes again
@@ -237,8 +246,11 @@ impl SeqDb {
             .title_caches
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        self.unmodelled_prefetch
-            .store(*unmodelled_prefetch, Relaxed);
+        self.other_given.store(*other_given, Relaxed);
+        self.version_reads
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 }
 

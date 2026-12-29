@@ -193,7 +193,7 @@ fn ungapped_word_cutoff_is_the_smallest_of_the_gap_trigger_and_the_hit_cutoff() 
     let context = |is_valid| QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 302],
+        aa_seq: vec![0; 302].into(),
         aa_seq_nomask: None,
         aa_len: 300,
         orig_len: 300,
@@ -243,7 +243,7 @@ fn ungapped_blastp_word_cutoff_is_41_for_the_cases_subject_lengths() {
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 302],
+        aa_seq: vec![0; 302].into(),
         aa_seq_nomask: None,
         aa_len: 300,
         orig_len: 300,
@@ -320,7 +320,7 @@ fn context_block_is_the_gapped_block_or_the_contexts_own() {
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 12],
+        aa_seq: vec![0; 12].into(),
         aa_seq_nomask: None,
         aa_len: 10,
         orig_len: 10,
@@ -916,7 +916,8 @@ fn make_poly_a_query_frame() -> QueryFrame {
             ncbistdaa::A,
             ncbistdaa::A,
             0,
-        ],
+        ]
+        .into(),
         aa_seq_nomask: None,
         aa_len: 6,
         orig_len: 6,
@@ -932,7 +933,7 @@ fn make_query_frame_with_residues(residues: &[u8]) -> QueryFrame {
     aa_seq.push(0);
     QueryFrame {
         frame: 1,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len(),
@@ -1046,7 +1047,7 @@ fn make_query_context(q_idx: u32, frame_base: i32) -> QueryContext {
     QueryContext {
         q_idx,
         frame: 1,
-        aa_seq: vec![0, 1, 2, 3, 0],
+        aa_seq: vec![0, 1, 2, 3, 0].into(),
         aa_seq_nomask: None,
         aa_len: 3,
         orig_len: 3,
@@ -2975,15 +2976,15 @@ fn a_negative_window_is_refused_by_psiblast_and_rpsblast_only() {
     }
 }
 
-// EXPERIMENT (LOSAT_X_BPQBLOCK): a database search without the Gumbel block (`-searchsp`,
-// `OLD_FSC`) keeps its block plan where the setup counts its sequences, and has none where the
-// count is 0 (`call_setup::setup_count_refused`): that search refuses in the call of all
-// queries, after the reports of the batches before its first searched one (review E of line RG
-// D1a-4, N3; line RG item bp-SF1; the bytes are the rows' `db.ak.bp.rej.nseq0.oldfsc.blocks` and
-// `db.ak.bp.nseq0.ssp.allx.7`). Thirty queries of 3,000
+// EXPERIMENT (LOSAT_X_BPQBLOCK): a database search keeps its block plan with or without the
+// Gumbel block (`-searchsp`, `OLD_FSC`) whatever the setup counts, 0 included
+// (`common::database::setup_count_refused`): that refusal comes in the first block that holds a
+// valid query, after the reports of the blocks before, as in the call of all queries (review E of
+// line RG D1a-4, N3; line RG item bp-SF1; the bytes are the rows'
+// `db.ak.bp.rej.nseq0.oldfsc.blocks` and `db.ak.bp.nseq0.ssp.allx.7`). Thirty queries of 3,000
 // letters, three batches, more than one block of the built-in 50,000 letters.
 #[test]
-fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
+fn x_query_block_plan_is_kept_without_the_gumbel_block_and_for_a_count_of_0() {
     let records = x_block_test_records(&[3000; 30]);
     let input = seq_range::QueryInput::whole(&records);
     let batches = crate::blastinput::query_batch::read_query_batches(
@@ -3033,10 +3034,8 @@ fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
     };
     for args in [&searchsp, &old_fsc, &gumbel] {
         assert!(plan(args, &counts).is_some_and(|blocks| blocks > 1));
+        assert!(plan(args, &counts_0).is_some_and(|blocks| blocks > 1));
     }
-    assert_eq!(plan(&searchsp, &counts_0), None);
-    assert_eq!(plan(&old_fsc, &counts_0), None);
-    assert!(plan(&gumbel, &counts_0).is_some_and(|blocks| blocks > 1));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276 (cited at
@@ -3050,7 +3049,7 @@ fn search_space_overflow_names_the_batch_of_its_first_overflowing_context() {
     let context = |q_idx| QueryContext {
         q_idx,
         frame: 0,
-        aa_seq: vec![0; 12],
+        aa_seq: vec![0; 12].into(),
         aa_seq_nomask: None,
         aa_len: 10,
         orig_len: 10,
@@ -4125,29 +4124,10 @@ fn two_batch_hit_lists() -> Vec<Option<BlastpHitList>> {
     ]
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
-// Line WPUB, review 12 B3 (`PRE_FETCH_SEQS_LIMIT=1 blastp -db psort_h2 -outfmt 1`): a row of a
-// query-anchored section holds the HSPs of every subject that is its Bioseq, so the letters of the
-// subject whose row it is are read as far as every HSP of the lists that show it, not to the end of
-// its own HSPs, where the row wrote gaps for the others' letters. The other formats read no
-// further than the subject's own HSPs.
-#[test]
-fn a_holders_letters_reach_the_end_of_the_other_subjects_hsps_in_its_row() {
-    let hit_lists = two_batch_hit_lists();
-    let ends = |lists: &[Option<BlastpHitList>], anchored| {
-        let lists = std::iter::once(lists);
-        report_prep::HeldLetters::holder_ends([5, 2].into_iter(), lists, anchored)
-    };
-    assert_eq!(ends(&hit_lists, true), [(2, (7, 7)), (5, (3, 4))]);
-    assert_eq!(ends(&hit_lists, false), [(2, (7, 0)), (5, (3, 0))]);
-    // A list without the subject is not its rows'.
-    assert_eq!(ends(&hit_lists[1..], true), [(2, (7, 7)), (5, (0, 0))]);
-}
-
 // A holder's record that the reports of some query batches only write for a subject (line DBID
 // hlb step 2b-2, `report_prep::HeldLetters::batch_pairs`) is read by the pair of each query of
 // those batches whose list reports the subject, with the holder's letters up to the end of that
-// pair's HSPs, and of its list's for a query-anchored report; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
+// pair's HSPs; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
 // description's record of its pair and leaves the found queries' alone.
 #[test]
 fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
@@ -4159,14 +4139,14 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     let (letters, records) = report_prep::HeldLetters::batch_pairs(
         &hit_lists,
         (&scoped, &scope_reports),
-        true,
-        |rank, ordinal, ends| {
-            reads.push((rank, ordinal, ends));
-            Ok(encode_protein_sequence(&vec![b'A'; ends.0]))
+        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
+        |rank, ordinal, end| {
+            reads.push((rank, ordinal, end));
+            Ok(encode_protein_sequence(&vec![b'A'; end]))
         },
     )
     .unwrap();
-    assert_eq!(reads, [(2, 0, (6, 6)), (2, 0, (7, 7)), (5, 1, (3, 4))]);
+    assert_eq!(reads, [(2, 0, 6), (2, 0, 7), (5, 1, 3)]);
     let pairs = letters
         .iter()
         .map(|(pair, letters)| (*pair, letters.aa_len))
@@ -4210,6 +4190,34 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+// A query-anchored section shows the subjects of one Bioseq in one row, whose letters are those of
+// one of them (line WQA item D63-sh1, H2 of review r8 of #2271; line WPUB, review 12 B3,
+// `PRE_FETCH_SEQS_LIMIT=1 blastp -db psort_h2 -outfmt 1`): a holder's letters reach as far as the
+// HSPs of every subject that shows its Bioseq, the holder's own among them, not to the end of one
+// subject's HSPs, where the row wrote gaps for the others' letters.
+#[test]
+fn a_holders_letters_reach_the_hsps_of_every_subject_of_its_bioseq() {
+    let hit_lists = two_batch_hit_lists();
+    // Subjects 2 and 5 of ordinal ids 12 and 15: the holder of each, and the end of its letters in
+    // the reports of query 0 (to residues 4 and 3) and of all (to residues 7 and 3).
+    let own = [10, 11, 12, 13, 14, 15];
+    let ends = |held: &[(usize, u32)], queries: std::ops::Range<usize>| {
+        let reads = report_prep::BioseqReads::new(&own, None, held.iter().copied());
+        let ends = reads.ends(std::iter::once(&hit_lists[queries]));
+        let ends = ends.into_iter().map(|((_, ordinal), end)| (ordinal, end));
+        ends.collect::<Vec<_>>()
+    };
+    // Another sequence for each: each to its own subject's end.
+    assert_eq!(ends(&[(2, 1), (5, 0)], 0..4), [(0, 3), (1, 7)]);
+    // One sequence for both.
+    assert_eq!(ends(&[(2, 1), (5, 1)], 0..4), [(1, 7)]);
+    assert_eq!(ends(&[(2, 1), (5, 1)], 0..1), [(1, 4)]);
+    // Subject 2's sequence for subject 5.
+    assert_eq!(ends(&[(5, 12)], 0..4), [(12, 7)]);
+    assert_eq!(ends(&[], 0..4), []);
+}
+
 // The tables read the record and length of a holder that the reports of some query batches only
 // write for a subject (line DBID hlb step 2c, `report_prep::HeldLetters::batch_holder`) by the
 // pair of each query of those batches whose list reports the subject, and a found query's pair
@@ -4226,8 +4234,8 @@ fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
     let pairs = report_prep::HeldLetters::batch_pairs(
         &hit_lists,
         (&scoped, &scope_reports),
-        true,
-        |_, _, (own, _)| Ok(encode_protein_sequence(&vec![b'A'; own])),
+        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
+        |_, _, end| Ok(encode_protein_sequence(&vec![b'A'; end])),
     )
     .unwrap();
     // A found query's pair (0, 2) and a description's record of the pair (3, 2).
@@ -4670,16 +4678,22 @@ fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds(
         moved_lengths: None,
         scope_next: None,
         before_prefetch: prefetch == DomainPrefetch::None,
+        batch_last: true,
         db_walk: None,
         prefetch,
+        db_read: None,
     };
+    assert!(reports.results_prefetched());
     reports.domain_results = Some(section(DomainPrefetch::Batch(2)));
     assert_eq!(reports.batch_seq_aligns(|| 1), 2);
+    assert!(reports.results_prefetched());
     for limit in [None, Some(1), Some(i32::MAX)] {
         assert_eq!(reports.prefetch_limit(limit), limit);
     }
     reports.domain_results = Some(section(DomainPrefetch::None));
     assert_eq!(reports.batch_seq_aligns(|| 1), 1);
+    // NCBI reads no `PRE_FETCH_SEQS_LIMIT` for it (`refuse_prefetch_environment`).
+    assert!(!reports.results_prefetched());
     for limit in [None, Some(1), Some(i32::MAX)] {
         assert_eq!(reports.prefetch_limit(limit), Some(0));
     }
@@ -4710,8 +4724,10 @@ fn a_call_whose_formats_read_no_subject_resolves_them_only_where_its_own_limit_p
         moved_lengths: None,
         scope_next: None,
         before_prefetch: true,
+        batch_last: true,
         db_walk: None,
         prefetch: DomainPrefetch::None,
+        db_read: None,
     });
     assert!(!resolves(reports.prefetch_limit(None)));
     assert!(!resolves(reports.prefetch_limit(Some(1))));

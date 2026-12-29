@@ -18,7 +18,8 @@
 //! `open_gives_the_errors_of_parse` (`x_dbidxread_tests.rs`). The form follows those tests and
 //! `damaged_files_never_panic` (`tax_sqlite.rs`); the generator is the xorshift of
 //! `isam_tests.rs`. The generator, the damage and the temporary directory are shared with
-//! `seqid_taxid_damaged_tests.rs`.
+//! `seqid_taxid_damaged_tests.rs`, the generator and the damage with the tests of the ASN.1 readers
+//! (`report/serial/asn_types/damaged_asn_tests.rs`).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -36,12 +37,12 @@ fn fixture_dir() -> PathBuf {
 }
 
 /// Marsaglia's xorshift64, as in `isam_tests.rs`.
-pub(super) struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
     /// A generator seeded from the bytes of `name`: the v4 and v5 fixtures have files of the
     /// same bytes and the same length of name, which then get different damage.
-    pub(super) fn seeded(name: &str) -> Self {
+    pub(crate) fn seeded(name: &str) -> Self {
         let seed = name.bytes().fold(0x5eed_0000_0000_0001u64, |seed, byte| {
             seed.rotate_left(7) ^ u64::from(byte)
         });
@@ -84,7 +85,7 @@ pub(super) fn name(dir: &Path, stem: &str) -> String {
 
 /// How a seeded round damages a file.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Damage {
+pub(crate) enum Damage {
     /// The file cut to a length drawn below its length.
     Cut,
     /// One to four bits flipped anywhere.
@@ -156,14 +157,14 @@ fn damage(orig: &[u8], rng: &mut Rng, round: usize) -> (Damage, Vec<u8>) {
 }
 
 /// A damaged copy of a target file.
-pub(super) struct Case {
+pub(crate) struct Case {
     /// `None` for a cut of the intact file, else the seeded round and its damage.
-    pub(super) round: Option<(usize, Damage)>,
-    pub(super) bytes: Vec<u8>,
+    pub(crate) round: Option<(usize, Damage)>,
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl Case {
-    pub(super) fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self.round {
             None => format!("cut to {} bytes", self.bytes.len()),
             Some((round, kind)) => format!("round {round} ({kind:?})"),
@@ -174,22 +175,28 @@ impl Case {
 /// The cases of a target file: every cut length of a small file and a spread of them for a
 /// larger one, then `ROUNDS` seeded rounds of damage.
 pub(super) fn cases(orig: &[u8], rng: &mut Rng) -> Vec<Case> {
-    let step = orig.len().div_ceil(256).max(1);
-    let mut cases: Vec<Case> = (0..orig.len())
-        .step_by(step)
-        .map(|cut| Case {
-            round: None,
-            bytes: orig[..cut].to_vec(),
-        })
-        .collect();
-    for round in 0..ROUNDS {
+    cases_of(orig, rng, 256, ROUNDS).collect()
+}
+
+/// [`cases`] with at most `cuts` cut lengths and `rounds` seeded rounds, each made when it is taken.
+pub(crate) fn cases_of<'a>(
+    orig: &'a [u8],
+    rng: &'a mut Rng,
+    cuts: usize,
+    rounds: usize,
+) -> impl Iterator<Item = Case> + 'a {
+    let step = orig.len().div_ceil(cuts).max(1);
+    let cuts = (0..orig.len()).step_by(step).map(|cut| Case {
+        round: None,
+        bytes: orig[..cut].to_vec(),
+    });
+    cuts.chain((0..rounds).map(|round| {
         let (kind, bytes) = damage(orig, rng, round);
-        cases.push(Case {
+        Case {
             round: Some((round, kind)),
             bytes,
-        });
-    }
-    cases
+        }
+    }))
 }
 
 /// Damages each file of `targets` (in turn, the others intact) of the databases `stems`, and

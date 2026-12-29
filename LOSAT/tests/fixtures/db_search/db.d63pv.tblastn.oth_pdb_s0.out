@@ -1,0 +1,60 @@
+PSITBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/d63pv/pdb.fna).
+           2 sequences; 1,920 total letters
+
+
+
+Query= Query_1 psq1 query one
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC_A record one                                                     275     8e-96
+
+
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.481    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0420    0.140     1.90     42.6     43.6 
+
+Effective search space used: 165888
+
+
+  Database: User specified sequence set (Input: tests/db_search/d63pv/pdb.fna).
+    Posted date:  Unknown
+  Number of letters in database: 1,920
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

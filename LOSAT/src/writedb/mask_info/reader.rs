@@ -656,7 +656,7 @@ impl MaskFileReader {
     }
 
     /// The reader of a file whose bytes are `data`; `path` is only used in messages.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub(crate) fn from_bytes(path: &Path, data: Vec<u8>) -> Result<Self, MaskFileError> {
         Self::from_reader(path, Box::new(std::io::Cursor::new(data)))
     }

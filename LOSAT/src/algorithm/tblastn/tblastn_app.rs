@@ -20,7 +20,7 @@ use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::QueryBatches;
+use crate::blastinput::query_batch::{QueryBatches, ScopeQueries};
 use crate::blastinput::seq_range::QueryInput;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::archive::requests::RunRequests;
@@ -954,6 +954,10 @@ fn open_search_database(
                 &mut *outputs.diagnostics,
                 args.archive.as_ref(),
             )?
+            .reading_tax_names(
+                crate::algorithm::common::database::TaxNameReads::NONE
+                    .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,
@@ -1774,7 +1778,8 @@ pub(super) fn write_first_batch_prologs(
         Some(_) => 0,
         None => subject_letters.lengths().map(|length| length as i64).sum(),
     };
-    for format in outputs.formats.iter_mut() {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    for (index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -1814,7 +1819,11 @@ pub(super) fn write_first_batch_prologs(
                     &spec,
                     taxdb_found,
                     &mut format.sink,
-                    &mut *outputs.diagnostics,
+                    &mut crate::api::local_blast::run_part_stderr(
+                        (&mut outputs.later_warnings, index, later_search),
+                        Some(index) == first,
+                        &mut *outputs.diagnostics,
+                    ),
                 )?;
             }
         } else if let Some(kind) = super::stage_e_report::xml2_kind(format.outfmt) {
@@ -1959,6 +1968,57 @@ fn scope_of_batch(
     crate::blastinput::query_batch::index_of_shown_records(&input_records[input])
 }
 
+/// [`scope_of_batch`] of the batch of `batches` with the searched queries `span`, as its titles
+/// (`CallReads::titles`) and, where it stops, its prefetch (`shared::PrefetchQueries`) ask it;
+/// `xml`: a format keeps the scope (outfmt 5).
+fn scope_of_searched(
+    batches: &[crate::blastinput::seq_range::RangedBatch],
+    span: &std::ops::Range<usize>,
+    (pssm, input_records): (
+        Option<&crate::algorithm::pssm_search::PsiSearch>,
+        &[FastaRecord],
+    ),
+    xml: bool,
+) -> crate::seqid::relation::QueryIndex {
+    let input = input_of_searched(batches, span);
+    let xml_end = xml.then_some(input.end);
+    scope_of_batch(pssm, input_records, input, xml_end)
+}
+
+/// The input records of the batch of `batches` with the searched queries `span`.
+fn input_of_searched(
+    batches: &[crate::blastinput::seq_range::RangedBatch],
+    span: &std::ops::Range<usize>,
+) -> std::ops::Range<usize> {
+    batches
+        .iter()
+        .find(|batch| batch.searched == *span)
+        .map_or(0..0, |batch| batch.input.clone())
+}
+
+/// [`scope_of_searched`] as the loads of the batch's titles ask it, where the run's scopes do not
+/// hold it (`ScopeQueries::of_scopes`): in outfmt 5 the run's index `grown`, which takes each batch
+/// once.
+fn loads_scope_of_searched<'g>(
+    batches: &[crate::blastinput::seq_range::RangedBatch],
+    span: &std::ops::Range<usize>,
+    (pssm, input_records): (
+        Option<&crate::algorithm::pssm_search::PsiSearch>,
+        &[FastaRecord],
+    ),
+    (xml, grown): (bool, &'g crate::blastinput::query_batch::GrownScope),
+) -> crate::blastinput::query_batch::ScopeQueries<'g> {
+    match pssm {
+        Some(_) => crate::blastinput::query_batch::ScopeQueries::of_batch(scope_of_searched(
+            batches,
+            span,
+            (pssm, input_records),
+            xml,
+        )),
+        None => grown.of_batch(xml, input_records, input_of_searched(batches, span)),
+    }
+}
+
 /// `-subject` under `-parse_deflines`: the records that NCBI's scope finds as a query with other
 /// contents (`resolve_subject_finds`), which the reports of the batches check
 /// (`SubjectFound::check`; line RG-XT item X7-6).
@@ -1994,10 +2054,12 @@ impl SubjectFound {
     /// run (`search`) stops at the batch, as the read's refusal of the record did: after the
     /// reports of the batches before, with the batch's reader messages. Each format of `outputs`
     /// is judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h): it
-    /// fails the call or the format alone.
+    /// fails the call or the format alone. Before them, a record whose refusal waits for a later
+    /// batch (`SubjectFinds::deferred_refusal`; `input_end`: the end of the batch's input records)
+    /// stops the run for every format.
     fn check(
         &self,
-        range: std::ops::Range<usize>,
+        (range, input_end): (std::ops::Range<usize>, usize),
         queries: &[FastaRecord],
         batch_results: &[super::stage_d_results::KappaResultHitList],
         (scopes, outputs, query_range): (
@@ -2014,6 +2076,21 @@ impl SubjectFound {
         let Some(scopes) = scopes.as_ref() else {
             return Ok(());
         };
+        let archive = outputs.formats.iter().any(|format| {
+            !format.refusal.refused() && super::stage_e_report::format_number(format.outfmt) == 11
+        });
+        let reported = batch_results.iter().flat_map(|hitlist| {
+            hitlist
+                .lists()
+                .iter()
+                .filter_map(|list| u32::try_from(list.oid).ok())
+        });
+        if let Some(refusal) = self
+            .finds
+            .deferred_refusal(input_end, archive, reported, "TBLASTN")
+        {
+            return Err(refusal);
+        }
         let ranged = query_range.is_some();
         // The archive's finds are those that `resolve_subject_finds` decided, which this check does
         // not judge again (it knows the queries from the batch's on, `SeenRun::known`): a run whose
@@ -2104,11 +2181,11 @@ impl SubjectFound {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 /// The `-subject` records `subjects` of a run under `-parse_deflines` that NCBI's scope finds as a
 /// query of the run's input records `input` with other contents
-/// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where no read
-/// met such a record (`IdScope::differs`, an ordinary run), no batch is searched or no record is
+/// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where the
+/// reads give it nothing to judge (`IdScope::resolves`, an ordinary run), no batch is searched or no record is
 /// found. The `-subject` scope is the run's (`QueryScopeSpan::Run`), and the run reads its queries
-/// before it searches: a refused find stops the run at the batch of its found query
-/// (`QueryBatches::resolve_run_finds`).
+/// before it searches: a refused find stops the run at the batch of its found query, or of the
+/// later query with the record's id (`QueryBatches::resolve_run_finds`).
 #[cold]
 #[inline(never)]
 fn resolve_subject_finds(
@@ -2118,7 +2195,7 @@ fn resolve_subject_finds(
     outputs: &mut ReportOutputs<'_>,
     batches: &mut QueryBatches,
 ) -> Option<SubjectFound> {
-    let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
+    let scope = args.id_scope.as_deref().filter(|scope| scope.resolves())?;
     let formats =
         super::stage_e_report::found_formats(outputs.formats.iter().map(|format| format.outfmt));
     let writers = super::stage_e_report::subject_found_writers(&formats);
@@ -2854,17 +2931,19 @@ fn search(
     };
     // The outfmt 0 to 4 prolog and outfmt 20's line of the field names, before the first batch is
     // read and its request written (`write_first_batch_prologs`), as in every program.
-    write_first_batch_prologs(
-        outputs,
-        subject_path.map(|path| path.as_path()),
-        subjects.len(),
-        subject_letters,
-        pairwise_database.as_ref(),
-        args.tabular_taxdb.unwrap_or(false),
-        program,
-        resolved.html.as_deref(),
-        true,
-    )?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_first_batch_prologs(
+            outputs,
+            subject_path.map(|path| path.as_path()),
+            subjects.len(),
+            subject_letters,
+            pairwise_database.as_ref(),
+            args.tabular_taxdb.unwrap_or(false),
+            program,
+            resolved.html.as_deref(),
+            true,
+        )
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:270-278
     // The command line's queries are read here, after the prologs: a run that ends at the prologs
     // reads none of them, as NCBI's (`QueryInputs::read`).
@@ -3149,7 +3228,9 @@ fn search(
         // the search's batches (`database::fetch_excluded`), and their reads of headers.
         // The first format, whose prefetch each batch asks, at the run's limit (`RunPrefetch`).
         let prefetch = super::database::RunPrefetch::of(&outputs.formats);
-        let reads = CallReads::of(database, prefetch, || query_input.batches(batch_size));
+        let reads = CallReads::of(database, (prefetch, resolved.gapped), || {
+            query_input.batches(batch_size)
+        });
         // Graduated 2026-10-22 (was LOSAT_X_TBNSSIDE, LOSAT_X_TBNBATCH): the batches of the
         // loop below searched ahead (`x_search_batches`), each with its range; `None` when there
         // is none. A batch whose range does not match is searched by the loop.
@@ -3223,6 +3304,22 @@ fn search(
         // The batches, made here only (review 3 of line DBID loadord, M1): the loop's and the
         // prefetch's (`batch_scope`).
         let ranged_batches = query_input.batches(batch_size);
+        let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
+            outputs.formats.iter().map(|format| format.outfmt),
+        );
+        let scope_records = (pssm.as_deref(), input_records);
+        // The query records that NCBI's scope holds for the batch of the searched queries `span`.
+        let batch_scope = |span: &std::ops::Range<usize>| {
+            scope_of_searched(&ranged_batches, span, scope_records, xml_scope)
+        };
+        let grown = Default::default();
+        let loads_scope = |span: &std::ops::Range<usize>| {
+            ScopeQueries::of_scopes(batches.query_scopes.as_ref(), span.start, || {
+                loads_scope_of_searched(&ranged_batches, span, scope_records, (xml_scope, &grown))
+            })
+        };
+        let title_scope: super::database::TitleScope<'_> =
+            (args.parse_deflines || pssm.is_some(), &loads_scope);
         for (range, batch_input) in ranged_batches
             .iter()
             .map(|batch| (batch.searched.clone(), batch.input.clone()))
@@ -3363,7 +3460,7 @@ fn search(
             )?;
             // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
             if let Some(error) = match database {
-                Some(_) => reads.titles(&mut batch_results, &range, &mut titles),
+                Some(_) => reads.titles(&mut batch_results, &range, &mut titles, title_scope),
                 None => subject_remap_stop(queries, subjects, range.start, &batch_results),
             } {
                 failed = Some((range, error));
@@ -3400,7 +3497,7 @@ fn search(
             } else if let Some(found) = subject_found.as_ref() {
                 // `-subject` (`SubjectFound::check`): its refusal stops the run at this batch.
                 if let Err(error) = found.check(
-                    range.clone(),
+                    (range.clone(), batch_input.end),
                     queries,
                     &batch_results,
                     (&batches.query_scopes, &mut *outputs, &resolved.query_range),
@@ -3448,24 +3545,6 @@ fn search(
             .first()
             .map(|format| super::stage_e_report::format_number(format.outfmt));
         let first_prefetches = first_number.is_some() && prefetch.prefetches_subjects();
-        // The query records that NCBI's scope holds at the prefetch of the batch of the searched
-        // queries `span` (`shared::PrefetchQueries`, made only where the batch stops): the PSSM's
-        // query of `-in_pssm` (`PsiSearch::query_scope`), else the input records that NCBI's
-        // reader added for the batch (`RangedBatch::input`: the records that `-query_loc` drops
-        // included, numbered in the run, `FastaRecord::local_id`), and in outfmt 5, whose scope
-        // the formatter keeps (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those
-        // of the batches before.
-        let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
-            outputs.formats.iter().map(|format| format.outfmt),
-        );
-        let batch_scope = |span: &std::ops::Range<usize>| {
-            let input = ranged_batches
-                .iter()
-                .find(|batch| batch.searched == *span)
-                .map_or(0..0, |batch| batch.input.clone());
-            let xml_end = xml_scope.then_some(input.end);
-            scope_of_batch(pssm.as_deref(), input_records, input, xml_end)
-        };
         // A batch whose prefetch loads a subject whose lookup fails on a file stops the run in
         // its prefetch (`database::prefetch_stop`): as a batch that a database file failed, it is
         // not reported, nor are the batches after it; its error is made after the prefetches of
@@ -3476,13 +3555,15 @@ fn search(
             .map(|batch| batch.searched)
             .filter(|searched| !searched.is_empty() && searched.end <= results.len())
             .collect();
-        let mut prefetch_stop = if let Some(database) = database.filter(|_| first_prefetches) {
+        let stopping = prefetch.stopping();
+        let asks_stop = first_number.is_some() && stopping.prefetches_subjects();
+        let mut prefetch_stop = if let Some(database) = database.filter(|_| asks_stop) {
             super::database::prefetch_stop(
                 &database.db,
                 &titles,
                 &results,
                 &spans,
-                (prefetch, resolved.gapped, pssm.is_some()),
+                (stopping, resolved.gapped, pssm.is_some()),
                 &batch_scope,
             )
             .filter(|(span, _)| {
@@ -3493,6 +3574,7 @@ fn search(
         } else {
             None
         };
+        prefetch.refuse_later_stop(database, prefetch_stop.as_ref())?;
         if let Some((span, _)) = &prefetch_stop {
             failed = Some((
                 span.clone(),
@@ -3764,7 +3846,8 @@ fn search(
                         // or fails at a subject whose lookup throws on the id (the one answer,
                         // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts
                         // (below), then the texts of the reads of the loads that it did not make
-                        // (review 1 of line DBID pf7, H1).
+                        // (line DBID pf7, H1). The first format prefetches
+                        // (`first_prefetches`), as all that read do: the walk's batches are its own.
                         let one_by_one = reported.prefetch.loads_one_by_one(span.start) && reports;
                         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                         // A batch without Seq-aligns prefetches no sequence.

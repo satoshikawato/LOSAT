@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pdb5",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pdb",
+  "number-of-letters": 320,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-26T09:40:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49817,
+  "bytes-to-cache": 419,
+  "files": [
+    "pdb5.pdb",
+    "pdb5.phr",
+    "pdb5.pin",
+    "pdb5.pog",
+    "pdb5.pos",
+    "pdb5.pot",
+    "pdb5.psq",
+    "pdb5.ptf",
+    "pdb5.pto"
+  ]
+}

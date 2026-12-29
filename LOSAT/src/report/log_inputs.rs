@@ -139,12 +139,16 @@ pub(crate) struct Supplied<'a> {
     /// `ImportRun::reads`), whose bytes the call holds in place of the file of
     /// `-import_search_strategy`.
     pub(crate) strategy: Option<&'a StrategyReads>,
+    /// The `-outfmt` values of the call's reports, which its words do not hold; empty for the
+    /// command line, and for a call that writes no report.
+    pub(crate) formats: &'a [&'a str],
 }
 
 impl RunInputs {
     /// What the run's reading of its databases reads of NCBI's taxonomy name database, the most of
     /// each one's (`DbUse::database_taxonomy`): `databases` with the run's use, each named
-    /// database with its own (not `deltablast`'s domain database, `-filtering_db`'s index alone),
+    /// database with its own (`-filtering_db` and `deltablast`'s domain database read none, but the
+    /// domain database of `-show_domain_hits` what the run's reads, `DbUse::opened_by`),
     /// and the databases that the run's walk of a directory finds with the walk's use
     /// (`DbUse::walked`: `blastdbcheck -dir` checks each as its `-db`); each one where its reading
     /// reaches a sequence, as `reached` says (line WQA D35, WQA DECISIONS 198): of `databases`,
@@ -541,7 +545,7 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         // The run's use reads the options that the run reads (line WQA D35: a run that ends before
         // its reader looks for no taxonomy file).
         let (run_use, lookups) = db_use(program, words);
-        inputs.db_use = run_use;
+        inputs.db_use = run_use.of_call_formats(supplied.formats);
         match program {
             "windowmasker" => collect_windowmasker_inputs(words, &mut inputs),
             "makeblastdb" => collect_makeblastdb_inputs(words, &mut inputs),
@@ -563,7 +567,15 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
             inputs.entry_batch = args.os_value("entry_batch").map(OsStr::to_os_string);
             inputs.entry = args.os_value("entry").map(OsStr::to_os_string);
         }
-        inputs.db_use = lookups.noted(inputs.db_use, inputs.taxonomy_database(None));
+        let database = inputs.taxonomy_database(None);
+        inputs.db_use = lookups.noted(inputs.db_use, database);
+        for format in supplied.formats {
+            let report = ReportLookups {
+                program,
+                outfmt: Some(OsStr::new(format)),
+            };
+            inputs.db_use = report.noted(inputs.db_use, database);
+        }
     }
     inputs.reading = Some(reading);
     inputs
@@ -2199,7 +2211,7 @@ fn parse_ncbi_bool(value: &OsStr) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn push_file(out: &mut Vec<PathBuf>, path: PathBuf) {
+fn push_file(out: &mut Vec<PathBuf>, path: PathBuf) {
     if !path.as_os_str().is_empty() && !out.contains(&path) {
         out.push(path);
     }

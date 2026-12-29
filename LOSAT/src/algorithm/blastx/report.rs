@@ -66,7 +66,7 @@ pub(crate) fn query_endpoints(length: usize, frame: i8, start: i32, end: i32) ->
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
 // This is Seq-align construction, after runtime search/pruning and e-value
 pub(super) fn has_seqalign(hsp: &Hsp, gapped: bool) -> bool {
-    !gapped || hsp.hsp.score != 0
+    !gapped || crate::core::blast_hits::has_seqalign(hsp.hsp.score)
 }
 
 /// Whether the hit list `list` has an HSP that the reports show (`has_seqalign`), so that
@@ -1163,18 +1163,12 @@ fn write_pairwise(
             },
             |q_idx| {
                 Ok(crate::report::pairwise::blastp_described_subjects(
-                    view.report_sort(options.report_sort()),
+                    (view.report_sort(options.report_sort()), false),
                     None,
                     options.num_descriptions as usize,
                     q_idx,
                     hits,
-                    |previous, s_idx| {
-                        crate::report::db_subject::rank_joins_in_hit(
-                            records_parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    },
+                    crate::report::db_subject::rank_search_joins(records_parsed),
                 ))
             },
             records_parsed,
@@ -1186,18 +1180,12 @@ fn write_pairwise(
         let (parsed, finds) = (reported.parsed(), reported.reported_finds());
         let described = |q_idx: usize| {
             Ok(crate::report::pairwise::blastp_described_subjects(
-                view.report_sort(options.report_sort()),
+                (view.report_sort(options.report_sort()), false),
                 None,
                 options.num_descriptions as usize,
                 q_idx,
                 hits,
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(
-                        parsed,
-                        previous as usize,
-                        s_idx as usize,
-                    )
-                },
+                crate::report::db_subject::rank_search_joins(parsed),
             ))
         };
         // Asked only where a sequence has a description line that LOSAT refuses.

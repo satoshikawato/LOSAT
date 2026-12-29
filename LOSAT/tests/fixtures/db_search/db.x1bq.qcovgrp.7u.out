@@ -1,0 +1,28 @@
+# BLASTN 2.17.0+
+# Query: P0
+# Database: tests/db_search/x1bq/qcovgrp_a tests/db_search/x1bq/qcovgrp_b
+# Fields: query id, subject id, % query coverage per uniq subject
+# 1 hits found
+P0	sdup	100
+# BLASTN 2.17.0+
+# Query: P1
+# Database: tests/db_search/x1bq/qcovgrp_a tests/db_search/x1bq/qcovgrp_b
+# Fields: query id, subject id, % query coverage per uniq subject
+# 1 hits found
+P1	sdup	100
+# BLASTN 2.17.0+
+# Query: X
+# Database: tests/db_search/x1bq/qcovgrp_a tests/db_search/x1bq/qcovgrp_b
+# Fields: query id, subject id, % query coverage per uniq subject
+# 2 hits found
+X	sdup	100
+X	sdup	100
+# BLASTN 2.17.0+
+# Query: M
+# Database: tests/db_search/x1bq/qcovgrp_a tests/db_search/x1bq/qcovgrp_b
+# 0 hits found
+# BLASTN 2.17.0+
+# Query: Y
+# Database: tests/db_search/x1bq/qcovgrp_a tests/db_search/x1bq/qcovgrp_b
+# 0 hits found
+# BLAST processed 5 queries

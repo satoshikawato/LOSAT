@@ -92,7 +92,7 @@ fn outfmt_2_hsps(
     let pattern = PatternRow {
         from,
         to,
-        subject_matches: false,
+        subject_matches: &|_| false,
     };
     let query_length = query_start as usize + QUERY.len();
     let data = prepare_rows(&map, 60, query_length, rows, &pattern).expect("the rows");

@@ -465,12 +465,11 @@ pub struct BlastpArgs {
     // line, whose records are the whole input.
     pub first_query_ordinal: usize,
     /// Whether these records are one query batch of a run (`api::run_batches`), which a later
-    /// batch may follow: the search notes what its prefetch loads for it (`SeqDb::note_prefetch`).
-    /// No argument of the command line sets this, as no later call of its run asks: BLASTP reads
-    /// all its titles in one call, or in the calls of the block search, which takes no database
-    /// with a title that posts (`database::x_titles_allow_blocks` and its siblings), and the search
-    /// again of the batches before a failed one starts the models of NCBI's caches again
-    /// (`BlastpDatabase::restart_taxonomy`).
+    /// batch may follow: the search notes what its prefetch loads for it (`SeqDb::prefetch_blobs`),
+    /// as a block of the block search before the last does (`BlastpReports::last_call`). No
+    /// argument of the command line sets this, as no later call asks where its run reads all its
+    /// titles in one call, and the search again of the batches before a failed one starts the
+    /// models of NCBI's caches again (`BlastpDatabase::restart_taxonomy`).
     pub(crate) one_query_batch: bool,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
@@ -903,8 +902,11 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
-    /// Program name for LOSAT's refusal messages: `"DELTABLAST"` during `deltablast`'s domain
-    /// search (`RpsSearch::domain_search`), otherwise `self.app.name()`.
+    /// Program name for LOSAT's refusal messages, the program the user ran: `"DELTABLAST"` in
+    /// `deltablast`'s domain search (`RpsSearch::domain_search`, an rpsblast call) and in the
+    /// domain sections of `-show_domain_hits`, which report its arguments
+    /// (`DeltaRun::domain_reports`), otherwise `self.app.name()`. A call's refusals take their
+    /// word from here.
     pub(crate) fn program_name(&self) -> &'static str {
         self.rps_search
             .as_deref()

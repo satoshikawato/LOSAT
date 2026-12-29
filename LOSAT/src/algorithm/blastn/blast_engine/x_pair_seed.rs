@@ -124,6 +124,8 @@ pub(super) struct Inputs<'a> {
     pub(super) small_na_word: bool,
     pub(super) diagnostics: bool,
     pub(super) one_subject_owner: bool,
+    /// `ScanBatch::ranges_can_step_back` (LOSAT_X_DCLATEST's maps need ranges that ascend).
+    pub(super) ranges_can_step_back: bool,
     pub(super) timing: Option<&'a BlastnTiming>,
     /// The looks at the call's signal, one for each strip or piece.
     pub(super) stop: Stop<'a>,
@@ -1717,6 +1719,7 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         window: h.window,
         max_level: h.max_level.clone(),
         x_last: h.x_last.clone(),
+        x_memo_left: h.x_memo_left,
         #[cfg(debug_assertions)]
         x_last_fresh: h.x_last_fresh,
     }

@@ -141,10 +141,10 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
     // the branch-free loop (decided once per table).
     let x_scan_bf = crate::algorithm::tblastx::x_scan_bf::x_scan_bf_choice(lookup);
 
-    // EXPERIMENT (PAIRPAR), dispatch point 1 (per batch): the gates, the exactness guards (the
-    // first one only without LOSAT_X_TBXBAND) and the cost rule, then one lookup table per query
-    // context (each backbone chain filtered to the context, order kept). None (a gate, a guard
-    // or the cost rule) keeps the reference loop for every subject of the batch.
+    // EXPERIMENT (PAIRPAR), dispatch point 1 (per batch): the gates and the exactness guards (the
+    // first one only without LOSAT_X_TBXBAND), then one lookup table per query context (each
+    // backbone chain filtered to the context, order kept). None (a gate or a guard) keeps the
+    // reference loop for every subject of the batch.
     //
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-63
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:337-344
@@ -170,9 +170,8 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
             chunk_switches: use_serial_scan_chunks || use_parallel_chunks,
             // PAIRLUT: the groups built at dispatch point 0.
             lut: x_pair_lut_batch,
-            // LOSAT_X_PAIRPARGATE: the thread count and threshold dispatch point 0 decided with.
+            // The thread count dispatch point 0 decided with.
             threads: parallel_pool.threads(),
-            threshold: crate::core::blast_util::ncbi_int4_from_double(args.word_threshold()),
             sc,
         })
     };
@@ -181,7 +180,8 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
         crate::algorithm::tblastx::x_scan_bf::x_reach_scan_bf(x_scan_bf);
     }
     // EXPERIMENT (LOSAT_X_TBXBOARD): every batch of a search with a board (2+ threads) uses it: its
-    // units (the unit path), link groups, frame merges and chain sorts go on the search's board
+    // units (the unit path), link groups, frame merges, chain sorts and the windows of the
+    // subjects' frames (LOSAT_X_TBXFRAMEPAR) go on the search's board
     // (tblastx/x_work_board.rs). Several subjects run in TBXNEXT's loop (the other subject loop
     // waits in the pool); one subject runs on this thread and its units bring their own helpers.
     let x_board_batch = x_board
@@ -190,7 +190,12 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
                 && !use_serial_scan_chunks
                 && (subjects.count() == 1 || x_subject_next::on())
         })
-        .map(|board| (board, board.batch(subjects.count())));
+        .map(|board| {
+            (
+                board,
+                board.batch(subjects.count(), parallel_pool.threads()),
+            )
+        });
     Ok(ScanTables {
         diag_array_size,
         diag_mask,
@@ -227,7 +232,7 @@ pub(super) struct SeedBatch<S: TbxScore> {
     pub(super) tbx_sent: bool,
 }
 
-/// The board's slots of the batch's subjects, closed when the batch has no unit path; the holders
+/// The board's batch, closed when the batch has no unit path; the holders
 /// of the seed release, which take `lookup` and the unit path; the size the workers' diagonal
 /// tables are made with; and whether the extensions take the walks the sentinels stop
 /// (LOSAT_X_TBXUNGAPSENT).
@@ -248,15 +253,13 @@ pub(super) fn seed_batch<S: TbxScore>(
         sc,
         extension_debug_enabled,
     } = inputs;
-    // A batch without the unit path puts no units on the board: its subjects' slots are closed
+    // A batch without the unit path puts no units on the board: its subjects are closed
     // now, so the subject loop's threads without a subject return at once (`XBoard::help`).
     if let Some((_, batch)) = x_board_batch
         .as_ref()
         .filter(|_| x_pair_par_batch.is_none())
     {
-        for s in 0..subjects.count() {
-            batch.close_without_units(s);
-        }
+        batch.close_all();
     }
     if crate::algorithm::tblastx::x_work_board::on() {
         crate::utils::xreach::x_reach!("LOSAT_X_TBXBOARD", x_board_batch.is_some());

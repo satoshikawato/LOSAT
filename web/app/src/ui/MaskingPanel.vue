@@ -7,7 +7,9 @@
 // validateTool's refusals in place, and the collapsible "<Tool> options" with every other option of
 // `-xmlhelp`, "Files of the run" and "Additional options".
 import { computed, ref, watch } from 'vue';
+import type { EngineDownloads } from '../application/engine-downloads';
 import type { MaskingDraft } from '../application/masking-draft';
+import type { Store } from '../application/store';
 import { changedMaskingOptionsCount, toolValidationSummary } from '../domain/tool-argv';
 import {
   MASKING_TOOLS,
@@ -26,9 +28,15 @@ import ParameterForm from './ParameterForm.vue';
 import ToolFastaInputs from './ToolFastaInputs.vue';
 import ToolRunBar from './ToolRunBar.vue';
 import ToolRunFiles from './ToolRunFiles.vue';
+import { useEngineWait } from './useEngineWait';
 import { useStore } from './useStore';
 
-const props = defineProps<{ draft: MaskingDraft }>();
+const props = defineProps<{
+  draft: MaskingDraft;
+  /** Whether the tab is shown: the tool panels stay in the page, hidden, while another tab is (AppView). */
+  shown?: boolean;
+  engineDownloads?: Store<EngineDownloads>;
+}>();
 
 const emit = defineEmits<{ submitted: [runId: string] }>();
 
@@ -39,6 +47,8 @@ const describeState = computed(() => {
   if (state.value.description !== undefined) return 'ready';
   return state.value.descriptionError === undefined ? 'loading' : 'failed';
 });
+/** What the form waits for of the engine, in the row of Run LOSAT that was pressed last, where its message goes. */
+const engineWait = useEngineWait('tool', props, () => describeState.value === 'loading');
 
 const summary = computed(() => maskingToolSummary(state.value.tool, state.value.description));
 const label = computed(() => toolLabel(state.value.tool));
@@ -163,6 +173,7 @@ announceMessages(() => state.value.message);
       :command-words="commandWords"
       :takes-value="takesValue"
       command-test-id="ms-command"
+      :engine-wait="messageBelow ? undefined : engineWait"
       @run="submit('top')"
     />
 
@@ -214,6 +225,7 @@ announceMessages(() => state.value.message);
           button-test-id="ms-run-losat-bottom"
           :command-words="commandWords"
           :takes-value="takesValue"
+          :engine-wait="messageBelow ? engineWait : undefined"
           @run="submit('bottom')"
         />
         <p v-if="state.message && messageBelow" class="error" data-testid="ms-message">{{ state.message.text }}</p>

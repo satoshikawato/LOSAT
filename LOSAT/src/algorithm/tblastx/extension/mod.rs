@@ -27,11 +27,12 @@ pub(crate) use two_hit::extend_hit_two_hit_fitting;
 pub(crate) use two_hit::extend_hit_two_hit_outside;
 pub(crate) use two_hit::extend_hit_two_hit_with;
 // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): the walks the sentinels stop, and the checks that choose them.
-pub(crate) use two_hit::extend_hit_two_hit_sent;
+pub(crate) use two_hit::{extend_hit_two_hit_sent, extend_hit_two_hit_sent_refused};
 pub(crate) use x_two_hit_fast::{
     matrix_walk_table, sent_contexts as x_tbx_sent_contexts, sent_frame as x_tbx_sent_frame,
     sent_subject as x_tbx_sent_subject, two_hit_in, two_hit_in2, two_hit_in4, two_hit_sent_in,
-    MatrixWalkTable, TwoHit,
+    two_hit_sent_walks, x_blosum62_sent_keys, x_sent_x_drop, x_two_hit_from, MatrixWalkTable,
+    TwoHit, XSentFrame,
 };
 // Diagnostic (LOSAT_X_STATS): the cells of one extension (tblastx/x_unit_probe.rs).
 pub(crate) use two_hit::x_two_hit_cells;

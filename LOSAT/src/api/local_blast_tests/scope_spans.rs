@@ -6,8 +6,8 @@
 //! batch's scope gives their queries' warnings to their receivers.
 
 use super::support::{
-    assert_later_receivers_as_alone, search_called, search_called_on, search_refusing,
-    search_refusing_posts, TempFasta,
+    assert_later_receivers_as_alone, assert_receivers_as_alone, search_called, search_called_on,
+    search_refusing, search_refusing_posts, TempFasta,
 };
 use crate::api::local_blast::{FormatObserver, HspIndex};
 use crate::lib_child_support;
@@ -252,10 +252,9 @@ fn the_later_search_gives_its_formats_query_warnings_to_their_receivers() {
 // string at line N`): here the first query's, which the archive's request holds. In a call of
 // outfmt 5 (its own), 11 and 6 whose second batch repeats an earlier batch's query
 // (`BATCH_SIZE=1`, each program's `dup2` rows), the archive is the first format of the later search:
-// what its run alone posts beside outfmt 5's run alone reaches the call, in the archive's receiver
-// (`later_search`, line WUX D-42-2) or, without receivers, in the call's diagnostics, as in the
-// call's one search before line RG-XT item X7-2h V1 (review RV-V1 finding 1); the later search's
-// diagnostics were dropped.
+// what its run alone posts beside outfmt 5's run alone is in the archive's receiver
+// (`later_search`, line WUX D-42-2) or, without receivers, nowhere: the call's diagnostics are
+// outfmt 5's run alone's (`OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`).
 #[test]
 fn the_archive_of_the_later_search_posts_as_alone() {
     let test = "the_archive_of_the_later_search_posts_as_alone";
@@ -301,18 +300,20 @@ fn the_archive_of_the_later_search_posts_as_alone() {
             for line in xml_posts.split_inclusive(|&byte| byte == b'\n') {
                 assert!(holds(&called.posts, line), "{program}: outfmt 5's posts");
             }
-            for line in beside.split_inclusive(|&byte| byte == b'\n') {
-                assert!(
-                    holds(&called.posts, line) || holds(&later[1], line),
-                    "{program} ({receives}): the archive's post {:?} reaches the call: {}",
-                    String::from_utf8_lossy(line),
-                    String::from_utf8_lossy(&called.posts)
+            if !receives {
+                assert_eq!(
+                    String::from_utf8_lossy(&called.posts),
+                    String::from_utf8_lossy(&xml_posts),
+                    "{program}: the diagnostics of a call without receivers"
                 );
+                continue;
+            }
+            for line in beside.split_inclusive(|&byte| byte == b'\n') {
                 // Line WUX's receivers of the archive's posts (#2072, D-42-2): the archive, a
                 // later format of the call at the later search's first place too, gives them to
                 // its receiver (`local_blast::later_receivers`, `later_search`).
                 assert!(
-                    !receives || holds(&later[1], line),
+                    holds(&later[1], line),
                     "{program}: the archive's post {:?} in its receiver: {}",
                     String::from_utf8_lossy(line),
                     String::from_utf8_lossy(&later[1])
@@ -349,8 +350,10 @@ fn the_later_search_gives_its_first_formats_own_lines_to_its_receiver() {
         let query = fasta.0.display().to_string();
         let argv = argv_of(program, db, &query);
         let (six, seven) = ("6 qseqid sscinames", "7 qseqid sscinames");
+        let twenty = "20 qseqid sscinames";
         for (formats, own) in [
             (["5", six, seven, "11"], &b"axonomy"[..]),
+            (["5", twenty, seven, "11"], b"axonomy"),
             (["5", "11", six, "0"], b"Bad char"),
         ] {
             let later = assert_later_receivers_as_alone(&argv, &formats);
@@ -367,21 +370,26 @@ fn the_later_search_gives_its_first_formats_own_lines_to_its_receiver() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
 // The formatter that a format's prolog (outfmt 20) or epilog (outfmt 7) makes warns of a taxonomy
 // database that is not there, as each query's does: a line of that format's run alone, which its
-// receiver holds at any place among BLASTX's formats (it went to the diagnostics from the first
-// format and nowhere from a later one; line WQA's walk F2, 2026-12-27).
+// receiver holds at any place among the call's formats (BLASTX's went to the diagnostics from the
+// first format and nowhere from a later one: line WQA's walk F2, 2026-12-27; the other programs'
+// outfmt 20 wrote its prolog's to the diagnostics at any place: line PSIR, 2026-12-29).
 #[test]
-fn blastxs_receivers_hold_the_warnings_of_prologs_and_epilogs() {
+fn the_receivers_hold_the_warnings_of_prologs_and_epilogs() {
     let (six, seven) = ("6 qseqid sscinames", "7 qseqid sscinames");
     let twenty = "20 qseqid sscinames";
-    let (program, db, query) = DUP2[2];
-    let query = format!("tests/db_search/q1c/{query}");
-    let argv = ["losat", program, "-db", db, "-query", &query];
-    for formats in [
-        [seven, six, twenty],
-        [twenty, six, seven],
-        ["0", twenty, seven],
-    ] {
-        assert_later_receivers_as_alone(&argv, &formats);
+    for (program, db, query) in DUP2 {
+        let query = format!("tests/db_search/q1c/{query}");
+        let argv = ["losat", program, "-db", db, "-query", &query];
+        for formats in [
+            [seven, six, twenty],
+            [twenty, six, seven],
+            ["0", twenty, seven],
+            // The archive saves no prolog's warning: its bytes are its run alone's.
+            [twenty, six, "11"],
+            [six, twenty, "11"],
+        ] {
+            assert_later_receivers_as_alone(&argv, &formats);
+        }
     }
 }
 
@@ -1540,6 +1548,140 @@ fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {
     }
 }
 
+// No NCBI counterpart (NCBI opens its database once a run): a search in blocks of one query
+// (`LOSAT_X_BPQBLOCK`) of the database that the call's searches before have read (`api::held`), as
+// `api::run` makes for formats of two hit list sizes, writes the bytes, the posts and the error of
+// a search that opens the database itself. What the blocks keep from block to block starts again
+// with each search (`seqdb::held`, `BlastpDatabase::begin_own_fields`): the released header blobs,
+// which decide the title posts (803.7), and the warning of a UTF8String title once a run (803.10);
+// also after a search that fails in a later block (the prefetch of `f3` and of `u4`, after the
+// report of `g1`).
+#[test]
+fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
+    use crate::api::held::HeldDatabases;
+    let test = "a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening";
+    let sides = super::support::temp_path("held_blocks");
+    let vars = [
+        ("BATCH_SIZE", "1"),
+        ("LOSAT_X_BPQBLOCK", "1"),
+        ("LOSAT_X_REACH", sides.to_str().unwrap()),
+    ];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        std::fs::remove_dir_all(&sides).unwrap();
+        return;
+    }
+    let g: &[u8] =
+        b"MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLH\
+        MSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
+    let f: &[u8] =
+        b"MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSAL\
+        SDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR";
+    let u: &[u8] =
+        b"CFNKPDIMGHQNASQQWTCNQRLIYDMMFPYWDRQCFYQAWTSMSRYIFVGNPAVKTCVRKVRHFYKVALDRGMIWIRNMTAKSW\
+        PLQKGQCMQENRSRSYGRATHGHCDEIENFTTYIL";
+    let fails = TempFasta::new("held_blocks_fails.faa", &[("g1", g), ("f3", f), ("u4", u)]);
+    let last_fails = TempFasta::new("held_blocks_last_fails.faa", &[("g1", g), ("u4", u)]);
+    let ends = TempFasta::new("held_blocks_ends.faa", &[("g1", g), ("g2", g)]);
+    let hd = queries_of("tests/db_search/t5/hd_q.faa", 1).swap_remove(1);
+    let utf8 = TempFasta::new(
+        "held_blocks_utf8.faa",
+        &[("h1", hd.seq()), ("h2", hd.seq())],
+    );
+    let [fails, last_fails, ends, utf8] =
+        [&fails, &last_fails, &ends, &utf8].map(|file| file.0.to_str().unwrap());
+    let keep = "tests/db_search/tchar/tc_qkeep.faa";
+    let three =
+        "tests/db_search/multidb/pa tests/db_search/ids/noacc_v5 tests/db_search/t5/pdo5_same";
+    // (the database, the searches of the call: the queries, the format, whether the search ends
+    // well, a text that it posts)
+    type Search<'a> = (&'a str, &'a str, bool, &'a str);
+    let cases: [(&str, &[Search<'_>]); 3] = [
+        (
+            "tests/db_search/tchar/tc_big_p",
+            &[
+                (keep, "6", true, "(803.7)"),
+                (keep, "0", true, "(803.7)"),
+                (keep, "5", true, "(803.7)"),
+                (keep, "6", true, "(803.7)"),
+            ],
+        ),
+        (
+            three,
+            &[
+                (ends, "6", true, ""),
+                (fails, "6", false, ""),
+                (last_fails, "6", false, ""),
+                (ends, "0", true, ""),
+                (fails, "0", false, ""),
+            ],
+        ),
+        (
+            "tests/db_search/t5/phd_utf8",
+            &[
+                (utf8, "6", true, "(803.10)"),
+                (utf8, "0", true, "(803.10)"),
+                (utf8, "6", true, "(803.10)"),
+            ],
+        ),
+    ];
+    for (db, calls) in cases {
+        let search = |databases: &mut HeldDatabases, (query, outfmt, ..): Search<'_>| {
+            let argv = [
+                "losat", "blastp", "-db", db, "-query", query, "-evalue", "1e-10", "-outfmt",
+                outfmt,
+            ];
+            search_called_on(
+                databases,
+                &argv,
+                &[(outfmt, false)],
+                false,
+                None,
+                None,
+                false,
+            )
+        };
+        let mut held = HeldDatabases::default();
+        let mut opened = 0;
+        for (place, &call) in calls.iter().enumerate() {
+            let (query, outfmt, ends_well, text) = call;
+            let what = format!("search {place}, {query} outfmt {outfmt}");
+            let fresh = search(&mut HeldDatabases::default(), call);
+            assert_eq!(
+                fresh.result.is_ok(),
+                ends_well,
+                "{what}: {:?}",
+                fresh.result
+            );
+            assert!(!fresh.sinks[0].is_empty(), "{what}: a report");
+            let mut later = None;
+            opened += openings(|| later = Some(search(&mut held, call)))[0];
+            let later = later.unwrap();
+            assert_eq!(later.result, fresh.result, "{what}: the end");
+            assert_eq!(
+                String::from_utf8_lossy(&later.posts),
+                String::from_utf8_lossy(&fresh.posts),
+                "{what}: the posts"
+            );
+            assert!(later.sinks == fresh.sinks, "{what}: the report");
+            assert!(
+                String::from_utf8_lossy(&fresh.posts).contains(text),
+                "{what}: posts {text}"
+            );
+        }
+        assert_eq!(opened, 1, "{db}: one opening for the searches of the call");
+    }
+    // Every search ran in blocks (`x_query_blocks::x_reach_block_search`).
+    crate::utils::xreach::write_report();
+    let sides = std::env::var_os("LOSAT_X_REACH").unwrap();
+    let report = std::fs::read_dir(sides).unwrap().next();
+    let report = std::fs::read_to_string(report.unwrap().unwrap().path()).unwrap();
+    let row = report
+        .lines()
+        .find(|row| row.starts_with("LOSAT_X_BPQBLOCK\t"))
+        .expect("the switch's row");
+    assert!(row.starts_with("LOSAT_X_BPQBLOCK\t1\t0\t"), "{row}");
+}
+
 // A database restricted by a list of Seq-ids or taxids, or with a database mask, is restricted
 // once, at the opening that the batches of a call read (`seqdb::held`), and each batch searches it
 // restricted: the records, the statistics and the diagnostics (the list's warnings, once) are those
@@ -1796,6 +1938,49 @@ fn the_format_groups_of_a_call_read_one_taxonomy_database() {
     };
     let opened = [count(&["5"]), count(&["11"]), count(&["5", "11"])];
     assert_eq!(opened, [1; 3], "outfmt 5, 11, both");
+}
+
+// Two searches apart of one held database of which outfmt 5's alone looks its subjects' names up
+// (`TaxNameReads::of_format`; the archive's does not): two queries of one id in two batches. Outfmt
+// 5 after the archive writes the text of the damaged taxonomy database to its receiver, as its run
+// alone, so the later search asks for the files again (`TaxdbRun::set_reads_tax_names`). Red where
+// it keeps the archive's answer: the receiver is empty. The archive after outfmt 5 has no line.
+#[test]
+fn a_later_search_looks_names_up_by_its_own_formats() {
+    let test = "a_later_search_looks_names_up_by_its_own_formats";
+    let vars = [("BATCH_SIZE", "1"), ("BLASTDB", BAD_MAGIC)];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    const WRONG_MAGIC: &[u8] = b"Tax database file has wrong magic number.";
+    let db = "tests/db_search/tm_cache_ngi";
+    let letters = records_of("tests/db_search/tm_cache_ngi.fna").remove(0).1;
+    let fasta = TempFasta::new(
+        "scope_spans_names_apart.fna",
+        &[("lcl|dup2 a", &letters), ("lcl|dup2 b", &letters)],
+    );
+    let query = fasta.0.display().to_string();
+    let argv = argv_of("blastn", db, &query);
+    for formats in [["11", "5"], ["5", "11"]] {
+        let mut opened = [0; 2];
+        let searched = searches(|| {
+            opened = openings(|| {
+                let marked = [(formats[0], false), (formats[1], true)];
+                let (result, _, refused) = search_refusing(&argv, &marked);
+                assert_eq!((result, refused), (Ok(()), vec![None; 2]), "{formats:?}");
+            });
+        });
+        assert_eq!(
+            (searched, opened[0]),
+            (2, 1),
+            "{formats:?}: two searches, one opening"
+        );
+    }
+    let received = assert_later_receivers_as_alone(&argv, &["11", "5"]);
+    assert!(holds(&received[1], WRONG_MAGIC), "outfmt 5's receiver");
+    let (refused, received) = assert_receivers_as_alone(&argv, &["5", "11"]);
+    assert_eq!(refused, vec![None; 2]);
+    assert!(!holds(&received[1], WRONG_MAGIC), "the archive's receiver");
 }
 
 // A run of LOSAT Web searches its format groups one after another, each with its own parse of the

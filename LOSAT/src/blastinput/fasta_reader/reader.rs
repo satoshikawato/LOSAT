@@ -1107,6 +1107,7 @@ impl<R: Read> FastaReader<R> {
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {
             ids.shared = shared;
+            ids.found = collision != Collision::None;
         }
     }
 

@@ -667,6 +667,7 @@ impl QueryScopes {
                 };
                 counted.read_as(place, (record, letters), records);
             }
+            self.note_past_records((&mut *counted, &walked.past_records), records, skipped);
             lines
         });
         if of_run {
@@ -691,6 +692,45 @@ impl QueryScopes {
             self.batch_logs.push((self.starts.len(), log));
         }
         warnings
+    }
+
+    /// Notes the records `past` of the batch `records`, by place, that NCBI reads past the end of the
+    /// `-subject` record that each is (`past_records`). The batch fails its set-up where no other
+    /// searched record has a context: it is refused.
+    fn note_past_records(
+        &mut self,
+        (counted, past): (&mut CountedBatch, &[usize]),
+        records: &[FastaRecord],
+        skipped: &[bool],
+    ) {
+        self.past_records.clear();
+        let Some(&first) = past.first() else {
+            return;
+        };
+        let has_context = |place: &usize| {
+            let meets = counted.read_of(*place).meets;
+            let read = (self.reading).read(meets, records[*place].seq().len(), !skipped[*place]);
+            matches!(
+                read,
+                Some(
+                    SetUpRead::Own { has_context: true }
+                        | SetUpRead::InFirst {
+                            has_context: true,
+                            ..
+                        }
+                )
+            )
+        };
+        let mut others = (0..records.len()).filter(|place| !past.contains(place));
+        if !others.any(|place| has_context(&place)) {
+            counted.refuse_asked(first, true, records);
+            return;
+        }
+        let best = |&place: &usize| {
+            let believed = records[place].believed()?;
+            Some((self.input_records + place, believed.best.clone()))
+        };
+        self.past_records = past.iter().filter_map(best).collect();
     }
 
     /// The forms (`id_scope::match_form`) of the `-subject` records' Seq-ids.
@@ -936,17 +976,19 @@ impl QueryScopes {
                         Answer::Untold => None,
                     };
                     // One read past the end of the record that it is has no hit, of which nothing
-                    // is shown: it is searched as itself. Alone in its batch it fails the set-up.
-                    let is_unshown = records.len() > 1
-                        && self.query_masks == QueryMasks::None
+                    // is shown: it is searched as itself.
+                    let is_unshown = self.query_masks == QueryMasks::None
                         && !asks.orders.iter().any(|order| order.shows_hitless())
                         && letters.is_some_and(|letters| {
                             let first = Some((own, letters));
                             let read = self.reading.read(Meets::Repeat { first }, length, true);
                             matches!(read, Some(SetUpRead::PastFirst { .. }))
                         });
-                    if !is_unshown {
-                        walked.untold.get_or_insert((peer.place, of_record));
+                    match is_unshown {
+                        true => walked.past_records.push(peer.place),
+                        false => {
+                            walked.untold.get_or_insert((peer.place, of_record));
+                        }
                     }
                     (Taken::Query(own), own)
                 }
@@ -1100,6 +1142,9 @@ struct Walked {
     /// The first record of the batch, by place, that the scope takes for another record than a
     /// query, or of which the log does not know what it takes; whether it takes a `-subject` record.
     untold: Option<(usize, bool)>,
+    /// The records of the batch, by place, that are read past the end of the `-subject` record that
+    /// each is, in reports that show nothing of them.
+    past_records: Vec<usize>,
     /// The first record of the batch, by place, whose masked letters have NCBI warn of a synonym
     /// that is another record than one of the batch's of its accession, into the archive.
     warned: Option<usize>,

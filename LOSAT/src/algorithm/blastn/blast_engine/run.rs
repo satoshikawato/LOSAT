@@ -9887,16 +9887,17 @@ fn report_orders(
 /// Tells the run's scopes, where they follow the reports (`QueryScopes::tell_reports`: none does in
 /// an ordinary run), what those of the batch from its searched query `start` ask, whose hit lists
 /// are `hit_lists` and whose lengths `lengths`: NCBI reads the later batches by it. The warnings
-/// that its scope writes meanwhile. `titles`: the definition lines of the database sequences.
+/// that its scope writes meanwhile, or LOSAT's refusal of the batch. `titles`: the definition lines of
+/// the database sequences.
 fn tell_batch_reports(
     (args, source, titles): (&BlastnArgs, SubjectSource<'_>, &database::DatabaseTitles),
     scopes: &mut crate::blastinput::query_batch::QueryScopes,
     asks: Option<&crate::blastinput::query_batch::DustAsks<'_>>,
     (start, hit_lists, lengths): (usize, &[Option<BlastnHitList>], &[usize]),
-) -> Vec<u8> {
+) -> Result<Vec<u8>> {
     use crate::blastinput::query_batch::ToldLines;
     let Some(asks) = asks.filter(|_| scopes.follows_reports()) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let records = matches!(source, SubjectSource::Prepared(_));
     let mut hit_lists = std::borrow::Cow::Borrowed(hit_lists);
@@ -9966,12 +9967,12 @@ fn give_left_ids(
 /// what the batch leaves for the later ones: DUST's masks (`tell_dusted_queries`), what the reports
 /// ask (`tell_batch_reports`) and the ids that SAM's header keeps (`note_sam_names`, in `names`).
 /// The warnings that NCBI's scope writes meanwhile, or LOSAT's refusal of a query that SAM looks up
-/// as another record (`QueryScopes::refuse_named_queries`).
+/// as another record (`QueryScopes::refuse_named_queries`), or that of the reports.
 fn tell_batch_scopes(
     run: (&BlastnArgs, SubjectSource<'_>, &database::DatabaseTitles),
     (scopes, names): (
         Option<&mut crate::blastinput::query_batch::QueryScopes>,
-        &mut Vec<crate::seqid::ParsedSeqId>,
+        &mut SamNames,
     ),
     asks: Option<&crate::blastinput::query_batch::DustAsks<'_>>,
     (formats, seen): (
@@ -9985,7 +9986,7 @@ fn tell_batch_scopes(
         return Ok(Vec::new());
     };
     tell_dusted_queries(run.0, scopes, ordinals, query_masks);
-    let warnings = tell_batch_reports(run, scopes, asks, (start, hit_lists, lengths));
+    let warnings = tell_batch_reports(run, scopes, asks, (start, hit_lists, lengths))?;
     if matches!(run.1, SubjectSource::Database(_)) {
         note_sam_names(names, formats, (queries, hit_lists), (run.2, seen));
     }
@@ -10004,6 +10005,11 @@ fn tell_batch_scopes(
     Ok(warnings)
 }
 
+/// The ids that SAM's header keeps, one for each info that the handles without a version share
+/// (`seqid::mask_handle::PackedInfo`; `None`: the ids whose handles have none).
+type SamNames =
+    rustc_hash::FxHashMap<Option<crate::seqid::mask_handle::PackedInfo>, crate::seqid::ParsedSeqId>;
+
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:184-190
 /// Notes in `names` the ids that the header of the run's SAM keeps of a batch (its queries and
 /// their final hit lists, `batch`; `shown`: the database sequences and the queries found for them),
@@ -10011,7 +10017,7 @@ fn tell_batch_scopes(
 /// the id that names it, where that is an accession alone, which decides what DUST binds in a later
 /// batch (`QueryScopes::start_batch_log`).
 fn note_sam_names(
-    names: &mut Vec<crate::seqid::ParsedSeqId>,
+    names: &mut SamNames,
     output_formats: &[BlastnOutputFormat],
     (queries, hit_lists): (&[FastaRecord], &[Option<BlastnHitList>]),
     (titles, seen): (
@@ -10032,8 +10038,12 @@ fn note_sam_names(
         let alone = |text: &crate::seqid::model::TextseqId| {
             text.accession.is_some() && text.version.is_none() && text.name.is_none()
         };
-        if id.textseq().is_some_and(alone) && !names.contains(id) {
-            names.push(id.clone());
+        if let Some(form) = (id.textseq().filter(|text| alone(text)))
+            .and_then(|_| crate::seqid::scope_log::form_of(id))
+        {
+            let form = crate::seqid::mask_handle::AccessionForm::of(&form);
+            let info = form.and_then(|form| form.versionless_info());
+            names.entry(info).or_insert_with(|| id.clone());
         }
     };
     for (at, (query, list)) in queries.iter().zip(hit_lists).enumerate() {
@@ -11510,7 +11520,7 @@ fn run_in_pool(
     // What the reports ask NCBI's scope, the warnings that it wrote in those of the batch before, and
     // the ids of the batches before that SAM's header keeps for the run (`note_sam_names`).
     let orders = report_orders(&args, source, outputs);
-    let (mut asked_warnings, mut sam_names) = (Vec::new(), Vec::new());
+    let (mut asked_warnings, mut sam_names) = (Vec::new(), SamNames::default());
     let placements = subject_ranges.placements;
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything
@@ -11542,7 +11552,7 @@ fn run_in_pool(
         let loaded = |give: &mut dyn FnMut(&crate::seqid::ParsedSeqId, bool)| {
             let held = (&hit_lists[..], &batch_spans[..], &output_formats[..]);
             give_left_ids((&args, source, xml), (&titles, &query_bioseqs), held, give);
-            sam_names.iter().for_each(|id| give(id, true));
+            sam_names.values().for_each(|id| give(id, true));
         };
         let scope = (&orders[..], outputs.writes_archive(), &listing, placements);
         let dust = scope_asks(&args, source, scope, (&masks, &earlier_queries, &loaded));
@@ -11851,8 +11861,9 @@ fn run_in_pool(
                 }
             };
         }
-        macro_rules! write_refusal_warnings {
-            () => {{
+        // The run ends at the batch with `$error`, a refusal of LOSAT's, after the warnings before it.
+        macro_rules! refuse {
+            ($error:expr) => {{
                 if stream.acting() {
                     streamed_warnings[0].write(&mut *outputs.diagnostics, archive)?;
                 } else {
@@ -11860,6 +11871,7 @@ fn run_in_pool(
                         query_warnings.write(&mut *outputs.diagnostics, archive)?;
                     }
                 }
+                return Err($error);
             }};
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:279-297
@@ -12045,10 +12057,7 @@ fn run_in_pool(
                     // with their reports, which a refusal of LOSAT's in a later batch follows (the
                     // traceback's of ambiguity data that it cannot decode, `x_rpt_stream`); the off
                     // path writes no report here.
-                    Err(error) => {
-                        write_refusal_warnings!();
-                        return Err(error);
-                    }
+                    Err(error) => refuse!(error),
                 }
             }
         };
@@ -12125,10 +12134,7 @@ fn run_in_pool(
                             // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
                             // written with their reports, which the refusal follows (`x_rpt_stream`);
                             // the off path writes no report here.
-                            Err(error) => {
-                                write_refusal_warnings!();
-                                return Err(error);
-                            }
+                            Err(error) => refuse!(error),
                         };
                     fail_batch!(error);
                 }
@@ -12211,8 +12217,7 @@ fn run_in_pool(
             Err(error) => {
                 // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were written
                 // with their reports.
-                write_refusal_warnings!();
-                return Err(error);
+                refuse!(error);
             }
         };
         if let SubjectSource::Database(database) = source {
@@ -12438,8 +12443,7 @@ fn run_in_pool(
                 prefetch => prefetch_posts(&mut batch_warnings_slice!()[0], title_loads, prefetch),
             };
             if let Some(error) = prefetch_error {
-                write_refusal_warnings!();
-                return Err(error);
+                refuse!(error);
             }
             // The held refusal of a sequence found by a generated id (above), after the prefetch's
             // error or refusal and its posts: after the reports of the batches before and the
@@ -12577,10 +12581,7 @@ fn run_in_pool(
             (&batch_lengths, &batch_ordinals, &batch.query_masks),
         ) {
             Ok(warnings) => warnings,
-            Err(refusal) => {
-                write_refusal_warnings!();
-                return Err(refusal);
-            }
+            Err(refusal) => refuse!(refusal),
         };
         // NCBI's `Int4` count of the batch's successful initial extensions.
         sizes.searched(batch.good_init_extends as u32 as i32);

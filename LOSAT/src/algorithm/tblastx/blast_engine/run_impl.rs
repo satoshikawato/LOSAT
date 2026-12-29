@@ -5410,18 +5410,19 @@ fn with_scope_asks<R>(
 
 /// Tells the run's scopes, where they follow the reports (`QueryScopes::tell_reports`: none does in
 /// an ordinary run), what those of the batch of the searched queries `batch` ask, whose hits are
-/// `ordered`: NCBI reads the later batches by it. The warnings that its scope writes meanwhile.
+/// `ordered`: NCBI reads the later batches by it. The warnings that its scope writes meanwhile, or
+/// LOSAT's refusal of the batch.
 fn tell_batch_reports(
     reports: &BatchReports<'_>,
     subjects: &ShownSubjects<'_>,
     orders: &[crate::report::lookup_order::Lookups],
     batch: std::ops::Range<usize>,
     ordered: &[super::TblastxHsp],
-) -> Vec<u8> {
+) -> Result<Vec<u8>> {
     use crate::blastinput::query_batch::ToldLines;
     let mut scopes = reports.query_scopes.borrow_mut();
     let Some(scopes) = scopes.as_mut().filter(|scopes| scopes.follows_reports()) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let args = reports.args;
     let mut hits = super::super::database::subject_hsps(ordered).peekable();
@@ -5446,7 +5447,7 @@ fn tell_batch_reports(
     );
     let told = scopes.told_results(queries, database.then_some(&*titles), lines, prefetch);
     with_scope_asks(reports, subjects, orders, |asks| {
-        asks.map_or_else(Vec::new, |asks| scopes.tell_reports(asks, &[told]))
+        asks.map_or_else(|| Ok(Vec::new()), |asks| scopes.tell_reports(asks, &[told]))
     })
 }
 
@@ -5981,13 +5982,13 @@ fn run_batch_loop(
             &batch_scope,
             (batch.hits.as_slice(), prefetch_format),
         ));
-        asked_warnings = tell_batch_reports(
+        asked_warnings = refused!(tell_batch_reports(
             reports,
             &subjects.shown,
             &orders,
             start..end,
             batch.hits.as_slice(),
-        );
+        ));
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
             let ordered = batch.hits.as_slice();
             // The sequences that the batch reports, read once each where NCBI fetches them before

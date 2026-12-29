@@ -97,7 +97,7 @@ fn read_beside(
             };
             let queries = before.map(|query| (query, hits[query].to_vec()));
             let told = scopes.told_results(queries, None, lines, (None, 1));
-            warnings.extend(scopes.tell_reports(&asks, &[told]));
+            warnings.extend(scopes.tell_reports(&asks, &[told]).unwrap());
         }
         letters.extend(scopes.count_dusted(&mut count, &asks, |count, scopes| {
             let mut letters = Vec::new();

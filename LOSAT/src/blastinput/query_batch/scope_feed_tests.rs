@@ -202,7 +202,13 @@ fn read(run: &Run<'_>) -> Read {
             sorted: false,
         };
         let told = scopes.told_results(hits, (!run.subject).then_some(&headers), lines, (None, 1));
-        warnings.extend(scopes.tell_reports(&asks, &[told]));
+        match scopes.tell_reports(&asks, &[told]) {
+            Ok(asked) => warnings.extend(asked),
+            Err(refusal) => {
+                refused = Some((start..end, refusal.to_string()));
+                break;
+            }
+        }
         start = end;
     }
     if refused.is_none() {
@@ -888,27 +894,46 @@ fn the_ids_of_nine_sequences_may_push_out_those_of_one_still_held() {
 
 // NCBI reads a query whose Seq-id a report before resolved to a `-subject` record in that record's
 // letters: one past the record's end has no hit, of which the tables without comments and SAM show
-// nothing (alone in its batch it fails the set-up). The other reports show its record.
+// nothing. The other reports show its record, and one whose own letters have a hit is refused, as is
+// a batch of such queries alone, of which NCBI's set-up fails.
 #[test]
 fn a_query_past_the_end_of_the_record_that_it_is_is_searched_where_nothing_shows_it() {
-    let subjects = [titled("gb|KCW99999.1|", 70, &[])];
-    let refuses = |outfmts: &[i32], length: usize, beside: usize| {
-        let queries = [
-            titled("lcl|a", 60, &[0]),
-            titled("lcl|b", beside, &[]),
-            titled("gb|KCW99999.1|", length, &[]),
-        ];
-        let found = read(&Run {
+    let subjects = [
+        titled("gb|KCW99999.1|", 70, &[]),
+        titled("gb|KCW88888.1|", 70, &[]),
+    ];
+    let refused = |outfmts: &[i32], batch_size: u32, queries: &[Case]| {
+        let run = Run {
             outfmts,
             subject: true,
             dust: false,
-            batch_size: 60,
+            batch_size,
             range: None,
-            queries: &queries,
+            queries,
             subjects: &subjects,
-        });
-        found.refused.is_some()
+        };
+        read(&run).refused
     };
+    let first = || titled("lcl|a", 60, &[0, 1]);
+    let past = |length: usize, hits: &[u32]| titled("gb|KCW99999.1|", length, hits);
+    let refuses = |outfmts: &[i32], length: usize, beside: usize| {
+        let queries = [first(), titled("lcl|b", beside, &[]), past(length, &[])];
+        refused(outfmts, 60, &queries).is_some()
+    };
+    for hits in [&[0][..], &[1]] {
+        let queries = [first(), titled("lcl|b", 30, &[1]), past(90, hits)];
+        let (batch, text) = refused(&[6], 60, &queries).unwrap();
+        assert_eq!(batch, 1..3);
+        assert!(text.contains("have the Seq-id gb|KCW99999.1| "), "{text}");
+    }
+    let long = || titled("lcl|a", 160, &[0, 1]);
+    let other = || titled("gb|KCW88888.1|", 90, &[]);
+    for beside in [other(), titled("lcl|b", 2, &[])] {
+        let queries = [long(), past(90, &[]), beside];
+        assert_eq!(refused(&[6], 150, &queries).unwrap().0, 1..3);
+    }
+    let queries = [long(), past(90, &[]), titled("lcl|b", 3, &[]), other()];
+    assert!(refused(&[6], 150, &queries).is_none());
     for outfmts in [&[6][..], &[10], &[17], &[6, 10, 17]] {
         assert!(!refuses(outfmts, 90, 30), "{outfmts:?}");
         assert!(
@@ -951,7 +976,7 @@ fn read_untold(
 /// A program that tells the scope's log none of its reports reads the later `gb|X.1|` of an untitled
 /// `gb|X.1|KCNA` as that one, by the own keys of its ids, from the batch on that comes after its title:
 /// in outfmt 5 the next, in 13 to 16 the one after (psiblast's with a database too), in a report of
-/// the hits' titles where a `-subject` record is the query, never in a table. Every other pair of that
+/// the hits' titles alone where a `-subject` record finds the query, never in a table. Every other pair of that
 /// key is two queries: with a title on the first, another name or another tree.
 #[test]
 fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_own_keys() {
@@ -975,12 +1000,21 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
         assert_eq!(read(outfmts, &spaced), [0, 1, after, after], "{outfmts:?}");
     }
     assert_eq!(read_untold(&[15], true, &spaced, &subjects), [0, 1, 0, 0]);
-    // The record that is the first query is its hit.
-    let of_record = |outfmt| read_untold(&[outfmt], false, &pair, &[named()]);
-    assert_eq!(
-        [of_record(0), of_record(18), of_record(6)],
-        [[0, 0], [0, 0], [0, 1]]
-    );
+    // A record that the scope finds as the first query may be its hit: that query itself, or one with
+    // other letters or another name. The held documents title the query alone.
+    let of_name = |ids: &str| titled(ids, 70, &[]);
+    for record in [
+        named(),
+        of_name("gb|KCW99999.1|KCNA"),
+        of_name("gb|KCW99999.1|KCNB"),
+    ] {
+        let of_record = |outfmt| read_untold(&[outfmt], false, &pair, &[record.clone()]);
+        assert_eq!(
+            [0, 18, 6, 15].map(of_record),
+            [[0, 0], [0, 0], [0, 1], [0, 1]],
+            "{record:?}"
+        );
+    }
     // Two queries, whatever the key.
     let named_other = || titled("gb|KCW99999.1|KCNB", 50, &[]);
     for second in [named_other(), titled("ref|KCW99999.1|", 50, &[])] {
@@ -991,7 +1025,9 @@ fn a_program_that_tells_no_report_reads_the_query_after_an_untitled_one_by_its_o
     assert_eq!(read(&[5], &with_title), [0, 1]);
     // A `-subject` record made the handle of the other name before.
     let queries = two(named(), named_other());
-    assert_eq!(read_untold(&[5], false, &queries, &[named_other()]), [0, 0]);
+    for record in [named_other(), of_name("gb|KCW99999.1|KCNB")] {
+        assert_eq!(read_untold(&[5], false, &queries, &[record]), [0, 0]);
+    }
     // The first repeats a query with a title: that one's is written.
     let first = titled("gb|KCW99999.1|KCNA", 60, &[]);
     assert_eq!(read(&[5], &[first, named(), bare()]), [0, 0, 2]);

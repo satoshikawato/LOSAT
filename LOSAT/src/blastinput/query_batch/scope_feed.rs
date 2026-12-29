@@ -39,6 +39,7 @@ use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::lookup_order::{Hit, QueryResult, Reports};
 use crate::report::query_bioseq::{Described, HolderRecord};
+use crate::seqid::id_scope::subject_find_refusal;
 use crate::seqid::mask_handle::compact_handle_key_into;
 use crate::seqid::relation::FindsAtPrefetch;
 use crate::seqid::scope_log::{
@@ -497,8 +498,12 @@ impl QueryScopes {
         let Some(feed) = self.log_feed.as_deref().filter(|feed| feed.is_told()) else {
             return false;
         };
-        let resolved = |log: &ScopeLog| log.resolved_to(&form_of(id)?);
-        (self.adding.log.as_deref()).and_then(resolved) == Some(Answer::Of(Taken::Record(index)))
+        let record = Taken::Record(index);
+        let resolved = |log: &ScopeLog| {
+            let id = Some(id).filter(|_| log.holds(record))?;
+            log.resolved_to(&form_of(id)?)
+        };
+        (self.adding.log.as_deref()).and_then(resolved) == Some(Answer::Of(record))
             && !links_of(std::slice::from_ref(id))
                 .iter()
                 .any(|link| feed.apart.contains_key(link))
@@ -690,11 +695,17 @@ impl QueryScopes {
 
     /// Tells the scope's log what the reports of the batch added last asked, whose results are
     /// `told` (one after the other of its rounds): the reader of the next batch reads by it. The
-    /// warnings that NCBI's scope writes while they ask for synonyms.
-    pub(crate) fn tell_reports(&mut self, asks: &DustAsks<'_>, told: &[ToldResults]) -> Vec<u8> {
+    /// warnings that NCBI's scope writes while they ask for synonyms, or LOSAT's refusal of the batch
+    /// (`refuse_past_records`).
+    pub(crate) fn tell_reports(
+        &mut self,
+        asks: &DustAsks<'_>,
+        told: &[ToldResults],
+    ) -> anyhow::Result<Vec<u8>> {
         if !self.follows_reports() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
+        self.refuse_past_records(told)?;
         if self.defers() {
             // DUST read the batch's queries before its reports.
             self.dust_deferred(asks);
@@ -746,7 +757,24 @@ impl QueryScopes {
             }
         }
         self.adding.log = Some(log);
-        warnings
+        Ok(warnings)
+    }
+
+    /// LOSAT's refusal of a query with a hit in `told` that NCBI reads past the end of the `-subject`
+    /// record that it is (`past_records`), where it has none.
+    fn refuse_past_records(&self, told: &[ToldResults]) -> anyhow::Result<()> {
+        let mut aligned = (told.iter().flat_map(|told| &told.results)).filter(|told| told.aligned);
+        if self.past_records.is_empty() {
+            return Ok(());
+        }
+        let refused = aligned.find_map(|told| {
+            let record = self.item_of(HolderRecord::Searched(told.query));
+            (self.past_records.iter()).find(|&&(past, _)| past == record)
+        });
+        match refused {
+            Some((_, id)) => Err(subject_find_refusal(id, self.name)),
+            None => Ok(()),
+        }
     }
 
     /// The run ends: its formatter writes the held reports (`Reports::make_held`). The warnings of

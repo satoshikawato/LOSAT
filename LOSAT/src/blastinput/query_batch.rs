@@ -1109,7 +1109,7 @@ pub(crate) struct QueryScope {
 struct UntitledQueries {
     /// Whether the reports write the title of each query, and whether a later batch's result has to
     /// come before they do (`report::lookup_order::Lookups::titles_queries`); whether they write that
-    /// of each hit.
+    /// of each hit, and the queries' as hits alone.
     of_queries: Option<bool>,
     of_hits: bool,
     /// By the number of the query in the scope, a bit: whether its title is written by the batch that
@@ -1125,7 +1125,7 @@ impl UntitledQueries {
         let of_queries = (orders.iter())
             .filter_map(|order| order.titles_queries())
             .reduce(|one, other| one && other);
-        let of_hits = orders.iter().any(|order| order.titles_hits());
+        let of_hits = orders.iter().any(|order| order.titles_hits_alone());
         (of_queries.is_some() || of_hits).then(|| Self {
             of_queries,
             of_hits,
@@ -1147,8 +1147,8 @@ impl UntitledQueries {
     }
 
     /// Notes the batch of the records `records` (`QueryScopes::add_batch_records`), of which its
-    /// count read `reads` and whose first is numbered `first`. A hit is such a query where a
-    /// `-subject` record is the same one (`BelievedIds::shared`).
+    /// count read `reads` and whose first is numbered `first`. A hit may be such a query where the
+    /// scope finds it for a `-subject` record (`BelievedIds::found`).
     fn note_batch<'r>(
         &mut self,
         records: impl Iterator<Item = (Option<&'r BelievedIds>, usize, bool)>,
@@ -1167,7 +1167,7 @@ impl UntitledQueries {
             if repeats {
                 continue;
             }
-            if self.of_queries == Some(false) || self.of_hits && ids.shared.is_some() {
+            if self.of_queries == Some(false) || self.of_hits && ids.found {
                 self.mark(first + place);
             } else if self.of_queries.is_some() {
                 self.held.push(first + place);
@@ -1650,7 +1650,8 @@ impl QueryScope {
     /// Whether the reader reads a query with the ids `believed`, whose handles are `handles`, by the own
     /// keys of its ids alone: its Seq-loc id, which no query of the scope holds itself, is a synonym of
     /// the first query with its own key, whose title a report of a batch before writes
-    /// (`UntitledQueries`). One with a name is so where a `-subject` record made its handle before.
+    /// (`UntitledQueries`). One with a name is so where a `-subject` record made its handle before: it
+    /// is where one has its key, by whatever handle.
     #[cold]
     #[inline(never)]
     fn reads_by_own_keys(
@@ -1671,7 +1672,7 @@ impl QueryScope {
         };
         let is_of =
             |held: &[u8]| AccessionForm::of(held).is_some_and(|held| held.reverse_matches(&own));
-        (!own.is_named() || believed.shared.is_some())
+        (!own.is_named() || believed.found)
             && (crate::seqid::relation::OwnKeys::of(&believed.best)
                 .keys()
                 .iter())
@@ -2560,10 +2561,21 @@ impl SubjectFinds {
             // stays so.
             let kept = scopes.and_then(|scopes| scopes.record_kept(subject.alignment_id()));
             let is_itself = |id| scopes.is_some_and(|scopes| scopes.is_shown_as_itself(index, id));
+            // A record that a query repeats, which the interval cuts: the report's check decides.
+            let note_moved = |resolved: &mut Self| {
+                if moved {
+                    let id = subject.alignment_id().clone();
+                    resolved.moved.push((index, id));
+                    resolved.asks_always = true;
+                }
+            };
             if is_itself(subject.alignment_id())
                 && (subject.display_other_id())
                     .is_none_or(|id| is_itself(id) || !queries.finds_id(id))
             {
+                if let Collision::Shared(_) = scope.collision(subject.bioseq_ids(), "subject") {
+                    note_moved(&mut resolved);
+                }
                 continue;
             }
             let found = match kept {
@@ -2604,11 +2616,7 @@ impl SubjectFinds {
                 // The record repeats a query: another query that its id matches weakly may be what
                 // the first lookup took, before the repeat was read.
                 Collision::Shared(_) => {
-                    if moved {
-                        let id = subject.alignment_id().clone();
-                        resolved.moved.push((index, id));
-                        resolved.asks_always = true;
-                    }
+                    note_moved(&mut resolved);
                     // By either id: the repeat holds both.
                     let weak = found.and_then(|_| {
                         let own = queries.found_weakly(keys).map(|found| (found, true));
@@ -3101,6 +3109,10 @@ pub(crate) struct QueryScopes {
     /// another record than the one that their batch reads (`report::lookup_order::named_query`), by
     /// input record, each with that record's letters (`None`: not known); empty in every other run.
     named_queries: Vec<(usize, Option<usize>)>,
+    /// The searched queries of the batch added last that NCBI reads past the end of the `-subject`
+    /// record that each is, by input record, with their Seq-loc ids (`bind_dusted`): the search reads
+    /// them as themselves where no report shows a query without a hit (`refuse_past_records`).
+    past_records: Vec<(usize, crate::seqid::ParsedSeqId)>,
     /// What the log of the run's scope is fed with (`scope_feed::LogFeed`), once it follows the
     /// batches.
     log_feed: Option<Box<scope_feed::LogFeed>>,
@@ -4351,6 +4363,7 @@ impl QueryScopes {
             repeats: Vec::new(),
             batch_logs: Vec::new(),
             named_queries: Vec::new(),
+            past_records: Vec::new(),
             log_feed: None,
             whole_run_shares: None,
             logs_from_start: false,

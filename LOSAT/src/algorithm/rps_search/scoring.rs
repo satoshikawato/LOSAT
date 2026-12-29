@@ -32,8 +32,8 @@ impl RpsScoring {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3527-3570
     // NCBI reference (598d8ae6): c++/src/util/tables/raw_scoremat.c:157-161
     /// The scoring that `aux` names, or NCBI's errors of its score block: the matrix first (an
-    /// unknown name, whatever the costs), then the costs. A name that begins as IDENTITY loads
-    /// that matrix and has no statistics table. `Err`: LOSAT's refusals (a matrix file that
+    /// unknown name, whatever the costs), then the costs. A longer name that begins as IDENTITY
+    /// loads that matrix and has no statistics table. `Err`: LOSAT's refusals (a matrix file that
     /// `search` finds for an unknown name; IDENTITY).
     pub(crate) fn of(
         aux: &RpsAux,
@@ -49,6 +49,13 @@ impl RpsScoring {
         search: &MatrixSearch,
         program: &'static str,
     ) -> Result<std::result::Result<Self, ScoreBlockErrors>> {
+        // Whatever its costs: NCBI's set-up turns the composition-based statistics off with it.
+        if name.eq_ignore_ascii_case(b"IDENTITY") {
+            bail!(
+                "a profile database of the matrix {} is not supported by LOSAT's {program}",
+                String::from_utf8_lossy(name)
+            );
+        }
         match karlin_blk_gapped_load_from_tables(gap_open, gap_extend, name, false) {
             Ok(_) => {}
             Err(TableStatus::UnknownGapCosts) => {
@@ -79,9 +86,6 @@ impl RpsScoring {
         }
         let name = String::from_utf8_lossy(name).into_owned();
         let matrix = name.parse::<ScoringMatrix>().map_err(anyhow::Error::msg)?;
-        if matrix == ScoringMatrix::Identity {
-            bail!("a profile database of the matrix {name} is not supported by LOSAT's {program}");
-        }
         Ok(Ok(Self {
             name,
             spec: ProteinScoringSpec {

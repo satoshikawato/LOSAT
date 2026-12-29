@@ -50,6 +50,11 @@ fn an_aux_names_its_scoring_or_ncbis_errors() {
         expected.join("|")
     );
     assert_eq!(named("blosum62", (3, 3)), named("BLOSUM62", (3, 3)));
+    for costs in [(15, 2), (11, 1)] {
+        assert!(
+            RpsScoring::named(b"IDENTITY", costs, &MatrixSearch::default(), "RPSBLAST").is_err()
+        );
+    }
     assert_eq!(named("identityx", (15, 2)), named("IDENTITYX", (15, 2)));
     assert_eq!(
         text(named("IDENTITYX", (15, 2)).unwrap_err()),

@@ -1541,7 +1541,8 @@ fn add_asn_and_close(
 // the search path (`BLASTDB` or the registry), the open of a name without a
 // folder (`-out db`): NCBI finds it through that `.`, looks for its volume as
 // `/db.pin` and ends with exit status 2, while LOSAT opens it where the search
-// path found it (exception #2199, Q-DELDB-LONG2=A and Q-DELDB-LONGCFG=A). Where
+// path found it (exception #2199, Q-DELDB-LONG2=A, Q-DELDB-LONGCFG=A and
+// Q-DELDB-LONG4=A). Where
 // the search path there finds a database of the name in another folder (a
 // second one of `BLASTDB`, or one that the removal left) and the working
 // directory holds a volume of one of its names, LOSAT ends as NCBI does, with

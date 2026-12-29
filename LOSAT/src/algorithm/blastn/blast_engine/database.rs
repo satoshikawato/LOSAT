@@ -514,6 +514,12 @@ impl BlastnDatabase {
         self
     }
 
+    /// Whether the search looks its subjects' names up (`SeqDb::set_reads_tax_names`).
+    pub(super) fn reading_tax_names(mut self, reads_tax_names: bool) -> Self {
+        self.db.set_reads_tax_names(reads_tax_names);
+        self
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:96-173
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
@@ -1597,6 +1603,40 @@ where
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
+// The one-thread loop of `search_blocks_of` reads its blocks of `BLOCK_BYTES` in ordinal order and
+// stops at the first block that cannot be read or the first sequence whose length is rejected
+// (`block_subject`); the kernel itself returns no error. The parallel rounds of the same blocks
+// return the same error (the round's first in ordinal order).
+/// The error that the search of the sequences of `database` before the ordinal id `end` returns,
+/// found by reading their blocks again in order and each sequence's length; `None` when all read.
+pub(super) fn first_read_error(database: &BlastnDatabase, end: u32) -> Option<anyhow::Error> {
+    let (db, program) = (&database.db, database.program);
+    let mut next_ordinal = 0u32;
+    while let Some(range) = db
+        .next_block(next_ordinal, BLOCK_BYTES)
+        .and_then(|range| range.before(end))
+    {
+        let sequences = match db.read_nucleotide_search_block(range) {
+            Ok(sequences) => sequences,
+            Err(first) => return Some(search_read_error(first, program)),
+        };
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+        let stopped = sequences.stopped_at_negative();
+        let block = PrelimBlock { range, sequences };
+        for i in 0..block.sequences.len() {
+            if let Err(first) = block_subject(&block, i) {
+                return Some(search_read_error(first, program));
+            }
+        }
+        if stopped {
+            break;
+        }
+        next_ordinal = range.end_ordinal();
+    }
+    None
+}
+
 /// `search_blocks` with blocks of at most `block_bytes` and rounds of `blocks_per_thread`
 /// blocks per thread (with LOSAT_X_BNDBSTREAM, the window of `x_db_stream.rs` instead of
 /// rounds).
@@ -2273,9 +2313,10 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             by_previous: pairwise,
             by_first: output_formats.iter().any(|format| {
                 format.is_structured_xml()
-                    || format
-                        .tabular_spec()
-                        .is_some_and(|spec| spec.needs().joins_subjects())
+                    || format.tabular_spec().is_some_and(|spec| {
+                        spec.needs()
+                            .joins_subjects(crate::blastinput::app::Program::Blastn)
+                    })
             }),
         },
         sam: output_formats
@@ -2437,10 +2478,12 @@ fn most_identities(hsp_list: &BlastnHspList) -> usize {
 /// What a pairwise report (outfmt 0 to 4) of the hit lists `hit_lists` reads, by the key that
 /// `hit_lists` names the subjects by (`QueryGroup::read_order` of the HSPs as the writer reads
 /// them, `reading`; `parsed` gives the subject with parsed Seq-ids of a key, which joins the hit
-/// before as NCBI joins it, `db_subject::read_join`). The rows that the writer reads are these HSPs (`pairwise::Rows::list`: shifted to the
-/// records of a ranged query by `query_offset`, with the run's `ungapped` flag deciding whether a
-/// negative Seq-align start is lifted by `-query_loc` or stays class N with an unsigned `TSeqPos`
-/// range; the rows name the subjects by rank, in the order of the ordinal ids).
+/// before as NCBI joins it before the sort and in the reread after it,
+/// `db_subject::read_joins`). The rows that the writer reads are these HSPs
+/// (`pairwise::Rows::list`: shifted to the records of a ranged query by `query_offset`, with the
+/// run's `ungapped` flag deciding whether a negative Seq-align start is lifted by `-query_loc` or
+/// stays class N with an unsigned `TSeqPos` range; the rows name the subjects by rank, in the order
+/// of the ordinal ids).
 pub(super) fn pairwise_read_order<'p>(
     hit_lists: &[Option<BlastnHitList>],
     query_offset: impl Fn(usize) -> usize,
@@ -2453,10 +2496,8 @@ pub(super) fn pairwise_read_order<'p>(
         |&(hsp, offset)| {
             crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, ungapped)
         },
-        |previous, oid| match (parsed(previous), parsed(oid)) {
-            (Some(earlier), Some(later)) => crate::report::db_subject::read_join(earlier, later),
-            _ => crate::report::db_subject::ReadJoin::Apart,
-        },
+        crate::report::db_subject::read_joins(&parsed),
+        crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
         reading,
         false,
         None,
@@ -2465,7 +2506,7 @@ pub(super) fn pairwise_read_order<'p>(
 
 /// The HSPs of the hit lists `hit_lists` that a pairwise report reads, in the order of its rows,
 /// each with the key of its subject and the `-query_loc` offset of its query (`query_offset`):
-/// those of `pairwise_read_order` and of the check of the sort's joins in `reported_subjects`.
+/// those of `pairwise_read_order`.
 fn pairwise_hsps(
     hit_lists: &[Option<BlastnHitList>],
     query_offset: impl Fn(usize) -> usize,
@@ -3238,35 +3279,31 @@ pub(super) fn reported_subjects(
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            let subjects = || {
-                hit_list
-                    .hsplist_array
-                    .iter()
-                    .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                    .map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    })
-            };
+            let ranks = hit_list
+                .hsplist_array
+                .iter()
+                .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .map(|hsp_list| hsp_list.oid as usize);
             shared::check_joined_hits(
                 first_query + query,
                 (&loads, query, shown.joined, None),
-                subjects,
-                (pairwise.map_or([None; 2], |reading| reading.sorts()), false),
-                || {
-                    let offset = placements.offset(first_query + query);
-                    Ok(pairwise_hsps(
-                        std::slice::from_ref(&hit_lists[query]),
-                        move |_| offset,
-                    ))
-                },
-                |&(hsp, offset)| {
-                    crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, !gapped)
-                },
+                ranks,
                 |rank| {
-                    let rank = rank as usize;
-                    Some((ordinals[rank], parsed[rank].as_deref()?))
+                    Some(shared::ListedRecord {
+                        ordinal: ordinals[rank],
+                        own: titled_parsed(titles, ordinals[rank] as usize)?,
+                        written: parsed[rank].as_deref()?,
+                    })
                 },
+                (pairwise, |reading| {
+                    Ok(pairwise_read_order(
+                        std::slice::from_ref(&hit_lists[query]),
+                        |_| placements.offset(first_query + query),
+                        !gapped,
+                        reading,
+                        |rank| parsed.get(rank as usize).and_then(Option::as_deref),
+                    ))
+                }),
                 (db.oid_map(), database.program),
             )?;
         }

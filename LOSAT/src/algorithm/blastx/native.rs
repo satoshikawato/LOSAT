@@ -1233,9 +1233,10 @@ impl ReportedAsks {
             joined: crate::algorithm::common::database::JoinedHits {
                 by_previous: matches!(options.outfmt, 0..=4),
                 by_first: matches!(options.outfmt, 5 | 13..=16)
-                    || options
-                        .tabular
-                        .is_some_and(|spec| spec.needs().joins_subjects()),
+                    || options.tabular.is_some_and(|spec| {
+                        spec.needs()
+                            .joins_subjects(crate::blastinput::app::Program::Blastx)
+                    }),
             },
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),

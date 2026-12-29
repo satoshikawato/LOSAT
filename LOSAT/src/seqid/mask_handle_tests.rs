@@ -1157,7 +1157,7 @@ fn a_seq_id_has_the_type_that_made_its_info() {
         let written = super::TypesWritten::SeqAlignIds;
         types.note((std::slice::from_ref(id), id), written, (false, true));
     }
-    let gives = |id| types.gives_other_type(std::slice::from_ref(&genbank), id);
+    let gives = |id: &P| types.gives_other_type(std::slice::from_ref(&genbank), id);
     assert!(!gives(&genbank));
     assert!(gives(&ddbj("KCW99999", "")) && gives(&ddbj("KCW99998", "")));
     assert!(!gives(&ddbj("KCW99999", "KCNA")) && !gives(&ddbj("AB999999", "")));

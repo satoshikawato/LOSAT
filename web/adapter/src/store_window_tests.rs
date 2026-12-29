@@ -285,10 +285,10 @@ fn a_read_that_the_host_fails_is_no_answer_about_the_input() {
         on_host(&[text], window, None);
         let whole = register();
         let asked = reads();
-        // Several windows and passes, but for the Seq-id that the scan refuses at its line's end.
+        // Two passes over every window, but for the Seq-id that the scan refuses at its line's end.
         match text == id {
             true => assert_eq!(asked, 5_usize.div_ceil(window)),
-            false => assert!(asked > 2 * text.len() / window, "{role} {asked}"),
+            false => assert!(asked >= 2 * text.len().div_ceil(window), "{role} {asked}"),
         }
         for answers in 0..asked {
             on_host(&[text], window, Some(answers));

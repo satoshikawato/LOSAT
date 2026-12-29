@@ -2721,7 +2721,8 @@ fn a_title_binds_the_form_without_a_name_and_the_reverse_matches_of_the_subjects
     let other = "genbank { accession \"EF000003\", version 1 }";
     let shown = "gb|ABCDE7.1|NAMEX";
     let bare = text_id("gb|ABCDE7.1|");
-    assert!(binds(named, other, shown, &text_id(shown)));
+    // The id looked up is bound by its lookup, not by the title.
+    assert!(!binds(named, other, shown, &text_id(shown)));
     assert!(binds(named, other, shown, &bare));
     assert!(binds(named, PLAIN, shown, &bare));
     assert!(!binds((NAMED, "one"), PLAIN, shown, &bare));
@@ -2886,9 +2887,10 @@ fn bioseqs_of_one_id_in_two_forms_can_be_alike() {
     assert_eq!(possible(&bare, &versioned), [true; 2]);
     assert_eq!(possible(&versioned, &bare), [true; 2]);
     assert_eq!(possible(&bare, &gb("\"ABCDE8\", version 1")), [false; 2]);
+    // Two versions do not match, but share a key of one index: the pre-check may say too much.
     assert_eq!(
         possible(&versioned, &gb("\"ABCDE7\", version 2")),
-        [false; 2]
+        [true, false]
     );
     let pdb = |chain: &str| format!("pdb {{ mol \"1ABC\"{chain} }}");
     let (whole, chain) = (pdb(""), pdb(", chain-id \"A\""));

@@ -22,13 +22,6 @@
 - Where the later of two `-subject` sequences that hold one id has no title of its own, LOSAT writes
   the rows that do not need that title and refuses the others, as NCBI warns about the id there; it
   refused them all before. In three rare cases it still makes the title without NCBI's warning.
-- `-outfmt` 1 to 4 (query-anchored reports) show each sequence of a hit that names several. In
-  `losat blast_formatter -archive` such a hit showed its first sequence's id and letters for all. In
-  `blastn` and `blastp` with `-subject -parse_deflines`, records whose names match (`gb||LOCUSY`,
-  `emb||LOCUSY`) and that NCBI takes for a query are one row now, as in NCBI's report; LOSAT wrote a
-  row for each, in another order.
-- `losat blast_formatter -archive` writes sorted reports (`-sorthits`, `-sorthsps`) in which one
-  sequence is in two hits of a query, as NCBI's; it refused them.
 - `losat blast_formatter -archive` ends as NCBI does, with exit status 255 and no report, where one
   sequence of the archive holds the same id twice (`lcl|q1` and `lcl|Q1`), and refuses it for ids
   such as `gb|AB000001.1|` and `emb|AB000001.1|`, on which NCBI ends too; it wrote a report.

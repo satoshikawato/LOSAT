@@ -1773,10 +1773,11 @@ pub(crate) struct QueryScopes {
 /// invalidates its contexts (which keep the length of the interval) and goes on, so the batch's
 /// other queries are searched and this one reports no hits; within that record's letters
 /// (`SetUpRead::InFirst`) the query is searched in them; an interval without letters
-/// (`SetUpRead::Empty`) gets `Sequence contains no data`. NCBI BLAST+ 2.17.0 (probe 1 of line RG-KB item 7b, probe 4 of item 7d): `>q1` of 30 letters then
-/// `>q1` of 80 in one batch, exit 0, `Warning: [blastp] q1 a: CSeqVector_CI: cannot locate
-/// segment at 30`; `>q1` of 80 letters then `>q1` of 30 other letters, the second searched in
-/// the first's first 30 and shown as `Query= q1 a`, `Length=80`.
+/// (`SetUpRead::Empty`) gets `Sequence contains no data`. NCBI BLAST+ 2.17.0 (probe 1 of line
+/// RG-KB item 7b, probe 4 of item 7d): `>q1` of 30 letters then `>q1` of 80 in one batch, exit 0,
+/// `Warning: [blastp] q1 a: CSeqVector_CI: cannot locate segment at 30`; `>q1` of 80 letters then
+/// `>q1` of 30 other letters, the second searched in the first's first 30 and shown as
+/// `Query= q1 a`, `Length=80`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RepeatQuery {
     /// Where the read stops in the interval of a query read past its earlier record's end
@@ -1792,7 +1793,8 @@ pub(crate) struct RepeatQuery {
 
 impl RepeatQuery {
     /// The query's warning where its read passes its earlier record's end, as `SetupQueries_OMF`
-    /// posts it (`None` for a query read within that record's letters, which posts none).
+    /// posts it (`None` for a query read within that record's letters, which posts none, and for
+    /// one without letters, whose `NO_DATA_MESSAGE` the set-up posts).
     pub(crate) fn message(self) -> Option<String> {
         self.past_end
             .map(|pos| format!("{PAST_FIRST_MESSAGE} {pos}"))
@@ -3201,7 +3203,8 @@ impl QueryScopes {
         let before = scope.records;
         let mut message: Option<String> = None;
         // Whether a refusal of the batch is of a record that is not a repeat NCBI's set-up
-        // follows (`SetUpRead::InFirst`, `SetUpRead::PastFirst`): such a refusal stays.
+        // follows (`SetUpRead::InFirst`, `SetUpRead::PastFirst`, `SetUpRead::Empty` of one earlier
+        // record): such a refusal stays.
         let mut unexplained = false;
         // By record of the batch, how NCBI's set-up reads it (`SetUpRead`), while every searched
         // record is one that LOSAT can follow there (`None` once one is not). Empty until the

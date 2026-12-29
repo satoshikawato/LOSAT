@@ -141,6 +141,48 @@ fn warning_query_ids_follow_the_ncbi_oracle() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:532-545
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:285-295, 346-379
+/// The warning of a query whose ids repeat an earlier record's (`query_batch::RepeatQuery`) names
+/// the id of the query's own Seq-loc, not the earlier record's, beside the earlier record's title
+/// (NCBI BLAST+ 2.17.0, rows `db.w14.bp.id.6` and `db.w14.bp.gi.15`).
+#[test]
+fn a_repeats_warning_has_its_own_id_and_the_earlier_records_title() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    for (fasta, first_id, own_id) in [
+        (&b">q1 a\nMKV\n>Q1 b\nMKVLAW\n"[..], "q1", "Q1"),
+        (
+            b">gi|125|gb|AAB00003.1| a\nMKV\n>gb|AAB00003.1| b\nMKVLAW\n",
+            "125",
+            "AAB00003",
+        ),
+    ] {
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        let mut records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        let mut view = records.pop().unwrap();
+        let first = records.pop().unwrap();
+        crate::blastinput::query_batch::RepeatQuery {
+            past_end: Some(3),
+            first_input: 0,
+            first_length: 3,
+        }
+        .set_up_view(&mut view, &first, false);
+        let line = |index, record: &FastaRecord| {
+            String::from_utf8(query_warning("blastp", index, record, &["m".to_string()])).unwrap()
+        };
+        assert_eq!(
+            line(1, &view),
+            format!("Warning: [blastp] {own_id} a: m \n")
+        );
+        assert_eq!(
+            line(0, &first),
+            format!("Warning: [blastp] {first_id} a: m \n")
+        );
+        assert_eq!(view.warning_id(), own_id.as_bytes());
+    }
+}
+
 /// The report (`R:`) and the warnings' texts in the order written.
 #[derive(Clone, Default)]
 struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);

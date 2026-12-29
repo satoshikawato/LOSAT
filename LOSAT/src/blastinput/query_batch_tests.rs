@@ -2928,6 +2928,39 @@ fn a_repeat_is_counted_by_its_earlier_records_letters_at_its_ordinal() {
     assert_eq!(counted.input_lengths, input.input_lengths);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:346-379
+/// A query without letters whose ids find one earlier record is a repeat as one with letters is
+/// (NCBI BLAST+ 2.17.0, rows `db.w14.*.empty.0`): its batch, without another repeat, is searched,
+/// and the query has that record's title and length, which the reader counts. Where its ids find
+/// two earlier records the batch stays refused.
+#[test]
+fn a_repeat_without_letters_is_shown_and_counted_as_its_earlier_record() {
+    use super::{repeat_counted_input, repeat_views};
+    use crate::blastinput::seq_range::QueryInput;
+    let fasta: &[u8] = b">q1 a\nMKV\n>Q1 b\n\n>q2 c\nMKV\n";
+    for program in ["BLASTP", "BLASTN", "TBLASTX", "RPSBLAST", "DELTABLAST"] {
+        assert_eq!(
+            batch_repeats(program, &[fasta]),
+            [repeat_of(1, None, 0, 3)],
+            "{program}"
+        );
+    }
+    let scopes = scopes_of("BLASTP", &[fasta]);
+    let records = parsed_records(fasta);
+    let views = repeat_views(Some(&scopes), &records, |query| query, false).unwrap();
+    assert_eq!((&views[1].title[..], views[1].seq()), (&b"a"[..], &b""[..]));
+    let input = QueryInput {
+        ordinals: vec![0, 1, 2],
+        input_lengths: vec![3, 0, 3],
+        skipped: vec![false; 3],
+        ..QueryInput::default()
+    };
+    let counted = repeat_counted_input(Some(&scopes), input);
+    assert_eq!(counted.input_lengths, [3, 3, 3]);
+    let two: &[u8] = b">gb|A00001.1| a\nMKV\n>gi|5| b\nMKV\n>gi|5|gb|A00001.1| c\n\n";
+    assert!(batch_refusal("BLASTP", &[two]).is_some());
+}
+
 /// NCBI's set-up of a repeat: the title of the earlier record, and the letters of the interval in
 /// the earlier record's letters (the case of the repeat's own), the filler (`X`, `N`) beyond their
 /// end, or where the read passes their end (`past_end`) all of it.

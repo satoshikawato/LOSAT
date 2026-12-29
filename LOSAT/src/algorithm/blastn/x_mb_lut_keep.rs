@@ -23,8 +23,9 @@
 //! next build that uses them (a search that ends with probe batches never zeroes them; megablast of
 //! 1,775 cDNAs builds tables of 4^11, 4^8 and 4^12 cells). The keep therefore holds room, not
 //! values: its table is emptied when it is given out, and every build writes each element it uses
-//! before it reads it. A build whose table is longer than the room of the kept one grows the keep: it frees the kept table first and allocates
-//! its table zeroed (`calloc`, as the loop's first build does), which the keep takes back instead.
+//! before it reads it. A build whose table is longer than the room of the kept one grows the keep:
+//! it frees the kept table first and allocates its table zeroed (`calloc`, as the loop's first build
+//! does), which the keep takes back instead.
 //! None of the kept values is read again (every cell of a build's table is 0 before its fill), so
 //! this growth copies nothing and writes no cell twice (a `realloc` would keep the old cells, a
 //! copy for a table below glibc's mmap threshold, and the new cells would be written with 0 over
@@ -40,9 +41,10 @@
 //! room for a table that no one has written) and goes back to the keep when the batch drops the CSR.
 //! A packed head (LOSAT_X_BNCSRPACK) writes one element per non-empty cell, the start of that room,
 //! and the rest stays untouched. Until 2026-12-29 its first build got a zeroed table instead, for a
-//! later chains build: glibc maps those zeros, but in WebAssembly the allocator writes them (64 MiB
-//! at 4^12 cells: about 40 ms and as much resident memory for nothing). A discontiguous table of one template takes its
-//! chain heads from the keep as `build_mb_lookup` takes its hashtable. These arrays do not depend
+//! later chains build: glibc maps those zeros, but in WebAssembly the allocator writes them, which
+//! made all of the table resident (16 MiB at 4^11 cells; it would be 64 at 4^12). A discontiguous
+//! table of one template takes its chain heads from the keep as `build_mb_lookup` takes its
+//! hashtable. These arrays do not depend
 //! on the batch's letters, only on its table's cells (4^11 or 4^12), so one kept table serves the
 //! search's batches whichever layout each one takes: `CBatchSizeMixer`'s full batches are laid out
 //! as CSR and its probe batches as chains (dc-megablast of 31,168 cDNAs: 18 CSR builds and 19
@@ -282,13 +284,14 @@ impl Keep {
     /// `take`). The CSR gives its `offsets` back when it is dropped (`give_back`), so a loop whose
     /// batches alternate between CSR and chains keeps one table for both.
     pub(super) fn take_buffer(&self, len: usize) -> Vec<u32> {
-        let kept = self.take_kept();
+        let mut kept = self.take_kept();
         if kept.capacity() < len {
             drop(kept);
             FRESH.fetch_add(1, Ordering::Relaxed);
             return Vec::with_capacity(len);
         }
         CSR.fetch_add(1, Ordering::Relaxed);
+        kept.clear();
         kept
     }
 
@@ -421,13 +424,18 @@ fn zero(table: &mut [MaybeUninit<u32>], on_pool: bool) {
     ))]
     if on_pool {
         use rayon::prelude::*;
-        table
-            .par_chunks_mut(ZERO_CHUNK)
-            .for_each(|chunk| chunk.fill(MaybeUninit::new(0)));
+        table.par_chunks_mut(ZERO_CHUNK).for_each(write_zeros);
         return;
     }
     let _ = (on_pool, ZERO_CHUNK);
-    table.fill(MaybeUninit::new(0));
+    write_zeros(table);
+}
+
+/// Writes 0 to every element of `part` as one `memset` (`fill` of a `MaybeUninit` slice is a loop of
+/// stores in the standard library).
+fn write_zeros(part: &mut [MaybeUninit<u32>]) {
+    // SAFETY: the pointer and the length are the exclusive slice's own.
+    unsafe { std::ptr::write_bytes(part.as_mut_ptr(), 0, part.len()) }
 }
 
 /// No NCBI counterpart: printed by `main` at exit (through `x_mb_lookup_print_summary`): with

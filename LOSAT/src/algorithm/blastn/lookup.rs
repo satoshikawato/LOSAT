@@ -1643,11 +1643,10 @@ fn build_mb_lookup(
         (None, x_keep)
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, with every cell 0 (`x_resident`:
-    // its pages are mapped); a fresh zeroed table, as before, when nothing is kept (the loop's first build), when
-    // the kept one has fewer cells (freed first: the keep's growth) or without a keep
-    // (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words` words
-    // (`hashtable[..x_table_words]`).
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, cut to this build's words, each 0
+    // (`x_resident`: its pages are mapped); a fresh zeroed table, as before, when nothing is kept (the
+    // loop's first build), when the kept one has less room (freed first: the keep's growth) or
+    // without a keep (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the words hold 3-byte cells.
     let (mut hashtable, x_resident) = match x_keep {
         Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
         None if x_csr_layout => (Vec::new(), false),
@@ -1724,7 +1723,7 @@ fn build_mb_lookup(
                 max: max_db_word_count,
             }),
             x_mb_lookup_par::Tables {
-                hashtable: &mut hashtable[..x_table_words],
+                hashtable: &mut hashtable,
                 next_pos: &mut next_pos,
                 pv_array: &mut pv_array,
                 pv_array_bts,
@@ -1736,7 +1735,7 @@ fn build_mb_lookup(
         );
     } else {
         let x_tables = &mut XMbTables {
-            hashtable: &mut hashtable[..x_table_words],
+            hashtable: &mut hashtable,
             next_pos: &mut next_pos,
             pv_array: &mut pv_array,
             pv_array_bts,

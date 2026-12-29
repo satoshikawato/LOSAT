@@ -36,9 +36,17 @@ fn assert_same(
     assert_eq!(built.longest_chain, fresh.longest_chain, "{what}");
 }
 
+/// `table` with its first `len` elements, to see what lies past a build's cells.
+fn with_len(mut table: Vec<u32>, len: usize) -> Vec<u32> {
+    assert!(len <= table.capacity());
+    // SAFETY: in the capacity, and the callers gave the keep a table with these elements written.
+    unsafe { table.set_len(len) };
+    table
+}
+
 // A keep takes back the table with the most room, gives its start out to builds of no more cells,
-// each cell 0 whatever earlier builds left there, and frees it for a longer build, which takes a
-// fresh zeroed table (the keep's growth: nothing is copied), with room for a CSR's `offsets`.
+// each cell 0 whatever earlier builds left there, writes nothing past the build's cells, and frees
+// the table for a longer build, which takes a fresh zeroed one (the keep's growth: nothing is copied), with room for a CSR's `offsets`.
 #[test]
 fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     let keep = Keep::default();
@@ -55,6 +63,9 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     assert_eq!((table.as_ptr(), table.capacity()), (ptr, 8));
     assert_eq!(table, [0; 4], "the build's cells are 0");
     assert_eq!(kept(&keep), 0);
+    table = with_len(table, 8);
+    assert_eq!(table, [0, 0, 0, 0, 7, 7, 7, 7], "the rest is not written");
+    table.truncate(4);
     table[..2].fill(3);
     keep.give_back(table);
     let (table, from_keep) = keep.take(8, false);
@@ -85,6 +96,12 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
         assert!(from_keep);
         assert_eq!(table.len(), cells);
         assert!(table.iter().all(|&cell| cell == 0), "zeroed on the pool");
+        let table = with_len(table, 1 << 20);
+        let rest = &table[cells..];
+        assert!(
+            !rest.is_empty() && rest.iter().all(|&cell| cell == 9),
+            "the rest is not written on the pool"
+        );
     }
 }
 

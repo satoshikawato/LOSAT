@@ -871,8 +871,8 @@ pub(super) unsafe fn x_assemble_packed(
 }
 
 /// EXPERIMENT (LOSAT_X_MBLUTKEEP): `buffer` emptied, with room for `len` elements (the buffer
-/// of a build's `offsets`: the batch loop's kept table, `x_mb_lut_keep::Keep::take_buffer`, or an
-/// empty vector). A build writes every element it uses before it reads one. A buffer of the keep has
+/// of a build's `offsets`: the batch loop's kept table or a fresh one, `x_mb_lut_keep::Keep::take_buffer`,
+/// or an empty vector). A build writes every element it uses before it reads one. A buffer of the keep has
 /// the room already (`take_buffer` is asked for the most its builds ask here), so it keeps its
 /// allocation.
 pub(super) fn x_offsets_buffer(mut buffer: Vec<u32>, len: usize) -> Vec<u32> {
@@ -903,7 +903,8 @@ pub(super) fn build(
     // Once per table: the bounds the unchecked writes below rely on.
     assert!(!words.two_templates && cells.is_multiple_of(2048) && pv_array_bts >= 5);
     assert_eq!(helper_array.len(), cells >> 11);
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut offsets = x_offsets_buffer(x_offsets, cells + 1);
     let ob = offsets.as_mut_ptr();
     // SAFETY: `cells + 1` elements of the capacity, written here before anything reads them.

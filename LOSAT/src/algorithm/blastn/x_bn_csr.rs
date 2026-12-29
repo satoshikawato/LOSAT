@@ -380,7 +380,8 @@ pub(super) fn x_serial_unpacked(
     assert!(cells.is_multiple_of(2048) && pv_array_bts >= 5);
     assert_eq!(helper_array.len(), cells >> 11);
     let ascending = words.ascending_cells;
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut offsets = super::x_dc_csr::x_offsets_buffer(x_offsets, cells + 2);
     let ob = offsets.as_mut_ptr();
     // SAFETY: `cells + 2` elements of the capacity, written here before anything reads them.
@@ -505,7 +506,8 @@ pub(super) fn x_serial_packed(
     // SAFETY: `blocks` blocks of 64 cells: the `cells` bytes of the counts, the `2 blocks` words of
     // `bits`.
     let present = unsafe { x_presence8(bits.as_mut_ptr(), cb, 0, blocks, pop) };
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut starts = super::x_dc_csr::x_offsets_buffer(x_offsets, present + 1);
     let sb = starts.as_mut_ptr();
     // SAFETY: as above, and the ranks `0 .. present` of the capacity's `present + 1` elements.

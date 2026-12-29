@@ -3991,7 +3991,6 @@ where
     all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
-#[inline(never)]
 unsafe fn x_scan_cells_w128<const BRANCH_FREE: bool, K: XCell, F>(
     lookup: &BlastAaLookupTable<K>,
     subject: &[u8],
@@ -4013,11 +4012,66 @@ unsafe fn x_scan_cells_w128<const BRANCH_FREE: bool, K: XCell, F>(
     } else {
         None
     };
+    // SAFETY: this function's contract.
+    unsafe {
+        match bf {
+            Some(bf) => x_scan_cells_w128_with::<BRANCH_FREE, true, K, F>(
+                lookup,
+                subject,
+                subject_length,
+                table,
+                test,
+                bf,
+                candidate,
+                counts,
+            ),
+            None => x_scan_cells_w128_with::<BRANCH_FREE, false, K, F>(
+                lookup,
+                subject,
+                subject_length,
+                table,
+                test,
+                XHitBf::in_range(0, 2, 1),
+                candidate,
+                counts,
+            ),
+        }
+    }
+}
+
+/// [`x_scan_cells_w128`] for the subjects with (`BF`) or without `bf`: one copy of the cell test
+/// each. Only the cells tested in batches are counted.
+///
+/// # Safety
+/// As [`x_scan_cells_w128`].
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-552 (cited at `x_scan_two_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn x_scan_cells_w128_with<const BRANCH_FREE: bool, const BF: bool, K: XCell, F>(
+    lookup: &BlastAaLookupTable<K>,
+    subject: &[u8],
+    subject_length: usize,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    bf: XHitBf,
+    candidate: &mut F,
+    counts: &mut XDiagCounts,
+) where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    let bf = if BF { Some(bf) } else { None };
     x_scan_cells_with::<BRANCH_FREE, _, _>(lookup, subject, subject_length, |s, hits| {
         // SAFETY: this function's contract; the lookup's query offsets are at most the table's
         // mask (`XDiagTable::new` and the lookup's build).
         let candidates = unsafe { x_cell_w128(hits, s, table, test, bf, candidate) };
-        counts.add_cell(hits.len(), candidates);
+        if hits.len() > X_FORM_FEW {
+            counts.add_cell(hits.len(), candidates);
+        }
     });
 }
 
@@ -4062,86 +4116,295 @@ unsafe fn x_cell_w128<H: XHit, F>(
 where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
-    use crate::utils::xdrop_simd::arch::splat_i32;
     let n = hits.len();
-    let mut candidates = 0u32;
-    if n <= 2 {
-        match bf {
-            Some(bf) => {
-                let here = bf.here(s);
-                for &hit in hits {
-                    let query_offset = hit.q();
-                    let entry = table.entry_bf(query_offset, s);
-                    if bf.test(entry, here) {
-                        continue;
-                    }
-                    if let Some((last_hit, diff)) =
-                        x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
-                    {
-                        candidate(query_offset, s, last_hit, diff, entry);
-                        candidates += 1;
-                    }
-                }
+    // SAFETY: this function's contract.
+    unsafe {
+        if n <= X_FORM_FEW {
+            x_cell_w128_few(hits, s, table, test, bf, candidate)
+        } else if X_FORM == 6 {
+            x_cell_w128_many_out(hits, s, table, test, bf, candidate)
+        } else if n >= X_DIAG_LANES {
+            if X_FORM == 1 || X_FORM == 5 {
+                x_cell_w128_long(hits, s, table, test, bf, candidate)
+            } else {
+                x_cell_w128_long_out(hits, s, table, test, bf, candidate)
             }
-            None => {
-                for &hit in hits {
-                    let query_offset = hit.q();
-                    let entry = table.entry(query_offset, s);
-                    if let Some((last_hit, diff)) =
-                        x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
-                    {
-                        candidate(query_offset, s, last_hit, diff, entry);
-                        candidates += 1;
-                    }
+        } else if X_FORM == 5 {
+            x_cell_w128_short_out(hits, s, table, test, bf, candidate)
+        } else {
+            x_cell_w128_short(hits, s, table, test, bf, candidate)
+        }
+    }
+}
+
+/// The probe's form (compile-time): 1 all inline; 2 cells of eight or more out of line; 3 = 2 with
+/// 1-3 / 4-7; 4 = 2 with today's loop and last hits; 5 cells of 3-7 out of line; 6 both out of line.
+const X_FORM: u32 = 1;
+/// The most hits of a cell that go one after the other.
+const X_FORM_FEW: usize = if X_FORM == 3 { 3 } else { 2 };
+
+/// A few hits one after the other.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[inline(always)]
+fn x_cell_w128_few<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    bf: Option<XHitBf>,
+    candidate: &mut F,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    let mut candidates = 0u32;
+    match bf {
+        Some(bf) => {
+            let here = bf.here(s);
+            for &hit in hits {
+                let query_offset = hit.q();
+                let entry = table.entry_bf(query_offset, s);
+                if bf.test(entry, here) {
+                    continue;
+                }
+                if let Some((last_hit, diff)) =
+                    x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
+                {
+                    candidate(query_offset, s, last_hit, diff, entry);
+                    candidates += 1;
                 }
             }
         }
-        return candidates;
+        None => {
+            for &hit in hits {
+                let query_offset = hit.q();
+                let entry = table.entry(query_offset, s);
+                if let Some((last_hit, diff)) =
+                    x_test_hit(entry, s, test.diag_offset, test.window, test.word_size)
+                {
+                    candidate(query_offset, s, last_hit, diff, entry);
+                    candidates += 1;
+                }
+            }
+        }
     }
+    candidates
+}
+
+/// The candidate lanes of the eight hits at `p`.
+///
+/// # Safety
+/// As [`x_batch_lanes`]; `p` must hold eight hits.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[inline(always)]
+unsafe fn x_lanes_at<H: XHit>(
+    p: *const H,
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+) -> u32 {
+    use crate::utils::xdrop_simd::arch::splat_i32;
+    let mask = table.mask;
+    // SAFETY: this function's contract (the coordinates are masked).
+    unsafe {
+        let lane_coords: [u32; X_DIAG_LANES] =
+            std::array::from_fn(|i| ((*p.add(i)).q().wrapping_sub(s) & mask) as u32);
+        debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
+        x_batch_lanes::<XCrossW128>(lane_coords, [splat_i32(s), splat_i32(s)], table, test)
+    }
+}
+
+/// A cell of eight hits or more.
+///
+/// # Safety
+/// As [`x_cell_w128`].
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[inline(always)]
+unsafe fn x_cell_w128_long<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    bf: Option<XHitBf>,
+    candidate: &mut F,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    let n = hits.len();
+    let rest = n % X_DIAG_LANES;
+    // The hits of the batches whose candidates are called at once: all full batches, but not the
+    // last one where the overlapping batch must be tested before its calls.
+    let at_once = if X_FORM == 4 || rest == 0 {
+        n - rest
+    } else {
+        n - rest - X_DIAG_LANES
+    };
+    let (full, tail) = hits.split_at(at_once);
+    let mut candidates = 0u32;
+    for batch in full.chunks_exact(X_DIAG_LANES) {
+        // SAFETY: `batch` holds eight hits; this function's contract.
+        let lanes = unsafe { x_lanes_at(batch.as_ptr(), s, table, test) };
+        x_call_candidates(lanes, batch, s, table, test, candidate);
+        candidates += lanes.count_ones();
+    }
+    if X_FORM == 4 {
+        return candidates + x_cell_w128_few(tail, s, table, test, bf, candidate);
+    }
+    if rest != 0 {
+        // SAFETY: `tail` holds 8 + rest hits; this function's contract.
+        let (first, second) = unsafe {
+            let first = x_lanes_at(tail.as_ptr(), s, table, test);
+            (first, x_lanes_at(tail.as_ptr().add(rest), s, table, test))
+        };
+        // Lane i of the second batch is hit rest + i; those below eight were in the first.
+        let lanes = first | ((second << rest) & !0xff);
+        x_call_candidates(lanes, tail, s, table, test, candidate);
+        candidates += lanes.count_ones();
+    }
+    candidates
+}
+
+/// A cell of 3 (form 3: 4) to 7 hits.
+///
+/// # Safety
+/// As [`x_cell_w128`].
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[inline(always)]
+unsafe fn x_cell_w128_short<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    bf: Option<XHitBf>,
+    candidate: &mut F,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    use crate::utils::xdrop_simd::arch::splat_i32;
+    let _ = bf;
+    let n = hits.len();
     let mask = table.mask;
     let p = hits.as_ptr();
     // SAFETY: every call below passes i < n.
     let coord = |i: usize| (unsafe { (*p.add(i)).q() }.wrapping_sub(s) & mask) as u32;
     let lanes_s = [splat_i32(s), splat_i32(s)];
-    // The candidates not called yet: bit `i` is the hit `base + i`.
-    let mut held = 0u32;
-    let mut base = 0usize;
-    if n >= X_DIAG_LANES {
-        let last = n - X_DIAG_LANES;
-        let mut at = 0usize;
-        while at < last {
-            // SAFETY: base <= at < n.
-            let from_base = unsafe { hits.get_unchecked(base..) };
-            candidates += held.count_ones();
-            x_call_candidates(held, from_base, s, table, test, candidate);
-            let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| coord(at + i));
-            debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
-            // SAFETY: this function's contract (the coordinates are masked).
-            held = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
-            base = at;
-            at += X_DIAG_LANES;
-        }
-        let lane_coords: [u32; X_DIAG_LANES] = std::array::from_fn(|i| coord(last + i));
-        debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
-        // SAFETY: as above.
+    let held = if X_FORM == 3 {
+        let lane_coords: [u32; X_DIAG_LANES] =
+            std::array::from_fn(|i| coord(if i < 4 { i } else { n + i - 8 }));
+        // SAFETY: this function's contract (the coordinates are masked).
         let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
-        // The lanes below at - last (at most 7) were in the batch before.
-        held |= (lanes & (0xff << (at - last))) << (last - base);
+        (lanes & 15) | ((lanes >> 4) << (n - 4))
     } else {
         let first = coord(0);
         let lane_coords: [u32; X_DIAG_LANES] =
             std::array::from_fn(|i| if i < n { coord(i) } else { first });
-        debug_assert!(x_batch_coords_distinct(
-            &lane_coords.map(|c| c as usize)[..n]
-        ));
         // SAFETY: as above.
         let lanes = unsafe { x_batch_lanes::<XCrossW128>(lane_coords, lanes_s, table, test) };
-        held = lanes & ((1u32 << n) - 1);
+        lanes & ((1u32 << n) - 1)
+    };
+    x_call_candidates(held, hits, s, table, test, candidate);
+    held.count_ones()
+}
+
+/// [`x_cell_w128_long`] out of line.
+///
+/// # Safety
+/// As [`x_cell_w128`].
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[allow(dead_code)]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
+#[inline(never)]
+unsafe fn x_cell_w128_long_out<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    bf: Option<XHitBf>,
+    candidate: &mut F,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    // SAFETY: this function's contract.
+    unsafe { x_cell_w128_long(hits, s, table, test, bf, candidate) }
+}
+
+/// [`x_cell_w128_short`] out of line.
+///
+/// # Safety
+/// As [`x_cell_w128`].
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[allow(dead_code)]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
+#[inline(never)]
+unsafe fn x_cell_w128_short_out<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    bf: Option<XHitBf>,
+    candidate: &mut F,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    // SAFETY: this function's contract.
+    unsafe { x_cell_w128_short(hits, s, table, test, bf, candidate) }
+}
+
+/// [`x_cell_w128_long`] and [`x_cell_w128_short`] out of line in one function.
+///
+/// # Safety
+/// As [`x_cell_w128`].
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[allow(dead_code)]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1,popcnt"))]
+#[inline(never)]
+unsafe fn x_cell_w128_many_out<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    bf: Option<XHitBf>,
+    candidate: &mut F,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    // SAFETY: this function's contract.
+    unsafe {
+        if hits.len() >= X_DIAG_LANES {
+            x_cell_w128_long(hits, s, table, test, bf, candidate)
+        } else {
+            x_cell_w128_short(hits, s, table, test, bf, candidate)
+        }
     }
-    // SAFETY: base < n.
-    let from_base = unsafe { hits.get_unchecked(base..) };
-    x_call_candidates(held, from_base, s, table, test, candidate);
-    candidates + held.count_ones()
 }
 
 // No NCBI counterpart: a test hook; it computes no value NCBI computes.

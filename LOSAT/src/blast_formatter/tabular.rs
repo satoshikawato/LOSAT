@@ -29,7 +29,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
-use super::subject_scope::{ids_meet, LookupOrder, LookupPlan, RowLookups, SubjectScope};
+use super::subject_scope::{
+    dates_mix, ids_meet, LookupOrder, LookupPlan, RowLookups, SubjectScope,
+};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, loader_keeps, parsed_refusal, prefetch_messages, prefetch_warning_of,
@@ -6462,17 +6464,11 @@ fn lookup_order<'p, 'a>(
                 .flatten()
         })
     };
-    let dated = |id: &ParsedSeqId| matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some());
     if inputs.database.is_some() || !ids_meet(subjects, asked()) {
         return Ok(LookupOrder::Any);
     }
     let queries = request.queries.bioseqs();
-    if (queries
-        .iter()
-        .chain(subjects)
-        .flat_map(|bioseq| bioseq.ids()))
-    .any(dated)
-    {
+    if dates_mix(queries.iter().chain(subjects).copied()) {
         return Ok(LookupOrder::Unknown);
     }
     let prefetched = match prefetches {

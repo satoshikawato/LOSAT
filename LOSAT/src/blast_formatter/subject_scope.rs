@@ -61,6 +61,21 @@ pub(super) fn ids_meet<'i>(
         })
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3572
+/// Whether two of the Bioseqs `bioseqs` hold one PDB chain, one of them with a release date:
+/// NCBI's match of two PDB ids leaves the date out, so its scope can give either.
+pub(super) fn dates_mix<'r>(bioseqs: impl Iterator<Item = Bioseq<'r>> + Clone) -> bool {
+    let chains = || {
+        let ids = (bioseqs.clone().enumerate())
+            .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
+        ids.filter(|(_, id)| matches!(id, ParsedSeqId::Pdb(_)))
+    };
+    let dated = |id: &ParsedSeqId| matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some());
+    chains()
+        .filter(|(_, id)| dated(id))
+        .any(|(with, id)| chains().any(|(at, other)| at != with && compare(id, other) == Sic::Yes))
+}
+
 /// What LOSAT knows of the order of NCBI's lookups of an object ([`LookupPlan`]).
 pub(super) enum LookupOrder<'p, 'a> {
     /// Each lookup finds the same in any order ([`ids_meet`]).
@@ -68,7 +83,7 @@ pub(super) enum LookupOrder<'p, 'a> {
     /// The order decides, and is this.
     Of(LookupPlan<'p, 'a>),
     /// The order decides, and LOSAT does not follow it: each lookup is made as if it were the first
-    /// (a PDB id with a release date, which NCBI's match of two ids leaves out).
+    /// ([`dates_mix`]).
     Unknown,
 }
 

@@ -2894,7 +2894,7 @@ impl ScopeRecord {
         let mut walk = order
             .walk
             .expect("LOSAT internal error: a block search's call kept no walk for the next one");
-        // A call whose listed subjects have no parsed Seq-ids loads nothing and does not know that
+        // A call without hits of parsed Seq-ids loads nothing and does not know that
         // the run keeps its scope (`FormatThrow::Unread`): the state stays the one before it.
         if self.keeps_scope == Some(true) && !walk.keeps_scope {
             return;

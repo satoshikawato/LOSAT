@@ -1283,6 +1283,10 @@ of `ids/make_sortjoin_fasta.py`):
   (`psort_h2 psort_hr`; `psort_qb.faa`; `PRE_FETCH_SEQS_LIMIT=2`): the two records in each of two databases, a batch for
   each query. The loads of one query's batch alone do not show that LOSAT can write the hit, those of both do, so blocks
   of one batch hand the run to the search of all queries.
+- Rows `db.sortjoin.blastp.w.b1.*` (`psort_w0 psort_w1 psort_w2`; `psort_qw.faa`, one query four times; a batch for each
+  query, the prefetch off): the records of the first two databases have a second definition line `gb|JHT00001|`, the id of
+  the third's. NCBI's loads of one batch change what the lookup of that id gives in the next, so the four copies of the
+  query do not get the same table. Rows `db.sortjoin.blastp.w.gap.b1.*` (`psort_qx.faa`): the second query finds nothing.
 - Row `db.sortjoin.psiblast.apart.it2.0` (`psort_3p`; `psort_q.faa`; two rounds): a hit that the first round did
   not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits. NCBI splits the hits into the
   two parts of the table and then joins the lines of each part by the ids, so the two are one line of the first part,

@@ -1,0 +1,304 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: psort_w0; psort_w1; psort_w2
+           3 sequences; 390 total letters
+
+
+
+Query= k0 query
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00001.3 record a                                                   254     9e-93
+JHU00006.1 record b                                                   129     2e-44
+
+
+>JHT00001.3 record a
+ JHT00001 record a
+Length=130
+
+ Score = 254 bits (648),  Expect = 9e-93, Method: Compositional matrix adjust.
+ Identities = 90/120 (75%), Positives = 91/120 (76%), Gaps = 0/120 (0%)
+
+Query  1    IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+            IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61   IMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP  120
+            IMAKYGMVWWEHWKLEDSSDNDQFALQQEC                   +          
+Sbjct  81   IMAKYGMVWWEHWKLEDSSDNDQFALQQECMNYKLPEAWFLTIKIMGQEE----------  140
+
+
+ Score = 191 bits (484),  Expect = 3e-68, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  1    IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+            IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61   IMAKYGMVWWEHWKLEDSSDNDQFALQQEC  90
+            IMAKYGMVWWEHWKLEDSSDNDQFALQQEC
+Sbjct  81   IMAKYGMVWWEHWKLEDSSDNDQFALQQEC  110
+
+
+>JHU00006.1 record b
+ JHT00001 record b
+Length=100
+
+ Score = 129 bits (325),  Expect = 2e-44, Method: Compositional matrix adjust.
+ Identities = 61/62 (98%), Positives = 61/62 (98%), Gaps = 0/62 (0%)
+
+Query  1   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+           IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21  IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61  IM  62
+            M
+Sbjct  81  KM  82
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.137    0.536    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 41472
+
+
+Query= k1 query
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00001 record b                                                     254     9e-93
+JHU00006.1 record b                                                   129     2e-44
+
+
+>JHU00006.1 record b
+ JHT00001 record b
+Length=100
+
+ Score = 254 bits (648),  Expect = 9e-93, Method: Compositional matrix adjust.
+ Identities = 62/120 (52%), Positives = 65/120 (54%), Gaps = 0/120 (0%)
+
+Query  1    IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+            IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61   IMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP  120
+             M        +  +L+                                            
+Sbjct  81   KMDYNWFQLTKRNQLQWQCQ----------------------------------------  140
+
+
+ Score = 191 bits (484),  Expect = 3e-68, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  1    IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+            IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61   IMAKYGMVWWEHWKLEDSSDNDQFALQQEC  90
+            IMAKYGMVWWEHWKLEDSSDNDQFALQQEC
+Sbjct  81   IMAKYGMVWWEHWKLEDSSDNDQFALQQEC  110
+
+
+>JHU00006.1 record b
+ JHT00001 record b
+Length=100
+
+ Score = 129 bits (325),  Expect = 2e-44, Method: Compositional matrix adjust.
+ Identities = 61/62 (98%), Positives = 61/62 (98%), Gaps = 0/62 (0%)
+
+Query  1   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+           IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21  IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61  IM  62
+            M
+Sbjct  81  KM  82
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.137    0.536    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 41472
+
+
+Query= k2 query
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00001.3 record a                                                   254     9e-93
+JHU00006.1 record b                                                   129     2e-44
+
+
+>JHT00001.3 record a
+ JHT00001 record a
+Length=130
+
+ Score = 254 bits (648),  Expect = 9e-93, Method: Compositional matrix adjust.
+ Identities = 90/120 (75%), Positives = 91/120 (76%), Gaps = 0/120 (0%)
+
+Query  1    IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+            IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61   IMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP  120
+            IMAKYGMVWWEHWKLEDSSDNDQFALQQEC                   +          
+Sbjct  81   IMAKYGMVWWEHWKLEDSSDNDQFALQQECMNYKLPEAWFLTIKIMGQEE----------  140
+
+
+ Score = 191 bits (484),  Expect = 3e-68, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  1    IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+            IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61   IMAKYGMVWWEHWKLEDSSDNDQFALQQEC  90
+            IMAKYGMVWWEHWKLEDSSDNDQFALQQEC
+Sbjct  81   IMAKYGMVWWEHWKLEDSSDNDQFALQQEC  110
+
+
+>JHU00006.1 record b
+ JHT00001 record b
+Length=100
+
+ Score = 129 bits (325),  Expect = 2e-44, Method: Compositional matrix adjust.
+ Identities = 61/62 (98%), Positives = 61/62 (98%), Gaps = 0/62 (0%)
+
+Query  1   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+           IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21  IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61  IM  62
+            M
+Sbjct  81  KM  82
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.137    0.536    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 41472
+
+
+Query= k3 query
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00001.3 record a                                                   254     9e-93
+JHU00006.1 record b                                                   129     2e-44
+
+
+>JHT00001.3 record a
+ JHT00001 record a
+Length=130
+
+ Score = 254 bits (648),  Expect = 9e-93, Method: Compositional matrix adjust.
+ Identities = 90/120 (75%), Positives = 91/120 (76%), Gaps = 0/120 (0%)
+
+Query  1    IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+            IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61   IMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFP  120
+            IMAKYGMVWWEHWKLEDSSDNDQFALQQEC                   +          
+Sbjct  81   IMAKYGMVWWEHWKLEDSSDNDQFALQQECMNYKLPEAWFLTIKIMGQEE----------  140
+
+
+ Score = 191 bits (484),  Expect = 3e-68, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  1    IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+            IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61   IMAKYGMVWWEHWKLEDSSDNDQFALQQEC  90
+            IMAKYGMVWWEHWKLEDSSDNDQFALQQEC
+Sbjct  81   IMAKYGMVWWEHWKLEDSSDNDQFALQQEC  110
+
+
+>JHU00006.1 record b
+ JHT00001 record b
+Length=100
+
+ Score = 129 bits (325),  Expect = 2e-44, Method: Compositional matrix adjust.
+ Identities = 61/62 (98%), Positives = 61/62 (98%), Gaps = 0/62 (0%)
+
+Query  1   IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  60
+           IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW
+Sbjct  21  IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQW  80
+
+Query  61  IM  62
+            M
+Sbjct  81  KM  82
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.137    0.536    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 41472
+
+
+  Database: psort_w0
+    Posted date:  Dec 29, 2026  9:43 AM
+  Number of letters in database: 130
+  Number of sequences in database:  1
+
+  Database: psort_w1
+    Posted date:  Dec 29, 2026  9:43 AM
+  Number of letters in database: 100
+  Number of sequences in database:  1
+
+  Database: psort_w2
+    Posted date:  Dec 29, 2026  9:43 AM
+  Number of letters in database: 160
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

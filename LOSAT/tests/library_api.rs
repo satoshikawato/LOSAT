@@ -2111,6 +2111,25 @@ fn run_refuses_a_pair_of_queries_and_subjects_child() {
     }
 }
 
+/// Line DBID item s7v (review 16 of #2247): the query `emb||LOCUSY` is a copy of a subject, and the
+/// subject `gb||LOCUSY`, which no query hits, finds it by its name: the call reads the ids of the
+/// records and writes NCBI's row, as LOSAT's command line does (before: `read_inputs` refused the
+/// query).
+#[test]
+fn run_writes_a_copy_of_a_subject_that_another_subject_finds() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let subject = std::fs::read(tests.join("db_search/x7s7/n_lat.fa")).unwrap();
+    let second = subject.iter().rposition(|&byte| byte == b'>').unwrap();
+    // The first query's row of NCBI's report of both records as queries.
+    let ncbi = std::fs::read(tests.join("fixtures/db_search/db.x7.s7.v.bp.latn.f6.out")).unwrap();
+    let row = ncbi.split_inclusive(|&byte| byte == b'\n').next().unwrap();
+    let search = validate(Program::Blastp, &["-evalue", "1e-3", "-parse_deflines"]).unwrap();
+    let (queries, subjects) = read_inputs(&search, &subject[..second], &subject).unwrap();
+    let inputs = Inputs::new(&queries, &subjects);
+    let outcome = run_collect(&search, inputs, &["6 qseqid sseqid slen length"]).unwrap();
+    assert_eq!(outcome.reports[0].bytes, row);
+}
+
 /// The variable that runs [`run_archive_of_a_first_batch_find_child`] in its child process.
 const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
 

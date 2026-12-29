@@ -1314,7 +1314,7 @@ fn left_reading(search: &Search, inputs: Inputs<'_>, paired: bool) -> CallReadin
         let reading = call_reading(program, inputs, paired);
         let refused = reading.scope.as_deref().and_then(|scope| {
             let name = program.reader_name();
-            super::input::subject_find_end(scope, name, inputs.query, inputs.subject)
+            super::input::subject_find_end(scope, name, inputs.query)
         });
         let Some((at, refusal)) = refused else {
             return CallReading { end, ..reading };

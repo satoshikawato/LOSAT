@@ -252,8 +252,8 @@ pub fn read_inputs(
         refuse_subject_finds(
             scope,
             search.program().reader_name(),
-            (&mut records.query, &mut records.query_end),
-            &records.subject,
+            &mut records.query,
+            &mut records.query_end,
         );
     }
     match records.query_end {
@@ -804,10 +804,10 @@ pub fn set_id_scope(
 fn refuse_subject_finds(
     scope: &crate::seqid::id_scope::IdScope,
     program: &str,
-    (query, end): (&mut Vec<FastaRecord>, &mut QueryEnd),
-    subjects: &[FastaRecord],
+    query: &mut Vec<FastaRecord>,
+    end: &mut QueryEnd,
 ) {
-    if let Some((at, refused)) = subject_find_end(scope, program, query, subjects) {
+    if let Some((at, refused)) = subject_find_end(scope, program, query) {
         query.truncate(at);
         *end = refused;
     }
@@ -816,32 +816,30 @@ fn refuse_subject_finds(
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`: the scope finds a subject's id among the queries)
 /// The first query of `query` that the scope `scope`, of one reading of the queries and the
-/// subjects `subjects` under `-parse_deflines`, found as a subject record with other contents, and how the
+/// subjects under `-parse_deflines`, found as a subject record with other contents, and how the
 /// query records end there: LOSAT's refusal of that query, in today's words
 /// (`id_scope::subject_find_refusal`, `program`'s), as the command line's reader refused it
 /// before line RG-XT item X7-6, which ends the reading at the query as a reader's error on it
 /// ends it (`QueryEnd::Error`), the query's reader messages with it. The one refusal of such a
 /// query of records without the scope of their reading: `read_inputs` returns it
 /// (`refuse_subject_finds`), and a search of records of two readings meets it where it meets a
-/// reader's error on a query (`run::check_inputs`). None where the scope finds no such query
-/// (`IdScope::found_for_another`).
+/// reader's error on a query (`run::check_inputs`). None where the scope finds no such query: a
+/// copy of a subject that another subject finds too (`Collision::SharedAndFound`) is searched, in
+/// the scope of the call's own reading (`run::left_reading`).
 #[cold]
 #[inline(never)]
 pub(super) fn subject_find_end(
     scope: &crate::seqid::id_scope::IdScope,
     program: &str,
     query: &[FastaRecord],
-    subjects: &[FastaRecord],
 ) -> Option<(usize, QueryEnd)> {
-    let lookups = std::cell::OnceCell::new();
-    let of_subjects = || {
-        let subjects = subjects.iter().filter_map(FastaRecord::believed);
-        scope.weak_lookups(subjects.map(|believed| believed.ids.as_slice()))
-    };
+    use crate::seqid::id_scope::Collision;
     let (at, id) = query.iter().enumerate().find_map(|(at, record)| {
         let believed = record.believed()?;
-        let id = scope.found_for_another(&believed.ids, || lookups.get_or_init(of_subjects))?;
-        Some((at, believed.ids.get(id)?))
+        match scope.collision(&believed.ids, "query") {
+            Collision::Differs { id } => Some((at, believed.ids.get(id)?)),
+            Collision::None | Collision::Shared(_) | Collision::SharedAndFound { .. } => None,
+        }
     })?;
     let error = ReadError::Unsupported(crate::seqid::id_scope::subject_find_refusal(id, program));
     let warnings = query[at].warnings.clone();

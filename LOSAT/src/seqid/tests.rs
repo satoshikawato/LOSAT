@@ -2481,30 +2481,6 @@ fn a_query_that_copies_one_subject_is_found_for_another() {
         assert_eq!(found, Collision::Shared(shared), "{id}");
         assert!(!scope.differs(), "{id}");
     }
-    // Each subject is a query too: its lookup finds that query, so no query is found for another
-    // subject, though the subjects share a weak key (one name under two types, a name with and
-    // without an accession). Without one of the queries, that subject finds the other's.
-    for family in [
-        [query, version],
-        ["emb||LOCUSY", "gb||LOCUSY"],
-        ["gb||LOCN", "gb|AAA00001.1|LOCN"],
-    ] {
-        let family = family.map(ids);
-        let read = |queries: &[Vec<ParsedSeqId>]| {
-            let scope = IdScope::new();
-            for (role, records) in [("subject", &family[..]), ("query", queries)] {
-                for id in records {
-                    scope.add_record(id, mark(b"MKV"), role);
-                }
-            }
-            let lookups = scope.weak_lookups(family.iter().map(Vec::as_slice));
-            let found = |id: &Vec<ParsedSeqId>| scope.found_for_another(id, || &lookups);
-            queries.iter().map(found).collect::<Vec<_>>()
-        };
-        assert_eq!(read(&family), [None, None], "{family:?}");
-        let alone = family.each_ref().map(|id| read(std::slice::from_ref(id)));
-        assert!(alone.contains(&vec![Some(0)]), "{family:?}: {alone:?}");
-    }
 }
 
 /// Which records are of the reading of a scope (`IdScope::has_read`): each id, with all that the

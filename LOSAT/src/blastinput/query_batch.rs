@@ -1400,9 +1400,11 @@ impl SubjectFinds {
     /// (`read.start` 0) does not see the batches: there such a record is refused where any query of
     /// the run may hold it weakly by another id (`IdScope::finds_weakly`).
     ///
-    /// Where the finds of the queries read are of copies alone (`IdScope::refuses_finds`), none is
-    /// refused: a record that would be is no find, and shows as itself. Its identical query may be
-    /// read already or, in a run that resolves each batch once it is read, still to come.
+    /// Where every query found is a copy of a subject (`IdScope::refuses_finds`), none is refused: a
+    /// record that would be is no find, and shows as itself, and so is one whose first found query
+    /// is not of the run's first batch. In the archive alone (outfmt 11) such a query's find is none
+    /// beside two subjects of one weak family either, unless a later query hides it: NCBI lists
+    /// each record as itself there.
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1464,6 +1466,14 @@ impl SubjectFinds {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
         };
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
+        // Whether a find of a query past the run's first batch is none.
+        let first_batch_alone = if archive
+            && (writers.writers.iter()).all(|writer| matches!(writer, FoundWriter::SubjectArchive))
+        {
+            !scope.finds_apart()
+        } else {
+            !refuses_finds
+        };
         let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All;
         // The pairwise report and the query-anchored formats write a record's find where the
         // program's write a `-subject` record's (`FoundWriters::pairwise_reads_subject_finds`).
@@ -1535,6 +1545,9 @@ impl SubjectFinds {
             };
             // The found query's number, of several the first one's.
             let first = item.or_else(|| queries.first_query_of(keys, found?));
+            if first_batch_alone && !later && first.is_some_and(|first| first >= read.start) {
+                continue;
+            }
             let met_id = |query: &'r crate::blastinput::fasta_reader::believed::BelievedIds| {
                 scope
                     .collision(&query.ids, "query")

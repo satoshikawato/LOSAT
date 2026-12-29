@@ -167,7 +167,7 @@ pub enum Collision {
     /// A query that is one record with a subject (`shared`), whose id `id` (its index, the first
     /// such) another subject also matches weakly: the query `gb|X.1|` beside the subjects
     /// `gb|X.1|`, its copy, and `gb|X|`. The scope finds the query for that subject unless a query
-    /// has the subject's own id (`IdScope::found_for_another`).
+    /// has the subject's own id.
     SharedAndFound { id: usize, shared: SharedRecord },
 }
 
@@ -335,14 +335,20 @@ impl IdScope {
         records.differs || records.subject_pair
     }
 
-    /// Whether `query_batch::SubjectFinds::resolve` may refuse a find: where a record that is no
-    /// copy was found as another one (`Collision::Differs`) or two subjects are of one weak family.
-    /// Not where the finds are of copies alone (`Collision::SharedAndFound`), as in a file with
-    /// `emb||N` and `gb||N` against itself: NCBI writes both as themselves unless a batch between
-    /// the two queries' reports the second record, and LOSAT does not follow which batch did.
+    /// Whether `query_batch::SubjectFinds::resolve` may refuse a find: where a query that is no
+    /// copy of a subject was found as one (`finds_apart`) or two subjects are of one weak family.
+    /// Not where every query found is a copy of a subject (`Collision::SharedAndFound`): the query
+    /// `emb||N` beside the subjects `emb||N` and `gb||N`, whether `gb||N` is a query too or not.
+    /// NCBI shows such a `gb||N` as itself or as the query by the batches that report it, which
+    /// LOSAT does not follow.
     pub(crate) fn refuses_finds(&self) -> bool {
         let records = self.lock();
         records.apart || records.subject_pair
+    }
+
+    /// Whether a record that is no copy was found as another one (`Collision::Differs`).
+    pub(crate) fn finds_apart(&self) -> bool {
+        self.lock().apart
     }
 
     /// The pairs among the subjects of this scope, `subjects` (their ids and whether each has a
@@ -481,47 +487,6 @@ impl IdScope {
             );
         }
         collision
-    }
-
-    /// The weak keys of the ids of `subjects` (records of this scope) that no query of this scope
-    /// has: the lookup of each finds a query weakly, by a key of these (`found_for_another`).
-    pub(crate) fn weak_lookups<'a>(
-        &self,
-        subjects: impl Iterator<Item = &'a [ParsedSeqId]>,
-    ) -> FxHashSet<u64> {
-        let records = self.lock();
-        let [queries, _] = &records.roles;
-        let mut lookups = FxHashSet::default();
-        let (mut keys, mut weak) = (Vec::new(), Vec::new());
-        for id in subjects.flatten() {
-            Self::keys_of(id, false, (&mut keys, &mut weak));
-            if !keys.iter().any(|key| queries.own.contains_key(key)) {
-                lookups.extend(weak.iter().copied());
-            }
-        }
-        lookups
-    }
-
-    /// The index of the first id of the query `ids` of this scope by which the scope finds it as
-    /// another record, or for another one: `Collision::other` of its `collision`, but for a copy
-    /// of a subject (`Collision::SharedAndFound`) only where a subject whose own id no query has
-    /// finds it (`lookups`, the scope's `weak_lookups`, asked for such a copy alone).
-    pub(crate) fn found_for_another<'l>(
-        &self,
-        ids: &[ParsedSeqId],
-        lookups: impl FnOnce() -> &'l FxHashSet<u64>,
-    ) -> Option<usize> {
-        let collision = self.collision(ids, "query");
-        let Collision::SharedAndFound { .. } = collision else {
-            return collision.other();
-        };
-        let lookups = lookups();
-        let mut kinds = Vec::new();
-        ids.iter().position(|id| {
-            kinds.clear();
-            kind_keys(id, &mut kinds);
-            kinds.iter().any(|key| lookups.contains(key))
-        })
     }
 
     /// The index in `ids` of the first Seq-id of a subject record that a query of this scope holds

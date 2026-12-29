@@ -4493,6 +4493,12 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `db.x7.s7.v.*.lat*`, line DBID item s7v, #2247, review 15): NCBI keeps the first lookup of a record for the run, so a
   record reported before its own query's batch, but not before the batch of the query found for it, is shown as that
   query, and NCBI then stops at the record's own query. Probes in `blastdb-ids-20261021/R/ad158/s7v/f15/c/r17/`.
+- `n_lat3.fa` (`n_lat.fa`'s records with `dbj||LOCUSY d`, 57 other letters, between them), `n_lat3q.fa` (`q1 m`, the
+  letters of `gb||LOCUSY`, then `emb||LOCUSY` and `dbj||LOCUSY`), `v_latq.fa` (`q0 z`, 57 letters, then
+  `gb|AAA00001.1| v` of `v_lat.fa`), `v_rep.fa` (`gb|AAA00001.1| v`, 510 bases: 171, 168 others, the 171 again) and
+  `v_reps.fa` (that record, then `gb|AAA00001| u`, those bases and 150 more): queries that are subjects too beside a
+  subject of their name or accession that is no query (rows `db.x7.s7.v.*.lat3.*`, `.latq.f11`, `.rep.*`, line DBID item
+  s7v, #2247, review 16). Probes in `blastdb-ids-20261021/R/ad158/s7v/rv16/p/`.
 - `s_xy.fa` (`emb||LOCUSY x`, 150 letters that are `v_q.fa`'s part A at 137 places; `gb||LOCUSY y`, part B's last
   50 letters), `s_xy_t.fa` (the same records, both titled `t`), `s_xyt.fa` (`s_xy_t.fa`'s, then `lcl|rnd m`, 30
   letters of part B with one change) and `v_xy.fa` (`s_xy.fa`'s letters as `gb|AAA00001| x` and

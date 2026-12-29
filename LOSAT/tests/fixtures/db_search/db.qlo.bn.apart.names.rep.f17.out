@@ -1,0 +1,7 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:KCW91010.1	LN:360
+@SQ	SN:KCW91010.1	LN:360
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/env_blast/bin/blastn -db tests/db_search/kb12c/kcn -query tests/db_search/qlo/qnn_apart_names_rep.fna -dust no -evalue 1e-10 -parse_deflines -outfmt 17 -num_threads 1 	PN:blastn
+KCW91010.1	0	KCW91010.1	1	255	360M	*	0	0	*	*	AS:i:360	EV:f:0	NM:i:0	PI:f:100.00	BS:f:665.914
+KCW91010.1	0	KCW91010.1	1	255	360M	*	0	0	*	*	AS:i:360	EV:f:0	NM:i:0	PI:f:100.00	BS:f:665.914
+KCW91010.1	0	KCW91010.1	1	255	240M120H	*	0	0	*	*	AS:i:240	EV:f:3.72407e-128	NM:i:0	PI:f:100.00	BS:f:444.316

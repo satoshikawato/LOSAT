@@ -1,0 +1,1185 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastx",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "rep"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|rep reports"
+                  }
+                }
+              },
+              title "reports"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 240,
+              seq-data ncbi2na '48FF4CF39200DC7D978C62DAF37DA31ECCB545EB8D739F
+B8B15200C986859AEF0BB6271347DD3B2520A79074D8773B2E166D8ED0156AA89D23358C4A'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              accession "KCW91004"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91004| subj own title"
+                }
+              }
+            },
+            title "subj own title"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 480,
+            seq-data ncbi2na '48FF4CF39200DC7D978C62DAF37DA31ECCB545EB8D739FB8
+B15200C986859AEF0BB6271347DD3B2520A79074D8773B2E166D8ED0156AA89D23358C4A8E080C
+174D53EB8602BEC2C9E96588C9E2698147200AF4855A25496D18FBCE6CC256BD1C6D6F7A425AA7
+0D6D3ED0884DFDB74F29C706596ADBC76009'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 9636
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type diags,
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "rep",
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 2,
+                to 238,
+                strand plus,
+                id local str "rep"
+              },
+              int {
+                from 2,
+                to 238,
+                strand plus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 414
+              },
+              {
+                id str "blast_score",
+                value int 414
+              },
+              {
+                id str "e_value",
+                value real { 20276840754247, 10, -67 }
+              },
+              {
+                id str "bit_score",
+                value real { 192598502912301, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 79
+              },
+              {
+                id str "num_positives",
+                value int 79
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 334166666666667, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "rep",
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 2,
+                to 238,
+                strand minus,
+                id local str "rep"
+              },
+              int {
+                from 2,
+                to 238,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 409
+              },
+              {
+                id str "blast_score",
+                value int 409
+              },
+              {
+                id str "e_value",
+                value real { 977332375490962, 10, -68 }
+              },
+              {
+                id str "bit_score",
+                value real { 190307460212112, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 79
+              },
+              {
+                id str "num_positives",
+                value int 79
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 334166666666667, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "rep",
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 1,
+                to 237,
+                strand plus,
+                id local str "rep"
+              },
+              int {
+                from 1,
+                to 237,
+                strand plus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 406
+              },
+              {
+                id str "blast_score",
+                value int 406
+              },
+              {
+                id str "e_value",
+                value real { 257321698261531, 10, -67 }
+              },
+              {
+                id str "bit_score",
+                value real { 188932834591999, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 79
+              },
+              {
+                id str "num_positives",
+                value int 79
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 334166666666667, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "rep",
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 1,
+                to 237,
+                strand minus,
+                id local str "rep"
+              },
+              int {
+                from 1,
+                to 237,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 404
+              },
+              {
+                id str "blast_score",
+                value int 404
+              },
+              {
+                id str "e_value",
+                value real { 47831594620396, 10, -66 }
+              },
+              {
+                id str "bit_score",
+                value real { 188016417511923, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 79
+              },
+              {
+                id str "num_positives",
+                value int 79
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 334166666666667, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "rep",
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 239,
+                strand plus,
+                id local str "rep"
+              },
+              int {
+                from 0,
+                to 239,
+                strand plus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 394
+              },
+              {
+                id str "blast_score",
+                value int 394
+              },
+              {
+                id str "e_value",
+                value real { 116329694301087, 10, -65 }
+              },
+              {
+                id str "bit_score",
+                value real { 183434332111544, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 80
+              },
+              {
+                id str "num_positives",
+                value int 80
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 338333333333333, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "rep",
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 63,
+                to 239,
+                strand minus,
+                id local str "rep"
+              },
+              int {
+                from 63,
+                to 239,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 289
+              },
+              {
+                id str "blast_score",
+                value int 289
+              },
+              {
+                id str "e_value",
+                value real { 348484979788733, 10, -51 }
+              },
+              {
+                id str "bit_score",
+                value real { 135322435407569, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 59
+              },
+              {
+                id str "num_positives",
+                value int 59
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 250833333333333, 10, -13 }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 27,
+              to 62,
+              id local str "rep"
+            }
+          }
+        },
+        frame minus1
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 9636",
+      "Effective search space used: 9636",
+      "Length adjustment: 14"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastx",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 199,
+          strand both,
+          id genbank {
+            accession "KCW91004",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              accession "KCW91004"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91004| subj own title"
+                }
+              }
+            },
+            title "subj own title"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 480,
+            seq-data ncbi2na '48FF4CF39200DC7D978C62DAF37DA31ECCB545EB8D739FB8
+B15200C986859AEF0BB6271347DD3B2520A79074D8773B2E166D8ED0156AA89D23358C4A8E080C
+174D53EB8602BEC2C9E96588C9E2698147200AF4855A25496D18FBCE6CC256BD1C6D6F7A425AA7
+0D6D3ED0884DFDB74F29C706596ADBC76009'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 7592
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 7592",
+      "Effective search space used: 7592",
+      "Length adjustment: 14"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastx",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 479,
+          strand both,
+          id genbank {
+            accession "KCW91004"
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              accession "KCW91004"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91004| subj own title"
+                }
+              }
+            },
+            title "subj own title"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 480,
+            seq-data ncbi2na '48FF4CF39200DC7D978C62DAF37DA31ECCB545EB8D739FB8
+B15200C986859AEF0BB6271347DD3B2520A79074D8773B2E166D8ED0156AA89D23358C4A8E080C
+174D53EB8602BEC2C9E96588C9E2698147200AF4855A25496D18FBCE6CC256BD1C6D6F7A425AA7
+0D6D3ED0884DFDB74F29C706596ADBC76009'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 20736
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type diags,
+        segs std {
+          {
+            dim 2,
+            ids {
+              genbank {
+                accession "KCW91004"
+              },
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 479,
+                strand plus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              },
+              int {
+                from 0,
+                to 479,
+                strand plus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 823
+              },
+              {
+                id str "blast_score",
+                value int 823
+              },
+              {
+                id str "e_value",
+                value real { 167730453642571, 10, -124 }
+              },
+              {
+                id str "bit_score",
+                value real { 380005795787786, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 160
+              },
+              {
+                id str "num_positives",
+                value int 160
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 338333333333333, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              genbank {
+                accession "KCW91004"
+              },
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 1,
+                to 477,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              },
+              int {
+                from 1,
+                to 477,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 811
+              },
+              {
+                id str "blast_score",
+                value int 811
+              },
+              {
+                id str "e_value",
+                value real { 758273885531074, 10, -123 }
+              },
+              {
+                id str "bit_score",
+                value real { 374507293307331, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 159
+              },
+              {
+                id str "num_positives",
+                value int 159
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 33625, 10, -3 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              genbank {
+                accession "KCW91004"
+              },
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 2,
+                to 478,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              },
+              int {
+                from 2,
+                to 478,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 806
+              },
+              {
+                id str "blast_score",
+                value int 806
+              },
+              {
+                id str "e_value",
+                value real { 371106596010737, 10, -122 }
+              },
+              {
+                id str "bit_score",
+                value real { 372216250607142, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 159
+              },
+              {
+                id str "num_positives",
+                value int 159
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 33625, 10, -3 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              genbank {
+                accession "KCW91004"
+              },
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 1,
+                to 477,
+                strand plus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              },
+              int {
+                from 1,
+                to 477,
+                strand plus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 804
+              },
+              {
+                id str "blast_score",
+                value int 804
+              },
+              {
+                id str "e_value",
+                value real { 700434780613824, 10, -122 }
+              },
+              {
+                id str "bit_score",
+                value real { 371299833527066, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 159
+              },
+              {
+                id str "num_positives",
+                value int 159
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 33625, 10, -3 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              genbank {
+                accession "KCW91004"
+              },
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 2,
+                to 478,
+                strand plus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              },
+              int {
+                from 2,
+                to 478,
+                strand plus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 791
+              },
+              {
+                id str "blast_score",
+                value int 791
+              },
+              {
+                id str "e_value",
+                value real { 435027183817332, 10, -120 }
+              },
+              {
+                id str "bit_score",
+                value real { 365343122506574, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 159
+              },
+              {
+                id str "num_positives",
+                value int 159
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 33625, 10, -3 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              genbank {
+                accession "KCW91004"
+              },
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 63,
+                to 347,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              },
+              int {
+                from 63,
+                to 347,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 472
+              },
+              {
+                id str "blast_score",
+                value int 472
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 303454580104329, 10, -90 }
+              },
+              {
+                id str "bit_score",
+                value real { 219174598234497, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 95
+              },
+              {
+                id str "num_positives",
+                value int 95
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 202916666666667, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              genbank {
+                accession "KCW91004"
+              },
+              genbank {
+                accession "KCW91004"
+              }
+            },
+            loc {
+              int {
+                from 387,
+                to 479,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              },
+              int {
+                from 387,
+                to 479,
+                strand minus,
+                id genbank {
+                  accession "KCW91004"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 142
+              },
+              {
+                id str "blast_score",
+                value int 142
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 303454580104329, 10, -90 }
+              },
+              {
+                id str "bit_score",
+                value real { 679657800220039, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 31
+              },
+              {
+                id str "num_positives",
+                value int 31
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 695833333333333, 10, -14 }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 351,
+              to 386,
+              id genbank {
+                accession "KCW91004"
+              }
+            },
+            {
+              from 27,
+              to 62,
+              id genbank {
+                accession "KCW91004"
+              }
+            }
+          }
+        },
+        frame minus1
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 20736",
+      "Effective search space used: 20736",
+      "Length adjustment: 16"
+    }
+  }
+}

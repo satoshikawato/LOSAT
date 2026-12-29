@@ -3568,7 +3568,6 @@ impl FoundWriters<'_> {
             FoundWriter::Table(None) => {
                 let blastn = self.program == crate::blastinput::app::Program::Blastn;
                 HiddenParts {
-                    all_ids: false,
                     length: blastn,
                     letters: blastn,
                     reporter_letters: blastn,
@@ -3580,6 +3579,7 @@ impl FoundWriters<'_> {
                 let fields = found_fields(spec, self.program, 1);
                 let letters = !(fields.letters || fields.throws);
                 HiddenParts {
+                    all_ids: false,
                     ids: ids(
                         spec,
                         &[SubjectSeqId, SubjectAllSeqIds],

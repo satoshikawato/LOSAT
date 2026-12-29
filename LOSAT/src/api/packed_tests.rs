@@ -770,6 +770,59 @@ fn a_database_search_gives_the_report_of_the_records() {
     }
 }
 
+// The packed cell of `local_blast_tests::scope_spans`'s openings (line LIB-SESSION `Held`,
+// `api::held`): the searches of a call's format groups (`-num_alignments 5`: outfmt 0 and 6 are
+// two) and of its query batches read the one database that the call opened.
+#[test]
+fn a_call_opens_its_database_once_as_for_the_records() {
+    if !in_child("a_call_opens_its_database_once_as_for_the_records") {
+        return;
+    }
+    use std::sync::atomic::Ordering::Relaxed;
+    let dir = TempDir::unique("packed-openings");
+    let out = TempDir::unique("packed-openings-out");
+    let sequence = letters(4, 2400);
+    let database = made_database(&dir, "db", &record("e1", &mutated(&sequence, 43)), &[]);
+    let queries = [record("q1", &sequence), record("q2", &sequence)].concat();
+    let queries = Held::read("two batches", &queries);
+    let call = queries.against_database(&database);
+    let search = validate(Program::Blastn, &["-num_alignments", "5"]).unwrap();
+    // The openings of the database in `calls` and the searches there that read the one held.
+    let counted = |calls: &dyn Fn(Inputs<'_>), inputs| {
+        let counters = [
+            &crate::algorithm::common::database::SEARCH_OPENINGS,
+            &crate::seqdb::held::HELD_SEARCHES,
+        ];
+        let before = counters.map(|counter| counter.load(Relaxed));
+        calls(inputs);
+        [0, 1].map(|at| counters[at].load(Relaxed) - before[at])
+    };
+    let calls: [(&str, bool, &dyn Fn(Inputs<'_>)); 4] = [
+        ("run", true, &|inputs| {
+            assert_eq!(ran(&search, inputs, &["0", "6"]).result, Ok(()));
+        }),
+        ("run_to_file", false, &|inputs| {
+            assert_eq!(ran_to_file(&search, inputs, "6", &out).result, Ok(()));
+        }),
+        ("run_collect", true, &|inputs| {
+            let outcome = run_collect(&search, inputs, &["0", "6"]).unwrap();
+            assert!(!outcome.hsps.is_empty());
+        }),
+        ("run_batches", true, &|inputs| {
+            assert_eq!(batches(steps(&search, inputs)).len(), 2);
+        }),
+    ];
+    for (name, several, calls) in calls {
+        let [packed, records] = [call.packed, call.records].map(|inputs| counted(calls, inputs));
+        assert_eq!(packed, records, "{name}");
+        assert_eq!(
+            (packed[0], packed[1] > 0),
+            (1, several),
+            "{name}: {packed:?}"
+        );
+    }
+}
+
 #[test]
 fn a_database_with_the_ids_of_queries_gives_the_results_of_the_records() {
     if !in_child("a_database_with_the_ids_of_queries_gives_the_results_of_the_records") {

@@ -487,7 +487,7 @@ pub fn open_strategy_file(
 /// (`StrategyExport::for_args`, the program's `StrategyArgs`), with the `HitlistSize` of the argv's
 /// format numbered `outfmt`, none for a value that the early reading left to the formatting
 /// handler (`early_format_choice`), as the command line's (the archive's request shares the
-/// export's options handle, `run_local` and `run_local_database`).
+/// export's options handle, `run_local` and `run_database`).
 pub fn give_strategy(command: &mut Commands, file: StrategyFile, outfmt: Option<i32>) {
     use crate::report::archive::strategy::{StrategyArgs, StrategyExport};
     let options = crate::report::archive::OptionsHandle::default();
@@ -918,11 +918,35 @@ pub fn blastn_report_counts(
     crate::algorithm::blastn::scoring::report_counts_of(args, outfmts).map(|(counts, _)| counts)
 }
 
+// The databases of a run, which its searches (one per format group, and each run alone of a format
+// or an archive) share: the first search opens the database of `-db`, and each later one reads it,
+// as a library call's searches do. A run makes one (`Default`), of the argv whose database it holds.
+pub use crate::api::held::HeldDatabases as RunDatabases;
+
 /// Gives BLASTN's `-filtering_db` its repeat search with the run's `settings` (the lookup of the
 /// database as of `-db`: the run's working directory and registry), as the command line does
 /// before a search; nothing without the option (`BlastnArgs::resolve_repeat_filter`).
 pub fn resolve_blastn_repeat_filter(args: &mut BlastnArgs, settings: &ApplicationSettings) {
     args.resolve_repeat_filter(settings);
+}
+
+/// One search of the records `query` against the database of `-db` of `command`, opened by name
+/// with the run's application `settings`, as the command line opens it (LOSAT Web's host gives the
+/// engine the run's working directory, line WQA D12a), or read from the run's `databases` where a
+/// search before has opened it: the library's dispatch to the program
+/// (`api::run::search_database`).
+pub fn run_database(
+    command: Commands,
+    query: &[crate::api::FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: ApplicationSettings,
+    databases: &mut RunDatabases,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    // The host's records hold their letters.
+    crate::api::search_database(
+        command, query, None, query_end, settings, databases, outputs,
+    )
 }
 
 // A search of records takes the start's settings for the file of an unknown `-matrix`
@@ -997,16 +1021,13 @@ pub fn alone_command_error(text: String) -> anyhow::Error {
     anyhow::Error::msg(text)
 }
 
-// The searches: each program's `run_local` over records in memory and its `run_local_database`
-// over the database of `-db` (opened by name with the run's application settings, as the command
-// line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the
-// pool that the searches of one argv share, and the routing of their outputs (`api/local_blast.rs`).
+// The searches of records in memory, each program's `run_local` (a `-db` search is `run_database`),
+// the pool that the searches of one argv share, and the routing of their outputs
+// (`api/local_blast.rs`).
 pub use crate::api::local_blast::{
-    common_lines, run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool, AlonePosts,
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, LaterPosts, OutputSink,
-    PhiOccurrence, ReportOutputs, ReportedSubject,
+    common_lines, run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn,
+    run_local_tblastx, with_run_pool, AlonePosts, FormatObserver, FormatOutput, FormatRefusal,
+    FoundSubject, HspIndex, LaterPosts, OutputSink, PhiOccurrence, ReportOutputs, ReportedSubject,
 };
 pub use crate::report::blast_xml2::SideFileSink;
 pub use crate::report::subject_scores::{SubjectScores, TableRow};

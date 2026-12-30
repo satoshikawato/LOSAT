@@ -185,15 +185,6 @@ async function search(page: Page, number: number, mode = 'blastn'): Promise<void
   await chooseRun(page, number);
 }
 
-/** Adds the HSPs of every subject in the results shown to the Candidates and shows that tab. */
-async function collect(page: Page): Promise<void> {
-  await page.getByTestId('results-view-hits').click();
-  await page.getByTestId('subject-mark-all').check();
-  await page.getByTestId('subject-add').click();
-  await page.getByTestId('tab-candidates').click();
-  await expect(page.getByTestId('candidate-1')).toBeVisible();
-}
-
 /** Runs dustmasker on the Tools tab, as run `number`. */
 async function mask(page: Page, number: number): Promise<void> {
   await openToolTab(page, 'masking');
@@ -241,11 +232,14 @@ test('after one visit LOSAT opens without a network, cross-origin isolated, and 
   const download = other.waitForEvent('download');
   await other.getByTestId('export-output').click();
   expect(await readFile((await (await download).path())!, 'latin1')).toContain(BUILD_HAS_ENGINE ? 'BLASTN (LOSAT ' : 'FAKE ENGINE OUTPUT');
+  // The sequence of a hit, whose code loads at the first Download.
   await chooseRun(other, 1);
-  await collect(other);
+  await other.getByTestId('results-view-hits').click();
+  await other.getByTestId('subject-mark-all').check();
+  await other.getByTestId('subject-download').click();
   const sequence = other.waitForEvent('download');
-  await other.getByTestId('extract-download').click();
-  expect(await readFile((await (await sequence).path())!, 'latin1')).toMatch(/^>\S.*\n[A-Z\n]+$/);
+  await other.getByTestId('subject-download-flanking').click();
+  expect(await readFile((await (await sequence).path())!, 'latin1')).toMatch(/^>s1:\d+-\d+ *\n[A-Z\n]+$/);
   await mask(other, modes.length + 1);
   await expect(offlineState(other)).toHaveText('Works offline');
   await expect(notice(other)).toHaveCount(0);
@@ -684,33 +678,6 @@ test('Update asks before it clears an option, though the form holds no input', a
   await notice(page).getByRole('button', { name: 'Later' }).click();
   expect(await releaseOf(page)).toBe(releaseIn(DIST).id);
   await expect(extra).toHaveValue('-html');
-});
-
-test('an update asks before it clears the candidates and their notes, which stay when the user goes on', async ({ page, site, next }) => {
-  await open(site, page);
-  await offlineReady(page);
-  site.dist = next;
-  await openAgain(page);
-  await offered(page);
-  await search(page, 1);
-  await collect(page);
-  const note = page.getByTestId('candidate-note-1');
-  await note.fill('the second exon');
-  await update(page);
-  const ready = 'The new version is ready. Reloading clears the inputs, options, results, candidates and notes of this tab.';
-  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText(ready, { timeout: KEEP_MS }));
-  await fits(page);
-  await notice(page).getByRole('button', { name: 'Later' }).click();
-  await expect(notice(page)).toHaveCount(0);
-  expect(await releaseOf(page)).toBe(releaseIn(DIST).id);
-  await expect(note).toHaveValue('the second exon');
-  // The browser asks a user who reloads the page.
-  const question = page.waitForEvent('dialog');
-  void page.evaluate(() => window.location.reload()).catch(() => undefined);
-  const asked = await question;
-  expect(asked.type()).toBe('beforeunload');
-  await asked.dismiss();
-  await expect(note).toHaveValue('the second exon');
 });
 
 test('Update during the self-test asks, as a reload ends it, and Later lets it end', async ({ page, site, next }) => {

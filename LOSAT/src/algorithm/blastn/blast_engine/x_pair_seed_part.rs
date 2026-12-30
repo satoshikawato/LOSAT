@@ -1891,17 +1891,22 @@ impl PartHits {
     }
 
     /// Gives back the pages that lie whole inside hits `read` and their keys, which are not read
-    /// again, where the lists are mapped (LOSAT_X_BNMAPPED).
-    fn give_back(&self, read: std::ops::Range<usize>) {
-        fn pages<T>(list: &Vec<T>, read: std::ops::Range<usize>) {
+    /// again, where the lists are mapped (LOSAT_X_BNMAPPED). The caller has read the hits from
+    /// `first` on, up to `read.start` in earlier calls: the page that the last of these calls ended
+    /// in goes back with this one.
+    fn give_back(&self, first: usize, read: std::ops::Range<usize>) {
+        /// The largest page of the systems LOSAT runs on.
+        const PAGE: usize = 1 << 16;
+        fn pages<T>(list: &Vec<T>, first: usize, read: std::ops::Range<usize>) {
             if crate::utils::x_mapped::x_is_mapped(list.capacity() * size_of::<T>()) {
-                let base = list.as_ptr().wrapping_add(read.start).cast();
-                crate::utils::x_mapped::x_return_pages(base, read.len() * size_of::<T>());
+                let from = read.start.saturating_sub(PAGE / size_of::<T>()).max(first);
+                let base = list.as_ptr().wrapping_add(from).cast();
+                crate::utils::x_mapped::x_return_pages(base, (read.end - from) * size_of::<T>());
             }
         }
         if super::super::x_bn_mapped() {
-            pages(&self.hits, read.clone());
-            pages(&self.keys, read);
+            pages(&self.hits, first, read.clone());
+            pages(&self.keys, first, read);
         }
     }
 }
@@ -2010,8 +2015,9 @@ fn hits_of_strips(
     runs: &mut Vec<(u64, u32, u32)>,
     mut put: impl FnMut(UngappedHit),
 ) {
-    // (the first hit of each partition not given back)
-    let mut held = cur.to_vec();
+    // (each partition's first hit of these strips, and its first one not given back)
+    let first = cur.to_vec();
+    let mut held = first.clone();
     for strip in strips {
         let end = ((strip as u64) + 1) << 32;
         runs.clear();
@@ -2037,15 +2043,15 @@ fn hits_of_strips(
         for &(_, p, j) in runs.iter() {
             put(lists[p as usize].hit(j as usize));
         }
-        for ((list, held), &read) in lists.iter().zip(&mut held).zip(&*cur) {
-            if read - *held >= MERGE_BACK {
-                list.give_back(*held..read);
-                *held = read;
+        for (p, list) in lists.iter().enumerate() {
+            if cur[p] - held[p] >= MERGE_BACK {
+                list.give_back(first[p], held[p]..cur[p]);
+                held[p] = cur[p];
             }
         }
     }
-    for ((list, held), &read) in lists.iter().zip(held).zip(&*cur) {
-        list.give_back(held..read);
+    for (p, list) in lists.iter().enumerate() {
+        list.give_back(first[p], held[p]..cur[p]);
     }
 }
 

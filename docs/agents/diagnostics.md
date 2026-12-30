@@ -4310,7 +4310,8 @@ Rebuilding less:
   `-subject` with `-lcase_masking`, `-outfmt 11`, `-export_search_strategy` or `LOSAT_X_TBXSTORE=0`, and the FASTA
   subjects of a library or Web search; a `-db` sequence is read from its bytes with any of these options. The frames of
   the letters that the re-evaluation reads again (after ambiguity runs or with `-db_hard_mask`: a masked or ambiguous
-  letter gives X there) are translated from letters too. `LOSAT_X_TBXFRAMEPAR=0` keeps its one pass over the letters.
+  letter is read as such there, X unless every base it allows gives one residue) are translated from letters too.
+  `LOSAT_X_TBXFRAMEPAR=0` keeps its one pass over the letters.
   Memory: the preliminary frames need no window of letters (192 KiB per thread); a thread allocates it only when it
   makes the frames of letters.
   With `LOSAT_X_STATS=1` the `[X_STATS] TBNXLATESIMD codons_vector= codons_scalar=` line counts the codons (TBLASTX

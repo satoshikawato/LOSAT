@@ -6092,9 +6092,9 @@ impl HeldLetters {
     }
 
     /// The HSPs of the subjects that the reports read by these letters, in the hit lists that `lists`
-    /// gives with their engine counts (in the records' coordinates; `query_offsets`: the starts of the queries' `-query_loc` intervals)
-    /// counted again on them (`recount_shown_identities`, with the rows' matrix,
-    /// `ResolvedBlastpArgs::shown_matrix`; the queries `query_records` of the run `args` and the
+    /// gives with their engine counts (in the records' coordinates; `query_offsets`: the starts of the
+    /// queries' `-query_loc` intervals) counted again on them (`recount_shown_identities`, with the rows'
+    /// matrix, `ResolvedBlastpArgs::shown_matrix`; the queries `query_records` of the run `args` and the
     /// subjects' letters `subjects` as the reports read them), and those of PHI-BLAST's occurrence
     /// lists, which its reports read (`phi`: `PhiCall::occurrences_mut`); whether there are such
     /// HSPs: nothing is counted, nor `lists` asked, where the letters are the subjects' own

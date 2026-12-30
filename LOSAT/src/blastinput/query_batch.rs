@@ -1599,9 +1599,9 @@ impl SubjectFinds {
     /// refusal names the id of the found query that the scope finds the record by
     /// (`IdScope::collision` of the query's ids), of several queries the one that NCBI's scope takes
     /// where one is numbered; a find of none numbered names, alike, the first query read (by number,
-    /// below `read.end`) that the record's lookup finds by the same id and as weakly (`QueryIndex::finds_as` of a scope of that query's ids),
-    /// where the read's refusal of the record came, not a query found as another record; else the
-    /// record's id.
+    /// below `read.end`) that the record's lookup finds by the same id and as weakly
+    /// (`QueryIndex::finds_as` of a scope of that query's ids), where the read's refusal of the record
+    /// came, not a query found as another record; else the record's id.
     ///
     /// Before all of them, in a run with a report that makes titles (`FoundWriter::makes_titles`)
     /// and two subject records of one weak family (`believed::SubjectPairs`): a pair with an

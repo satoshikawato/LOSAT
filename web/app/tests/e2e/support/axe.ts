@@ -29,9 +29,6 @@ export async function axeViolations(page: Page, selectors: readonly string[], ex
   }
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   return page.evaluate(async ([include, left]) => {
-    // The page as it is shown: what follows its layout (a text box that scrolls is a Tab stop, src/ui/scroll-focus.ts) is
-    // set in the frame of a change. macOS's Chromium in CI had none between a new window size and axe's reading.
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     type Result = { violations: { id: string; impact?: string | null; nodes: { target: unknown[] }[] }[] };
     const axe = (window as unknown as { axe: { run(context: unknown, options: unknown): Promise<Result> } }).axe;
     const result = await axe.run(left.length === 0 ? { include } : { include, exclude: left }, { resultTypes: ['violations'] });

@@ -65,7 +65,7 @@ const X_EXTBATCH_MAX_KI: usize = 1 << 22;
 fn min_span_ki() -> Option<usize> {
     static MIN: OnceLock<Option<usize>> = OnceLock::new();
     *MIN.get_or_init(|| {
-        if cfg!(target_arch = "x86_64") {
+        if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             crate::utils::xswitch::value(
                 "LOSAT_X_TBXEXTBATCH",
                 2..=X_EXTBATCH_MAX_KI,
@@ -426,16 +426,14 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
         // The extension's first reads: the word at the second hit and the residues before it in
         // the query (the left walk), the word in the subject. A prefetch never faults and has no
         // architectural effect (`wrapping_add` / `wrapping_sub`: no bound needed).
-        // SAFETY: `_mm_prefetch` needs only SSE, which every x86_64 target has, and never faults.
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            use core::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+        // SAFETY: a prefetch never faults.
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        {
             let q_at = ctx.aa_seq.as_ptr().wrapping_add(1 + q_raw as usize);
-            _mm_prefetch(q_at as *const i8, _MM_HINT_T0);
-            _mm_prefetch(q_at.wrapping_sub(32) as *const i8, _MM_HINT_T0);
-            _mm_prefetch(
-                h.subject.as_ptr().wrapping_add(subject_offset as usize) as *const i8,
-                _MM_HINT_T0,
+            crate::utils::x_hint::prefetch(q_at);
+            crate::utils::x_hint::prefetch(q_at.wrapping_sub(32));
+            crate::utils::x_hint::prefetch(
+                h.subject.as_ptr().wrapping_add(subject_offset as usize),
             );
         }
         let slot = b.n;
@@ -711,16 +709,13 @@ impl<M: TbxScore> XPairPar<M> {
                 continue;
             }
             for i in 0..hits as usize {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
                 if PF && i + X_PREFETCH_AHEAD < hits as usize {
                     // SAFETY: as in `scan_unit`.
                     unsafe {
                         let ahead = &*offset_pairs_ptr.add(i + X_PREFETCH_AHEAD);
                         let cell = cells.cell(ahead.q_off, ahead.s_off);
-                        core::arch::x86_64::_mm_prefetch(
-                            diag_ptr.wrapping_add(cell) as *const i8,
-                            core::arch::x86_64::_MM_HINT_T0,
-                        );
+                        crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell) as *const i8);
                     }
                 }
                 // SAFETY: i < hits <= offset_array_size <= offset_pairs.len().

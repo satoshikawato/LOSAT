@@ -2289,7 +2289,7 @@ enum XMbQueue {
 const X_MB_BATCH: usize = 64;
 
 fn x_mb_queue() -> XMbQueue {
-    if cfg!(target_arch = "x86_64") {
+    if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
         XMbQueue::Delay
     } else {
         XMbQueue::Batch(X_MB_BATCH)
@@ -2415,18 +2415,15 @@ fn x_fill_mb_queued<const H24: bool>(
                     let q_off_1 = (query_offset + (pos + 1 - lut_word_length) + 1) as u32;
                     match queue {
                         XMbQueue::Delay => {
-                            #[cfg(target_arch = "x86_64")]
+                            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
                             // SAFETY: `bucket` < table size (masked k-mer); a prefetch does not
                             // fault.
                             unsafe {
-                                core::arch::x86_64::_mm_prefetch(
-                                    if H24 {
-                                        x_mb_narrow::at(t.hashtable.as_ptr(), bucket)
-                                    } else {
-                                        t.hashtable.as_ptr().add(bucket) as *const i8
-                                    },
-                                    core::arch::x86_64::_MM_HINT_T0,
-                                );
+                                crate::utils::x_hint::prefetch(if H24 {
+                                    x_mb_narrow::at(t.hashtable.as_ptr(), bucket)
+                                } else {
+                                    t.hashtable.as_ptr().add(bucket) as *const i8
+                                });
                             }
 
                             let slot = x_ring_len % X_DELAY;

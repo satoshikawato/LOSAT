@@ -114,7 +114,7 @@ struct XSliceRule {
 fn slice_rule() -> Option<XSliceRule> {
     static RULE: OnceLock<Option<XSliceRule>> = OnceLock::new();
     *RULE.get_or_init(|| {
-        if !cfg!(target_arch = "x86_64") {
+        if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             return None;
         }
         match crate::utils::xswitch::value("LOSAT_X_TBXQSLICE", 2..=X_QSLICE_MAX_LETTERS, 0)? {
@@ -705,17 +705,14 @@ impl<M: TbxScore> XPairPar<M> {
                 }
                 // Process each hit returned in this batch in scan order.
                 for i in 0..hits as usize {
-                    #[cfg(target_arch = "x86_64")]
+                    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
                     if PF && i + X_PREFETCH_AHEAD < hits as usize {
                         // SAFETY: as in `scan_unit`.
                         unsafe {
                             let ahead = &*offset_pairs_ptr.add(i + X_PREFETCH_AHEAD);
                             let cell =
                                 ahead.q_off.wrapping_sub(ahead.s_off).wrapping_sub(lo) as usize;
-                            core::arch::x86_64::_mm_prefetch(
-                                diag_ptr.wrapping_add(cell) as *const i8,
-                                core::arch::x86_64::_MM_HINT_T0,
-                            );
+                            crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell) as *const i8);
                         }
                     }
                     // SAFETY: i < hits <= offset_array_size <= offset_pairs.len().

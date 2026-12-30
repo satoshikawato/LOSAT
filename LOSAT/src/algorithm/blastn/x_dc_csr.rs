@@ -728,12 +728,12 @@ fn each_word(words: &DiscWords<'_>, mut f: impl FnMut(usize, u32)) {
 /// architectural access, so any address is allowed (x86_64 only).
 #[inline(always)]
 pub(crate) fn prefetch<T>(p: *const T) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     // SAFETY: a prefetch does not access memory architecturally; any address is allowed.
     unsafe {
-        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(p as *const i8);
+        crate::utils::x_hint::prefetch(p as *const i8);
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = p;
 }
 
@@ -743,14 +743,18 @@ pub(crate) fn prefetch<T>(p: *const T) {
 /// wait for memory together instead of one after another in the scan; elsewhere nothing.
 #[inline(always)]
 pub(crate) fn x_ahead<T: Copy>(s: &[T], i: usize) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     prefetch(s.as_ptr().wrapping_add(i));
     #[cfg(target_arch = "wasm32")]
     if let Some(e) = s.get(i) {
         // SAFETY: `e` refers to an element of `s`.
         let _ = unsafe { core::ptr::read_volatile(e) };
     }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "wasm32")))]
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    )))]
     let _ = (s, i);
 }
 

@@ -263,18 +263,13 @@ unsafe fn x_hits_one<C: XCells, const PF: bool>(
         // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead,
         // computed as below; past the batch the entry is a stale one and the address is only
         // prefetched (no architectural effect, `wrapping_add`).
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         if PF {
             // SAFETY: the caller's bound (X_PREFETCH_AHEAD initialized entries after the n).
             let ahead = unsafe { p.add(X_PREFETCH_AHEAD).read() };
             let cell = cells.cell(ahead.q_off, ahead.s_off);
             // SAFETY: a prefetch never faults.
-            unsafe {
-                core::arch::x86_64::_mm_prefetch(
-                    diag_ptr.wrapping_add(cell) as *const i8,
-                    core::arch::x86_64::_MM_HINT_T0,
-                )
-            };
+            unsafe { crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell) as *const i8) };
         }
         // SAFETY: p < end.
         let OffsetPair {
@@ -438,15 +433,13 @@ unsafe fn x_hit_step<C: XCells, const PF: bool>(
 ) -> bool {
     // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead, as in
     // the loop before (a stale entry past the batch is only prefetched).
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     if PF {
         // SAFETY: the caller's bound (X_PREFETCH_AHEAD initialized entries after the batch).
         let ahead = unsafe { p.add(X_PREFETCH_AHEAD).read() };
         let at = x_entry(diag_ptr, base, cells, ahead.q_off, ahead.s_off);
         // SAFETY: a prefetch never faults.
-        unsafe {
-            core::arch::x86_64::_mm_prefetch(at as *const i8, core::arch::x86_64::_MM_HINT_T0)
-        };
+        unsafe { crate::utils::x_hint::prefetch(at as *const i8) };
     }
     // SAFETY: the caller's bound.
     let OffsetPair {

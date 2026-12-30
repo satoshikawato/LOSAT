@@ -929,15 +929,12 @@ const BLOCK: usize = 64;
 /// not read, so it need not be in `words`.
 #[inline(always)]
 fn prefetch(words: &[Word], at: usize) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     // SAFETY: a prefetch does not fault, and reads nothing that the program sees.
     unsafe {
-        core::arch::x86_64::_mm_prefetch(
-            words.as_ptr().wrapping_add(at).cast::<i8>(),
-            core::arch::x86_64::_MM_HINT_T0,
-        );
+        crate::utils::x_hint::prefetch(words.as_ptr().wrapping_add(at).cast::<i8>());
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = (words, at);
 }
 

@@ -1201,7 +1201,7 @@ impl Fill<'_, '_> {
 
 /// No NCBI counterpart (scheduling only): how far ahead phase B prefetches the cells of a bucket
 /// on x86_64 (as the delay of `x_mb_lookup_par`'s fill).
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const X_AHEAD: usize = 16;
 
 /// The updates of the entries of one bucket, in order, counting into `counters`; each entry's
@@ -1210,22 +1210,19 @@ const X_AHEAD: usize = 16;
 /// copy of the template's counters.
 #[inline]
 unsafe fn update_all(t: SharedTables, second: bool, counters: Shared<u32>, entries: &mut [Entry]) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let cells = if second {
         t.second.hashtable
     } else {
         t.first.hashtable
     };
     for j in 0..entries.len() {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         if let Some(ahead) = entries.get(j + X_AHEAD) {
             debug_assert!((ahead.value as usize) < cells.len);
             // SAFETY: a cell index < the table size; a prefetch does not fault.
             unsafe {
-                core::arch::x86_64::_mm_prefetch(
-                    cells.ptr.add(ahead.value as usize) as *const i8,
-                    core::arch::x86_64::_MM_HINT_T0,
-                );
+                crate::utils::x_hint::prefetch(cells.ptr.add(ahead.value as usize) as *const i8);
             }
         }
         let e = entries[j];

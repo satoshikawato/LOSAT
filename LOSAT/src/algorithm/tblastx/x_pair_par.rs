@@ -616,7 +616,7 @@ const X_PREFETCH_MAX_KIB: usize = 1 << 22;
 fn tbx_prefetch_min_kib() -> Option<usize> {
     static MIN: OnceLock<Option<usize>> = OnceLock::new();
     *MIN.get_or_init(|| {
-        if cfg!(target_arch = "x86_64") {
+        if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             crate::utils::xswitch::value(
                 "LOSAT_X_TBXPREFETCH",
                 2..=X_PREFETCH_MAX_KIB,
@@ -3457,7 +3457,7 @@ fn x_unit_batch<
         // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD
         // entries ahead, computed as below. A prefetch never faults and has no
         // architectural effect.
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         if PF && i + X_PREFETCH_AHEAD < hits as usize {
             // SAFETY: i + X_PREFETCH_AHEAD < hits <= offset_pairs.len(), an entry
             // `scansub` wrote in this batch. The address is only prefetched
@@ -3465,10 +3465,7 @@ fn x_unit_batch<
             unsafe {
                 let ahead = &*offset_pairs_ptr.add(i + X_PREFETCH_AHEAD);
                 let cell = cells.cell(ahead.q_off, ahead.s_off);
-                core::arch::x86_64::_mm_prefetch(
-                    diag_ptr.wrapping_add(cell) as *const i8,
-                    core::arch::x86_64::_MM_HINT_T0,
-                );
+                crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell) as *const i8);
             }
         }
         // SAFETY: i < hits <= offset_array_size <= offset_pairs.len().

@@ -51,7 +51,7 @@ use std::cell::Cell;
 
 use super::x_seed_fused::{x_prefetch, x_test_hit, X_PREFETCH_DISTANCE};
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use crate::algorithm::tblastx::lookup::compressed::CompressedLookupBackboneCell;
 use crate::algorithm::tblastx::lookup::compressed::{
     compressed_pv_test, compressed_reciprocal_divide, compute_compressed_index_u8,
@@ -79,17 +79,16 @@ const X_CELL_AHEAD: usize = 8;
 // No NCBI counterpart: a cache hint for one backbone cell; it reads nothing and changes no value.
 #[inline(always)]
 fn x_prefetch_cell(lookup: &BlastCompressedAaLookupTable, index: usize) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     if let Some(cell) = lookup.backbone.get(index) {
         // SAFETY: a prefetch of a valid address has no effect on program state.
         unsafe {
-            std::arch::x86_64::_mm_prefetch(
+            crate::utils::x_hint::prefetch(
                 (cell as *const CompressedLookupBackboneCell).cast::<i8>(),
-                std::arch::x86_64::_MM_HINT_T0,
             );
         }
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = (lookup, index);
 }
 

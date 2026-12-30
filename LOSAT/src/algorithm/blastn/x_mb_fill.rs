@@ -72,7 +72,7 @@ const X_DELAY: usize = 64;
 
 /// The queue is a batch (`run_words_batch`): every target but x86_64, whose queue prefetches
 /// (`run_words`).
-const X_BATCH: bool = !cfg!(target_arch = "x86_64");
+const X_BATCH: bool = !cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
 
 /// No NCBI counterpart: reads LOSAT_X_MBFILL once (a switch of the strict set: on unless it is
 /// `0`; off runs `x_fill_mb_queued`). It chooses a LOSAT code path and changes no value NCBI
@@ -453,19 +453,16 @@ unsafe fn run_words_batch<const ASC: bool, const H24: bool>(
 /// its 3-byte element.
 #[inline(always)]
 fn x_prefetch<const H24: bool>(hashtable: *mut u32, bucket: usize) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     // SAFETY: a prefetch does not fault.
     unsafe {
-        core::arch::x86_64::_mm_prefetch(
-            if H24 {
-                x_mb_narrow::at(hashtable, bucket)
-            } else {
-                hashtable.wrapping_add(bucket) as *const i8
-            },
-            core::arch::x86_64::_MM_HINT_T0,
-        );
+        crate::utils::x_hint::prefetch(if H24 {
+            x_mb_narrow::at(hashtable, bucket)
+        } else {
+            hashtable.wrapping_add(bucket) as *const i8
+        });
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = (hashtable, bucket);
 }
 

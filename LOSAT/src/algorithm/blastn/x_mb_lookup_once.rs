@@ -279,7 +279,7 @@ fn chunk_positions(parts: usize) -> usize {
 
 /// No NCBI counterpart (scheduling only): how far ahead phase B prefetches the cells of a
 /// sub-range on x86_64 (as `x_mb_lookup_par`'s fill and LOSAT_X_DISCLUTPAR's phase B).
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const X_AHEAD: usize = 16;
 
 /// No NCBI counterpart (LOSAT_TIMING only): one phase's times, summed over the chunks of the
@@ -1016,7 +1016,7 @@ unsafe fn update_forward<const H24: bool>(
     entries: &mut [Entry],
 ) {
     for j in 0..entries.len() {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         if let Some(ahead) = entries.get(j + X_AHEAD) {
             prefetch::<H24>(t.hashtable, ahead.value as usize);
         }
@@ -1035,7 +1035,7 @@ unsafe fn update_backward<const H24: bool>(
     entries: &mut [Entry],
 ) {
     for j in (0..entries.len()).rev() {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         if j >= X_AHEAD {
             prefetch::<H24>(t.hashtable, entries[j - X_AHEAD].value as usize);
         }
@@ -1045,20 +1045,17 @@ unsafe fn update_backward<const H24: bool>(
 }
 
 /// A prefetch of cell `cell` of `hashtable` (x86_64); `H24`: of its 3-byte element.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[inline(always)]
 fn prefetch<const H24: bool>(hashtable: Shared<u32>, cell: usize) {
     debug_assert!(H24 || cell < hashtable.len);
     // SAFETY: a cell index < the table size; a prefetch does not fault.
     unsafe {
-        core::arch::x86_64::_mm_prefetch(
-            if H24 {
-                super::x_mb_narrow::at(hashtable.ptr, cell)
-            } else {
-                hashtable.ptr.add(cell) as *const i8
-            },
-            core::arch::x86_64::_MM_HINT_T0,
-        );
+        crate::utils::x_hint::prefetch(if H24 {
+            super::x_mb_narrow::at(hashtable.ptr, cell)
+        } else {
+            hashtable.ptr.add(cell) as *const i8
+        });
     }
 }
 

@@ -7597,12 +7597,12 @@ const _: () = assert!(X_HITS_AHEAD <= X_STARTS_AHEAD);
 // (a prefetch does not fault).
 #[inline(always)]
 pub(crate) fn x_prefetch<T>(ptr: *const T) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     // SAFETY: a prefetch has no effect on program state and does not fault.
     unsafe {
-        std::arch::x86_64::_mm_prefetch(ptr.cast::<i8>(), std::arch::x86_64::_MM_HINT_T0);
+        crate::utils::x_hint::prefetch(ptr.cast::<i8>());
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = ptr;
 }
 

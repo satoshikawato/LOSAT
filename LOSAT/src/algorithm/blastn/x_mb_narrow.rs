@@ -277,7 +277,7 @@ pub(super) fn set_spill(words: &mut [u32], i: usize, value: u32) {
 }
 
 /// The address of element `i` of the words at `base` (for a prefetch; nothing is read).
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[inline(always)]
 pub(super) fn at(base: *const u32, i: usize) -> *const i8 {
     base.cast::<i8>().wrapping_add(3 * i)

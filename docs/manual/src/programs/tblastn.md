@@ -65,7 +65,7 @@ Details for `tblastn`: [Differences from NCBI BLAST+](../differences.md) and [th
 Full `tblastn` list: [What LOSAT refuses](../refusals.md).
 
 - `-use_sw_tback` with `-ungapped`, and rare `-use_sw_tback` pairs or batches where NCBI loops or crashes.
-- With `-ungapped`: `-matrix` names starting with `IDENTITY` other than `IDENTITY`, or a matrix file found by NCBI.
+- With `-ungapped`: `-matrix` names starting with `IDENTITY` other than `IDENTITY`, or a well-formed matrix file, for a query batch that can be scored or at word sizes `5`–`7`.
 - Infinite `-evalue` (`+inf`, `1e999`) or `1.7976931348623157e308` with `-comp_based_stats` `1`–`3`; `-matrix IDENTITY` at word sizes `5`–`7` (`-task tblastn-fast` default); `-remote` and `-entrez_query`.
 - Subjects (or `-subject_loc` ranges) under 12 bases reaching traceback or ungapped re-evaluation; the `-in_pssm` refusals [above](#searching-with-a-pssm).
 

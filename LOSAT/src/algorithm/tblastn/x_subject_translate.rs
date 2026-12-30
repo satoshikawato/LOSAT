@@ -16,7 +16,8 @@
 //! `tblastx::x_packed_translate`), 32 codons of a phase at a time with AVX2 (`LOSAT_X_TBNXLATESIMD`,
 //! in the strict set: on unless it is `0`), 16 at a time with 128 bits where AVX2 does not run
 //! (`LOSAT_X_TBNXLATE128`: wasm32 simd128, and x86-64 with SSSE3 and SSE4.1; written in the form
-//! V8 compiles to the fewest instructions, `XW128`), elsewhere eight at a time from one word.
+//! V8 compiles to the fewest instructions, `XW128`; on aarch64 64 at a time), elsewhere eight at a
+//! time from one word.
 //! With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNXLATESIMD codons_vector= codons_scalar=`
 //! at exit, when a packed subject was translated.
 //!
@@ -28,7 +29,7 @@
 //! only, and each (frame, chunk) unit translates the residues it reads into a buffer the threads
 //! of a query batch share (`x_unit_residues`; `search_gapped::XUnitResiduesPool`, freed at the
 //! end of the batch's preliminary stage), one strand of one phase from the packed bytes, by the
-//! same tables and loops (32 codons with AVX2, else eight from one word; counted in `[X_STATS]
+//! same tables and loops (the vector loop, else eight from one word; counted in `[X_STATS]
 //! TBNXLATESIMD`). With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNUNITXLATE plans= units=
 //! residues= buffers= freed=` when a plan without residues was made.
 

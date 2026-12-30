@@ -12,6 +12,7 @@ import { NCBI_BLAST_VERSION, SMALL_EXAMPLE_DIGESTS } from '../../src/domain/smal
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { fakeEngineOnly } from './support/fake-engine';
+import { tabBack, tabForward } from './support/keyboard';
 import { focused, forget, listen, told } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { reportProcessors } from './support/processors';
@@ -29,7 +30,7 @@ const test = base.extend<{ processors: number }>({
 
 const NCBI = `NCBI BLAST+ ${NCBI_BLAST_VERSION}`;
 const ALL_SAME = `All 12 searches gave the outputs of ${NCBI}.`;
-const IN_USE = problemSentence('in-use', { resultsHeld: false, candidatesHeld: false });
+const IN_USE = problemSentence('in-use', false);
 /** A whole self-test, on a CI machine whose other browser searches too. */
 const WHOLE = 120_000;
 
@@ -291,7 +292,7 @@ test.describe('the self-test on the engine', () => {
       await expect(different.getByRole('rowheader')).toHaveText(['TBLASTN', 'TBLASTN']);
       await expect(different.getByRole('cell').last()).toHaveText('Differs from NCBI BLAST+ in outfmt 6');
       const advice = page.getByTestId('self-test-advice');
-      await expect(advice).toContainText(`${adviceSentence(true, { resultsHeld: true, candidatesHeld: false })} If it ends the same way, use another browser`);
+      await expect(advice).toContainText(`${adviceSentence(true, true)} If it ends the same way, use another browser`);
       await expect(advice.getByRole('link')).toHaveAttribute('href', 'https://github.com/satoshikawato/LOSAT/issues');
       const report = page.getByTestId('self-test-report');
       expect((await report.textContent())?.startsWith(await reportHead(page))).toBe(true);
@@ -308,7 +309,7 @@ test.describe('the self-test on the engine', () => {
     await page.getByTestId('self-test-start').click();
     await ended(page);
     await expect(page.getByTestId('self-test-summary')).toHaveText(`0 of 12 searches gave the outputs of ${NCBI}; 12 failed.`);
-    await expect(page.getByTestId('self-test-advice')).toContainText(`${adviceSentence(false, { resultsHeld: false, candidatesHeld: false })} If it ends the same way, use another browser`);
+    await expect(page.getByTestId('self-test-advice')).toContainText(`${adviceSentence(false, false)} If it ends the same way, use another browser`);
     const report = (await page.getByTestId('self-test-report').textContent()) ?? '';
     const head = await reportHead(page);
     expect(report.slice(0, head.length)).toBe(head);
@@ -445,17 +446,17 @@ test('the headings of "Getting started" and "Test this browser" hold the focus a
     await open.focus();
     await page.keyboard.press('Enter');
     await expect(heading).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
+    await tabBack(page);
     const before = await focused(page);
     expect.soft(before, `${name}: Shift+Tab from the heading`).not.toBe('BODY');
     await expect.soft(heading, `${name}: the heading once the focus moved on`).not.toHaveAttribute('tabindex');
-    await page.keyboard.press('Tab');
+    await tabForward(page);
     expect.soft(await focused(page), `${name}: Tab from the control before the heading`).toBe(next);
     await heading.scrollIntoViewIfNeeded();
     const box = (await heading.boundingBox())!;
     await page.mouse.click(box.x + 10, box.y + box.height / 2);
     expect.soft(await focused(page), `${name}: the heading clicked`).toBe('BODY');
-    await page.keyboard.press('Shift+Tab');
+    await tabBack(page);
     expect.soft(await focused(page), `${name}: Shift+Tab after the heading clicked`).toBe(before);
   }
 });

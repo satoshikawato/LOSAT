@@ -1057,7 +1057,7 @@ fn invalid_residues(pieces: &[Piece<'_>], length: u32) -> Result<(), RenderError
         let needed = (position + u64::from(piece.length())).min(u64::from(length)) - position;
         if let Piece::Data(data, _) = *piece {
             let (bytes, _) = data_bytes(data);
-            let source = coding(data.choice().0);
+            let source = coding(data);
             let valid = |code: u8| match source {
                 NCBIEAA => code.is_ascii_uppercase() || code == b'-' || code == b'*',
                 IUPACAA => code.is_ascii_uppercase(),
@@ -1306,7 +1306,7 @@ fn far_pointer() -> RenderError {
 
 /// `Seq-inst.repr` values.
 const REPR_NOT_SET: i64 = 0;
-const REPR_VIRTUAL: i64 = 1;
+pub(super) const REPR_VIRTUAL: i64 = 1;
 const REPR_SEG: i64 = 3;
 const REPR_MAP: i64 = 7;
 
@@ -1318,35 +1318,33 @@ fn seq_length(length: i64) -> Result<u32, RenderError> {
 
 /// A Seq-data of `length` letters: a gap when it is `gap` data.
 fn data_piece(data: V<'_>, length: u32) -> Piece<'_> {
-    match data.choice() {
-        ("gap", _) => Piece::Gap(length),
-        _ => Piece::Data(data, length),
+    if data.choice_index().0 == member::seq_data::GAP.at {
+        Piece::Gap(length)
+    } else {
+        Piece::Data(data, length)
     }
 }
 
 /// `CSeq_data::E_Choice` of the codings: the numbers of NCBI's messages.
-const IUPACNA: u32 = 1;
-const IUPACAA: u32 = 2;
-const NCBI2NA: u32 = 3;
-const NCBI4NA: u32 = 4;
-const NCBIEAA: u32 = 8;
-const NCBISTDAA: u32 = 10;
+const IUPACNA: u32 = e_choice(member::seq_data::IUPACNA.at);
+const IUPACAA: u32 = e_choice(member::seq_data::IUPACAA.at);
+const NCBI2NA: u32 = e_choice(member::seq_data::NCBI2NA.at);
+const NCBI4NA: u32 = e_choice(member::seq_data::NCBI4NA.at);
+const NCBIEAA: u32 = e_choice(member::seq_data::NCBIEAA.at);
+const NCBISTDAA: u32 = e_choice(member::seq_data::NCBISTDAA.at);
 
-/// The number of a Seq-data variant (`CSeq_data::E_Choice`).
-fn coding(variant: &str) -> u32 {
-    match variant {
-        "iupacna" => IUPACNA,
-        "iupacaa" => IUPACAA,
-        "ncbi2na" => NCBI2NA,
-        "ncbi4na" => NCBI4NA,
-        "ncbi8na" => 5,
-        "ncbipna" => 6,
-        "ncbi8aa" => 7,
-        "ncbieaa" => NCBIEAA,
-        "ncbipaa" => 9,
-        "ncbistdaa" => NCBISTDAA,
-        other => unreachable!("a Seq-data variant of the table, not {other}"),
-    }
+/// The `E_Choice` number of the variant at `index` of its CHOICE: 0 is `e_not_set`, then the
+/// variants in the schema's order.
+const fn e_choice(index: u16) -> u32 {
+    index as u32 + 1
+}
+
+/// The coding of the Seq-data `data` (`CSeq_data::Which`), which is not `gap` data
+/// (`data_piece`): the one reader of it.
+fn coding(data: V<'_>) -> u32 {
+    let (index, _) = data.choice_index();
+    assert_ne!(index, member::seq_data::GAP.at, "a gap has no coding");
+    e_choice(index)
 }
 
 /// NCBI4na to IUPACna as `CSeqVector` converts (code 0, a gap, is `N`: `n_4na_codes`).
@@ -1374,7 +1372,7 @@ fn data_letters(
     if length == 0 {
         return Ok(());
     }
-    let source = coding(data.choice().0);
+    let source = coding(data);
     if !seq_vector::convertible(source, target) {
         return Err(RenderError::Exception(NcbiException::new(
             INCOMPATIBLE_CODINGS,
@@ -1420,17 +1418,13 @@ fn data_letters(
 
 /// The bytes of the Seq-data `data` (not `gap` data) and the letters that each byte holds.
 fn data_bytes(data: V<'_>) -> (&[u8], u64) {
-    let (variant, value) = data.choice();
-    let bytes = match variant {
-        "iupacna" | "iupacaa" | "ncbieaa" => value.str(),
-        _ => value.octets(),
-    };
-    let per_byte = match coding(variant) {
-        NCBI2NA => 4,
-        NCBI4NA => 2,
-        _ => 1,
-    };
-    (bytes, per_byte)
+    let (_, value) = data.choice_index();
+    match coding(data) {
+        IUPACNA | IUPACAA | NCBIEAA => (value.str(), 1),
+        NCBI2NA => (value.octets(), 4),
+        NCBI4NA => (value.octets(), 2),
+        _ => (value.octets(), 1),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:56

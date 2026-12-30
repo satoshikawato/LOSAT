@@ -1,0 +1,1 @@
+- Manual: [Why LOSAT is faster and uses less memory](docs/manual/src/why-faster.md) now answers whether BLAST+ could do the same.

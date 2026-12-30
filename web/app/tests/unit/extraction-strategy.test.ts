@@ -31,7 +31,7 @@ describe.skipIf(reactors === undefined)('the FASTA file of a run with a search s
     const run = await session.search({ program, query: { text: `>q1\n${CODING}\n` }, subject: { text: `>s1 a title\n${written}\n` }, parameters: [], extra: ['-import_search_strategy', 's.ss'], strategy });
     expect(searchedProgram(run)).toBe(other);
     const sources = (await session.sources(run.snapshot.runId)).slice(0, 1);
-    const made = await session.files.extract({ form: 'ncbi', sources, fileName: 'x.fa', role: 'subject', region: { kind: 'whole' } });
+    const made = await session.files.extract({ sources, fileName: 'x.fa', region: { kind: 'whole' } });
     expect(made.ok, made.ok ? '' : made.message).toBe(true);
     const [title, ...lines] = new TextDecoder().decode(session.saved.at(-1)!.bytes).trim().split('\n');
     expect([title, lines.join('')]).toEqual(['>s1 a title', letters]);

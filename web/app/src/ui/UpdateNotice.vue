@@ -2,13 +2,14 @@
 // A new version of LOSAT, in the System notices (requirement REQ-17): nothing is downloaded, and nothing reloads, without
 // a press of the user. A screen reader is told each step once, not the download's progress.
 import { computed, ref, watch } from 'vue';
+import type { AttentionState } from '../application/attention';
 import type { UpdateState } from '../application/release';
 import { announce } from './announcer';
 import { formatBytes } from './format';
-import { updateText, type WorkOfTab } from './release-text';
+import { updateText } from './release-text';
 import { useKeepFocus } from './useKeepFocus';
 
-const props = defineProps<{ update: UpdateState; work: WorkOfTab }>();
+const props = defineProps<{ update: UpdateState; work: Pick<AttentionState, 'busy' | 'selfTest' | 'workOpen'> }>();
 defineEmits<{ update: []; cancel: []; reload: []; later: [] }>();
 
 const text = computed(() => updateText(props.update, props.work));

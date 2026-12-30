@@ -1749,8 +1749,8 @@ pub(crate) mod arch {
     pub unsafe fn zext_hi16(v: V) -> V {
         _mm_unpackhi_epi16(v, _mm_setzero_si128())
     }
-    // The wrappers below are used by tblastn's 128-bit translation (`tblastn/x_subject_translate.rs`)
-    // on x86-64 and wasm32 only; the aarch64 layer does not have them.
+    // The wrappers below are used by the 128-bit translation (`tblastx/x_packed_translate.rs`) on
+    // x86-64 and wasm32 only; the aarch64 layer does not have them.
     /// 16-bit lanes shifted left by `n` bits (`n < 16`).
     #[inline(always)]
     pub unsafe fn shl16n(v: V, n: u32) -> V {
@@ -2072,8 +2072,8 @@ pub(crate) mod arch {
     pub unsafe fn zext_hi16(v: V) -> V {
         u32x4_extend_high_u16x8(v)
     }
-    // The wrappers below are used by tblastn's 128-bit translation (`tblastn/x_subject_translate.rs`)
-    // on x86-64 and wasm32 only; the aarch64 layer does not have them.
+    // The wrappers below are used by the 128-bit translation (`tblastx/x_packed_translate.rs`) on
+    // x86-64 and wasm32 only; the aarch64 layer does not have them.
     /// 16-bit lanes shifted left by `n` bits (`n < 16`).
     #[inline(always)]
     pub unsafe fn shl16n(v: V, n: u32) -> V {
@@ -3500,7 +3500,7 @@ mod x_w128;
 // vector in two registers. A child module like `x_avx2`.
 #[cfg(target_arch = "aarch64")]
 #[path = "x_xdrop_neon2.rs"]
-mod x_neon2;
+pub(in crate::utils) mod x_neon2;
 // EXPERIMENT (LOSAT_X_DPCAPTURE, LOSAT_X_DPCAPTURE_EVERY): diagnostic capture of DP problems.
 #[path = "x_xdrop_capture.rs"]
 mod x_capture;

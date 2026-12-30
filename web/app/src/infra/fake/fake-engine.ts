@@ -263,15 +263,6 @@ export function toolPrintsKind(argv: readonly string[]): PrintedKind | null {
   return reading.kind === 'version' || reading.kind === 'help' ? reading.kind : null;
 }
 
-/**
- * Aligned rows of an HSP over so many letters of each sequence: `FAKE` again and again, the shorter row filled with gaps at
- * its end. They are not an alignment, and say so.
- */
-export function fakeAlignedRows(query: number, subject: number): Pick<HspRecord, 'query_aligned' | 'subject_aligned'> {
-  const row = (letters: number) => 'FAKE'.repeat(Math.ceil(letters / 4)).slice(0, letters).padEnd(Math.max(query, subject), '-');
-  return { query_aligned: row(query), subject_aligned: row(subject) };
-}
-
 export interface FakeEngineOptions {
   /** Milliseconds spent in each phase, so tests can cancel a running job. */
   readonly phaseDelayMs?: number;
@@ -408,7 +399,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     const toolName = argv[0] ?? 'windowmasker';
     const reading = readToolArgv(argv);
     if (reading.kind === 'version') {
-      await writeStdout(`${toolName}: 0.2.0 (${FAKE_MARKER})\n`);
+      await writeStdout(`${toolName}: 0.0.0 (${FAKE_MARKER})\n`);
       return finish(0);
     }
     if (reading.kind === 'help') {
@@ -673,9 +664,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
    * up to three subjects (the third subject is left out of outfmt 0, as subjects past
    * -num_alignments are), a reverse HSP on a nucleotide subject and, for BLASTN, a one-letter HSP. Every text
    * says that it is not a search result, and the values are marked FAKE, apart from those of the query
-   * WIDE_QUERY, which are wide values that NCBI's outfmt 6 can write (fake-wide.ts). The first HSP of each pair has fake
-   * aligned rows (`fakeAlignedRows`), but for the wide ones, whose ranges are too long for them, and the second none, so
-   * that the gapped alignments of the candidates meet both.
+   * WIDE_QUERY, which are wide values that NCBI's outfmt 6 can write (fake-wide.ts).
    */
   private writeOutputs(request: EngineRunRequest, writer: RunOutputWriter): void {
     const encoder = new TextEncoder();
@@ -766,7 +755,8 @@ export class FakeEngine implements EngineGateway, ToolEngine {
               subject_frame: translated.subject ? (reverse ? -1 : 1) : null,
               query_length: Math.max(query.length, qEnd),
               subject_length: Math.max(subject.length, sFrom, sTo),
-              ...(j === 0 && !wide ? fakeAlignedRows(qEnd - qStart + 1, sTo - sFrom + 1) : { query_aligned: null, subject_aligned: null }),
+              query_aligned: null,
+              subject_aligned: null,
               out6: [out6Start, length(out6)],
               out0: shown ? [sectionStart, length(out0)] : null,
               out0_subject: shown ? [headingStart, headingStart + length(heading)] : null,

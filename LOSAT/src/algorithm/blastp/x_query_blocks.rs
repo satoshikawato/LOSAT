@@ -298,6 +298,10 @@
 //! - the values of the description table (`FormatObserver::subject_scores`) read one query's HSPs, its
 //!   length and the call's one subject set: the blocks' lists one after the other are those of the
 //!   search of all queries, and go to the observer once, after the records.
+//! - psiblast's PHI-BLAST call (`-phi_pattern`) searches each query batch alone, and a block holds
+//!   whole batches: a batch's pattern positions (`FormatObserver::phi_pattern_positions`) come from
+//!   its block's call, with the query's number in the run, and the occurrence of each record
+//!   (`FormatObserver::phi_occurrences`) goes to the observer once, before the records.
 //!
 //! An outfmt 13 to 16 output does not take blocks in such a call: the
 //! document's run-level frame and `Xml2Carry` were argued and checked for a call of one output
@@ -351,7 +355,7 @@ use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
 };
 use crate::algorithm::tblastx::lookup::{QueryContext, XAaSpares};
 use crate::algorithm::tblastx::translation::QueryFrame;
-use crate::api::local_blast::{FormatObserver, HspIndex, OutputSink};
+use crate::api::local_blast::{FormatObserver, HspIndex, OutputSink, PhiOccurrence};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::RangedBatch;
 use crate::config::ScoringMatrix;
@@ -480,16 +484,30 @@ fn x_all_in_groups(
 // its own list from 0. No NCBI counterpart for the offset: it maps a block's numbers to those of
 // the list of all queries, the blocks' lists one after the other.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the caller's observer for one block, whose HSP indices are
-/// those of the block's list plus `base`, the number of HSPs of the blocks before.
+/// those of the block's list plus `base`, the number of HSPs of the blocks before. The events that
+/// it leaves out never come from a block's call: those of a database, of a PSSM query and of
+/// subjects that the scope finds as queries, whose searches take no blocks (`blast_engine.rs`
+/// `x_query_block_plan`), and those of psiblast's rounds, whose driver runs before that plan
+/// (`psi_round::search_rounds`).
 pub(crate) struct XOffsetObserver<'a> {
     pub(crate) inner: &'a mut (dyn FormatObserver + Send),
     pub(crate) base: HspIndex,
     /// The block's first query among the call's queries (a record's `q_idx` is this plus its
     /// index in the block).
     pub(crate) first_query: usize,
-    /// Where the blocks' `subject_scores` go, for one call after the last block; `None`: the
-    /// caller's observer reads none.
-    pub(crate) subject_scores: Option<&'a mut Vec<SubjectScores>>,
+    /// Where the blocks' values of the whole hit list go, for one call after the last block.
+    pub(crate) list_values: &'a mut XListValues,
+}
+
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): what the blocks' calls tell the observer of the whole hit list
+/// (`ReportOutputs::hits`), gathered with the blocks' hit records and handed over with them, once,
+/// as the search of all queries does (`blast_engine.rs` `x_hand_block_records`).
+#[derive(Default)]
+pub(crate) struct XListValues {
+    /// `FormatObserver::subject_scores`; `None`: the caller's observer reads none.
+    pub(crate) subject_scores: Option<Vec<SubjectScores>>,
+    /// `FormatObserver::phi_occurrences`, one for each hit record; `None`: no PHI-BLAST call.
+    pub(crate) phi_occurrences: Option<Vec<PhiOccurrence>>,
 }
 
 impl FormatObserver for XOffsetObserver<'_> {
@@ -531,16 +549,32 @@ impl FormatObserver for XOffsetObserver<'_> {
     }
 
     fn wants_subject_scores(&self) -> bool {
-        self.subject_scores.is_some()
+        self.list_values.subject_scores.is_some()
     }
 
     fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
-        if let Some(all) = self.subject_scores.as_deref_mut() {
+        if let Some(all) = self.list_values.subject_scores.as_mut() {
             all.extend(scores.into_iter().map(|mut scores| {
                 scores.q_idx += self.first_query as u32;
                 scores
             }));
         }
+    }
+
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.inner
+            .phi_pattern_positions(self.first_query + query, positions);
+    }
+
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
+        let all = self.list_values.phi_occurrences.get_or_insert_default();
+        // A block searched again (`x_search_block_again`) gives its occurrences anew: an HSP's
+        // index in the list of all queries is that of its occurrence.
+        all.truncate(self.base);
+        all.extend(occurrences.into_iter().map(|mut occurrence| {
+            occurrence.query += self.first_query as u32;
+            occurrence
+        }));
     }
 }
 
@@ -671,19 +705,21 @@ impl Write for XBlockSink<'_> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-// NCBI reads each subject again for each query batch; the encoded subject is a function of the
-// subject's record only, so one encoding serves every block. Reuse only.
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects encoded once for all blocks (attached to the search's
-/// pool, `SearchPool::x_with_ext`), with the records they encode; and the vectors of the last
+// NCBI reads each subject again for each query batch; what is held here of a subject is a function
+// of its record only, so one value serves every block. Reuse only.
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): what the blocks share of the subject set (attached to the search's
+/// pool, `SearchPool::x_with_ext`): the set's tabular IDs and the SEG-masked ranges of
+/// its coded letters (`coded_subjects::FastaSubjects::encoded`); and the vectors of the last
 /// block's flat lookup table, for the next block's build (LOSAT_X_BPLKPFLAT, `x_bp_lookup_spare`),
 /// and those of exact blastp's tables built ahead (LOSAT_X_BPLKPAHEAD, `x_bp_aa_spares`) or by the
 /// next block (LOSAT_X_BPLKREUSE, `x_bp_aa_block_spare`).
 pub(crate) struct XBlockSubjects {
-    /// The address and count of the records encoded.
+    /// The address and count of the set's records.
     records: (usize, usize),
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the records' tabular IDs and titles (`None` for `-db`).
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the records' tabular IDs (`None` for `-db`).
     x_meta: Option<super::blast_engine::x_subject_meta::XSubjectMeta>,
-    encoded: Vec<EncodedProtein>,
+    /// The address and count of the records' coded letters.
+    encoded: (usize, usize),
     x_lookup_spare: XFlatSpare,
     /// Item SC2d-2: the record buffers kept from one flat build to the next (`x_bp_segments`), and
     /// the lender of `x_lookup_spare`'s hits (`XSegmentPool::dead`, `XDeadHits`): beside the spare,
@@ -702,13 +738,14 @@ pub(crate) struct XBlockSubjects {
 }
 
 impl XBlockSubjects {
-    // No NCBI counterpart: keeps the encoding of `records` (module comment above).
-    pub(crate) fn new(records: &[FastaRecord], encoded: Vec<EncodedProtein>) -> Self {
+    // No NCBI counterpart: LOSAT's own store between blocks.
+    /// The shared values of the subjects `records`, whose coded letters are `encoded`.
+    pub(crate) fn new(records: &[FastaRecord], encoded: &[EncodedProtein]) -> Self {
         assert_eq!(records.len(), encoded.len());
         Self {
             records: (records.as_ptr() as usize, records.len()),
             x_meta: super::blast_engine::x_subject_meta::XSubjectMeta::x_for_block_search(records),
-            encoded,
+            encoded: (encoded.as_ptr() as usize, encoded.len()),
             x_lookup_spare: XFlatSpare::default(),
             x_segments: XSegmentPool::default(),
             x_aa_spares: XAaSpares::default(),
@@ -736,12 +773,13 @@ impl XBlockSubjects {
 // entry is a function of its key where the key names the same subject in every block.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the store of SEG-masked subject ranges that the blocks' redos
 /// share (`x_redo_par.rs` `x_redo`, which empties it after a block as LOSAT_X_BPSEGWIN empties it
-/// after a window), where the redo's `subjects` are the subjects encoded once for all blocks
-/// (`XBlockSubjects`); `None` outside the block search and for other subjects. The store's key
-/// names a subject by its index in the redo's subjects (`kappa.rs` `BlastpKappaSubjectRangeCache`),
-/// the same subject in every block only in that shared encoding: a `-db` search's redo names a
-/// subject by its rank among the block's listed subjects (`x_redo_subjects.rs`), another subject in
-/// another block, so each block of a `-db` search keeps its own store, as the search of all queries.
+/// after a window), where the redo's `subjects` are the set's coded subjects, which every block
+/// reads (`XBlockSubjects` holds their address and count); `None` outside the block search and for
+/// other subjects. The store's key names a subject by its index in the redo's subjects (`kappa.rs`
+/// `BlastpKappaSubjectRangeCache`), the same subject in every block only there: a `-db` search's
+/// redo names a subject by its rank among the block's listed subjects (`x_redo_subjects.rs`),
+/// another subject in another block, so each block of a `-db` search keeps its own store, as the
+/// search of all queries.
 pub(crate) fn x_block_seg_store(
     pool: &SearchPool<'_>,
     subjects: super::x_redo_subjects::XRedoSubjects<'_>,
@@ -750,10 +788,7 @@ pub(crate) fn x_block_seg_store(
         return None;
     };
     pool.x_ext::<XBlockSubjects>()
-        .filter(|block| {
-            std::ptr::eq(block.encoded.as_ptr(), encoded.as_ptr())
-                && block.encoded.len() == encoded.len()
-        })
+        .filter(|block| block.encoded == (encoded.as_ptr() as usize, encoded.len()))
         .map(|block| block.x_seg_store.clone())
 }
 
@@ -779,20 +814,8 @@ pub(crate) fn x_block_appends(pool: &SearchPool<'_>, query_records: &[FastaRecor
         })
 }
 
-// No NCBI counterpart: reads back the encoding attached by the block search (reuse only).
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the encoded subjects attached to `pool`, when they encode
-/// `records` (the same slice).
-pub(crate) fn x_block_subjects<'p>(
-    pool: &SearchPool<'p>,
-    records: &[FastaRecord],
-) -> Option<&'p [EncodedProtein]> {
-    pool.x_ext::<XBlockSubjects>()
-        .filter(|subjects| subjects.records == (records.as_ptr() as usize, records.len()))
-        .map(|subjects| &subjects.encoded[..])
-}
-
-// No NCBI counterpart: reads back the IDs and titles attached by the block search (reuse only).
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects' tabular IDs and titles attached to `pool`
+// No NCBI counterpart: reads back the IDs attached by the block search (reuse only).
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects' tabular IDs attached to `pool`
 /// (`blast_engine/x_subject_meta.rs`), when they are those of `records`
 /// (the same slice).
 pub(crate) fn x_block_subject_meta<'p>(

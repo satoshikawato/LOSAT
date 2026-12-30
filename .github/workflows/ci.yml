@@ -31,7 +31,8 @@ concurrency:
 # runs before it in its slot (`queue: max` keeps up to 100 waiting; without it GitHub cancels all but
 # the newest). Two runs can meet in a slot while another slot is free. A push to dev or main, a run by
 # hand and a pull request into main have a slot of their own and never wait here; so has a run whose
-# slot was not set. A new job of more than about two minutes takes the same lines: test_ci_scope.py.
+# slot was not set. Every job here and in web.yml that takes more than about two minutes in a pull
+# request run has these lines, except web.yml's `walk`, which few runs have: test_ci_scope.py.
 jobs:
   # What a pull request needs of the jobs below, from the files it changes (LOSAT/tests/ci_scope.py):
   # a pull request of documents or of LOSAT Web alone ran every Rust test, about 90 job-minutes
@@ -453,11 +454,11 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       # No NCBI counterpart: supply-chain checks of the dependencies (SWEBOK 2026-11-04 audit,
-      # KA13/KA15). The licenses, sources and bans of deny.toml over the three lock files, whose
+      # KA13/KA15). The licenses, sources and bans of deny.toml over the four lock files, whose
       # result changes only with the lock files. Not --locked: whether python/Cargo.lock is current
-      # is python.yml's check, which is not required; after clippy, so the `cargo metadata` of this
-      # step cannot rewrite a stale LOSAT/Cargo.lock before clippy --locked reads it. The
-      # advisories run in nightly.yml (job `audit`).
+      # is python.yml's check, which is not required, and LOSAT/fuzz/Cargo.lock is fuzz.yml's; after
+      # clippy, so the `cargo metadata` of this step cannot rewrite a stale LOSAT/Cargo.lock before
+      # clippy --locked reads it. The advisories run in nightly.yml (job `audit`).
       - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         if: needs.scope.outputs.cargo == 'true'
         with:
@@ -466,7 +467,7 @@ jobs:
         if: needs.scope.outputs.cargo == 'true'
         run: |
           status=0
-          for manifest in LOSAT/Cargo.toml web/adapter/Cargo.toml python/Cargo.toml; do
+          for manifest in LOSAT/Cargo.toml web/adapter/Cargo.toml python/Cargo.toml LOSAT/fuzz/Cargo.toml; do
             echo "::group::$manifest"
             cargo deny --manifest-path "$manifest" --config deny.toml check bans licenses sources || status=1
             echo "::endgroup::"
@@ -641,10 +642,10 @@ jobs:
           name: public-api
           path: ${{ runner.temp }}/public_api.txt
 
-  # No NCBI counterpart. A report, not a gate, until the crate is first published: semver breaks of
-  # `losat::api` against the pull request's base commit (cargo-semver-checks; same nightly as
-  # `public-api`, rustdoc JSON format 57) go to the job summary and a warning. After the first
-  # publication the baseline becomes the published version (docs/losat_library_surface_plan.md §14).
+  # No NCBI counterpart. A report, not a gate: semver breaks of `losat::api` against the pull request's
+  # base commit (cargo-semver-checks; same nightly as `public-api`, rustdoc JSON format 57) go to the
+  # job summary and a warning. The baseline comes from git: no pull request fetches or
+  # builds the crate published on crates.io (Owner, 2026-12-30). Each fetch counts as a download there.
   semver-checks:
     name: semver checks (report)
     needs: [scope]
@@ -653,6 +654,9 @@ jobs:
     timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: nightly-2026-05-24
+      # The tool resolves the dependencies without a lock file: prefer versions whose rust-version this
+      # nightly meets.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch the base commit
@@ -686,7 +690,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ]; then
-            echo "::warning title=semver checks::cargo semver-checks exited with $status: see the job summary (a report until the first publication)"
+            echo "::warning title=semver checks::cargo semver-checks exited with $status: see the job summary (a report: it does not fail the pull request)"
           fi
 
   # CodeQL of the workflows of a pull request that changes .github/ (Owner 2026-11-19 「C」): 31 of the

@@ -12,14 +12,12 @@ import { runFileOption } from 'losat/domain';
 import type { AnyRunView, Coordinator, MadeDatabase, MaskDataHandover, RunView, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import { outfmtsOfRun } from '../application/coordinator';
 import type { CountsLoader } from '../application/counts';
-import { candidateKey, type Candidates } from '../application/candidates';
 import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
-import { sameHsp, type HspId, type ResultsBrowser } from '../application/results';
+import type { HspId, ResultsBrowser } from '../application/results';
 import { archiveOf, archiveProblem, formatProblem, isToolRun, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
-import { hspLabel } from '../domain/hsp-table';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecord, runInputRecords, searchedProgram, type RunSnapshot } from '../domain/run';
@@ -29,12 +27,10 @@ import type { FastaFiles } from './fasta-files';
 import type { SubjectMarks } from './subject-marks';
 import { useOpenList } from './useOpenList';
 import { useStore } from './useStore';
-import { announce } from './announcer';
 import AlignmentsView from './AlignmentsView.vue';
 import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import DotPlot from './DotPlot.vue';
-import { filterTexts } from './filter-text';
 import { formatCount } from './format';
 import { runProgramText } from './run-phase';
 import FormatProgress from './FormatProgress.vue';
@@ -62,7 +58,6 @@ export type ResultsView = 'hits' | 'outputs' | 'details';
 const props = defineProps<{
   coordinator: Coordinator;
   results: ResultsBrowser;
-  candidates: Candidates;
   files: FastaFiles;
   runs: readonly AnyRunView[];
   counts?: CountsLoader | undefined;
@@ -88,11 +83,6 @@ const emit = defineEmits<{
 const view = defineModel<ResultsView>('view', { default: 'hits' });
 /** The subjects marked in the Descriptions, kept by the main view as the tab is. */
 const marks = defineModel<SubjectMarks>('marks', { required: true });
-const candidatesState = useStore(props.candidates.state);
-/** The candidates by themselves: a change of the selection changes their state, not them. */
-const candidatesList = computed(() => candidatesState.value.candidates);
-/** The keys of the HSPs that the candidates have ("In candidates"). */
-const inCandidates = computed<ReadonlySet<string>>(() => new Set(candidatesList.value.map((candidate) => candidateKey(candidate.id))));
 const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
@@ -280,33 +270,12 @@ function showHeading(): void {
 function holdHeading(): void {
   if (heading.value !== undefined) holdFocus(heading.value);
 }
-
-/** Which view filters were cleared, as they hid the HSP that a candidate's "Show in results" asked for; until another HSP is selected. */
-const filtersCleared = ref<string>();
-/** Selects an HSP of the run shown and brings its Range into view, whatever the filters hide. */
-async function showHsp(id: HspId): Promise<void> {
-  view.value = 'hits';
-  props.results.selectHsp(id);
-  const { ranges, queries, filters } = state.value;
-  // The list of queries has a filter of its own: a query that it hides is brought back too.
-  const hidden = !ranges.some((range) => sameHsp(range.id, id)) || !queries.some((query) => query.qIdx === id.qIdx);
-  if (hidden) {
-    clearFilters();
-    props.results.selectHsp(id);
-  }
-  await toAlignments(id);
-  if (!hidden) return;
-  const round = id.round === 0 ? '' : `, round ${id.round},`;
-  filtersCleared.value = `The view filters hid HSP ${hspLabel(id.qIdx, id.rank)}${round} of run ${loaded.value?.run.snapshot.number}, so these were cleared: ${filterTexts(filters).join(', ')}.`;
-  announce(filtersCleared.value);
-}
-watch([() => state.value.hsp, () => state.value.filters], () => (filtersCleared.value = undefined));
 const editButton = ref<HTMLButtonElement>();
 /** The focus back on "Edit Search", which the user took back (`ReplaceDialog`). */
 function focusEditSearch(): void {
   editButton.value?.focus();
 }
-defineExpose({ showHeading, showHsp, focusEditSearch });
+defineExpose({ showHeading, focusEditSearch });
 
 /** Every run of the working session, newest first: a run without results says why. */
 const choices = computed(() => [...props.runs].reverse());
@@ -684,7 +653,6 @@ function clearFilters(): void {
           @retry="results.retryMade()"
           @focus-lost="viewTabs?.focus({ preventScroll: true })"
         />
-        <p v-if="filtersCleared" class="notice" data-testid="results-filters-cleared">{{ filtersCleared }}</p>
 
         <TabList ref="viewTabs" v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
@@ -705,21 +673,11 @@ function clearFilters(): void {
                   v-model:marks="marks"
                   :results="results"
                   :state="state"
-                  :candidates="candidates"
-                  :in-candidates="inCandidates"
                   :files="files"
                   :occurrence="o"
                 />
               </template>
-              <SubjectTable
-                v-else
-                v-model:marks="marks"
-                :results="results"
-                :state="state"
-                :candidates="candidates"
-                :in-candidates="inCandidates"
-                :files="files"
-              />
+              <SubjectTable v-else v-model:marks="marks" :results="results" :state="state" :files="files" />
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
@@ -727,8 +685,6 @@ function clearFilters(): void {
                 ref="alignments"
                 :results="results"
                 :state="state"
-                :candidates="candidates"
-                :in-candidates="inCandidates"
                 :files="files"
                 :waiting="madeWaiting"
                 :cancellable="madeJob !== undefined"
@@ -743,14 +699,7 @@ function clearFilters(): void {
               data-testid="results-dotplot"
             >
               <h3 class="section-heading">Dot Plot</h3>
-              <DotPlot
-                v-if="dotPlotMounted"
-                :results="results"
-                :state="state"
-                :candidates="candidates"
-                :in-candidates="inCandidates"
-                @show-alignment="toAlignments"
-              />
+              <DotPlot v-if="dotPlotMounted" :results="results" :state="state" @show-alignment="toAlignments" />
             </section>
           </template>
         </div>

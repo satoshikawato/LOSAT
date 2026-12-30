@@ -61,6 +61,7 @@ pub(crate) fn write() {
     crate::algorithm::tblastx::sum_stats_linking::x_hsp_inplace_print_summary();
     crate::algorithm::tblastx::sum_stats_linking::x_link_sort_print_summary();
     crate::algorithm::tblastx::sum_stats_linking::x_link_slices_print_summary();
+    crate::algorithm::tblastx::x_packed_translate::print_summary();
     crate::algorithm::tblastn::x_subject_translate_print_summary();
     crate::algorithm::tblastn::x_subject_store_print_summary();
     crate::algorithm::tblastn::x_scan_bf_print_summary();
@@ -71,12 +72,13 @@ pub(crate) fn write() {
     crate::algorithm::blastn::x_subject_store_print_summary();
     crate::algorithm::blastn::x_query_dust_par_print_summary();
     crate::algorithm::blastn::x_greedy_row_print_summary();
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     crate::utils::x_xdrop_ntso::print_summary();
     crate::algorithm::blastn::x_ungap_count::seed_bound_print_summary();
     crate::algorithm::blastn::blast_engine::x_query_prep_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_qgroup_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_bn_sort_print_summary();
+    crate::algorithm::blastn::blast_engine::x_diag_spec_print_summary();
     crate::algorithm::blastn::blast_engine::x_bn_read_print_summary();
     crate::algorithm::blastn::blast_engine::x_diag_lv_print_summary();
     crate::algorithm::blastn::blast_engine::x_tb_range_print_summary();

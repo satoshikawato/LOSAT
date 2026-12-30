@@ -14,7 +14,12 @@ export interface AxeViolation {
   readonly targets: readonly string[];
 }
 
-/** The violations of axe's rules (its default set) in the elements that `selectors` select, without those that `exclude` selects. */
+/**
+ * The violations of axe's rules (its default set) in the elements that `selectors` select, without those that `exclude` selects.
+ * axe reads the page as drawn, two frames after what came before: a text box that a new width makes scroll becomes a Tab stop
+ * with the first frame of that width (src/ui/scroll-focus.ts), and axe itself waits for no frame. Not under a paused `page.clock`,
+ * which holds the frames.
+ */
 export async function axeViolations(page: Page, selectors: readonly string[], exclude: readonly string[] = []): Promise<AxeViolation[]> {
   // Where npm installed it (the workspace's node_modules, web/package.json).
   source ??= readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
@@ -22,6 +27,7 @@ export async function axeViolations(page: Page, selectors: readonly string[], ex
     await page.evaluate(`${source}\n;void 0`);
     await page.evaluate(readIdrefsFromAttributes);
   }
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   return page.evaluate(async ([include, left]) => {
     type Result = { violations: { id: string; impact?: string | null; nodes: { target: unknown[] }[] }[] };
     const axe = (window as unknown as { axe: { run(context: unknown, options: unknown): Promise<Result> } }).axe;

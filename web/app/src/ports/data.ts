@@ -158,8 +158,8 @@ export interface DatasetStore {
    * the revisions' record tables without rescanning `bytes`; when assembled from multiple
    * sources or a record selection, `assembled` is true so the engine's `register` may report
    * its own reading if line-reader state across parts changes what it reads. Rejects with InputTooLargeError when the parts
-   * hold more than MAX_FASTA_BYTES together: before any byte is read, or once they are read when only the newlines added
-   * between them pass it. Rejects with InputMemoryError when the page has no memory for the bytes or the records.
+   * hold more than MAX_FASTA_BYTES together: before any byte is read, or, when only the newlines added between them pass it,
+   * once the bytes that decide those newlines are read. Rejects with InputMemoryError when the page has no memory for the bytes or the records.
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
@@ -296,11 +296,6 @@ export interface RunStore {
   /** Bytes [start, end) of one output of a committed run (an HSP's row or section). */
   readOutputRange(runId: string, output: RunOutput, start: number, end: number): Promise<Uint8Array>;
   readHits(runId: string): Promise<readonly HspRecord[]>;
-  /**
-   * The HSP records of a committed run with these indices (`HspRecord.index`, any order, repeats allowed), in that order,
-   * with their aligned sequences. It reads the lines of those records only, once it has found where the run's lines are.
-   */
-  readHspRecords(runId: string, indices: readonly number[]): Promise<readonly HspRecord[]>;
   /**
    * The HSP records of a committed run as columns, without the aligned sequences
    * (domain/hsp-table.ts). The Data worker builds it, so the records never cross to the

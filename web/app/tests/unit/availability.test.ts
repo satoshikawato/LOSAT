@@ -460,6 +460,30 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
       });
     }
 
+    it('refuses no search for an input that comes at any step until the press has ended', async () => {
+      const refused: string[] = [];
+      let ended = false;
+      for (let steps = 0; !ended; steps++) {
+        const gate = newGate();
+        const { draft } = setup({}, gate);
+        gate.on = true;
+        draft.setPaste('query', '>q\nACGT\n');
+        draft.setPaste('subject', '>s\nACGT\n');
+        const run = draft.submit();
+        void run.then(() => (ended = true));
+        await until(() => gate.held.length === 2);
+        gate.release();
+        for (let step = 0; step < steps; step++) await Promise.resolve();
+        const late: boolean = ended;
+        draft.setPaste('query', '>other\nACGT\n');
+        const answer = await run;
+        ended = late;
+        if (!answer.ok) refused.push(`${steps}: ${answer.message}`);
+        await draft.idle();
+      }
+      expect(refused).toEqual([]);
+    });
+
     it('waits for the options that a validation asked again', async () => {
       const fail = { describe: true };
       const gate = newGate();
@@ -805,22 +829,17 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
 describe('the remedy', () => {
   it('ends the message as a sentence, and says what a reload loses', () => {
     expect(withRemedy(SERIAL)).toBe(`${SERIAL}. Reload the page.`);
-    expect(withRemedy('The part of LOSAT that keeps the results stopped.', { resultsHeld: false, candidatesHeld: false })).toBe(
-      'The part of LOSAT that keeps the results stopped. Reload the page.',
-    );
-    expect(withRemedy('The part of LOSAT that keeps the results stopped.', { resultsHeld: true, candidatesHeld: false })).toBe(
+    expect(withRemedy('The part of LOSAT that keeps the results stopped.', false)).toBe('The part of LOSAT that keeps the results stopped. Reload the page.');
+    expect(withRemedy('The part of LOSAT that keeps the results stopped.', true)).toBe(
       'The part of LOSAT that keeps the results stopped. Reload the page; the results of this session are then lost.',
-    );
-    expect(withRemedy('The part of LOSAT that keeps the results stopped.', { resultsHeld: true, candidatesHeld: true })).toBe(
-      'The part of LOSAT that keeps the results stopped. Reload the page; the results, candidates and notes of this session are then lost.',
     );
   });
 
   it('comes after a first step that costs nothing, when there is one', () => {
-    expect(withRemedy('It could not be loaded', undefined, 'Press it again.')).toBe(
+    expect(withRemedy('It could not be loaded', false, 'Press it again.')).toBe(
       'It could not be loaded. Press it again. If that does not help, reload the page.',
     );
-    expect(withRemedy('It could not be loaded', { resultsHeld: true, candidatesHeld: false }, 'Press it again.')).toBe(
+    expect(withRemedy('It could not be loaded', true, 'Press it again.')).toBe(
       'It could not be loaded. Press it again. If that does not help, reload the page; the results of this session are then lost.',
     );
   });

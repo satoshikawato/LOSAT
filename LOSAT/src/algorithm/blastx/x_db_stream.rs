@@ -27,10 +27,8 @@
 //!   (`XStreamDb::read_range`). The passes that run at the same time (the query batches searched
 //!   side by side at 2+ threads, the query chunks searched side by side, the tasks of the flow)
 //!   each read their own blocks: nothing is shared or waited for between them.
-//! - The sink reads the lengths of the subjects in its order from the index (`XCursor`, a window of
-//!   `LENGTH_WINDOW` sequences per read): the gapped sink evaluates every subject with its length,
-//!   with or without HSPs. The `-ungapped` sink reads the residues of the subjects with HSPs, which
-//!   it counts the identities of, from a pass of its own (only the blocks that hold them).
+//! - The statistics of a subject's preliminary HSPs (`statistics::SubjectStatistics::finish`) read
+//!   its length, and in an `-ungapped` search its residues, from the block it was searched in.
 //! - The composition redo (its speculation and its serial loop), the traceback of
 //!   `-comp_based_stats 0` and `ReportedSubjects::for_batch` read each subject they need with
 //!   `SeqDb::read_sequence` (`Subjects::read_encoded`), after the preliminary search of the batch,
@@ -68,7 +66,9 @@ use crate::seqdb::{SeqDb, SequenceBlock};
 
 use super::database::{too_long, x_check_whole, MAX_DBSEQ_LEN};
 
-/// Sequences whose lengths the sink's cursor reads with one read of the index (64 KiB of offsets).
+/// Sequences whose lengths `XStreamDb::x_lengths_from` reads with one read of the index (64 KiB of
+/// offsets).
+#[cfg(feature = "parallel")]
 const LENGTH_WINDOW: usize = 16_384;
 
 /// The bytes of a pass's block (`SeqDb::next_block`). No NCBI counterpart: NCBI maps the volume
@@ -415,20 +415,16 @@ impl<'a> XStreamDb<'a> {
     // length 0.
     /// The lengths of the sequences from `oid` on, at most `LENGTH_WINDOW` of them (to the end of
     /// `oid`'s volume), from the index (`0` for proteins skipped by NCBI with length `<= 0`).
-    fn read_lengths(&self, oid: usize) -> Result<Vec<u32>> {
+    /// The bounds of the subject flow's tasks are made from them (LOSAT_X_BXTASKRES,
+    /// `x_subject_flow::XTasks`).
+    #[cfg(feature = "parallel")]
+    pub(crate) fn x_lengths_from(&self, oid: usize) -> Result<Vec<u32>> {
         let first = u32::try_from(oid)?;
         let end = first.saturating_add(LENGTH_WINDOW as u32);
         self.db
             .x_protein_lengths_i32(first, end)
             .map(|lengths| lengths.into_iter().map(|len| len.max(0) as u32).collect())
             .map_err(|error| read_error(error, self.program))
-    }
-
-    /// EXPERIMENT (LOSAT_X_BXTASKRES): `read_lengths`, for the bounds of the subject flow's tasks
-    /// (`x_subject_flow::XTasks`).
-    #[cfg(feature = "parallel")]
-    pub(crate) fn x_lengths_from(&self, oid: usize) -> Result<Vec<u32>> {
-        self.read_lengths(oid)
     }
 
     /// EXPERIMENT (LOSAT_X_BXTASKRES): the subject flow's task bounds for tasks of `k` subjects:
@@ -464,8 +460,8 @@ impl<'a> XStreamDb<'a> {
     }
 
     /// The residues of `oid` followed by the sentinel byte, read where no block holds them: no
-    /// stage does (every preliminary read has its pass's or task's block; the sink and the later
-    /// stages read through `XCursor` and `read_encoded`), so it is kept out of the callers' code.
+    /// stage does (every preliminary read has its pass's or task's block; the later stages read
+    /// through `read_encoded`), so it is kept out of the callers' code.
     #[cold]
     #[inline(never)]
     fn outside_block(&self, oid: usize) -> Vec<u8> {
@@ -558,7 +554,7 @@ impl<'a> XStream<'a> {
     }
 
     /// The length of `oid`: from the block, or a read of the database anywhere else (no stage
-    /// does: the sink reads the lengths from its `XCursor`).
+    /// does).
     pub(crate) fn length(&self, oid: usize) -> usize {
         match self.block {
             Some(block) if block.contains(oid) => block.residues_with_sentinel(oid).len() - 1,
@@ -601,33 +597,6 @@ impl<'a> XPass<'a> {
             db: self.db,
             block: self.block.as_ref(),
         })
-    }
-}
-
-/// The lengths that the sink of one query batch reads of its subjects in its order, from windows
-/// of the index.
-pub(crate) struct XCursor<'a> {
-    db: &'a XStreamDb<'a>,
-    first: usize,
-    lengths: Vec<u32>,
-}
-
-impl<'a> XCursor<'a> {
-    pub(crate) fn new(db: &'a XStreamDb<'a>) -> Self {
-        Self {
-            db,
-            first: 0,
-            lengths: Vec::new(),
-        }
-    }
-
-    /// The length of subject `oid`.
-    pub(crate) fn length(&mut self, oid: usize) -> Result<usize> {
-        if !(self.first..self.first + self.lengths.len()).contains(&oid) {
-            self.lengths = self.db.read_lengths(oid)?;
-            self.first = oid;
-        }
-        Ok(self.lengths[oid - self.first] as usize)
     }
 }
 

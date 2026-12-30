@@ -260,8 +260,11 @@ fn an_unreadable_database_fails_the_same_batch_with_the_same_error() {
             ),
             "6" => assert!(report.is_empty(), "{report}"),
             _ => assert!(
-                report.starts_with("# TBLASTN (LOSAT 0.2.0)\n# Query: xx all X\n# Database: ")
-                    && report.lines().count() == 3,
+                report.starts_with(concat!(
+                    "# TBLASTN (LOSAT ",
+                    env!("CARGO_PKG_VERSION"),
+                    ")\n# Query: xx all X\n# Database: "
+                )) && report.lines().count() == 3,
                 "{report}"
             ),
         }

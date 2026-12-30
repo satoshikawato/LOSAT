@@ -1,13 +1,12 @@
 // Coordinates of records and HSPs (design §11.3, plan §5.7): the one place that turns the
-// coordinates of an HSP record into intervals of the original record, with their strand (`strandOf`
-// of hsp-table.ts, which the results' views also ask), and that applies flanks and the record's
-// ends. The HSP record's coordinates are those that outfmt 6 writes (docs/web/abi_v2.md §8):
+// coordinates of an HSP record into intervals of the original record, and that applies flanks and
+// the record's ends. The HSP record's coordinates are those that outfmt 6 writes (docs/web/abi_v2.md §8):
 // 1-based, both ends included, start > end on the minus strand, in the letters of the record: the
 // nucleotides of a translated sequence (the BLASTX query, the TBLASTN subject, both of TBLASTX;
 // docs/web/results_columns.md), so a frame changes no coordinate here. Nothing here computes a
 // BLAST value. Drawing transforms (the dot plot's view, plot-geometry.ts) stay with the drawing.
-import type { InputRole, SequenceKind } from 'losat/domain';
-import { strandOf, type Strand } from './hsp-table';
+// Only the FASTA files of hits use these intervals, so this module loads with their writing, on
+// the first Download (application/sequence-writing.ts).
 
 /** An interval of a record: 1-based positions, both ends included, `from` <= `to`, on the record's forward strand. */
 export interface Interval {
@@ -15,19 +14,10 @@ export interface Interval {
   readonly to: number;
 }
 
-/** The interval of an HSP on one of its sequences, with the strand that its coordinates give. */
-export interface HspSpan extends Interval {
-  readonly strand: Strand;
-}
-
-/** The coordinates and frames of an HSP record (docs/web/abi_v2.md §8; `HspRecord` and `HspSummary` have them). */
-export interface HspCoordinates {
-  readonly q_start: number;
-  readonly q_end: number;
+/** The coordinates of an HSP record on its subject (docs/web/abi_v2.md §8; `HspRecord` and `HspSummary` have them). */
+export interface SubjectCoordinates {
   readonly s_start: number;
   readonly s_end: number;
-  readonly query_frame: number | null;
-  readonly subject_frame: number | null;
 }
 
 export const intervalLength = (interval: Interval): number => interval.to - interval.from + 1;
@@ -38,18 +28,6 @@ export const intervalText = (interval: Interval): string => `${interval.from}-${
 /** The positions of an HSP record on one sequence, the smaller first; the strand is dropped. */
 export function interval(start: number, end: number): Interval {
   return start <= end ? { from: start, to: end } : { from: end, to: start };
-}
-
-/** The span of an HSP on one sequence from its record's coordinates. */
-export function hspSpan(start: number, end: number, frame: number | null | undefined, kind: SequenceKind): HspSpan {
-  return { ...interval(start, end), strand: strandOf(start, end, frame, kind) };
-}
-
-/** The span of an HSP record on its query or its subject, a sequence of `kind`. */
-export function spanOn(hsp: HspCoordinates, role: InputRole, kind: SequenceKind): HspSpan {
-  return role === 'query'
-    ? hspSpan(hsp.q_start, hsp.q_end, hsp.query_frame, kind)
-    : hspSpan(hsp.s_start, hsp.s_end, hsp.subject_frame, kind);
 }
 
 /**
@@ -110,24 +88,8 @@ export function flanked(interval: Interval, flanks: Flanks, length: number): Cli
 }
 
 /**
- * The one interval from the smallest to the largest position of several (design §11.4's "one
- * region that includes what lies between the HSPs"). Overlapping or touching intervals are never
- * joined otherwise: the caller chooses this over separate intervals.
- */
-export function spanning(intervals: readonly Interval[]): Interval {
-  if (intervals.length === 0) throw new RangeError('no interval to span');
-  let from = Number.POSITIVE_INFINITY;
-  let to = Number.NEGATIVE_INFINITY;
-  for (const each of intervals) {
-    from = Math.min(from, each.from);
-    to = Math.max(to, each.to);
-  }
-  return { from, to };
-}
-
-/**
  * The positions that at least one of the intervals has, in ascending order: overlapping and touching intervals are one.
- * It says what to read of a record once for all its intervals, not what to write (see `spanning`).
+ * It says what to read of a record once for all its intervals, not what to write.
  */
 export function covered(intervals: readonly Interval[]): readonly Interval[] {
   const out: { from: number; to: number }[] = [];
@@ -137,11 +99,4 @@ export function covered(intervals: readonly Interval[]): readonly Interval[] {
     else out.push({ from, to });
   }
   return out;
-}
-
-/** The strand that several spans share, or 'mixed' where they differ. */
-export function commonStrand(spans: readonly HspSpan[]): Strand | 'mixed' {
-  if (spans.length === 0) throw new RangeError('no span');
-  const strands = new Set(spans.map((span) => span.strand));
-  return strands.size === 1 ? spans[0]!.strand : 'mixed';
 }

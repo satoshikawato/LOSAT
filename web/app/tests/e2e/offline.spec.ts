@@ -22,12 +22,13 @@ import { LICENSE_LINKS } from '../../src/ui/licenses';
 import { DOWNLOADING_ENGINE } from '../../src/ui/run-phase';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { tabBack, tabForward } from './support/keyboard';
 import { focused, listen, spoken, type Spoken } from './support/live';
 import { arrives, navigate, reload } from './support/navigate';
 import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, releaseOf, update, workers } from './support/offline';
 import { reportProcessors } from './support/processors';
 import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
-import { openProfile, test as base } from './support/profile';
+import { openProfile, removeProfile, test as base } from './support/profile';
 import { buildNextRelease, buildWithoutRelease, buildWithOtherHeaders, DeployedSite, DIST, releaseIn } from './support/site';
 import { standInWakeLock, withStepTime } from './support/test';
 
@@ -52,7 +53,7 @@ const test = base.extend<{ site: DeployedSite; folder: string }, { next: string 
     await use(await standIn(profile.context, browserName));
     await profile.context.close();
     // One or two releases, each with the engine unpacked.
-    rmSync(profile.dir, { recursive: true, force: true });
+    removeProfile(profile.dir);
   },
   // Beside the empty tab that the browser starts with: it stays open when a test closes the tabs of the site.
   page: async ({ context }, use) => use(await context.newPage()),
@@ -185,15 +186,6 @@ async function search(page: Page, number: number, mode = 'blastn'): Promise<void
   await chooseRun(page, number);
 }
 
-/** Adds the HSPs of every subject in the results shown to the Candidates and shows that tab. */
-async function collect(page: Page): Promise<void> {
-  await page.getByTestId('results-view-hits').click();
-  await page.getByTestId('subject-mark-all').check();
-  await page.getByTestId('subject-add').click();
-  await page.getByTestId('tab-candidates').click();
-  await expect(page.getByTestId('candidate-1')).toBeVisible();
-}
-
 /** Runs dustmasker on the Tools tab, as run `number`. */
 async function mask(page: Page, number: number): Promise<void> {
   await openToolTab(page, 'masking');
@@ -241,11 +233,14 @@ test('after one visit LOSAT opens without a network, cross-origin isolated, and 
   const download = other.waitForEvent('download');
   await other.getByTestId('export-output').click();
   expect(await readFile((await (await download).path())!, 'latin1')).toContain(BUILD_HAS_ENGINE ? 'BLASTN (LOSAT ' : 'FAKE ENGINE OUTPUT');
+  // The sequence of a hit, whose code loads at the first Download.
   await chooseRun(other, 1);
-  await collect(other);
+  await other.getByTestId('results-view-hits').click();
+  await other.getByTestId('subject-mark-all').check();
+  await other.getByTestId('subject-download').click();
   const sequence = other.waitForEvent('download');
-  await other.getByTestId('extract-download').click();
-  expect(await readFile((await (await sequence).path())!, 'latin1')).toMatch(/^>\S.*\n[A-Z\n]+$/);
+  await other.getByTestId('subject-download-flanking').click();
+  expect(await readFile((await (await sequence).path())!, 'latin1')).toMatch(/^>s1:\d+-\d+ *\n[A-Z\n]+$/);
   await mask(other, modes.length + 1);
   await expect(offlineState(other)).toHaveText('Works offline');
   await expect(notice(other)).toHaveCount(0);
@@ -265,6 +260,25 @@ test('a search on several threads takes both engine modules from the kept releas
   await search(page, 1);
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-record')).toHaveAttribute('data-threads', '2');
+  expect(site.asked.filter((path) => path !== '/release.json' && path !== SERVICE_WORKER_PATH)).toEqual([]);
+});
+
+test('inputs are checked, two at once too, in workers from the kept release, where the network does not answer', async ({ page, site }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine checks an input without a worker.');
+  site.noStore = true;
+  await open(site, page);
+  await offlineReady(page);
+  for (const path of paths(releaseIn(DIST))) site.stalled.add(path);
+  site.asked.length = 0;
+  // Both checks ask for their worker's script at the same time (startInTurn, for WebKit).
+  const file = (name: string) => ({ name: `${name}.fna`, mimeType: 'text/plain', buffer: Buffer.from(`>${name}\n${NUCLEOTIDES}\n`) });
+  await Promise.all((['query', 'subject'] as const).map((role) => page.getByTestId(`${role}-files`).setInputFiles([file(`${role}1`), file(`${role}2`)])));
+  for (const role of ['query', 'subject'] as const) {
+    for (const index of [0, 1]) {
+      await settled(page, role, index);
+      await expect(page.getByTestId(`${role}-source-${index}-check`)).toHaveAttribute('data-check', 'ok');
+    }
+  }
   expect(site.asked.filter((path) => path !== '/release.json' && path !== SERVICE_WORKER_PATH)).toEqual([]);
 });
 
@@ -437,6 +451,7 @@ test('the scripts that only a press loads are kept with the others: "Getting sta
   await page.getByTestId('example-small-16s').click();
   await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
   await settled(page, 'subject');
+  await settled(page, 'query');
   await expect(page.getByTestId('subject-source-0-summary')).toContainText('6 records');
   await openParameters(page);
   await page.getByTestId('param-extra').fill('-html');
@@ -686,33 +701,6 @@ test('Update asks before it clears an option, though the form holds no input', a
   await expect(extra).toHaveValue('-html');
 });
 
-test('an update asks before it clears the candidates and their notes, which stay when the user goes on', async ({ page, site, next }) => {
-  await open(site, page);
-  await offlineReady(page);
-  site.dist = next;
-  await openAgain(page);
-  await offered(page);
-  await search(page, 1);
-  await collect(page);
-  const note = page.getByTestId('candidate-note-1');
-  await note.fill('the second exon');
-  await update(page);
-  const ready = 'The new version is ready. Reloading clears the inputs, options, results, candidates and notes of this tab.';
-  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText(ready, { timeout: KEEP_MS }));
-  await fits(page);
-  await notice(page).getByRole('button', { name: 'Later' }).click();
-  await expect(notice(page)).toHaveCount(0);
-  expect(await releaseOf(page)).toBe(releaseIn(DIST).id);
-  await expect(note).toHaveValue('the second exon');
-  // The browser asks a user who reloads the page.
-  const question = page.waitForEvent('dialog');
-  void page.evaluate(() => window.location.reload()).catch(() => undefined);
-  const asked = await question;
-  expect(asked.type()).toBe('beforeunload');
-  await asked.dismiss();
-  await expect(note).toHaveValue('the second exon');
-});
-
 test('Update during the self-test asks, as a reload ends it, and Later lets it end', async ({ page, site, next }) => {
   test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine has no self-test.');
   await reportProcessors(page, 4);
@@ -819,13 +807,13 @@ test('a first visit that cannot keep the site works, says why, and can try again
   // The line holds the focus that its Try again left only until the focus moves on (WA2-AX-04): then it is text again, so
   // a mouse click on it focuses nothing, as on any text, and Shift+Tab after the click goes to the control before it.
   const line = offlineState(page);
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect.soft(await focused(page), 'Tab from the line').not.toBe('offline-state');
   await expect.soft(line, 'the line once the focus moved on').not.toHaveAttribute('tabindex');
   const box = (await line.boundingBox())!;
   await page.mouse.click(box.x + 10, box.y + box.height / 2);
   expect.soft(await focused(page), 'the line clicked').toBe('BODY');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   expect.soft(await focused(page), 'Shift+Tab after the line clicked').toBe('self-test');
 });
 

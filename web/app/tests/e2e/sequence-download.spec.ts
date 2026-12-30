@@ -1,10 +1,13 @@
 // NCBI's "Download" of hit sequences as FASTA (docs/web/ncbi_ui_mapping.md, design §11.4): "FASTA (complete sequence)"
 // and "FASTA (aligned sequences)" above the Descriptions, for the subjects whose boxes are checked, and in the band of
-// the shown subject in the Alignments, for that subject. The files have NCBI's form (`>{id} {title}` and
-// `>{id}:{from}-{to} {title}`, 80 letters a line, each sequence in the direction of its record, also for a hit on the
-// minus strand) and the names `<run>.sequences.fa` and `<run>.aligned.fa`. Their letters are those that the engine's
-// reader stores for the run's own FASTA input, or, of the subjects of a search of a database (-db), those that blastdbcmd
-// in the engine reads from its files (NCBI BLAST+ 2.17.0's bytes: data/db-search.*), so these tests run real searches.
+// the shown subject in the Alignments, for that subject; under them, "FASTA (aligned and flanking sequences)": each hit
+// with as many letters on its left (toward position 1 of the record) and right as its two boxes say, or as the record
+// has. The files have NCBI's form (`>{id} {title}` and `>{id}:{from}-{to} {title}`, 80 letters a line, each sequence in
+// the direction of its record, also for a hit on the minus strand) and the names `<run>.sequences.fa`, `<run>.aligned.fa`
+// and `<run>.flanking.fa`. Their letters are those that the engine's reader stores for the run's own FASTA input, or, of
+// the subjects of a search of a database (-db), those that blastdbcmd in the engine reads from its files (NCBI BLAST+
+// 2.17.0's bytes: data/db-search.*), so these tests run real searches. What the page says while a file is written, or
+// waits for the engine, is held still with the FakeEngine.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -13,8 +16,11 @@ import { exampleById, exampleQuery } from '../../src/domain/examples';
 import { formatBytes } from '../../src/ui/format';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { REPOSITORY } from './support/harness-server';
-import { focused, listen, told } from './support/live';
+import { tabBack, tabForward } from './support/keyboard';
+import { focused, forget, listen, madeTextTold, told } from './support/live';
+import { holdReads, reads } from './support/read-gate';
 import {
   checked,
   chooseRun,
@@ -131,10 +137,27 @@ async function saved(page: Page, testid: string): Promise<{ name: string; text: 
   return { name: file.suggestedFilename(), text: readFileSync((await file.path())!, 'utf8') };
 }
 
-/** The file of an item of the Download at `place` ("subject-download" above the Descriptions, "alignments-download" in the band). */
-async function downloaded(page: Page, place: 'subject-download' | 'alignments-download', item: 'complete' | 'aligned') {
+/** The items of an open Download. */
+const ITEMS = ['FASTA (complete sequence)', 'FASTA (aligned sequences)', 'FASTA (aligned and flanking sequences)'];
+/** The Download above the Descriptions, and the one in the band of the Alignments. */
+const PLACES = ['subject-download', 'alignments-download'] as const;
+type Place = (typeof PLACES)[number];
+
+/** The boxes of an open Download's flanks. */
+const flankBoxes = (page: Page, place: Place) => ({
+  left: page.getByTestId(`${place}-flank-left`),
+  right: page.getByTestId(`${place}-flank-right`),
+});
+
+/** The file of an item of the Download at `place`; `flanks`: what is typed in the boxes first. */
+async function downloaded(page: Page, place: Place, item: 'complete' | 'aligned' | 'flanking', flanks?: { left: string; right: string }) {
   await page.getByTestId(place).click();
-  await expect(page.getByTestId(`${place}-menu`).getByRole('button')).toHaveText(['FASTA (complete sequence)', 'FASTA (aligned sequences)']);
+  await expect(page.getByTestId(`${place}-menu`).getByRole('button')).toHaveText(ITEMS);
+  if (flanks !== undefined) {
+    const boxes = flankBoxes(page, place);
+    await boxes.left.fill(flanks.left);
+    await boxes.right.fill(flanks.right);
+  }
   const file = await saved(page, `${place}-${item}`);
   await expect(page.getByTestId(`${place}-menu`)).toHaveCount(0);
   return file;
@@ -254,7 +277,8 @@ const npAligned = (record: string, id: string, range: string) => {
  * `-strand minus`), from the Descriptions with "select all" and from the band of the second subject. blastdbcmd finds no
  * sequence of an `np` database by an ID: its records are those of `-entry all`, each `>` and the definition line as the
  * database keeps it, and -range writes the range before that line (`>:39-120 s3`), where NCBI's Download has it after
- * the ID that the results show (`npAligned`); `none` is that ID of an empty line.
+ * the ID that the results show (`npAligned`); `none` is that ID of an empty line. The file with flanks has the aligned
+ * sequences' headers with the longer range, and the letters of that range in blastdbcmd's whole sequence.
  */
 async function expectDatabaseFiles(
   page: Page,
@@ -277,6 +301,15 @@ async function expectDatabaseFiles(
     made === 'ps'
       ? ncbi(`blastdbcmd -db ${db} -entry ${id} -range ${range}`)
       : npAligned(byId(ncbi(`blastdbcmd -db ${db} -entry all -range ${range}`), none).get(id)!, id, range);
+  const flanks = { left: 30, right: 40 };
+  const flanking = hits.map((hit) => {
+    const [from, to] = hit.range.split('-').map(Number) as [number, number];
+    const letters = complete(hit.id).split('\n').slice(1).join('');
+    const range = [Math.max(1, from - flanks.left), Math.min(letters.length, to + flanks.right)] as const;
+    const header = aligned(hit).split('\n', 1)[0]!.replace(`${hit.id}:${hit.range}`, `${hit.id}:${range.join('-')}`);
+    return { text: record(header.slice(1), slice(letters, ...range), 80), cut: range[1] - range[0] < to - from + flanks.left + flanks.right };
+  });
+  const cut = flanking.filter((piece) => piece.cut).length;
   const prefix = String.raw`^losat-run${run}-${blast}(?:-[a-z0-9-]+)?-${RUN_TIME}`;
 
   await page.getByTestId('subject-mark-all').check();
@@ -290,6 +323,14 @@ async function expectDatabaseFiles(
   file = await downloaded(page, 'subject-download', 'aligned');
   expect(file.name).toMatch(new RegExp(String.raw`${prefix}\.aligned\.fa$`));
   expect(file.text, `${db} aligned`).toBe(hits.map(aligned).join(''));
+  file = await downloaded(page, 'subject-download', 'flanking', { left: String(flanks.left), right: String(flanks.right) });
+  expect(file.name).toMatch(new RegExp(String.raw`${prefix}\.flanking\.fa$`));
+  expect(file.text, `${db} flanking`).toBe(flanking.map((piece) => piece.text).join(''));
+  // Each database but nucl_titles has a hit so near an end of its sequence that the end cuts a flank.
+  expect(cut > 0, `${db}: ${cut} hits near an end of their sequence`).toBe(db !== 'nucl_titles');
+  await expect(page.getByTestId('fasta-shorter').locator('summary')).toHaveText(
+    cut > 0 ? [`${cut} of ${hits.length} sequences shorter than asked, as the subject ends there`] : [],
+  );
 
   // The band of the second subject (of BLASTN, its hit on the minus strand): its record and its interval alone.
   const second = hits[1]!;
@@ -300,6 +341,8 @@ async function expectDatabaseFiles(
   file = await downloaded(page, 'alignments-download', 'aligned');
   expect(file.text, `${db} ${second.id} aligned`).toBe(aligned(second));
   await expect(page.getByTestId('section-alignments').getByTestId('fasta-saved')).toContainText(`Saved ${file.name}: 1\u00a0sequence`);
+  file = await downloaded(page, 'alignments-download', 'flanking');
+  expect(file.text, `${db} ${second.id} flanking`).toBe(flanking[1]!.text);
 }
 
 test.describe('engine build', () => {
@@ -418,6 +461,94 @@ test.describe('engine build', () => {
     file = await downloaded(page, 'alignments-download', 'aligned');
     expect(sequences(file.text)).toEqual(sequences(aligned.text).filter((piece) => piece.header.endsWith(' second copy')));
     expect(minus.map(rowInterval)).toContain(`${reverse.id}:${reverse.from}-${reverse.to}`);
+
+    // With flanks, which the boxes begin with 100 and 100 of. Left is toward position 1 of the record on both strands. The
+    // start of the second record cuts the left one: the header has the range that the file has, the page what was asked.
+    await page.getByTestId('subject-download').click();
+    const boxes = flankBoxes(page, 'subject-download');
+    await expect(boxes.left).toHaveValue('100');
+    await expect(boxes.right).toHaveValue('100');
+    await expect(page.getByTestId('subject-download-menu')).toContainText('nt');
+    await page.keyboard.press('Escape');
+    const [left, right] = [80, 10];
+    expect(forward.from, 'the first record has the whole left flank').toBeGreaterThan(left);
+    expect(reverse.from, 'the second does not').toBeLessThan(left);
+    const flanked = (piece: typeof forward) => {
+      const [from, to] = [Math.max(1, piece.from - left), piece.to + right];
+      const { letters } = records.find((r) => r.title === piece.title)!;
+      expect(to).toBeLessThan(letters.length);
+      return { header: `dup:${from}-${to} ${piece.title}`, letters: slice(letters, from, to).toUpperCase() };
+    };
+    file = await downloaded(page, 'subject-download', 'flanking', { left: String(left), right: String(right) });
+    expect(file.name).toMatch(/^losat-run1-blastn-\S+\.flanking\.fa$/);
+    expectSequences(file.text, pieces.map(flanked));
+    const cutPiece = `1 to ${reverse.to + right} of ${records[1]!.letters.length}\u00a0nt, asked ${reverse.from - left} to ${reverse.to + right}`;
+    const expectShorter = async (section: string, count: string) => {
+      const shorter = page.getByTestId(section).getByTestId('fasta-shorter');
+      await expect(shorter.locator('summary')).toHaveText(`1 of ${count} shorter than asked, as the subject ends there`);
+      // Closed at first.
+      await expect(shorter.getByTestId('fasta-clipped')).toBeHidden();
+      await shorter.locator('summary').click();
+      await expect(shorter.getByTestId('fasta-clipped')).toHaveCount(1);
+      await expect(shorter.getByTestId('fasta-clipped')).toBeVisible();
+      await expect(shorter.getByTestId('fasta-clipped')).toHaveText(new RegExp(String.raw`^\s*dup \(Run 1, HSP 1\.\d\): ${cutPiece}\s*$`));
+    };
+    await expectShorter('section-descriptions', `${pieces.length} sequences`);
+
+    // The band of the second record has the same lengths; an empty box is 0.
+    await page.getByTestId('alignments-download').click();
+    await expect(flankBoxes(page, 'alignments-download').left).toHaveValue(String(left));
+    await expect(flankBoxes(page, 'alignments-download').right).toHaveValue(String(right));
+    file = await saved(page, 'alignments-download-flanking');
+    expectSequences(file.text, [flanked(reverse)]);
+    await expectShorter('section-alignments', '1 sequence');
+    file = await downloaded(page, 'alignments-download', 'flanking', { left: '', right: '' });
+    expect(sequences(file.text)).toEqual(sequences(aligned.text).filter((piece) => piece.header.endsWith(' second copy')));
+    await expect(page.getByTestId('fasta-saved')).toBeVisible();
+    await expect(page.getByTestId('fasta-shorter')).toHaveCount(0);
+  });
+
+  test("a flank that is no number, or too long, is marked, its message is told and is the box's description, and no file is saved until it is corrected", async ({
+    page,
+  }) => {
+    const names: string[] = [];
+    page.on('download', (download) => names.push(download.suggestedFilename()));
+    await listen(page);
+    await sixteenSRun(page);
+    await page.getByTestId('subject-mark-all').check();
+    for (const place of PLACES) {
+      await page.getByTestId(place).click();
+      const { left, right } = flankBoxes(page, place);
+      const item = page.getByTestId(`${place}-flanking`);
+      const error = page.getByTestId(`${place}-flank-error`);
+      for (const [text, message] of [
+        ['1.5', 'A flank is a whole number, 0 or more.'],
+        ['9999999999999999', 'A flank is at most 1,000,000,000,000,000.'],
+        ['-5', 'A flank is a whole number, 0 or more.'],
+      ] as const) {
+        await forget(page);
+        await right.fill(text);
+        await expect(error).toHaveText(message);
+        await expect(right).toHaveAttribute('aria-invalid', 'true');
+        await expect(right).toHaveAccessibleDescription(`nt ${message}`);
+        await expect(item).toHaveAccessibleDescription(message);
+        await expect(left).not.toHaveAttribute('aria-invalid');
+        await expect(item).toHaveAttribute('aria-disabled', 'true');
+        await expect.poll(() => told(page, 'alert')).toContain(message);
+        // Neither Enter nor a press of the item (which the test tool takes for disabled) asks for a file: the list stays.
+        await right.press('Enter');
+        await item.click({ force: true });
+        await expect(error).toBeVisible();
+        await expect(page.getByTestId('fasta-progress')).toHaveCount(0);
+      }
+      await right.fill('0');
+      await expect(error).toHaveCount(0);
+      await expect(right).not.toHaveAttribute('aria-invalid');
+      await expect(item).not.toHaveAttribute('aria-disabled');
+      const file = await saved(page, `${place}-flanking`);
+      expect(file.name).toMatch(/\.flanking\.fa$/);
+      expect(names.splice(0)).toEqual([file.name]);
+    }
   });
 
   test('TBLASTN: the aligned sequences are the subject records\' letters (nt) at the outfmt 6 intervals of every frame, and the complete ones the records', async ({ page }) => {
@@ -713,10 +844,7 @@ test.describe('engine build', () => {
     await expect(page.getByTestId('subject-download-menu')).toHaveCount(0);
     await page.getByTestId(`subject-mark-${sIdx}`).check();
     await showSubject(page, sIdx);
-    // The button beside each Download ("Add to candidates", "Add all matches to candidates") is before its list, which
-    // opens under both: Tab goes to it, then to the list's items.
-    const beside = { 'subject-download': 'subject-add', 'alignments-download': 'alignments-add-subject' } as const;
-    for (const place of ['subject-download', 'alignments-download'] as const) {
+    for (const place of PLACES) {
       const button = page.getByTestId(place);
       const menu = page.getByTestId(`${place}-menu`);
       await expect(button).not.toHaveAttribute('aria-disabled');
@@ -725,14 +853,16 @@ test.describe('engine build', () => {
       await expect(button).toHaveAttribute('aria-expanded', 'true');
       await expect(menu).toBeVisible();
       await expect(button).toHaveAttribute('aria-controls', (await menu.getAttribute('id'))!);
-      await page.keyboard.press('Tab');
-      expect(await focused(page), place).toBe(beside[place]);
-      await page.keyboard.press('Tab');
+      await tabForward(page);
       expect(await focused(page), place).toBe(`${place}-complete`);
-      await page.keyboard.press('Tab');
+      await tabForward(page);
       expect(await focused(page), place).toBe(`${place}-aligned`);
-      await page.keyboard.press('Shift+Tab');
+      await tabBack(page);
       expect(await focused(page), place).toBe(`${place}-complete`);
+      for (const next of ['aligned', 'flanking', 'flank-left', 'flank-right']) {
+        await tabForward(page);
+        expect(await focused(page), place).toBe(`${place}-${next}`);
+      }
       await page.keyboard.press('Escape');
       await expect(menu).toHaveCount(0);
       await expect(button).toHaveAttribute('aria-expanded', 'false');
@@ -740,12 +870,25 @@ test.describe('engine build', () => {
       // Space opens it too, and Enter on an item saves its file; the focus is on the button again.
       await page.keyboard.press(' ');
       await expect(menu).toBeVisible();
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
+      await tabForward(page);
       expect(await focused(page), place).toBe(`${place}-complete`);
-      const download = page.waitForEvent('download');
+      let download = page.waitForEvent('download');
       await page.keyboard.press('Enter');
       expect((await download).suggestedFilename()).toMatch(/\.sequences\.fa$/);
+      await expect(menu).toHaveCount(0);
+      expect(await focused(page), place).toBe(place);
+      // Enter in a box of the flanks saves the file with the lengths typed there.
+      await expect(button).not.toHaveAttribute('aria-disabled');
+      await page.keyboard.press('Enter');
+      await expect(menu).toBeVisible();
+      for (let tab = 0; tab < 4; tab++) await tabForward(page);
+      expect(await focused(page), place).toBe(`${place}-flank-left`);
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.type('7');
+      await expect(flankBoxes(page, place).left).toHaveValue('7');
+      download = page.waitForEvent('download');
+      await page.keyboard.press('Enter');
+      expect((await download).suggestedFilename()).toMatch(/\.flanking\.fa$/);
       await expect(menu).toHaveCount(0);
       expect(await focused(page), place).toBe(place);
       // A press outside closes it.
@@ -759,29 +902,41 @@ test.describe('engine build', () => {
       'subject-download': page.getByTestId('subject-marked'),
       'alignments-download': page.getByTestId('alignments-subject').getByText(/^Subject [\d,]+ of [\d,]+$/),
     };
-    const wordsAbove = async (place: keyof typeof bandWords) =>
+    const wordsAbove = async (place: Place) =>
       (await page.getByTestId(place).boundingBox())!.y - (await bandWords[place].boundingBox())!.y;
-    for (const width of [1280, 390]) {
+    const sections = ['[data-testid="section-descriptions"]', '[data-testid="section-alignments"]'];
+    const sideScroll = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 844 });
-      for (const place of ['subject-download', 'alignments-download'] as const) {
+      for (const place of PLACES) {
         const closed = await wordsAbove(place);
         await page.getByTestId(place).click();
         await expect(page.getByTestId(`${place}-menu`)).toBeVisible();
         expect(await wordsAbove(place), `${place} at ${width} px`).toBeCloseTo(closed, 0);
-        expect(await axeViolations(page, ['[data-testid="section-descriptions"]', '[data-testid="section-alignments"]']), `${place} at ${width} px`).toEqual([]);
-        await page.keyboard.press('Escape');
+        expect(await axeViolations(page, sections), `${place} at ${width} px`).toEqual([]);
+        const { left } = flankBoxes(page, place);
+        await left.fill('x');
+        await expect(page.getByTestId(`${place}-flank-error`)).toBeVisible();
+        expect(await axeViolations(page, sections), `${place} with a wrong flank at ${width} px`).toEqual([]);
+        expect(await sideScroll(), `${place} at ${width} px: the page scrolls sideways`).toBeLessThanOrEqual(0);
+        await left.fill('5000');
+        await saved(page, `${place}-flanking`);
+        await page.getByTestId('fasta-shorter').locator('summary').click();
+        await expect(page.getByTestId('fasta-clipped').first()).toBeVisible();
+        expect(await axeViolations(page, sections), `the file of ${place} at ${width} px`).toEqual([]);
+        expect(await sideScroll(), `the file of ${place} at ${width} px: the page scrolls sideways`).toBeLessThanOrEqual(0);
       }
     }
   });
 
-  test("the band's Previous, Next, Download and the button of the candidates stay where they are when its list opens and while an item is pressed; a press of each item saves its file; the items are whole, on one line", async ({
+  test("the band's Previous, Next and Download stay where they are when its list opens and while an item is pressed; a press of each item saves its file; the items are whole, each on one line where the window is wide enough", async ({
     page,
   }) => {
     await sixteenSRun(page);
     await showSubject(page, await subjectIndex(page, 'NR_112725.1'));
     const band = page.getByTestId('alignments-subject');
     const menu = page.getByTestId('alignments-download-menu');
-    const buttons = ['alignments-prev-subject', 'alignments-next-subject', 'alignments-download', 'alignments-add-subject'] as const;
+    const buttons = ['alignments-prev-subject', 'alignments-next-subject', 'alignments-download'] as const;
     // Where the buttons are in the band (the page may scroll under a press: press-hold.ts keeps the pressed item in place).
     const places = async () => {
       const origin = (await band.boundingBox())!;
@@ -798,20 +953,16 @@ test.describe('engine build', () => {
         expect(Math.abs(now.y - closed[i]!.y), `${now.id} y ${when}`).toBeLessThanOrEqual(1);
       }
     };
-    // Download on the row of Previous and Next (their tops within 1 px), also where the button of the candidates goes
-    // to a line of its own: as one box with that button, Download went down to a second row at 440 px and stood alone
-    // on it at 390 px.
+    // Download on the row of Previous and Next (their tops within 1 px).
     const expectWithNext = async (when: string) => {
       const [next, download] = await Promise.all(
         ['alignments-next-subject', 'alignments-download'].map(async (id) => (await page.getByTestId(id).boundingBox())!),
       );
       expect(Math.abs(download!.y - next!.y), `Download on the row of Next ${when}`).toBeLessThanOrEqual(1);
     };
-    // 1280 px: the row beside "Subject N of M" has room to spare; 690 px: it is nearest to going under the words (at
-    // 684 px it does, closed; at 686-692 px a list in the row took it there, 96-102 px left and 24.5 px down); 440 and
-    // 390 px: under the words, the button of the candidates on a line of its own and Download beside Next (in Chromium
-    // the button of the candidates goes down at 588 px, Download at 335 px).
-    for (const width of [1280, 690, 440, 390]) {
+    // 1280 px: the row beside "Subject N of M" has room to spare; 440 px: it has little; 390 px: the buttons are under
+    // the words, and the last item, which is wider than the list there, takes two lines.
+    for (const width of [1280, 440, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await page.getByTestId('alignments-download').scrollIntoViewIfNeeded();
       const closed = await places();
@@ -819,23 +970,23 @@ test.describe('engine build', () => {
       for (const [item, name] of [
         ['complete', /\.sequences\.fa$/],
         ['aligned', /\.aligned\.fa$/],
+        ['flanking', /\.flanking\.fa$/],
       ] as const) {
         await page.getByTestId('alignments-download').click();
         await expect(menu).toBeVisible();
         await expectAt(closed, `with the list open at ${width} px`);
         await expectWithNext(`with the list open at ${width} px`);
-        // Each item's words whole and on one line (its text's line boxes), none past its box.
+        // The lines of each item's words (their boxes' tops), none past its box.
         const items = await menu.getByRole('button').evaluateAll((list) =>
           list.map((el) => {
             const text = document.createRange();
             text.selectNodeContents(el);
-            return { label: el.textContent, lines: text.getClientRects().length, inside: el.scrollWidth <= el.clientWidth };
+            return { label: el.textContent, lines: new Set([...text.getClientRects()].map((box) => Math.round(box.top))).size, inside: el.scrollWidth <= el.clientWidth };
           }),
         );
-        expect(items, `the items at ${width} px`).toEqual([
-          { label: 'FASTA (complete sequence)', lines: 1, inside: true },
-          { label: 'FASTA (aligned sequences)', lines: 1, inside: true },
-        ]);
+        expect(items.map(({ label, ...rest }) => ({ label: label?.trim(), ...rest })), `the items at ${width} px`).toEqual(
+          ITEMS.map((label, i) => ({ label, lines: width === 390 && i === 2 ? 2 : 1, inside: true })),
+        );
         await page.getByTestId(`alignments-download-${item}`).scrollIntoViewIfNeeded();
         const target = (await page.getByTestId(`alignments-download-${item}`).boundingBox())!;
         const download = page.waitForEvent('download');
@@ -848,6 +999,107 @@ test.describe('engine build', () => {
         await expectAt(closed, `after ${item} at ${width} px`);
       }
     }
+  });
+});
+
+test.describe('FakeEngine build', fakeEngineOnly("the FakeEngine's hits lie at known places, and the test holds its runs"), () => {
+  const S = { s1: dna(31, 50), s2: dna(34, 37), s3: dna(35, 80) };
+  const Q = { q1: dna(41, 40), q2: dna(42, 30) };
+
+  test('while a file is written both places say how far it is; Cancel ends it, saves nothing, and another can be asked; its result stays with its list of subjects', async ({
+    page,
+  }) => {
+    await holdReads(page);
+    await listen(page);
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', record('q1 first query', Q.q1) + record('q2', Q.q2));
+    await paste(page, 'subject', record('s1 first subject', S.s1) + record('s2', S.s2) + record('s3 third subject', S.s3));
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await chooseRun(page, 1);
+    await page.getByTestId('subject-mark-all').check();
+    const names: string[] = [];
+    page.on('download', (download) => names.push(download.suggestedFilename()));
+
+    const descriptions = page.getByTestId('section-descriptions');
+    const button = page.getByTestId('subject-download');
+    // The third subject's text, made from the run's archive, is told before the download starts, not in its midst.
+    await madeTextTold(page);
+    await reads(page, 'hold');
+    await forget(page);
+    await button.click();
+    await page.getByTestId('subject-download-aligned').click();
+    for (const section of ['section-descriptions', 'section-alignments']) {
+      await expect(page.getByTestId(section).getByTestId('fasta-progress-phase')).toHaveText('Reading the sequences…');
+      await expect(page.getByTestId(section).getByTestId('fasta-progress-far')).toHaveText('0 of 3 records');
+    }
+    for (const place of PLACES) await expect(page.getByTestId(place)).toHaveAttribute('aria-disabled', 'true');
+    await expect(button).toBeFocused();
+
+    await descriptions.getByTestId('fasta-progress-cancel').focus();
+    await page.keyboard.press('Enter');
+    await reads(page, 'release');
+    await expect(page.getByTestId('fasta-progress')).toHaveCount(0);
+    await expect(button).toBeFocused();
+    for (const place of PLACES) await expect(page.getByTestId(place)).not.toHaveAttribute('aria-disabled');
+    await expect(page.getByTestId('fasta-problem')).toHaveCount(0);
+    await expect(page.getByTestId('fasta-summary')).toHaveCount(0);
+    await expect.poll(() => told(page)).toEqual(['Reading the sequences…', 'Cancelled']);
+    expect(names).toEqual([]);
+
+    const file = await downloaded(page, 'subject-download', 'aligned');
+    expectSequences(file.text, [
+      { header: 's1:1-25 first subject', letters: slice(S.s1, 1, 25) },
+      { header: 's2:1-18 ', letters: slice(S.s2, 1, 18) },
+      { header: 's2:2-19 ', letters: slice(S.s2, 2, 19) },
+      { header: 's3:1-40 third subject', letters: slice(S.s3, 1, 40) },
+    ]);
+    expect(names).toEqual([file.name]);
+    // The result is still there after another tab, and not under the subjects of another query.
+    await page.getByTestId('tab-search').click();
+    await page.getByTestId('tab-results').click();
+    await expect(descriptions.getByTestId('fasta-saved')).toContainText(file.name);
+    await page.getByTestId('query-row-1').click();
+    await expect(page.getByTestId('fasta-saved')).toHaveCount(0);
+  });
+
+  test("a database's sequences are read by the engine: their file waits for the run that has it, and says so", async ({ page }) => {
+    await listen(page);
+    await page.clock.install();
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', record('q1', Q.q1));
+    await page.getByTestId('subject-source-database').check();
+    await page
+      .getByTestId('subject-db-files-input')
+      .setInputFiles(['nhr', 'nin', 'nsq'].map((end) => ({ name: `a.${end}`, mimeType: 'application/octet-stream', buffer: Buffer.from(end) })));
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+
+    // Run 2 has the engine until the clock goes on.
+    await page.getByTestId('tab-search').click();
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    await submit(page);
+    await expect(page.getByTestId('run-status')).toHaveAttribute('data-run', '2');
+    await chooseRun(page, 1);
+    await forget(page);
+    await page.getByTestId('alignments-download').click();
+    const file = page.waitForEvent('download');
+    await page.getByTestId('alignments-download-flanking').click();
+    const band = page.getByTestId('section-alignments');
+    await expect(band.getByTestId('fasta-progress-phase')).toHaveText('Waiting for run 2');
+    await page.clock.resume();
+    // The letters of the FakeEngine's database (fake-engine.ts `fakeDatabaseLetters`, which Node cannot import): its first sequence.
+    const letters = 'ACGT'.repeat(125);
+    expectSequences(readFileSync((await (await file).path())!, 'utf8'), [
+      { header: 'db_seq_1:1-350 sequence 1 of the FAKE database', letters: slice(letters, 1, 350) },
+    ]);
+    await expect(band.getByTestId('fasta-shorter').locator('summary')).toHaveText('1 of 1 sequence shorter than asked, as the subject ends there');
+    await waitStatus(page, 2, 'completed');
+    // Texts of one moment are told as one ("Run 2 completed. Reading the sequences…").
+    const words = (await told(page)).join(' ');
+    expect(words.match(/Waiting for run \d+|Reading the sequences…/g)).toEqual(['Waiting for run 2', 'Reading the sequences…']);
   });
 });
 

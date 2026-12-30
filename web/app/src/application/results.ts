@@ -39,7 +39,6 @@ import { subjectValues, type SubjectTable, type SubjectValues } from '../domain/
 import { toolTakesValue } from '../domain/tools';
 import type { RunStore, ToolRunStore } from '../ports/data';
 import { NotMadeError, type AnyRunView, type AppState, type MadeOutput, type RunView, type ToolRunView } from './coordinator';
-import type { CandidateSource } from './candidates';
 import { archiveOf, failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
 import type { HitRecord, HitRun, HitSource } from './sequence-files';
 import { Store } from './store';
@@ -607,23 +606,9 @@ export class ResultsBrowser {
     return fields;
   }
 
-  /** `hitSources` of HSPs taken as candidates, with what the list and the alignments need besides: the run's title, their index and outfmt 6 rows. */
-  candidateSources(ids: readonly HspId[]): readonly CandidateSource[] {
-    const sources = this.hitSources(ids);
-    const loaded = this.state.get().loaded!;
-    const { title } = loaded.run.snapshot;
-    const run = sources.length === 0 ? undefined : { ...sources[0]!.run, ...(title === undefined ? {} : { title }) };
-    return sources.map((source) => {
-      const { qIdx, round, rank } = source.id;
-      const at = this.rowOf(loaded, qIdx, round, rank)!;
-      const row = this.row(at, loaded);
-      return { ...source, run: run!, index: loaded.index.table.index[at]!, alignmentLength: Number(row.length), row };
-    });
-  }
-
   /**
    * What the FASTA files of HSPs of the loaded run take of them (application/sequence-files.ts), without reading anything:
-   * their records as the results show them, and their coordinates. Throws for an HSP that it does not have.
+   * their subjects as the results show them, and their coordinates on them. Throws for an HSP that it does not have.
    */
   hitSources(ids: readonly HspId[]): readonly HitSource[] {
     const { loaded } = this.state.get();
@@ -636,29 +621,27 @@ export class ResultsBrowser {
       // The frames and the letters are of the program that searched, which a search strategy file can name.
       program: searchedProgram(loaded.run) ?? snapshot.program,
       ...(snapshot.database === undefined ? {} : { database: true }),
-      ...(snapshot.queryFile === undefined ? {} : { queryFile: snapshot.queryFile.flag }),
     };
     const foundAs = foundQueries(runInputRecords(loaded.run, 'query'), record.shownIds);
-    // One object for each record, which its HSPs share (a subject of thousands of HSPs is one record).
-    const made = { query: new Map<number, HitRecord>(), subject: new Map<number, HitRecord>() };
-    const recordOf = (role: 'query' | 'subject', position: number, row: number): HitRecord => {
-      let found = made[role].get(position);
+    const unit = residueUnit(loaded.kinds.subject);
+    // One object for each subject, which its HSPs share.
+    const made = new Map<number, HitRecord>();
+    const subjectOf = (position: number, row: number): HitRecord => {
+      let found = made.get(position);
       if (found === undefined) {
-        const own = runInputRecord(loaded.run, role, position);
-        const unit = residueUnit(loaded.kinds[role]);
+        const own = runInputRecord(loaded.run, 'subject', position);
         if (own === undefined) {
-          // The query of a PSSM or alignment file, and the subject of a database: as the outputs show them.
-          const length = role === 'query' ? table.queryLength[row]! : table.subjectLength[row]!;
-          found = { position, id: this.row(row, loaded)[role === 'query' ? 'qseqid' : 'sseqid'], length, unit };
+          // The subject of a database: as the outputs show it.
+          found = { position, id: this.row(row, loaded).sseqid, length: table.subjectLength[row]!, unit };
         } else {
-          const id = recordName(own.id, role, position, record.shownIds);
-          const query = role === 'subject' ? foundAs(position) : undefined;
+          const id = recordName(own.id, 'subject', position, record.shownIds);
+          const query = foundAs(position);
           found =
             query === undefined
               ? { position, id, length: own.length, unit }
               : { position, id, length: subjectLength(own.length, position, record.shownIds), unit, foundAs: query };
         }
-        made[role].set(position, found);
+        made.set(position, found);
       }
       return found;
     };
@@ -668,16 +651,8 @@ export class ResultsBrowser {
       return {
         id: { runId: id.runId, qIdx: id.qIdx, round: id.round, rank: id.rank },
         run,
-        query: recordOf('query', table.qIdx[row]!, row),
-        subject: recordOf('subject', table.sIdx[row]!, row),
-        coordinates: {
-          q_start: table.qStart[row]!,
-          q_end: table.qEnd[row]!,
-          s_start: table.sStart[row]!,
-          s_end: table.sEnd[row]!,
-          query_frame: frame(table.queryFrame, row) ?? null,
-          subject_frame: frame(table.subjectFrame, row) ?? null,
-        },
+        subject: subjectOf(table.sIdx[row]!, row),
+        coordinates: { s_start: table.sStart[row]!, s_end: table.sEnd[row]! },
       };
     });
   }

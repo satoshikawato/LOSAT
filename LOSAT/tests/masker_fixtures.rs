@@ -741,6 +741,20 @@ const OIDLIST_ROWS: &[(&str, &str, &str, &str)] = &[
 /// The `OIDLIST` value of `tests/db_search/oidlist/{n,p}_miss{,l}` (make_oidlist.py `MISSING`).
 const MISSING_OIDLIST: &str = "/losat-oidlist-fixture-missing/none.msk";
 
+/// The bytes of a file of `refused/`, whose `(LOSAT {version})` stands for this LOSAT's version.
+fn of_this_version(bytes: Vec<u8>) -> Vec<u8> {
+    const MARK: &[u8] = b"(LOSAT {version})";
+    match bytes.windows(MARK.len()).position(|word| word == MARK) {
+        Some(at) => [
+            &bytes[..at],
+            losat::wording::REPORT_VERSION.as_bytes(),
+            &bytes[at + MARK.len()..],
+        ]
+        .concat(),
+        None => bytes,
+    }
+}
+
 /// NCBI's stdout, stderr and exit status for the row `name` of `program`, as frozen; the standard
 /// output and error in LOSAT's words (NCBI's bytes through `losat::wording`, AGENTS.md rule 8:
 /// `-xmlhelp`'s version of the program, the prefixes). A row that LOSAT refuses by name has its
@@ -754,6 +768,7 @@ fn expected_row(program: &str, name: &str) -> Streams {
                 .join("refused")
                 .join(format!("{name}.{extension}")),
         )
+        .map(of_this_version)
     };
     if let Ok(err) = refused_file("err") {
         let out = refused_file("out").unwrap_or_default();
@@ -3426,6 +3441,32 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Cannot resolve gim|5: unknown",
         losat_err: "a subject id that names no -subject Bioseq of the request, or several",
     },
+    // Line WQA-AR item D75-OUT11: two of those archives in the archive format.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_dated_11",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a PDB chain that several sequences of the request hold in Seq-ids that are not equal",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_giim_11",
+        kind: "NotCovered",
+        ncbi_status: 3,
+        ncbi_err: "Cannot resolve gim|5: unknown",
+        losat_err: "a sequence whose shown Seq-id is a Giimport-id",
+    },
+    // The same item: a query Bioseq that NCBI does not add to its scope.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "out11_nd1_11",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query without sequence data",
+    },
     // Line RG-F3, part of #2021: gb|AB000001.1| and emb|AB000001.1| in one -subject Bioseq.
     RefusedRow {
         program: "blast_formatter",
@@ -3601,7 +3642,9 @@ fn every_refused_row_names_its_refusal_and_ncbi_s_record_fits_it() {
                 continue;
             };
             let err = fs::read(refused.join(&file)).unwrap();
-            let out = fs::read(refused.join(format!("{name}.out"))).unwrap_or_default();
+            let out = fs::read(refused.join(format!("{name}.out")))
+                .map(of_this_version)
+                .unwrap_or_default();
             let row = refused_row(program, name);
             assert!(row.fits(&fixtures(program), &out, &err), "{program} {name}");
         }

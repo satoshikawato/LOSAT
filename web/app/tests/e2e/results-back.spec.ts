@@ -4,6 +4,7 @@
 // every run and input) and Forward opened an empty LOSAT. The Results tab now has one entry
 // above the Search tab's, at the same URL (ui/tab-history.ts).
 import { expect, type Dialog, type Page } from '@playwright/test';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { navigate, reload } from './support/navigate';
 import { described, openFiles, openSearch, paste, program, submit, waitStatus } from './support/search';
@@ -26,10 +27,10 @@ function dialogs(page: Page): string[] {
 
 async function expectTab(
   page: Page,
-  tab: 'search' | 'results' | 'candidates' | 'windowmasker' | 'masking' | 'makeblastdb' | 'blast-formatter',
+  tab: 'search' | 'results' | 'windowmasker' | 'masking' | 'makeblastdb' | 'blast-formatter',
 ): Promise<void> {
-  const panels = { candidates: 'candidates', windowmasker: 'wm-panel', masking: 'ms-panel', makeblastdb: 'mk-panel', 'blast-formatter': 'bf-panel' } as const;
-  if (tab in panels && tab !== 'candidates') await expect(page.getByTestId('tab-tools')).toHaveAttribute('aria-selected', 'true');
+  const panels = { windowmasker: 'wm-panel', masking: 'ms-panel', makeblastdb: 'mk-panel', 'blast-formatter': 'bf-panel' } as const;
+  if (tab in panels) await expect(page.getByTestId('tab-tools')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId(`tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
   const panel = tab in panels ? panels[tab as keyof typeof panels] : `${tab}-panel`;
   await expect(page.getByTestId(panel)).toBeVisible();
@@ -100,28 +101,6 @@ test('Back on the results returns to the form as it was, Forward shows the resul
   await expect(page).toHaveURL(/\/favicon\.svg$/);
 });
 
-test('Back on the results that "Show in results" of a candidate opened returns to the candidates, Forward shows the results again', async ({ page }) => {
-  const asked = dialogs(page);
-  await openAfterAnotherPage(page);
-  await runOnce(page);
-  await page.getByTestId('alignments-add-subject').click();
-  await expect(page.getByTestId('tab-candidates')).toHaveText(/^Candidates \([1-9]\d*\)$/);
-  const length = await page.evaluate(() => history.length);
-  await page.getByTestId('tab-candidates').click();
-  await expectTab(page, 'candidates');
-  await page.getByTestId('candidate-note-1').fill('kept');
-  await page.getByTestId('candidate-reveal-1').click();
-  await expectTab(page, 'results');
-  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-hsp', '0:0');
-  await page.goBack();
-  await expectTab(page, 'candidates');
-  await expect(page.getByTestId('candidate-note-1')).toHaveValue('kept');
-  await page.goForward();
-  await expectTab(page, 'results');
-  expect(await page.evaluate(() => history.length)).toBe(length);
-  expect(asked).toEqual([]);
-});
-
 test('Back and Forward give the focus back to the place that held it: an input\'s card, the Results heading (WA2-AX-04)', async ({
   page,
 }) => {
@@ -157,7 +136,7 @@ test('Back and Forward give the focus back to the place that held it: an input\'
   await expectTab(page, 'search');
   await expect(card).toBeFocused();
   // It still takes the focus only while it holds it: Shift+Tab goes on to the control before it.
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   await expect(page.getByTestId('job-title')).toBeFocused();
   await expect(card).not.toHaveAttribute('tabindex');
 });
@@ -181,7 +160,7 @@ test('Back gives the focus back to a text box of an input\'s card that scrolls, 
   const box = page.getByTestId('query-source-0-head');
   await expect(box).toHaveAttribute('tabindex', '0');
   await firstLines.focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(box).toBeFocused();
 
   // Forward hides the box (it scrolls no more and is no stop); Back gives it the focus again (in WebKit by holdFocus,
@@ -194,12 +173,12 @@ test('Back gives the focus back to a text box of an input\'s card that scrolls, 
   await expect(box).toBeFocused();
   await expect(box).toHaveAttribute('tabindex', '0');
   // The focus moves on, and the box keeps the stop that it has as it scrolls: Tab from "First lines" reaches it again.
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(box).not.toBeFocused();
   await expect(box).toHaveAttribute('tabindex', '0');
   await expect(box).not.toHaveAttribute('data-held-focus');
   await firstLines.focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(box).toBeFocused();
 });
 
@@ -226,9 +205,6 @@ test('the tab buttons and the arrow keys keep one Results entry, and a reload op
   await page.keyboard.press('ArrowRight');
   await expectTab(page, 'results');
   await expect(page.getByTestId('tab-results')).toBeFocused();
-  await page.keyboard.press('ArrowRight');
-  await expectTab(page, 'candidates');
-  await expect(page.getByTestId('tab-candidates')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expectTab(page, 'windowmasker');
   await expect(page.getByTestId('tab-tools')).toBeFocused();

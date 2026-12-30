@@ -8,7 +8,6 @@ import {
   type FastaParserKind,
   type FastaReader,
   type IndexedRecord,
-  type InputRole,
   type RecordKey,
   type RecordKeys,
   type SequenceKind,
@@ -246,13 +245,11 @@ export function recordKey(record: RecordKey): RecordKey {
 }
 
 /**
- * The most bytes of text that one input of a run may hold: a round number below three limits, measured 2026-12-21.
+ * The most bytes of text that one input of a run may hold: a round number below two limits, measured 2026-12-21.
  * - Chromium ends the tab when `crypto.subtle.digest` (a run input's SHA-256) is given more than 2,145,386,492 bytes: it
  *   copies them in one allocation, of at most 2^31 - 2 MiB with 4 bytes of its own. Firefox and WebKit take 2,145,386,496.
  * - Chromium reads no more than 2^31 - 2 MiB (2,145,386,496 bytes) of a file or a Blob at once ("The requested file could not
  *   be read ..." for one byte more); Firefox and WebKit read 2^31 bytes.
- * - The engine takes an input as one allocation (`losat_web2_alloc`, web/adapter/src/lib.rs), which in 32-bit WebAssembly stays
- *   under 2^31 bytes with the 64 KiB pages that the allocator adds for it: 2^31 - 65,604 bytes fit whatever the instance holds.
  * It counts the text itself: a compressed file's inflated bytes, and the inputs that a run joins together.
  */
 export const MAX_FASTA_BYTES = 2_145_000_000;
@@ -440,15 +437,4 @@ export function duplicateCount(table: RecordTable): number {
   let count = 0;
   for (const mark of duplicateMarks(table)) count += mark;
   return count;
-}
-
-/**
- * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
- * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
- * Here and not in extraction.ts, which loads with the first file only: the Candidates tab shows it.
- */
-export function recordLabel(id: string, place: { readonly role: InputRole; readonly position: number; readonly source: InputRole | 'database' }): string {
-  if (id !== '') return id.replace(/\p{Cc}/gu, ' ');
-  if (place.source === 'database') return `gnl|BL_ORD_ID|${place.position}`;
-  return `${place.role === 'query' ? 'Query' : 'Subject'}_${place.position + 1}`;
 }

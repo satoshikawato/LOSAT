@@ -1,14 +1,18 @@
 use super::*;
 
+fn scan_ranges_of(letters: &[u8]) -> Vec<(i32, i32)> {
+    super::scan_ranges(lowercase_runs(letters).into_iter(), letters.len())
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:211-213 (cited at
 // `scan_ranges`): the left end is the last letter of the run before, included.
 #[test]
 fn scan_ranges_run_from_the_last_lower_case_letter() {
-    assert!(scan_ranges(b"MKV").is_empty());
-    assert_eq!(scan_ranges(b"MKvvA"), [(0, 2), (3, 5)]);
-    assert_eq!(scan_ranges(b"mKVvA"), [(0, 0), (0, 3), (3, 5)]);
-    assert_eq!(scan_ranges(b"MKv"), [(0, 2), (2, 3)]);
-    assert_eq!(scan_ranges(b"mkv"), [(0, 0), (2, 3)]);
+    assert!(scan_ranges_of(b"MKV").is_empty());
+    assert_eq!(scan_ranges_of(b"MKvvA"), [(0, 2), (3, 5)]);
+    assert_eq!(scan_ranges_of(b"mKVvA"), [(0, 0), (0, 3), (3, 5)]);
+    assert_eq!(scan_ranges_of(b"MKv"), [(0, 2), (2, 3)]);
+    assert_eq!(scan_ranges_of(b"mkv"), [(0, 0), (2, 3)]);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-310 (cited at

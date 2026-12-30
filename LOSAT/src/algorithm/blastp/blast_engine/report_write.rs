@@ -50,6 +50,7 @@ use crate::report::defline::SourceTaxname;
 use crate::report::pairwise::{PairwiseDatabase, PairwiseView};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::SerialFormat;
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::tabular::TabularSpec;
 use crate::report::{
     write_blastp_pairwise_window, BlastpPairwiseQuery, BlastpPairwiseReport, OutputFormat,
@@ -107,7 +108,7 @@ pub(super) struct ReportView<'a> {
     pub(super) shown_total_letters: i64,
     pub(super) subjects: &'a [EncodedProtein],
     pub(super) subject_records: &'a [FastaRecord],
-    pub(super) subject_titles: &'a [Arc<[u8]>],
+    pub(super) subject_titles: SubjectTitles<'a>,
     pub(super) shown_subjects: ShownSubjects<'a>,
     pub(super) subject_ids: &'a [crate::algorithm::common::tabular::SubjectId],
     pub(super) subject_accessions: &'a [Option<[Arc<[u8]>; 2]>],
@@ -179,7 +180,12 @@ impl<'a> ReportView<'a> {
                     parsed: self.listed_parsed,
                 }
             }
-            _ => crate::report::record::SubjectNames::Records(self.subject_records),
+            _ => match self.shown_subjects {
+                ShownSubjects::Set(subjects) => {
+                    crate::report::record::SubjectNames::Coded(subjects)
+                }
+                _ => crate::report::record::SubjectNames::Records(self.subject_records),
+            },
         }
     }
 
@@ -733,7 +739,7 @@ fn write_xml_of<const PHI: bool>(
     let record_length = |s_idx: usize| {
         ranges
             .subject_placements
-            .length(s_idx, subject_records[s_idx].seq().len())
+            .length(s_idx, subjects[s_idx].aa_len)
     };
     // The taxids of the reported subjects, read for the XML2 and JSON formats only.
     let (xml_taxids, xml_taxonomy, xml_parsed_taxonomy, xml_taxdb_notes): (
@@ -755,7 +761,7 @@ fn write_xml_of<const PHI: bool>(
             crate::report::blast_xml::XmlSubjects::Database {
                 ordinals: &listed.ordinals,
                 oids: database.oid_map(),
-                titles: crate::report::blast_xml::XmlTitles::Shared(subject_titles),
+                titles: subject_titles,
                 // Only XML2 shows the taxid.
                 taxids: &xml_taxids,
                 taxonomy: &xml_taxonomy,
@@ -1947,7 +1953,7 @@ pub(super) fn write_pairwise(
                     subject_masks: if args.lcase_masking {
                         x_soft_subject::x_subject_masks(
                             &rows,
-                            subject_records,
+                            shown_subjects,
                             (ranges.subject_placements, ranges.subject_kept),
                         )
                     } else {
@@ -1965,7 +1971,7 @@ pub(super) fn write_pairwise(
             let lcase_masks = if args.lcase_masking {
                 x_soft_subject::x_subject_masks(
                     &rows,
-                    subject_records,
+                    shown_subjects,
                     (ranges.subject_placements, ranges.subject_kept),
                 )
             } else {

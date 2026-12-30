@@ -1,16 +1,18 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
+import { type BlobSource, EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
-import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
+import type { Compression, FileInflater, InputSource, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { recordTableOf, tableRecord, type DatasetRevision, type RecordTable } from '../../src/domain/dataset';
 import { DataService, runInputRanges, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { REFUSED_REASON } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { failRead } from './support/blob-reader';
 import { NodeInflater } from './support/node-inflater';
+import { until } from './support/wait';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -21,6 +23,14 @@ function revokedProxy(): unknown {
   const { proxy, revoke } = Proxy.revocable({}, {});
   revoke();
   return proxy;
+}
+
+/** The bytes of a check's input, read as the engine reads them: `length` at a time. */
+function readInput(input: Uint8Array | InputSource, length: number): Uint8Array {
+  if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
+  const bytes = new Uint8Array(input.size);
+  for (let at = 0; at < bytes.length; at += length) input.read(at, bytes.subarray(at, at + length));
+  return bytes;
 }
 
 function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStore } = {}) {
@@ -258,6 +268,18 @@ describe('DataService sources and record tables', () => {
     // A source whose records are all left out adds nothing, not even the newline.
     const none = await data.reviseDataset(second.revisionId, [0]);
     expect(decoder.decode((await data.buildRunInput([first.revisionId, none.revisionId])).bytes)).toBe('>x\nAC');
+  });
+
+  it('joins every record left in where the read of the first source goes over as many bytes as the next one gives', async () => {
+    const { data } = service();
+    const record = (id: string) => `>${id}\n${'ACGT'.repeat(75)}\n`;
+    const index = async (text: string) => data.indexSource((await data.addSource(new File([text], 'x.fa'))).sourceId, NUCLEOTIDE);
+    const three = await index(['read1', 'read2', 'read3'].map(record).join(''));
+    const selected = await data.reviseDataset(three.revisionId, [1]);
+    const input = await data.buildRunInput([selected.revisionId, (await index(record('read4'))).revisionId]);
+    expect(decoder.decode(input.bytes)).toBe(['read1', 'read3', 'read4'].map(record).join(''));
+    expect(input.records.count).toBe(3);
+    expect(input.recordEnds.at(-1)).toBe(input.bytes.length);
   });
 
   // Line WQA's D17: mixed line endings in combined and selected inputs keep CR mode for pure-CR
@@ -1258,8 +1280,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       }
       override slice(...range: Parameters<File['slice']>): Blob {
         const part = super.slice(...range);
-        if (!this.held) part.arrayBuffer = () => Promise.reject(new RangeError('Array buffer allocation failed'));
-        return part;
+        return this.held ? part : failRead(part, new RangeError('Array buffer allocation failed'));
       }
     }
     const { data } = service({ scanner: { scan: async () => ({ records: recordColumns([]) }) } });
@@ -1342,11 +1363,12 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       const records = recordKeys(['a', 'b', 'c', 'd'].map((id) => ({ id, length: 1 })));
       const checker: DataServiceDeps['checker'] = {
         check: async (_reader, input) => {
-          if (!(input instanceof Uint8Array)) for await (const piece of input.pieces) void piece;
+          if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
+          for (let at = 0; at < input.size; at++) input.read(at, new Uint8Array(1));
           return { ok: true, records };
         },
       };
-      const { data, ids } = await indexed(File, { checker });
+      const { data, ids } = await indexed(File, { checker, checkPieceBytes: 15 });
       run();
       await expect(data.buildRunInput(ids)).rejects.toMatchObject(MEMORY);
       // A check reads its input in pieces: it neither joins the bytes nor makes the IDs and lengths of the records.
@@ -1375,8 +1397,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
         }
         override slice(...range: Parameters<File['slice']>): Blob {
           const part = super.slice(...range);
-          if (!this.held) part.arrayBuffer = () => Promise.reject(refusal);
-          return part;
+          return this.held ? part : failRead(part, refusal);
         }
       }
       const { data } = service();
@@ -1533,7 +1554,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
 
 // Line WPUB-BIGFA (F2a, 2026-12-22): the check was given the run input read whole into one buffer of the Data worker, which
 // stayed beside the engine's copy of it until the next garbage collection.
-describe('DataService checkInput: the run input in pieces read from its sources', () => {
+describe('DataService checkInput: the run input read from its sources, a window at a time', () => {
   const SUBJECT: FastaReader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false };
   const PIECE = 4;
   const GONE = 'The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.';
@@ -1542,13 +1563,40 @@ describe('DataService checkInput: the run input in pieces read from its sources'
 
   afterEach(() => vi.restoreAllMocks());
 
+  /** The bytes of the first `windows` windows of an input, all of them by default, read as ReadAhead reads them for a check in a worker. */
+  async function readAhead(source: BlobSource, windows = Infinity): Promise<Uint8Array> {
+    const { ranges } = source;
+    const parts: Uint8Array[] = [];
+    while (source.unread < Math.min(ranges.size, windows * ranges.windowBytes)) {
+      try {
+        parts.push(await ranges.readAt(source.unread, ranges.windowBytes - (source.unread % ranges.windowBytes)).load());
+      } catch (error) {
+        source.failed = true;
+        throw error;
+      }
+      source.unread += parts.at(-1)!.length;
+    }
+    return new Uint8Array(Buffer.concat(parts));
+  }
+
+  /** A checker whose engine reads the input twice in reads of 3 bytes, and the Blobs itself: where threads share no memory. */
+  const READS_ITSELF: DataServiceDeps['checker'] = {
+    check: async (_, input) => {
+      const bytes = readInput(input, 3);
+      expect(readInput(input, 3)).toEqual(bytes);
+      return { ok: true, records: recordKeys([]) };
+    },
+  };
+
   /**
-   * A service whose check takes the pieces one at a time and keeps them, with the number of reads of the sources (Blob slices,
-   * and Files read whole: SourceFile) made by then; `reads` are those since it was last emptied.
+   * A service whose check has its input read ahead a window at a time, as WorkerInputChecker, and keeps it, with the reads of the
+   * sources (Blob slices, and Files read whole: SourceFile) made before the check and in it; `reads` are those since it was last
+   * emptied.
    */
   function checking(overrides: Partial<DataServiceDeps> = {}, sizes: Partial<DataServiceDeps> = { checkPieceBytes: PIECE, readChunkBytes: PIECE }) {
-    const given: Array<{ readonly reader: FastaReader; readonly size: number; readonly pieces: readonly Uint8Array[]; readonly readsAt: readonly number[] }> = [];
-    const reads: Array<readonly [Blob, number, number]> = [];
+    type Read = readonly [Blob, number, number];
+    const given: Array<{ readonly reader: FastaReader; readonly bytes: Uint8Array; readonly before: readonly Read[]; readonly made: readonly Read[] }> = [];
+    const reads: Read[] = [];
     vi.spyOn(Blob.prototype, 'slice').mockImplementation(function (this: Blob, start?: number, end?: number, type?: string) {
       reads.push([this, start ?? 0, end ?? this.size]);
       return blobSlice.call(this, start, end, type);
@@ -1561,16 +1609,9 @@ describe('DataService checkInput: the run input in pieces read from its sources'
       ...sizes,
       checker: {
         check: async (reader, input) => {
-          if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
-          // Nothing is read before the first piece is taken.
-          expect(reads).toEqual([]);
-          const pieces: Uint8Array[] = [];
-          const readsAt: number[] = [];
-          for await (const piece of input.pieces) {
-            pieces.push(piece.slice());
-            readsAt.push(reads.length);
-          }
-          given.push({ reader, size: input.size, pieces, readsAt });
+          const before = [...reads];
+          const bytes = await readAhead(input);
+          given.push({ reader, bytes, before, made: reads.slice(before.length) });
           return { ok: true, records: recordKeys([]) };
         },
       },
@@ -1583,25 +1624,28 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     };
     const add = (parts: BlobPart[], name = 'x.fa', excluded: readonly number[] = []) => addFile(new File(parts, name), excluded);
     /**
-     * Checks the revisions, and tells that the pieces held exactly the bytes of their run input, none longer than PIECE, and that
-     * when one was given at most one block after it was read.
+     * Checks the revisions, and tells that the engine was given exactly the bytes of their run input, from reads of whole blocks,
+     * each block read once, and that nothing was read before them unless inputs are joined, nor after them.
      */
     const check = async (ids: readonly string[], reader = NUCLEOTIDE) => {
-      const { bytes } = await data.buildRunInput(ids);
+      const run = await data.buildRunInput(ids);
       reads.length = 0;
       expect(await data.checkInput(reader, ids)).toEqual({ ok: true, records: 0 });
-      const { pieces, size, readsAt } = given.pop()!;
-      expect(new Uint8Array(Buffer.concat(pieces))).toEqual(bytes);
-      expect(pieces.every((piece) => piece.length > 0 && piece.length <= PIECE)).toBe(true);
-      expect(size).toBeGreaterThanOrEqual(bytes.length);
-      // A piece is of one block at most: that one, those before it and the one after it.
-      for (const [i, made] of readsAt.entries()) expect(made).toBeLessThanOrEqual(i + 2);
-      for (const [, start, end] of reads) {
+      const { bytes, before, made } = given.pop()!;
+      expect(bytes).toEqual(run.bytes);
+      const blocks = new Map<Blob, number[]>();
+      // The line ends between inputs are Blobs of one byte.
+      for (const [blob, start, end] of made.filter(([{ size }]) => size > 1)) {
+        const read = blocks.get(blob) ?? [];
+        blocks.set(blob, read);
         expect(start % PIECE).toBe(0);
-        expect(end - start).toBeLessThanOrEqual(PIECE);
+        expect(end % PIECE === 0 || end === blob.size).toBe(true);
+        for (let at = start; at < end; at += PIECE) read.push(at);
       }
-      expect(reads).toHaveLength(readsAt.at(-1)!);
-      return { bytes, pieces, size, readsAt };
+      for (const read of blocks.values()) expect(new Set(read).size).toBe(read.length);
+      if (ids.length === 1) expect(before).toEqual([]);
+      expect(reads).toHaveLength(before.length + made.length);
+      return { bytes, before, made: made.map(([, start, end]) => [start, end] as const), last: made.at(-1)![0] };
     };
     return { data, given, reads, add, addFile, check };
   }
@@ -1609,35 +1653,28 @@ describe('DataService checkInput: the run input in pieces read from its sources'
   /** A File whose reads fail with `error` from the `at`-th after `fail` on, as one changed or removed after it was chosen. */
   function changing(parts: BlobPart[], name = 'x.fa') {
     let count = 0;
-    let failing: { readonly at: number; readonly error: unknown } | undefined;
+    let failing: { readonly at: number; readonly error: unknown; readonly sync: [unknown?] } | undefined;
     class Changing extends File {
       override slice(...range: Parameters<File['slice']>): Blob {
         const part = super.slice(...range);
-        if (failing !== undefined && ++count >= failing.at) {
-          const { error } = failing;
-          part.arrayBuffer = () => Promise.reject(error);
-        }
-        return part;
+        return failing !== undefined && ++count >= failing.at ? failRead(part, failing.error, ...failing.sync) : part;
       }
     }
     return {
       file: new Changing(parts, name),
-      fail: (at: number, error: unknown) => {
+      fail: (at: number, error: unknown, ...sync: [unknown?]) => {
         count = 0;
-        failing = { at, error };
+        failing = { at, error, sync };
       },
     };
   }
 
-  it('gives the check, for either role, pieces read from the source as it takes them, one ahead of it', async () => {
+  it('reads the source for the check, for either role, one window after another, as the engine asks', async () => {
     const { add, check, given, reads, data } = checking();
     const { revisionId } = await add([THREE]);
     for (const reader of [NUCLEOTIDE, SUBJECT]) {
-      const { pieces, size, readsAt } = await check([revisionId], reader);
-      expect(size).toBe(THREE.length);
-      expect(pieces).toHaveLength(Math.ceil(THREE.length / PIECE));
-      expect(readsAt).toEqual(pieces.map((_, i) => Math.min(i + 2, pieces.length)));
-      expect(reads.map(([, start, end]) => [start, end])).toEqual(pieces.map((_, i) => [i * PIECE, Math.min(THREE.length, (i + 1) * PIECE)]));
+      const { made } = await check([revisionId], reader);
+      expect(made).toEqual(Array.from({ length: Math.ceil(THREE.length / PIECE) }, (_, i) => [i * PIECE, Math.min(THREE.length, (i + 1) * PIECE)]));
     }
     // The check is given the reader that it was asked for.
     reads.length = 0;
@@ -1645,27 +1682,28 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     expect(given.pop()!.reader).toBe(SUBJECT);
   });
 
-  it('reads an input of up to 32 MiB with one read: each read of a Blob has a cost of its own', async () => {
+  it('reads an input of up to 16 MiB with one read, however often the engine reads it: each read of a Blob has a cost of its own', async () => {
     const { add, data, given, reads } = checking({}, {});
     const MIB = 1024 * 1024;
     const { revisionId } = await add(['>a\n', new Uint8Array(9 * MIB).fill(65)]);
     reads.length = 0;
     await data.checkInput(NUCLEOTIDE, [revisionId]);
-    expect(given.pop()!.pieces.map((piece) => piece.length)).toEqual([9 * MIB + 3]);
+    expect(given.pop()!.bytes).toHaveLength(9 * MIB + 3);
     expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 9 * MIB + 3]]);
   }, 60_000);
 
   it('reads only the blocks that hold the records left in, whose ends lie inside the parts of the File, joining those that touch', async () => {
-    const { add, check, reads } = checking();
+    const { add, check } = checking();
     // Records at 0-12, 12-18 and 18-31; the File's parts end at 9, 18, 26 and 31.
     const revision = await add(['>a one\nAC', 'GT\n>b\nGG\n', '>c three', '\nTTT\n'], 'x.fa', [1]);
-    const { bytes } = await check([revision.revisionId]);
+    const { bytes, made } = await check([revision.revisionId]);
     expect(decoder.decode(bytes)).toBe('>a one\nACGT\n>c three\nTTT\n');
-    expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 4], [4, 8], [8, 12], [16, 20], [20, 24], [24, 28], [28, 31]]);
+    expect(made).toEqual([[0, 4], [4, 8], [8, 12], [16, 24], [24, 28], [28, 31]]);
     // Two records that touch are read as one range, which starts inside a part, and whose pieces cross the parts' ends.
     const touching = await add(['>a one\nAC', 'GT\n>b\nGG\n', '>c three', '\nTTT\n'], 'x.fa', [0]);
-    expect(decoder.decode((await check([touching.revisionId])).bytes)).toBe('>b\nGG\n>c three\nTTT\n');
-    expect(reads.map(([, start, end]) => [start, end])).toEqual([[12, 16], [16, 20], [20, 24], [24, 28], [28, 31]]);
+    const joined = await check([touching.revisionId]);
+    expect(decoder.decode(joined.bytes)).toBe('>b\nGG\n>c three\nTTT\n');
+    expect(joined.made).toEqual([[12, 16], [16, 20], [20, 24], [24, 28], [28, 31]]);
   });
 
   it('reads a compressed source from its inflated bytes', async () => {
@@ -1682,24 +1720,26 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     ['of CR line ends', ['>a\rACGT', '>b\rGG', '>c\rTT'], '>a\rACGT\r>b\rGG\r>c\rTT'],
     ['of CR line ends, ended with one', ['>a\rAC\r', '>b\rGG'], '>a\rAC\r>b\rGG'],
     ['of CRLF line ends', ['>a\r\nACGT', '>b\r\nGG'], '>a\r\nACGT\n>b\r\nGG'],
-    // The LF is in a later piece than the first CR.
+    // The LF is in a later window than the first CR.
     ['of CR line ends and a later LF', ['>a\rAC\rGT\nAA', '>b\rGG'], '>a\rAC\rGT\nAA\n>b\rGG'],
   ])('puts between joined inputs %s the line end of the run input', async (_, texts, joined) => {
     const { add, check } = checking();
     const ids: string[] = [];
     for (const text of texts) ids.push((await add([text])).revisionId);
-    const { bytes, size } = await check(ids);
+    const { bytes, before, last } = await check(ids);
     expect(decoder.decode(bytes)).toBe(joined);
-    expect(size).toBe(texts.join('').length + texts.length - 1);
+    // The line ends come from the last bytes of the inputs, and from their first ones up to an LF; the last input is not read.
+    expect(before.every(([blob]) => blob !== last)).toBe(true);
+    const { length } = texts[0]!;
+    expect(before[0]!.slice(1)).toEqual([Math.floor((length - 1) / PIECE) * PIECE, length]);
   });
 
   it("joins no input after one whose reading ends with the reader's error, and reads none of it", async () => {
     const { add, check, reads } = checking();
     const stopped = await add(['>a\nACGT\n>b\nAC\n>c\n$$$$\n>d\nACGT\n'], 'stop.fa', [0]);
     const later = await add(['>e\nACGT\n'], 'later.fa');
-    const { bytes, size } = await check([stopped.revisionId, later.revisionId]);
+    const { bytes } = await check([stopped.revisionId, later.revisionId]);
     expect(decoder.decode(bytes)).toBe('>b\nAC\n>c\n$$$$\n>d\nACGT\n');
-    expect(size).toBe(bytes.length);
     expect(reads.every(([blob]) => blob.size !== '>e\nACGT\n'.length)).toBe(true);
   });
 
@@ -1707,7 +1747,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
   it('says that the file was changed where a block of its source cannot be read again, and InputMemoryError where the page has no memory for it', async () => {
     const unheld = new RangeError('Array buffer allocation failed');
     for (const error of [new DOMException(GONE, 'NotReadableError'), new Error('the file is gone'), unheld]) {
-      const { addFile, data, reads } = checking({ checker: new FakeInputChecker() });
+      const { addFile, data, reads } = checking();
       const source = changing([THREE]);
       const { revisionId } = await addFile(source.file);
       source.fail(2, error);
@@ -1715,13 +1755,78 @@ describe('DataService checkInput: the run input in pieces read from its sources'
       const checked = data.checkInput(NUCLEOTIDE, [revisionId]);
       if (error === unheld) await expect(checked).rejects.toMatchObject({ name: 'InputMemoryError', cause: unheld });
       else await expect(checked).rejects.toMatchObject({ name: 'ChangedFileError', cause: error });
-      // The first piece, the read that failed, and the one that tells whether the browser still reads that block: no more.
-      expect(reads.map(([, start, end]) => [start, end])).toEqual(error === unheld ? [[0, 4], [4, 8]] : [[0, 4], [4, 8], [4, 8]]);
+      // The first window, the read that failed, made again after the check, and each time the one that tells whether the browser
+      // still reads that block: no more.
+      expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 4], ...Array.from({ length: error === unheld ? 2 : 4 }, () => [4, 8])]);
     }
   });
 
-  // The engine is started and takes its memory before the input is read (review L1, 2026-12-22).
-  it("reads the pieces that a failed check did not take, one at a time, and ends with the first error of those reads, else with the check's", async () => {
+  it("ends the check with the error of a later pass's read, and with the synchronous read's own where the page's read then passes", async () => {
+    const unheld = new RangeError('Array buffer allocation failed');
+    const gone = new DOMException(GONE, 'NotReadableError');
+    const words = new DOMException('other words', 'NotReadableError');
+    const passes = Math.ceil(THREE.length / PIECE);
+    for (const [at, error, sync, said] of [
+      [passes + 2, gone, words, { name: 'ChangedFileError', cause: gone }],
+      [1, undefined, words, words],
+      [2, undefined, unheld, { name: 'InputMemoryError', cause: unheld }],
+    ] as const) {
+      const { addFile, data } = checking({ checker: READS_ITSELF });
+      const source = changing([THREE]);
+      const { revisionId } = await addFile(source.file);
+      source.fail(at, error, sync);
+      const checked = data.checkInput(NUCLEOTIDE, [revisionId]);
+      if (said instanceof Error) await expect(checked).rejects.toBe(said);
+      else await expect(checked).rejects.toMatchObject(said);
+      // The next check of the same source works.
+      source.fail(Infinity, undefined);
+      await expect(data.checkInput(NUCLEOTIDE, [revisionId])).resolves.toMatchObject({ ok: true });
+    }
+  });
+
+  it.each([
+    ['read ahead', {}],
+    ['read by the worker', { checker: READS_ITSELF }],
+    ['refused by the engine', { checker: { check: async (_: FastaReader, input: BlobSource) => (await readAhead(input), { ok: false, message: 'no' }) } }],
+    ['refused before its end', { checker: { check: async () => ({ ok: false, message: 'no' }) } }],
+    ['refused by an engine that read it itself', { checker: { check: async (_: FastaReader, input: BlobSource) => (readInput(input, 3), { ok: false, message: 'no' }) } }],
+    ['that the engine did not read', { checker: { check: () => Promise.reject(new Error('the engine stopped')) } }],
+  ] satisfies ReadonlyArray<readonly [string, Partial<DataServiceDeps>]>)('says of an input %s that its file was changed: other bytes of the same length, or fewer', async (_, overrides) => {
+    for (const later of [THREE.replace('ACGT', 'ACCT'), THREE.slice(0, PIECE + 1)]) {
+      let now = new Blob([THREE]);
+      class Changed extends File {
+        override arrayBuffer(): Promise<ArrayBuffer> {
+          return now.arrayBuffer();
+        }
+        override slice(...range: Parameters<File['slice']>): Blob {
+          return now.slice(...range);
+        }
+      }
+      const { addFile, data } = checking(overrides);
+      const { revisionId } = await addFile(new Changed([THREE], 'x.fa'));
+      now = new Blob([later]);
+      const said = { name: 'ChangedFileError', message: expect.stringContaining('x.fa') };
+      await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(said);
+      await expect(data.buildRunInput([revisionId])).rejects.toMatchObject(said);
+    }
+  });
+
+  it('reads the records left in of a source with few reads, for a check and for a run', async () => {
+    const { add, data, reads, given } = checking({}, {});
+    const count = 20_000;
+    const revision = await add([Array.from({ length: count }, (_, i) => `>r${i}\nACGT\n`).join('')], 'x.fa', Array.from({ length: count / 2 }, (_, i) => 2 * i));
+    const text = Array.from({ length: count / 2 }, (_, i) => `>r${2 * i + 1}\nACGT\n`).join('');
+    reads.length = 0;
+    expect(decoder.decode((await data.buildRunInput([revision.revisionId])).bytes)).toBe(text);
+    expect(reads).toHaveLength(1);
+    reads.length = 0;
+    await data.checkInput(NUCLEOTIDE, [revision.revisionId]);
+    expect(decoder.decode(given.pop()!.bytes)).toBe(text);
+    expect(reads).toHaveLength(1);
+  });
+
+  // The engine is started before the input is read (review L1, 2026-12-22).
+  it("reads what a failed check did not read, one window at a time, and ends with the first error of those reads, else with the check's", async () => {
     const gone = new DOMException(GONE, 'NotReadableError');
     const full = new EngineAllocationError('the engine could not allocate 31 bytes for an input');
     const unopened = new UnavailableError('LOSAT could not start its engine (WebAssembly.instantiate(): Out of memory)');
@@ -1730,9 +1835,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
         const { addFile, data, reads } = checking({
           checker: {
             check: async (_, input) => {
-              if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
-              const pieces = input.pieces[Symbol.asyncIterator]();
-              for (let i = 0; i < taken; i++) await pieces.next();
+              await readAhead(input, taken);
               throw failure;
             },
           },
@@ -1770,10 +1873,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     const { add, data, reads } = checking({
       checker: {
         check: async (_, input) => {
-          if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
-          const pieces: Uint8Array[] = [];
-          for await (const piece of input.pieces) pieces.push(piece.slice());
-          const name = decoder.decode(Buffer.concat(pieces)).slice(1, 2);
+          const name = decoder.decode(await readAhead(input)).slice(1, 2);
           log.push(`${name} read`);
           await new Promise<void>((resolve, reject) => ends.set(name, (error) => (error === undefined ? resolve() : reject(error))));
           log.push(`${name} ends`);
@@ -1795,8 +1895,8 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     };
   }
 
-  // Each check holds about twice its input in an engine of its own: two inputs of 1.2 GB given together filled 4.8 GB.
-  it('checks the inputs larger than what a check holds at once one after another, in the order asked, also after one that failed; a smaller input waits for none', async () => {
+  // Each check holds about its input in an engine of its own, and two given together would hold both.
+  it('checks the inputs larger than one window one after another, in the order asked, also after one that failed; a smaller input waits for none', async () => {
     const { log, ask, end, until } = await queued(['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n', '>d\n']);
     const failed = new Error('the check of a failed');
     const [a, b, c] = [ask('a'), ask('b'), ask('c')];
@@ -1841,6 +1941,111 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     end('c');
     await expect(c).resolves.toMatchObject({ ok: true });
     expect(log).toEqual(['a read', 'a ends', 'c read', 'c ends']);
+  });
+
+  /** A checker whose checks end only by their `stop`, or by `fail`, as one that reads in a worker: nothing is read here. */
+  function endless() {
+    const asked: Array<{ readonly source: BlobSource; readonly stop: AbortSignal; readonly fail: (error: Error) => void }> = [];
+    const checker: DataServiceDeps['checker'] = {
+      check: (_, source, stop) =>
+        new Promise((_resolve, reject) => {
+          asked.push({ source, stop: stop!, fail: reject });
+          stop!.addEventListener('abort', () => reject(stop!.reason), { once: true });
+        }),
+    };
+    return { asked, checker };
+  }
+
+  it('ends the running checks of a dropped source, of one input or of several, with the words of one that waits, and reads nothing more', async () => {
+    const { asked, checker } = endless();
+    const { add, data, reads } = checking({ checker }, {});
+    const revisions: DatasetRevision[] = [];
+    for (const text of ['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n']) revisions.push(await add([text]));
+    const [a, b, c] = revisions.map(({ revisionId }) => revisionId) as [string, string, string];
+    const ofA = data.checkInput(NUCLEOTIDE, [a]);
+    const ofB = data.checkInput(NUCLEOTIDE, [b]);
+    const ofBoth = data.checkInput(NUCLEOTIDE, [c, b]);
+    await until(() => asked.length === 3);
+    reads.length = 0;
+    const ended = [ofB, ofBoth].map((check) => expect(check).rejects.toThrow(`unknown dataset revision ${b}`));
+    await data.dropSource(revisions[1]!.sourceId);
+    await Promise.all(ended);
+    expect(reads).toEqual([]);
+    // The check of another source goes on.
+    expect(asked.map(({ stop }) => stop.aborted)).toEqual([false, true, true]);
+    const failure = new Error('the check of a failed');
+    asked[0]!.fail(failure);
+    await expect(ofA).rejects.toBe(failure);
+    // A drop after the end of a check finds none to end.
+    await data.dropSource(revisions[0]!.sourceId);
+    expect(asked[0]!.stop.aborted).toBe(false);
+  });
+
+  it('lets the next large check begin when the one before is ended by the drop of its source', async () => {
+    const { asked, checker } = endless();
+    const { add, data } = checking({ checker });
+    const [a, b] = [await add(['>a\nACGT\n']), await add(['>b\nACGT\n'])];
+    const first = expect(data.checkInput(NUCLEOTIDE, [a.revisionId])).rejects.toThrow(`unknown dataset revision ${a.revisionId}`);
+    const second = data.checkInput(NUCLEOTIDE, [b.revisionId]);
+    await until(() => asked.length === 1);
+    await data.dropSource(a.sourceId);
+    await first;
+    await until(() => asked.length === 2);
+    const failure = new Error('the check of b failed');
+    asked[1]!.fail(failure);
+    await expect(second).rejects.toBe(failure);
+  });
+
+  it('reads no more of a failed check once its source is dropped', async () => {
+    const { asked, checker } = endless();
+    const { addFile, data, reads } = checking({ checker });
+    /** Called before each read of the file. */
+    let onRead = (): void => undefined;
+    class Watched extends File {
+      override slice(...range: Parameters<File['slice']>): Blob {
+        onRead();
+        return super.slice(...range);
+      }
+    }
+    const { revisionId, sourceId } = await addFile(new Watched([THREE], 'x.fa'));
+    const check = expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toThrow(`unknown dataset revision ${revisionId}`);
+    await until(() => asked.length === 1);
+    reads.length = 0;
+    onRead = () => void (reads.length === 1 && data.dropSource(sourceId));
+    asked[0]!.fail(new Error('the check failed'));
+    await check;
+    expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 4], [4, 8]]);
+  });
+
+  it("reads on from where a check in a worker says that its reads ended, and gives the page's words for memory only to a read that failed", async () => {
+    const gone = new DOMException(GONE, 'NotReadableError');
+    const unheld = new RangeError('Array buffer allocation failed');
+    for (const readFailed of [true, false]) {
+      const { asked, checker } = endless();
+      const { addFile, data, reads } = checking({ checker });
+      const source = changing([THREE]);
+      const { revisionId } = await addFile(source.file);
+      const failed = async (error: Error) => {
+        const before = asked.length;
+        const check = data.checkInput(NUCLEOTIDE, [revisionId]);
+        check.catch(() => undefined);
+        await until(() => asked.length === before + 1);
+        reads.length = 0;
+        const { source: told, fail } = asked.at(-1)!;
+        told.unread = 2 * PIECE;
+        told.failed = readFailed;
+        fail(error);
+        return check;
+      };
+      const checked = failed(unheld);
+      if (readFailed) await expect(checked).rejects.toMatchObject({ name: 'InputMemoryError', cause: unheld });
+      else await expect(checked).rejects.toBe(unheld);
+      expect(reads[0]!.slice(1)).toEqual([2 * PIECE, 3 * PIECE]);
+      expect(reads.at(-1)![2]).toBe(THREE.length);
+      // The page's own read says what the file's words are.
+      source.fail(1, gone);
+      await expect(failed(new Error('other words'))).rejects.toMatchObject({ name: 'ChangedFileError', cause: gone });
+    }
   });
 
   it('keeps no answer of a large check: the records of a large input do not stay for the session', async () => {

@@ -187,8 +187,8 @@ use crate::report::sam::SamDocument;
 use crate::utils::dust::MaskedInterval;
 
 use super::{
-    record_title, x_debug_output, BlastnArgs, BlastnOutputFormat, QueryBatching, SubjectLetters,
-    SubjectRanges, SubjectSource,
+    x_debug_output, BlastnArgs, BlastnOutputFormat, QueryBatching, SubjectLetters, SubjectRanges,
+    SubjectSource,
 };
 
 // No NCBI counterpart: reads the switch once (LOSAT_X_RPTSTREAM is a strict-set switch since
@@ -226,11 +226,10 @@ impl Off {
 /// The report values of a subject set's subjects that every batch's reports would make again
 /// (`post_process_hits_and_write`), made once: the tabular ids of every subject (`None` where
 /// LOSAT refuses one: each batch's report then makes them and refuses the subjects it reports,
-/// as without the switch), and for outfmt 0 the titles and, with `-lcase_masking`, the lowercase
+/// as without the switch), and for outfmt 0 with `-lcase_masking` the lowercase
 /// masks. None of them depends on the hit lists.
 pub(super) struct SubjectCache {
     pub(super) ids: Option<Vec<crate::algorithm::common::tabular::SubjectId>>,
-    pub(super) titles: Option<Vec<Arc<[u8]>>>,
     pub(super) masks: Option<Vec<Vec<MaskedInterval>>>,
 }
 
@@ -712,7 +711,6 @@ fn subject_cache(
                 })
                 .flatten();
             let pairwise = output_formats.iter().any(|format| format.is_pairwise());
-            let titles = pairwise.then(|| prepared.records.iter().map(record_title).collect());
             // The records as read with `-subject_loc` (never packed), else the searched ones.
             let masks = (pairwise && args.lcase_masking).then(|| {
                 let subject_records = match subject_ranges.records {
@@ -723,7 +721,7 @@ fn subject_cache(
                     .map(|index| subject_records.lowercase_masks(index))
                     .collect()
             });
-            Some(SubjectCache { ids, titles, masks })
+            Some(SubjectCache { ids, masks })
         }
         SubjectSource::Database(_) => None,
     }

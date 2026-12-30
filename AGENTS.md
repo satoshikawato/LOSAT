@@ -112,8 +112,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      structure, DOCTYPE, namespaces and schema locations stay NCBI's (exception 14; one
      producer and one mapping, `LOSAT/src/wording.rs`). Errors raised after argument parsing, the outfmt 0 write
      failure ("BLAST failed to write output", exit 6), all other warnings, and
-     every other byte of every search result must still match NCBI, apart from what the item on
-     NCBI's bugs below allows (the number and place of a repeated message, for example). Non-UTF-8
+     every other byte of every search result must still match NCBI, apart from what the items below
+     on NCBI's bugs (the number and place of a repeated message, for example), on damaged files and
+     on hand-made input allow. Non-UTF-8
      file names and `.ncbirc` keys that change output are explicit rejections, not
      exceptions. `-version` and `-version-full*` (NCBI's forms, LOSAT's version and package),
      argument errors (NCBI's usage and messages, exit 1), `-help` and `-h` (NCBI's texts in
@@ -216,18 +217,39 @@ authoritative, current guidance for agent behavior in LOSAT.
        named case that the records on dev, before the pull request, do not mark as superseded, or
        where the reviewer doubts that the result is a bug. A difference whose cause is not found
        is a LOSAT defect.
-   - Damaged and hand-made input (Owner, 2026-12-29): two kinds of input need not match NCBI
-     where LOSAT ends with an error and a nonzero exit code, where only the words or the order of
-     messages differ, or where NCBI itself fails: a damaged file (cut short, or with bytes that its
-     format does not allow), and a sound input that exists only because somebody edited it by hand (a
-     hand-written archive, one Seq-id written twice on purpose, a test-only environment variable).
-     Open no item, review finding or pull request for such a case. Output that differs with exit
-     code 0, a panic and a hang stay defects there, except the right result in the place of a bug
-     of NCBI (item above): end them with NCBI's output or with an error, whichever takes less
-     code. Input that ordinary use makes is not covered: one record in two
-     databases searched together, two versions of a record in one file, one name for a gene and its
-     protein, any command-line option, any file that NCBI's or LOSAT's own programs write, and what
-     shows with a small `BATCH_SIZE` alone, since a large query file reaches it too.
+   - A damaged file is refused (Owner, 2026-12-31; the wording is a work session's): a file cut
+     short, or one whose bytes or structure its format does not allow (a checksum that does not match
+     included). LOSAT does not copy what NCBI makes of the damage.
+     - Not damage: text that NCBI's reader skips or takes with a warning (letters that are no
+       residues in a FASTA file), and any file that NCBI's or LOSAT's own programs write in ordinary
+       use, however unusual. What a killed run or a full disk leaves is damaged.
+     - Damage in what a run reads for its result, a compressed input included, ends the run with an
+       error and a nonzero exit code. The message names the file and says what to do. Where a report
+       is already partly written, the run ends there.
+     - Where only names beside the result are missing (`taxdb.bti` or `taxdb.btd` is damaged), the
+       run writes one warning and goes on.
+     - Damage is found where the damaged part is read. Add no check that reads a whole database first
+       (`blastdbcheck` does that, and goes on writing NCBI's report of the damage). A run that never
+       uses the damaged part need not notice it.
+     - No new code copies NCBI on a damaged file. Code kept only for that is taken out in small pull
+       requests of its own, after those that change the engines one by one for v0.3.0; code that
+       sound files use too stays. Until then what LOSAT does today stands, and a copy of NCBI's
+       result with exit code 0 is no finding. Other output that is silently wrong, a panic and a hang
+       are defects: end them with an error.
+     - Open no item, review finding or pull request because LOSAT's error, warning or messages differ
+       from NCBI's there, or because NCBI itself fails there.
+     - `docs/decisions/OWNER_DECISIONS.d/2584.md` says which earlier decisions on damaged files stand.
+   - Hand-made input (Owner, 2026-12-29): a sound input that exists only because somebody edited it by
+     hand (a hand-written archive, one Seq-id written twice on purpose, a test-only environment
+     variable) need not match NCBI where LOSAT ends with an error and a nonzero exit code, where only
+     the words or the order of messages differ, or where NCBI itself fails. Open no item, review
+     finding or pull request for such a case. Output that differs with exit code 0, a panic and a hang
+     stay defects there, except the right result in the place of a bug of NCBI (item above): end them
+     with NCBI's output or with an error, whichever takes less code.
+   - Input that ordinary use makes is neither damaged nor hand-made: one record in two databases
+     searched together, two versions of a record in one file, one name for a gene and its protein, any
+     command-line option, any file that NCBI's or LOSAT's own programs write, and what shows with a
+     small `BATCH_SIZE` alone, since a large query file reaches it too.
 
 4. NCBI references are mandatory for modifications.
    - Every code change must cite the NCBI C/C++ source it follows, by path and line numbers
@@ -268,7 +290,9 @@ authoritative, current guidance for agent behavior in LOSAT.
    - Frozen outputs are never rewritten. A row in which NCBI shows a bug (rule 3) no
      longer judges LOSAT: its expectation comes from an NCBI run of a near input, in a form that
      `LOSAT/tests/db_search_manifest/README.md` describes (`ncbi-near` where that run writes the
-     same bytes, `ncbi-copies`), and the record of the difference shows NCBI's own output.
+     same bytes, `ncbi-copies`), and the record of the difference shows NCBI's own output. A row of
+     a damaged file that LOSAT refuses becomes a `losat-rejection` row in the pull request that
+     changes it.
      The comparisons skip or replace only what their tools name: the CL tag of SAM's @PG line
      (OWNER_DECISIONS 7, `db_search_fixtures.strip_sam_cl`), the database lines of the approved
      TBLASTX `-db_gencode` rows (`check_losat.py` `normalize_database_lines`),

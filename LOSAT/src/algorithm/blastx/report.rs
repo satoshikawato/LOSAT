@@ -6,6 +6,7 @@ use super::{
 use crate::algorithm::tblastx::report::display_codon;
 use crate::common::GapEditOp;
 use crate::report::query_warnings::{messages_of, QueryRead};
+use crate::report::subject_titles::SubjectTitles;
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
 use super::PROTEIN_SUBJECTS;
@@ -1123,7 +1124,7 @@ fn write_pairwise(
             pairwise, reported, ..
         } => Some((
             *pairwise,
-            reported.stored_titles(),
+            SubjectTitles::Shared(reported.stored_titles()),
             reported.parsed(),
             reported.sources(),
             // The search skips no HSP (`BlastxDatabaseSubjects`).
@@ -1308,7 +1309,7 @@ fn write_pairwise(
             |_| crate::report::pairwise::SectionRows::Blastx,
             (
                 hits,
-                reported.stored_titles(),
+                SubjectTitles::Shared(reported.stored_titles()),
                 reported.parsed(),
                 Some(reported.loads()),
             ),
@@ -1537,7 +1538,7 @@ pub(super) fn pairwise_hits(
                         query_case: Default::default(),
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:530-531
                         // The Seq-align's `num_ident` (`seqalign::query_records`): the engine's
-                        // identities on the unmasked query frame (`statistics::identity_and_positive`),
+                        // identities on the unmasked query frame (`statistics::count_identities`),
                         // not those of the rows (`a.identity`), which the display's translation
                         // and the subject's stored gap characters make.
                         seqalign_num_ident: hsp.identity as i64,

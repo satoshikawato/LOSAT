@@ -676,7 +676,7 @@ pub(super) fn reads_subject(list: &KappaResultList, rows: SubjectFetch) -> bool 
         SubjectFetch::Never | SubjectFetch::WithIdentities => list
             .payloads
             .iter()
-            .any(|payload| rows.reads(usize::try_from(payload.num_ident).unwrap_or(0))),
+            .any(|payload| rows.reads(payload.identities())),
     }
 }
 
@@ -2920,7 +2920,7 @@ fn hit_loads<'p>(
             hitlists[query].lists()[list]
                 .payloads
                 .iter()
-                .map(|payload| usize::try_from(payload.num_ident).unwrap_or(0))
+                .map(|payload| payload.identities())
                 .max()
                 .unwrap_or(0)
         },

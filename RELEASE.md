@@ -286,10 +286,7 @@ is still that of the tag `v<version>`.
    entry in the crate's settings on crates.io ("Trusted Publishing", "Add", GitHub), made once:
    repository owner `satoshikawato`, repository name `LOSAT`, workflow filename `publish-crate.yml`,
    environment `crates-io`. Without it the upload job fails before the upload; add the entry and
-   run the failed job again. A version on crates.io can be yanked but never deleted. Before the only
-   version that is not yanked is yanked, publish the next one and have it in `LOSAT/Cargo.toml` on `dev`
-   and `main`: while every version up to that one is yanked, `semver checks`, and with it `rust`, fails
-   on every pull request that runs the cargo jobs.
+   run the failed job again. A version on crates.io can be yanked but never deleted.
 
 Both environments have the maintainer as required reviewer; the upload job waits for that approval.
 

@@ -9,6 +9,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::db_subject::{HitDescription, ParsedSubject};
 use crate::report::query_bioseq::CaughtLengthRead;
+use crate::report::subject_titles::SubjectTitles;
 
 use super::names::{self, Refusal};
 use super::records::HitTaxonomy;
@@ -33,7 +34,7 @@ pub enum XmlSubjects<'a> {
     Database {
         ordinals: &'a [u32],
         oids: crate::seqdb::OidMap<'a>,
-        titles: XmlTitles<'a>,
+        titles: SubjectTitles<'a>,
         /// The Blast-def-line taxid of each sequence by rank, 0 for none; only XML2 shows
         /// it. Empty where the program has not read them (outfmt 5 alone): every taxid is
         /// then 0.
@@ -67,32 +68,6 @@ pub enum XmlSubjects<'a> {
 pub struct FoundHits<'a> {
     pub query_bioseqs: crate::report::query_bioseq::FoundFrom<'a>,
     pub protein: bool,
-}
-
-/// The stored titles of a database's sequences by rank.
-#[derive(Clone, Copy)]
-pub enum XmlTitles<'a> {
-    /// The records of the listed sequences (`records[rank].title`).
-    Records(&'a [FastaRecord]),
-    /// The titles alone (blastp's `LOSAT_X_BPLISTEDLEAN`: the sequences in no final hit list
-    /// share one empty title).
-    Shared(&'a [Arc<[u8]>]),
-}
-
-impl<'a> XmlTitles<'a> {
-    fn get(self, rank: usize) -> Option<&'a [u8]> {
-        match self {
-            XmlTitles::Records(records) => records.get(rank).map(|record| &record.title[..]),
-            XmlTitles::Shared(titles) => titles.get(rank).map(|title| &title[..]),
-        }
-    }
-
-    fn len(self) -> usize {
-        match self {
-            XmlTitles::Records(records) => records.len(),
-            XmlTitles::Shared(titles) => titles.len(),
-        }
-    }
 }
 
 /// The names of a `Hit`.

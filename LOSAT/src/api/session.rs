@@ -72,10 +72,11 @@
 //! The next call then opens the database again. So it does after a call that panics, which drops
 //! the database that its search was reading (`HeldDatabase::open` took it out of its slot).
 //!
-//! While the system refuses a file, one call can differ from `run`: with `-taxids` or `-taxidlist`
-//! each call reads `taxonomy4blast.sqlite3` for the taxids below those given. Where that is refused
-//! the call has `run`'s warning, but it searches the open database, which the opening restricted
-//! to all of them; `run` searches the given taxids only.
+//! While the system refuses a file, one call can differ from `run`: with `-taxids`, `-taxidlist` or
+//! their `-negative_` forms, and without `-no_taxid_expansion`, each call reads
+//! `taxonomy4blast.sqlite3` for the taxids below those given. Where that file cannot be opened the
+//! call has `run`'s warning, but it searches the open database with the list of the opening; `run`
+//! then has no list and searches the whole database.
 //!
 //! # What is fixed at the opening
 //!

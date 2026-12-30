@@ -4,8 +4,8 @@
 // then busy). Validation there gives the same result as in the module that runs the
 // search: the argv of the application has no -num_threads, the only option whose
 // validation depends on the build; the Engine worker validates the argv it runs, with its
-// -num_threads, again before the search. A validation with the registry file of `-conffile` runs on
-// an instance of its own (line RG E1w-3b, DECISIONS E1w3b-4), opened for it from the compiled module
+// -num_threads, again before the search. A validation with the registry file of `-conffile` or the
+// search strategy file of `-import_search_strategy` runs on an instance of its own (line RG E1w-3b, DECISIONS E1w3b-4), opened for it from the compiled module
 // and dropped after it, as each inflation is (inflater.ts): the shared instance never holds the
 // file, so no other call of it (a scan, a check, another validation) meets the file, whose start
 // would read a file named `.ncbirc` or `<program>.ini` as the CLI reads one in its directory, and
@@ -16,7 +16,7 @@ import type { ResolvedDefault } from '../../domain/parameters.js';
 import type { ProgramId } from '../../domain/programs.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
 import type { EngineGateway, ParameterDescription, ProgramDescription, StartResult, ToolEngine, ValidationResult } from '../../ports/engine.js';
-import { FILE_REGISTRY, loadFile, type ReactorAbi } from './abi.js';
+import { FILE_REGISTRY, FILE_SEARCH_STRATEGY, loadFile, type ReactorAbi } from './abi.js';
 
 export type EngineControl = Pick<EngineGateway, 'describe' | 'start' | 'validate'>;
 
@@ -134,9 +134,9 @@ export function reactorControl(reactor: () => Promise<ReactorAbi>, instantiate: 
     async start(argv): Promise<StartResult> {
       return (await reactor()).start(argv);
     },
-    async validate(argv, registry): Promise<ValidationResult> {
+    async validate(argv, registry, strategy): Promise<ValidationResult> {
       let abi: ReactorAbi;
-      if (registry === undefined) abi = await reactor();
+      if (registry === undefined && strategy === undefined) abi = await reactor();
       else {
         // The validation's own instance, never the shared one; one that cannot be opened fails the
         // validation with its reason. The file is read in chunks from the Blob (`loadFile`); a file
@@ -145,11 +145,13 @@ export function reactorControl(reactor: () => Promise<ReactorAbi>, instantiate: 
         try {
           abi = await instantiate();
         } catch (error) {
-          throw new Error(`the engine could not open an instance for the file of -conffile: ${failureText(error).message}`, {
+          const option = registry === undefined ? '-import_search_strategy' : '-conffile';
+          throw new Error(`the engine could not open an instance for the file of ${option}: ${failureText(error).message}`, {
             cause: error,
           });
         }
-        await loadFile(abi, FILE_REGISTRY, registry.name, registry.file);
+        if (registry !== undefined) await loadFile(abi, FILE_REGISTRY, registry.name, registry.file);
+        if (strategy !== undefined) await loadFile(abi, FILE_SEARCH_STRATEGY, strategy.name, strategy.file);
       }
       return abi.validate(argv);
     },

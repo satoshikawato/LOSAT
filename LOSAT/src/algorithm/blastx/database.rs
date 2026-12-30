@@ -306,22 +306,43 @@ impl BlastxDatabase {
         self.taxdb.found(&self.db)
     }
 
-    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
-    /// where its prefetch loads them (`prefetch`), of those loads (`shared::batch_title_posts`,
-    /// asked before the batch's prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
+    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and of
+    /// its loads (what the run's reports read, and the batch's `titles`, with its distinct
+    /// subjects; `shared::batch_title_posts`, asked before the batch's prefetch:
+    /// the run's record as it is, `shared::PrefetchLookups::now`). `scope`: the batch's queries,
+    /// which NCBI's scope finds before it loads a subject with their id.
     pub(crate) fn batch_title_posts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
-        prefetch: bool,
+        (title_reads, titles): (shared::TitleReads, &BatchTitles),
+        scope: &shared::LoadScope<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
         shared::batch_title_posts(
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
+            Some(shared::PrefetchLookups::now(&self.taxdb)),
+            (
+                title_reads,
+                &titles.subjects,
+                shared::ParsedOf {
+                    named: scope.named,
+                    of: &|ordinal| {
+                        let subject = titles.parsed.get(&(ordinal as usize));
+                        scope.load_of(subject.map(Arc::as_ref))
+                    },
+                },
+            ),
             self.program,
         )
+    }
+
+    /// Whether NCBI's header caches of the run go on from batch to batch and the walk of a batch's
+    /// reports holds its loads: not RPSTBLASTN's, whose caches NCBI makes for each batch and volume
+    /// (`shared::TitleReads::of_outfmts`).
+    fn walk_holds_title_loads(&self) -> bool {
+        self.program != super::args::ProgramName::RPSTBLASTN.refusal
     }
 
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
@@ -705,9 +726,16 @@ pub(crate) struct BatchTitles {
     listed: BTreeMap<usize, Option<Arc<[u8]>>>,
     parsed: BTreeMap<usize, Arc<ParsedSubject>>,
     sources: BTreeMap<usize, crate::report::defline::SourceTaxname>,
+    /// The batch's distinct subjects with a Seq-align, in the order of their first reads (as
+    /// `shared::BatchSubjects` lists them), for its prefetch.
+    pub(crate) subjects: Vec<u32>,
     /// The first read of a record with a UTF8String where a VisibleString is expected
     /// (`shared::HeaderReader::first_utf8`): NCBI posts its warning there (`utf8_post`).
     pub(crate) utf8: Option<shared::Utf8Read>,
+    /// What `shared::StoredTitle::check_reported` asks of the titles that LOSAT refuses where a
+    /// load reads the subject (without the title), by ordinal id in the order of their first
+    /// reads: `for_batch` asks it, by the walk of the batch's reports.
+    held: Vec<(u32, shared::StoredTitle)>,
 }
 
 impl BatchTitles {
@@ -952,9 +980,10 @@ impl ReportedSubjects {
     /// batch (`ErrorAfterBatchReports`). A sequence with parsed Seq-ids is read with every Seq-id
     /// (`shared::read_header`). A title LOSAT does not show as NCBI is its refusal
     /// (`check_reported_title`, after the batch's reads, whose error comes first: NCBI's Seq-aligns
-    /// end there, before any report; with `pairwise`, `StoredTitle::check_shown_source`). The rest
-    /// of the batch's reported sequences is `for_batch`. `one_by_one`: the reports may read the
-    /// reported sequences one by one (`shared::HeaderReader::new`).
+    /// end there, before any report; with `pairwise`, `StoredTitle::check_shown_source`), here
+    /// where every subject is loaded or none; where the loads are the reports'
+    /// (`shared::TitleReads::Reports`) `for_batch` refuses it if a load reads the subject
+    /// (`BatchTitles::held`). The rest of the batch's reported sequences is `for_batch`.
     pub(crate) fn read_titles(
         database: &BlastxDatabase,
         batches: &[BatchResults],
@@ -963,17 +992,20 @@ impl ReportedSubjects {
         earlier: shared::EarlierUtf8,
     ) -> Result<BatchTitles> {
         // Every listed subject gets a record (the tabular writer looks its list's subject
-        // up before it filters the HSPs); only the reported ones have their titles read.
+        // up before it filters the HSPs); only the reported ones have their titles kept.
         let mut listed: BTreeMap<usize, Option<Arc<[u8]>>> = BTreeMap::new();
         let mut parsed: BTreeMap<usize, Arc<ParsedSubject>> = BTreeMap::new();
         // The sources of the empty stored titles that NCBI makes from them.
         let mut sources: BTreeMap<usize, crate::report::defline::SourceTaxname> = BTreeMap::new();
+        let mut subjects = Vec::new();
         let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
         headers.note_earlier(earlier);
         // The first title or shown-source refusal that the reports refuse (`check_reported_title`,
         // `StoredTitle::check_shown_source`), held until the batch's header reads finish so an
         // earlier refusal does not get overtaken by a later one or overtake a later header error.
         let mut refused = None;
+        let holds = title_reads == shared::TitleReads::Reports && database.walk_holds_title_loads();
+        let mut held = Vec::new();
         for batch in batches {
             for (qidx, lists) in batch.queries.iter().enumerate() {
                 for list in lists {
@@ -983,11 +1015,21 @@ impl ReportedSubjects {
                     {
                         continue;
                     }
+                    let ordinal = u32::try_from(list.oid)?;
                     if !reported {
+                        // NCBI reads the id of every subject of the final hit lists, also of one
+                        // whose HSPs all have score 0 (`shared::BatchSubjects`): its reader error
+                        // and its warning of a UTF8String come here; no report shows its title.
+                        shared::read_header(
+                            &headers,
+                            ordinal,
+                            batch.query_ordinal + qidx,
+                            database.program,
+                        )?;
                         listed.insert(list.oid, None);
                         continue;
                     }
-                    let ordinal = u32::try_from(list.oid)?;
+                    subjects.push(ordinal);
                     match shared::read_header(
                         &headers,
                         ordinal,
@@ -995,21 +1037,32 @@ impl ReportedSubjects {
                         database.program,
                     )? {
                         shared::ReportedHeader::Stored(stored) => {
-                            if let Err(refusal) = shared::check_reported_title(
+                            let mut checked = shared::check_reported_title(
                                 &database.db,
                                 ordinal,
                                 stored.replaced_bytes,
                                 title_reads,
                                 database.program,
-                            ) {
-                                refused.get_or_insert(refusal);
-                            } else if pairwise {
-                                if let Err(refusal) = stored.check_shown_source(
+                            );
+                            if checked.is_ok() && pairwise {
+                                checked = stored.check_shown_source(
                                     || database.db.oid(ordinal),
                                     database.program,
-                                ) {
+                                );
+                            }
+                            match checked {
+                                Err(_) if holds => held.push((
+                                    ordinal,
+                                    shared::StoredTitle {
+                                        replaced_bytes: stored.replaced_bytes,
+                                        source: stored.source.clone(),
+                                        ..Default::default()
+                                    },
+                                )),
+                                Err(refusal) => {
                                     refused.get_or_insert(refusal);
                                 }
+                                Ok(()) => {}
                             }
                             if stored.source != crate::report::defline::SourceTaxname::Unnamed {
                                 sources.insert(list.oid, stored.source);
@@ -1017,14 +1070,24 @@ impl ReportedSubjects {
                             listed.insert(list.oid, Some(Arc::from(stored.title)));
                         }
                         shared::ReportedHeader::Parsed(subject) => {
-                            if let Err(refusal) = shared::check_reported_title(
+                            match shared::check_reported_title(
                                 &database.db,
                                 ordinal,
                                 subject.replaced_title_bytes(),
                                 title_reads,
                                 database.program,
                             ) {
-                                refused.get_or_insert(refusal);
+                                Err(_) if holds => held.push((
+                                    ordinal,
+                                    shared::StoredTitle {
+                                        replaced_bytes: true,
+                                        ..Default::default()
+                                    },
+                                )),
+                                Err(refusal) => {
+                                    refused.get_or_insert(refusal);
+                                }
+                                Ok(()) => {}
                             }
                             listed.insert(list.oid, Some(Arc::from(subject.first_title())));
                             parsed.insert(list.oid, subject);
@@ -1040,7 +1103,9 @@ impl ReportedSubjects {
             listed,
             parsed,
             sources,
+            subjects,
             utf8: headers.first_utf8(),
+            held,
         })
     }
 
@@ -1122,7 +1187,9 @@ impl ReportedSubjects {
             listed,
             parsed,
             mut sources,
+            subjects: _,
             utf8: _,
+            held,
         } = titles;
         // The subjects that no report reads (`cut_to_shown`), but where a report takes every list.
         let mut past_cut = cut_to_shown(database, batches, &parsed, cut, reports)?;
@@ -1265,11 +1332,30 @@ impl ReportedSubjects {
         // RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTX, row `db.runend.bx.src.0`): not one that
         // only the batch's Seq-aligns read, whose reports come after the one whose load ended the
         // run.
-        let pairwise_shows = |oid: usize| {
-            reports
-                && pairwise
-                && shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid)).shows()
+        let run_read =
+            |oid: usize| shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid));
+        let pairwise_shows = |oid: usize| reports && pairwise && run_read(oid).shows();
+        // The titles that LOSAT refuses where a load reads the subject (`read_titles`), as BLASTN
+        // and TBLASTN ask them: not of one that the batch's Seq-aligns alone read, whose posts
+        // `native::batch_titles` wrote.
+        let shown = shared::ParsedShown {
+            pairwise,
+            titles: shared::TitleReads::Reports,
+            ..Default::default()
         };
+        for (ordinal, title) in &held {
+            let read = || run_read(*ordinal as usize);
+            title.check_reported(&database.db, *ordinal, (shown, read), database.program)?;
+        }
+        // Before the next batch's Seq-aligns: the loads of this one, which `native::batch_titles`
+        // took before this walk.
+        if database.walk_holds_title_loads() {
+            shared::narrow_title_loads(
+                &database.db,
+                |ordinal| parsed.get(&(ordinal as usize)).map(Arc::as_ref),
+                |ordinal| run_read(ordinal as usize),
+            );
+        }
         for (&oid, title) in &listed {
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();
@@ -1318,6 +1404,25 @@ impl ReportedSubjects {
                     return Err(shared::found_apart_refusal(oid, subject, database.program));
                 }
                 let seen_by_scope = hidden && !apart;
+                // Asked of the reported subject and its own load, whose sequence may be the holder
+                // that is written.
+                if reports && (read_here && reads || prefetched) {
+                    // A load that would succeed is left out too where the scope finds a query (every
+                    // format's scope: `apart`).
+                    let found = || {
+                        let keys = parsed[&oid].reported_keys();
+                        prefetch_queries.surely_finds(keys, &scope)
+                    };
+                    let titles =
+                        !apart && database.db.replaced_titles() && database.db.other_given();
+                    shared::check_loaded_title(
+                        &database.db,
+                        &parsed[&oid],
+                        loads.load(oid),
+                        seen_by_scope || titles && found(),
+                        database.program,
+                    )?;
+                }
                 if read_here && reads {
                     subject
                         .fetched_with_scope(bioseq_reads, load, seen_by_scope)

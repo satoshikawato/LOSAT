@@ -1859,6 +1859,19 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         effect(Program::Blastn, FoundWriter::Table(Some(&titled))),
         Some(TABLE_EFFECT)
     );
+    // `sallgi` of a sequence of two lines is `0;0`, the found query's `0` (NCBI 2.17.0's TBLASTN
+    // and BLASTX write that); of one line both are `0`.
+    let two_lines = db_record(&[
+        ("lcl|Query_1", "first line", None),
+        ("lcl|other", "second line", None),
+    ]);
+    let sallgi = spec("6 qseqid sallgi", kind);
+    let of_lines = |sequence: &ParsedSubject| {
+        let writers = writers(Program::Tblastn, vec![FoundWriter::Table(Some(&sallgi))]);
+        writers.generated_effect(sequence, 1, (false, true, false), &same)
+    };
+    assert_eq!(of_lines(&two_lines), Some(TABLE_EFFECT));
+    assert_eq!(of_lines(&found), None);
     // A generated id in another letter case (`lcl|query_1`): the found query's id is `Query_1`,
     // which the default fields' `saccver`, `sseqid`, `sacc` and `saccver` show (review 2 of X7-1,
     // B1: `bn.case.f6`, `bp.case.f6id`); its letters do not change that.
@@ -3046,6 +3059,108 @@ fn the_check_of_a_generated_find() {
     ] {
         assert_eq!(check_with(queries, finds, false), Err(()));
         assert_eq!(check_with(queries, finds, true), Ok(()));
+    }
+}
+
+/// `sallgi` of a sequence of two lines (`0;0`) that a generated id finds as a query (`0`): the
+/// find passes where the reports write the query's record, also with rows on the sequence's
+/// letters (psiblast's `-phi_pattern` and `-in_pssm` with a lower-case letter: NCBI 2.17.0 writes
+/// `0`); refused where they write the sequence's: the find has no Bioseq (TBLASTN's, BLASTX's), or
+/// is a PSSM query whose titles LOSAT does not make, which the reports' own notes do not hold.
+#[test]
+fn the_check_of_a_generated_find_counts_the_gis_of_the_record_that_is_written() {
+    use crate::blastinput::app::Program::{Blastp, Blastx, Tblastn};
+    use crate::blastinput::query_batch::{index_of_generated_ids, BatchQueries, GeneratedQueries};
+    let two_lines = db_record(&[
+        ("lcl|Query_1", "first line", None),
+        ("lcl|other", "second line", None),
+    ]);
+    let choice = crate::blastinput::app::parse_formatting_string("6 qseqid sallgi").unwrap();
+    let sallgi = crate::report::tabular::TabularSpec::of_app(
+        crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+        &choice,
+        crate::report::archive::options::RequestKind::Psiblast,
+    )
+    .unwrap();
+    let untitled = untitled_pssm_query();
+    let make = || index_of_generated_ids(["Query_1"]);
+    let query = QueryRecordRef {
+        believed: None,
+        local_id: "Query_1",
+        title: b"pq",
+        length: 5,
+        letters: b"MKLVA",
+        source: None,
+    };
+    let titled = |item: usize| (item == 0).then_some(query);
+    let without_titles = |item: usize| titled(item).map(|query| query.with_source(Some(&untitled)));
+    let queries = || BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1));
+    let of_titled = queries().with_records(&titled, true);
+    let of_untitled = queries().with_records(&without_titles, true);
+    let bare = queries();
+    let ranges = || vec![0..5];
+    let hsps = ReportedHsps {
+        num_ident: 5,
+        ranges: &ranges,
+        minus: false,
+    };
+    let same = |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
+        length: true,
+        aligned: true,
+        unstraddled: true,
+    };
+    for (what, queries, finds, program, passes) in [
+        ("phi", &of_titled, WrittenFinds::WithoutRows, Blastp, true),
+        (
+            "lower case",
+            &of_titled,
+            WrittenFinds::Refused,
+            Blastp,
+            true,
+        ),
+        (
+            "untitled",
+            &of_untitled,
+            WrittenFinds::Refused,
+            Blastp,
+            false,
+        ),
+        ("tblastn", &bare, WrittenFinds::All, Tblastn, false),
+        ("blastx", &bare, WrittenFinds::All, Blastx, false),
+    ] {
+        let writers = FoundWriters {
+            program,
+            writers: vec![FoundWriter::Table(Some(&sallgi))],
+            search_reads: SearchReads::None,
+            finds,
+            alone: false,
+            split: false,
+        };
+        let run = SeenRun {
+            can_show: false,
+            known: 0..usize::MAX,
+            record: &titled,
+            skipped: &no_skipped,
+            protein: true,
+            writers: Some(&writers),
+            shown: Default::default(),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: &same,
+            other_batches: None,
+        };
+        let checked = check(
+            &mut FoundShown::default(),
+            &two_lines,
+            Named::Database(&|| crate::seqdb::OidMap::unrestricted().oid(7)),
+            (0, 7),
+            &hsps,
+            queries,
+            &run,
+            "blastp",
+        );
+        assert_eq!(checked.is_ok(), passes, "{what}");
     }
 }
 
@@ -8425,6 +8540,242 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         subject_find_refusal(&named, "BLASTP").to_string()
     );
     assert!(seen.is_empty());
+}
+
+// Line DBID item s7v: the `-subject` records of one weak id family where a report makes titles
+// (`FoundWriter::makes_titles`).
+mod pairs_with_an_untitled_record {
+    use super::*;
+    use crate::blastinput::app::Program;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{index_of_shown_records, SubjectFinds};
+    use crate::seqid::id_scope::IdScope;
+
+    const TITLED_PAIR: &str = ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n";
+    const NAMED_PAIR: &str = ">gb|AB000001.1|LOCN a\nMKV\n>gb||LOCN b\nMKW\n";
+
+    /// BLASTP's resolution of the records `subjects` and the one batch `queries`: the refused
+    /// query, the refusal and whether it is of a made title.
+    fn refusal(
+        subjects: &str,
+        queries: &str,
+        writers: Vec<FoundWriter<'static>>,
+        finds: WrittenFinds,
+    ) -> Option<(Option<usize>, String, bool)> {
+        let scope = std::sync::Arc::new(IdScope::new());
+        let read = |config: ReaderConfig, fasta: &str| {
+            let config = config.with_parse_deflines(true);
+            let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+            source.set_id_scope(Some(scope.clone()));
+            read_all(&mut source, &mut |_| Ok(())).unwrap()
+        };
+        let subjects = read(ReaderConfig::subject("BLASTP", true, false), subjects);
+        let queries = read(ReaderConfig::query("BLASTP", true, false), queries);
+        let subjects: Vec<_> = subjects
+            .iter()
+            .map(|record| ParsedSubject::of_record(record.believed().unwrap(), &record.title))
+            .collect();
+        SubjectFinds::resolve(
+            &scope,
+            crate::seqid::relation::QueryFinds::Index(&index_of_shown_records(&queries)),
+            (queries.len()..queries.len(), &|_, _| true),
+            (0..).zip(&subjects),
+            &|item| queries.get(item).map(QueryRecordRef::of),
+            &FoundWriters {
+                program: Program::Blastp,
+                writers,
+                search_reads: SearchReads::None,
+                finds,
+                alone: false,
+                split: false,
+            },
+            "BLASTP",
+        )
+        .err()
+        .map(|refused| {
+            (
+                refused.query,
+                refused.error.to_string(),
+                makes_title(&refused),
+            )
+        })
+    }
+
+    /// Whether the refusal is of the formats that make titles alone.
+    fn makes_title(refused: &crate::blastinput::query_batch::RefusedFind) -> bool {
+        refused.formats == crate::blastinput::query_batch::RefusedFormats::MakingTitles
+    }
+
+    fn pairwise(subjects: &str, queries: &str) -> Option<(Option<usize>, String, bool)> {
+        let writers = vec![FoundWriter::Pairwise];
+        refusal(subjects, queries, writers, WrittenFinds::All)
+    }
+
+    #[test]
+    fn a_pair_is_refused_by_the_id_of_its_later_record() {
+        let rest =
+            "under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make \
+                    one and may then show one record in the other's place); this is not supported \
+                    by LOSAT's BLASTP";
+        for (subjects, what) in [
+            // An accession with and without a version.
+            (
+                ">gb|LOCUSV|\nMKV\n>gb|LOCUSV.1| b\nMKW\n",
+                Some("the accession of gb|LOCUSV.1| with and without a version"),
+            ),
+            (
+                ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1|\nMKW\n",
+                Some("the accession of gb|LOCUSV.1| with and without a version"),
+            ),
+            (
+                ">gb|LOCUSV.1| a\nMKV\n>gb|LOCUSV|\nMKW\n",
+                Some("the accession of gb|LOCUSV| with and without a version"),
+            ),
+            (
+                ">gb|LOCUSV.1|\nMKV\n>gb|LOCUSV|\nMKW\n",
+                Some("the accession of gb|LOCUSV| with and without a version"),
+            ),
+            // A name with and without an accession.
+            (
+                ">gb|AB000001.1|LOCN\nMKV\n>gb||LOCN b\nMKW\n",
+                Some("the name of gb||LOCN with and without an accession"),
+            ),
+            (
+                ">gb||LOCN a\nMKV\n>gb|AB000001.1|LOCN\nMKW\n",
+                Some("the name of gb|AB000001.1|LOCN with and without an accession"),
+            ),
+            (
+                ">gb||LOCN\nMKV\n>gb|AB000001.1|LOCN\nMKW\n",
+                Some("the name of gb|AB000001.1|LOCN with and without an accession"),
+            ),
+            // Three records: the untitled one with either of the others.
+            (
+                ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n>gb|LOCUSV.2|\nMKL\n",
+                Some("the accession of gb|LOCUSV.2| with and without a version"),
+            ),
+            (
+                ">gb|LOCUSV.1| a\nMKV\n>gb|LOCUSV.2|\nMKW\n>gb|LOCUSV| c\nMKL\n",
+                Some("the accession of gb|LOCUSV| with and without a version"),
+            ),
+            // Titled, `.` too; an untitled record outside the pair; two versions.
+            (TITLED_PAIR, None),
+            (NAMED_PAIR, None),
+            (">gb|LOCUSV| .\nMKV\n>gb|LOCUSV.1| b\nMKW\n", None),
+            (
+                ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n>lcl|s3\nMKL\n",
+                None,
+            ),
+            (">gb|LOCUSV.1|\nMKV\n>gb|LOCUSV.2|\nMKW\n", None),
+        ] {
+            assert_eq!(
+                pairwise(subjects, ">q1\nMKV\n"),
+                what.map(|what| (
+                    None,
+                    format!("two subject records have {what} {rest}"),
+                    true
+                )),
+                "{subjects}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_untitled_query_of_a_pair_is_refused_at_the_query() {
+        let refused = |id: &str| {
+            format!(
+                "the query {id} has no title and is one sequence to NCBI BLAST+ with one of two \
+                 subject records that differ in a version or an accession under -parse_deflines \
+                 (NCBI BLAST+'s reports make a title and may then show one record in the other's \
+                 place); this is not supported by LOSAT's BLASTP"
+            )
+        };
+        for (subjects, queries, want) in [
+            (TITLED_PAIR, ">gb|LOCUSV|\nMKL\n", Some((0, "gb|LOCUSV|"))),
+            (
+                TITLED_PAIR,
+                ">gb|LOCUSV.1|\nMKL\n",
+                Some((0, "gb|LOCUSV.1|")),
+            ),
+            // Weakly: another version; the name of the pair with another accession.
+            (
+                TITLED_PAIR,
+                ">gb|LOCUSV.2|\nMKL\n",
+                Some((0, "gb|LOCUSV.2|")),
+            ),
+            (
+                NAMED_PAIR,
+                ">gb|AB000009.1|LOCN\nMKL\n",
+                Some((0, "gb|AB000009.1|LOCN")),
+            ),
+            // The earliest of them.
+            (
+                TITLED_PAIR,
+                ">q1\nMKL\n>gb|LOCUSV.1| t\nMKL\n>gb|LOCUSV|\nMKL\n>gb|LOCUSV.2|\nMKL\n",
+                Some((2, "gb|LOCUSV|")),
+            ),
+            (TITLED_PAIR, ">gb|LOCUSV| t\nMKL\n", None),
+            (TITLED_PAIR, ">gb|LOCUSW|\nMKL\n", None),
+            // No pair: one record; two versions.
+            (">gb|LOCUSV.1| a\nMKV\n", ">gb|LOCUSV|\nMKL\n", None),
+            (
+                ">gb|LOCUSV.1| a\nMKV\n>gb|LOCUSV.2| b\nMKW\n",
+                ">gb|LOCUSV|\nMKL\n",
+                None,
+            ),
+        ] {
+            assert_eq!(
+                pairwise(subjects, queries),
+                want.map(|(query, id)| (Some(query), refused(id), true)),
+                "{subjects}{queries}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_earlier_query_is_refused_beside_a_refused_find() {
+        let subjects = format!("{NAMED_PAIR}>lcl|kco1 c\nMKL\n");
+        let query = |queries: &str| {
+            refusal(
+                &subjects,
+                queries,
+                vec![FoundWriter::Pairwise],
+                WrittenFinds::Refused,
+            )
+            .map(|(query, _, titles)| (query, titles))
+        };
+        // The pair's records do not find the query `gb|AB000001|`.
+        let untitled_first = query(">gb|AB000001|\nMKI\n>lcl|kco1 t\nMKI\n");
+        assert_eq!(untitled_first, Some((Some(0), true)));
+        let found_first = query(">lcl|kco1 t\nMKI\n>gb|AB000001|\nMKI\n");
+        assert_eq!(found_first, Some((Some(0), false)));
+    }
+
+    #[test]
+    fn only_the_reports_that_make_titles_refuse() {
+        let untitled = ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1|\nMKW\n";
+        let refuses = |writers: Vec<FoundWriter<'static>>| {
+            refusal(untitled, ">q1\nMKV\n", writers, WrittenFinds::All).is_some()
+        };
+        let tables = [
+            FoundWriter::Table(None),
+            FoundWriter::Annots,
+            FoundWriter::SubjectArchive,
+            FoundWriter::Sam {
+                target_letters: true,
+            },
+        ];
+        assert!(!refuses(tables.to_vec()));
+        for writer in [
+            FoundWriter::Pairwise,
+            FoundWriter::Anchored,
+            FoundWriter::Xml,
+            FoundWriter::Structured,
+            FoundWriter::TaxReport,
+        ] {
+            assert!(refuses(vec![writer]), "{writer:?}");
+            assert!(refuses([&tables[..], &[writer]].concat()), "{writer:?}");
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at

@@ -1174,6 +1174,32 @@ fn taxid_map_keys_drop_the_general_database_and_the_version() {
     assert_eq!(key(&ParsedSeqId::Gi(777)), "777");
 }
 
+/// A pair of subjects of one weak family asks the search to resolve, not as a find of the other
+/// role, and stays noted, in a copy of the scope too; the pairs are looked for only then.
+#[test]
+fn a_noted_pair_of_subjects_asks_the_search_to_resolve() {
+    use super::id_scope::IdScope;
+    let scope = IdScope::new();
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("the ids")
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let pair = [ids("gb|LOCUSV|"), ids("gb|LOCUSV.1|")];
+    let untitled = || pair.iter().map(|ids| (&ids[..], false));
+    assert!(!scope.resolves());
+    assert!(scope.subject_pairs(untitled()).is_none());
+    scope.note_subject_pair();
+    scope.add_record(&ids("lcl|q1"), None, "query");
+    for scope in [&scope, &scope.copy()] {
+        assert!(scope.resolves() && !scope.differs());
+        let pairs = scope.subject_pairs(untitled()).unwrap();
+        assert!(pairs.untitled_refusal("BLASTP").is_some());
+    }
+}
+
 /// `weak_keys` gives the ids that NCBI's scope matches weakly by an id (`GetMatchingHandles` with
 /// `eAllowWeakMatch`) and `kind_keys` the keys by which such an id is found, in the directions
 /// NCBI 2.17.0 showed a query read with `-parse_deflines` for a database sequence (probe of line
@@ -2394,6 +2420,141 @@ fn the_scope_tells_a_record_found_as_another_from_the_same_record() {
         Collision::Differs { id: 0 }
     );
     assert!(!scope.differs());
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`)
+// Line DBID item s7v (`R/ad158/s7v/f15/b2/q/a.txt` 1, 2 and 10): the query `gb|X.1|` is one record
+// with the subject `gb|X.1|` and also what the lookup of the subject `gb|X|` finds, in both orders
+// of the readers; a copy alone marks nothing.
+#[test]
+fn a_query_that_copies_one_subject_is_found_for_another() {
+    use super::id_scope::{Collision, IdScope, RecordMark, SharedRecord};
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("ids")
+            .into_iter()
+            .map(|id| id.expect("a Seq-id"))
+            .collect()
+    };
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let copy = |id, others: &[&str]| {
+        let scope = IdScope::new();
+        for other in others {
+            scope.add_record(&ids(other), mark(b"MKW"), "subject");
+        }
+        scope.add_record(&ids(id), mark(b"MKV"), "subject");
+        (scope.add_record(&ids(id), mark(b"MKV"), "query"), scope)
+    };
+    let (query, version) = ("gb|AAA00001.1|", "gb|AAA00001|");
+    let (found, scope) = copy(query, &[version]);
+    let shared = SharedRecord;
+    assert_eq!(found, Collision::SharedAndFound { id: 0, shared });
+    assert_eq!((found.other(), found.shared()), (Some(0), Some(shared)));
+    assert!(scope.differs());
+    assert_eq!(scope.collision(&ids(query), "query"), found);
+    let subject = |id| scope.collision(&ids(id), "subject");
+    assert_eq!(subject(query), Collision::Shared(shared));
+    assert_eq!(subject(version), Collision::Differs { id: 0 });
+
+    let scope = IdScope::new();
+    scope.add_record(&ids(query), mark(b"MKV"), "query");
+    scope.add_record(&ids(query), mark(b"MKV"), "subject");
+    assert!(!scope.differs());
+    scope.add_record(&ids(version), mark(b"MKW"), "subject");
+    assert!(scope.differs());
+
+    for id in [
+        "gb|AAA00001.1|",
+        "gb|AAA00001|",
+        "gb|AAA00001.1|LOCN",
+        "gb||LOCN",
+        "sp|P12345|NAME_HUMAN",
+        "sp|P12345.2|NAME_HUMAN",
+        "pir||KCPIR7",
+        "prf||KCPRF7",
+        "ref|NP_000001.1|",
+        "gi|6|gb|AAA00001.1|",
+        "lcl|a",
+    ] {
+        let (found, scope) = copy(id, &["gb|AAA00009.1|"]);
+        assert_eq!(found, Collision::Shared(shared), "{id}");
+        assert!(!scope.differs(), "{id}");
+    }
+    // The first subject that a query's id finds: another one only where its lookup is weak there
+    // (a name with and without an accession, an accession without a version) and it comes first.
+    for (query, other, weak) in [
+        ("gb||LOCN", "gb|AAA00001.1|LOCN", true),
+        ("gb|AAA00001.1|LOCN", "gb||LOCN", true),
+        (version, query, true),
+        (query, version, false),
+    ] {
+        let first = |subjects: [&str; 2]| {
+            let subjects = subjects.map(ids);
+            super::id_scope::ListedSubjects::of(subjects.iter().map(Vec::as_slice))
+                .finds_another_first(&ids(query)[0])
+        };
+        assert!(!first([query, other]), "{query} {other}");
+        assert_eq!(first([other, query]), weak, "{query} {other}");
+    }
+}
+
+/// Which records are of the reading of a scope (`IdScope::has_read`): each id, with all that the
+/// other role's lookups ask of it, is one that a record of the role has; and where the other role
+/// has the id too, the mark is that record's, asked for such a record alone.
+#[test]
+fn a_scope_has_read_the_records_of_its_reading() {
+    use super::id_scope::{IdScope, RecordMark};
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("the ids")
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let scope = IdScope::new();
+    scope.add_record(&ids("gb|AAA00001.1|"), mark(b"MKV"), "subject");
+    scope.add_record(&ids("gi|6|gb|AAA00002.1|"), mark(b"MKV"), "subject");
+    scope.add_record(&ids("gb|AAA00001.1|"), mark(b"MKV"), "query");
+    scope.add_record(&ids("lcl|q"), None, "query");
+    let has_read = |records: &[(bool, &str, Option<&[u8]>)]| {
+        let read: Vec<_> = records.iter().map(|&(_, id, _)| ids(id)).collect();
+        let records = records.iter().zip(&read);
+        scope.has_read(records.map(|(&(query, _, letters), ids)| {
+            let mark = move || mark(letters.expect("no mark is asked"));
+            (query, ids.as_slice(), mark)
+        }))
+    };
+    let (subject, other) = ((false, "gi|6|gb|AAA00002.1|", None), (true, "lcl|q", None));
+    // The record in a call of as many records of each role as the reading has.
+    let holds = |query: bool, id: &str, letters: Option<&[u8]>| {
+        let third = if query { subject } else { other };
+        has_read(&[subject, other, third, (query, id, letters)])
+    };
+    // A record of both roles, by its mark.
+    for query in [true, false] {
+        assert!(holds(query, "gb|AAA00001.1|", Some(b"MKV")));
+        assert!(!holds(query, "gb|AAA00001.1|", Some(b"MKW")));
+    }
+    // A record of one role, whatever its letters.
+    assert!(holds(false, "gi|6|gb|AAA00002.1|", None));
+    assert!(holds(true, "lcl|q", None));
+    // Of the other role, of no reading, one id of two, and one accession with a name.
+    for (query, id) in [
+        (true, "gi|6|gb|AAA00002.1|"),
+        (false, "lcl|q"),
+        (false, "gb|AAA00001|"),
+        (false, "gi|7|gb|AAA00002.1|"),
+        (false, "gb|AAA00002.1|LOCN"),
+        (true, "gb|AAA00001.1|LOCN"),
+    ] {
+        assert!(!holds(query, id, None), "{id}");
+    }
+    // A call without one of the reading's records.
+    assert!(!has_read(&[subject, subject, other]) && !has_read(&[subject, other, other]));
+    // The question adds nothing.
+    assert!(!holds(false, "gb|AAA00001|", None) && !scope.differs());
 }
 
 /// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a

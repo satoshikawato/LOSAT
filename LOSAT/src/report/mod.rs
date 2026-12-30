@@ -8,6 +8,7 @@ pub(crate) mod formatter_registry;
 pub mod hit_sort;
 pub(crate) mod html;
 pub(crate) mod html_ids;
+pub(crate) mod left_out;
 pub(crate) mod log_inputs;
 pub mod ostream;
 pub mod outfmt6;

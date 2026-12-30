@@ -56,7 +56,18 @@ these are the steps around them.
 
    The tag is annotated. Check it before the push: nobody can move or delete a pushed tag `v*` (the
    repository's ruleset "release tags"). `v0.2.0` is the one lightweight tag, and it stays as it is.
-5. The maintainer opens the draft release and publishes it.
+5. The maintainer opens the draft release and publishes it. That starts the workflow `Published
+   binaries` (`.github/workflows/published-binaries.yml`), which compares the release's five native
+   archives with the frozen outputs of the tag. The release session reads its tables (on the run's
+   page, and at the end of the step `Fetch and check` in each job's log): each of the five rows
+   `github:` says `passed` (the macOS job takes about 100 minutes, the others 10 to 30). If one does
+   not, the session tells the maintainer before the next upload of step 6, with the outputs that the
+   job's log names. Otherwise step 6 does not wait for this run. The rows `bioconda:` and `crates:`
+   still show the version before this one, with a warning; the first weekly run after those channels
+   have this version checks their new files. Until then the macOS job fails for v0.2.1, in its rows
+   `bioconda:osx-arm64` and `bioconda:osx-64` alone, with `2 failures` each (the output
+   `score.blastp.mat.chain.BLOSUM62.6` at 1 and 4 threads): v0.2.0 has frozen files whose names
+   differ only in the case of letters, which macOS cannot keep apart.
 6. PyPI, then crates.io ("Publish" below).
 7. The same day, after both uploads of step 6 have passed (a fix that the PyPI upload needs goes
    into `main` before this step: its tag may differ from `vX.Y.Z` in `.github/` only), one pull
@@ -271,8 +282,14 @@ is still that of the tag `v<version>`.
 2. crates.io, last: workflow `Publish crate` (`.github/workflows/publish-crate.yml`). With `publish`
    off it packages the crate, holds it to the 10 MiB limit, compares it byte for byte with the GitHub
    release's `losat-<version>.crate` and runs `cargo publish --dry-run`; with `publish` on it then
-   uploads with the token of the environment `crates-io`. A version on crates.io can be yanked but
-   never deleted.
+   uploads by Trusted Publishing from the environment `crates-io`: no token is stored. This needs one
+   entry in the crate's settings on crates.io ("Trusted Publishing", "Add", GitHub), made once:
+   repository owner `satoshikawato`, repository name `LOSAT`, workflow filename `publish-crate.yml`,
+   environment `crates-io`. Without it the upload job fails before the upload; add the entry and
+   run the failed job again. A version on crates.io can be yanked but never deleted. Before the only
+   version that is not yanked is yanked, publish the next one and have it in `LOSAT/Cargo.toml` on `dev`
+   and `main`: while every version up to that one is yanked, `semver checks`, and with it `rust`, fails
+   on every pull request that runs the cargo jobs.
 
 Both environments have the maintainer as required reviewer; the upload job waits for that approval.
 

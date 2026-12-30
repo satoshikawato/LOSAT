@@ -288,7 +288,12 @@ fn write_documents<W: StructuredXml>(
             .flatten()
     };
     let dropped_text = |searched, record, warnings: &[String], has_hits| {
-        let mut text = names::dropped_query_text(record, warnings, has_hits);
+        let mut text = names::dropped_query_text(
+            record,
+            xml.warning_title.unwrap_or(&record.title),
+            warnings,
+            has_hits,
+        );
         if let Some(found) = found_of(searched) {
             text.title.clone_from(&found.title);
             text.id = Some(found.id.clone());
@@ -599,7 +604,8 @@ fn write_documents<W: StructuredXml>(
                 };
                 let lists = &hit_list.hsplist_array
                     [..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
-                // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
+                // A subject whose HSPs the `Hit` of an earlier one shows (`hit_ranges`:
+                // `XmlSubjects::joins` of the `Hit`'s first subject).
                 let ranges = hit_ranges(
                     lists,
                     |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),

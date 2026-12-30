@@ -32,7 +32,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use crate::algorithm::common::database::{self as shared, ParsedShown, ReportedHeader};
+use crate::algorithm::common::database::{
+    self as shared, titled_parsed, ParsedShown, ReportedHeader,
+};
 use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
 use crate::algorithm::common::x_db_stream::XDbStream;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -274,21 +276,32 @@ impl TblastxDatabase {
         self.taxdb.found(&self.db)
     }
 
-    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
-    /// where its prefetch loads them (`prefetch`), of those loads, apart: a batch whose prefetch
-    /// stops writes the Seq-aligns' alone (`shared::batch_title_parts`, asked before the batch's
+    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and of
+    /// its loads (what the run's reports read, and the batch's distinct subjects,
+    /// `shared::BatchSubjects`, whose records are in `titles`), apart: a batch whose prefetch
+    /// stops writes the Seq-aligns' alone; `scope`: the batch's queries, which NCBI's scope finds
+    /// before it loads a subject with their id (`shared::batch_title_parts`, asked before the batch's
     /// prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
     pub(crate) fn batch_title_parts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
-        prefetch: bool,
+        (title_reads, subjects, titles): (shared::TitleReads, &[u32], &DatabaseTitles),
+        scope: &shared::LoadScope<'_>,
     ) -> Result<shared::TitlePosts> {
         shared::batch_title_parts(
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
+            Some(shared::PrefetchLookups::now(&self.taxdb)),
+            (
+                title_reads,
+                subjects,
+                shared::ParsedOf {
+                    named: scope.named,
+                    of: &|ordinal| scope.load_of(titled_parsed(titles, ordinal as usize)),
+                },
+            ),
             self.program,
         )
     }
@@ -531,22 +544,22 @@ pub(crate) fn drop_unaligned(
 /// `titles` (`common::database::read_header`). A reader error of NCBI's own is a
 /// `ErrorAfterBatchReports` (it fails the batch); LOSAT's refusals are errors of their own. The first
 /// read of a record with a UTF8String where a VisibleString is expected is returned
-/// (`shared::HeaderReader::first_utf8`): NCBI posts its warning there. `one_by_one`: the reports
-/// may read the reported sequences one by one (`shared::HeaderReader::new`).
+/// (`shared::HeaderReader::first_utf8`): NCBI posts its warning there. The batch's `subjects` are
+/// listed, each once (`shared::BatchSubjects`, for its prefetch).
 pub(crate) fn read_titles(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
     first_query: usize,
     earlier: shared::EarlierUtf8,
-    titles: &mut DatabaseTitles,
+    (titles, subjects): (&mut DatabaseTitles, &mut shared::BatchSubjects),
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
     headers.note_earlier(earlier);
-    // A subject's HSPs follow each other: one look-up per run of them.
-    let mut previous = None;
+    // A subject's HSPs follow each other: one look-up per run of them (`unlisted_read`).
     for hsp in ordered {
         let ordinal = hsp.hit.s_idx;
-        if previous.replace(ordinal) == Some(ordinal) || titles.contains_key(&ordinal) {
+        // Every HSP of this ungapped search has a Seq-align (`has_seqalign`).
+        if !subjects.unlisted_read(ordinal, || true) || titles.contains_key(&ordinal) {
             continue;
         }
         let title = shared::read_header(
@@ -1201,14 +1214,6 @@ fn found_keys(
     found
 }
 
-/// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
-fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubject> {
-    match titles.get(&u32::try_from(ordinal).ok()?) {
-        Some(ReportedHeader::Parsed(subject)) => Some(subject),
-        _ => None,
-    }
-}
-
 /// The engine's identities of the hit `hsp` (its subject named by ordinal id) of the query whose
 /// letters are `query` (`report::stored_engine_identities` against its subject's store in
 /// `stores`, which a report with `nident` reads): whether a row of `nident` alone reads its
@@ -1388,18 +1393,17 @@ pub(crate) fn loads_format(
     prefetch_format(&formats[index..])
 }
 
-/// Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of their
-/// titles (`common::database::TitleReads::Prefetched`, `batch_title_parts`), for the reports
-/// `formats` at the run's `PRE_FETCH_SEQS_LIMIT` `limit` ([`parsed_shown`]).
-pub(crate) fn titles_prefetched(
+/// What the reports `formats` read of the subjects' titles at the run's `PRE_FETCH_SEQS_LIMIT`
+/// `limit` ([`parsed_shown`]), for `batch_title_parts`.
+pub(crate) fn title_reads(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     limit: Option<i32>,
-) -> bool {
+) -> shared::TitleReads {
     let shown: Vec<_> = formats
         .iter()
         .map(|format| super::report::output_format(format.outfmt))
         .collect();
-    parsed_shown(&shown, loads_format(formats), limit).titles == shared::TitleReads::Prefetched
+    parsed_shown(&shown, loads_format(formats), limit).titles
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
@@ -1483,9 +1487,15 @@ pub(crate) fn parsed_shown(
             && !shared::prefetch_always_off_at(prefetch_format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastx,
-            formats
-                .iter()
-                .map(|format| format.report_format().map_or(-1, |format| format as i32)),
+            formats.iter().map(|format| {
+                (
+                    format.report_format().map_or(-1, |format| format as i32),
+                    shared::rows_load_subject(
+                        format.tabular_spec(),
+                        crate::blastinput::app::Program::Tblastx,
+                    ),
+                )
+            }),
             limit,
         ),
         scopes_apart: shared::FormatBatches::scopes_apart(

@@ -754,6 +754,15 @@ fn open_errors_are_ncbis_database_errors_or_losats_refusals() {
     );
 }
 
+/// A subject's whole stored bytes, as the preliminary stage reads them (`SubjectPacked::whole`).
+fn whole_packed(subject: &BlastnSubjectRef<'_>) -> Vec<u8> {
+    subject
+        .packed
+        .whole(&mut None)
+        .expect("the subject's stored bytes")
+        .to_vec()
+}
+
 /// A kernel that records what it is given and keeps every third sequence.
 fn recording_kernel(
     seen: &std::sync::Mutex<Vec<(u32, usize, Vec<u8>)>>,
@@ -763,7 +772,7 @@ fn recording_kernel(
         assert!(subject.letters.is_none() && subject.blastna.is_none());
         seen.lock()
             .unwrap()
-            .push((ordinal, subject.length, subject.packed.to_vec()));
+            .push((ordinal, subject.length, whole_packed(&subject)));
         (ordinal % 3 == 0).then_some(ordinal)
     }
 }
@@ -780,9 +789,9 @@ fn run_blocks(
             database,
             pool,
             threads > 1,
-            block_bytes,
+            BlockCut::all(block_bytes),
             2,
-            &|| 0u32,
+            &|_| 0u32,
             &recording_kernel(&seen),
             &mut |ordinal, kept| {
                 assert_eq!(ordinal, kept);
@@ -877,7 +886,8 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     }
                     let blastna = subject.blastna.expect("the traceback's letters");
                     assert_eq!(blastna.len(), subject.length);
-                    assert_eq!(subject.packed.len(), subject.length / 4 + 1);
+                    // The traceback is given no packed bytes (`x_listed_subject`).
+                    assert_eq!(subject.packed.stored_len(), 0);
                     let letters: String = blastna
                         .iter()
                         .map(|&code| BLASTNA_TO_IUPACNA[usize::from(code)] as char)
@@ -976,8 +986,10 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
 }
 
 // No NCBI counterpart (scheduling only, LOSAT_X_BNQGANY): a listed sequence's per-query jobs run
-// inside the parallel iterator's tasks, where a thread waiting for them may trace another listed
-// sequence: the results are the serial loop's, in listed order, at 2 to 8 and 16 threads.
+// inside the parallel iterator's tasks, where a thread waiting for them traces no other listed
+// sequence: the results are the serial loop's, in listed order, at 2 to 8 and 16 threads, with at
+// most one scratch per thread. A wait that runs the pool's jobs starts a sequence on top of the
+// one it holds, with a scratch of its own, and can make more.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -985,6 +997,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
 )]
 fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
     use super::super::x_qgroup_par::{run, Stage};
+    use std::sync::atomic::{AtomicU64, Ordering};
     let database = open("nucl_mv");
     // Each sequence 20 times, in ascending ordinal order, numbered in `kept`; one entry holds
     // most of the work.
@@ -1000,7 +1013,8 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
         })
     };
     let trace = |threads: usize| {
-        crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+        let scratches = AtomicU64::new(0);
+        let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
                 true,
@@ -1008,9 +1022,11 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
                 pool,
                 threads > 1,
                 &listed,
-                &|| u32::MAX,
+                &|| {
+                    scratches.fetch_add(1, Ordering::Relaxed);
+                    u32::MAX
+                },
                 &|scratch: &mut u32, ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| {
-                    // The sequences that a wait in `run` traces on this thread take other scratches.
                     *scratch = *kept;
                     let queries = 1 + *kept % 9;
                     let order: Vec<u32> = (0..queries).rev().collect();
@@ -1029,7 +1045,13 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
                 &|kept: &u32| vec![*kept],
             )
         })
-        .unwrap()
+        .unwrap();
+        let made = scratches.load(Ordering::Relaxed);
+        assert!(
+            (1..=threads as u64).contains(&made),
+            "{threads} threads: {made} scratches"
+        );
+        found
     };
     let serial = trace(1);
     assert_eq!(serial.len(), listed.len() - 2 * 20);
@@ -1177,7 +1199,14 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
         None,
         hit_list(vec![(middle, 1e-9), (first_volume_ordinal, 1e-3)], 1),
     ];
-    read_titles(&database, &batch, Default::default(), &mut titles, false).unwrap();
+    read_titles(
+        &database,
+        &batch,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .unwrap();
     assert_eq!(titles.keys().copied().collect::<Vec<_>>(), [middle]);
     assert_eq!(
         titles[&middle].stored().title,
@@ -1190,10 +1219,16 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
         hit_list(vec![(middle, 1e-9)], 1),
         hit_list(vec![(last, 1e-9), (first_volume_ordinal, 1e-5)], 2),
     ];
-    let error = read_titles(&database, &batch, Default::default(), &mut titles, false)
-        .expect_err("a missing header file")
-        .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
-        .expect("NCBI's error, with the query that reached it");
+    let error = read_titles(
+        &database,
+        &batch,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .expect_err("a missing header file")
+    .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+    .expect("NCBI's error, with the query that reached it");
     assert_eq!(error.query, Some(1));
     let native = error
         .error
@@ -1214,6 +1249,31 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
+// PR #2201, review r21 F1: a subject whose HSPs all have score 0 is read and not listed for the
+// batch's prefetch, unless a later query of the batch has a Seq-align of it.
+#[test]
+fn a_subject_with_score_0_alone_is_read_and_not_prefetched() {
+    let database = open("nucl_v4");
+    let list = |subjects: &[(u32, i32)]| {
+        let lists = subjects.iter().map(|&(oid, _)| (oid, 1e-5)).collect();
+        let mut list = hit_list(lists, subjects.len()).unwrap();
+        for (hsp_list, &(oid, score)) in list.hsplist_array.iter_mut().zip(subjects) {
+            hsp_list.hsps = vec![test_hsp(oid, score)];
+        }
+        Some(list)
+    };
+    let mut batch = vec![list(&[(1, 0), (0, 60)]), list(&[(0, 60)]), list(&[(1, 0)])];
+    for expected in [&[0][..], &[0, 1]] {
+        let mut titles = DatabaseTitles::new();
+        let mut subjects = shared::BatchSubjects::default();
+        let into = (&mut titles, &mut subjects);
+        read_titles(&database, &batch, Default::default(), into, false).unwrap();
+        assert_eq!(titles.len(), 2);
+        assert_eq!(subjects.listed(), expected);
+        batch.push(list(&[(1, 60)]));
+    }
+}
+
 // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter and no data loader:
 // NCBI opens no id index (`.nsi`, `.nsd`, `.nni`, `.nnd`) of the repeats database (probe of
 // 2026-12-07, line WQA D41), so its titles are read without the lookup of their Seq-ids that the
@@ -1226,7 +1286,14 @@ fn the_repeat_search_reads_titles_without_the_seqid_lookup() {
     let batch = vec![hit_list(vec![(0, 1e-9), (1, 1e-5)], 2)];
     let repeats = open();
     let mut titles = DatabaseTitles::new();
-    read_titles(&repeats, &batch, Default::default(), &mut titles, true).unwrap();
+    read_titles(
+        &repeats,
+        &batch,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        true,
+    )
+    .unwrap();
     assert_eq!(titles.len(), 2);
     assert!(
         !repeats.db.seqid_lookup_made(),
@@ -1235,7 +1302,14 @@ fn the_repeat_search_reads_titles_without_the_seqid_lookup() {
     // The reports of a search with a formatter look them up (the check is not vacuous).
     let search = open();
     let mut titles = DatabaseTitles::new();
-    read_titles(&search, &batch, Default::default(), &mut titles, false).unwrap();
+    read_titles(
+        &search,
+        &batch,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .unwrap();
     assert!(search.db.seqid_lookup_made());
 }
 
@@ -1258,7 +1332,7 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         &database,
         &hit_lists,
         Default::default(),
-        &mut titles,
+        (&mut titles, &mut Default::default()),
         false,
     )
     .unwrap();
@@ -1364,7 +1438,14 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let database = BlastnDatabase::open(&name, &ApplicationSettings::default()).unwrap();
     let mut titles = DatabaseTitles::new();
     let mut clean = vec![hit_list(vec![(0, 1e-9)], 1)];
-    read_titles(&database, &clean, Default::default(), &mut titles, false).unwrap();
+    read_titles(
+        &database,
+        &clean,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .unwrap();
     let placements = crate::blastinput::seq_range::Placements::default();
     reported_subjects(
         &database,
@@ -1382,7 +1463,14 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     )
     .unwrap();
     let mut bad = vec![hit_list(vec![(1, 1e-9)], 1)];
-    read_titles(&database, &bad, Default::default(), &mut titles, false).unwrap();
+    read_titles(
+        &database,
+        &bad,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .unwrap();
     assert_eq!(titles[&1].stored().title, b"n02 l#ngth 41");
     let error = reported_subjects(
         &database,
@@ -1664,8 +1752,9 @@ fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
     assert!(compared >= 20, "{compared} forms opened");
 }
 
-/// `first_read_error` gives the read error of a sequence before `end` alone, though one block
-/// holds the whole database: here sequence 8 ends past the sequence file.
+/// A search that ends at the ordinal id `end` (`BlockCut::end`) returns the read error of a
+/// sequence before `end` alone, though one block holds the whole database: here sequence 8 ends
+/// past the sequence file.
 #[test]
 fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
     let dir = temp_dir("first-read-error");
@@ -1684,14 +1773,43 @@ fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
         &ApplicationSettings::default(),
     )
     .unwrap();
-    let error = |end: u32| first_read_error(&database, end).map(|error| format!("{error:#}"));
-    assert_eq!(error(0), None);
-    assert_eq!(error(8), None);
-    let first = error(u32::MAX);
-    assert!(first.is_some());
-    assert_eq!(error(9), first);
+    let search = |database: &BlastnDatabase, threads: usize, end: u32| {
+        let mut merged = Vec::new();
+        let searched = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+            Ok(search_blocks(
+                database,
+                end,
+                pool,
+                threads > 1,
+                &|_| (),
+                &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| Some(ordinal),
+                &mut |ordinal, _: u32| merged.push(ordinal),
+            ))
+        })
+        .unwrap();
+        (searched.map_err(|error| format!("{error:#}")), merged)
+    };
     let whole = open("nucl_v4");
-    assert!(first_read_error(&whole, u32::MAX).is_none());
+    let threads: &[usize] = if cfg!(feature = "parallel") {
+        &[1, 4]
+    } else {
+        &[1]
+    };
+    for &threads in threads {
+        for end in [0, 1, 8] {
+            let before = (Ok(ScanEnd::default()), (0..end).collect::<Vec<_>>());
+            assert_eq!(search(&database, threads, end), before, "{threads} {end}");
+            assert_eq!(search(&whole, threads, end), before, "{threads} {end}");
+        }
+        let first = search(&database, threads, u32::MAX).0;
+        assert!(first.is_err(), "{threads}");
+        assert_eq!(search(&database, threads, 9).0, first, "{threads}");
+        assert_eq!(
+            search(&whole, threads, u32::MAX).0,
+            Ok(ScanEnd::default()),
+            "{threads}"
+        );
+    }
 }
 
 // Line RG-XT item X7-2h-U12 (U10G's KNOWN 1 in BLASTN, row `db.runend.bn.src.0`): what NCBI's run

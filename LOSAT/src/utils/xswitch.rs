@@ -199,13 +199,15 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BNSCANTILE` (the serial scan of a packed CSR table tests each word in the head's bits
 /// with one branch per tile of words, `blastn/blast_engine/two_stage_scan.rs`) joined the set in the
 /// pull request that added it, after it was verified and timed with it on and off.
-/// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject searched on one
-/// thread run per query on the pool, `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the
-/// pull request that added it, after it was verified and timed with it on and off.
-/// `LOSAT_X_BNQGANY` (BLASTN's gapped stages of every subject run per query on the pool, also
-/// while the pool searches subjects in parallel or a long subject's chunks as tasks,
+/// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject that its owner
+/// searches while the pool has nothing else run per query on the pool,
 /// `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the pull request that added it, after
 /// it was verified and timed with it on and off.
+/// `LOSAT_X_BNQGANY` (also while the pool searches subjects in parallel, or a long subject's chunks
+/// as tasks: the traceback per query, and the preliminary gapped loop per query once another thread
+/// of the pool is idle, `blastn/blast_engine/x_qgroup_par.rs`, `x_ask.rs`)
+/// joined the set in the pull request that added it, after it was verified and timed with it on and
+/// off.
 /// `LOSAT_X_BNSEEDBOUND` (BLASTN's seeds of a table whose key is the whole word, not two-stage:
 /// blastn-short and the other word sizes 4 to 8 when the query block is large enough for a
 /// full-width table; a seed whose exact ungapped extension cannot reach the cutoff, by a bound
@@ -349,6 +351,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNQGANY",
     "LOSAT_X_BNQPACK",
     "LOSAT_X_BNQPARTS",
+    "LOSAT_X_BNREAD",
     "LOSAT_X_BNSCANTILE",
     "LOSAT_X_BNSEEDBOUND",
     "LOSAT_X_BNSEEDLISTS",
@@ -478,6 +481,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBNLOOPFREE",
     "LOSAT_X_TBNLUTLEAN",
     "LOSAT_X_TBNOWNPOOLS",
+    "LOSAT_X_TBNPAGES",
     "LOSAT_X_TBNPAIRCAP",
     "LOSAT_X_TBNREAPIDX",
     "LOSAT_X_TBNREDOLPT",
@@ -500,6 +504,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBXKMERGE",
     "LOSAT_X_TBXLUT",
     "LOSAT_X_TBXNEXT",
+    "LOSAT_X_TBXPACKXLATE",
     "LOSAT_X_TBXPIPE",
     "LOSAT_X_TBXPREFETCH",
     "LOSAT_X_TBXQFRAMES",

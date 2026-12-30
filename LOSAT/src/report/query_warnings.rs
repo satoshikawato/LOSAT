@@ -398,6 +398,17 @@ impl LoadTexts {
         *self.pending.lock().expect("the texts of the loads") = PendingTexts::default();
     }
 
+    /// The texts left out at a query block's start (`TaxdbRun::mark`), to which
+    /// [`LoadTexts::restore`] returns.
+    pub fn mark(&self) -> LoadTextsMark {
+        LoadTextsMark(self.pending.lock().expect("the texts of the loads").clone())
+    }
+
+    /// Back to the texts left out at `mark` ([`LoadTexts::mark`]).
+    pub fn restore(&self, mark: LoadTextsMark) {
+        *self.pending.lock().expect("the texts of the loads") = mark.0;
+    }
+
     /// Swaps the texts left out with `other`'s (`TaxdbRun::as_answer_run`: the run alone of the
     /// formats of another answer of `s_PreFetchSeqs` leaves out its own loads' texts, which the
     /// call's ledger never holds).
@@ -470,7 +481,11 @@ impl LoadTexts {
     }
 }
 
-#[derive(Debug, Default)]
+/// The texts that the loads left out at a query block's start ([`LoadTexts::mark`]).
+#[derive(Debug)]
+pub struct LoadTextsMark(PendingTexts);
+
+#[derive(Clone, Debug, Default)]
 struct PendingTexts {
     /// NCBI's warning of a UTF8String header that a left-out load's lookup read (`ReadLoad::lead`).
     utf8: Vec<u8>,
@@ -2341,6 +2356,105 @@ pub fn sorted_query_messages(messages: &[String]) -> Vec<&String> {
     sorted
 }
 
+/// NCBI's severity of a query's search message (`EBlastSeverity`): the two that can stand with a
+/// query's result. Every message of a LOSAT result is a `Warning` (`search_messages`).
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_message.h:55-60
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageSeverity {
+    /// NCBI's `eBlastSevWarning`.
+    Warning,
+    /// NCBI's `eBlastSevError`.
+    Error,
+}
+
+/// A message that NCBI's search keeps with a query's result (`TQueryMessages`), as the query's
+/// warning on standard error writes it. NCBI's order and its repeats are kept: the message of a
+/// query read past the end of an earlier record of the same id can stand twice in one query's
+/// list, about the message of the IDENTITY matrix.
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:212-249
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchMessage {
+    /// The severity of the message.
+    pub severity: MessageSeverity,
+    /// The text in LOSAT's words, without the query's id and the space that follows it there.
+    pub text: String,
+}
+
+/// The messages of a query (`messages_of`) as its warning writes them: the order of
+/// `sorted_query_messages`, in LOSAT's words. Each is a warning: NCBI writes every message of a
+/// query's set-up as one, and an error of the core's set-up ends the search where it is its first
+/// message. Only an error after a warning stays with a result (a batch whose scores have no Karlin
+/// values), and LOSAT refuses that search (`blastn::blast_engine::context_statistics`,
+/// `karlin_blocks_error`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1056-1066
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:170-184
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+pub(crate) fn search_messages(messages: &[String]) -> Vec<SearchMessage> {
+    sorted_query_messages(messages)
+        .into_iter()
+        .map(|text| SearchMessage {
+            severity: MessageSeverity::Warning,
+            text: crate::wording::internal_names_text(text).into_owned(),
+        })
+        .collect()
+}
+
+/// The messages of a call's queries (`messages_of`), kept for the caller's observer
+/// (`api::local_blast::FormatObserver::search_messages`): those of the queries that have some, by
+/// query, ascending.
+#[derive(Debug, Default)]
+pub(crate) struct KeptMessages(Vec<(usize, Vec<String>)>);
+
+impl KeptMessages {
+    /// Query `query` has the messages `messages`, in place of those it had.
+    pub(crate) fn set(&mut self, query: usize, messages: Vec<String>) {
+        // The queries come in order; those whose ids repeat an earlier record's come again.
+        let place = match self.0.last() {
+            Some(&(last, _)) if last >= query => {
+                self.0.binary_search_by_key(&query, |&(kept, _)| kept)
+            }
+            _ => Err(self.0.len()),
+        };
+        match (place, messages.is_empty()) {
+            (Ok(at), false) => self.0[at].1 = messages,
+            (Ok(at), true) => drop(self.0.remove(at)),
+            (Err(at), false) => self.0.insert(at, (query, messages)),
+            (Err(_), true) => {}
+        }
+    }
+
+    /// The messages of query `query`, none where it has none.
+    pub(crate) fn get(&self, query: usize) -> &[String] {
+        self.0
+            .binary_search_by_key(&query, |&(kept, _)| kept)
+            .map_or(&[], |at| &self.0[at].1)
+    }
+
+    /// Forgets the queries from `queries` on, which are not reported.
+    pub(crate) fn truncate(&mut self, queries: usize) {
+        self.0
+            .truncate(self.0.partition_point(|&(kept, _)| kept < queries));
+    }
+
+    /// Hands the messages of each of the call's `queries` queries to `observer`, an empty list
+    /// where it has none, numbered as the call numbers its queries.
+    pub(crate) fn hand_over(
+        &self,
+        queries: usize,
+        observer: &mut dyn crate::api::local_blast::FormatObserver,
+    ) {
+        let mut kept = self.0.iter().peekable();
+        for query in 0..queries {
+            let messages = kept
+                .next_if(|&&(of, _)| of == query)
+                .map_or_else(Vec::new, |(_, messages)| search_messages(messages));
+            observer.search_messages(query, messages);
+        }
+    }
+}
+
 /// The warning line of query `index` with its warning messages, each followed by a space
 /// (`GetWarningStrings`, see `invalid_query_warning`); empty when there is none.
 ///
@@ -2460,6 +2574,15 @@ pub fn warning_query_id(local_id: &[u8], title: &[u8]) -> Vec<u8> {
 /// `query_warning` puts the query's messages in NCBI's order (its Karlin-Altschul message
 /// sorts before this one).
 pub fn replaced_o_message(sequence: &[u8]) -> Option<String> {
+    // Every protein query is read here and few have an O: this pass over all letters has no
+    // early exit, so that the compiler makes it a vector loop (0x4F and 0x6F are the only bytes
+    // that give `o`).
+    let any = sequence
+        .iter()
+        .fold(false, |any, residue| any | (residue | 0x20 == b'o'));
+    if !any {
+        return None;
+    }
     let positions: Vec<usize> = sequence
         .iter()
         .enumerate()

@@ -1909,7 +1909,7 @@ fn a_default_rows_writes_are_in_its_reservation() {
         .collect();
     let case = Case {
         hit_lists,
-        query_ids: query_ids("query_", 2),
+        query_ids,
         subject_ids: ids("lcl|subject_", 2).into_iter().map(Some).collect(),
         query_titles: query_titles("query title ", 2),
         unsearched: vec![false; 2],

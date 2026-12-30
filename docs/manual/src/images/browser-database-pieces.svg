@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 312" width="760" height="312" role="img">
-<title>On the command line BLAST+ maps a 27-GB database into memory; in a browser tab LOSAT reads the same database piece by piece and stays far below the tab's 4 GiB</title>
+<title>On the command line BLAST+ maps a 27-GB database into memory; LOSAT's WebAssembly build, run in Node.js, reads the same database piece by piece and peaks at 568 MiB, below the 4 GiB that a browser tab allows</title>
 <style>
 text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;font-size:13px;fill:#334155}
 .h{font-size:17px;font-weight:700}.b{font-size:14px;font-weight:700}.m{fill:#5B6B82}
@@ -35,19 +35,19 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <text class="m" x="34" y="278">a tab cannot map files into its memory</text>
 
 <rect class="p" x="392" y="16" width="348" height="280" rx="6"/>
-<text class="h lt" x="406" y="41">LOSAT in a browser tab</text>
+<text class="h lt" x="406" y="41">LOSAT in WebAssembly</text>
 <text class="m" x="406" y="64">database folder on disk, 27 GB, left in place</text>
 <rect class="e" x="406" y="72" width="320" height="18"/>
 <rect class="l1" x="407" y="73.5" width="318" height="15"/>
 <rect class="l3" x="590" y="73.5" width="5" height="15"/>
-<text class="m" x="602" y="107">piece being read</text>
+<text class="m" x="602" y="107">pieces being read</text>
 <rect class="box" x="406" y="128" width="320" height="86" rx="4"/>
-<text class="m" x="716" y="146" text-anchor="end">memory of the tab</text>
+<text class="m" x="716" y="146" text-anchor="end">memory of the program</text>
 <rect class="l3" x="417" y="160" width="7" height="18"/>
 <rect class="ld" x="417" y="160" width="51" height="18"/>
-<text x="478" y="167">dashed: 4 GiB, the tab's limit</text>
+<text x="478" y="167">dashed: 4 GiB, all that a tab allows</text>
 <text x="478" y="184">filled: 568 MiB at the peak</text>
-<text class="m" x="417" y="205">each piece replaces the one before it</text>
+<text class="m" x="417" y="205">blocks of up to 1 MiB, or one longer sequence</text>
 <path class="ls" d="M592 93C588 136 450 116 422 155" marker-end="url(#al)"/>
 <text class="b lt" x="406" y="240">peak 568 MiB</text>
 <text x="406" y="259">megablast, ref_prok_rep_genomes, 16 threads</text>

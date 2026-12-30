@@ -5,23 +5,37 @@ import { join } from 'node:path';
 import { sha256Hex } from 'losat';
 import type { ProgramId } from 'losat/domain';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { shallowRef } from 'vue';
 import { findReactors } from '../../build/reactors';
 import { SearchDraft } from '../../src/application/draft';
 import { SearchSettingsFiles } from '../../src/application/search-settings';
+import { recordName } from '../../src/domain/dataset';
+import { inputFileLabel } from '../../src/domain/input-parts';
+import { htmlShownText } from '../../src/domain/outfmt0-html';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
+import type { DatabaseMemory } from '../../src/ports/db-memory';
+import InputPanel from '../../src/ui/InputPanel.vue';
+import OutputsView from '../../src/ui/OutputsView.vue';
+import ResultsPanel from '../../src/ui/ResultsPanel.vue';
+import RunDetails from '../../src/ui/RunDetails.vue';
+import SearchPanel from '../../src/ui/SearchPanel.vue';
+import { fastaFiles } from '../../src/ui/fasta-files';
+import { NO_MARKS } from '../../src/ui/subject-marks';
 import { strategyInputText } from '../../src/ui/strategy-input';
+import { Store } from '../../src/application/store';
 import { REPOSITORY } from '../e2e/support/harness-server';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import type { EngineSession } from './support/extraction-check';
 import { engineSession } from './support/node-engine';
+import { renderHtml } from './support/ssr';
 import { until } from './support/wait';
 
 const STRATEGIES = join(REPOSITORY, 'LOSAT/tests/fixtures/strategy/import/ss');
 const DATABASES = join(REPOSITORY, 'LOSAT/tests/db_search');
 const NAMED = 'tests/db_search/arch_snucl';
 const OTHER = 'tests/db_search/acbs_n';
-const NAMES = `The search strategy file names the database ${NAMED}:`;
-const WITHOUT = 'without the lists and masks that the file may have for its own';
+const NAMES = `The search strategy file names the database ${NAMED}`;
+const NOT_USED = 'Any lists and masks that the file sets are not used.';
 const strategyFile = (name: string) => new File([readFileSync(join(STRATEGIES, `${name}.ss`))], `${name}.ss`);
 const databaseFiles = (name: string) => readdirSync(DATABASES).filter((each) => each.startsWith(`${name}.n`)).map((each) => new File([readFileSync(join(DATABASES, each))], each, { lastModified: 1000 }));
 /** The file of blastn.db with another name in the place of its database's. */
@@ -44,6 +58,8 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
   let session: EngineSession;
   let draft: SearchDraft;
   let settings: SearchSettingsFiles;
+  /** The database that the browser remembers for the next visit. */
+  let databaseMemory: DatabaseMemory | undefined;
   beforeAll(() => {
     session = engineSession(reactors!.serial.bytes);
   });
@@ -59,6 +75,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
       fetcher: new FakeAccessionFetcher(),
       now: () => 1000,
       debounceMs: 0,
+      ...(databaseMemory === undefined ? {} : { databaseMemory }),
     });
     settings = new SearchSettingsFiles({ draft, runs, downloader: { save: () => undefined }, counts: { downloading: () => undefined }, maxThreads: () => 4 } as never);
     draft.setProgram(program);
@@ -96,8 +113,8 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
   it('searches the query and the subject of the file, which the form names, and Edit Search gives the file back alone', async () => {
     await form('blastn.sub');
     expect(draft.readiness()).toBeUndefined();
-    expect(says('query')).toBe('From the search strategy file: 2 sequences: lcl|Query_1 qn1 query nucleotide one; lcl|Query_2 qn2 unrelated nucleotide (no hits expected)');
-    expect(says('subject')).toMatch(/^From the search strategy file: \d+ sequences: sn1 /);
+    expect(says('query')).toBe('2 sequences from the search strategy file: lcl|Query_1 qn1 query nucleotide one; lcl|Query_2 qn2 unrelated nucleotide (no hits expected)');
+    expect(says('subject')).toMatch(/^\d+ sequences from the search strategy file: sn1 /);
     const { snapshot, rows } = await run();
     expect(snapshot.argv).toEqual(['blastn', '-outfmt', '6', '-import_search_strategy', 's.ss']);
     expect(rows[0]).toMatch(/^lcl\|Query_1\tsn1\t92\.706\t425\t/);
@@ -128,7 +145,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     draft.setPaste('query', OWN);
     await draft.idle();
     expect(draft.supplied()).toEqual(['subject']);
-    expect(says('query')).toBe('The search strategy file has 2 sequences for the query too: the query chosen here is searched instead.');
+    expect(says('query')).toBe('The query given here is searched, not the 2 sequences of the search strategy file.');
     const own = await run();
     expect(own.snapshot.argv.slice(0, 3)).toEqual(['blastn', '-query', own.snapshot.query.name]);
     expect(own.snapshot.argv).not.toContain('-subject');
@@ -146,23 +163,23 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     await form('blastn.sub_qloc');
     const { queryRange } = draft.supply()!;
     expect(queryRange).toBeDefined();
-    expect(says('query')).toContain(`sequences, letters ${queryRange!.from} to ${queryRange!.to} of each: `);
+    expect(says('query')).toContain(`2 sequences from the search strategy file, letters ${queryRange!.from} to ${queryRange!.to} of each: `);
   });
 
   it('searches the database of exactly the name that the file has, and says before the search when there is none', async () => {
     await form('blastn.db');
     expect(draft.state.get().subjectSource).toBe('database');
-    expect(says('subject')).toBe(`${NAMES} choose the folder tests, which holds it.`);
+    expect(says('subject')).toBe(`${NAMES}. Choose the folder tests, which holds it.`);
     expect(draft.readiness()).toBe(says('subject'));
     // The last part of the name is another name.
     await draft.setSubjectDatabaseFiles(databaseFiles('arch_snucl'));
     await draft.idle();
-    expect(says('subject')).toBe(`${NAMES.slice(0, -1)}, which is not in the files chosen: arch_snucl is searched instead, ${WITHOUT}.`);
+    expect(says('subject')).toBe(`The database arch_snucl is searched, not the database ${NAMED} that the search strategy file names, which is not in the files chosen. ${NOT_USED}`);
     expect(draft.supplied()).toEqual(['query']);
 
     await chooseBoth();
     expect(draft.state.get().database.selected).toBe(NAMED);
-    expect(says('subject')).toBe(`${NAMES} it is searched, with the lists and masks that the file may have for it.`);
+    expect(says('subject')).toBe(`The database ${NAMED} that the search strategy file names is searched, with any lists and masks that the file sets for it.`);
     const { snapshot, rows } = await run();
     expect(snapshot.argv).toEqual(['blastn', '-outfmt', '6', '-import_search_strategy', 's.ss']);
     expect(snapshot.database?.name).toBe(NAMED);
@@ -172,7 +189,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     draft.setDatabaseFilter('-taxids', '9606');
     await draft.idle();
     expect(draft.supplied()).toEqual(['query']);
-    expect(says('subject')).toBe(`${NAMES} it is searched with the lists and masks set here, not with those of the file.`);
+    expect(says('subject')).toBe(`The database ${NAMED} that the search strategy file names is searched with the lists and masks set here, not with those of the file.`);
     draft.setDatabaseFilter('-taxids', '');
 
     draft.setStrategy(undefined);
@@ -193,7 +210,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
 
     it('stays when another strategy file is chosen, and Edit Search of its run brings it back', async () => {
       await selectedOther();
-      expect(says('subject')).toBe(`${NAMES} ${OTHER} is searched instead, ${WITHOUT}.`);
+      expect(says('subject')).toBe(`The database ${OTHER} is searched, not the database ${NAMED} that the search strategy file names. ${NOT_USED}`);
       const { snapshot } = await run();
       expect(snapshot.argv.slice(0, 3)).toEqual(['blastn', '-db', OTHER]);
       for (const next of ['blastn.sub', 'blastn.dbmaskk']) {
@@ -223,7 +240,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
       expect(draft.state.get().database.remembered?.name).toBe(OTHER);
       expect((await draft.submit()).ok).toBe(false);
       expect(draft.readiness()).toMatch(/^Choose the (folder|files) again\.$/);
-      expect(says('subject')).toMatch(strategy === 'blastn.db' ? /acbs_n is searched instead once it is chosen again/ : /sequences for the subject too: choose FASTA sequences to search them\.$/);
+      expect(says('subject')).toMatch(strategy === 'blastn.db' ? /acbs_n is searched once it is chosen again, not the database / : /sequences for the subject\. To search them, choose FASTA sequences\.$/);
       await chooseBoth();
       expect(subject()).toEqual(['database', OTHER, 'database']);
     }, 60_000);
@@ -255,12 +272,12 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     draft.setStrategy(strategyFile('blastn.sub_range'));
     await draft.idle();
     expect([draft.state.get().subjectSource, draft.supplied()]).toEqual(['database', ['query']]);
-    expect(draft.readiness()).toBe('Choose a local BLAST database folder or files, or FASTA sequences to search those of the search strategy file.');
+    expect(draft.readiness()).toBe('Choose a local BLAST database folder or files. To search the subject of the search strategy file, choose FASTA sequences.');
   }, 60_000);
 
   it('reads the name of the database as -db does, and says what to choose for it', async () => {
     await form(renamed('""My Databases/arch_snucl""'));
-    expect(says('subject')).toBe('The search strategy file names the database My Databases/arch_snucl: choose the folder My Databases, which holds it.');
+    expect(says('subject')).toBe('The search strategy file names the database My Databases/arch_snucl. Choose the folder My Databases, which holds it.');
     const files = databaseFiles('arch_snucl');
     await draft.setSubjectDatabaseFiles(files, files.map(({ name }) => `My Databases/${name}`));
     await draft.idle();
@@ -270,14 +287,14 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     expect(rows[0]).toMatch(/^lcl\|Query_1\tsn1\t/);
 
     await form(renamed('arch_snucl'));
-    expect(says('subject')).toBe('The search strategy file names the database arch_snucl: choose its files.');
+    expect(says('subject')).toBe('The search strategy file names the database arch_snucl. Choose its files.');
     for (const path of ['/data/blast/nt', '../nt', './nt']) {
       await form(renamed(path));
-      expect(says('subject')).toContain(`the database ${path}: the page cannot open that path: `);
+      expect(says('subject')).toContain(`names the database ${path}, a path that a web page cannot open. Choose `);
       expect(draft.readiness()).toBe(says('subject'));
     }
     await form(renamed(`${NAMED} ${OTHER}`));
-    expect(says('subject')).toContain(`the databases ${NAMED} and ${OTHER}: a search here takes one: `);
+    expect(says('subject')).toContain(`the databases ${NAMED} and ${OTHER}, but a search here takes one. Choose `);
     await chooseBoth();
     expect(draft.giver('subject')).toBe('database');
   }, 60_000);
@@ -294,12 +311,12 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
   }, 60_000);
 
   it('starts no search of a database that the program of the file cannot read, whatever is selected', async () => {
-    for (const [strategy, has] of [['blastx.db', 'names the protein database '], ['blastx.sub', 'searches protein databases: ']] as const) {
+    for (const [strategy, has] of [['blastx.db', ' and names the protein database '], ['blastx.sub', ', which searches protein databases. To search one, ']] as const) {
       await form(strategy, 'tblastx');
       await chooseBoth();
       expect(draft.state.get().database.selected).toBeDefined();
-      expect(says('subject')).toContain(`The search strategy file is of BLASTX and ${has}`);
-      expect(says('subject')).toMatch(/: choose BLASTX to search (it|one)\.$/);
+      expect(says('subject')).toContain(`The search strategy file is for BLASTX${has}`);
+      expect(says('subject')).toMatch(/\. To search (it|one), use the file with BLASTX\.$/);
       expect(draft.readiness()).toBe(says('subject'));
       expect(await draft.submit()).toEqual({ ok: false, message: says('subject') });
     }
@@ -337,7 +354,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     const asked = vi.spyOn(session.engine, 'strategyInputs');
     draft.setExtra('-word_size 1 -import_search_strategy s.ss');
     await draft.idle();
-    expect(says('query')).toMatch(/^From the search strategy file: 2 sequences: /);
+    expect(says('query')).toMatch(/^2 sequences from the search strategy file: /);
     const { validation } = draft.state.get();
     expect(validation).toMatchObject({ state: 'invalid' });
     expect(await draft.submit()).toMatchObject({ ok: false, message: (validation as { message: string }).message });
@@ -355,7 +372,11 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     const { snapshot, rows } = await run();
     expect(says('subject')).not.toBe(before);
     expect(snapshot.subject.reader?.parseDeflines).toBe(true);
-    expect(rows[0]).not.toBe('');
+    // The record table and the report have the same subjects: the ID that the results show for each is the report's.
+    const { shownIds, readRecords } = runs().at(-1)!.record;
+    const ids = [0, 1].map((at) => recordName('', 'subject', at, shownIds));
+    expect([snapshot.subject.records.count, readRecords?.subject]).toEqual([2, undefined]);
+    expect(rows.map((row) => row.split('\t')[1])).toEqual(ids);
   }, 60_000);
 
   it('takes the database of a file whose query LOSAT cannot read, with the query of the form', async () => {
@@ -403,4 +424,125 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     await draft.idle();
     expect([draft.state.get().query.sources, draft.giver('query'), draft.readiness()]).toEqual([[], 'strategy', undefined]);
   });
+
+  /** The text of the part of a drawn component that has this test ID; undefined where it is not drawn. */
+  function shownIn(html: string, testid: string): string | undefined {
+    const at = html.indexOf(`data-testid="${testid}"`);
+    if (at < 0) return undefined;
+    const tag = /<(\w+)[^<]*$/.exec(html.slice(0, at))![1]!;
+    let depth = 1;
+    const tags = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'g');
+    tags.lastIndex = html.indexOf('>', at) + 1;
+    for (let match = tags.exec(html); match !== null; match = tags.exec(html)) {
+      depth += match[1] === '/' ? -1 : 1;
+      if (depth === 0) return htmlShownText(html.slice(html.indexOf('>', at) + 1, match.index)).replace(/\s+/g, ' ').trim();
+    }
+    throw new Error(`the ${tag} of ${testid} does not end`);
+  }
+  const panel = (role: 'query' | 'subject') => renderHtml(InputPanel, { draft, state: draft.state.get(), role, subjectDatabase: { state: new Store({ status: 'idle' }), runs: session.coordinator.state } });
+
+  describe('on the page', () => {
+    /** The line beside Run LOSAT. */
+    async function summary(): Promise<string> {
+      const html = await renderHtml(SearchPanel, {
+        draft, settings, examples: { state: new Store({ saved: {}, deleting: {} }), refresh: () => undefined }, counts: { state: new Store({}) }, subjectDatabase: { state: new Store({ status: 'idle' }), runs: session.coordinator.state },
+        engineDownloads: new Store({}), attention: {}, attentionState: {}, resultsHeld: false, shown: true,
+      });
+      return shownIn(html, 'search-summary-line')!;
+    }
+
+    it('the line beside Run LOSAT names the program of the file, and no task', async () => {
+      await form('tblastx.sub', 'blastn');
+      expect(await summary()).toBe('Search translated nucleotide subjects with TBLASTX (translated nucleotide query), as the search strategy file says.');
+      await form('blastn.db');
+      await chooseBoth();
+      expect(await summary()).toBe(`Search database ${NAMED} with BLASTN, as the search strategy file says.`);
+      // A file that supplies nothing says nothing.
+      draft.setStrategy(new File(['not a strategy'], 'broken.ss'));
+      await draft.idle();
+      expect(await summary()).toContain('with BLASTN, task megablast');
+    }, 60_000);
+
+    it('the results and the outputs of a run name the options and the files that its command does', async () => {
+      await form('blastn.sub_qloc');
+      const { snapshot } = await run();
+      const { from, to } = draft.supply()!.queryRange!;
+      const opened = await session.opened(snapshot.runId);
+      const { loaded } = opened.state.get();
+      // What the page does as the state changes needs a document: the state as it is now.
+      const results = Object.assign(Object.create(opened) as object, { state: new Store(opened.state.get()) });
+      const view = runs().at(-1)!;
+      const html = await renderHtml(ResultsPanel, { coordinator: session.coordinator, results, files: fastaFiles(session.files, shallowRef(session.files.state.get()), shallowRef(session.coordinator.state.get())), runs: runs(), marks: NO_MARKS, editBusy: false });
+      expect(shownIn(html, 'results-run-options')).toBe('-outfmt 6 -import_search_strategy s.ss');
+      expect(['query', 'subject'].map((role) => inputFileLabel(snapshot, role as 'query'))).toEqual([`${snapshot.query.name} (query)`, `${snapshot.subject.name} (subject)`]);
+      expect(shownIn(await renderHtml(RunDetails, { run: view, loaded }), 'run-input-query')).toContain(`2 records, ${snapshot.query.bytes.length} bytes, letters ${from} to ${to} of each`);
+      const outputs = await renderHtml(OutputsView, { coordinator: session.coordinator, run: view });
+      for (const role of ['query', 'subject']) expect(shownIn(outputs, `outputs-${role}-file`)).toBeUndefined();
+
+      // A query of the form is a file of the command, and has no range of the file.
+      draft.setPaste('query', OWN);
+      const { snapshot: own } = await run();
+      expect([inputFileLabel(own, 'query'), own.supplied]).toEqual([`${own.query.name} (-query)`, { roles: ['subject'], program: 'blastn' }]);
+      const ownOutputs = await renderHtml(OutputsView, { coordinator: session.coordinator, run: runs().at(-1)! });
+      expect(shownIn(ownOutputs, 'outputs-query-file')).toContain(own.query.name);
+      expect(shownIn(ownOutputs, 'outputs-subject-file')).toBeUndefined();
+    }, 60_000);
+  });
+
+  it('leaves the database that the browser remembers for the next visit as it is, until the user chooses one', async () => {
+    let kept: unknown = 'none written';
+    databaseMemory = { read: () => undefined, write: (_, value) => void (kept = value) };
+    try {
+      await form('blastn.db');
+      expect(draft.state.get().subjectSource).toBe('database');
+      draft.setStrategy(strategyFile('blastn.sub'));
+      await draft.idle();
+      expect(draft.state.get().subjectSource).toBe('fasta');
+      expect(kept).toBe('none written');
+      await chooseBoth();
+      expect(kept).toMatchObject({ name: OTHER });
+    } finally {
+      databaseMemory = undefined;
+    }
+  }, 60_000);
+
+  it('reads the sequences of the form as the program of the file does, which searches them', async () => {
+    const PROTEIN = '>p1\nMFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM\n';
+    const lengths = () => Array.from(draft.state.get().subject.sources[0]!.base!.records.lengths);
+    await form('blastx.sub', 'tblastx', '');
+    draft.setPaste('subject', PROTEIN);
+    await draft.idle();
+    // TBLASTX counts the letters that are codes of nucleotides.
+    expect(lengths()).toEqual([40]);
+    expect(await panel('subject')).toContain('TBLASTX reads the subject as nucleotide.');
+
+    draft.setExtra('-outfmt 6 -import_search_strategy s.ss');
+    await draft.idle();
+    expect([lengths(), draft.supplied(), draft.readiness()]).toEqual([[60], ['query'], undefined]);
+    expect(await panel('subject')).not.toContain('reads the subject as');
+    expect(says('subject')).toBe('The subject given here is searched, not the 2 sequences of the search strategy file.');
+    const { snapshot } = await run();
+    expect([snapshot.subject.reader?.program, Array.from(snapshot.subject.records.lengths), runs().at(-1)!.record.readRecords]).toEqual(['blastx', [60], undefined]);
+    expect(snapshot.supplied).toEqual({ roles: ['query'], program: 'blastx' });
+
+    // Sequences of the form's kind: the card says before the search how they are read.
+    draft.setPaste('subject', OWN);
+    await draft.idle();
+    expect(htmlShownText(await panel('subject')).replace(/\s+/g, ' ')).toContain('BLASTX reads the subject as protein.');
+    // With an own query too, the file still gives the program.
+    draft.setPaste('query', OWN);
+    draft.setPaste('subject', PROTEIN);
+    expect((await run()).snapshot).toMatchObject({ supplied: { roles: [], program: 'blastx' }, query: { reader: { program: 'blastx' } }, subject: { reader: { program: 'blastx' } } });
+    const both = runs().at(-1)!.snapshot;
+
+    draft.setStrategy(undefined);
+    await draft.idle();
+    expect(lengths()).toEqual([40]);
+    // Edit Search finds the run's own sequences in the form, and they are read by the program of the file again.
+    await edit(both);
+    expect([lengths(), draft.supplied(), draft.supply()?.program]).toEqual([[60], [], 'blastx']);
+    draft.setExtra('');
+    await draft.idle();
+    expect(lengths()).toEqual([40]);
+  }, 60_000);
 });

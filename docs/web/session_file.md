@@ -135,7 +135,7 @@ A run:
 | `database`, `filteringDb` | optional; the database of `-db`, and that of BLASTN's `-filtering_db` (below) |
 | `windowMasker` | optional; the counts file of the run: `{ "name", "size", "lastModified", "ends" }` (`ends`: the SHA-256 of its first and last 64 KiB), and optionally `origin` (below) |
 | `conffile`, `strategy` | optional; the file of `-conffile` and that of `-import_search_strategy`: `{ "name", "fileName", "size", "sha256" }`: the name in the argv, and that of the chosen file; `conffile` also has `held`: whether the file has its bytes |
-| `supplied` | optional; the inputs that the file of `strategy` gave the run, which `argv` does not name: `{ "roles", "program" }`, `"query"`, `"subject"` or both (a database counts as the subject), and the program of the file, and optionally `queryRange`: `{ "from", "to" }`, the letters of each query that were searched, from 1 (without `to`: to the end) |
+| `supplied` | optional; what the file of `strategy` gave the run: `{ "roles", "program" }`, the inputs that `argv` does not name (`"query"`, `"subject"`, both or none; a database counts as the subject) and the program of the file, which read all inputs of the run, and optionally `queryRange`: `{ "from", "to" }`, the letters of each query that were searched, from 1 (without `to`: to the end) |
 | `record` | the RunRecord (below) |
 | `result` | what the run's outputs hold (below) |
 | `blocks` | the length of each stored output: `out0`, `out6`, `out7`, `hits`, `scores` and `diagnostics`, and `outcustom` and `arch` where the run stored them |

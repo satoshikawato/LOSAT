@@ -3,7 +3,7 @@
 // saved strategy", "Overriding database/subject in saved strategy", which the results' warnings say).
 import type { InputRole } from 'losat/domain';
 import type { SearchDraft } from '../application/draft';
-import { chooseDatabaseText, databaseOf, databasesText, WITHOUT_LISTS, type StrategySupply, type SuppliedInput } from '../application/strategy-supply';
+import { chooseDatabaseText, databaseOf, databasesText, LISTS_NOT_USED, type StrategySupply, type SuppliedInput } from '../application/strategy-supply';
 import type { SuppliedInputs } from '../domain/run';
 import { cutText } from '../domain/settings-file';
 import { formatCount } from './format';
@@ -22,27 +22,28 @@ export function strategyInputText(draft: Draft, role: InputRole): string | undef
   const count = input.source.base!.records.count;
   const sequences = `${formatCount(count)} ${count === 1 ? 'sequence' : 'sequences'}`;
   const giver = draft.giver(role);
-  if (giver === 'strategy') return `From the search strategy file: ${sequences}${role === 'query' ? rangeText(supply.queryRange, count) : ''}: ${titlesText(input, count)}`;
-  if (giver !== undefined) return `The search strategy file has ${sequences} for the ${role} too: the ${role} chosen here is searched instead.`;
+  if (giver === 'strategy') return `${sequences} from the search strategy file${role === 'query' ? rangeText(supply.queryRange, count) : ''}: ${titlesText(input, count)}`;
+  if (giver === 'database') return `The database ${draft.state.get().database.selected!} is searched, not the ${sequences} of the search strategy file.`;
+  if (giver !== undefined) return `The ${role} given here is searched, not the ${sequences} of the search strategy file.`;
   // The Subject waits for a database, or the Query for a file.
-  return `The search strategy file has ${sequences} for the ${role} too: choose FASTA sequences to search ${count === 1 ? 'it' : 'them'}.`;
+  return `The search strategy file has ${sequences} for the ${role}. To search ${count === 1 ? 'it' : 'them'}, choose FASTA sequences.`;
 }
 
 function databaseText(draft: Draft, supply: StrategySupply): string {
-  const { database } = draft.state.get();
-  const { selected, remembered, discovery } = database;
-  const names = `The search strategy file names ${databasesText(supply)}`;
+  const { selected, remembered, discovery } = draft.state.get().database;
+  const named = databaseOf(supply);
+  const ofFile = `${databasesText(supply)} that the search strategy file names`;
   const giver = draft.giver('subject');
-  if (giver === 'strategy') return `${names}: it is searched, with the lists and masks that the file may have for it.`;
-  if (giver === 'sequences') return `${names}: the subject chosen here is searched instead.`;
+  if (giver === 'strategy') return `T${ofFile.slice(1)} is searched, with any lists and masks that the file sets for it.`;
+  if (giver === 'sequences') return `The subject given here is searched, not ${ofFile}.`;
   if (giver === 'database') {
-    if (selected === databaseOf(supply)) return `${names}: it is searched with the lists and masks set here, not with those of the file.`;
-    const there = supply.databases.length > 1 || discovery?.databases.some(({ name }) => name === databaseOf(supply)) === true;
-    return `${names}${there ? '' : ', which is not in the files chosen'}: ${selected!} is searched instead, ${WITHOUT_LISTS}.`;
+    if (selected === named) return `T${ofFile.slice(1)} is searched with the lists and masks set here, not with those of the file.`;
+    const there = supply.databases.length > 1 || discovery?.databases.some(({ name }) => name === named) === true;
+    return `The database ${selected!} is searched, not ${ofFile}${there ? '' : ', which is not in the files chosen'}. ${LISTS_NOT_USED}`;
   }
   // The form asks for a database of the user's or of a run again.
-  if (remembered !== undefined && remembered.name !== databaseOf(supply)) return `${names}: ${remembered.name} is searched instead once it is chosen again, ${WITHOUT_LISTS}.`;
-  return `${names}: ${chooseDatabaseText(supply)}`;
+  if (remembered !== undefined && remembered.name !== named) return `The database ${remembered.name} is searched once it is chosen again, not ${ofFile}. ${LISTS_NOT_USED}`;
+  return chooseDatabaseText(supply);
 }
 
 /** The part of the queries that the file has searched (`-query_loc`), as the engine searches it. */

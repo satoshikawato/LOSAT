@@ -8,7 +8,7 @@ import type { DraftSource } from './draft';
 /** An input of the file: its FASTA as a source, which a run takes as it takes a file that the user opened. */
 export interface SuppliedInput {
   readonly source: DraftSource;
-  /** The definition lines of its first records (`MOST_TITLES`), as the reports show them. */
+  /** The definition lines of its first records (`MOST_TITLES`). */
   readonly titles: readonly string[];
 }
 
@@ -68,19 +68,21 @@ export function databasesText({ databases }: StrategySupply, kind?: SequenceKind
   return `${of} databases ${databases.slice(0, -1).join(', ')} and ${databases.at(-1)!}`;
 }
 
-/** What a search does not take of the file where another database is searched than the file's. */
-export const WITHOUT_LISTS = 'without the lists and masks that the file may have for its own';
+/** What a search of another database than the file's does not take of the file. */
+export const LISTS_NOT_USED = 'Any lists and masks that the file sets are not used.';
 
 /**
  * How to give the search the databases that the file names. The page names a database by the files chosen: `a/b/db` where the
  * folder `a` was chosen, `db` where its files were, so a path of the disk (`/data/db`, `../db`) is the name of none.
  */
-export function chooseDatabaseText({ databases }: StrategySupply): string {
-  if (databases.length !== 1) return `a search here takes one: choose the folder or files of a database, which is searched ${WITHOUT_LISTS}.`;
+export function chooseDatabaseText(supply: StrategySupply): string {
+  const { databases } = supply;
+  const names = `The search strategy file names ${databasesText(supply)}`;
+  if (databases.length !== 1) return `${names}, but a search here takes one. Choose the folder or files of one. ${LISTS_NOT_USED}`;
   const [name] = databases as readonly [string];
-  if (normalizeRunPath(name) !== name) return `the page cannot open that path: choose the folder or files of the database, which is searched ${WITHOUT_LISTS}.`;
+  if (normalizeRunPath(name) !== name) return `${names}, a path that a web page cannot open. Choose the folder or files of the database. ${LISTS_NOT_USED}`;
   const [folder, ...rest] = name.split('/');
-  return rest.length === 0 ? 'choose its files.' : `choose the folder ${folder!}, which holds it.`;
+  return `${names}. ${rest.length === 0 ? 'Choose its files.' : `Choose the folder ${folder!}, which holds it.`}`;
 }
 
 const MOST_TITLES = 3;

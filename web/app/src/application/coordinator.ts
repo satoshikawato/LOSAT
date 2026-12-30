@@ -71,7 +71,6 @@ import {
   type CountsSnapshot,
   type DatabaseSnapshot,
   type InputPart,
-  isSupplied,
   type InputSnapshot,
   type NamedFileSnapshot,
   type OptionFileSnapshot,
@@ -190,7 +189,7 @@ export interface SearchRequest {
   readonly conffile?: File;
   /** The file chosen for the argv's `-import_search_strategy`, read in the same way under the name that the argv gives. */
   readonly strategy?: File;
-  /** The inputs of `query`, `subject` or `database` that `strategy` supplies. */
+  /** What `strategy` supplies of `query`, `subject` or `database`, and the program that searches and reads them. */
   readonly supplied?: SuppliedInputs;
 }
 
@@ -874,7 +873,7 @@ export class Coordinator {
       let subject: InputSnapshot;
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
       const reader = (role: InputRole): FastaReader => ({
-        program: isSupplied(request, role) ? request.supplied!.program : request.program,
+        program: request.supplied?.program ?? request.program,
         role,
         dataLoaders,
         parseDeflines,

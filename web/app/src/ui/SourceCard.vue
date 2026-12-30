@@ -7,7 +7,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { recordId, type InputRole } from 'losat/domain';
 import type { DraftSource, DraftState, SearchDraft, SubjectForDatabase } from '../application/draft';
 import type { SubjectDatabase } from '../application/subject-database';
-import { cannotFollow, cannotFollowText, includedCountOf, noSequenceOf, queryEndBefore } from '../application/draft';
+import { cannotFollow, cannotFollowText, includedCountOf, noSequenceOf, queryEndBefore, readingProgram } from '../application/draft';
 import { accessionsOnALine, isSeqIdReason, pointsToFetch } from '../domain/accession';
 import { duplicateCount as duplicatesIn, duplicateMarks, includedLetters, includedOfKind, MAKE_IN_TOOLS } from '../domain/dataset';
 import { programById, residueUnit, sequenceKind } from '../domain/programs';
@@ -32,7 +32,9 @@ const props = defineProps<{
 }>();
 defineEmits<{ remove: []; splitAccessions: [] }>();
 
-const kind = computed(() => sequenceKind(programById(props.state.program), props.role));
+/** The program that reads the sequences, which the search strategy file can name. */
+const reads = computed(() => programById(readingProgram(props.state)));
+const kind = computed(() => sequenceKind(reads.value, props.role));
 const unit = computed(() => residueUnit(kind.value));
 // The record table's columns: each count below is one pass over them, and a record's ID is read only where it is shown.
 const table = computed(() => props.source.base?.records);
@@ -49,7 +51,7 @@ const readingText = computed(() =>
   props.source.readPercent === undefined ? 'Reading the records…' : `Reading the records… ${props.source.readPercent}%`,
 );
 const otherKindName = computed(() => (kind.value === 'nucleotide' ? 'protein' : 'nucleotide'));
-const programLabel = computed(() => programById(props.state.program).label);
+const programLabel = computed(() => reads.value.label);
 /**
  * What runs take of the input holds no residue (an empty file, white space, deflines alone, or only
  * records without residues included): the engine reads it, and a run searches it as the command line

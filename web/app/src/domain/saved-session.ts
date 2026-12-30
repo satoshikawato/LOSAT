@@ -414,11 +414,11 @@ function checkRun(f: Fields, value: unknown, where: string, shared: SharedLists)
   const argv = f.list(run.argv, at('argv'), f.word);
   const strategy = f.optional(run, where, 'strategy', (v, w) => checkNamedFile(f, v, w));
   const supplied = f.optional(run, where, 'supplied', (v, w) => checkSupplied(f, v, w));
-  const { roles, program: supplier } = supplied.supplied ?? { roles: [], program };
-  if (roles.length > 0 && (strategy.strategy === undefined || Object.hasOwn(run, 'prints') || (roles.includes('query') && Object.hasOwn(run, 'queryFile')))) {
+  const { roles, program: reads } = supplied.supplied ?? { roles: [], program };
+  if (supplied.supplied !== undefined && (strategy.strategy === undefined || Object.hasOwn(run, 'prints') || (roles.includes('query') && Object.hasOwn(run, 'queryFile')))) {
     f.fail(at('supplied'), 'is given for a run that took no such input from a search strategy file');
   }
-  const inputOf = (role: InputRole) => checkInput(f, run[role], at(role), role, roles.includes(role) ? supplier : program, shared);
+  const inputOf = (role: InputRole) => checkInput(f, run[role], at(role), role, reads, shared);
   const [query, subject] = [inputOf('query'), inputOf('subject')];
   const queryFile = f.optional(run, where, 'queryFile', (v, w): QueryFileSnapshot => {
     const file = checkOptionFile(f, v, w);
@@ -698,11 +698,12 @@ function keysTable(f: Fields, value: unknown, where: string, tables: readonly Se
   return at;
 }
 
-/** The inputs that the run's search strategy file supplied, which its argv does not name (`RunSnapshot.supplied`). */
+/** What the run's search strategy file supplied (`RunSnapshot.supplied`). */
 function checkSupplied(f: Fields, value: unknown, where: string): SuppliedInputs {
   const { roles, program, ...range } = f.object(value, where, ['roles', 'program'], ['queryRange']);
   const given = f.list(roles, `${where}.roles`, (v, w) => f.oneOf(v, w, ['query', 'subject'] as const));
-  if (given.length === 0 || new Set(given).size !== given.length) f.fail(`${where}.roles`, 'is not one or both of the inputs');
+  if (new Set(given).size !== given.length) f.fail(`${where}.roles`, 'names an input twice');
+  if (range.queryRange !== undefined && !given.includes('query')) f.fail(`${where}.queryRange`, 'is given for a query that is not of the file');
   return {
     roles: given,
     program: f.oneOf(program, `${where}.program`, PROGRAM_IDS),

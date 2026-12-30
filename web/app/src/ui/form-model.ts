@@ -157,7 +157,7 @@ function namedFiles(draft: SearchDraft, state: DraftState): readonly NamedFileFi
             name: strategy,
             file: state.strategies[state.program],
             help: 'A search strategy, as a search with -export_search_strategy writes it: the search reads the file chosen here under the name in Additional options.',
-            note: "The search takes its program and its options from this file, and also its query and its subject where the form has none. The results name the program, and their warnings name the options of the form that were not used, but for a database mask (-db_soft_mask, -db_hard_mask) in a search without a database.",
+            note: "The search takes its program and its options from this file, and also its query and its subject where the form has none. The results name the program, and their warnings name the options of the form that were not used (but not -db_soft_mask and -db_hard_mask in a search of subject sequences).",
             setFile: (file: File | undefined) => draft.setStrategy(file),
           },
         ]),

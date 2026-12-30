@@ -26,8 +26,8 @@ test('a search strategy file is searched with its own query and subject, and Edi
   await program(page, 'blastn');
   await chooseStrategy(page, 'blastn.sub');
   const query = page.getByTestId('query-strategy');
-  await expect(query).toHaveText(/^From the search strategy file: 2 sequences: lcl\|Query_1 qn1 query nucleotide one; /);
-  await expect(page.getByTestId('subject-strategy')).toHaveText(/^From the search strategy file: \d+ sequences: sn1 /);
+  await expect(query).toHaveText(/^2 sequences from the search strategy file: lcl\|Query_1 qn1 query nucleotide one; /);
+  await expect(page.getByTestId('subject-strategy')).toHaveText(/^\d+ sequences from the search strategy file: sn1 /);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), `overflow at ${width}`).toBe(false);
@@ -39,6 +39,8 @@ test('a search strategy file is searched with its own query and subject, and Edi
   await chooseRun(page, 1);
   const rows = (await result(page, 1, 6)).output;
   expect(rows).toMatch(/^lcl\|Query_1\tsn1\t92\.706\t425\t/);
+  await page.getByTestId('results-download-all').click();
+  await expect(page.getByTestId('results-download-query')).toHaveText(/\.query\.fa \(query\)$/);
 
   // The file in the form is another now, and the query is the form's own.
   await page.getByTestId('tab-search').click();
@@ -46,10 +48,10 @@ test('a search strategy file is searched with its own query and subject, and Edi
   await expect(query).toHaveCount(0);
   await chooseRun(page, 1);
   await page.getByTestId('results-edit-search').click();
-  await expect(query).toHaveText(/^From the search strategy file: 2 sequences/);
+  await expect(query).toHaveText(/^2 sequences from the search strategy file: /);
   await expect(page.getByTestId('query-input')).toHaveValue('');
   await paste(page, 'query', '>own\nATGACCGCTGGTCGTGTTGAACTGGTTACCGGTCCGATG\n');
-  await expect(query).toHaveText('The search strategy file has 2 sequences for the query too: the query chosen here is searched instead.');
+  await expect(query).toHaveText('The query given here is searched, not the 2 sequences of the search strategy file.');
 });
 
 test('a search strategy file that names a database searches the database of that name', async ({ page }) => {
@@ -59,13 +61,13 @@ test('a search strategy file that names a database searches the database of that
   const subject = page.getByTestId('subject-strategy');
   const names = 'The search strategy file names the database tests/db_search/arch_snucl';
   await expect(page.getByTestId('subject-source-database')).toBeChecked();
-  await expect(subject).toHaveText(`${names}: choose the folder tests, which holds it.`);
+  await expect(subject).toHaveText(`${names}. Choose the folder tests, which holds it.`);
   // Files alone have no folder in their name: this database is another one, and it is said.
   const files = readdirSync(DATABASES)
     .filter((name) => name.startsWith('arch_snucl.n'))
     .map((name) => ({ name, mimeType: 'application/octet-stream', buffer: readFileSync(join(DATABASES, name)) }));
   await page.getByTestId('subject-db-files-input').setInputFiles(files);
-  await expect(subject).toHaveText(`${names}, which is not in the files chosen: arch_snucl is searched instead, without the lists and masks that the file may have for its own.`);
+  await expect(subject).toHaveText('The database arch_snucl is searched, not the database tests/db_search/arch_snucl that the search strategy file names, which is not in the files chosen. Any lists and masks that the file sets are not used.');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);

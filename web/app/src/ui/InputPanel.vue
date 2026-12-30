@@ -6,7 +6,7 @@
 // opened.
 import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
-import { subjectForDatabase, type DraftState, type SearchDraft } from '../application/draft';
+import { readingProgram, subjectForDatabase, type DraftState, type SearchDraft } from '../application/draft';
 import { groupSite, raceChoice } from '../application/source-race';
 import type { SubjectDatabase } from '../application/subject-database';
 import {
@@ -60,7 +60,8 @@ const formModel = computed(() => searchFormModel(props.draft, props.state));
 const title = computed(() => (props.role === 'query' ? 'Query' : 'Subject'));
 const roleState = computed(() => props.state[props.role]);
 const program = computed(() => programById(props.state.program));
-const kind = computed(() => sequenceKind(program.value, props.role));
+/** The kind of the sequences, as the program that reads them does. */
+const kind = computed(() => sequenceKind(programById(readingProgram(props.state)), props.role));
 const dragging = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const openButton = ref<HTMLButtonElement>();
@@ -618,12 +619,12 @@ function onDrop(event: DragEvent): void {
       <div class="subject-db-block" data-testid="subject-db-block">
         <div class="entry-label">
           <span>Local BLAST database</span>
-          <span class="kind">{{ kind }}</span>
+          <span class="kind">{{ program.subject }}</span>
         </div>
         <DatabasePicker
           :pick="state.database"
           flag="-db"
-          :molecule-kind="kind"
+          :molecule-kind="program.subject"
           :context-label="program.label"
           test-id-prefix="subject-db"
           @files="draft.setSubjectDatabaseFiles($event)"
@@ -673,7 +674,7 @@ function onDrop(event: DragEvent): void {
                       autocomplete="off"
                       spellcheck="false"
                       :aria-label="dbMaskAlgorithmLabel"
-                      :placeholder="dbMaskPlaceholder(kind)"
+                      :placeholder="dbMaskPlaceholder(program.subject)"
                       :value="dbMask.value"
                       v-bind="dbRefusedMark(dbMask.flag!)"
                       data-testid="db-mask-algorithm"

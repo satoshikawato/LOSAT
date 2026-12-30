@@ -18,9 +18,9 @@ import type { HspId, ResultsBrowser } from '../application/results';
 import { archiveOf, archiveProblem, formatProblem, isToolRun, keptOutputsWritten } from '../application/run-kept';
 import { argvParts, shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
-import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
+import { fromText, inputFileLabel, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
-import { isSupplied, isTerminal, runInputRecord, runInputRecords, searchedProgram, type RunSnapshot } from '../domain/run';
+import { isTerminal, runInputRecord, runInputRecords, searchedProgram, type RunSnapshot } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
 import type { FastaFiles } from './fasta-files';
@@ -214,7 +214,7 @@ const downloads = computed(() => {
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {
     const input = prints === undefined ? run?.snapshot[role] : undefined;
-    if (input?.from !== undefined) items.push({ key: `input-${role}`, input: role, label: `${input.name} (${isSupplied(run!.snapshot, role) ? '' : '-'}${role})`, testid: `results-download-${role}` });
+    if (input?.from !== undefined) items.push({ key: `input-${role}`, input: role, label: inputFileLabel(run!.snapshot, role), testid: `results-download-${role}` });
   }
   (run?.record.runFiles ?? []).forEach((file, index) =>
     items.push({ key: `file-${index}`, runFile: index, label: `${file.name} (-${runFileOption(file)})`, testid: `results-download-run-file-${index}` }),

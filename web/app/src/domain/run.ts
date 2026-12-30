@@ -156,10 +156,12 @@ export interface QueryFileSnapshot extends FileMark {
 }
 
 /**
- * What the search strategy file of a search supplies of `query`, `subject` or `database` (`EngineGateway.strategyInputs`): the argv
- * does not name these inputs, and the engine reads them from the file, as `program`, the file's, reads its inputs.
+ * What the search strategy file of a search supplies (`EngineGateway.strategyInputs`): its program, which searches and reads the
+ * inputs in place of the run's (a BLASTX file in a TBLASTX form), and the inputs of `query`, `subject` or `database` that the argv
+ * does not name.
  */
 export interface SuppliedInputs {
+  /** None where the form gave both. */
   readonly roles: readonly InputRole[];
   readonly program: ProgramId;
   /** The letters of each query that are searched, where the file stores a range and supplies the query. */
@@ -206,7 +208,7 @@ export interface RunSnapshot {
   readonly conffile?: NamedFileSnapshot;
   /** The search strategy file of the argv's `-import_search_strategy`, when one was chosen: the search's options, and its task, are the file's. */
   readonly strategy?: NamedFileSnapshot;
-  /** The inputs that this file supplied, in place of the form; absent where the form gave them all. */
+  /** What this file supplied; absent in a run whose file the page had not read (of a session file of an earlier version). */
   readonly supplied?: SuppliedInputs;
   /** The argv has `-dryrun` (the engine's start says so): the run reads the arguments and the settings and searches nothing. */
   readonly dryRun?: true;

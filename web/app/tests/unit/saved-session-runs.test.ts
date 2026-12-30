@@ -93,12 +93,12 @@ const plain = async (program: RunSnapshot['program'], over: Partial<SavedRun> = 
   record: {}, result: { hitCount: 0, failed: [] }, blocks: blocksOf(), ...over,
 });
 
-/** A TBLASTX run whose search strategy file, of BLASTX, supplied the inputs of `roles`: its argv does not name them. */
+/** A TBLASTX run whose search strategy file, of BLASTX, supplied the inputs of `roles`: its argv does not name them, and BLASTX read both. */
 async function ofStrategy(roles: readonly InputRole[], over: Partial<SuppliedInputs> = {}, database?: RunSnapshot['database']): Promise<SavedRun> {
   const run = await plain('tblastx');
   const { query, subject } = run.snapshot;
   const inputs = { query: roles.includes('query') ? [] : ['-query', query.name], subject: roles.includes('subject') ? [] : database === undefined ? ['-subject', subject.name] : ['-db', database.name] };
-  const by = (role: InputRole, of: InputSnapshot) => (roles.includes(role) ? { ...of, ...reader('blastx', role) } : of);
+  const by = (role: InputRole, of: InputSnapshot) => ({ ...of, ...reader('blastx', role) });
   return {
     ...run,
     snapshot: {
@@ -113,7 +113,7 @@ describe('the runs of a session file', () => {
   it('are those that were saved, also where a search strategy file supplied their inputs', async () => {
     const database = { name: 'dbs/nr', folder: 'dbs', kind: 'protein', fileCount: 1, totalBytes: 9, files: [{ name: 'dbs/nr.psq', size: 9, lastModified: 4 }], taxdb: false, sqlite: false } as const;
     const runs = await Promise.all([
-      ofStrategy(['query', 'subject'], { queryRange: { from: 2, to: undefined } }), ofStrategy(['query']), ofStrategy(['subject']), ofStrategy(['query', 'subject'], {}, database), ofStrategy(['query'], {}, database),
+      ofStrategy(['query', 'subject'], { queryRange: { from: 2, to: undefined } }), ofStrategy(['query']), ofStrategy(['subject']), ofStrategy([]), ofStrategy(['query', 'subject'], {}, database), ofStrategy(['query'], {}, database),
     ]);
     const loaded = await open(await fileOf(runs));
     expect(loaded.map(kept)).toEqual(runs.map(kept));

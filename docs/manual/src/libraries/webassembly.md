@@ -37,7 +37,7 @@ Not published on npm; build from the repository (Node.js 22.18 or later, Python 
 
 ### What a page must do
 
-- **Serve the files as stored:** The host decompresses each file as it arrives (`DecompressionStream`: Chrome and Edge 80, Firefox 113, Safari 16.4 or later) and checks the module's SHA-256 before running it. Any `Content-Type` works; send no `Content-Encoding`.
+- **Serve the files as stored:** The host decompresses each file as it arrives (`DecompressionStream`: Chrome and Edge 80, Firefox 113, Safari 16.4 or later; any search needs at least Chrome and Edge 97, Firefox 114, Safari 16.4) and checks the module's SHA-256 before running it. Any `Content-Type` works; send no `Content-Encoding`.
 - **Isolate for threads:** `losat-web-threads.wasm` needs `SharedArrayBuffer`, requiring cross-origin isolation headers on the page and scripts:
 
   ```text

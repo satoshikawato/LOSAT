@@ -51,6 +51,7 @@
 - [Threads, speed and memory](performance.md)
 - [Why LOSAT is faster and uses less memory](why-faster.md)
 - [Why LOSAT is one small file](why-compact.md)
+- [How LOSAT runs in a browser](how-browser.md)
 - [Platforms and WebAssembly](platforms.md)
 - [Differences from NCBI BLAST+](differences.md)
 - [What LOSAT refuses](refusals.md)

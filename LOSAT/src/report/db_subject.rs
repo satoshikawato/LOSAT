@@ -102,7 +102,7 @@ pub struct ParsedSubject {
     /// record), by which the run's loads name it ([`ScopeWalk`]).
     sequence: Option<DbSequence>,
     /// The record that this subject is, where the program shows every hit as the sequence that it
-    /// is aligned to ([`ParsedSubject::as_own`]): two subjects are one hit exactly where this is
+    /// is aligned to ([`ParsedSubject::into_own`]): two subjects are one hit exactly where this is
     /// one record. `None` in the programs that still join hits as NCBI BLAST+ 2.17.0 does.
     own: Option<u32>,
     /// `-show_gis`: the outfmt 0 description line and heading show it (`description`, `heading`).
@@ -6173,7 +6173,7 @@ impl ParsedSubject {
     /// The subject shown as itself alone: `record` is its ordinal id (a `-subject` record's
     /// index), or that of the first of the copies of one record that it is one of
     /// (`common::database::note_copies`).
-    pub fn as_own(mut self, record: u32) -> Self {
+    pub fn into_own(mut self, record: u32) -> Self {
         self.own = Some(record);
         // Its own record is read, whatever NCBI's lookup by the Seq-align id gives: another
         // sequence, none (`HandleLookup::NoBioseq`), or a throw (`HandleLookup::Throws`).
@@ -6183,7 +6183,7 @@ impl ParsedSubject {
         self
     }
 
-    /// The record of [`ParsedSubject::as_own`].
+    /// The record of [`ParsedSubject::into_own`].
     pub fn own_record(&self) -> Option<u32> {
         self.own
     }
@@ -8835,7 +8835,7 @@ pub fn parsed_records<'a>(
 }
 
 /// The subjects of `parsed_records` for a program that shows every hit as its own sequence
-/// ([`ParsedSubject::as_own`]): two records are never one hit, whatever their ids.
+/// ([`ParsedSubject::into_own`]): two records are never one hit, whatever their ids.
 pub fn own_records(
     records: Vec<Option<std::sync::Arc<ParsedSubject>>>,
 ) -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
@@ -8843,7 +8843,7 @@ pub fn own_records(
         .zip(records)
         .map(|(index, record)| {
             record.map(|record| {
-                std::sync::Arc::new(std::sync::Arc::unwrap_or_clone(record).as_own(index))
+                std::sync::Arc::new(std::sync::Arc::unwrap_or_clone(record).into_own(index))
             })
         })
         .collect()
@@ -8919,7 +8919,7 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
 }
 
 /// Whether the hits of `a` and `b` are one where the program shows every hit as its own sequence
-/// ([`ParsedSubject::as_own`]): both are one record. `None` in the other programs. NCBI BLAST+
+/// ([`ParsedSubject::into_own`]): both are one record. `None` in the other programs. NCBI BLAST+
 /// 2.17.0 joins two sequences whose ids match, which hides the second one
 /// (`PD-LOSAT-NCBI-DEFECTS`).
 fn joined_as_own(a: &ParsedSubject, b: &ParsedSubject) -> Option<bool> {

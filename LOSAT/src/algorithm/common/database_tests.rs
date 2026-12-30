@@ -3844,7 +3844,7 @@ fn only_copies_of_one_record_are_one_hit() {
             utf8: false,
         })
         .unwrap()
-        .as_own(ordinal);
+        .into_own(ordinal);
         (
             ordinal,
             ReportedHeader::Parsed(std::sync::Arc::new(subject)),

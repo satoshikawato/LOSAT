@@ -1095,7 +1095,7 @@ fn written_letters(
 /// gives the same order), and their records (`titles`, by ordinal id), lengths and,
 /// when a report reads letters, stores (`stores`, `read_reported`, which give the lengths; else
 /// `lengths`, `read_reported_lengths`) are kept for the reports. Every hit is written with the
-/// record of the sequence that it is aligned to (`ParsedSubject::as_own`), whatever other sequence
+/// record of the sequence that it is aligned to (`ParsedSubject::into_own`), whatever other sequence
 /// NCBI's lookup of its Seq-align id gives (`PD-LOSAT-NCBI-DEFECTS`). A reported sequence whose
 /// title LOSAT does not report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids
 /// that the reports `shown` (with the format `format`, whose prefetch the reports' loads take,

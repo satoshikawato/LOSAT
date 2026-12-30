@@ -54,7 +54,7 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// A `-subject` record read with `-parse_deflines` that is the query's record
     /// (`subject_is_query_record`, as BLASTN's): its HSPs with the query are one `CAlnMixSeq` of
     /// both rows (`query_anchored::aln_mix`, `fForceTranslation`). A database sequence is its own
-    /// record alone (`ParsedSubject::as_own`).
+    /// record alone (`ParsedSubject::into_own`).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         match self.names {
             SeqalignSubjects::Records { .. } => {
@@ -150,7 +150,7 @@ impl ReportSequences for AnchoredSequences<'_> {
 /// (`common::database::refuse_described_lines`, line RG-KB item 12 review 1; of the `-subject`
 /// records whose ids `-parse_deflines` read, `records`, `refuse_described_records`, review 2). A
 /// title is the reported sequence's own, whatever query NCBI's scope finds by its display id
-/// (`ParsedSubject::as_own`). With the stream of `report_stream` a call is one query batch, so the
+/// (`ParsedSubject::into_own`). With the stream of `report_stream` a call is one query batch, so the
 /// refusal comes after the reports of the batches before (line RG series D, D-SO-5).
 ///
 /// A query whose own record is one of its `-subject` records (`-parse_deflines`) has no refusal

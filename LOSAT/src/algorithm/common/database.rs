@@ -5549,7 +5549,7 @@ pub(crate) fn read_header_without_lookup(
 }
 
 /// [`read_header_without_lookup`] for a program that shows every hit as the sequence that it is
-/// aligned to (`ParsedSubject::as_own`): no other sequence of its Seq-ids is looked for.
+/// aligned to (`ParsedSubject::into_own`): no other sequence of its Seq-ids is looked for.
 pub(crate) fn read_own_header(
     headers: &HeaderReader<'_>,
     ordinal: u32,
@@ -5559,7 +5559,7 @@ pub(crate) fn read_own_header(
     let header = read_header_without_lookup(headers, ordinal, query, program)?;
     Ok(match header {
         ReportedHeader::Parsed(subject) => ReportedHeader::Parsed(std::sync::Arc::new(
-            std::sync::Arc::unwrap_or_clone(subject).as_own(ordinal),
+            std::sync::Arc::unwrap_or_clone(subject).into_own(ordinal),
         )),
         stored => stored,
     })
@@ -5611,7 +5611,7 @@ pub(crate) fn note_copies(
                     if let ReportedHeader::Parsed(copy) = title {
                         if copy.own_record() == subject.own_record() {
                             let own = std::sync::Arc::unwrap_or_clone(std::sync::Arc::clone(copy));
-                            *copy = std::sync::Arc::new(own.as_own(record.unwrap_or(ordinal)));
+                            *copy = std::sync::Arc::new(own.into_own(record.unwrap_or(ordinal)));
                         }
                     }
                 }

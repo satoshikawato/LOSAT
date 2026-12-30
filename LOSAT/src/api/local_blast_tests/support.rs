@@ -1885,7 +1885,7 @@ pub(super) fn assert_hit_records_as_table(
             table.lines().any(|row| {
                 let fields: Vec<&str> = row.split('\t').collect();
                 match program {
-                    // TBLASTX names the record itself (`ParsedSubject::as_own`).
+                    // TBLASTX names the record itself (`ParsedSubject::into_own`).
                     "tblastx" => ["gb|KCW91005.1|KCNAMEE", "gb|KCW91004|"].contains(&fields[1]),
                     _ => fields[0] == fields[1],
                 }
@@ -2022,7 +2022,7 @@ impl OwnRecord {
             bases.iter_mut().for_each(|base| *base = (*base + 2) % 4);
         }
         let residue = |codon: &[usize]| CODE[codon[0] * 16 + codon[1] * 4 + codon[2]];
-        (bases.len() % 3 == 0).then(|| {
+        bases.len().is_multiple_of(3).then(|| {
             bases
                 .chunks(3)
                 .map(|codon| char::from(residue(codon)))
@@ -2075,7 +2075,7 @@ pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
 /// Each row of the search `argv` of a translated nucleotide database or `-subject` shows one record
 /// of `records`: the id, the title, the length and the letters at `sstart` to `send` are all of that
 /// one record, whatever other record or query has its Seq-id (`report::db_subject::ParsedSubject::
-/// as_own`). The records whose Seq-ids are `reported` have rows.
+/// into_own`). The records whose Seq-ids are `reported` have rows.
 pub(super) fn assert_rows_show_their_records(
     argv: &[&str],
     records: &[OwnRecord],

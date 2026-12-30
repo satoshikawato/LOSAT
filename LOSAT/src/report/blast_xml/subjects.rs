@@ -26,7 +26,7 @@ pub enum XmlSubjects<'a> {
         protein: bool,
         /// Whether two records whose ids match are one `Hit`, as NCBI BLAST+ 2.17.0 joins them:
         /// not in a program that shows every hit as its own sequence
-        /// (`db_subject::ParsedSubject::as_own`).
+        /// (`db_subject::ParsedSubject::into_own`).
         joins_ids: bool,
         /// The queries that NCBI's scopes find for the records, by the subject index as the
         /// ordinal (`XmlSubjects::found`, line RG-XT item X7-6; the default finds none).

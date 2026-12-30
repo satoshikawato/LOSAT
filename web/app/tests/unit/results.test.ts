@@ -1794,6 +1794,30 @@ describe('what a run read otherwise than its record tables (ResultsPanel)', () =
   });
 });
 
+describe('the files of a run that could not be checked for changes (ResultsPanel)', () => {
+  const SENTENCE = '<p class="notice" data-testid="results-unchecked-files">The file s.fa could not be checked for changes.</p>';
+  const drawn = async (record: RunView['record'], more: Partial<RunView> = {}) => {
+    const { results, runs, view } = setup({ record });
+    await results.open('r1');
+    await settle();
+    const coordinator = { state: runs } as unknown as Coordinator;
+    return renderHtml(ResultsPanel, { coordinator, results, files: pageFiles(), session: noSession(), runs: [{ ...view, ...more }], marks: NO_MARKS });
+  };
+
+  it('are named above its results, and above those of a run that a session file brought', async () => {
+    const record = { uncheckedFiles: ['s.fa'] };
+    const html = await drawn(record);
+    expect(html).toContain(SENTENCE);
+    expect(html.indexOf(SENTENCE)).toBeLessThan(html.indexOf('role="tablist"'));
+    expect(await drawn(record, { opened: { name: 'a.losat-session.gz', savedAt: 0 } })).toContain(SENTENCE);
+  });
+
+  it('are not spoken of where each was checked, or while the run searches', async () => {
+    expect(await drawn({})).not.toContain('results-unchecked-files');
+    expect(await drawn({ uncheckedFiles: ['s.fa'] }, { status: 'running' })).not.toContain('results-unchecked-files');
+  });
+});
+
 describe("the Run select's options (ResultsPanel)", () => {
   it('name each run by its number, its Job Title when it has one, the program and the inputs (B-4)', async () => {
     const { results } = setup();

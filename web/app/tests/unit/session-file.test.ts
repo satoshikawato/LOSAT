@@ -13,14 +13,17 @@ import { writeSession } from '../../src/domain/saved-session';
 import { browserCompression } from '../../src/infra/browser/compression';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
+import { SourceFile } from '../../src/infra/data/source-file';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import RunDetails from '../../src/ui/RunDetails.vue';
 import SessionFileActions from '../../src/ui/SessionFileActions.vue';
 import { announceSessionFile } from '../../src/ui/session-file-announcements';
 import { told } from '../../src/ui/announcer';
+import { DiskFile } from './support/disk-file';
 import { memoryDownloader, type SavedFile } from './support/memory-downloader';
 import { NodeInflater } from './support/node-inflater';
+import { settingsForm, type SettingsForm } from './support/settings-form';
 import { renderHtml } from './support/ssr';
 
 const request: SearchRequest = {
@@ -38,10 +41,11 @@ const toolRequest: ToolRequest = {
 };
 
 let ids = 0;
-function session(over: Partial<SessionFileDeps> = {}) {
+/** A session of its own, or that of `form`. */
+function session(over: Partial<SessionFileDeps> = {}, form?: SettingsForm) {
   const store = new MemoryBlockStore();
   let token = 0;
-  const data = new DataService({
+  const data = form?.data ?? new DataService({
     session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
@@ -51,7 +55,7 @@ function session(over: Partial<SessionFileDeps> = {}) {
     newToken: () => `token-${++token}`,
   });
   const newId = () => `id-${++ids}`;
-  const coordinator = new Coordinator({ engine: new FakeEngine(), data, downloader: { save: () => undefined }, now: () => 1000, newRunId: newId, digest: sha256Hex });
+  const coordinator = form?.coordinator ?? new Coordinator({ engine: new FakeEngine(), data, downloader: { save: () => undefined }, now: () => 1000, newRunId: newId, digest: sha256Hex });
   const saved: SavedFile[] = [];
   const shown: string[] = [];
   const deps: SessionFileDeps = {
@@ -149,6 +153,34 @@ describe('Save session and Open session', () => {
     const reads = coordinator.archiveReadsOf('opened')!;
     expect(reads.conffile).toBe('my.ncbirc');
     expect(await reads.files.find(({ name }) => name === 'my.ncbirc')!.file.text()).toBe('[BLAST]\n');
+  });
+
+  it('keep the names of the files that could not be checked for changes, and read no file again for an opened run', async () => {
+    const form = settingsForm();
+    form.draft.setPaste('query', '>q\nACGTACGT\n');
+    const disk = new DiskFile('>s\nACGTACGT\n', 's.fa');
+    form.draft.addFiles('subject', [disk]);
+    await form.draft.idle();
+    await form.search();
+    disk.busy = 2;
+    await form.search();
+    const one = session({}, form);
+    const checked = one.runs().map(({ record }) => record);
+    expect(checked.map(({ uncheckedFiles }) => uncheckedFiles)).toEqual([undefined, ['s.fa']]);
+    await one.file.save();
+    const form2 = settingsForm();
+    const two = session({}, form2);
+    await two.file.open(fileOf(one.saved[0]!));
+    expect(two.runs().map(({ record }) => record)).toEqual(checked);
+    // Edit Search gives the text of the file back, which the page holds: its searches have no file to read.
+    const compared = vi.spyOn(SourceFile.prototype, 'compared');
+    await form2.files.edit(two.runs()[1]!.snapshot);
+    expect(form2.files.state.get().message).toBeUndefined();
+    await form2.draft.idle();
+    for (const time of [1, 2]) expect((await form2.search())[0]!.subject.sha256, `search ${time}`).toBe(one.runs()[0]!.snapshot.subject.sha256);
+    expect(compared).not.toHaveBeenCalled();
+    expect(two.runs().at(-1)!.record.fileWait).toBeUndefined();
+    compared.mockRestore();
   });
 
   it('leave the session as it was where the file is cut', async () => {

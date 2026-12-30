@@ -21,4 +21,31 @@ describe('useRunAnnouncements', () => {
     expect(await add(run(2, { opened: { name: 'a.gz', savedAt: 0 } }))).toBe('Run 1 completed.');
     scope.stop();
   });
+
+  it('tells with the end of a run which of its files could not be checked for changes, as the results show it', async () => {
+    const run = (number: number, status: string, record: object = {}) => ({ snapshot: { runId: `${number}`, number }, status, record });
+    const app = shallowRef({ runs: [] } as unknown as AppState);
+    const results = shallowRef({ runId: '2', phase: 'loading' } as unknown as ResultsState);
+    const scope = effectScope();
+    scope.run(() => useRunAnnouncements(app, results));
+    const end = async (...runs: object[]) => {
+      app.value = { runs } as unknown as AppState;
+      await nextTick();
+    };
+    const record = { uncheckedFiles: ['s.fa'] };
+    const words = 'The file s.fa could not be checked for changes.';
+    await end(run(1, 'completed', record));
+    expect(told.status.value.text).toBe(`Run 1 completed. ${words}`);
+    // The run that the page shows is told once its results are read.
+    await end(run(1, 'completed', record), run(2, 'completed', record));
+    expect(told.status.value.text).toBe(`Run 1 completed. ${words}`);
+    results.value = { runId: '2', phase: 'ready', loaded: { index: { table: { count: 2, sIdx: [1, 1] } } } } as unknown as ResultsState;
+    await nextTick();
+    expect(told.status.value.text).toBe(`Run 2 completed: 2 HSPs on 1 subject. ${words}`);
+    await end(run(3, 'cancelled', record));
+    expect(told.status.value.text).toContain(words);
+    await end(run(4, 'failed', record));
+    expect(told.alert.value.text).toContain(words);
+    scope.stop();
+  });
 });

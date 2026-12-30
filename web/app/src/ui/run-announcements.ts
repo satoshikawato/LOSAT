@@ -2,10 +2,12 @@
 // a failed run with its reason as an alert, a cancelled run, and a completed run with its HSPs
 // and subjects. The words are those of the results page ("Run 2 failed: … It keeps the outputs written
 // before the error."). A run whose results the page reads as it completes is told once they are read; the
-// status of a run in progress is told by RunStatus, which shows it.
+// status of a run in progress is told by RunStatus, which shows it. Files that could not be checked for changes are told
+// with the end of their run, as the results name them.
 import { watch, type Ref } from 'vue';
 import type { AppState } from '../application/coordinator';
 import { noHspReason, unavailableMessage, type ResultsState } from '../application/results';
+import { uncheckedFilesMessage } from '../domain/chosen-file';
 import { isTerminal, type RunStatus } from '../domain/run';
 import { announce } from './announcer';
 import { formatCounted } from './format';
@@ -23,22 +25,28 @@ function completedText(number: number, results: ResultsState): string {
   return `Run ${number} completed: ${formatCounted(table.count, 'HSP')} on ${formatCounted(subjects, 'subject')}.`;
 }
 
+/** What is told of the end of a run: `text`, and the files of it that could not be checked for changes. */
+function endText(text: string, uncheckedFiles: readonly string[] | undefined): string {
+  return uncheckedFiles === undefined ? text : `${text} ${uncheckedFilesMessage(uncheckedFiles)}`;
+}
+
 export function useRunAnnouncements(app: Readonly<Ref<AppState>>, results: Readonly<Ref<ResultsState>>): void {
   const seen = new Map<string, RunStatus>();
   /** The runs of the page's start are not new: a run first seen later has just been added. */
   let started = false;
   /** The run that completed while the page shows it: told when its results are read. */
-  let reading: { readonly runId: string; readonly number: number } | undefined;
+  let reading: { readonly runId: string; readonly number: number; readonly uncheckedFiles: readonly string[] | undefined } | undefined;
 
   function settle(): void {
     if (reading === undefined) return;
     const state = results.value;
-    if (state.runId !== reading.runId) {
-      announce(`Run ${reading.number} completed.`);
+    const { runId, number, uncheckedFiles } = reading;
+    if (state.runId !== runId) {
+      announce(endText(`Run ${number} completed.`, uncheckedFiles));
     } else if (state.phase === 'ready') {
-      announce(completedText(reading.number, state));
+      announce(endText(completedText(number, state), uncheckedFiles));
     } else if (state.phase === 'failed') {
-      announce(`Run ${reading.number} completed.`);
+      announce(endText(`Run ${number} completed.`, uncheckedFiles));
       announce(state.message ?? '', 'alert');
     } else {
       return;
@@ -57,13 +65,14 @@ export function useRunAnnouncements(app: Readonly<Ref<AppState>>, results: Reado
         const before = seen.get(runId) ?? (started && !('opened' in run) ? 'queued' : run.status);
         seen.set(runId, run.status);
         if (before === run.status || isTerminal(before) || !isTerminal(run.status)) continue;
-        if (run.status === 'failed') announce(unavailableMessage(run), 'alert');
-        else if (run.status === 'cancelled') announce(unavailableMessage(run));
+        const { uncheckedFiles } = run.record;
+        if (run.status === 'failed') announce(endText(unavailableMessage(run), uncheckedFiles), 'alert');
+        else if (run.status === 'cancelled') announce(endText(unavailableMessage(run), uncheckedFiles));
         else if (results.value.runId === runId) {
           settle();
-          reading = { runId, number };
+          reading = { runId, number, uncheckedFiles };
           settle();
-        } else announce(`Run ${number} completed.`);
+        } else announce(endText(`Run ${number} completed.`, uncheckedFiles));
       }
       started = true;
     },

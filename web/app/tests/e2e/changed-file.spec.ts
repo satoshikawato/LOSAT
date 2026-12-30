@@ -84,6 +84,32 @@ for (const name of ['s.fa', 's.fa.gz']) {
   });
 }
 
+test('a search whose file could not be read again for changes keeps its results, which say so', async ({ page }, info) => {
+  // The workers that read a file again do not start. The Data worker starts them, so the page's own `Worker` does not see them.
+  await page.context().route('**/assets/data-worker-*.js', async (route) => {
+    const response = await route.fetch();
+    const none = `self.Worker = class extends self.Worker {
+      constructor(url, options) { super(options?.name === 'losat-compare' ? '/assets/none.js' : url, options); }
+    };`;
+    await route.fulfill({ response, body: `${none}\n${await response.text()}` });
+  });
+  await openSearch(page);
+  await paste(page, 'query', QUERY);
+  await page.getByTestId('subject-files').setInputFiles(write(info, 's.fa', QUERY, 0));
+  await settled(page, 'subject');
+  const hits = page.getByTestId('results-hits');
+  const unchecked = page.getByTestId('results-unchecked-files');
+  await submit(page);
+  await expect(hits).toHaveAttribute('data-run', '1');
+  await expect(unchecked).toHaveCount(0);
+  await page.getByTestId('tab-search').click();
+  await submit(page);
+  await expect(hits).toHaveAttribute('data-run', '2');
+  const words = 'The file s.fa could not be checked for changes.';
+  await expect(unchecked).toHaveText(words);
+  await expect(page.getByTestId('announce-status')).toHaveText(new RegExp(`^Run 2 completed: .+ ${words.replaceAll('.', '\\.')}$`));
+});
+
 test('a list of -seqidlist that changed on the disk is read whole, or the search stops', async ({ page, browserName }, info) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no database');
   const from = join(REPOSITORY, 'LOSAT/tests/db_search/taxfilter');

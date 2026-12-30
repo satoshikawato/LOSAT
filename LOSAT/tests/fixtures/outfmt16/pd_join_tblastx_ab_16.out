@@ -39,7 +39,7 @@
                     <HitDescr>
                       <id>pdb|1ABC|A</id>
                       <accession>1ABC_A</accession>
-                      <title>the query</title>
+                      <title>rec A</title>
                     </HitDescr>
                   </description>
                   <len>600</len>
@@ -49,8 +49,8 @@
                       <bit-score>533.047</bit-score>
                       <score>1157</score>
                       <evalue>3.86533e-156</evalue>
-                      <identity>200</identity>
-                      <positive>200</positive>
+                      <identity>198</identity>
+                      <positive>198</positive>
                       <query-from>1</query-from>
                       <query-to>600</query-to>
                       <query-frame>1</query-frame>
@@ -60,16 +60,16 @@
                       <align-len>200</align-len>
                       <gaps>0</gaps>
                       <qseq>GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG</qseq>
-                      <hseq>GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG</hseq>
-                      <midline>GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG</midline>
+                      <hseq>GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQCGYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNISCNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG</hseq>
+                      <midline>GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQ GYDVPEEISSWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNI CNCAMGILCSNATYWLGMILDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDRRDYSEHEDHRPHHDSFWCEG</midline>
                     </Hsp>
                     <Hsp>
                       <num>2</num>
                       <bit-score>490.892</bit-score>
                       <score>1065</score>
                       <evalue>1.90356e-143</evalue>
-                      <identity>199</identity>
-                      <positive>199</positive>
+                      <identity>197</identity>
+                      <positive>197</positive>
                       <query-from>2</query-from>
                       <query-to>598</query-to>
                       <query-frame>-3</query-frame>
@@ -79,16 +79,16 @@
                       <align-len>199</align-len>
                       <gaps>0</gaps>
                       <qseq>LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH</qseq>
-                      <hseq>LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH</hseq>
-                      <midline>LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH</midline>
+                      <hseq>LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCS*C*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNHTGSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH</hseq>
+                      <midline>LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVFPERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCS C*SRTGSRRTYRCISSCG*PTYQRAGCPCYGKP*PAGSSC*FLPERRNH GSYG*S**RYRRSDRCAGIRCSGCLYRTSIRTVPGDERCGPRSRC*SKH</midline>
                     </Hsp>
                     <Hsp>
                       <num>3</num>
                       <bit-score>479.895</bit-score>
                       <score>1041</score>
                       <evalue>3.86892e-140</evalue>
-                      <identity>199</identity>
-                      <positive>199</positive>
+                      <identity>197</identity>
+                      <positive>197</positive>
                       <query-from>3</query-from>
                       <query-to>599</query-to>
                       <query-frame>3</query-frame>
@@ -98,8 +98,8 @@
                       <align-len>199</align-len>
                       <gaps>0</gaps>
                       <qseq>CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR</qseq>
-                      <hseq>CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR</hseq>
-                      <midline>CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR</midline>
+                      <hseq>CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPVWLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHQLQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR</hseq>
+                      <midline>CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDP WLRRSGRNQQLDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQH LQLRYGYPVQQRYLLAGYDPGLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS*LQRTRRPPSAPRQLLVRR</midline>
                     </Hsp>
                     <Hsp>
                       <num>4</num>
@@ -125,8 +125,8 @@
                       <bit-score>470.273</bit-score>
                       <score>1020</score>
                       <evalue>3.06634e-137</evalue>
-                      <identity>199</identity>
-                      <positive>199</positive>
+                      <identity>197</identity>
+                      <positive>197</positive>
                       <query-from>3</query-from>
                       <query-to>599</query-to>
                       <query-frame>-2</query-frame>
@@ -136,16 +136,16 @@
                       <align-len>199</align-len>
                       <gaps>0</gaps>
                       <qseq>PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T</qseq>
-                      <hseq>PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T</hseq>
-                      <midline>PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T</midline>
+                      <hseq>PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQLMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PHWIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T</hseq>
+                      <midline>PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCFS*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQ MLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*P WIIRMIMITLPKK*PLCGHSLFWLSLPHQHSYCSR*RTMWSQKQMLK*T</midline>
                     </Hsp>
                     <Hsp>
                       <num>6</num>
                       <bit-score>447.362</bit-score>
                       <score>970</score>
                       <evalue>2.40403e-130</evalue>
-                      <identity>199</identity>
-                      <positive>199</positive>
+                      <identity>198</identity>
+                      <positive>198</positive>
                       <query-from>2</query-from>
                       <query-to>598</query-to>
                       <query-frame>2</query-frame>
@@ -155,8 +155,8 @@
                       <align-len>199</align-len>
                       <gaps>0</gaps>
                       <qseq>VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK</qseq>
-                      <hseq>VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK</hseq>
-                      <midline>VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK</midline>
+                      <hseq>VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SSVVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK</hseq>
+                      <midline>VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*S VVTTFRKKSAAGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTVVTTANTKTTVRTTTASGAK</midline>
                     </Hsp>
                     <Hsp>
                       <num>7</num>
@@ -201,8 +201,8 @@
                       <bit-score>20.7703</bit-score>
                       <score>39</score>
                       <evalue>0.04194</evalue>
-                      <identity>10</identity>
-                      <positive>16</positive>
+                      <identity>9</identity>
+                      <positive>15</positive>
                       <query-from>452</query-from>
                       <query-to>550</query-to>
                       <query-frame>-3</query-frame>
@@ -212,8 +212,8 @@
                       <align-len>33</align-len>
                       <gaps>0</gaps>
                       <qseq>CSHDGQRTYDPSFLLRIFSGTAERYERICSWYP</qseq>
-                      <hseq>CPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTP</hseq>
-                      <midline>C H+G    +   ++R+  G  +  E I SW P</midline>
+                      <hseq>CPHNGHFFGNVIMIIRMIQCGYDVPEEISSWTP</hseq>
+                      <midline>C H+G    +   ++R+     +  E I SW P</midline>
                     </Hsp>
                     <Hsp>
                       <num>10</num>
@@ -345,7 +345,7 @@
                       <align-len>23</align-len>
                       <gaps>0</gaps>
                       <qseq>FFRNVVTTLDHTDDHDNVTEEVT</qseq>
-                      <hseq>FFGNVIMIIRMIQGGYDVPEEIS</hseq>
+                      <hseq>FFGNVIMIIRMIQCGYDVPEEIS</hseq>
                       <midline>FF NV+  +       +V EE++</midline>
                     </Hsp>
                     <Hsp>
@@ -500,8 +500,21 @@
                       <hseq>TVVRAFAVL</hseq>
                       <midline>TVV  FAV+</midline>
                     </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>pdb|1ABC| </id>
+                      <accession>1ABC</accession>
+                      <title>rec blank</title>
+                    </HitDescr>
+                  </description>
+                  <len>452</len>
+                  <hsps>
                     <Hsp>
-                      <num>25</num>
+                      <num>1</num>
                       <bit-score>392.377</bit-score>
                       <score>850</score>
                       <evalue>8.572e-114</evalue>
@@ -520,7 +533,7 @@
                       <midline>GVYFSICFWDHIVRHLEQYECWCGK NQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEISSWTPLA+VYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNIC NCAMGILCSNATYWLGMILDCCP CFERDNIVQPFAQEKHLIAAPCQC</midline>
                     </Hsp>
                     <Hsp>
-                      <num>26</num>
+                      <num>2</num>
                       <bit-score>365.343</bit-score>
                       <score>791</score>
                       <evalue>1.1782e-105</evalue>
@@ -539,7 +552,7 @@
                       <midline>GTGTEQRSGVFPERTAERCCHVRSS+GSSPGSYPASR*RCCTGYP*RSC RC*SRTGSRRTYRCISSCG*PTYQRAGCPCYGK *PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGC+YRTSIRTVPGDERCGPRSRC*SKH</midline>
                     </Hsp>
                     <Hsp>
-                      <num>27</num>
+                      <num>3</num>
                       <bit-score>360.303</bit-score>
                       <score>780</score>
                       <evalue>3.87702e-104</evalue>
@@ -558,7 +571,7 @@
                       <midline>CLLQHLLLGPHRSSPGTVRMLVR* QPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQLDPAGY LP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHL QLRYGYPVQQRYLLAGYDPGLLP LLRT*QHRSAVRSGKTPDRCSVPVP</midline>
                     </Hsp>
                     <Hsp>
-                      <num>28</num>
+                      <num>4</num>
                       <bit-score>348.848</bit-score>
                       <score>755</score>
                       <evalue>1.08858e-100</evalue>
@@ -577,7 +590,7 @@
                       <midline>ALARSSDQVFFLSERLNDVVTFEAVRAAVQDHTQPVGSVAAQDTHSAVAADVEVEREAEEHTGVFHHVDNPHTSVQGVHATVN+SQRGPAADFFRNVVTTLDHTDDHDNVTEEVTVVRAFAVLVVFTAPAFVLFQVTNDVVPEADAEVNT</midline>
                     </Hsp>
                     <Hsp>
-                      <num>29</num>
+                      <num>5</num>
                       <bit-score>347.473</bit-score>
                       <score>752</score>
                       <evalue>2.8227e-100</evalue>
@@ -596,7 +609,7 @@
                       <midline>WHWHGAAIRCFS*ANG*TMLSRSKQ+GQQSRIIPSQ*VALLHRIPIAQL QMLK*NGKQKNIPVYFIMWITHIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWL LPHQHSYCSR*RTMWSQKQMLK*T</midline>
                     </Hsp>
                     <Hsp>
-                      <num>30</num>
+                      <num>6</num>
                       <bit-score>332.81</bit-score>
                       <score>720</score>
                       <evalue>7.32098e-96</evalue>
@@ -615,7 +628,7 @@
                       <midline>VFTSASASGTTSFVTWNSTNAGAV TTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSAAGPRWL FTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*SWTAARTASNVTTSFSRSLRKNT*SLLRASA</midline>
                     </Hsp>
                     <Hsp>
-                      <num>31</num>
+                      <num>7</num>
                       <bit-score>24.8942</bit-score>
                       <score>48</score>
                       <evalue>0.0026655</evalue>
@@ -634,7 +647,7 @@
                       <midline>C H+G    +   ++R+  G  +  E I SW P</midline>
                     </Hsp>
                     <Hsp>
-                      <num>32</num>
+                      <num>8</num>
                       <bit-score>18.4793</bit-score>
                       <score>34</score>
                       <evalue>0.0026655</evalue>
@@ -653,7 +666,7 @@
                       <midline>LC ++ +WL +</midline>
                     </Hsp>
                     <Hsp>
-                      <num>33</num>
+                      <num>9</num>
                       <bit-score>17.5628</bit-score>
                       <score>32</score>
                       <evalue>0.377683</evalue>
@@ -672,7 +685,7 @@
                       <midline>NS+      FF NV+  +       +V EE++</midline>
                     </Hsp>
                     <Hsp>
-                      <num>34</num>
+                      <num>10</num>
                       <bit-score>17.5628</bit-score>
                       <score>32</score>
                       <evalue>0.377683</evalue>
@@ -691,7 +704,7 @@
                       <midline>LC ++ +WL</midline>
                     </Hsp>
                     <Hsp>
-                      <num>35</num>
+                      <num>11</num>
                       <bit-score>18.021</bit-score>
                       <score>33</score>
                       <evalue>0.422261</evalue>
@@ -710,7 +723,7 @@
                       <midline>++    TAN +TTV ++</midline>
                     </Hsp>
                     <Hsp>
-                      <num>36</num>
+                      <num>12</num>
                       <bit-score>17.1046</bit-score>
                       <score>31</score>
                       <evalue>0.796984</evalue>
@@ -729,7 +742,7 @@
                       <midline>FF NV+  +       +V EE++     A++</midline>
                     </Hsp>
                     <Hsp>
-                      <num>37</num>
+                      <num>13</num>
                       <bit-score>17.1046</bit-score>
                       <score>31</score>
                       <evalue>0.796984</evalue>
@@ -748,7 +761,7 @@
                       <midline>CC   S TGS</midline>
                     </Hsp>
                     <Hsp>
-                      <num>38</num>
+                      <num>14</num>
                       <bit-score>16.1882</bit-score>
                       <score>29</score>
                       <evalue>1.50425</evalue>
@@ -767,7 +780,7 @@
                       <midline>LLQHLL</midline>
                     </Hsp>
                     <Hsp>
-                      <num>39</num>
+                      <num>15</num>
                       <bit-score>15.73</bit-score>
                       <score>28</score>
                       <evalue>2.06659</evalue>
@@ -786,7 +799,7 @@
                       <midline>LLPVLL+</midline>
                     </Hsp>
                     <Hsp>
-                      <num>40</num>
+                      <num>16</num>
                       <bit-score>14.8136</bit-score>
                       <score>26</score>
                       <evalue>3.92219</evalue>
@@ -805,7 +818,7 @@
                       <midline>DH   HD+</midline>
                     </Hsp>
                     <Hsp>
-                      <num>41</num>
+                      <num>17</num>
                       <bit-score>14.3554</bit-score>
                       <score>25</score>
                       <evalue>5.35867</evalue>
@@ -824,7 +837,7 @@
                       <midline>TVV  FAV+</midline>
                     </Hsp>
                     <Hsp>
-                      <num>42</num>
+                      <num>18</num>
                       <bit-score>14.3554</bit-score>
                       <score>25</score>
                       <evalue>5.35867</evalue>
@@ -843,7 +856,7 @@
                       <midline>RSG  P+R</midline>
                     </Hsp>
                     <Hsp>
-                      <num>43</num>
+                      <num>19</num>
                       <bit-score>14.3554</bit-score>
                       <score>25</score>
                       <evalue>5.38844</evalue>

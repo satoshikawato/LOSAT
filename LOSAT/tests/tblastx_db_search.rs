@@ -657,9 +657,9 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
             "{stderr:?}"
         );
     }
-    // Review of D-SO-5, H1 and M2: the run's record of the loads of the batches before is not
-    // empty at a later batch's stop or refusal. Two databases with parsed Seq-ids whose second
-    // sequence also holds the first's `gi|7001` (`pa`, `pb`).
+    // Review of D-SO-5, H1 and M2: batches whose hits have ids that lead NCBI's lookup elsewhere.
+    // Two databases with parsed Seq-ids whose second sequence also holds the first's `gi|7001`
+    // (`pa`, `pb`).
     let a = random_letters(7, 600);
     let b = random_letters(11, 600);
     let parsed_db = |name: &str, defline: &str, letters: &str| {
@@ -688,9 +688,8 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
     let second = mix2.find("\n>").unwrap() + 1;
     // H1: the batches of `qa` and `qb` report `pa` and `pb`, then the batch of the record whose
     // subject's lookup stops NCBI's prefetch (a list of version 5 databases with and without the
-    // accession table, `multidb`): NCBI's error after the reports of the three batches before, in
-    // both paths (the held path's walks of the batches before had read the stop's record of all
-    // of them, and refused `pa` for the load of `pb` of the batch after).
+    // accession table, `multidb`; NCBI: "DB contains no accession info.", exit status 2). LOSAT
+    // looks no id up and writes the reports of all four batches, in both paths.
     let stop = dir.join("stop.fna");
     std::fs::write(
         &stop,
@@ -716,20 +715,38 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
                 ("BLASTDB", "tests/seqdb/taxdb/bad_magic"),
             ],
         );
-        assert_eq!(output.status.code(), Some(2), "outfmt {outfmt}");
+        assert_eq!(output.status.code(), Some(0), "outfmt {outfmt}");
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(stdout.contains("qa") && stdout.contains("qb"), "{stdout}");
-        assert_eq!(
-            other_lines(&output.stderr).last().map(String::as_str),
-            Some("LOSAT database error: DB contains no accession info."),
-            "outfmt {outfmt}"
-        );
+        // The first query has the letters of `lddn` and `ldan`, the last those of `ldrn` and of the
+        // first record of `ldpn`.
+        let shown = if outfmt == "6" {
+            [
+                "qa\tXA_000001.1\t100.000\t",
+                "qb\tXB_000001.1\t100.000\t",
+                "mix2_u\tNM_000002.1\t100.000\t",
+                "mix2_u\tloadord\t100.000\t",
+                "ENST00000320868.9\tNM_000001.1\t100.000\t",
+                "ENST00000320868.9\tNM_000002.1\t100.000\t",
+            ]
+        } else {
+            [
+                "\n>XA_000001.1 seq A\n",
+                "\n>XB_000001.1 seq B\n",
+                "\n>NM_000002.1 loadord the accession of ldp",
+                "\n>loadord the unparsed hit at OID 0\n",
+                "\n>NM_000001.1 loadord an accession of packed number 1",
+                "\n>NM_000002.1 loadord packed number 2\n",
+            ]
+        };
+        for shown in shown {
+            assert!(stdout.contains(shown), "{shown}: {stdout}");
+        }
+        let stderr = other_lines(&output.stderr).join("\n");
+        assert!(!stderr.contains("accession info"), "{stderr}");
     }
-    // M2 and L6: rule 3 in a later batch. The batch of `qab` reports both, then the batch of `qa`
-    // reports `pa`, whose Seq-align id `gi|7001` the load of `pb` registered last in the batch
-    // before (its walk's order, review 2 of line DBID hr2b, M-2): NCBI writes `pb`'s letters for it
-    // (7.538 % identity; NCBI BLAST+ 2.17.0's bytes, line DBID hr3c4), as LOSAT now does; dev
-    // refused it after the first batch's report.
+    // M2 and L6: the batch of `qab` reports both, then the batch of `qa` reports `pa`, whose
+    // Seq-align id `gi|7001` the load of `pb` registered last in the batch before: NCBI writes
+    // `pb`'s letters for it (7.538 % identity); LOSAT writes `pa`'s own, which are the query's.
     let rule3 = dir.join("rule3.fna");
     std::fs::write(
         &rule3,
@@ -748,7 +765,7 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         String::from_utf8_lossy(&output.stdout),
         "qab\tXB_000001.1\t100.000\t200\t0\t0\t601\t1200\t1\t600\t3.89e-141\t484\n\
          qab\tXA_000001.1\t100.000\t199\t0\t0\t599\t3\t599\t3\t5.36e-141\t484\n\
-         qa\tXA_000001.1\t7.538\t199\t184\t0\t599\t3\t599\t3\t2.59e-141\t484\n"
+         qa\tXA_000001.1\t100.000\t199\t0\t0\t599\t3\t599\t3\t2.59e-141\t484\n"
     );
     let stderr = other_lines(&output.stderr);
     assert!(

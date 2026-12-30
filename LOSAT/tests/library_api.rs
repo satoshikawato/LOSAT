@@ -7872,7 +7872,21 @@ impl<'a> NcbiTable<'a> {
     /// The names (`sseqid`) of the database sequences whose HSPs are in the table's row `shown`:
     /// the bit scores of NCBI's `-outfmt 6` for them add up to the row's Total Score.
     fn sequences(&self, shown: &str) -> &'static [&'static str] {
-        let (kind, program) = self.name.split_once('.').unwrap();
+        let (kind, _) = self.name.split_once('.').unwrap();
+        if self.program == Program::Tblastx {
+            // Each hit is its own record, in a row of its own.
+            return match shown {
+                "AF000040.1" => &["gb|AF000040.1|"],
+                "AF000040" => &["gb|AF000040|"],
+                "JHT00001" => &["gb|JHT00001|"],
+                "JHT00001.1" => &["gb|JHT00001.1|"],
+                "JHT00001.2" => &["gb|JHT00001.2|"],
+                "JHT00002.1" => &["gb|JHT00002.1|"],
+                "1ABC_A" => &["pdb|1ABC|A"],
+                "1ABC" => &["pdb|1ABC|"],
+                _ => panic!("{}: {shown}", self.name),
+            };
+        }
         match (kind, shown) {
             ("joined", "AF000040.1") => &["gb|AF000040.1|", "gb|AF000040|"],
             ("joined", "DDD00004") => &["gb|DDD00004|", "gb|DDD00004.1|"],
@@ -7882,8 +7896,6 @@ impl<'a> NcbiTable<'a> {
             // The second record's Seq-align id is gb|JHT00001|, which matches the ids of both
             // others, whose versions differ; NCBI's lookup of it finds the first record.
             ("so", "JHT00001.1") => &["gb|JHT00001.1|"; 2],
-            ("hs", "JHT00001.1") if program == "tblastx" => &["gb|JHT00001.1|"; 2],
-            ("hs", "JHT00001.2") if program == "tblastx" => &["gb|JHT00001.2|"],
             ("hs" | "hs3", "JHT00001.1") => &["gb|JHT00001.1|", "gb|JHT00001.1|", "gb|JHT00001.2|"],
             _ => panic!("{}: {shown}", self.name),
         }
@@ -7896,9 +7908,7 @@ impl<'a> NcbiTable<'a> {
     /// HSP is in which row.
     fn first_rows(&self) -> Option<[usize; 3]> {
         match self.name.split_once('.').unwrap() {
-            // The HSPs of the first two are in both rows, those of the third in the first row: the
-            // second row is no sequence's.
-            ("hs3-3", "tblastx") => Some([0, 0, 0]),
+            (_, "tblastx") => None,
             // One row: the sort leaves the HSPs' order.
             ("hs3-3", "blastn") => Some([0, 0, 0]),
             ("hs3-3", _) => Some([1, 1, 0]),
@@ -7929,6 +7939,9 @@ impl<'a> NcbiTable<'a> {
 
     /// Words of the refusal of the search's own `-outfmt 0`, if LOSAT refuses it.
     fn refusal(&self) -> Option<&'static str> {
+        if self.program == Program::Tblastx {
+            return None;
+        }
         match self.name.split_once('.').unwrap().0 {
             // Copies of one record, or neighbours that the sort makes: one hit, as NCBI shows it.
             "so" | "m2" | "hs" => None,
@@ -7954,7 +7967,8 @@ impl<'a> NcbiTable<'a> {
 /// asked or not). A call whose own format is 0, which writes the names and the letters of the
 /// sequences, writes NCBI's table where they are copies or the sort makes them neighbours; it is
 /// refused as without the rows where they follow each other in the search's order and are not
-/// copies, and where the sort joins an id that NCBI finds no Bioseq for.
+/// copies, and where the sort joins an id that NCBI finds no Bioseq for. TBLASTX has a row for
+/// each of the sequences, its own, and refuses none of these calls.
 #[test]
 fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
     let tables = engine_tests("fixtures/db_search/joined_rows.ncbi.txt");
@@ -8044,7 +8058,7 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
                 }
                 Ok::<_, Error>(found)
             };
-        if context.starts_with("kb12i.") {
+        if context.starts_with("kb12i.") && table.program != Program::Tblastx {
             // The batches write outfmt 6, whose `saccver` NCBI stops at for the id that it finds
             // no Bioseq for: refused, whether or not the call asks for the rows.
             let refusal = batches(false).expect_err(context);

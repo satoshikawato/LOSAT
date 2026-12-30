@@ -1338,6 +1338,9 @@ fn tblastx_writes_a_subject_that_repeats_the_query_as_a_sequence_of_its_own() {
 /// NCBI's scope finds by that id, those of `pdb|1ABC|` in their own record (letters, identities and,
 /// in TBLASTX, the frames of its minus strand, counted from the end of a length of its own).
 /// `tests/fixtures/outfmt16/pd_join_*`: NCBI BLAST+ 2.17.0, two runs identical (line WQA, 2026-12-29).
+/// TBLASTX writes each subject as a `Hit` of its own with its own title and letters:
+/// `pd_join_tblastx_*` are NCBI's reports of the same records with ids that do not match (line
+/// RG-ID, 2026-12-31), the ids then put back.
 #[test]
 fn each_hsp_of_subjects_joined_in_one_hit_is_read_by_its_own_id() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -593,7 +593,29 @@ fn the_score_bounds_are_those_of_every_single_score() {
             cells[place] = kept;
         }
         assert_eq!(row_maximum(&bytes(&vec![-1; alphabet as usize])), 0);
+        // Of two such scores the lower one, not the first.
+        (cells[3], cells[40]) = (LOWEST_SCORE - 1, LOWEST_SCORE - 2);
+        assert_eq!(score_below_limit(&bytes(&cells)), Some(LOWEST_SCORE - 2));
     }
+}
+
+/// A volume of more rows than one read of the file takes (8,192), with a score below the limit in
+/// its first and its last row: the lowest score is that of all reads, and the sums go on.
+#[test]
+fn the_score_bounds_cover_every_read_of_the_file() {
+    let dir = scratch("bounds-reads");
+    let base = write_volume(&dir, 28, AUX);
+    const ROWS: usize = 8196;
+    let mut scores = vec![1i32; ROWS * 28];
+    scores[0] = LOWEST_SCORE - 2;
+    scores[ROWS * 28 - 1] = LOWEST_SCORE - 1;
+    let header = [RPS_MAGIC_NUM_28, 2, 0, 4, ROWS as i32];
+    let rps = [words(&header), words(&scores)].concat();
+    std::fs::write(base.with_extension("rps"), rps).unwrap();
+    let files = RpsVolumeFiles::open(&base, &[3, ROWS as u32 - 5]).unwrap();
+    let (bounds, too_low) = files.profile_score_bounds(&base).unwrap();
+    assert_eq!(bounds, vec![4, ROWS as i64 - 4]);
+    assert_eq!(too_low, Some(LOWEST_SCORE - 2));
 }
 
 #[test]

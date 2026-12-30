@@ -851,8 +851,8 @@ fn score_of(cell: &[u8]) -> i32 {
     i32::from_le_bytes([cell[0], cell[1], cell[2], cell[3]])
 }
 
-/// The largest score of a row, or 0. Four lanes: fewer instructions than one maximum of all cells,
-/// which `RpsVolumeFiles::profile_score_bounds` spends on every row of the volume.
+/// The largest score of a row, or 0. `RpsVolumeFiles::profile_score_bounds` spends it on every row of
+/// the volume: for a row of 28 scores four lanes take fewer instructions than one maximum of all.
 fn row_maximum(row: &[u8]) -> i32 {
     let mut lanes = [0i32; 4];
     let mut groups = row.chunks_exact(16);
@@ -865,9 +865,9 @@ fn row_maximum(row: &[u8]) -> i32 {
     lanes.into_iter().chain(rest).fold(0, i32::max)
 }
 
-/// The lowest value of each of the 32 places that a 16-bit half can have in a group of 16 scores.
-/// Not inlined: the caller reads only the upper halves, and a loop compiled for those alone takes four
-/// times the instructions.
+/// The lowest value, or 0, of each of the 32 places that a 16-bit half can have in a group of 16
+/// scores. Not inlined: the caller reads only the upper halves, and a loop compiled for those alone
+/// takes about five times the instructions.
 #[inline(never)]
 fn lowest_halves(groups: &[[u8; 64]]) -> [i16; 32] {
     let mut lanes = [0i16; 32];
@@ -880,7 +880,8 @@ fn lowest_halves(groups: &[[u8; 64]]) -> [i16; 32] {
 }
 
 /// The lowest of `scores` where it lies below `LOWEST_SCORE`. The upper halves of the scores are
-/// looked at first: only a half as low as the limit's asks for the scores themselves.
+/// looked at first, but for the last fewer than 16 scores: only a half as low as the limit's asks for
+/// all scores themselves.
 fn score_below_limit(scores: &[u8]) -> Option<i32> {
     let (groups, rest) = scores.as_chunks::<64>();
     let halves = lowest_halves(groups);

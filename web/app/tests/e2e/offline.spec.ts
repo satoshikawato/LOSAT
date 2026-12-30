@@ -28,7 +28,7 @@ import { arrives, navigate, reload } from './support/navigate';
 import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, releaseOf, update, workers } from './support/offline';
 import { reportProcessors } from './support/processors';
 import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
-import { openProfile, test as base } from './support/profile';
+import { openProfile, removeProfile, test as base } from './support/profile';
 import { buildNextRelease, buildWithoutRelease, buildWithOtherHeaders, DeployedSite, DIST, releaseIn } from './support/site';
 import { standInWakeLock, withStepTime } from './support/test';
 
@@ -52,9 +52,8 @@ const test = base.extend<{ site: DeployedSite; folder: string }, { next: string 
   context: async ({ profile, browserName }, use) => {
     await use(await standIn(profile.context, browserName));
     await profile.context.close();
-    // One or two releases, each with the engine unpacked. Windows deletes no file that a process of the browser still has
-    // open for a moment after the context has closed.
-    rmSync(profile.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // One or two releases, each with the engine unpacked.
+    removeProfile(profile.dir);
   },
   // Beside the empty tab that the browser starts with: it stays open when a test closes the tabs of the site.
   page: async ({ context }, use) => use(await context.newPage()),

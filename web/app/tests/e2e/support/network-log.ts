@@ -31,9 +31,9 @@ import { E2E_ORIGIN } from './origin';
 
 /**
  * The tunnels that a browser opens for itself, by Playwright project: Microsoft Edge asks its maker's services whatever
- * the page is. In the platform run of 2026-12-30 the proxy saw 620 of them, and neither the events nor the reports of the
- * site's policy, which see what a page or a worker of the site asks, saw one. Only the proxy leaves them out: a request of
- * the site to the same host is still wrong by the two other sources.
+ * the page is. In the platform run of 2026-12-30 the proxy reported 336 of them, and neither the events nor the reports of
+ * the site's policy, which see what a page or a worker of the site asks, reported one. Only the proxy leaves them out: a
+ * request of the site to the same host is still reported by one of the two other sources.
  */
 export const BROWSERS_OWN: Readonly<Record<string, readonly string[]>> = {
   msedge: ['edge.microsoft.com:443', 'www.bing.com:443'],

@@ -367,8 +367,8 @@ for (const place of ['Download All', 'Outputs'] as const) {
     await expect(madeNotice(page)).toHaveAttribute('data-made', /^(ready|failed)$/, { timeout: 120_000 });
     const ids =
       place === 'Download All'
-        ? { button: 'results-download-all', key: 'Enter', step: 'Tab', next: 'development-build' }
-        : { button: 'export-output', key: 'Space', step: 'Shift+Tab', next: 'outputs-subject-download' };
+        ? { button: 'results-download-all', key: 'Enter', step: tabForward, way: 'Tab', next: 'development-build' }
+        : { button: 'export-output', key: 'Space', step: tabBack, way: 'Shift+Tab', next: 'outputs-subject-download' };
     const button = page.getByTestId(ids.button);
     // outfmt 5, which the run did not store: made from its archive.
     const make = async () => {
@@ -393,8 +393,8 @@ for (const place of ['Download All', 'Outputs'] as const) {
     await page.keyboard.press(ids.key);
     await expect(progress).toHaveCount(0);
     expect.soft(await focused(page), `Cancel pressed (${ids.key})`).toBe(ids.button);
-    await page.keyboard.press(ids.step);
-    expect.soft(await focused(page), `${ids.step} after Cancel pressed`).toBe(ids.next);
+    await ids.step(page);
+    expect.soft(await focused(page), `${ids.way} after Cancel pressed`).toBe(ids.next);
 
     // The output is made with the focus on its Cancel: it is saved, and the line leaves.
     await make();
@@ -405,8 +405,8 @@ for (const place of ['Download All', 'Outputs'] as const) {
     await saved;
     await expect(progress).toHaveCount(0);
     expect.soft(await focused(page), 'the output made').toBe(ids.button);
-    await page.keyboard.press(ids.step);
-    expect.soft(await focused(page), `${ids.step} after the output made`).toBe(ids.next);
+    await ids.step(page);
+    expect.soft(await focused(page), `${ids.way} after the output made`).toBe(ids.next);
   });
 }
 

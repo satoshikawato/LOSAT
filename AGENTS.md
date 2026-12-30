@@ -153,15 +153,11 @@ authoritative, current guidance for agent behavior in LOSAT.
      arithmetic that overflows NCBI's signed `int` (a hit, site or motif at 2^31,
      an XML coordinate of -2^31, protein and nucleotide queries alike) is computed
      as its mathematical value, NCBI's later conversions kept (version 1.26).
-     Deterministic NCBI
-     results, even wrong-looking ones, are reproduced, not excepted; NCBI failures without a checkable valid result
-     are explicit rejections. So are the results of a database with parsed
-     Seq-ids that PD-LOSAT-NCBI-DEFECTS 1.10 lists, such as a reported sequence
-     that NCBI's lookup by id finds as another sequence and following hits whose
-     ids NCBI takes for one sequence. One NCBI failure without a checkable valid result is an
-     approved exception all the same, by the Owner's decision of 2026-11-21: TBLASTX's linking of a
-     query batch whose average query length is 0 against one subject, where NCBI's `Int4` sums
-     overflow and it crashes, adds them in 64 bits (PD-LOSAT-NCBI-DEFECTS exception 20, version
+     An NCBI failure without a checkable valid result is an explicit rejection. One such
+     failure is an approved exception all the same, by the Owner's decision of 2026-11-21:
+     TBLASTX's linking of a query batch whose average query length is 0 against one subject,
+     where NCBI's `Int4` sums overflow and it crashes, adds them in 64 bits
+     (PD-LOSAT-NCBI-DEFECTS exception 20, version
      1.68); so do the ungapped linking of TBLASTX, TBLASTN and BLASTX of a short query against a
      short subject, whose expected length of 0 or less gives NCBI the same big-gap cutoff
      (`INT_MIN + 1`) and crash, with one subject or several (version 1.99, the Owner's decisions
@@ -177,6 +173,25 @@ authoritative, current guidance for agent behavior in LOSAT.
      E-value and bit score, and data rows of one key, keep their input order, where NCBI's
      `std::sort` leaves an order of its own (Owner, 2026-11-20, PD-LOSAT-NCBI-DEFECTS 1.67); a
      NaN E-value or bit score sorts after every number of its key (Owner-delegated, 2026-11-20).
+   - NCBI's bugs need not be reproduced (Owner, 2026-10-10 on an overflow, 2026-12-30 for the
+     whole of LOSAT). A result of NCBI BLAST+ 2.17.0 is a bug when it is wrong for its input:
+     it shows values, title, id or letters of another sequence than the one aligned or asked
+     for; it contradicts itself (2 % identity beside an E-value of 1e-119) or NCBI's
+     documentation; it fails on sound input whose result can be computed; or it follows what
+     the user did not give (memory addresses, the order of loads, batch borders, cache sizes,
+     the number of threads).
+     LOSAT writes the right result there: a hit shows the title, id, letters, length and
+     identity of the sequence it is aligned to, a query its own, and two different sequences
+     are two hits. It ends with an error only where no right result can be told. The pull
+     request that makes such a difference records it (`PD-LOSAT-NCBI-DEFECTS.d/`), lists it in
+     the manual's differences page, and shows the bug: its cause in NCBI's source or the
+     contradiction in NCBI's output, which value is right, and how that was checked (for
+     example with NCBI's run of the same input with unique ids).
+     Not a bug, so still byte-identical: seeds, extension, cutoffs, limits, statistics, defined
+     tie orders, rounding and defined truncation, formats and their layout, copies of one
+     record in one hit, what an option is documented to do. A difference whose cause is not
+     known is a LOSAT defect, and NCBI's bytes stay the goal there. A copy of a bug that is
+     already in LOSAT needs no pull request of its own.
    - Damaged and hand-made input (Owner, 2026-12-29): two kinds of input need not match NCBI
      where LOSAT ends with an error and a nonzero exit code, where only the words or the order of
      messages differ, or where NCBI itself fails: a damaged file (cut short, or with bytes that its

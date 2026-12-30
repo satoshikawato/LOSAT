@@ -529,8 +529,8 @@ impl ResolvedMask {
     /// refused as `WordPastEnd` is. A range that ends past its chunk (`ChunkSide::End`) reads the
     /// sequence's own letters, but NCBI's gapped stage then starts past the chunk's end, where it
     /// gives rows or crashes. A range that starts before its chunk (`ChunkSide::Start`) reads the
-    /// sequence's own letters too, and NCBI gives its rows; the scans of LOSAT's BLASTN, BLASTP and
-    /// BLASTX would leave letters out there.
+    /// sequence's own letters too, and NCBI gives its rows; the scans of LOSAT's BLASTN and BLASTP
+    /// would leave letters out there.
     fn past_scan_refusal(
         &self,
         oid: u32,

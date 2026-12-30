@@ -62,7 +62,7 @@ A threaded search reserves room for up to 4 GiB of memory. This is an upper limi
 
 The table in [WebAssembly](performance.md#webassembly) times nine searches. Its WebAssembly runs were not made in a browser. They are runs of LOSAT v0.2.0's command-line program for several threads, compiled to WebAssembly, in Node.js. Native LOSAT is the ordinary `losat` program, compiled for the processor. WebAssembly reached 57% to 73% of native LOSAT's speed at 1 thread, except `megablast` at 31%. At 16 threads it reached 29% to 77%, except `tblastx` at 10%. It was faster than native BLAST+ 2.17.0 in 7 of the 9 searches at 1 thread and in 6 at 16.
 
-Since v0.2.0, three costs were found and removed. The first two were timed before and after the fix, with development builds in Node.js. For the third, only its share of the search before the fix was measured, with a development build of LOSAT's WebAssembly engine:
+Since v0.2.0, three costs were found and removed. The first two were timed before and after the fix, with development builds in Node.js. For the third, this page gives only its share of the search before the fix, measured with a development build of LOSAT's WebAssembly engine:
 
 - **Threads waiting for memory in `blastx`.** In threaded WebAssembly, all threads share one lock when asking for memory. Reusing two working areas per thread cut a 16-thread search of 100 genes against Swiss-Prot from 16.45 to 7.66 seconds.
 - **Extra memory reads in `megablast`.** With a large query batch, WebAssembly followed a chain of reads for each word instead of using native LOSAT's packed lookup table. Switching to the packed table cut a 16-thread search of bacterial draft contigs against one `ref_prok_rep_genomes` volume from 5.47 to 3.59 seconds.
@@ -70,7 +70,7 @@ Since v0.2.0, three costs were found and removed. The first two were timed befor
 
 To extend a hit with gaps, BLAST fills a matrix of scores. Vector instructions compute several cells of it at once ([Gapped alignment](why-faster.md#gapped-alignment-many-cells-per-instruction)). WebAssembly's compute 8 or 16 cells, and native LOSAT's compute 16 or 32 on processors that have AVX2. In a browser, the first search on a page runs while the browser is still optimizing the engine's code, so later searches of the same kind can be faster.
 
-No comparison of LOSAT in a browser with native LOSAT or with BLAST+ has been published yet. Also missing are the nine searches after the three fixes above, WebAssembly timings for `psiblast`, and a measurement of how much of the gap comes from the narrower vector instructions.
+No speed comparison of LOSAT in a browser with native LOSAT or with BLAST+ has been published yet. Also missing are timings of the nine searches after the three fixes above, WebAssembly timings for `psiblast`, and a measurement of how much of the gap comes from the narrower vector instructions.
 
 ## Limits
 

@@ -6733,7 +6733,6 @@ fn post_process_hits_and_write(
             write_start.elapsed().as_secs_f64()
         );
     }
-    crate::algorithm::blastn::x_tab_par::drop_lists(report.x_tab_pool, hit_lists);
     Ok(())
 }
 

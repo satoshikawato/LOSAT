@@ -1390,23 +1390,6 @@ fn write_lines_on_pool(
     lines.write_epilog(writer, warnings)
 }
 
-/// Drops the final hit lists of a call's reports, whose last reader was the call's last format, on
-/// `pool` (from `pool`; else on the calling thread): the lists of a batch of many queries are many
-/// small blocks, which one thread freed while the pool's others waited. No NCBI counterpart: it
-/// frees memory only (`BlastHSPResults` is freed on NCBI's one thread).
-pub(crate) fn drop_lists(pool: Option<&SearchPool<'_>>, hit_lists: Vec<Option<BlastnHitList>>) {
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    if let Some(pool) = pool {
-        pool.install(|| hit_lists.into_par_iter().for_each(drop));
-        return;
-    }
-    let _ = pool;
-    drop(hit_lists);
-}
-
 /// `f` of every item of `items` (pieces, queries, subjects), in order, on `pool`.
 fn map<T: Sync, R: Send>(
     pool: &SearchPool<'_>,

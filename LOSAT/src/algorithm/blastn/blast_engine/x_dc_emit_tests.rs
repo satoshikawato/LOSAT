@@ -187,8 +187,9 @@ fn assert_same_seeds(x: &Inputs<'_>, got: &[Seed], want: &[Seed], at: &str) {
 }
 
 /// The block scan of the strip `job` against the reference's: whole into a list (`Vec`'s
-/// `x_push_all`) and into a sink with `push` alone, then in pieces of each of `limits` seeds
-/// (LOSAT_X_SEEDPIECE's cut): each piece's seeds and its stop.
+/// `x_push_all`) and into a sink with `push` alone, then, with `limits`, in pieces of each of those
+/// numbers of seeds and of the first block's seeds and one less (so that a stop falls at the block's
+/// edge; LOSAT_X_SEEDPIECE's cut): each piece's seeds and its stop.
 fn check_strip(x: &Inputs<'_>, job: &StripJob, limits: &[usize], seen: &mut Seen, at: &str) {
     let disc = x.two_stage.disc().expect("a discontiguous table");
     let from = Resume::at(job.start);
@@ -214,7 +215,15 @@ fn check_strip(x: &Inputs<'_>, job: &StripJob, limits: &[usize], seen: &mut Seen
         .filter(|s| x.query_contexts[s.context as usize].len == disc.template_length)
         .count();
     let heads = x.two_stage.x_disc_chains(disc).0;
-    for &limit in limits {
+    let mut limits = limits.to_vec();
+    if let (false, Some(&first)) = (limits.is_empty(), blocks_of(&words).first()) {
+        if let Some(next) = words.get(first) {
+            let seeds = want.iter().filter(|s| (s.s as usize) < next.0).count();
+            limits.extend([seeds.saturating_sub(1), seeds]);
+            limits.retain(|&limit| limit > 0);
+        }
+    }
+    for limit in limits {
         let at = format!("{at} pieces of {limit}");
         let want_pieces = pieces_of(limit, job.start, |from, out| {
             scan_strip_disc_ref::<_, true>(x, disc, job, from, out)

@@ -122,7 +122,12 @@ fn dc_megablast_csr_scan_in_blocks() {
 // default (`strips > 0`), not with `=0`, and the same report.
 #[test]
 fn dc_megablast_chains_scan_in_blocks() {
-    let two_templates = ["-template_type", "coding_and_optimal"];
+    let two_templates = [
+        "-template_type",
+        "coding_and_optimal",
+        "-template_length",
+        "18",
+    ];
     let runs: [(&[&str], u32, &[(&str, &str)]); 6] = [
         (&[], 1, &[]),
         (&[], 4, &[]),

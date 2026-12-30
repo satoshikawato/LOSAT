@@ -764,6 +764,12 @@ export function runBlocks(run: SessionRun, position: number): readonly PlacedBlo
   ];
 }
 
+/** The blocks of a file after its manifest, in the file's order. */
+export const sessionBlocks = (manifest: SessionManifest): readonly PlacedBlock[] => [...sharedBlocks(manifest), ...manifest.runs.flatMap((run, k) => runBlocks(run, k + 1))];
+
+/** The bytes of these blocks: what a file holds before gzip, but for its manifest. */
+export const sessionBytes = (manifest: SessionManifest): number => sessionBlocks(manifest).reduce((sum, { length }) => sum + length, 0);
+
 /** The most bytes of a block that the writer asks for at once. */
 export const SESSION_READ_BYTES = 1024 * 1024;
 
@@ -787,7 +793,7 @@ export async function* writeSession(
   yield text.encode(`${SESSION_CONTAINER} ${SESSION_CONTAINER_VERSION}\n${MANIFEST_BLOCK} ${lists.length}\n`);
   yield lists;
   yield lineEnd;
-  for (const block of [...sharedBlocks(checked), ...checked.runs.flatMap((run, k) => runBlocks(run, k + 1))]) {
+  for (const block of sessionBlocks(checked)) {
     yield text.encode(`${block.name} ${block.length}\n`);
     for (let start = 0; start < block.length; start += SESSION_READ_BYTES) {
       const end = Math.min(block.length, start + SESSION_READ_BYTES);

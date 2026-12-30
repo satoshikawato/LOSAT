@@ -296,10 +296,10 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
 }
 
 /**
- * The runs of a session file, in its order; `newId` gives the IDs of the runs and of their groups. A run keeps its number,
+ * The runs of a session file, in its order, with the IDs `runIds`; `newId` gives those of their groups. A run keeps its number,
  * unless the session has a run of that number already (`taken`): it then gets the next one after all of both.
  */
-export function loadedRuns(parts: SessionParts, newId: () => string, taken: ReadonlySet<number> = new Set()): readonly SavedRun[] {
+export function loadedRuns(parts: SessionParts, runIds: readonly string[], newId: () => string, taken: ReadonlySet<number> = new Set()): readonly SavedRun[] {
   const { inputs, runs } = parts.manifest;
   const groups = new Map<number, string>();
   let last = [...taken, ...runs.map(({ number }) => number)].reduce((most, number) => Math.max(most, number), 0);
@@ -327,7 +327,7 @@ export function loadedRuns(parts: SessionParts, newId: () => string, taken: Read
     return Object.freeze({
       snapshot: Object.freeze({
         ...asItIs(run, SNAPSHOT_FIELDS),
-        runId: newId(),
+        runId: runIds[k]!,
         number: taken.has(run.number) ? ++last : run.number,
         query: inputOf(run, 'query'),
         subject: inputOf(run, 'subject'),

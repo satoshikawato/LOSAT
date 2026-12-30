@@ -117,6 +117,7 @@ import {
 } from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
+import type { SavedRun } from '../domain/saved-session-runs';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
@@ -221,7 +222,18 @@ export interface SearchRunView {
   /** How much came of the engine's files that the run waits for; none once it has them. */
   readonly engineDownload?: EngineDownloadProgress | undefined;
   readonly result?: ResultSetRef;
+  /** The session file that it was opened from. */
+  readonly opened?: OpenedFrom;
 }
+
+export interface OpenedFrom {
+  readonly name: string;
+  /** When the file was saved. */
+  readonly savedAt: number;
+}
+
+/** A run of a session file whose outputs the Data worker has taken (`Coordinator.addOpened`). */
+export type OpenedRun = Pick<SavedRun, 'snapshot' | 'record' | 'conffile'> & { readonly result: ResultSetRef };
 
 export interface ToolRunView {
   readonly snapshot: ToolRunSnapshot;
@@ -625,6 +637,42 @@ export class Coordinator {
   async enqueueToolAll(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to run.' };
     const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests, onQueued));
+    this.enqueueTurn = turn.then(() => undefined, () => undefined);
+    return turn;
+  }
+
+  /** What a session file holds of a completed search (`result` is there). */
+  async savedRun({ snapshot, record, result }: SearchRunView & { readonly result: ResultSetRef }): Promise<SavedRun> {
+    const { runId } = snapshot;
+    const conffile = this.conffiles.get(runId);
+    // Not the outfmt 0 text that the results screen has made for itself (`alignments`).
+    const made = [...this.made.values()].filter((job) => job.runId === runId && job.alignments === undefined && job.settled !== undefined && 'made' in job.settled);
+    return {
+      snapshot,
+      record,
+      result,
+      blocks: await this.deps.data.savedStreams(runId),
+      ...(conffile === undefined ? {} : { conffile: new Uint8Array(await conffile.arrayBuffer()) }),
+      madeOutputs: made.length,
+    };
+  }
+
+  /**
+   * Adds the runs of a session file after those of the session; `make` gets the numbers that are taken. It takes its turn
+   * with the enqueues, whose runs have their numbers before they are shown.
+   */
+  addOpened(make: (taken: ReadonlySet<number>) => readonly OpenedRun[], opened: OpenedFrom): Promise<readonly OpenedRun[]> {
+    const turn = this.enqueueTurn.then(() => {
+      const { runs } = this.state.get();
+      const added = make(new Set(runs.map(({ snapshot }) => snapshot.number)));
+      for (const { snapshot, conffile } of added) {
+        this.nextNumber = Math.max(this.nextNumber, snapshot.number + 1);
+        if (conffile !== undefined) this.conffiles.set(snapshot.runId, new Blob([conffile as BlobPart]));
+      }
+      this.setRuns([...runs, ...added.map(({ snapshot, record, result }): SearchRunView => ({ snapshot, status: 'completed', record, result, opened }))]);
+      void this.refreshStorage();
+      return added;
+    });
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }

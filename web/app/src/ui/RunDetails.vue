@@ -112,6 +112,10 @@ const inputs = computed(() => {
       <!-- A printed run is a command, not a search (line WQA's D20, 2026-11-23). -->
       <h3>{{ searched ? 'Search' : 'Command' }}</h3>
       <dl class="details-list" data-testid="run-snapshot">
+        <template v-if="run.opened">
+          <dt>Opened from</dt>
+          <dd data-testid="run-opened">{{ run.opened.name }}, saved {{ time(run.opened.savedAt) }}</dd>
+        </template>
         <dt>Run</dt>
         <dd>
           {{ snapshot.number }}<template v-if="snapshot.group">, group run {{ snapshot.group.position }} of {{ snapshot.group.size }}</template>
@@ -146,7 +150,8 @@ const inputs = computed(() => {
               v-if="snapshot.database.taxdb || snapshot.database.sqlite"
             >,
               {{ [snapshot.database.taxdb ? 'taxdb' : '', snapshot.database.sqlite ? 'taxonomy4blast.sqlite3' : ''].filter(Boolean).join(' + ') }}</template
-            ><template v-if="snapshot.database.madeBy !== undefined">, made by run {{ snapshot.database.madeBy }}</template>)
+            ><template v-if="snapshot.database.madeBy !== undefined">, made by run {{ snapshot.database.madeBy }}</template
+            ><template v-if="snapshot.database.notHeld">, not in the session file</template>)
             <template v-if="snapshot.database.filterFiles && snapshot.database.filterFiles.length > 0">
               <br />
               <span class="muted small" data-testid="run-database-filters">

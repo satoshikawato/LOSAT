@@ -3,7 +3,7 @@
 // together once, in the memory that it keeps; the runs' outputs go to the Data worker instead.
 import type { FastaReader, RecordIds, RecordKeys } from 'losat/domain';
 import type { InputSnapshot } from './run';
-import { runBlocks, sharedBlocks, SessionFileError, type PlacedBlock, type SessionManifest } from './saved-session';
+import { sessionBlocks, SessionFileError, type PlacedBlock, type SessionManifest } from './saved-session';
 
 const LF = 0x0a;
 
@@ -12,7 +12,7 @@ export type RecordPlaces = Pick<InputSnapshot, 'recordStarts' | 'recordEnds'>;
 
 /** The blocks of a file that the page keeps, in the file's order. */
 const keptBlocks = (manifest: SessionManifest): readonly PlacedBlock[] =>
-  [...sharedBlocks(manifest), ...manifest.runs.flatMap((run, k) => runBlocks(run, k + 1))].filter(({ block }) => block.kind !== 'stream');
+  sessionBlocks(manifest).filter(({ block }) => block.kind !== 'stream');
 
 /** The bytes of the page's memory that the file takes: its blocks, and for each table the ends of its IDs. */
 export const memoryOf = (manifest: SessionManifest): number =>

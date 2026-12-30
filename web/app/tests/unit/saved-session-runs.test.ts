@@ -45,7 +45,7 @@ async function* pieces(file: Uint8Array): AsyncGenerator<Uint8Array> {
 async function open(file: Uint8Array, over: Partial<SessionSink> = {}, taken?: ReadonlySet<number>): Promise<readonly SavedRun[]> {
   const parts = await openSession(pieces(file), { ...sink, ...over });
   let id = 0;
-  return loadedRuns(parts, () => `new-${++id}`, taken);
+  return loadedRuns(parts, parts.manifest.runs.map(() => `new-${++id}`), () => `new-${++id}`, taken);
 }
 /** A run without what the file does not have of it. */
 function kept({ snapshot, record, result, blocks, conffile, madeOutputs }: SavedRun): unknown {

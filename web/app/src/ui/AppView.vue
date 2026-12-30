@@ -31,6 +31,7 @@ import type { MaskingDraft } from '../application/masking-draft';
 import type { ReleaseUpdates } from '../application/release';
 import type { ResultsBrowser } from '../application/results';
 import type { SearchSettingsFiles } from '../application/search-settings';
+import type { SessionFile } from '../application/session-file';
 import type { SelfTest } from '../application/self-test';
 import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
@@ -61,6 +62,7 @@ const props = defineProps<{
   coordinator: Coordinator;
   draft: SearchDraft;
   searchSettings: SearchSettingsFiles;
+  sessionFile: SessionFile;
   toolDraft: ToolDraft;
   maskingDraft: MaskingDraft;
   blastFormatterDraft: BlastFormatterDraft;
@@ -605,6 +607,7 @@ onUnmounted(() => {
         v-model:marks="marks"
         :coordinator="coordinator"
         :results="results"
+        :session="sessionFile"
         :files="files"
         :runs="state.runs"
         :counts="counts"

@@ -370,6 +370,29 @@ impl PrelimBatch<'_> {
         self.db_mask
             .is_some_and(|(_, mask)| mask.soft_ranges_go_back())
     }
+
+    /// The e-value of `hit` in the preliminary stage: of its score, with the Karlin block and the
+    /// effective search space of its context. The one formula of the reap of the subject's list and
+    /// of an ungapped search's finish, which computes it again only for a score that the
+    /// re-evaluation changed (`ungapped_subject_stage`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:885-888 and 1521-1526
+    #[inline]
+    pub(super) fn evalue_of(&self, hit: &PrelimHit) -> f64 {
+        let context_idx = hit.context_idx as usize;
+        let eff_searchsp = self
+            .query_eff_searchsp
+            .get(context_idx)
+            .copied()
+            .unwrap_or(0);
+        calculate_blastn_context_statistics(
+            hit.prelim_score,
+            &self.search_karlin_ref[context_idx].gapped,
+            eff_searchsp,
+            self.round_down_evalue_score,
+        )
+        .1
+    }
 }
 
 impl<'a> ScanBatch<'a> {
@@ -2204,32 +2227,15 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:885-888,897-899
 /// (`s_BlastSearchEngineCore`) and :654,662-664 (`s_Blast_HSPListReapByPrelimEvalue`, :642-674)
 pub(super) fn reap_prelim(batch: &PrelimBatch<'_>, combined_prelim_hits: &mut Vec<PrelimHit>) {
-    let &PrelimBatch {
-        query_eff_searchsp,
-        search_karlin_ref,
-        round_down_evalue_score,
-        prelim_reap,
-        ..
-    } = batch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:885-899
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:642-671
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:868,933
     // This reap happens after preliminary gapped (or ungapped) scoring and before the
     // traceback (or the ungapped re-evaluation), so low preliminary scores cannot survive
     // solely because a later stage finds a high-scoring alignment.
-    prelim_reap.reap(combined_prelim_hits, |prelim| {
-        let eff_searchsp = query_eff_searchsp
-            .get(prelim.context_idx as usize)
-            .copied()
-            .unwrap_or(0);
-        calculate_blastn_context_statistics(
-            prelim.prelim_score,
-            &search_karlin_ref[prelim.context_idx as usize].gapped,
-            eff_searchsp,
-            round_down_evalue_score,
-        )
-        .1
-    });
+    batch
+        .prelim_reap
+        .reap(combined_prelim_hits, |prelim| batch.evalue_of(prelim));
 }
 
 /// The finish of an ungapped (`-ungapped`) search's subject list in the preliminary stage (the
@@ -2251,10 +2257,7 @@ pub(super) fn finish_ungapped_prelim(
         encoded_query_concat_nomask,
         score_matrix,
         percent_identity,
-        search_karlin_ref,
-        round_down_evalue_score,
         prelim_reap,
-        query_eff_searchsp,
         cutoff_scores,
         ..
     } = batch;
@@ -2289,19 +2292,7 @@ pub(super) fn finish_ungapped_prelim(
             score_matrix,
             cutoff_scores,
             percent_identity,
-            |prelim| {
-                let eff_searchsp = query_eff_searchsp
-                    .get(prelim.context_idx as usize)
-                    .copied()
-                    .unwrap_or(0);
-                calculate_blastn_context_statistics(
-                    prelim.prelim_score,
-                    &search_karlin_ref[prelim.context_idx as usize].gapped,
-                    eff_searchsp,
-                    round_down_evalue_score,
-                )
-                .1
-            },
+            |prelim| batch.evalue_of(prelim),
             prelim_reap,
         );
     }

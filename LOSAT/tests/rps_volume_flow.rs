@@ -2,8 +2,8 @@
 //! (its CDD domain search) write the same report, messages and exit status with the units of all
 //! volumes in one flow (`rps_search/engine/volume_flow.rs`, the default) as with
 //! `LOSAT_X_RPSVOLFLOW=0`, one volume at a time, on 1, 2 and 16 threads: on a database of three
-//! volumes, on one of five, and where a later volume's files fail or are refused, which ends the
-//! run although the volume may open before the volumes before it are searched.
+//! volumes, on one of five, and where a later volume's files or table fail or are refused, which
+//! ends the run although the volume may open before the volumes before it are searched.
 
 use std::fs;
 use std::io::Read;
@@ -36,9 +36,9 @@ impl Databases {
         let rps = tests_dir().join("db_search/rps");
         for entry in fs::read_dir(&rps).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
-            let plain = name.strip_suffix(".gz").filter(|plain| {
-                plain.starts_with("rps_mini3v.") || plain.starts_with("rps_cdd.")
-            });
+            let plain = name
+                .strip_suffix(".gz")
+                .filter(|plain| plain.starts_with("rps_mini3v.") || plain.starts_with("rps_cdd."));
             if let Some(plain) = plain {
                 let mut bytes = Vec::new();
                 flate2::read::GzDecoder::new(fs::File::open(rps.join(&name)).unwrap())
@@ -75,6 +75,27 @@ impl Databases {
         let other = text.replacen("\n11\n1\n", "\n10\n1\n", 1);
         assert_ne!(text, other, "{name} has the gap costs 11 and 1");
         fs::write(&path, other).unwrap();
+        self
+    }
+
+    /// The `.loo` file `name` with every hit that a cell of the table holds itself (a word of 1 to
+    /// 3 hits) in a row that no profile has.
+    fn with_bad_cells(self, name: &str) -> Self {
+        let path = self.0.join(name);
+        let mut table = fs::read(&path).unwrap();
+        let mut bad = 0;
+        // (The cells follow a header of 40 bytes: a count and three numbers each.)
+        for cell in table[40..].chunks_exact_mut(16).take(1 << 15) {
+            let count = i32::from_le_bytes(cell[..4].try_into().unwrap());
+            if (1..=3).contains(&count) {
+                for hit in cell[4..].chunks_exact_mut(4).take(count as usize) {
+                    hit.copy_from_slice(&1_000_000i32.to_le_bytes());
+                }
+                bad += 1;
+            }
+        }
+        assert!(bad > 0, "{name} has a word of 1 to 3 hits");
+        fs::write(&path, table).unwrap();
         self
     }
 
@@ -141,6 +162,9 @@ const RPSTBLASTN: &str = "rpstblastn -query {TESTS}/fasta/rps/tkcut570.fna -eval
 const DELTABLAST: &str = "deltablast -db {TESTS}/db_search/delta/dbs \
                           -query {TESTS}/fasta/rps/q40.faa -evalue 10 -rpsdb";
 
+/// LOSAT's refusal of a domain database of several volumes (`delta_hooks.rs`).
+const SEVERAL_VOLUMES: &str = "a domain database of several volumes is not supported";
+
 #[test]
 fn reports_are_the_same_over_the_volumes_of_a_database() {
     let databases = Databases::new("reports");
@@ -156,8 +180,12 @@ fn reports_are_the_same_over_the_volumes_of_a_database() {
             }
         }
         let run = databases.check(&format!("{DELTABLAST} {database}"));
-        assert_eq!(run.status, Some(0), "{database}: {}", run.messages);
+        assert_ne!(run.status, Some(0), "{database}");
+        assert!(run.messages.contains(SEVERAL_VOLUMES), "{}", run.messages);
     }
+    let run = databases.check(&format!("{DELTABLAST} deltatest"));
+    assert_eq!(run.status, Some(0), "{}", run.messages);
+    assert!(!run.report.is_empty(), "an empty report");
 }
 
 #[test]
@@ -183,4 +211,31 @@ fn a_later_volume_with_other_gap_costs_is_refused_as_one_volume_at_a_time() {
         assert!(run.messages.contains("gap costs"), "{}", run.messages);
     }
     databases.check(&format!("{DELTABLAST} rps_mini3v"));
+}
+
+// A hit outside the rows is met in the scan of a volume that may be searched ahead: its refusal
+// comes at the volume's place among the volumes' errors.
+#[test]
+fn a_volume_with_bad_cells_is_refused_in_its_place() {
+    const REFUSAL: &str = "names a position outside the profiles' rows";
+    let last = Databases::new("last_cells").with_bad_cells("rps_mini3v.02.loo");
+    let after_error = Databases::new("cells_after")
+        .without("rps_mini3v.01.freq")
+        .with_bad_cells("rps_mini3v.02.loo");
+    let before_error = Databases::new("cells_before")
+        .with_bad_cells("rps_mini3v.01.loo")
+        .without("rps_mini3v.02.freq");
+    for search in [RPSBLAST, RPSTBLASTN] {
+        let search = format!("{search} -db rps_mini3v");
+        for databases in [&last, &before_error] {
+            let run = databases.check(&search);
+            assert_eq!(run.status, Some(1), "{search}: {}", run.messages);
+            assert!(run.messages.contains(REFUSAL), "{}", run.messages);
+        }
+        let run = after_error.check(&search);
+        assert_ne!(run.status, Some(0), "{search}");
+        assert!(run.messages.contains("rps_mini3v.01"), "{}", run.messages);
+        assert!(!run.messages.contains(REFUSAL), "{}", run.messages);
+    }
+    last.check(&format!("{DELTABLAST} rps_mini3v"));
 }

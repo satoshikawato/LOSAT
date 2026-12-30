@@ -1,6 +1,6 @@
 [package]
 name = "losat"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.92"
 autotests = false
@@ -230,9 +230,14 @@ opt-level = 3
 # .github/workflows/ci.yml and platform-checks.yml): the tests ran 5 % faster than at
 # level 1. Line tables only: they cut the build by a fifth, and with full debug
 # information the wasm32 test binary passed the 1 GiB that Node compiles (#2285).
+# No LTO within the crate and 64 codegen units: at opt-level 3 the rustc of the unit tests took
+# 18.3 GB, more than GitHub's Linux runner has (16 GB); now 16.3 GB, still about all of it, with
+# 29 % less CPU time (2026-12-30).
 [profile.test]
 opt-level = 1
 debug = "line-tables-only"
+lto = "off"
+codegen-units = 64
 
 # Lint levels of every target of the package (lib, bins, tests, examples).
 # A lint is allowed here only with a reason. A single place that keeps a lint's shape on purpose

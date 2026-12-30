@@ -645,6 +645,33 @@ fn a_query_split_merges_hsps_across_the_split_on_either_strand() {
     assert_eq!(combined.len(), 2);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2757-2766,2890-2910
+#[test]
+fn a_merge_that_leaves_nothing_of_the_second_list_sorts_the_first() {
+    let split = HspListSplit::Subject { offset: 5_000 };
+    let order = |hsps: &[PrelimHit]| -> Vec<(i32, usize)> {
+        hsps.iter().map(|h| (h.prelim_score, h.prelim_ss)).collect()
+    };
+    // The HSP across the split point goes to the front for the merge, before a better one.
+    let mut combined = vec![
+        prelim_hit(0, 1, 0, 900, 100, 1_000, 900),
+        prelim_hit(0, 1, 0, 200, 4_880, 5_080, 200),
+    ];
+    let incoming = vec![prelim_hit(0, 1, 120, 300, 5_000, 5_180, 180)];
+    let left = merge_prelim_hit_lists(&mut combined, incoming, split, 100, true).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(order(&combined), [(900, 100), (300, 4_880)]);
+    // The merge raises the score of the second of two HSPs in the strip above the first's.
+    let mut combined = vec![
+        prelim_hit(0, 1, 2_000, 2_250, 4_840, 5_090, 250),
+        prelim_hit(0, 1, 0, 200, 4_880, 5_080, 200),
+    ];
+    let incoming = vec![prelim_hit(0, 1, 120, 300, 5_000, 5_180, 180)];
+    let left = merge_prelim_hit_lists(&mut combined, incoming, split, 100, true).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(order(&combined), [(300, 4_880), (250, 4_840)]);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1526,2991-2995
 // PD-LOSAT-NCBI-DEFECTS 1.21 / 1.122 (rule 3): merging two HSPs whose density-scaled score leaves
 // `Int4` must return `ChunkMergeUndefined` (and a typed `ShortChunkSeedRefusal` naming the OID in

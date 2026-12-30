@@ -109,7 +109,7 @@ describe('makeblastdb domain helpers', () => {
       const result = await engine.runTool(argv);
       return { status: result.status, text: await result.stdout.text() };
     };
-    expect(await printed(['makeblastdb', '-help', '-version'])).toEqual({ status: 0, text: expect.stringMatching(/^makeblastdb: 0\.2\.0 /) });
+    expect(await printed(['makeblastdb', '-help', '-version'])).toEqual({ status: 0, text: expect.stringMatching(/^makeblastdb: 0\.0\.0 /) });
     expect(await printed(['makeblastdb', '-help-full'])).toEqual({ status: 0, text: expect.stringMatching(/^USAGE\n/) });
     expect(await printed(['makeblastdb', '-help', '-xmlhelp'])).toEqual({ status: 0, text: expect.stringMatching(/^USAGE\n/) });
     expect(await printed(['makeblastdb', '-xmlhelp', '-help'])).toEqual({ status: 0, text: expect.stringMatching(/^<\?xml/) });

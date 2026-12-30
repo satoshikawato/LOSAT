@@ -3,19 +3,18 @@ use super::{
     args::ResolvedOptions,
     input::FastaRecord,
     kappa::KappaState,
-    parameters::{subject_parameters, subject_update, ContextParameters},
+    parameters::{subject_parameters, ContextParameters},
     preliminary::PreliminaryHsp,
     query_setup::PreparedQueryBatch,
     reader_batch::UnitPrep,
     results::{
-        prelim_hitlist_size, subject_besthit, CompoHeap, HeapEntry, HitList, Hsp, HspList,
-        HspStream,
+        prelim_hitlist_size, query_extent, subject_besthit, CompoHeap, HeapEntry, HitList, Hsp,
+        HspList, HspStream,
     },
     search::{search_core, PreliminarySink},
     split::QueryChunk,
     statistics::{
-        evaluate_gapped, identity_and_positive, normalize_scores, prelim_evalue, reap_final,
-        reap_preliminary,
+        evaluate_gapped, identity_and_positive, normalize_scores, reap_final, GappedBlocks,
     },
     subjects::Subjects,
 };
@@ -28,20 +27,6 @@ mod kappa_batch;
 #[cfg(feature = "parallel")]
 pub(crate) mod x_redo_board;
 use kappa_batch::KappaBatch;
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1763-1777
-/// The query offset, query end and context length of an HSP (`Blast_HSPQueryCoverageTest`):
-/// the offsets are in the residues of the HSP's query frame, whose length is the context's.
-fn query_extent(
-    hsp: &super::preliminary::PreliminaryHsp,
-    contexts: &[super::query_setup::QueryContext],
-) -> (i64, i64, i64) {
-    (
-        i64::from(hsp.q_start),
-        i64::from(hsp.q_end),
-        contexts[hsp.context].length as i64,
-    )
-}
-
 /// The stream of the preliminary stage of a batch or of a query chunk (`queries`: its query
 /// information), with the writer that the options choose: culling (`-culling_limit`), the best hit
 /// writer (`-best_hit_overhang` / `-best_hit_score_edge`, which exclude culling) or NCBI's
@@ -184,15 +169,6 @@ pub trait RuntimeObserver: super::results::ResultsObserver + Send {
         _oid: i64,
         _decision: i64,
         _heap: &CompoHeap,
-    ) {
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:757-764
-    fn link_setup(
-        &mut self,
-        _subject_length: i32,
-        _db_length: i64,
-        _state: crate::core::link_hsps::LinkCutoffs,
-        _link: &super::linking::LinkParameters,
     ) {
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
@@ -442,11 +418,8 @@ pub(crate) fn x_search_unit_in_pool<'a>(
     let mut observer = Noop;
     let mut pipeline = Runtime {
         observer: &mut observer,
-        ungapped_link_state: None,
         options,
         subjects,
-        x_cursor: subjects.x_cursor(),
-        x_residues: subjects.x_residue_pass(),
         #[cfg(feature = "parallel")]
         x_redo_board: super::search::x_bx_mem::redo_board(pool).cloned(),
         // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
@@ -478,11 +451,8 @@ pub(crate) fn search_internal_observed<'a>(
     let subjects = subjects.into();
     let mut pipeline = Runtime {
         observer,
-        ungapped_link_state: None,
         options,
         subjects,
-        x_cursor: subjects.x_cursor(),
-        x_residues: subjects.x_residue_pass(),
         #[cfg(feature = "parallel")]
         x_redo_board: None,
         // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
@@ -498,16 +468,9 @@ pub(crate) fn search_internal_observed<'a>(
     Ok(pipeline.output)
 }
 struct Runtime<'a> {
-    ungapped_link_state: Option<crate::core::link_hsps::LinkCutoffs>,
     observer: &'a mut dyn RuntimeObserver,
     options: &'a ResolvedOptions,
     subjects: Subjects<'a>,
-    /// The lengths that the sink reads of a database read in
-    /// blocks.
-    x_cursor: Option<super::x_db_stream::XCursor<'a>>,
-    /// The residues that the `-ungapped` sink reads of a database
-    /// read in blocks.
-    x_residues: Option<super::x_db_stream::XPass<'a>>,
     /// Run-scoped board of active composition-redo flows (`x_redo_board.rs`).
     #[cfg(feature = "parallel")]
     x_redo_board: Option<std::sync::Arc<x_redo_board::XRedoBoard>>,
@@ -518,254 +481,6 @@ struct Runtime<'a> {
     output: Vec<BatchResults>,
 }
 
-impl Runtime<'_> {
-    /// The length of subject `oid`, read in the sink's order (for a `-db`: from the
-    /// index, `x_db_stream::XCursor`).
-    fn subject_length(&mut self, oid: usize) -> Result<usize> {
-        match &mut self.x_cursor {
-            Some(cursor) => cursor.length(oid),
-            None => Ok(self.subjects.length(oid)),
-        }
-    }
-
-    /// `PreliminarySink::subject` for the statistics of each subject: the subject's own
-    /// parameters (`parameters::subject_update`, at the subject's length) in place of the
-    /// chunk's `params`.
-    #[cold]
-    #[inline(never)]
-    fn subject_own(
-        &mut self,
-        oid: usize,
-        input: &[PreliminaryHsp],
-        batch: &PreparedQueryBatch,
-        params: &[ContextParameters],
-        option_spaces: &[i64],
-    ) -> Result<()> {
-        let length = self.subject_length(oid)?;
-        let own = subject_update(
-            batch,
-            params,
-            self.options,
-            self.subjects.numbers()?,
-            length,
-            option_spaces,
-        )?;
-        self.subject_with(oid, input, batch, &own)
-    }
-
-    /// The body of `PreliminarySink::subject` with the parameters `params` of the subject.
-    fn subject_with(
-        &mut self,
-        oid: usize,
-        input: &[PreliminaryHsp],
-        batch: &PreparedQueryBatch,
-        params: &[ContextParameters],
-    ) -> Result<()> {
-        let mut hsps: Vec<_> = input
-            .iter()
-            .map(|h| Hsp {
-                hsp: h.clone(),
-                num: 0,
-                evalue: 0.0,
-                bit_score: 0.0,
-                identity: 0,
-                positive: 0,
-                edit_script: Vec::new(),
-                composition_method: 0,
-                query_left_out: 0,
-            })
-            .collect();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2538-2588
-        if self.options.subject_besthit && !hsps.is_empty() {
-            self.observer.hsps("SUBJECT_BEST_IN", oid, &hsps);
-            subject_besthit(&mut hsps);
-            self.observer.hsps("SUBJECT_BEST_OUT", oid, &hsps);
-        }
-
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-899
-        let input: Vec<_> = hsps.iter().map(|h| h.hsp.clone()).collect();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1490-1542
-        if !self.options.gapped {
-            // With the database read in blocks, the length from
-            // the index (`XCursor`), and the residues, which only `identity_and_positive` reads,
-            // only of a subject with HSPs, from the sink's own pass (`XPass`).
-            let x_length = if self.x_cursor.is_some() {
-                Some(self.subject_length(oid)?)
-            } else {
-                None
-            };
-            let encoded = match &mut self.x_residues {
-                Some(pass) if !input.is_empty() => pass.view(oid)?.encoded(oid),
-                Some(_) => std::borrow::Cow::Borrowed(&[][..]),
-                None => self.subjects.encoded(oid),
-            };
-            let subject_length = x_length.unwrap_or(encoded.len());
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-            if !input.is_empty() {
-                if let Some(link) = super::linking::link_parameters(self.options) {
-                    self.observer.link_run(subject_length as i32, false, &link);
-                }
-            }
-            let mut linked = super::statistics::evaluate_ungapped(
-                &input,
-                batch,
-                params,
-                self.options,
-                subject_length as i32,
-                self.ungapped_link_state,
-            )?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-            let reap_cutoff = prelim_evalue(self.options, batch.subject_option_spaces.is_some());
-            self.observer.reap("PRE_REAP_IN", oid, &linked, reap_cutoff);
-            reap_preliminary(&mut linked, reap_cutoff);
-            self.observer
-                .reap("PRE_REAP_OUT", oid, &linked, reap_cutoff);
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2736
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:776-790
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1448
-            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:74
-            // BLASTX has protein subjects: ambiguity rescoring is inactive. Every HSP's query and
-            // subject lengths are equal (`q_end - q_start`, NCBI's `Int4`), so its alignment length
-            // is that difference. BLASTX shows no `-perc_identity` (`CGenericSearchArgs`' default
-            // `show_perc_identity` false) and no minimal hit length (calloc's 0), so
-            // `Blast_HSPTest` (`core::blast_hits::hsp_test`) runs with both at 0: it deletes the
-            // HSPs of negative length that the one-hit word finder saves with `-window_size 0` and
-            // a low `-threshold` (aa_ungapped.c:1054,1083), whose identity loop does not run, here,
-            // after they took part in the first link and the reap above; it keeps those of length
-            // 0, which are linked again and reported.
-            let mut payloads: Vec<_> = linked
-                .hsps
-                .into_iter()
-                .filter_map(|h| {
-                    let align_length = h.hsp.q_end - h.hsp.q_start;
-                    let (identity, positive) = match u32::try_from(align_length) {
-                        Ok(length) => identity_and_positive(
-                            &super::kappa::RedoneHsp {
-                                hsp: h.hsp.clone(),
-                                edit_script: vec![crate::common::GapEditOp::Sub(length)],
-                                composition_method: 0,
-                                identity_matrix: None,
-                            },
-                            batch,
-                            &encoded,
-                            self.options.scoring,
-                        ),
-                        Err(_) => (0, 0),
-                    };
-                    if crate::core::blast_hits::hsp_test(
-                        identity as i64,
-                        i64::from(align_length),
-                        0.0,
-                        0,
-                    ) {
-                        return None;
-                    }
-                    Some(Hsp {
-                        hsp: h.hsp,
-                        num: h.num,
-                        evalue: h.evalue,
-                        bit_score: 0.0,
-                        identity,
-                        positive,
-                        edit_script: Vec::new(),
-                        composition_method: 0,
-                        query_left_out: 0,
-                    })
-                })
-                .collect();
-            payloads.sort_by(|a, b| super::preliminary::compare_score(&a.hsp, &b.hsp));
-            let input: Vec<_> = payloads.iter().map(|h| h.hsp.clone()).collect();
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-            if !input.is_empty() {
-                if let Some(link) = super::linking::link_parameters(self.options) {
-                    self.observer.link_run(subject_length as i32, false, &link);
-                }
-            }
-            let mut linked = super::statistics::evaluate_ungapped(
-                &input,
-                batch,
-                params,
-                self.options,
-                subject_length as i32,
-                self.ungapped_link_state,
-            )?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-            let reap_cutoff = prelim_evalue(self.options, batch.subject_option_spaces.is_some());
-            self.observer.reap("PRE_REAP_IN", oid, &linked, reap_cutoff);
-            reap_preliminary(&mut linked, reap_cutoff);
-            self.observer
-                .reap("PRE_REAP_OUT", oid, &linked, reap_cutoff);
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1521-1538
-            // An ungapped search removes the HSPs below the query coverage before the hit list
-            // receives the subject (a subject left without HSPs never reaches it); the
-            // traceback's reap then removes nothing, because NCBI never splits the query of an
-            // ungapped search (split_query_cxx.cpp:60-61, "No split for ungapped mode"), so
-            // both reaps read the same context lengths.
-            if self.options.query_cov_hsp_perc > 0.0 {
-                reap_by_query_coverage(&mut linked.hsps, self.options.query_cov_hsp_perc, |h| {
-                    query_extent(&h.hsp, &batch.contexts)
-                });
-            }
-            let hsps = linked
-                .hsps
-                .into_iter()
-                .map(|h| {
-                    let p = &params[h.hsp.context];
-                    let mut payload = payloads[h.source_index].clone();
-                    payload.bit_score = (h.hsp.score as f64 * p.ungapped.lambda
-                        - p.ungapped.k.glibc_ln())
-                        / std::f64::consts::LN_2;
-                    payload.hsp = h.hsp;
-                    payload.num = h.num;
-                    payload.evalue = h.evalue;
-                    payload
-                })
-                .collect();
-            self.chunk
-                .as_mut()
-                .expect("chunk stream")
-                .write_observed(oid, hsps, self.observer)?;
-            return Ok(());
-        }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-        let subject_length = self.subject_length(oid)? as i32;
-        if !input.is_empty() {
-            if let Some(link) = super::linking::link_parameters(self.options) {
-                self.observer.link_run(subject_length, true, &link);
-            }
-        }
-        let mut linked = evaluate_gapped(
-            &input,
-            batch,
-            params,
-            self.options,
-            subject_length,
-            self.db_length,
-            1.0,
-        )?;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-        let reap_cutoff = prelim_evalue(self.options, batch.subject_option_spaces.is_some());
-        self.observer.reap("PRE_REAP_IN", oid, &linked, reap_cutoff);
-        reap_preliminary(&mut linked, reap_cutoff);
-        self.observer
-            .reap("PRE_REAP_OUT", oid, &linked, reap_cutoff);
-        let hsps = linked
-            .hsps
-            .into_iter()
-            .map(|h| {
-                let mut payload = hsps[h.source_index].clone();
-                payload.num = h.num;
-                payload.evalue = h.evalue;
-                payload
-            })
-            .collect();
-        self.chunk
-            .as_mut()
-            .expect("chunk stream")
-            .write_observed(oid, hsps, self.observer)?;
-        Ok(())
-    }
-}
 impl PreliminarySink for Runtime<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:176-181,202-210
     fn unsearched_batch(
@@ -812,7 +527,7 @@ impl PreliminarySink for Runtime<'_> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:583-593
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1450-1458
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:541-555
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3916-3921
     fn containment(&mut self, h: &PreliminaryHsp, contained: bool) {
         self.observer.containment(h, contained);
@@ -836,46 +551,15 @@ impl PreliminarySink for Runtime<'_> {
         self.observer.numeric("PRE_ENDPOINT_OUT", 0, after);
         Ok(())
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1451-1455
-    // search::compute_subject has performed this exact preparation before
-    // WordFinder with worker-local state. Adopt it without recomputation,
-    // retaining serial observer and linking state in input OID order.
-    fn subject_start(
-        &mut self,
-        oid: usize,
-        _batch: &PreparedQueryBatch,
-        _params: &[ContextParameters],
-        prepared: Option<crate::core::link_hsps::LinkCutoffs>,
-    ) -> Result<()> {
-        self.ungapped_link_state = prepared;
-        if let Some(prepared) = prepared {
-            let length = self.subject_length(oid)? as i32;
-            let link = super::linking::link_parameters(self.options)
-                .expect("ungapped sum-stat parameters");
-            self.observer
-                .link_setup(length, self.db_length, prepared, &link);
-        }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:339-388
+    // `BlastHSPStreamWrite`: the one step of a subject after its search that NCBI serializes. The
+    // steps between the two are the searching thread's (`statistics::SubjectStatistics::finish`).
+    fn subject(&mut self, oid: usize, hsps: Vec<Hsp>) -> Result<()> {
+        self.chunk
+            .as_mut()
+            .expect("chunk stream")
+            .write_observed(oid, hsps, self.observer)?;
         Ok(())
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1434-1443 (cited above
-    // `search::search_preliminary`): where NCBI computes the statistics of each subject (the
-    // batch's `subject_option_spaces`), the e-values of a subject's HSPs read the subject's own
-    // parameters, the ones `search::compute_own_subject` searched it with (`parameters::
-    // subject_update` of the same chunk, options' spaces and length); a subject without HSPs
-    // reads none. One test per subject on the default path.
-    fn subject(
-        &mut self,
-        oid: usize,
-        input: &[PreliminaryHsp],
-        batch: &PreparedQueryBatch,
-        params: &[ContextParameters],
-    ) -> Result<()> {
-        if let (Some(option_spaces), false) =
-            (batch.subject_option_spaces.as_deref(), input.is_empty())
-        {
-            return self.subject_own(oid, input, batch, params, option_spaces);
-        }
-        self.subject_with(oid, input, batch, params)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:268-271
@@ -1270,8 +954,7 @@ fn finalize_redone(
         params,
         options,
         subject.len() as i32,
-        db_length,
-        super::kappa::redo_scale(options),
+        &GappedBlocks::new(options, db_length, super::kappa::redo_scale(options)),
     )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1976-2008
     let observe_reap = !linked.hsps.is_empty();

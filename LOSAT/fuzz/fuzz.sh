@@ -17,6 +17,7 @@ limits="-timeout=60 -rss_limit_mb=2048 -malloc_limit_mb=512"
 usage() {
     cat >&2 <<EOF
 usage: $0 build                             build the program
+       $0 targets                           print the names of the targets
        $0 seeds                             write the seed inputs of every target to corpus/<target>
        $0 run <target> [libFuzzer options]  search from corpus/<target>; findings go to artifacts/<target>
        $0 one <target> <input>...           run inputs once each
@@ -32,6 +33,10 @@ EOF
 command=$1
 shift
 case "$command" in
+targets)
+    printf '%s\n' $targets
+    exit 0
+    ;;
 build)
     # The compiler of the product (rust-toolchain.toml) with its unstable flags open, which the
     # sanitizer needs. The prebuilt cargo-fuzz is a musl program and would build for its own target.
@@ -68,7 +73,8 @@ run:*)
 one:0) usage ;;
 one:*) exec "$bin" $limits "-artifact_prefix=$artifacts/" "$@" ;;
 tmin:2) exec "$bin" $limits -minimize_crash=1 -max_total_time=60 "-exact_artifact_path=$2" "$1" ;;
-cmin:1) mkdir -p "$1" && exec "$bin" $limits -merge=1 "$1" "$corpus" ;;
+# An input that fails is not copied; it goes to artifacts/<target>.
+cmin:1) mkdir -p "$1" && exec "$bin" $limits "-artifact_prefix=$artifacts/" -merge=1 "$1" "$corpus" ;;
 unpack:2) LOSAT_FUZZ_UNPACK="$2" exec "$bin" "$1" ;;
 *) usage ;;
 esac

@@ -354,11 +354,11 @@ impl SeedOut for Vec<Seed> {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
-/// The seed list of a stage without helpers (`run_strips_alone`): `fold` takes the seeds in the
+/// The seed list of a stage without helpers (`run_ranges_alone`): `fold` takes the seeds in the
 /// middle of the scan whenever `OFFSET_ARRAY_SIZE` of them wait, as NCBI extends the pairs of each
 /// full offset array before it scans on. So the list never holds more, whatever the subject (a
-/// strip of a tandem array has millions of seeds). The fold sees the same seeds in the same order
-/// as from a list of the whole strip, cut in other places, and it keeps nothing between two calls
+/// chunk of a tandem array has millions of seeds). The fold sees the same seeds in the same order
+/// as from a list of the whole range, cut in other places, and it keeps nothing between two calls
 /// but the table and the hits, so the cuts do not change any value NCBI computes.
 struct FoldedList<'f> {
     list: Vec<Seed>,
@@ -586,8 +586,33 @@ pub(super) fn takes_owner_chunks(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
-/// The scan ranges `scan_subject_kmers_with_ranges` visits (from `first_scan_range`: the whole
-/// subject when it is unmasked, else its `seq_ranges` one by one), each cut into strips of at
+/// Hands `f` the start and the end of each scan range `scan_subject_kmers_with_ranges` visits, in
+/// order (from `first_scan_range`: the whole subject when it is unmasked, else its `seq_ranges` one
+/// by one). A range without a word has its start past its end.
+#[inline(always)]
+fn scan_ranges(
+    seq_ranges: &[(i32, i32)],
+    s_len: usize,
+    word_length: usize,
+    lut_word_length: usize,
+    subject_masked: bool,
+    f: impl FnMut(usize, usize),
+) {
+    if seq_ranges.is_empty() {
+        return;
+    }
+    let first = first_scan_range(
+        seq_ranges,
+        s_len,
+        word_length,
+        lut_word_length,
+        subject_masked,
+    );
+    scan_subject_kmers_with_offsets(seq_ranges, word_length, lut_word_length, first, f);
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// The scan ranges of `scan_ranges`, each cut into strips of at
 /// most `per` grid points; the last strip of a range ends at the range's end. `s_range` is the
 /// range's `scan_range[2] + lut_word_length`.
 fn plan_strips(
@@ -602,18 +627,16 @@ fn plan_strips(
     if seq_ranges.is_empty() || scan_step == 0 {
         return Vec::new();
     }
-    let first = first_scan_range(
-        seq_ranges,
-        s_len,
-        word_length,
-        lut_word_length,
-        subject_masked,
-    );
     // the reference's loop over the ranges, walked again for each pass (no list of them)
     let ranges = |f: &mut dyn FnMut(usize, usize)| {
-        scan_subject_kmers_with_offsets(seq_ranges, word_length, lut_word_length, first, |s, e| {
-            f(s, e)
-        })
+        scan_ranges(
+            seq_ranges,
+            s_len,
+            word_length,
+            lut_word_length,
+            subject_masked,
+            f,
+        )
     };
     let grid_points = |start: usize, end: usize| {
         if start > end {
@@ -1522,29 +1545,50 @@ fn run_strips<T: Send>(
     }
 }
 
-/// No NCBI counterpart (scheduling only): `run_strips` for a stage on this thread alone: `scan`
-/// scans the strips `0..n` in turn into one list, which `fold` takes when it is full and at each
-/// strip's end (`FoldedList`).
-fn run_strips_alone(
-    n: usize,
-    scan: impl Fn(usize, &mut FoldedList<'_>),
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// The strips of a stage on this thread alone, for a discontiguous table (`template_length`): each
+/// scan range is one strip, which `scan` scans as the walk over the ranges comes to it. There is no
+/// list of strips, for nobody else takes one; the seeds go into one list, which `fold` takes
+/// whenever it is full (`FoldedList`), as NCBI extends its full offset array, and once at the end.
+/// Returns the number of strips.
+fn run_ranges_alone(
+    x: &Inputs<'_>,
+    template_length: usize,
+    scan: impl Fn(&StripJob, &mut FoldedList<'_>),
     fold: &mut dyn FnMut(&[Seed]),
     scan_ns: &mut u64,
     timed: bool,
-) {
+) -> usize {
     let mut out = FoldedList {
         list: Vec::new(),
         fold,
         fold_ns: timed.then_some(0),
     };
     let t0 = timed.then(std::time::Instant::now);
-    for i in 0..n {
-        scan(i, &mut out);
+    let mut strips = 0;
+    scan_ranges(
+        x.subject_seq_ranges,
+        x.s_len,
+        template_length,
+        template_length,
+        x.subject_masked,
+        |start, end| {
+            let job = StripJob {
+                start,
+                end,
+                s_range: end.saturating_add(template_length),
+            };
+            scan(&job, &mut out);
+            strips += 1;
+        },
+    );
+    if !out.list.is_empty() {
         out.hand_over();
     }
     if let (Some(t0), Some(fold_ns)) = (t0, out.fold_ns) {
         *scan_ns += (t0.elapsed().as_nanos() as u64).saturating_sub(fold_ns);
     }
+    strips
 }
 
 /// No NCBI counterpart: what one seed stage did (LOSAT_TIMING summary).

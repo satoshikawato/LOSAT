@@ -52,7 +52,7 @@ use super::super::{
 };
 use super::latest::{self, DiagLatest, Found};
 use super::{
-    part, plan_strips, pool_threads, run_strips, run_strips_alone, seed_of_pair, timing_env, Cut,
+    part, plan_strips, pool_threads, run_ranges_alone, run_strips, seed_of_pair, timing_env, Cut,
     DiagArray, FoldCounts, FoldedList, Inputs, PartScratch, Resume, Seed, SeedOut, StageStats,
     StripJob,
 };
@@ -1638,6 +1638,19 @@ fn seed_stage_latest(
     }
 }
 
+/// No NCBI counterpart (scheduling only): the strips of a stage on `threads` threads, two or more.
+fn plan_stage(x: &Inputs<'_>, disc: &DiscTemplates, threads: usize) -> Vec<StripJob> {
+    plan_strips(
+        x.subject_seq_ranges,
+        x.s_len,
+        disc.template_length,
+        disc.template_length,
+        1,
+        x.subject_masked,
+        STRIPS_PER_THREAD * threads.max(4),
+    )
+}
+
 /// `seed_stage` for one pair of LOSAT_X_FOLDLEAN (`LEAN`) and the table's memo of
 /// LOSAT_X_DIAGLV2 (`MEMO`); `lists`: LOSAT_X_DCSEEDLEAN's partitioned stage (`seed_stage_lists`).
 /// EXPERIMENT (LOSAT_X_DCLATEST): with `MAP` the folds keep the maps of the latest inserts
@@ -1655,17 +1668,9 @@ fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool>(
     lists: bool,
     mut owner: Option<&mut DiagLatest>,
 ) -> StageStats {
-    let jobs = plan_strips(
-        x.subject_seq_ranges,
-        x.s_len,
-        disc.template_length,
-        disc.template_length,
-        1,
-        x.subject_masked,
-        STRIPS_PER_THREAD * threads.max(4),
-    );
-    let produce = |i: usize, out: &mut Vec<Seed>| scan_strip_disc(x, disc, &jobs[i], out);
     if let Some(fold_part) = fold_part {
+        let jobs = plan_stage(x, disc, threads);
+        let produce = |i: usize, out: &mut Vec<Seed>| scan_strip_disc(x, disc, &jobs[i], out);
         let parts = fold_part.parts;
         // EXPERIMENT (LOSAT_X_DCSEEDLEAN): every partitioned stage takes the partitions' lists and
         // the folds that do not record their buckets.
@@ -1728,10 +1733,7 @@ fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool>(
         part::record(part::TWO_HITS, parts, &r);
         return StageStats::of_part(jobs.len(), r, timing);
     }
-    let mut stats = StageStats {
-        strips: jobs.len(),
-        ..StageStats::default()
-    };
+    let mut stats = StageStats::default();
     let StageStats {
         counts,
         scan_pause_ns,
@@ -1776,10 +1778,13 @@ fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool>(
         }
     };
     if threads <= 1 {
-        let scan = |i: usize, out: &mut FoldedList<'_>| scan_strip_disc(x, disc, &jobs[i], out);
-        run_strips_alone(jobs.len(), scan, &mut fold, owner_scan_ns, timed);
+        let scan = |job: &StripJob, out: &mut FoldedList<'_>| scan_strip_disc(x, disc, job, out);
+        let t = disc.template_length;
+        stats.strips = run_ranges_alone(x, t, scan, &mut fold, owner_scan_ns, timed);
         return stats;
     }
+    let jobs = plan_stage(x, disc, threads);
+    let produce = |i: usize, out: &mut Vec<Seed>| scan_strip_disc(x, disc, &jobs[i], out);
     run_strips(
         jobs.len(),
         threads - 1,
@@ -1790,6 +1795,7 @@ fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool>(
         wait_ns,
         timed,
     );
+    stats.strips = jobs.len();
     stats
 }
 
@@ -2330,20 +2336,7 @@ fn seed_stage_array_of<const LEAN: bool>(
     timing: Option<&BlastnTiming>,
     timed: bool,
 ) -> StageStats {
-    let jobs = plan_strips(
-        x.subject_seq_ranges,
-        x.s_len,
-        disc.template_length,
-        disc.template_length,
-        1,
-        x.subject_masked,
-        STRIPS_PER_THREAD * threads.max(4),
-    );
-    let produce = |i: usize, out: &mut Vec<Seed>| scan_strip_disc(x, disc, &jobs[i], out);
-    let mut stats = StageStats {
-        strips: jobs.len(),
-        ..StageStats::default()
-    };
+    let mut stats = StageStats::default();
     let StageStats {
         counts,
         scan_pause_ns,
@@ -2360,10 +2353,13 @@ fn seed_stage_array_of<const LEAN: bool>(
         }
     };
     if threads <= 1 {
-        let scan = |i: usize, out: &mut FoldedList<'_>| scan_strip_disc(x, disc, &jobs[i], out);
-        run_strips_alone(jobs.len(), scan, &mut fold, owner_scan_ns, timed);
+        let scan = |job: &StripJob, out: &mut FoldedList<'_>| scan_strip_disc(x, disc, job, out);
+        let t = disc.template_length;
+        stats.strips = run_ranges_alone(x, t, scan, &mut fold, owner_scan_ns, timed);
         return stats;
     }
+    let jobs = plan_stage(x, disc, threads);
+    let produce = |i: usize, out: &mut Vec<Seed>| scan_strip_disc(x, disc, &jobs[i], out);
     run_strips(
         jobs.len(),
         threads - 1,
@@ -2374,6 +2370,7 @@ fn seed_stage_array_of<const LEAN: bool>(
         wait_ns,
         timed,
     );
+    stats.strips = jobs.len();
     stats
 }
 

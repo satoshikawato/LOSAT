@@ -367,8 +367,8 @@ fn check_case(rng: &mut Lcg, c: &Case, lookup: &TwoStageLookup, seen: &mut Seen,
         jobs.push(job.unwrap_or_else(|| panic!("{at}: no strip of {want} words")));
     }
     // strips of 1 to 9 places around a word with a presence bit, from each place of a byte, and
-    // those of about the groups that `disc_scan_groups` hands over at once
-    for len in (1..10).chain([61, 64, 65, 66, 67, 68, 130]) {
+    // those of up to 20 groups (`disc_scan_groups` hands over four at once)
+    for len in (1..10).chain((11..=80).step_by(3)) {
         for shift in 0..4 {
             let word = places[rng.below(places.len() as u64) as usize].0;
             let start = (word - word % 4 + shift).saturating_sub(rng.below(len as u64) as usize);

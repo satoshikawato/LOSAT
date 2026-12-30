@@ -65,6 +65,7 @@ describe('a session file that is written and read', () => {
     await expect(drain(writeSession(MANIFEST, readBlock, limited({ manifestBytes: size })))).resolves.toBeGreaterThan(size);
     await expect(drain(writeSession(MANIFEST, readBlock, limited({ manifestBytes: size - 1 })))).rejects.toThrow('cannot be saved');
     await expect(drain(writeSession(MANIFEST, () => Promise.resolve(new Uint8Array(1))))).rejects.toThrow('gave 1 bytes');
+    await expect(drain(writeSession({ ...MANIFEST, savedAt: 0.5 }, readBlock))).rejects.toThrow('savedAt is not a time');
   });
 
   it('is named by the time only', () => {

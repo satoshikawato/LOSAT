@@ -3426,6 +3426,32 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Cannot resolve gim|5: unknown",
         losat_err: "a subject id that names no -subject Bioseq of the request, or several",
     },
+    // Line WQA-AR item D75-OUT11: two of those archives in the archive format.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_dated_11",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a PDB chain that several sequences of the request hold in Seq-ids that are not equal",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_giim_11",
+        kind: "NotCovered",
+        ncbi_status: 3,
+        ncbi_err: "Cannot resolve gim|5: unknown",
+        losat_err: "a sequence whose shown Seq-id is a Giimport-id",
+    },
+    // The same item: a query Bioseq that NCBI does not add to its scope.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "out11_nd1_11",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query without sequence data",
+    },
     // Line RG-F3, part of #2021: gb|AB000001.1| and emb|AB000001.1| in one -subject Bioseq.
     RefusedRow {
         program: "blast_formatter",

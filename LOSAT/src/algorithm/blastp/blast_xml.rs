@@ -288,7 +288,12 @@ fn write_documents<W: StructuredXml>(
             .flatten()
     };
     let dropped_text = |searched, record, warnings: &[String], has_hits| {
-        let mut text = names::dropped_query_text(record, warnings, has_hits);
+        let mut text = names::dropped_query_text(
+            record,
+            xml.warning_title.unwrap_or(&record.title),
+            warnings,
+            has_hits,
+        );
         if let Some(found) = found_of(searched) {
             text.title.clone_from(&found.title);
             text.id = Some(found.id.clone());

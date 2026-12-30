@@ -19,15 +19,15 @@ pub(crate) struct SmallSearch {
 }
 
 impl SmallSearch {
-    /// The search of the database `stem` in `dir` with up to 120 letters of its first consensus
-    /// sequence; the query and the report are files of `dir`. `freq`: with composition-based
-    /// statistics, which read the `.freq` file.
+    /// The search of the database `stem` in `dir` with the first 30 letters of its first consensus
+    /// sequence, which has hits; the query and the report are files of `dir`. `freq`: with
+    /// composition-based statistics, which read the `.freq` file.
     pub(crate) fn new(dir: &Path, stem: &str, freq: bool) -> Self {
         let db = dir.join(stem);
         let consensus = SeqDb::open(db.to_str().unwrap(), SeqType::Protein)
             .and_then(|db| db.read_sequence(0))
             .expect("the intact database reads");
-        let letters = consensus.protein(0).iter().take(120);
+        let letters = consensus.protein(0).iter().take(30);
         let letters: Vec<u8> = letters.map(|&code| LETTERS[usize::from(code)]).collect();
         let query = dir.join("query.faa");
         std::fs::write(&query, [b">q\n", &letters[..], b"\n"].concat()).unwrap();
@@ -50,13 +50,16 @@ impl SmallSearch {
             "-comp_based_stats",
             if freq { "1" } else { "0" },
         ];
-        match crate::cli::try_parse_from(argv) {
+        let search = match crate::cli::try_parse_from(argv) {
             Ok(Cli {
                 command: Commands::Rpsblast(args),
                 ..
             }) => Self { args, out },
             _ => panic!("the options are rpsblast's"),
-        }
+        };
+        let report = search.report().expect("the intact database searches");
+        assert!(!report.is_empty(), "{stem}: the search has hits");
+        search
     }
 
     /// Runs the search as the program does: its report, or its error.

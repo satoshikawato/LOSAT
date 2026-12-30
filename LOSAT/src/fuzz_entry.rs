@@ -465,9 +465,14 @@ fn rps_fixtures(work: &Path) -> Vec<Fixture> {
         Fixture::new(work, name, root, &[path], |dir| {
             let (sub, stem) = path.rsplit_once('/').unwrap();
             let search = SmallSearch::new(&dir.join(sub), stem, freq);
+            let mut intact = Trace::default();
+            assert!(read_rps(&dir.join(sub), stem, &mut intact), "{name}");
+            let intact = intact.finish();
             traced(move |dir, trace| {
-                read_rps(&dir.join(sub), stem, trace);
-                search.run(trace);
+                // The search, slower than the reading, only where the damage can change it.
+                if read_rps(&dir.join(sub), stem, trace) && trace.finish() != intact {
+                    search.run(trace);
+                }
             })
         })
         .places()

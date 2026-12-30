@@ -31,22 +31,23 @@ impl ErrorText for RpsHeaderError {
 
 /// Reads the RPS files of the database `stem` in `dir`, a database of one volume, as rpsblast,
 /// deltablast (its domain search, then its PSSM's profile files) and `blastdbcheck -cdd_delta` open
-/// and read them.
-pub(crate) fn read_rps(dir: &Path, stem: &str, trace: &mut Trace) {
+/// and read them. Whether the volume opened as for a search without the `.freq` file: a search of a
+/// volume that did not ends with that error.
+pub(crate) fn read_rps(dir: &Path, stem: &str, trace: &mut Trace) -> bool {
     let base = dir.join(stem);
     read_headers(dir, &base, trace);
     // The searches take the profiles' lengths from the volume's index first.
     let Some(db) = trace.open(SeqDb::open(base.to_str().unwrap(), SeqType::Protein)) else {
-        return;
+        return false;
     };
     let Some(volume) = db.volumes.first() else {
-        return;
+        return false;
     };
     let lengths: Result<Vec<u32>, _> = (0..volume.num_oids())
         .map(|oid| volume.protein_length(oid))
         .collect();
     let Some(lengths) = trace.open(lengths) else {
-        return;
+        return false;
     };
     let open = |freq, buffered| {
         let named = VolumeNamed::AsRecorded;
@@ -64,10 +65,10 @@ pub(crate) fn read_rps(dir: &Path, stem: &str, trace: &mut Trace) {
         "the two checks of the .loo file differ"
     );
     let freq = Some(FreqNamed::Volume);
-    trace.open(mapped.map(|_| ()));
+    let opened = trace.open(mapped.map(|_| ())).is_some();
     let Some(files) = trace.open(open(freq, false)) else {
         read_domains(&base, &lengths, trace);
-        return;
+        return opened;
     };
     read_files(&files, &base, &lengths, trace);
     // The opening of each later batch of queries.
@@ -78,6 +79,7 @@ pub(crate) fn read_rps(dir: &Path, stem: &str, trace: &mut Trace) {
         assert!(files.pv() == again.pv() && files.cells() == again.cells());
     }
     read_domains(&base, &lengths, trace);
+    opened
 }
 
 /// What the search reads of the opened files.

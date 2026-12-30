@@ -353,7 +353,6 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         let BlastpRuntimeLookup::Aa(table) = self.lookup else {
             unreachable!("the lookup table of a PSSM search is `pssm_lookup`'s");
         };
-        let rows = self.rows;
         let word_size = self.word_size;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:217-221,380-383
         let x_dropoff = if self.x_dropoff == 0 {
@@ -361,41 +360,14 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         } else {
             self.x_dropoff
         };
-        let cutoff = self.word_cutoff;
         if self.window != 0 {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:551-603
             // The scan and the diagonal test are blastp's (`x_scan_two_hit`, whose loop gives
-            // the reference's outcomes); this closure is the part from the context check on.
-            let candidate = |query_offset: i32,
-                             subject_offset: i32,
-                             last_hit: i32,
-                             diff: i32,
-                             diag_entry: &mut DiagStruct| {
-                if query_offset - diff < 0 {
-                    diag_entry.set_last_hit(subject_offset + diag_offset);
-                    return;
-                }
-                let hit = pssm_extend_two_hit(
-                    rows,
-                    subject_raw,
-                    last_hit + word_size,
-                    subject_offset,
-                    query_offset,
-                    x_dropoff,
-                    word_size,
-                );
-                if hit.ungapped_data.score >= cutoff {
-                    save_init_hsp(init_hsps, hit.ungapped_data, query_offset, subject_offset);
-                }
-                if hit.right_extend {
-                    diag_entry.set_flag(1);
-                    diag_entry.set_last_hit(hit.s_last_off - (word_size - 1) + diag_offset);
-                } else {
-                    diag_entry.set_last_hit(subject_offset + diag_offset);
-                }
-            };
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-509
+            // the reference's outcomes); `two_hit` is the part from the context check on. Each scan
+            // has a closure of its own: one type for both would have two callers, and the scan of
+            // the whole subject would call it instead of holding it.
             if let Some(ranges) = scan_ranges {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-509
                 x_scan_two_hit_ranges(
                     self.lookup,
                     subject_sequence,
@@ -409,7 +381,16 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
                     diag_offset,
                     self.window,
                     word_size,
-                    candidate,
+                    |q_off, s_off, last_hit, diff, entry| {
+                        self.two_hit(
+                            init_hsps,
+                            diag_offset,
+                            subject_raw,
+                            x_dropoff,
+                            (q_off, s_off, last_hit, diff),
+                            entry,
+                        )
+                    },
                 );
                 return;
             }
@@ -422,7 +403,16 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
                 diag_offset,
                 self.window,
                 word_size,
-                candidate,
+                |q_off, s_off, last_hit, diff, entry| {
+                    self.two_hit(
+                        init_hsps,
+                        diag_offset,
+                        subject_raw,
+                        x_dropoff,
+                        (q_off, s_off, last_hit, diff),
+                        entry,
+                    )
+                },
             );
             return;
         }
@@ -478,6 +468,45 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
                     pair,
                 );
             }
+        }
+    }
+
+    /// One candidate of the two-hit search (`query_offset`, `subject_offset`, the last hit and the
+    /// distance to it): the context check and the extension. Always inlined (`one_hit`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:551-603
+    #[inline(always)]
+    fn two_hit(
+        &self,
+        init_hsps: &mut Vec<PssmInitHsp>,
+        diag_offset: i32,
+        subject_raw: &[u8],
+        x_dropoff: i32,
+        (query_offset, subject_offset, last_hit, diff): (i32, i32, i32, i32),
+        diag_entry: &mut DiagStruct,
+    ) {
+        let word_size = self.word_size;
+        if query_offset - diff < 0 {
+            diag_entry.set_last_hit(subject_offset + diag_offset);
+            return;
+        }
+        let hit = pssm_extend_two_hit(
+            self.rows,
+            subject_raw,
+            last_hit + word_size,
+            subject_offset,
+            query_offset,
+            x_dropoff,
+            word_size,
+        );
+        if hit.ungapped_data.score >= self.word_cutoff {
+            save_init_hsp(init_hsps, hit.ungapped_data, query_offset, subject_offset);
+        }
+        if hit.right_extend {
+            diag_entry.set_flag(1);
+            diag_entry.set_last_hit(hit.s_last_off - (word_size - 1) + diag_offset);
+        } else {
+            diag_entry.set_last_hit(subject_offset + diag_offset);
         }
     }
 

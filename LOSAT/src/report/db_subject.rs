@@ -10616,7 +10616,6 @@ impl FormatThrow {
             && !rows.any(|row| run.bioseq_rows.reads(row))
             && subject.lookup_throws().is_none()
             && !subject.load_throws_by_id()
-            && !subject.empty_handle()
     }
 
     /// What the format `format` does, with its field list `spec` (`None` for a format without

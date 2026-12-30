@@ -11,7 +11,7 @@
 # patent: the query pat|us|1234|1 and the -subject Bioseq pat|US|1234|1 are one handle, which keeps the letters of the first, so the subject's title is `Sequence 1 from Patent us 1234` (dev: US).
 # country: the query is the location pat|US|1234|1 and the -subject Bioseq is pat|us|1234|1. A location gives its id no handle before the -subject Bioseqs have theirs, so the title keeps the letters `us` (dev right).
 # gis: by hand (2026-12-30): the hits are named by the second gi of their -subject Bioseq, by its accession and by its first gi. Under -show_gis a row of -outfmt 1 to 4 shows the gi that names the hit, else the first gi of its Bioseq: 12, 21, 1 (dev: 11, 21, 1).
-# application, unheld: by hand (2026-12-30): a hit named by the `app-number` of a patent, a -subject Bioseq with its `number`. The two are two ids: with a second Bioseq that has the `app-number` the hit is that one (dev refuses); without it no Bioseq holds the hit, whose id NCBI BLAST+ asks of its servers: refused (dev wrote the first Bioseq, exit status 0).
+# application, unheld: by hand (2026-12-30): a hit named by the `app-number` of a patent, a -subject Bioseq with its `number`. The two are two ids: with a second Bioseq that has the `app-number` the hit is that one (dev refuses); without it no Bioseq holds the hit, whose id NCBI BLAST+ asks of its servers (under unshare -rnu with the host name localhost that fails, exit status 255): refused (dev wrote the first Bioseq, exit status 0).
 scope_first_0	-archive in/scope_first.asn -outfmt 0
 scope_before_1	-archive in/scope_before.asn -outfmt 1
 scope_later_4	-archive in/scope_later.asn -outfmt 4

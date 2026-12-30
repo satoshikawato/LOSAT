@@ -1,1 +1,1 @@
-Error: the tabular output formats (6, 7, 10 and 20) of a BLAST archive with a subject id that names no -subject Bioseq of the request, or several are not supported by LOSAT's BLAST_FORMATTER
+Error: a BLAST archive with a -subject sequence with a giim id as its best Seq-id, which NCBI BLAST+ reads when it sets up the subject sequences, is not supported by LOSAT's BLAST_FORMATTER

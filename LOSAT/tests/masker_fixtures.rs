@@ -3449,10 +3449,10 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     RefusedRow {
         program: "blast_formatter",
         name: "scope_giim_6",
-        kind: "NotCovered",
+        kind: "SubjectSetup",
         ncbi_status: 3,
         ncbi_err: "Cannot resolve gim|5: unknown",
-        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+        losat_err: "a -subject sequence with a giim id as its best Seq-id",
     },
     // Line RG-F3, part of #2021: gb|AB000001.1| and emb|AB000001.1| in one -subject Bioseq.
     RefusedRow {
@@ -3547,6 +3547,11 @@ impl RefusedRow {
             "SortColumn" => (
                 "-sorthits: the ",
                 ", where NCBI BLAST+ 2.17.0 writes spaces without end",
+            ),
+            "SubjectSetup" => (
+                "a BLAST archive with a -subject sequence with ",
+                ", which NCBI BLAST+ reads when it sets up the subject sequences, is not \
+                 supported by LOSAT's ",
             ),
             "Undecided" => (
                 "a BLAST archive on which NCBI BLAST+ has no defined result (",

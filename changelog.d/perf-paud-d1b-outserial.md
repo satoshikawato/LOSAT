@@ -1,0 +1,1 @@
+- BLASTN: reports of many queries spend less time on one thread: the queries' ids and titles are read where they are instead of being copied for each query, and the finished hit lists are freed by all the search's threads. The reports do not change.

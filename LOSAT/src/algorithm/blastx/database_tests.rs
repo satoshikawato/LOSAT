@@ -248,7 +248,9 @@ fn checked_past_cut(
         ]
         .into(),
         sources: BTreeMap::new(),
+        subjects: vec![0, 1],
         utf8: None,
+        held: Vec::new(),
     };
     let mut batches = one_query(&[(0, 90), (1, 80)]);
     let shown = titles.cut_to_shown(database, &mut batches, (cut, every_list));

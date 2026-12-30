@@ -19,6 +19,7 @@ import { OPENING_MS } from '../../src/infra/browser/release-store';
 import { formatBytes } from '../../src/ui/format';
 import { newPin, PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-worker/release-caches';
 import { LICENSE_LINKS } from '../../src/ui/licenses';
+import { DOWNLOADING_ENGINE } from '../../src/ui/run-phase';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, listen, spoken, type Spoken } from './support/live';
@@ -133,8 +134,13 @@ async function pressEnter(page: Page, testid: string): Promise<void> {
   await page.keyboard.press('Enter');
 }
 
-/** What a screen reader was told of the site's versions and of use without a network, in order; `listen` has recorded it. */
-const toldOfReleases = async (page: Page) => (await spoken(page)).filter(({ text }) => /offline|version|Downloading|updated/i.test(text));
+/**
+ * What a screen reader was told of the site's versions and of use without a network, in order; `listen` has recorded it. Not
+ * that a search or the form waits for the engine's file (RunStatus.vue, useEngineWait.ts), which is told only where the wait is
+ * long enough: on a busy machine.
+ */
+const toldOfReleases = async (page: Page) =>
+  (await spoken(page)).filter(({ text }) => /offline|version|Downloading|updated/i.test(text) && text !== DOWNLOADING_ENGINE);
 
 /** Sees that the footer and the notices pass axe and that the page does not scroll sideways, on a wide and on a narrow screen. */
 async function fits(page: Page): Promise<void> {

@@ -117,7 +117,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     expect(discovery.databases.map((each) => `${each.kind} ${each.name}`)).toContain(`${kind} ${name}`);
     const { files, blastdbEnv } = assembleSearchDirectory({ subjectDb: { discovery, selectedName: name, kind } });
     return {
-      database: { name, kind, fileCount: discovery.files.length, totalBytes: discovery.totalBytes, ...databaseTaxonomy(discovery, name), ...(blastdbEnv === undefined ? {} : { blastdbEnv }) },
+      database: { name, kind, fileCount: discovery.files.length, totalBytes: discovery.totalBytes, files: [], ...databaseTaxonomy(discovery, name), ...(blastdbEnv === undefined ? {} : { blastdbEnv }) },
       files,
     };
   }

@@ -336,9 +336,6 @@ impl BlockScores {
     }
 }
 
-/// The error of a matrix that NCBI's loader does not know.
-pub(crate) const UNKNOWN_MATRIX: &[u8] = b"Unknown error code -1";
-
 /// NCBI's error of a query batch whose score block posts `errors` for each query (`batch_error`'s
 /// one, or those of a profile database: `rps_search::scoring::RpsScoring::of`), for queries given by
 /// the messages that each has besides them (BLASTP's queries hold the O warning of a protein reader as

@@ -6,7 +6,7 @@ const BLOSUM62_FILE: &str = include_str!("../../../tests/fixtures/unlisted_matri
 /// A matrix file whose scores are all 1.
 const ALL_1_FILE: &str = include_str!("../../../tests/fixtures/unlisted_matrix/ALL1");
 
-fn read(text: &str) -> Result<BlockScores, i32> {
+fn read(text: &str) -> Result<BlockScores, &'static [u8]> {
     BlockScores::read(text.as_bytes())
 }
 

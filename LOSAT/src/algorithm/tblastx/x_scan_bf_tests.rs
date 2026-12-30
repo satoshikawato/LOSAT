@@ -86,7 +86,7 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
         // LOSAT_X_TBXSCANBYTE: the scan on presence bytes, on any table that `fits`.
         let mode = match x_tbx_scan_byte() {
             crate::algorithm::tblastx::x_scan_byte::XScanByte::Sparse => {
-                crate::algorithm::tblastx::x_scan_byte::XScanByte::On { avx2: false }
+                crate::algorithm::tblastx::x_scan_byte::XScanByte::On { vector: false }
             }
             mode => mode,
         };

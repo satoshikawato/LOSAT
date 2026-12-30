@@ -1,17 +1,18 @@
 //! The copy stage of the scan on presence bytes that holds its pointers through the block
-//! (`LOSAT_X_COPYHOLD`, `src/algorithm/tblastx/x_scan_byte.rs` `copy_block_hold`) on whole
-//! searches of tblastn, tblastx and blastx.
+//! (`LOSAT_X_COPYHOLD`, `src/algorithm/tblastx/x_scan_byte_vector.rs` `copy_block_hold`) on
+//! whole searches of tblastn, tblastx and blastx.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
-//! The switch is in the strict set (on unless it is `0`) and acts on x86-64 CPUs with AVX2 and
-//! POPCNT, in the AVX2 forms of the scan (tblastn's units, tblastx's group tables of the full
-//! backbone, blastx's direct seed loop). Its copy gives the pairs, the return value and `s_range`
-//! of `=0` on every call (the lib tests `the_copy_stage_equals_ncbis_statements_at_every_exit` and
+//! The switch is in the strict set (on unless it is `0`) and acts in the vector forms of the scan,
+//! on x86-64 CPUs with AVX2 and POPCNT and on little-endian aarch64 (tblastn's units, tblastx's
+//! group tables of the full backbone, blastx's direct seed loop). Its copy gives the pairs, the
+//! return value and `s_range` of `=0` on every call (the lib tests
+//! `the_copy_stage_equals_ncbis_statements_at_every_exit` and
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`), so the property under test is that the
 //! report and the messages do not depend on it: tblastn, tblastx (the standard code and gencode 4)
 //! and blastx (a short query, which the direct loop scans by default, and a long one with
 //! `LOSAT_X_BXDIAG=0`, which makes the direct loop scan every subject), at 1 and 2 threads. Where
-//! the CPU has AVX2 and POPCNT, the blastx and tblastx runs must have scanned on presence bytes
+//! the CPU has the vector forms, the blastx and tblastx runs must have scanned on presence bytes
 //! (`LOSAT_X_REACH`), so the held copy ran; tblastn takes the scan on presence bytes for every
 //! table there (`tests/tblastn_scan_byte.rs` `the_held_copy_changes_no_report` counts its calls).
 //! On other CPUs both arms run the copy before. That reports equal NCBI's is the business of the
@@ -190,16 +191,16 @@ fn run(program: &str, args: &[&str], env: &[(&str, &str)], switch: &str) -> Run 
     }
 }
 
-/// Whether the CPU has AVX2 and POPCNT, which the AVX2 forms of the scan take (the crate's
-/// `avx2_detected`).
-fn avx2() -> bool {
+/// Whether the CPU has the vector forms of the scan: AVX2 and POPCNT on x86-64, NEON (always there)
+/// on little-endian aarch64 (the crate's `vector_detected`).
+fn vector_forms() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        false
+        cfg!(all(target_arch = "aarch64", target_endian = "little"))
     }
 }
 
@@ -270,7 +271,7 @@ fn reports_do_not_depend_on_the_held_copy() {
             let on = run(program, &args, env, side);
             assert_eq!(on.code, Some(0), "{case}: {}", on.stderr);
             assert!(!on.stdout.is_empty(), "{case}: no hits");
-            if switch.is_some() && avx2() {
+            if switch.is_some() && vector_forms() {
                 assert!(on.reached, "{case}: the scan on presence bytes did not run");
             }
             let mut env_off = env.clone();

@@ -65,7 +65,8 @@ pub(crate) fn x_offset_pairs_len(array_size: i32) -> usize {
     array_size.max(0) as usize + slack
 }
 
-// No NCBI counterpart: reads LOSAT_X_TBXSCANBYTE once (a switch of the strict set) and detects AVX2.
+// No NCBI counterpart: reads LOSAT_X_TBXSCANBYTE once (a switch of the strict set) and detects CPU
+// features.
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): how the unit path scans a group table of the full backbone
 /// (the tables NCBI's loop scanned): tblastn's scan on presence bytes (`x_scan_byte::x_mode`).
 pub(crate) fn x_tbx_scan_byte() -> crate::algorithm::tblastx::x_scan_byte::XScanByte {

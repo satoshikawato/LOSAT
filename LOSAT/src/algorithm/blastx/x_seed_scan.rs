@@ -82,8 +82,8 @@
 //! the chain runs of LOSAT_X_CHAINRUN), which the per-thread buffer holds and nothing reads. The presence bytes (32 KB) are built the first
 //! time the direct loop scans with the table and kept with it (`XKeptPresence` in
 //! `Lookup::Standard`), so they go with the table and no other table can see them. The switch
-//! takes the CPU policy of LOSAT_X_TBNSCANBYTE (`x_mode`): on unless it is `0`, the AVX2 forms
-//! where the CPU has AVX2, the plain loops for sparse tables (at most three tenths of the backbone
+//! takes the CPU policy of LOSAT_X_TBNSCANBYTE (`x_mode`): on unless it is `0`, the vector
+//! forms where the CPU has them (AVX2 and POPCNT, or NEON), the plain loops for sparse tables (at most three tenths of the backbone
 //! cells with hits) on every other CPU; `=2`
 //! the plain loops for every table, `=3` for sparse tables, on any CPU. Where it does not act the
 //! branch-free scan of BXSCANBF (graduated, always on) runs. The fused loop of LOSAT_X_BXDIAG keeps

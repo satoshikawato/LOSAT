@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 312" width="760" height="312" role="img">
-<title>BLAST+ on the command line keeps the files of a 27-GB database in memory as they are read; LOSAT, measured outside a browser in Node.js, reads the same database piece by piece and peaks at 568 MiB, below the 4 GiB that a browser tab allows</title>
+<title>BLAST+ on the command line keeps the files of a 27-GB database in memory as they are read; LOSAT's browser version (WebAssembly), run outside a browser in Node.js, reads the same database piece by piece and peaks at 568 MiB, below the 4 GiB that a browser tab allows</title>
 <style>
 text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;font-size:13px;fill:#334155}
 .h{font-size:17px;font-weight:700}.b{font-size:14px;font-weight:700}.m{fill:#5B6B82}
@@ -51,5 +51,5 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <path class="ls" d="M592 93C588 136 450 116 422 155" marker-end="url(#al)"/>
 <text class="b lt" x="406" y="240">peak 568 MiB</text>
 <text x="406" y="259">megablast, ref_prok_rep_genomes, 16 threads</text>
-<text class="m" x="406" y="278">measured outside a browser (Node.js)</text>
+<text class="m" x="406" y="278">LOSAT's browser version, run outside a browser</text>
 </svg>

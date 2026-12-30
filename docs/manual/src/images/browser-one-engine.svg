@@ -19,12 +19,13 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <rect class="bg" x=".5" y=".5" width="759" height="313" rx="8"/>
 <rect class="l1" x="230" y="16" width="300" height="50" rx="4"/>
 <text class="b" x="380" y="37" text-anchor="middle">LOSAT's search code</text>
-<text x="380" y="56" text-anchor="middle">one source, in Rust</text>
+<text x="380" y="56" text-anchor="middle">written once, used in both</text>
 
 <rect class="p" x="20" y="92" width="348" height="158" rx="6"/>
 <text class="h nt" x="34" y="122">The losat command</text>
 <rect class="box" x="34" y="138" width="82" height="58" rx="4"/>
-<text x="75" y="171" text-anchor="middle">options</text>
+<text x="75" y="163" text-anchor="middle">sequences,</text>
+<text x="75" y="181" text-anchor="middle">options</text>
 <rect class="l1" x="144" y="138" width="104" height="58" rx="4"/>
 <text class="b" x="196" y="172" text-anchor="middle">search code</text>
 <rect class="box" x="276" y="138" width="78" height="58" rx="4"/>
@@ -37,7 +38,8 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <rect class="p" x="392" y="92" width="348" height="158" rx="6"/>
 <text class="h lt" x="406" y="122">LOSAT Web in a browser tab</text>
 <rect class="box" x="406" y="138" width="82" height="58" rx="4"/>
-<text x="447" y="171" text-anchor="middle">options</text>
+<text x="447" y="163" text-anchor="middle">sequences,</text>
+<text x="447" y="181" text-anchor="middle">options</text>
 <rect class="l1" x="516" y="138" width="104" height="58" rx="4"/>
 <text class="b" x="568" y="172" text-anchor="middle">search code</text>
 <rect class="box" x="648" y="138" width="78" height="58" rx="4"/>

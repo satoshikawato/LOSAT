@@ -4,7 +4,7 @@ LOSAT runs natively on five platforms, as two WebAssembly (WASI) modules, and as
 
 ## Status at a glance
 
-| Platform | File | Status in v0.2.0 |
+| Platform | File | Status |
 |:---|:---|:---|
 | Linux x86_64 | `LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz` | Supported (matches NCBI BLAST+ 2.17.0 on the release test set, apart from LOSAT's version line) |
 | Linux aarch64 | `LOSAT-0.2.0-aarch64-unknown-linux-gnu.tar.gz` | Supported |

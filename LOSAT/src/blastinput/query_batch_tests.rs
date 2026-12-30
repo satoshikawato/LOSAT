@@ -313,7 +313,9 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
         if refused {
             assert!(!scope.add_after_refusal(one(held), (0, 2)));
         } else {
-            assert!(!scope.add(one(held), (0, 2), program, program).unwrap());
+            assert!(!scope
+                .add(one(held), (0, 2), program, program, false)
+                .unwrap());
         }
         scope
     };
@@ -343,7 +345,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                     Meets::New,
                     "{id:?} {refused}"
                 );
-                assert!(!scope.add(one(id), (1, 2), program, program).unwrap());
+                assert!(!scope.add(one(id), (1, 2), program, program, false).unwrap());
             }
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
@@ -355,12 +357,12 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                 scope.meets_with_keys(&believed(&gb_name), program, &mut Vec::new()),
                 Meets::Other
             );
-            let error = scope.add(one(&gb_name), (1, 2), program, program);
+            let error = scope.add(one(&gb_name), (1, 2), program, program, false);
             let error = error.unwrap_err().to_string();
             assert!(error.contains("with and without an accession"), "{error}");
             let mut scope = holding(&gb_named, program, refused);
             let meets = scope.meets_with_keys(&believed(&gb_unversioned), program, &mut Vec::new());
-            let added = scope.add(one(&gb_unversioned), (1, 2), program, program);
+            let added = scope.add(one(&gb_unversioned), (1, 2), program, program, false);
             if program == "BLASTN" {
                 assert_eq!(meets, Meets::Other);
                 let error = added.unwrap_err().to_string();
@@ -450,6 +452,13 @@ fn a_query_of_another_handle_is_searched_with_its_own_letters() {
         // By the Seq-loc id, whatever the other id finds.
         (
             &[
+                "gb|X12345.1|A|ref|NP_000002.1|",
+                "gb|X12345.1|B|ref|NP_000002.1|",
+            ],
+            None,
+        ),
+        (
+            &[
                 "gi|1|gb|X12345.1|",
                 "gi|2|gb|Y12345.1|",
                 "gi|1|gb|Y12345.1|",
@@ -494,13 +503,10 @@ fn a_query_of_another_handle_is_searched_with_its_own_letters() {
             "{ids:?}"
         );
     }
-    // Refused as before: a Seq-loc id that is new beside another id of an earlier record, and one
-    // record with two ids of one accession.
+    // Refused as before: an id of an earlier record beside a new one, and one record with two ids of
+    // one accession.
     for ids in [
-        &[
-            "gb|X12345.1|A|ref|NP_000002.1|",
-            "gb|X12345.1|B|ref|NP_000002.1|",
-        ][..],
+        &["gi|5|gb|X12345.1|A", "gi|5|gb|Y12345.1|A"][..],
         &["gb|X12345.1|A|gb|X12345.1|B"],
         &["gb|X12345.1|A", "gb|X12345.1|B|gb|X12345.1|C"],
     ] {
@@ -1936,16 +1942,24 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     let ids = |n: usize| &records[n].believed().unwrap().ids;
     let mut scope = super::QueryScope::default();
     let others: Vec<bool> = (0..records.len())
-        .map(|n| scope.add(ids(n), (n, 3), "BLASTP", "BLASTP").unwrap())
+        .map(|n| {
+            scope
+                .add(ids(n), (n, 3), "BLASTP", "BLASTP", false)
+                .unwrap()
+        })
         .collect();
     assert_eq!(
         others,
         [false, false, true, false, false, true, false, false]
     );
     let mut first = super::QueryScope::default();
-    assert!(!first.add(ids(2), (0, 3), "BLASTP", "BLASTP").unwrap());
+    assert!(!first
+        .add(ids(2), (0, 3), "BLASTP", "BLASTP", false)
+        .unwrap());
     let mut first = super::QueryScope::default();
-    first.add(ids(0), (0, 3), "BLASTP", "BLASTP").unwrap();
+    first
+        .add(ids(0), (0, 3), "BLASTP", "BLASTP", false)
+        .unwrap();
     assert!(first.add_after_refusal(ids(2), (1, 3)));
 }
 

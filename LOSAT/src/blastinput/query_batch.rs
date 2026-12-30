@@ -570,6 +570,8 @@ struct ScopeAdder<'s> {
     record: usize,
     /// The record's ids.
     ids: &'s [crate::seqid::ParsedSeqId],
+    /// Whether the record is one of its own (`Meets::New`), whatever earlier record has an id of it.
+    own: bool,
     /// Whether an earlier record has the own key of an id added, not its handle.
     other_handle: bool,
 }
@@ -584,7 +586,7 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
         use crate::seqid::relation::OwnKeys;
         scope_keys.iter().any(|&key| {
             self.index.first_holder(key).is_some_and(|holder| {
-                self.handles.first(id, key, holder).is_some()
+                (!self.own && self.handles.first(id, key, holder).is_some())
                     || (self.ids.iter())
                         .take_while(|other| !std::ptr::eq(*other, id))
                         .any(|other| OwnKeys::of(other).keys() == scope_keys)
@@ -614,12 +616,11 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
 /// (`QueryScope::meets`; line WQA D10 rounds 5 and 5r, 2026-11-20).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Meets {
-    /// No id of an earlier record, each by its handle (`seqid::relation::QueryHandles`:
-    /// `gb|X.1|KCNB` is not `gb|X.1|KCNA`): the record is first in the scope with its ids, and
-    /// NCBI's set-up reads its own letters.
+    /// No earlier record has the record's Seq-loc id, by its handle (`seqid::relation::QueryHandles`:
+    /// `gb|X.1|KCNB` is not `gb|X.1|KCNA`): NCBI's set-up reads the record's own letters.
     New,
     /// Every Seq-id of the record is one of an earlier record (one that is not its Seq-loc id may
-    /// share the own key alone): NCBI's scope finds the earlier record by the Seq-loc id. Its
+    /// share the accession alone): NCBI's scope finds the earlier record by the Seq-loc id. Its
     /// reader counts the record into its batch by the earlier record's length (`GetLength` of the
     /// id in the scope, `BatchCount`), and its set-up reads the record's interval in the earlier
     /// record's letters. `first`: the record that the Seq-loc id finds (its number in the scope)
@@ -643,13 +644,15 @@ impl QueryScope {
     /// Adds the ids `ids` of a query record (`record`: its number in the scope and its letters) to
     /// `index` (`believed::duplicate_id`), or LOSAT's refusal of a record whose id another record
     /// of the scope has. Whether an earlier id of the scope may be one of `ids` in another form
-    /// (`add_version_form`). `program` and `name` as `duplicate_id` reads them.
+    /// (`add_version_form`). `program` and `name` as `duplicate_id` reads them; `own`: the record
+    /// meets the scope as `Meets::New`.
     fn add(
         &mut self,
         ids: &[crate::seqid::ParsedSeqId],
         record: (usize, usize),
         program: &str,
         name: &str,
+        own: bool,
     ) -> anyhow::Result<bool> {
         let mut adder = ScopeAdder {
             index: &mut self.index,
@@ -657,6 +660,7 @@ impl QueryScope {
             name_kinds: &mut self.name_kinds,
             record: record.0,
             ids,
+            own,
             other_handle: false,
         };
         if let Some(refusal) = crate::blastinput::fasta_reader::believed::duplicate_id(
@@ -758,9 +762,9 @@ impl QueryScope {
     /// How the ids of the record `believed` meet those of the scope (`Meets`), by the kinds of
     /// `believed::duplicate_id`, reusing `keys` as the scratch buffer for `scope_keys` (leaving
     /// the last id's keys in `keys` so a single-id caller can pass `&keys` to
-    /// `add_single_with_keys`). An id that an earlier record has by its own key and not by its
-    /// handle is new where it is the record's Seq-loc id (`BelievedIds::best`), by which NCBI
-    /// reads the record; another id of the record is then neither new nor met.
+    /// `add_single_with_keys`). Where an earlier record has every id by its own key, the handle of
+    /// the record's Seq-loc id (`BelievedIds::best`), by which NCBI reads it, tells a repeat from a
+    /// record of its own.
     fn meets_with_keys(&self, believed: &BelievedIds, program: &str, keys: &mut Vec<u64>) -> Meets {
         let (mut known, mut new, mut other) = (false, false, false);
         // The earlier record that the Seq-loc id finds.
@@ -773,24 +777,23 @@ impl QueryScope {
                     new = true;
                     continue;
                 };
-                let found = self.handles.first(id, key, holder);
-                known |= found.is_some();
-                if *id == believed.best {
-                    new |= found.is_none();
-                    first = found;
+                if let Some(found) = self.handles.first(id, key, holder) {
+                    known = true;
+                    if *id == believed.best {
+                        first = Some(found);
+                    }
                 }
             }
             other |= self.index.holds_other_name_kind(id);
             other |= program == "BLASTN" && self.holds_other_version(id);
         }
-        match (known, first) {
-            (false, _) if !other => Meets::New,
-            (true, Some(record)) if !new && !other => Meets::Repeat {
-                // Each record added to `index` has its letters noted (`add`, `add_own`).
-                first: (record, self.letter_count(record)),
-            },
-            _ => Meets::Other,
+        if other || (known && new) {
+            return Meets::Other;
         }
+        // Each record added to `index` has its letters noted (`add`, `add_own`).
+        first.map_or(Meets::New, |record| Meets::Repeat {
+            first: (record, self.letter_count(record)),
+        })
     }
 
     /// Whether the scope has the accession of `id` with the other kind of version (with or without
@@ -3604,7 +3607,8 @@ impl QueryScopes {
                 } else if believed.ids.len() == 1 && meets == Some(Meets::New) {
                     scope.add_single_with_keys(&believed.ids[0], &keys, record)
                 } else {
-                    match scope.add(&believed.ids, record, self.program, self.name) {
+                    let own = meets == Some(Meets::New);
+                    match scope.add(&believed.ids, record, self.program, self.name, own) {
                         Ok(other_form) => other_form,
                         Err(error) => {
                             // `duplicate_id` stopped at the id it refuses: the record's other keys.

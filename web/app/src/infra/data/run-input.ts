@@ -12,7 +12,8 @@ const CR_END: BlobRange = { blob: new Blob(['\r']), start: 0, end: 1 };
 
 /**
  * The most bytes of a run's input that one read gives, unless the input is a whole source. Each read of a Blob has a cost of its
- * own, whatever its length, which showed in pieces of 8 MiB and no more in those of 32 (Chromium, line WPUB-BIGFA, 2026-12-26).
+ * own, whatever its length: Chromium took 0.15 s for 320 MB from the disk in one read, 0.2 s in pieces of 32 MiB and 0.32 s in
+ * those of 8. Longer ones are little faster and hold more memory beside the input (line WPUB-BIGFA, 2026-12-30).
  */
 const RUN_PIECE_BYTES = 32 * 1024 * 1024;
 

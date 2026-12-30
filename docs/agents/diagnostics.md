@@ -1650,9 +1650,9 @@ Rebuilding less:
   rule). Without it a database of a few MiB is a few blocks, and a round of the parallel stage has fewer tasks than
   threads: 28,036 16S rRNA genes (10.3 MB of `.nsq`) are 10 blocks, so 10 of 16 threads search, and their first 2,000
   (0.72 MB) are one block, so one thread searches. With it both are about 64 blocks at 16 threads; a database of at
-  least 4 x threads MiB keeps blocks of 1 MiB, and one thread is unchanged. The cut only moves where blocks end: a
-  sequence's result does not depend on what the worker's scratch searched before it (which the rounds of 1 MiB blocks
-  already rely on), and the round's results are merged in ordinal order. A search that fails (a damaged database)
+  least 4 x threads MiB keeps blocks of 1 MiB, and one thread is unchanged. The cut only moves where blocks end: the
+  merge in ordinal order makes each sequence's decisions those of the one-thread loop, whatever the worker's scratch
+  searched before it (`diag_spec.rs`; not with two hits where stored soft masks are out of order). A search that fails (a damaged database)
   returns the one-thread order's error: the blocks of 1 MiB are read again in order up to the first error, because a
   smaller block can meet another error first or name another byte range. Memory: a worker holds one block of at most
   the cut (or one longer sequence); more threads search at once, each with its scratch, as in the parallel `-subject`
@@ -1718,8 +1718,9 @@ Rebuilding less:
   genes at 16 threads: the round held 69 MiB of preliminary HSP lists, against 16 MiB for the lookup table, and the
   arenas kept the freed space to the end (103 MiB free in them at exit; probe of the live allocations by thread and
   region, v4-B session 10). The order of the merges is the one-thread order, every block is searched once, and a
-  thread keeps one scratch for the blocks it claims in increasing order (a sequence's result does not depend on what
-  the scratch searched before it, which the rounds' `map_init` already relies on); a failed search returns the first
+  thread keeps one scratch for the blocks it claims in increasing order (the hand-over makes each sequence's decisions
+  those of the one-thread loop, whatever the scratch searched before it: `diag_spec.rs`; not with two hits where
+  stored soft masks are out of order); a failed search returns the first
   error in ordinal order after merging the blocks before it, as a round does, and blocks not yet claimed are not
   searched. Memory measured on the workstation (node 0, untimed, v4-MEM's `mem_run.py`: VmHWM and RssAnon every 50 ms;
   both arms and NCBI 2.17.0 `-db` in the same run; every output equal to NCBI's `-num_threads 1` output; v4-B
@@ -6089,7 +6090,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the reference fold took a chunk with the table since (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
   bucket's bound, which answers no cell exactly where the bound skips), so the reference fold
   (`extend_offset_pairs`: one thread without `LOSAT_X_BNDCONE`, and every worker with many subjects) runs the code before the switch
-  (`DiagHashTable::insert_plain`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
+  (`DiagHashTable::insert_of`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
   in the reference fold made 100 16S queries against a 16S database at 16 threads x1.008 slower, where the walks it
   saves are one cell long.) One-hit tables (megablast, blastn, blastn-short) keep no memo, and the one-hit strips folds
   (PAIRPAR, `LOSAT_X_PAIRPARNA`) take the same memo-free calls. The dc strips stage runs an instance per state

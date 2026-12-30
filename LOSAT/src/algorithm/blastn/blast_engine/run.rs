@@ -890,7 +890,8 @@ fn adjust_subject_range(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-182
-#[inline]
+// (Always inline: it runs once per chunk, so once per sequence of a database of short ones.)
+#[inline(always)]
 fn advance_diag_table_offset(
     diag_table_offset: &mut i32,
     diag_window: i32,
@@ -914,26 +915,31 @@ fn advance_diag_table_offset(
         } else {
             *diag_table_offset = diag_table_offset.saturating_add(subject_len as i32 + diag_window);
         }
-    } else if diag_hash.offset >= i32::MAX / 4 {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
-        diag_hash.occupancy = 1;
-        diag_hash.offset = diag_hash.window;
-        diag_hash.backbone.fill(0);
-        // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
-        // counterpart (empty while the switch is off).
-        diag_hash.max_level.fill(i32::MIN);
-        // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
-        // counterpart (empty while the switch is off).
-        diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
-        #[cfg(debug_assertions)]
-        {
-            diag_hash.x_last_fresh = true;
-        }
     } else {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
-        diag_hash.offset = diag_hash
-            .offset
-            .saturating_add(subject_len as i32 + diag_hash.window);
+        // No NCBI counterpart: a chunk searched without the one-thread history hands over what
+        // its check needs (`diag_spec.rs`); one test on every other table.
+        diag_hash.spec_chunk_end(subject_len);
+        if diag_hash.offset >= i32::MAX / 4 {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
+            diag_hash.occupancy = 1;
+            diag_hash.offset = diag_hash.window;
+            diag_hash.backbone.fill(0);
+            // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
+            // counterpart (empty while the switch is off).
+            diag_hash.max_level.fill(i32::MIN);
+            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
+            // counterpart (empty while the switch is off).
+            diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
+            #[cfg(debug_assertions)]
+            {
+                diag_hash.x_last_fresh = true;
+            }
+        } else {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
+            diag_hash.offset = diag_hash
+                .offset
+                .saturating_add(subject_len as i32 + diag_hash.window);
+        }
     }
 }
 
@@ -964,8 +970,8 @@ struct DiagHashTable {
     // bound of the levels of the bucket's other cells. Empty unless the switch and
     // LOSAT_X_DIAGLV are on and the table takes two hits. No NCBI counterpart. The folds of a
     // dc-megablast strips stage read it (`retrieve_below::<true>`) and keep it (`insert_memo`,
-    // `insert_inl::<true>`), so it stays the memo of the cells from stage to stage; the inserts of
-    // the reference fold (`insert_plain`) do not keep it, and the next stage makes it again
+    // `insert_inl` with `MEMO`), so it stays the memo of the cells from stage to stage; the inserts of
+    // the reference fold (`insert_of`) do not keep it, and the next stage makes it again
     // (`x_lv2_begin`).
     x_last: Vec<x_diag_lv::LvLast>,
     // LOSAT_X_DIAGLV2: whether the reference fold took a discontiguous chunk with this table since
@@ -976,6 +982,13 @@ struct DiagHashTable {
     // has); the memo's reads and upkeep assert it.
     #[cfg(debug_assertions)]
     x_last_fresh: bool,
+    // No NCBI counterpart: the state of a chunk searched without the one-thread table's history
+    // (`diag_spec.rs`): its chains in the order their cells were made, and what the check in
+    // ordinal order needs of the chunk. `None` for every other search (NCBI's table).
+    spec: Option<Box<diag_spec::Spec>>,
+    // No NCBI counterpart: a worker's table, what the hand-over in ordinal order shares with it
+    // (`diag_spec.rs`, `take_over`). `None` on every other table.
+    handed_over: Option<std::sync::Arc<diag_spec::HandedOver>>,
 }
 
 impl DiagHashTable {
@@ -998,6 +1011,8 @@ impl DiagHashTable {
             x_memo_left: false,
             #[cfg(debug_assertions)]
             x_last_fresh: true,
+            spec: None,
+            handed_over: None,
         }
     }
 
@@ -1019,7 +1034,7 @@ impl DiagHashTable {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:342-449
     // The insert of a dc-megablast strips stage with the memo of LOSAT_X_DIAGLV2 (`x_last`,
     // valid from the stage's `x_lv2_begin`): the statements of `insert_plain` and the memo's
-    // upkeep (`insert_inl::<true>`).
+    // upkeep (`insert_inl` with `MEMO`).
     fn insert_memo(
         &mut self,
         diag: i32,
@@ -1029,17 +1044,13 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        self.insert_inl::<true>(diag, level, hit_len, hit_saved, s_off, window_size)
+        self.insert_inl::<true, true>(diag, level, hit_len, hit_saved, s_off, window_size)
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
-    /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch): the reference
-    /// folds (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup`
-    /// for the other tables), which never read the memo (it lives in the strips stages of
-    /// dc-megablast only, made again at a stage's start after such a fold: `x_diag_lv.rs`), the one-hit strips folds
-    /// (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips fold of
-    /// dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
+    /// `insert_history` on any table: a seed loop calls it on one searched without the one-thread
+    /// history (`diag_spec.rs`).
     #[inline(never)]
     pub(super) fn insert_plain(
         &mut self,
@@ -1050,16 +1061,56 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        self.insert_inl::<false>(diag, level, hit_len, hit_saved, s_off, window_size)
+        self.insert_inl::<false, false>(diag, level, hit_len, hit_saved, s_off, window_size)
+    }
+
+    /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch), on a table
+    /// that has the one-thread history (`is_spec` is false): the reference folds
+    /// (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup` for the
+    /// other tables; `insert_of`), which never read the memo (it lives in the strips stages of
+    /// dc-megablast only, made again at a stage's start after such a fold: `x_diag_lv.rs`), the
+    /// one-hit strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips
+    /// fold of dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
+    #[inline(never)]
+    fn insert_history(
+        &mut self,
+        diag: i32,
+        level: i32,
+        hit_len: i32,
+        hit_saved: bool,
+        s_off: i32,
+        window_size: i32,
+    ) -> bool {
+        self.insert_inl::<false, true>(diag, level, hit_len, hit_saved, s_off, window_size)
+    }
+
+    /// `insert_plain`, or with `HISTORY` `insert_history`: a scan asks once for all its hits.
+    #[inline(always)]
+    fn insert_of<const HISTORY: bool>(
+        &mut self,
+        diag: i32,
+        level: i32,
+        hit_len: i32,
+        hit_saved: bool,
+        s_off: i32,
+        window_size: i32,
+    ) -> bool {
+        if HISTORY {
+            self.insert_history(diag, level, hit_len, hit_saved, s_off, window_size)
+        } else {
+            self.insert_plain(diag, level, hit_len, hit_saved, s_off, window_size)
+        }
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
-    /// The body of `insert_memo` (`MEMO`) and `insert_plain`, inlined into its caller; the strips fold
-    /// of dc-megablast inlines it with LOSAT_X_FOLDLEAN (`x_pair_seed_disc.rs` `fold_two_hit`).
-    /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept.
+    /// The body of `insert_memo` (`MEMO`), `insert_plain` and `insert_history`, inlined into its
+    /// caller; the strips fold of dc-megablast inlines it with LOSAT_X_FOLDLEAN
+    /// (`x_pair_seed_disc.rs` `fold_two_hit`).
+    /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
+    /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
     #[inline(always)]
-    pub(super) fn insert_inl<const MEMO: bool>(
+    pub(super) fn insert_inl<const MEMO: bool, const HISTORY: bool>(
         &mut self,
         diag: i32,
         level: i32,
@@ -1071,7 +1122,7 @@ impl DiagHashTable {
         let bucket =
             ((diag as u32).wrapping_mul(0x9E370001) % DIAGHASH_NUM_BUCKETS as u32) as usize;
         // (Debug builds: the memo's upkeep needs the memo of the cells; an insert that does not
-        // keep a memo the table has ends it until the next stage's `x_lv2_reset`.)
+        // keep a memo the table has ends it until the next stage's `x_lv2_begin`.)
         #[cfg(debug_assertions)]
         {
             if MEMO {
@@ -1092,12 +1143,20 @@ impl DiagHashTable {
             }
             // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): this insert is the bucket's latest.
             // No NCBI counterpart; with the switch off `x_last` is empty and this is one length
-            // test (none without `MEMO`: the reference fold's `insert_plain`).
+            // test (none without `MEMO`: the reference fold's `insert_of`).
             if MEMO {
                 if let Some(last) = self.x_last.get_mut(bucket) {
                     last.note(diag, level, hit_len, hit_saved);
                 }
             }
+        }
+        // No NCBI counterpart: a chunk searched without the one-thread history makes its cells at
+        // the chains' tails (`diag_spec.rs`); with `spec` off this is one test (none with
+        // `HISTORY`).
+        debug_assert!(!HISTORY || self.spec.is_none());
+        if !HISTORY && self.spec.is_some() {
+            return self.insert_first(bucket, diag, level, hit_len, hit_saved, s_off, window_size)
+                || self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
         }
         let mut index = self.backbone[bucket];
         while index != 0 {
@@ -1143,6 +1202,12 @@ impl DiagHashTable {
 // child module, so that it uses the private table of this file).
 #[path = "x_diag_lv.rs"]
 mod x_diag_lv;
+
+// No NCBI counterpart: the one-hit diagonal hash of a chunk searched without the one-thread
+// table's history, and the check in ordinal order that gives NCBI's one-thread decisions (a child
+// module, so that it uses the private table of this file).
+#[path = "diag_spec.rs"]
+mod diag_spec;
 
 #[inline(always)]
 fn diag_hash_insert_window(window_size: usize, scan_range: usize, word_length: usize) -> i32 {
@@ -3253,15 +3318,23 @@ pub(super) fn x_bn_ext_first() -> bool {
 /// bit is shifted into the tile's mask, so the reads of the bits of the words that follow (a random
 /// read of a 4 MiB head for 4^12 cells) go on while it is out. The words, their order, runs and
 /// every value are the same. `packed`: the table's head is packed (`x_reach!` marks the packed
-/// heads' scans, own side, and the scans of other heads and of tables with chains, reference side).
-pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));
-    if on {
+/// heads' scans, own side, and the scans of other heads and of tables with chains, reference side,
+/// when the run records, `ScanBatch::x_reach_recording`: a test for every chunk, no call).
+#[inline]
+fn x_bn_scan_tile(scan: &prelim_subject::ScanBatch<'_>, packed: bool) -> bool {
+    let on = scan.x_scan_tile;
+    if on && scan.x_reach_recording {
         crate::utils::xreach::x_reach!("LOSAT_X_BNSCANTILE", packed);
     }
     on && packed
 }
+
+/// The switch of `x_bn_scan_tile`, which a batch reads once (`ScanBatch::x_scan_tile`).
+fn x_bn_scan_tile_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"))
+}
+
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
 /// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
 /// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its
@@ -4228,6 +4301,14 @@ struct SubjectScratch {
     db_masks: crate::seqdb::MaskBlock,
     db_soft_ranges: Vec<(i32, i32)>,
     db_hard_split: HardSplitState,
+    // No NCBI counterpart (NCBI's threads take whole subjects): the buffer of the batches of a
+    // subject's chunks that a pool of two threads or more takes (`collect_subject_prelim`), kept from
+    // one subject to the next. Reuse only.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    chunk_batch: Vec<SubjectChunk>,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:77-95
     hit_level_array: Vec<DiagStruct>,
     hit_len_array: Vec<u8>,
@@ -4272,6 +4353,11 @@ impl SubjectScratch {
             db_masks: crate::seqdb::MaskBlock::default(),
             db_soft_ranges: Vec::new(),
             db_hard_split: HardSplitState::default(),
+            #[cfg(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
+            chunk_batch: Vec::new(),
             hit_level_array: Vec::new(),
             hit_len_array: Vec::new(),
             diag_hash: DiagHashTable::new(window_size as i32),

@@ -85,7 +85,7 @@ fn the_window_merges_in_ordinal_order_once() {
                     &database,
                     pool,
                     BlockCut::all(block_bytes),
-                    &|| {
+                    &|_| {
                         scratches.fetch_add(1, Ordering::Relaxed);
                         Vec::<u32>::new()
                     },
@@ -113,6 +113,75 @@ fn the_window_merges_in_ordinal_order_once() {
                 "{case}: {} scratches",
                 scratches.load(Ordering::Relaxed)
             );
+        }
+    }
+}
+
+/// The ordinals whose results wait in the scratch of the test below.
+#[derive(Debug, PartialEq, Eq)]
+struct Waited(Vec<u32>);
+
+impl XWaitingBytes for Waited {
+    fn x_waiting_bytes(&self) -> usize {
+        self.0.x_waiting_bytes()
+    }
+}
+
+impl KeptResult<Vec<u32>> for Waited {
+    fn end_of_block(waits: &mut Vec<u32>) -> Option<Self> {
+        (!waits.is_empty()).then(|| Self(std::mem::take(waits)))
+    }
+}
+
+// What a scratch still holds after a block's last sequence is merged as that sequence's result,
+// before the next block: at blocks of one sequence to the whole database, in the window and in the
+// rounds. Every third sequence takes with it what waits, as the hand-over of the diagonal hash's
+// lengths does (`subject_passes.rs`, `DbSequence`).
+#[test]
+fn the_end_of_a_block_is_merged_once_after_its_last_sequence() {
+    let database = open("nucl_mv");
+    let db = &database.db;
+    let kernel = |waits: &mut Vec<u32>, ordinal: u32, _: BlastnSubjectRef<'_>| {
+        waits.push(ordinal);
+        (ordinal % 3 == 2).then(|| Waited(std::mem::take(waits)))
+    };
+    for block_bytes in [1u64, 40, 100, 1 << 20] {
+        let mut want: Vec<(u32, Waited)> = Vec::new();
+        for range in blocks_of(db, 0, BlockCut::all(block_bytes), usize::MAX) {
+            let mut waits = Vec::new();
+            for ordinal in range.first_ordinal..range.end_ordinal() {
+                waits.push(ordinal);
+                if ordinal % 3 == 2 || ordinal + 1 == range.end_ordinal() {
+                    want.push((ordinal, Waited(std::mem::take(&mut waits))));
+                }
+            }
+        }
+        for threads in 2..=4 {
+            let (mut window, mut rounds) = (Vec::new(), Vec::new());
+            crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                stream_blocks(
+                    &database,
+                    pool,
+                    BlockCut::all(block_bytes),
+                    3,
+                    &|_| Vec::new(),
+                    &kernel,
+                    &mut |ordinal, kept| window.push((ordinal, kept)),
+                )?;
+                search_rounds(
+                    &database,
+                    pool,
+                    BlockCut::all(block_bytes),
+                    2,
+                    &|_| Vec::new(),
+                    &kernel,
+                    &mut |ordinal, kept| rounds.push((ordinal, kept)),
+                )
+            })
+            .unwrap();
+            let case = format!("threads {threads} block_bytes {block_bytes}");
+            assert_eq!(window, want, "{case}");
+            assert_eq!(rounds, want, "{case}");
         }
     }
 }
@@ -187,7 +256,7 @@ fn segments_merge_in_ordinal_order_once() {
                     pool,
                     BlockCut::all(1),
                     segment,
-                    &|| (),
+                    &|_| (),
                     &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| {
                         ordinal.is_multiple_of(2).then_some(ordinal)
                     },
@@ -230,7 +299,7 @@ fn a_failing_block_in_the_middle_stops_the_window_as_it_stops_the_rounds() {
                         pool,
                         BlockCut::all(block_bytes),
                         2,
-                        &|| (),
+                        &|_| (),
                         &kernel,
                         &mut |o, k| {
                             assert_eq!(o, k);
@@ -242,7 +311,7 @@ fn a_failing_block_in_the_middle_stops_the_window_as_it_stops_the_rounds() {
                         pool,
                         BlockCut::all(block_bytes),
                         3,
-                        &|| (),
+                        &|_| (),
                         &kernel,
                         &mut |o, k| {
                             assert_eq!(o, k);
@@ -325,7 +394,7 @@ fn a_negative_length_ends_the_scan_and_its_count_in_every_driver() {
                     threads > 1,
                     BlockCut::all(block_bytes),
                     2,
-                    &|| (),
+                    &|_| (),
                     &kernel,
                     &mut |ordinal, _| merged.push(ordinal),
                 )?;
@@ -337,7 +406,7 @@ fn a_negative_length_ends_the_scan_and_its_count_in_every_driver() {
                     pool,
                     BlockCut::all(block_bytes),
                     100,
-                    &|| (),
+                    &|_| (),
                     &kernel,
                     &mut |ordinal, _| merged.push(ordinal),
                 )?;
@@ -353,7 +422,7 @@ fn a_negative_length_ends_the_scan_and_its_count_in_every_driver() {
                         pool,
                         BlockCut::all(block_bytes),
                         segment,
-                        &|| (),
+                        &|_| (),
                         &kernel,
                         &mut |ordinal, _| merged.push(ordinal),
                     )?;

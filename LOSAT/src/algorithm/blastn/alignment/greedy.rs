@@ -425,13 +425,20 @@ impl GreedyScore for i64 {
 }
 
 /// No NCBI counterpart: whether a score that a greedy extension of at most `letters` letters of
-/// either sequence and `max_dist` distances forms could leave `Int4`: the score of its extent (the
-/// letters of both sequences up to a cell, `match_score / 2` each; they differ by the cell's
-/// diagonal, at most `max_dist`) plus the cost of its distances (`dist_cost` each), as the X-drop
-/// test adds them. `match_score` and `dist_cost` are doubled where the reward is odd.
-fn greedy_scores_leave_int4(letters: i32, max_dist: i32, match_score: i32, dist_cost: i32) -> bool {
+/// either sequence and `max_dist` distances forms could leave `Int4`. A cell's extent, the letters
+/// of both sequences up to it, scores `match_score / 2` a letter; the two counts differ by the
+/// cell's diagonal, at most `max_dist`. The X-drop test adds the cost of its distance to the best
+/// score, and the sum passes the extent score of a cell that the last distance kept by at most the
+/// X-drop and two of the largest steps (`step`). Costs are doubled where the reward is odd.
+fn greedy_scores_leave_int4(
+    letters: i32,
+    max_dist: i32,
+    match_score: i32,
+    step: i32,
+    x_drop: i32,
+) -> bool {
     let extent = 2 * i64::from(letters) + i64::from(max_dist);
-    extent * i64::from(match_score / 2) + i64::from(max_dist) * i64::from(dist_cost)
+    extent * i64::from(match_score / 2) + i64::from(x_drop.max(0)) + 2 * i64::from(step)
         > i64::from(i32::MAX)
 }
 
@@ -3065,6 +3072,7 @@ fn blast_greedy_align(
         max_dist,
         match_cost,
         match_cost + mismatch_cost,
+        xdrop_threshold,
     );
     let align = if wide {
         blast_greedy_align_rows::<i64>

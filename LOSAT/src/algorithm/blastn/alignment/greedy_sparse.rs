@@ -195,7 +195,8 @@ pub(super) fn dense_affine_overflows(
     let mut op_cost = match_score + mismatch_score;
     let mut gap_open = in_gap_open;
     let mut gap_extend = in_gap_extend + match_score_half;
-    if greedy_scores_leave_int4(letters, max_dist, match_score, gap_extend) {
+    let step = op_cost.max(gap_open + gap_extend);
+    if greedy_scores_leave_int4(letters, max_dist, match_score, step, xdrop_threshold) {
         return true;
     }
     let score_common_factor = gdb3(&mut op_cost, &mut gap_open, &mut gap_extend);

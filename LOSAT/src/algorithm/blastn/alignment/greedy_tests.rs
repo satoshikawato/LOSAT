@@ -1526,7 +1526,7 @@ fn a_greedy_score_past_int4_is_the_mark_and_one_below_it_is_right() {
                     assert_eq!(large_ends, ends, "{what}");
                     assert_eq!(
                         i64::from(large),
-                        i64::from(small / 2) * i64::from(unit),
+                        i64::from(small) * i64::from(unit) / 2,
                         "{what}"
                     );
                     assert!(large > 1 << 30, "{what}");

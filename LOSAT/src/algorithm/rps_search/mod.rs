@@ -91,6 +91,8 @@ pub(crate) struct RpsRowsWhole<'a> {
 }
 
 impl PssmRows for RpsRowsWhole<'_> {
+    const ANY_SCORE: bool = true;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         &self.rows[pos]
@@ -103,6 +105,8 @@ impl PssmRows for RpsRowsWhole<'_> {
 }
 
 impl PssmRows for RpsRows<'_> {
+    const ANY_SCORE: bool = true;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         &self.rows[pos]
@@ -151,6 +155,8 @@ pub(crate) struct ProfileSlice<'a> {
 }
 
 impl PssmRows for ProfileSlice<'_> {
+    const ANY_SCORE: bool = true;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         &self.rows[self.start + pos]

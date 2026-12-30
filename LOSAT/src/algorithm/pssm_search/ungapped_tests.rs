@@ -207,6 +207,21 @@ impl Draws {
     }
 }
 
+/// A PSSM of any scores, as a profile database's rows.
+struct AnyRows<'a>(&'a QueryPssm);
+
+impl PssmRows for AnyRows<'_> {
+    const ANY_SCORE: bool = true;
+
+    fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
+        self.0.row(pos)
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 /// The drop-offs of the random tests: every small one, and those up to the largest `Int4`.
 pub(crate) const DROPOFFS: [i32; 15] = [
     i32::MIN,
@@ -227,7 +242,8 @@ pub(crate) const DROPOFFS: [i32; 15] = [
 ];
 
 // The extensions give NCBI's results on exact sums whatever the scores are, those near the limits
-// of `Int4` included; a best score above `INT4_MAX` is `INT4_MAX`.
+// of `Int4` included; a best score above `INT4_MAX` is `INT4_MAX`. Those of a query's PSSM, which
+// are not checked, give them on ordinary scores.
 #[test]
 fn the_extensions_add_exact_sums_of_any_scores() {
     let mut draws = Draws(0x5eed_e8ac_7000_0001);
@@ -253,11 +269,30 @@ fn the_extensions_add_exact_sums_of_any_scores() {
         let expected = exact::two_hit(
             &pssm.rows, &subject, first_end, s_off, q_off, dropoff, word_size,
         );
+        let any = AnyRows(&pssm);
         assert_eq!(
-            pssm_extend_two_hit(&pssm, &subject, first_end, s_off, q_off, dropoff, word_size),
+            pssm_extend_two_hit(&any, &subject, first_end, s_off, q_off, dropoff, word_size),
             expected,
             "{case}"
         );
+        let one_hit = exact::one_hit(&pssm.rows, &subject, s_off, q_off, dropoff, word_size);
+        assert_eq!(
+            pssm_extend_one_hit(&any, &subject, s_off, q_off, dropoff, word_size),
+            one_hit,
+            "one hit, {case}"
+        );
+        if huge == 0 {
+            assert_eq!(
+                pssm_extend_two_hit(&pssm, &subject, first_end, s_off, q_off, dropoff, word_size),
+                expected,
+                "a query's PSSM, {case}"
+            );
+            assert_eq!(
+                pssm_extend_one_hit(&pssm, &subject, s_off, q_off, dropoff, word_size),
+                one_hit,
+                "a query's PSSM, one hit, {case}"
+            );
+        }
         above += u32::from(expected.ungapped_data.score == i32::MAX);
         let diagonal: i64 = (0..)
             .map(|i| (q_off + i, s_off + i))
@@ -265,11 +300,6 @@ fn the_extensions_add_exact_sums_of_any_scores() {
             .map(|(q, s)| i64::from(pssm.rows[q as usize][usize::from(subject[s as usize])]))
             .sum();
         wrapped += u32::from(i32::try_from(diagonal).is_err());
-        assert_eq!(
-            pssm_extend_one_hit(&pssm, &subject, s_off, q_off, dropoff, word_size),
-            exact::one_hit(&pssm.rows, &subject, s_off, q_off, dropoff, word_size),
-            "one hit, {case}"
-        );
     }
     // The draws reach what the test is for.
     assert!(above > 1_000 && wrapped > 1_000, "{above} {wrapped}");
@@ -283,7 +313,7 @@ fn a_sum_past_32_bits_neither_ends_a_walk_nor_carries_it_on() {
     let mut pssm = rows(8);
     let subject = [1u8; 8];
     pssm.rows[6][1] = i32::MAX - 2;
-    let hit = pssm_extend_two_hit(&pssm, &subject, 3, 3, 3, 16, 3);
+    let hit = pssm_extend_two_hit(&AnyRows(&pssm), &subject, 3, 3, 3, 16, 3);
     assert_eq!(
         (hit.ungapped_data.q_start, hit.ungapped_data.length),
         (0, 8)
@@ -291,7 +321,7 @@ fn a_sum_past_32_bits_neither_ends_a_walk_nor_carries_it_on() {
     assert_eq!(hit.ungapped_data.score, i32::MAX);
     pssm.rows[6][1] = 5;
     pssm.rows[1][1] = i32::MIN;
-    let hit = pssm_extend_two_hit(&pssm, &subject, 3, 3, 3, i32::MAX, 3);
+    let hit = pssm_extend_two_hit(&AnyRows(&pssm), &subject, 3, 3, 3, i32::MAX, 3);
     assert_eq!(
         (hit.ungapped_data.q_start, hit.ungapped_data.length),
         (2, 6)

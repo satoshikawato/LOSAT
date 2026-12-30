@@ -4,9 +4,9 @@
 //!
 //! A search asks it of a profile before the first gapped alignment on its rows
 //! (`RpsPrelim::gapped_score`), so a run reads the rows of the profiles that it aligns and no
-//! others. The ungapped extensions before that point add their scores without overflow whatever
-//! they are (`pssm_search::ungapped::WalkScore`): one whose score leaves 32 bits is a hit of its
-//! profile, which this check then refuses. A profile that no query aligns is searched.
+//! others. The ungapped extensions before that point are right whatever the scores are
+//! (`pssm_search::ungapped::Sum`): one whose score leaves 32 bits is a hit of its profile, which
+//! this check then refuses. A profile that no query aligns is searched.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

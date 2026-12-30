@@ -216,3 +216,30 @@ fn a_range_past_a_records_end_stops_both_readers_with_one_error() {
     assert!(error.contains("Invalid from coordinate"), "{error}");
     assert_eq!(error, whole.unwrap_err());
 }
+
+#[test]
+fn gap_lines_and_a_long_records_buffer_are_read_as_the_whole_records_are() {
+    // The gaps of `>?` lines, also inside lower-case letters, and a record long enough that the
+    // reader does not keep its buffer (`SEQ_DATA_KEPT`), with short ones around it.
+    let mut fasta = b">a gaps\nMKTo\n>?4\nayIAK\n>?3\n>b short\nmKV\n>c long\n".to_vec();
+    for _ in 0..30_000 {
+        fasta.extend_from_slice(b"MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n");
+    }
+    fasta.extend_from_slice(b"wO\n>d empty\n>e last\nMKacdW\n");
+    for keep_case in [false, true] {
+        let (coded, whole) = both_readers(&fasta, None, keep_case);
+        let ((records, once, _), (whole, _)) = (coded.unwrap(), whole.unwrap());
+        let subjects = FastaSubjects::new(&records, &once);
+        assert_eq!(whole[0].seq(), b"MKToxxxxayIAKXXX");
+        assert_eq!(whole[2].seq().len(), 30_000 * 35 + 2);
+        assert_eq!((records.len(), whole.len()), (5, 5));
+        for (index, whole) in whole.iter().enumerate() {
+            let letters = subjects.letters(index).unwrap().to_ascii();
+            assert_eq!(letters, whole.seq().to_ascii_uppercase(), "{index}");
+            if keep_case {
+                let runs: Vec<_> = subjects.lowercase(index).collect();
+                assert_eq!(runs, lowercase_runs(whole.seq()), "{index}");
+            }
+        }
+    }
+}

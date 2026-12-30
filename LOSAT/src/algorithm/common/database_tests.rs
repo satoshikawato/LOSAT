@@ -1183,6 +1183,123 @@ fn an_empty_handle_is_refused_by_the_subject_that_each_format_compares_it_with()
     }
 }
 
+/// `refuse_held_joins` of `subjects`, the hits of query 2 in the report `report` of `loads`.
+fn held_refusal(
+    subjects: &[ListedRecord<'_>],
+    (loads, report): (&crate::report::db_subject::HitLoads, usize),
+) -> Result<(), String> {
+    refuse_held_joins(
+        1,
+        (loads, report),
+        0..subjects.len(),
+        |at| Some(subjects[at]),
+        (crate::seqdb::OidMap::unrestricted(), "PSIBLAST"),
+    )
+    .map_err(|error| error.to_string())
+}
+
+// psiblast's and deltablast's outfmt 13 to 16 compare a hit with the first of its `Hit`. Two
+// sequences with matching ids that are no copies are refused there, with other sequences of the
+// `Hit` between them or not; one that matches only its neighbour is not, nor is a copy, by the
+// record that the reports write. gb|JHT00001| matches .1 and .2, which do not match each other.
+#[test]
+fn joined_sequences_that_are_no_copies_are_refused_in_the_held_reports() {
+    let bare = genbank_subject("JHT00001", None);
+    let first = genbank_subject("JHT00001", Some(1));
+    let second = genbank_subject("JHT00001", Some(2));
+    // gb|JHT00001| written as the record of .1: its copy, whose own id still matches .2.
+    let copy = crate::report::db_subject::ParsedSubject::shown_by(&first, 0, &bare).unwrap();
+    let loads = crate::report::db_subject::HitLoads::default();
+    let refused = |hits: &[(u32, &crate::report::db_subject::ParsedSubject)]| {
+        let hits: Vec<_> = hits.iter().copied().map(listed).collect();
+        held_refusal(&hits, (&loads, 0))
+    };
+    let follow = "database sequences 0 and 1 follow each other in the hits of query 2 and have \
+                  Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 \
+                  to 16 reports show their alignments as one hit, its tabular qcovs and BLASTN's \
+                  qcovus count them as one) but are not copies of one record; this is not \
+                  supported by LOSAT's PSIBLAST";
+    assert_eq!(
+        refused(&[(0, &first), (1, &bare), (2, &second)]),
+        Err(follow.to_owned())
+    );
+    let parted = "database sequences 1 and 2 are in the hits of query 2 with only sequences \
+                  between them that NCBI BLAST+ shows in the hit of the first, and have Seq-align \
+                  ids that it takes for one sequence (its outfmt 5 and 13 to 16 reports show their \
+                  alignments as one hit, its tabular qcovs and BLASTN's qcovus count them as one) \
+                  but are not copies of one record; this is not supported by LOSAT's PSIBLAST";
+    assert_eq!(
+        refused(&[(1, &copy), (0, &first), (2, &second)]),
+        Err(parted.to_owned())
+    );
+    // The third matches the one before it alone.
+    assert_eq!(refused(&[(0, &first), (1, &copy), (2, &second)]), Ok(()));
+    // No two of these match.
+    assert_eq!(refused(&[(0, &first), (2, &second)]), Ok(()));
+    // Its own id matches, but the reports write another record than the first's for it.
+    let written_apart = ListedRecord {
+        ordinal: 1,
+        own: &copy,
+        written: &bare,
+    };
+    assert_eq!(
+        held_refusal(&[listed((0, &first)), written_apart], (&loads, 0)),
+        Err(follow.to_owned())
+    );
+}
+
+// The run writes nothing of a report after the one whose load ended it, so nothing of that report
+// is refused.
+#[test]
+fn a_held_report_that_the_run_does_not_reach_refuses_no_joined_sequences() {
+    let bare = genbank_subject("JHT00001", None);
+    let first = genbank_subject("JHT00001", Some(1));
+    let pair = [(0, &first), (1, &bare)].map(listed);
+    let loads = run_ended_in(1, 0);
+    held_refusal(&pair, (&loads, 1)).unwrap_err();
+    assert_eq!(held_refusal(&pair, (&loads, 2)), Ok(()));
+}
+
+// The cut to -max_target_seqs reads one hit beyond those that it keeps, and each one that joins
+// the hit before it: psiblast's and deltablast's outfmt 13 to 16 are refused where two sequences
+// with matching ids that are no copies are among those (pair 4 of pfound_v5, gb|DDD00004| then
+// gb|DDD00004.1|), not where the count ends before them, nor for copies (pjoin_abc).
+#[test]
+fn the_held_reports_refuse_joined_sequences_that_the_cut_counts() {
+    let refused = |max, hits: &[Option<(u32, &crate::report::db_subject::ParsedSubject)>]| {
+        refuse_held_cut(
+            1,
+            max,
+            hits.iter().copied(),
+            (crate::seqdb::OidMap::unrestricted(), "PSIBLAST"),
+        )
+        .map_err(|error| error.to_string())
+    };
+    let copies = parsed_subjects("pjoin_abc");
+    let order = [7u32, 6, 3, 0, 1, 5, 4, 2];
+    let hits = order.map(|ordinal| Some((ordinal, &copies[ordinal as usize])));
+    for max in 0..=8 {
+        assert_eq!(refused(max, &hits), Ok(()), "{max}");
+    }
+    let found = parsed_subjects("pfound_v5");
+    let pair = [6u32, 7].map(|ordinal| Some((ordinal, &found[ordinal as usize])));
+    let error = |max| {
+        Err(format!(
+            "database sequences 6 and 7 follow each other in the hits of query 2 that the cut to \
+             -max_target_seqs {max} counts and have Seq-align ids that NCBI BLAST+ takes for one \
+             sequence but are not copies of one record (it counts them as one sequence and keeps \
+             one more); this is not supported by LOSAT's PSIBLAST"
+        ))
+    };
+    assert_eq!(refused(0, &pair), Ok(()));
+    assert_eq!(refused(1, &pair), error(1));
+    let behind = [Some((7, &copies[7])), pair[0], pair[1]];
+    assert_eq!(refused(1, &behind), Ok(()));
+    assert_eq!(refused(2, &behind), error(2));
+    // A sequence without parsed Seq-ids between them parts them.
+    assert_eq!(refused(3, &[pair[0], None, pair[1]]), Ok(()));
+}
+
 /// The subject `gb|<accession>|` with the version `version`.
 fn genbank_subject(
     accession: &str,

@@ -4803,10 +4803,10 @@ fn check_answer_reports(
         (words, tables, writers),
     )?;
     // The two sequences that are no copies in one hit of psiblast's and deltablast's XML2 and JSON
-    // reports (`refuses_joins`), and the empty handles that the reports join in a hit, in the search's order and in that of each
-    // pairwise report (`PairwiseReading::with_later`), of the hits that NCBI's run writes
-    // (`HitLoads::joining_hits`), PHI-BLAST's in each pattern occurrence's result. psiblast hands
-    // no sort to its formatter (`ResolvedBlastpArgs::sort`).
+    // reports (`refuses_joins`), and the empty handles that the reports join in a hit, in the
+    // search's order and in that of each pairwise report (`PairwiseReading::with_later`), of the
+    // hits that NCBI's run writes (`HitLoads::joining_hits`), PHI-BLAST's in each pattern
+    // occurrence's result. psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
     let joined = JoinedHits {
         by_previous: (format_plans.iter())
             .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),

@@ -162,6 +162,9 @@ const RPSTBLASTN: &str = "rpstblastn -query {TESTS}/fasta/rps/tkcut570.fna -eval
 const DELTABLAST: &str = "deltablast -db {TESTS}/db_search/delta/dbs \
                           -query {TESTS}/fasta/rps/q40.faa -evalue 10 -rpsdb";
 
+/// LOSAT's refusal of a domain database of several volumes (`delta_hooks.rs`).
+const SEVERAL_VOLUMES: &str = "a domain database of several volumes is not supported";
+
 #[test]
 fn reports_are_the_same_over_the_volumes_of_a_database() {
     let databases = Databases::new("reports");
@@ -177,8 +180,12 @@ fn reports_are_the_same_over_the_volumes_of_a_database() {
             }
         }
         let run = databases.check(&format!("{DELTABLAST} {database}"));
-        assert_eq!(run.status, Some(0), "{database}: {}", run.messages);
+        assert_ne!(run.status, Some(0), "{database}");
+        assert!(run.messages.contains(SEVERAL_VOLUMES), "{}", run.messages);
     }
+    let run = databases.check(&format!("{DELTABLAST} deltatest"));
+    assert_eq!(run.status, Some(0), "{}", run.messages);
+    assert!(!run.report.is_empty(), "an empty report");
 }
 
 #[test]

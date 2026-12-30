@@ -19,6 +19,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(target_os = "linux")]
+mod llvm_profile;
 mod reach_support;
 mod temp_support;
 use temp_support::{empty_home, InLosatWords};
@@ -1410,7 +1412,9 @@ fn run_at_size_limit(
         .collect();
     files.sort();
     std::fs::remove_dir_all(directory).unwrap();
-    let posts = String::from_utf8(output.stderr).unwrap();
+    // An instrumented build's profile is a file too, which the limit stops (`llvm_profile`).
+    let posts = llvm_profile::without_profile_errors(&output.stderr);
+    let posts = String::from_utf8(posts).unwrap();
     (output.status.code(), posts, output.stdout, files)
 }
 

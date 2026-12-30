@@ -744,7 +744,13 @@ export class ReactorAbi {
     };
     const status = this.receiving(STRATEGY_INPUTS_STREAM, keep, () => this.call(this.exports.losat_web2_strategy, [encodeArgv(argv)]));
     if (status < 0) return { ok: false, message: this.lastError() };
-    const json = this.response() as { program: ProgramId; query: boolean; subject: 'sequences' | 'database' | null; database: string | null };
+    const json = this.response() as {
+      program: ProgramId;
+      query: boolean;
+      query_range: readonly [from: number, to: number | null] | null;
+      subject: 'sequences' | 'database' | null;
+      database: string | null;
+    };
     if (unheld !== undefined) throw new EngineAllocationError('the browser could not hold the sequences of the search strategy', { cause: unheld.cause });
     const [query, subject] = parts.map((blobs) => new Blob(blobs)) as [Blob, Blob];
     if (json.query !== query.size > 0 || (json.subject === 'sequences') !== subject.size > 0 || (json.subject === 'database') !== (json.database !== null)) {
@@ -755,6 +761,7 @@ export class ReactorAbi {
       inputs: {
         program: json.program,
         ...(json.query ? { query } : {}),
+        ...(json.query_range === null ? {} : { queryRange: { from: json.query_range[0], to: json.query_range[1] ?? undefined } }),
         ...(json.subject === 'sequences' ? { subject } : {}),
         ...(json.database === null ? {} : { database: json.database }),
       },

@@ -1131,7 +1131,7 @@ pub use crate::api::error::after_lines;
 pub use crate::api::strategy::{
     after_database as import_after_database, apply as import_strategy,
     before_inputs as import_before_inputs, import_name as strategy_file_name, program_of,
-    Failed as ImportFailed,
+    query_range as import_query_range, Failed as ImportFailed,
 };
 
 // The WindowMasker unit counts of `-window_masker_db` that the adapter holds in memory under their

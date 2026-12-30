@@ -2130,8 +2130,9 @@ async function checkStrategyImports(engine, native, scratch) {
 }
 
 // losat_web2_strategy (version 25): the sequences that a strategy file gives (stream 17) are those that the CLI's run of the
-// same argv searches: the CLI with them as its -query and -subject writes the same outfmt 0, 6 and 7. A strategy of a
-// database gives its name, and a file cut short the CLI's error.
+// same argv searches: the CLI with them as its -query and -subject, and the range as its -query_loc, writes the same outfmt 0, 6
+// and 7 but for the name of the -subject file, which the reports of a strategy leave empty as NCBI's do. A strategy of a database
+// gives its name, and a file cut short the CLI's error.
 function checkStrategyInputs(reactor, native, scratch) {
   const folder = path.join(ROOT, "LOSAT/tests/fixtures/strategy/import/ss"), directory = fs.mkdtempSync(path.join(scratch, "given."));
   const cli = (argv) => require("node:child_process").spawnSync(native, argv, { cwd: directory, maxBuffer: 1 << 30 });
@@ -2151,18 +2152,20 @@ function checkStrategyInputs(reactor, native, scratch) {
     for (const more of [[], ["-parse_deflines"]]) {
       const { argv, given, texts } = read(program, fs.readFileSync(path.join(folder, `${name}.ss`)), more);
       assert.equal(given.status, 0, `${name}: ${given.error}`);
-      assert.deepEqual(JSON.parse(given.streams.get(2).toString()), { program, query: true, subject: "sequences", database: null }, name);
+      const range = name === "blastn.sub_qloc" ? [10, 99] : null;
+      assert.deepEqual(JSON.parse(given.streams.get(2).toString()), { program, query: true, query_range: range, subject: "sequences", database: null }, name);
       ["q.fa", "s.fa"].forEach((file, role) => fs.writeFileSync(path.join(directory, file), texts[role]));
       for (const format of ["0", "6", "7"]) {
-        const [own, over] = [argv, [...argv, "-query", "q.fa", "-subject", "s.fa"]].map((words) => cli([...words, "-outfmt", format]));
+        const inputs = ["-query", "q.fa", "-subject", "s.fa", ...(range === null ? [] : ["-query_loc", range.join("-")])];
+        const [own, over] = [argv, [...argv, ...inputs]].map((words) => cli([...words, "-outfmt", format]));
         assert.equal(own.status, 0, `${name}: ${own.stderr}`);
-        assert.ok(own.stdout.length > 0 && own.stdout.equals(over.stdout), `${name} ${more} -outfmt ${format}: the CLI's output with the sequences given`);
+        assert.ok(own.stdout.length > 0 && own.stdout.toString("latin1") === over.stdout.toString("latin1").replaceAll("(Input: s.fa)", "(Input: )"), `${name} ${more} -outfmt ${format}: the CLI's output with the sequences given`);
         rows++;
       }
     }
   }
   const database = read("blastn", fs.readFileSync(path.join(folder, "blastn.db.ss")), ["-query", "q.fa"]);
-  assert.deepEqual(JSON.parse(database.given.streams.get(2).toString()), { program: "blastn", query: false, subject: "database", database: "tests/db_search/arch_snucl" });
+  assert.deepEqual(JSON.parse(database.given.streams.get(2).toString()), { program: "blastn", query: false, query_range: null, subject: "database", database: "tests/db_search/arch_snucl" });
   const whole = fs.readFileSync(path.join(folder, "blastp.sub.ss")), cut = read("blastp", whole.subarray(0, whole.length >> 1));
   assert.equal(cut.given.status, -1);
   assert.equal(cut.given.streams.size, 0, "a file that is refused gives nothing");

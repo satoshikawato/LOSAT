@@ -53,19 +53,25 @@ const textsOf = async ({ query, subject, ...rest }: StrategyInputs) => ({
 
 describe('the answer of losat_web2_strategy', () => {
   it('joins the frames of each input, and names what the file supplies', async () => {
-    const both = fakeStrategy('{"program":"tblastx","query":true,"subject":"sequences","database":null}', [[0, '>q'], [0, '1\nAC\n'], [1, '>s1\nGG\n']]);
+    const both = fakeStrategy('{"program":"tblastx","query":true,"query_range":null,"subject":"sequences","database":null}', [[0, '>q'], [0, '1\nAC\n'], [1, '>s1\nGG\n']]);
     const given = both.strategyInputs(['blastn']);
     if (!given.ok) throw new Error(given.message);
     expect(await textsOf(given.inputs)).toEqual({ program: 'tblastx', query: '>q1\nAC\n', subject: '>s1\nGG\n' });
-    const database = fakeStrategy('{"program":"blastn","query":false,"subject":"database","database":"a/nt b"}', []);
+    const ranged = (range: string) => {
+      const given = fakeStrategy(`{"program":"blastn","query":true,"query_range":${range},"subject":null,"database":null}`, [[0, '>q\nACGT\n']]).strategyInputs(['blastn']);
+      return given.ok ? given.inputs.queryRange : given.message;
+    };
+    expect(ranged('[2,4]')).toEqual({ from: 2, to: 4 });
+    expect(ranged('[3,null]')).toEqual({ from: 3, to: undefined });
+    const database = fakeStrategy('{"program":"blastn","query":false,"query_range":null,"subject":"database","database":"a/nt b"}', []);
     expect(database.strategyInputs(['blastn'])).toEqual({ ok: true, inputs: { program: 'blastn', database: 'a/nt b' } });
-    const none = fakeStrategy('{"program":"blastn","query":false,"subject":null,"database":null}', []);
+    const none = fakeStrategy('{"program":"blastn","query":false,"query_range":null,"subject":null,"database":null}', []);
     expect(none.strategyInputs(['blastn'])).toEqual({ ok: true, inputs: { program: 'blastn' } });
   });
 
   it('is the error of the import, or a fault of the engine where its parts disagree', () => {
     expect(fakeStrategy('', [], 'Failed to read search strategy').strategyInputs(['blastn'])).toEqual({ ok: false, message: 'Failed to read search strategy' });
-    const said = '{"program":"blastn","query":true,"subject":null,"database":null}';
+    const said = '{"program":"blastn","query":true,"query_range":null,"subject":null,"database":null}';
     expect(() => fakeStrategy(said, []).strategyInputs(['blastn'])).toThrow(EngineAnswerError);
     expect(() => fakeStrategy(said, [[0, '>q\nA\n'], [1, '>s\nA\n']]).strategyInputs(['blastn'])).toThrow(EngineAnswerError);
   });
@@ -98,7 +104,8 @@ describe.skipIf(REACTORS === undefined)('the sequences of a search strategy', ()
       const own = [program, '-import_search_strategy', 's.asn', ...more];
       const given = await control.strategyInputs(own, strategy(file));
       if (!given.ok) throw new Error(given.message);
-      const { program: searches, query, subject } = given.inputs;
+      const { program: searches, query, subject, queryRange } = given.inputs;
+      expect(queryRange).toEqual(file === 'blastn.sub_qloc' ? { from: 10, to: 99 } : undefined);
       expect(searches).toBe(file.split('.')[0]);
       const texts = [new Uint8Array(await query!.arrayBuffer()), new Uint8Array(await subject!.arrayBuffer())] as const;
       const abi = await instantiate();
@@ -113,7 +120,15 @@ describe.skipIf(REACTORS === undefined)('the sequences of a search strategy', ()
       };
       const alone = search(own, NONE, NONE);
       expect(alone.streams[6]).toBeTruthy();
-      expect(search([...own, '-query', 'q', '-subject', 's'], ...texts)).toEqual(alone);
+      const location = queryRange === undefined ? [] : ['-query_loc', `${queryRange.from}-${queryRange.to}`];
+      const over = search([...own, '-query', 'q', '-subject', 's', ...location], ...texts);
+      // The lower-case masks of a strategy are not in its text.
+      if (file === 'blastn.sub_lcase') expect({ ...over, streams: alone.streams }).toEqual(alone);
+      else {
+        // The reports of a strategy leave the name of the subject input empty, as NCBI's do.
+        over.streams[0] = over.streams[0]!.replaceAll('(Input: s)', '(Input: )');
+        expect(over).toEqual(alone);
+      }
     }
   });
 

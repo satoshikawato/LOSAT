@@ -425,6 +425,11 @@ export interface StrategyInputs {
   /** The program that searches: the strategy's, which can be another one than the argv's. */
   readonly program: ProgramId;
   readonly query?: Blob;
+  /**
+   * The range of `query` that the run searches, where the strategy stores one: as `-query_loc` counts it (from 1, `to` included),
+   * for each of its records; without `to`, to the end of the record. Not there where the argv gives `-query_loc` itself.
+   */
+  readonly queryRange?: { readonly from: number; readonly to: number | undefined };
   readonly subject?: Blob;
   /** The name of the strategy's database, which the run opens as `-db` does. */
   readonly database?: string;

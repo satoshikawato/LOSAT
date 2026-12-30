@@ -1574,9 +1574,12 @@ fn given_inputs(words: &[&str]) -> Result<(String, Vec<u8>, Vec<u8>), String> {
 }
 
 /// The sequences that `losat_web2_strategy` gives are those that the run of the same argv reads:
-/// given as the inputs of `-query` and `-subject`, they are the same records under the same ids and
-/// the search has the same HSPs and reports. NCBI's own strategies of each program, of ids, odd
-/// definition lines, lower case, ranges and strands, with `-parse_deflines` and without.
+/// given as the inputs of `-query` and `-subject`, with the query range as `-query_loc`, they are the
+/// same records under the same ids and the search has the same HSPs and reports. NCBI's own
+/// strategies of each program, of ids, odd definition lines, lower case, ranges and strands, with
+/// `-parse_deflines` and without. Two things are not of the sequences: the name of the subject
+/// input, which the reports of a strategy leave empty as NCBI's do (`(Input: )`), and the
+/// lower-case masks of a strategy, which are not in its upper-case text.
 #[test]
 fn the_sequences_of_a_strategy_are_those_its_run_reads() {
     let mut files: Vec<String> = [
@@ -1604,14 +1607,19 @@ fn the_sequences_of_a_strategy_are_those_its_run_reads() {
         for more in [&[][..], &["-parse_deflines"]] {
             let own = [&[program, "-import_search_strategy", &name][..], more].concat();
             let (answer, query, subject) = given_inputs(&own).unwrap();
+            // Saved from a run of `-query_loc 10-100`; `RequiredEnd` 99 is read as an open end.
+            let (range, location) = match *file == "blastn.sub_qloc" {
+                true => ("[10,99]", &["-query_loc", "10-99"][..]),
+                false => ("null", &[][..]),
+            };
             assert_eq!(
                 answer,
                 format!(
-                    "{{\"program\":\"{program}\",\"query\":true,\"subject\":\"sequences\",\"database\":null}}"
+                    "{{\"program\":\"{program}\",\"query\":true,\"query_range\":{range},\"subject\":\"sequences\",\"database\":null}}"
                 ),
                 "{own:?}"
             );
-            let inputs = [&own[..], &["-query", "q", "-subject", "s"]].concat();
+            let inputs = [&own[..], &["-query", "q", "-subject", "s"], location].concat();
             let columns = |words: &[&str], query: &[u8], subject: &[u8]| {
                 captured::take_frames();
                 let (one, two, _) = crate::store::register_inputs(words, query, subject)
@@ -1623,13 +1631,18 @@ fn the_sequences_of_a_strategy_are_those_its_run_reads() {
             if columns(&own, b"", b"") != columns(&inputs, &query, &subject) {
                 failed.push(format!("{own:?}: the records"));
             }
+            if file == "blastn.sub_lcase" {
+                continue;
+            }
             let run = |words: &[&str], query: &[u8], subject: &[u8]| {
                 run_imported(words, query, subject)
                     .unwrap_or_else(|error| panic!("{words:?}: {error}"))
             };
             let (alone, given) = (run(&own, b"", b""), run(&inputs, &query, &subject));
             for stream in [0, crate::emit::STREAM_HITS, 6] {
-                if alone.get(&stream) != given.get(&stream) {
+                let named = given.get(&stream).map(|bytes| unnamed_input(bytes));
+                assert!(alone.contains_key(&stream), "{own:?}: stream {stream}");
+                if alone.get(&stream) != named.as_ref() {
                     failed.push(format!("{own:?}: stream {stream}"));
                 }
             }
@@ -1637,6 +1650,20 @@ fn the_sequences_of_a_strategy_are_those_its_run_reads() {
         files::release(handle).unwrap();
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// A report of a run of `-subject s` with the input's name left out.
+fn unnamed_input(report: &[u8]) -> Vec<u8> {
+    let (named, unnamed) = (&b"(Input: s)"[..], &b"(Input: )"[..]);
+    let mut out = Vec::with_capacity(report.len());
+    let mut rest = report;
+    while let Some(at) = rest.windows(named.len()).position(|part| part == named) {
+        out.extend_from_slice(&rest[..at]);
+        out.extend_from_slice(unnamed);
+        rest = &rest[at + named.len()..];
+    }
+    out.extend_from_slice(rest);
+    out
 }
 
 /// The definition lines and the letters of FASTA `text`, upper case, one line a record.
@@ -1712,28 +1739,64 @@ fn a_strategys_sequences_are_the_whole_records_of_its_run() {
 #[test]
 fn a_strategy_gives_what_the_argv_does_not_override() {
     let read = |file: &str| std::fs::read(format!("{}/ss/{file}.ss", fixtures())).unwrap();
-    let handles = ["blastn.sub", "blastn.db", "tblastx.sub"]
-        .map(|file| register_strategy(&format!("part/{file}"), &read(file)));
+    let crafted = std::fs::read(format!(
+        "{}/ss/craft/blastn.required_start_only",
+        fixtures()
+    ))
+    .unwrap();
+    let handles = [
+        ("blastn.sub", read("blastn.sub")),
+        ("blastn.db", read("blastn.db")),
+        ("tblastx.sub", read("tblastx.sub")),
+        ("blastn.sub_qloc", read("blastn.sub_qloc")),
+        ("start_only", crafted),
+    ]
+    .map(|(file, bytes)| register_strategy(&format!("part/{file}"), &bytes));
     let database = "\"database\",\"database\":\"tests/db_search/arch_snucl\"";
     let (sequences, none) = ("\"sequences\",\"database\":null", "null,\"database\":null");
-    let cases: [(&str, &[&str], &str, bool, &str); 9] = [
-        ("blastn.sub", &[], "blastn", true, sequences),
-        ("blastn.sub", &["-query", "q"], "blastn", false, sequences),
-        ("blastn.sub", &["-subject", "s"], "blastn", true, none),
-        ("blastn.sub", &["-db", "d"], "blastn", true, none),
-        ("blastn.db", &[], "blastn", true, database),
-        ("blastn.db", &["-query", "q"], "blastn", false, database),
-        ("blastn.db", &["-subject", "s"], "blastn", true, none),
-        ("blastn.db", &["-db", "d"], "blastn", true, none),
-        ("tblastx.sub", &[], "tblastx", true, sequences),
+    let cases: [(&str, &[&str], bool, &str, &str); 14] = [
+        ("blastn.sub", &[], true, "null", sequences),
+        ("blastn.sub", &["-query", "q"], false, "null", sequences),
+        ("blastn.sub", &["-subject", "s"], true, "null", none),
+        ("blastn.sub", &["-db", "d"], true, "null", none),
+        ("blastn.db", &[], true, "null", database),
+        ("blastn.db", &["-query", "q"], false, "null", database),
+        ("blastn.db", &["-subject", "s"], true, "null", none),
+        ("blastn.db", &["-db", "d"], true, "null", none),
+        ("tblastx.sub", &[], true, "null", sequences),
+        // The strategy's range is of its own queries, and `-query_loc` takes its place.
+        ("blastn.sub_qloc", &["-subject", "s"], true, "[10,99]", none),
+        (
+            "blastn.sub_qloc",
+            &["-query", "q"],
+            false,
+            "null",
+            sequences,
+        ),
+        (
+            "blastn.sub_qloc",
+            &["-query_loc", "5-50"],
+            true,
+            "null",
+            sequences,
+        ),
+        ("start_only", &[], true, "[11,null]", database),
+        ("start_only", &["-query", "q"], false, "null", database),
     ];
-    for (file, more, program, query, subject) in cases {
+    for (file, more, query, range, subject) in cases {
+        let program = if file == "tblastx.sub" {
+            "tblastx"
+        } else {
+            "blastn"
+        };
         let name = format!("part/{file}");
         let words = [&["blastn", "-import_search_strategy", &name][..], more].concat();
         let (answer, own_query, own_subject) = given_inputs(&words).unwrap();
         assert_eq!(
             answer,
-            format!("{{\"program\":\"{program}\",\"query\":{query},\"subject\":{subject}}}"),
+            format!(
+                "{{\"program\":\"{program}\",\"query\":{query},\"query_range\":{range},\"subject\":{subject}}}"
+            ),
             "{words:?}"
         );
         assert_eq!(!own_query.is_empty(), query, "{words:?}");

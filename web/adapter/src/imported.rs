@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use losat::web_adapter::Commands;
+use losat::web_adapter::{Commands, RecordInterval};
 
 use crate::emit::{emit, CHUNK, STREAM_RESPONSE, STREAM_STRATEGY_INPUTS};
 use crate::run::{database_of, Program};
@@ -227,6 +227,20 @@ impl Supplied {
         let command = self.imported.command.as_ref().ok()?;
         database_of(command).map(|name| name.to_string_lossy().into_owned())
     }
+
+    /// The range that the strategy's queries are searched in, as `-query_loc` counts it (from 1,
+    /// closed; no end: each record's last letter). `None` where the strategy has none, and where
+    /// the argv gives `-query` or `-query_loc`: the import then takes none from the strategy.
+    fn query_range(&self) -> Option<(usize, Option<usize>)> {
+        let range = losat::web_adapter::import_query_range(self.imported.command.as_ref().ok()?)?;
+        // The engine's reading of a bound that the strategy lacks, on a record without an end.
+        match losat::web_adapter::record_interval(&range, usize::MAX) {
+            RecordInterval::Letters { from, to } => {
+                Some((from + 1, (to < usize::MAX - 1).then(|| to + 1)))
+            }
+            RecordInterval::Empty | RecordInterval::PastEnd => None,
+        }
+    }
 }
 
 /// The strategy file that `words` import, as `losat_web2_strategy` gives it: the *strategy* JSON on
@@ -243,12 +257,19 @@ fn send_inputs(words: &[&str]) -> Result<(), String> {
     let (program, _, supplied) = crate::run::parse_imported(words)?;
     let supplied = supplied.ok_or_else(|| "the argv has no -import_search_strategy".to_string())?;
     let database = supplied.database();
+    let range = supplied.query_range();
     let Texts { queries, subjects } = supplied.take()?;
     let mut response = format!(
-        "{{\"program\":\"{}\",\"query\":{},\"subject\":",
+        "{{\"program\":\"{}\",\"query\":{},\"query_range\":",
         program.name(),
         !queries.is_empty()
     );
+    match range {
+        Some((from, Some(to))) => response.push_str(&format!("[{from},{to}]")),
+        Some((from, None)) => response.push_str(&format!("[{from},null]")),
+        None => response.push_str("null"),
+    }
+    response.push_str(",\"subject\":");
     response.push_str(match (&database, subjects.is_empty()) {
         (Some(_), _) => "\"database\"",
         (None, false) => "\"sequences\"",

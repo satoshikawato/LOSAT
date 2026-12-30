@@ -2403,12 +2403,19 @@ impl HeldIds {
         a: Option<&crate::seqid::ParsedSeqId>,
         b: Option<&crate::seqid::ParsedSeqId>,
     ) -> bool {
-        use crate::seqid::relation::{handle_mark, OwnKeys};
         a.zip(b).is_some_and(|(a, b)| {
             crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
-                && (OwnKeys::of(a).keys() != OwnKeys::of(b).keys()
-                    || handle_mark(a) == handle_mark(b))
+                && !Self::two_handles(a, b)
         })
+    }
+
+    /// Whether `a` and `b`, which `CSeq_id::Match` takes for one, are of one own key and two handles.
+    /// Apart from `matches`, which asks the queries of a batch one after the other: few match.
+    #[cold]
+    #[inline(never)]
+    fn two_handles(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
+        use crate::seqid::relation::{handle_mark, OwnKeys};
+        a != b && OwnKeys::of(a).keys() == OwnKeys::of(b).keys() && handle_mark(a) != handle_mark(b)
     }
 
     /// Notes the end of the batch whose `searched` searched queries start at `batch_start`, of

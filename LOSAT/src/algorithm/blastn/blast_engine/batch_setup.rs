@@ -347,7 +347,7 @@ pub(super) fn batch_spaces(inputs: &SpaceInputs<'_>) -> Result<BatchSpaces> {
     };
     let per_subject = x_statistics.is_some_and(|statistics| statistics.per_subject());
     let option_spaces: Option<Vec<i64>> = match (stage, x_statistics) {
-        (BatchStage::Search { .. }, Some(statistics))
+        (BatchStage::Search { .. } | BatchStage::Pass { .. }, Some(statistics))
             if statistics.gumbel_db_length <= 0 || per_subject =>
         {
             Some(
@@ -381,7 +381,7 @@ pub(super) fn batch_spaces(inputs: &SpaceInputs<'_>) -> Result<BatchSpaces> {
     // The preliminary stage's spaces where they differ from the setup's (`query_eff_searchsp`,
     // which the traceback and the reports read): a context's option space when it is not 0.
     let prelim_eff_searchsp: Option<Vec<i64>> = match (stage, &option_spaces, x_statistics) {
-        (BatchStage::Search { .. }, Some(spaces), Some(statistics))
+        (BatchStage::Search { .. } | BatchStage::Pass { .. }, Some(spaces), Some(statistics))
             if statistics.gumbel_db_length <= 0 =>
         {
             Some(

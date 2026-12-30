@@ -22,7 +22,10 @@
 //!   `-query_loc` interval as it is read (`seq_range::searched_letters`, that of `cut_queries`),
 //!   and an `eEOF` or a reader error comes in the batch that meets it. Nothing is read before the
 //!   first batch: what the loop needs of the batches it learns from each batch as it is read (the
-//!   one-batch check of LOSAT_X_RPTSTREAM, `x_rpt_stream::Stream::note_first_batch`);
+//!   one-batch check of LOSAT_X_RPTSTREAM, `x_rpt_stream::Stream::note_first_batch`). Records that
+//!   a pass over the database reads ahead of the loop (`db_pass.rs`) are held as they were read,
+//!   and the loop takes them, with their messages, an `eEOF` or an error, when it comes to them
+//!   (`LiveState::held`);
 //! - in parts (`Mode::Parts`, a file of `LOSAT_X_QSCANPARMIN` bytes or more on two threads or more):
 //!   a first reading in parts on the search's threads (`x_query_scan_par::lengths`) keeps each
 //!   record's length, and the loop cuts its batches from those lengths (`next_ranged_batch`); when
@@ -92,7 +95,6 @@
 //! loop's clock; peak_window: the most records read ahead of the loop at once, in one pass the
 //! largest batch). The line is printed for searches of the command line only.
 
-#[cfg(all(unix, feature = "parallel"))]
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
@@ -408,11 +410,22 @@ struct Live {
 
 struct LiveState {
     source: FastaInputSource<InputFile>,
+    /// What was read ahead of the loop's batches (`look`), which takes it from here in order.
+    held: VecDeque<LiveRead>,
     range: Option<SequenceRange>,
     read_input: usize,
     read_searched: usize,
     ended: bool,
     stats: Stats,
+}
+
+/// What one reading of the query file gives.
+enum LiveRead {
+    Record(FastaRecord),
+    /// The end of the input, or an `eEOF`, which ends the batch being read.
+    End,
+    /// A reader error and the reader's messages before it.
+    Error(ReadError, Vec<u8>),
 }
 
 /// One batch read in a single pass from the query file (`Mode::Live`).
@@ -442,6 +455,7 @@ impl Live {
             },
             state: Mutex::new(LiveState {
                 source,
+                held: VecDeque::new(),
                 range: range.cloned(),
                 read_input: 0,
                 read_searched: 0,
@@ -457,6 +471,70 @@ impl Live {
 }
 
 impl LiveState {
+    /// The next record of the file, or what ends its reading.
+    fn read(&mut self) -> LiveRead {
+        if self.source.end() {
+            return LiveRead::End;
+        }
+        let mut warnings = Vec::new();
+        match self.source.next_sequence(&mut |message: &[u8]| {
+            warnings.extend_from_slice(message);
+            Ok(())
+        }) {
+            Ok(record) => LiveRead::Record(record),
+            Err(ReadError::Parse {
+                code: ParseErrorCode::Eof,
+                ..
+            }) => LiveRead::End,
+            Err(error) => LiveRead::Error(error, warnings),
+        }
+    }
+
+    /// Whether NCBI's reader is at its end (`End()`) before the loop's next reading.
+    fn at_end(&mut self) -> bool {
+        self.held.is_empty() && self.source.end()
+    }
+
+    /// `Queries::look_live`. A record is held as it was read, with its messages, which the loop
+    /// writes when it takes the record's batch.
+    fn look(&mut self, after: usize, batch_size: u32) -> Option<(usize, Vec<FastaRecord>)> {
+        let started = Instant::now();
+        let mut at = after;
+        let mut searched = Vec::new();
+        let mut failed = false;
+        read_counted_batch(batch_size, &mut || {
+            if at == self.held.len() {
+                // (The end of the input is not held: `at_end` finds it again.)
+                if self.source.end() {
+                    return None;
+                }
+                let read = self.read();
+                self.held.push_back(read);
+            }
+            let record = match &self.held[at] {
+                LiveRead::Record(record) => record,
+                LiveRead::End => return None,
+                LiveRead::Error(..) => {
+                    failed = true;
+                    return None;
+                }
+            };
+            at += 1;
+            let length = record.sequence.len();
+            let Some(range) = &self.range else {
+                searched.push(record.clone());
+                return Some(length);
+            };
+            let Some((from, to_exclusive)) = searched_letters(range, length) else {
+                return Some(0);
+            };
+            searched.push(record.cut(from, to_exclusive));
+            Some(length)
+        });
+        self.stats.read += started.elapsed();
+        (at > after && !failed).then(|| (at - after, searched))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:138-170
     // Reads records while `!End()` and `size_read < batch_size`. A record skipped by `-query_loc`
     // (`PastEnd`) adds 0 to `size_read`; every other adds its whole length (wrapping in `TSeqPos`
@@ -473,24 +551,17 @@ impl LiveState {
         let mut ordinals = Vec::new();
         let mut error = None;
         read_counted_batch(batch_size, &mut || {
-            if self.source.end() {
-                self.ended = true;
-                return None;
-            }
-            let mut warnings = Vec::new();
-            let record = match self.source.next_sequence(&mut |message: &[u8]| {
-                warnings.extend_from_slice(message);
-                Ok(())
-            }) {
-                Ok(record) => record,
-                Err(ReadError::Parse {
-                    code: ParseErrorCode::Eof,
-                    ..
-                }) => {
+            let read = match self.held.pop_front() {
+                Some(held) => held,
+                None => self.read(),
+            };
+            let record = match read {
+                LiveRead::Record(record) => record,
+                LiveRead::End => {
                     self.ended = true;
                     return None;
                 }
-                Err(read_error) => {
+                LiveRead::Error(read_error, warnings) => {
                     self.ended = true;
                     error = Some((read_error, warnings));
                     return None;
@@ -527,7 +598,7 @@ impl LiveState {
             self.read_searched += 1;
             Some(length)
         });
-        if !self.ended && self.source.end() {
+        if !self.ended && self.at_end() {
             self.ended = true;
         }
         self.stats.read += started.elapsed();
@@ -941,6 +1012,32 @@ impl State {
         self.chunks.insert(position, (start, Arc::new(front)));
     }
 
+    /// The input records `input`, not taken by the loop, read ahead of it; `None` where the file
+    /// changed before their last one, which the loop finds when it takes the batch (`read_to`).
+    fn look(
+        &mut self,
+        input: Range<usize>,
+        input_lengths: &[usize],
+        pool: &crate::utils::threading::SearchPool<'_>,
+    ) -> Option<impl Iterator<Item = (usize, &FastaRecord)>> {
+        if self.failed.is_none() && self.pending.is_none() && self.next < input.end {
+            let started = Instant::now();
+            self.read_parts(input.end, input_lengths, pool);
+            self.stats.read += started.elapsed();
+            self.stats.peak_window = self.stats.peak_window.max(self.next - self.base);
+        }
+        if self.failed.is_some() || self.next < input.end {
+            return None;
+        }
+        Some(
+            self.chunks
+                .iter()
+                .flat_map(|(first, records)| (*first..).zip(records.iter()))
+                .skip_while(move |(ordinal, _)| *ordinal < input.start)
+                .take_while(move |(ordinal, _)| *ordinal < input.end),
+        )
+    }
+
     /// The loop's batch of the input records `input` (`base == input.start`), taken out of the
     /// chunks: one chunk as it is, or the records of several (moved, copied while shared).
     fn take(
@@ -1276,6 +1373,57 @@ impl<'a> Queries<'a> {
                     unreachable!("LOSAT_X_QSTREAM live store reads through next_live_batch")
                 }
             },
+        }
+    }
+
+    /// Copies of the searched records `searched` of the input records `input`, which the loop has
+    /// not taken: it takes them later as if nothing had read them. `None` where they cannot be
+    /// read (the loop meets the error when it takes them).
+    pub(super) fn look(
+        &self,
+        input: Range<usize>,
+        searched: Range<usize>,
+        pool: &crate::utils::threading::SearchPool<'_>,
+    ) -> Option<Vec<FastaRecord>> {
+        match *self {
+            Queries::Records {
+                searched: records, ..
+            } => Some(records[searched].to_vec()),
+            Queries::Taken(store) => store.look(input, pool).ok(),
+            Queries::Streamed(store) => match store.mode() {
+                #[cfg(all(unix, feature = "parallel"))]
+                Mode::Parts(acting) => {
+                    let mut state = acting.lock();
+                    let mut records = state.look(input, &acting.query_input.input_lengths, pool)?;
+                    searched
+                        .map(|index| {
+                            let ordinal = acting.query_input.ordinal(index);
+                            let (_, record) = records.find(|(at, _)| *at == ordinal)?;
+                            Some(acting.searched(record, index))
+                        })
+                        .collect()
+                }
+                Mode::Live(_) => {
+                    unreachable!("LOSAT_X_QSTREAM live store looks ahead through look_live")
+                }
+            },
+        }
+    }
+
+    /// The batch of up to `batch_size` letters that a live one-pass stream has `after` input
+    /// records past those the loop took: how many input records it reads, and copies of its
+    /// searched ones. The records stay for the loop, which takes them later as if it read them
+    /// then. `None` at the end of the input and where a reader error comes in the batch.
+    pub(super) fn look_live(
+        &self,
+        after: usize,
+        batch_size: u32,
+    ) -> Option<(usize, Vec<FastaRecord>)> {
+        match self {
+            Queries::Streamed(store) if store.is_live() => {
+                store.live().lock().look(after, batch_size)
+            }
+            _ => unreachable!("look_live called on non-live Queries"),
         }
     }
 

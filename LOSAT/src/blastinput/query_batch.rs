@@ -125,6 +125,14 @@ impl LoopBatchSizes {
         }
     }
 
+    /// The largest size a batch can have: the fixed one, or the mixer's maximum.
+    pub(crate) fn largest(&self) -> u32 {
+        match self {
+            Self::Fixed(size) => *size,
+            Self::Mixed { mixer, .. } => mixer.max_batch_size as u32,
+        }
+    }
+
     /// Whether the sizes follow the extensions of each batch (read by the tblastx batch pipe,
     /// which only the parallel build has).
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
@@ -138,34 +146,6 @@ impl LoopBatchSizes {
         if let Self::Mixed { size, mixer } = self {
             *size = mixer.batch_size(Some(extensions)) as u32;
         }
-    }
-
-    /// The batches of the records `start..records` that the batch loop cuts with these sizes,
-    /// in order: `cut(first, size)` is the end of the batch that starts at record `first` and has
-    /// `size` (the loop's cut, `seq_range::next_counted_batch`, or `BatchCount::next_batch`
-    /// under -parse_deflines), and `extensions(batch)` the successful initial extensions of the
-    /// batch (`u64`, which the loop converts, `run_in_pool`), which size the batch after it
-    /// (`searched`). A search that took several batches in one pass finds with it which of them are
-    /// the batches that a search of one batch at a time makes.
-    /// A cut reads at least one record, as NCBI's reader does while records are left.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn replay(
-        &self,
-        start: usize,
-        records: usize,
-        cut: &mut dyn FnMut(usize, u32) -> usize,
-        extensions: &mut dyn FnMut(std::ops::Range<usize>) -> u64,
-    ) -> Vec<std::ops::Range<usize>> {
-        let mut sizes = self.clone();
-        let mut batches = Vec::new();
-        let mut first = start;
-        while first < records {
-            let end = cut(first, sizes.current()).max(first + 1).min(records);
-            sizes.searched(extensions(first..end) as u32 as i32);
-            batches.push(first..end);
-            first = end;
-        }
-        batches
     }
 }
 
@@ -282,8 +262,7 @@ pub(crate) struct BatchCount {
     /// Scratch buffer for `scope_keys` reused across `count` calls to avoid per-record allocation.
     keys: Vec<u64>,
     /// Whether a record counted so far met the ids of an earlier record of its scope
-    /// (`met_earlier`; read by TBLASTX's batch pipe only, which the native parallel build has).
-    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    /// (`met_earlier`, `next_batch_ahead`).
     met: bool,
     /// Where the count notes a record that meets an earlier batch's record
     /// (`later_batch_meets_earlier`): the scope's number of the first record of the batch being
@@ -320,7 +299,6 @@ impl BatchCount {
             program,
             scope: QueryScope::default(),
             keys: Vec::new(),
-            #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
             met: false,
             batch_first: None,
             met_before: false,
@@ -343,10 +321,7 @@ impl BatchCount {
         let meets = self
             .scope
             .meets_with_keys(&believed.ids, self.program, &mut self.keys);
-        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-        {
-            self.met |= meets != Meets::New;
-        }
+        self.met |= meets != Meets::New;
         // A meeting that finds no one earlier record (of several, or by another kind of key)
         // counts in any batch after the first: which record NCBI's scope takes is not told here.
         // In the first batch no record is an earlier batch's.
@@ -436,6 +411,35 @@ impl BatchCount {
         );
         count.end_batch();
         batch
+    }
+
+    /// `next_batch` for a reading ahead of the batch loop, on a copy of the loop's count: `None`
+    /// where a record of the batch meets the ids of an earlier record of its scope, whose letters
+    /// NCBI's set-up may then read in its place (`RepeatQuery`): such a batch is the loop's alone.
+    pub(crate) fn next_batch_ahead(
+        mut count: Option<&mut Self>,
+        believed: &dyn Fn(
+            usize,
+        ) -> Option<
+            std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>,
+        >,
+        input_lengths: &[usize],
+        skipped: &[bool],
+        start: usize,
+        batch_size: u32,
+    ) -> Option<(usize, bool)> {
+        if let Some(count) = count.as_deref_mut() {
+            count.met = false;
+        }
+        let batch = Self::next_batch(
+            count.as_deref_mut(),
+            believed,
+            input_lengths,
+            skipped,
+            start,
+            batch_size,
+        );
+        (!count.is_some_and(|count| count.met)).then_some(batch)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at

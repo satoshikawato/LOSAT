@@ -109,6 +109,6 @@ pub(super) fn searched_in_chunks<const UNGAPPED: bool>(
             setup_only: SetupOnly::No,
             ..
         } => !UNGAPPED && splits(sizes, letters()),
-        BatchStage::ChunkPrelim { .. } => false,
+        BatchStage::ChunkPrelim { .. } | BatchStage::Pass { .. } => false,
     }
 }

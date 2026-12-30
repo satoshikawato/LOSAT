@@ -222,7 +222,7 @@ fn karlin_blocks_error(
     // LOSAT_X_RPTSTREAM, or in the first batch after the prologs (`setup_failure`).
     let repeats = match stage {
         BatchStage::Search { repeats, .. } => repeats,
-        BatchStage::ChunkPrelim { .. } => &[],
+        BatchStage::ChunkPrelim { .. } | BatchStage::Pass { .. } => &[],
     };
     let repeat_of = |query: usize| repeats.get(query).copied().flatten();
     if query_contexts
@@ -643,8 +643,9 @@ fn effective_search_spaces<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:310-314
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:448-458
     // A split batch checks these through `SplitBatchSteps` in `search_query_chunks` /
-    // `refused_batch_setup_error` (`BatchStage::ChunkPrelim` and `ContextInputs::split`).
-    if any_valid_context && !split && !matches!(stage, BatchStage::ChunkPrelim { .. }) {
+    // `refused_batch_setup_error` (`BatchStage::ChunkPrelim` and `ContextInputs::split`), and a pass
+    // follows the set-up of its first batch (`BatchStage::Pass`).
+    if any_valid_context && !split && matches!(stage, BatchStage::Search { .. }) {
         check_gap_align_setup(
             args,
             subjects,
@@ -700,7 +701,7 @@ fn effective_search_spaces<const UNGAPPED: bool>(
         .enumerate()
         .map(|(index, ((ctx, blocks), &valid))| {
             let options_searchsp = match stage {
-                BatchStage::Search { .. } => args.options_searchsp(),
+                BatchStage::Search { .. } | BatchStage::Pass { .. } => args.options_searchsp(),
                 BatchStage::ChunkPrelim {
                     batch_eff_searchsp, ..
                 } => batch_eff_searchsp[index],

@@ -1231,6 +1231,10 @@ mod diag_spec;
 #[path = "query_batches.rs"]
 mod query_batches;
 
+// No NCBI counterpart: one reading of the database for several query batches (LOSAT_X_BNDBPASS).
+#[path = "db_pass.rs"]
+mod db_pass;
+
 #[inline(always)]
 fn diag_hash_insert_window(window_size: usize, scan_range: usize, word_length: usize) -> i32 {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:825-858, 939-941
@@ -9865,6 +9869,14 @@ enum BatchStage<'a> {
         x_last: bool,
         setup_only: bool,
     },
+    /// The preliminary search of the batch about to be searched and of the batches guessed after it, in
+    /// one table (`db_pass.rs`): the masks of all their queries, the end of each batch's queries, and
+    /// the shape that every batch has. The set-up of the first batch has made its checks.
+    Pass {
+        query_masks: &'a [Vec<MaskedInterval>],
+        query_ends: &'a [usize],
+        shape: &'a BatchShape,
+    },
 }
 
 impl BatchStage<'_> {
@@ -11458,6 +11470,8 @@ fn run_in_pool(
     let mut input_start = 0;
     // NCBI's reader's count of the records into the batches (`BatchCount`).
     let mut batch_count = BatchCount::of(query_scopes.as_ref());
+    // What the passes over the database found for the batches after the one that made them.
+    let mut ahead = db_pass::Ahead::new(&args, source, parallel_pool.threads());
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything
     // (`database::QueryFetches`).
@@ -11900,53 +11914,50 @@ fn run_in_pool(
         // its megablast table from batch to batch.
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:929
         // The instance of the batch search is chosen here, once for the batch.
-        let searched = if args.ungapped {
-            search_query_batch::<true>(
-                &args,
-                batch_records.batch_queries(subject_finds.kept_letters()),
-                source,
-                &subject_metadata,
-                Some((&mut *outputs, &output_formats)),
-                parallel_pool,
-                batching,
-                input_start == 0,
-                BatchStage::Search {
-                    query_offsets: &batch_offsets,
-                    query_masks: window_masker_masks.as_deref(),
-                    lower_case_before: &lower_case_before,
-                    masks_outside: &masks_outside,
-                    last,
-                    setup_only: SetupOnly::No,
-                    repeats: &repeats,
-                },
-                &mut search_posts,
-                x_lut_keep.as_ref(),
-                &mut query_keep,
-            )
+        let (masks_ahead, found) = db_pass::Found::parts(ahead.take(
+            &(input_start..input_end),
+            repeats.iter().any(Option::is_some),
+        ));
+        let search = if args.ungapped {
+            search_query_batch::<true>
         } else {
-            search_query_batch::<false>(
-                &args,
-                batch_records.batch_queries(subject_finds.kept_letters()),
-                source,
-                &subject_metadata,
-                Some((&mut *outputs, &output_formats)),
-                parallel_pool,
-                batching,
-                input_start == 0,
-                BatchStage::Search {
-                    query_offsets: &batch_offsets,
-                    query_masks: window_masker_masks.as_deref(),
-                    lower_case_before: &lower_case_before,
-                    masks_outside: &masks_outside,
-                    last,
-                    setup_only: SetupOnly::No,
-                    repeats: &repeats,
-                },
-                &mut search_posts,
-                x_lut_keep.as_ref(),
-                &mut query_keep,
-            )
+            search_query_batch::<false>
         };
+        let searched = search(
+            &args,
+            batch_records.batch_queries(subject_finds.kept_letters()),
+            source,
+            &subject_metadata,
+            Some((&mut *outputs, &output_formats)),
+            parallel_pool,
+            batching,
+            input_start == 0,
+            BatchStage::Search {
+                query_offsets: &batch_offsets,
+                query_masks: window_masker_masks.as_deref().or(masks_ahead.as_deref()),
+                lower_case_before: &lower_case_before,
+                masks_outside: &masks_outside,
+                last,
+                setup_only: SetupOnly::No,
+                repeats: &repeats,
+            },
+            &mut search_posts,
+            x_lut_keep.as_ref(),
+            &mut query_keep,
+            Some(&mut db_pass::BatchPass {
+                ahead: &mut ahead,
+                found,
+                look: db_pass::Look {
+                    queries,
+                    query_input,
+                    count: &batch_count,
+                    reading: &reading,
+                    input_end,
+                    last,
+                    largest: sizes.largest(),
+                },
+            }),
+        );
         // After the wait, before the posts of the batch's search: the search start's posts.
         let search_start = batch_search_start(source, &searched);
         if written_before {
@@ -13935,6 +13946,7 @@ fn refused_batch_setup_error(
             posts,
             None,
             query_keep,
+            None,
         )
     } else {
         search_query_batch::<false>(
@@ -13950,6 +13962,7 @@ fn refused_batch_setup_error(
             posts,
             None,
             query_keep,
+            None,
         )
     };
     let any_valid_context = match set_up {
@@ -14025,6 +14038,7 @@ fn refused_batch_setup_error(
             None,
             query_keep,
             Some((chunk, &mut steps)),
+            None,
         );
         if let Err(error) = set_up {
             match error.downcast::<SetUpOnly>() {
@@ -14127,6 +14141,7 @@ fn search_query_batch<const UNGAPPED: bool>(
     posts: &mut Posts,
     x_keep: Option<&Arc<x_mb_lut_keep::Keep>>,
     query_keep: &mut Vec<u8>,
+    pass: Option<&mut db_pass::BatchPass<'_>>,
 ) -> Result<QueryBatch> {
     search_query_batch_inner::<UNGAPPED>(
         args,
@@ -14142,6 +14157,7 @@ fn search_query_batch<const UNGAPPED: bool>(
         x_keep,
         query_keep,
         None,
+        pass,
     )
 }
 
@@ -14160,6 +14176,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     x_keep: Option<&Arc<x_mb_lut_keep::Keep>>,
     query_keep: &mut Vec<u8>,
     split_steps: Option<(&QueryChunk, &mut SplitBatchSteps<'_>)>,
+    pass: Option<&mut db_pass::BatchPass<'_>>,
 ) -> Result<QueryBatch> {
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1297
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
@@ -14224,7 +14241,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         BatchStage::Search { .. } => query_masks(args, &letters, &mut [], parallel_pool)
             .map(|(masks, _)| masks)
             .map_err(|error| mask_rejection(args, error))?,
-        BatchStage::ChunkPrelim { query_masks, .. } => query_masks.to_vec(),
+        BatchStage::ChunkPrelim { query_masks, .. } | BatchStage::Pass { query_masks, .. } => {
+            query_masks.to_vec()
+        }
     };
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Seg, t_seg);
     let seq_data = prepare_sequence_data(queries, masks, subject_metadata.clone());
@@ -14382,14 +14401,28 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // takes, its diagonal container, its query chunks and its gapped X-dropoffs.
     let (approx_table_entries, max_q_off) =
         compute_lookup_query_stats(&query_contexts, &query_context_masks);
-    let shape = BatchShape::of(&batch_shape::ShapeInputs {
-        config: &config,
-        approx_table_entries,
-        max_q_off,
-        diag_container_query_length,
-        split,
-        context_karlin: &context_karlin,
-    });
+    let shape = match stage {
+        BatchStage::Pass {
+            query_ends, shape, ..
+        } => {
+            db_pass::held_batches(
+                &query_contexts,
+                (&query_context_masks, &context_karlin),
+                query_ends,
+                shape,
+                &config,
+            )?;
+            *shape
+        }
+        _ => BatchShape::of(&batch_shape::ShapeInputs {
+            config: &config,
+            approx_table_entries,
+            max_q_off,
+            diag_container_query_length,
+            split,
+            context_karlin: &context_karlin,
+        }),
+    };
     shape.lookup.apply(&mut config);
 
     if args.verbose {
@@ -14563,6 +14596,28 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             .map_err(after_batch_reports)?;
         }
     }
+    // The lists that a pass over the database found for this batch, with those of other batches
+    // (`db_pass.rs`): the batch then builds no table, as a split one.
+    let passed = pass
+        .filter(|_| any_valid_context && split_prelim_lists.is_none())
+        .and_then(|pass| {
+            pass.lists::<UNGAPPED>(&db_pass::PassBatch {
+                args,
+                config: &config,
+                shape,
+                letters,
+                masks: &seq_data.query_masks,
+                subjects,
+                subject_metadata,
+                pool: parallel_pool,
+                batching,
+                x_keep,
+            })
+        });
+    let (split_prelim_lists, passed) = match passed {
+        Some(passed) => (Some(passed.lists), Some((passed.extensions, passed.timing))),
+        None => (split_prelim_lists, None),
+    };
     // EXPERIMENT (LOSAT_X_BNQPACK): the encoding and the query chunks were the last readers of the
     // batch's letters; records held by the caller alone drop them here, before the lookup tables
     // are built (`x_query_drop.rs`). The search reads only the records' count from here on.
@@ -14754,9 +14809,15 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // The initial hits that the word finder saved in every subject chunk of the batch; they
     // size the next batch.
     let extensions = query_batches::BatchExtensions::new();
-    // The lookup table holds this batch only.
-    let query_batches =
-        query_batches::TableBatches::of_search(&query_contexts, query_concat_length);
+    // The lookup table holds this batch only, or those of a pass.
+    let query_batches = match stage {
+        BatchStage::Pass { query_ends, .. } => query_batches::TableBatches::new(
+            &query_contexts,
+            &db_pass::context_ends(&query_contexts, query_ends),
+            query_concat_length,
+        ),
+        _ => query_batches::TableBatches::of_search(&query_contexts, query_concat_length),
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
     // `SubjectScratch::db_masks`)
     // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
@@ -14970,7 +15031,10 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
                         chunk_prelim_lists: PrelimHitLists| QueryBatch {
         hit_lists,
         chunk_prelim_lists,
-        good_init_extends: extensions.counts()[..query_batches.len()].to_vec(),
+        good_init_extends: match passed {
+            Some((count, _)) => vec![count],
+            None => extensions.counts()[..query_batches.len()].to_vec(),
+        },
         shape,
         searched: any_valid_context,
         query_masks: seq_data.query_masks.clone(),
@@ -14981,7 +15045,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     };
     // The preliminary pass over the subjects (`SubjectPasses::prelim_pass`); its error is the database's
     // read error as it is, reported before the masks' read errors below.
-    let prelim_lists = passes
+    let mut prelim_lists = passes
         .prelim_pass::<UNGAPPED>(split_prelim_lists, &lookup_tables)
         .map_err(|error| {
             database_search_error(
@@ -15037,8 +15101,15 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &shown,
         ));
     }
-    if let BatchStage::ChunkPrelim { .. } = stage {
-        return Ok(batch_result(Vec::new(), prelim_lists));
+    if !matches!(stage, BatchStage::Search { .. }) {
+        if let BatchStage::Pass { query_ends, .. } = stage {
+            db_pass::own_places(&mut prelim_lists, &query_contexts, query_ends);
+        }
+        let mut batch = batch_result(Vec::new(), prelim_lists);
+        if let (BatchStage::Pass { .. }, Some(timing)) = (stage, timing.as_ref()) {
+            batch.timing = blastn_timing_text(timing.as_ref(), t_search_start, t_total);
+        }
+        return Ok(batch);
     }
     // LOSAT_X_BNLUTDROP (graduated 2026-10-27, always on): the traceback reads the kept HSPs only,
     // so the tables are dropped here (NCBI's traceback stage, traceback_stage.cpp:208-211)
@@ -15088,6 +15159,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let mut batch = batch_result(hit_lists, Vec::new());
     if let Some(timing) = timing.as_ref() {
         batch.timing = blastn_timing_text(timing.as_ref(), t_search_start, t_total);
+    }
+    if let Some((_, pass_timing)) = passed {
+        batch.timing.insert_str(0, &pass_timing);
     }
     Ok(batch)
 }
@@ -15202,6 +15276,7 @@ fn search_query_chunks(
             x_keep,
             &mut query_keep,
             Some((chunk, &mut steps)),
+            None,
         )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:174-178
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:519-522

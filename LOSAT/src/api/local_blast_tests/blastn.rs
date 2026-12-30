@@ -921,10 +921,9 @@ fn blastn_batches_are_those_of_the_search_of_all_queries() {
 // against the database's (AC)^50 records, so the second batch (5,000-letter queries without a
 // hit there) is cut short by them and the third follows. Each later query has one match, to one more
 // record, so a later batch's count is the number of its queries. The batches are those that the
-// mixer replayed on the batches' counts cuts (`LoopBatchSizes::replay`, with the loop's cut of
-// `seq_range::next_counted_batch`).
+// mixer cuts from the batches' counts (with the loop's cut, `seq_range::next_counted_batch`).
 #[test]
-fn megablast_db_batches_are_the_mixer_replayed_on_their_extensions() {
+fn megablast_db_batches_are_the_mixers_of_their_extensions() {
     use crate::blastinput::query_batch::LoopBatchSizes;
     use crate::blastinput::seq_range::next_counted_batch;
     let repeat: Vec<u8> = b"AC".repeat(50);
@@ -946,8 +945,8 @@ fn megablast_db_batches_are_the_mixer_replayed_on_their_extensions() {
     let mut subjects: Vec<(&str, &[u8])> =
         subjects.iter().map(|(id, seq)| (&id[..], *seq)).collect();
     subjects.push(("shared", &shared));
-    let records = TempFasta::new("mixer_replay_db.fa", &subjects);
-    let dir = super::support::temp_path("mixer_replay_db");
+    let records = TempFasta::new("mixer_db.fa", &subjects);
+    let dir = super::support::temp_path("mixer_db");
     std::fs::create_dir_all(&dir).expect("database folder");
     let db = dir.join("db").display().to_string();
     let records_path = records.0.display().to_string();
@@ -969,7 +968,7 @@ fn megablast_db_batches_are_the_mixer_replayed_on_their_extensions() {
     let mut queries: Vec<(&str, &[u8])> = vec![("q0", &first[..])];
     queries.extend(later.iter().map(|(id, seq)| (&id[..], &seq[..])));
     let lengths: Vec<usize> = queries.iter().map(|(_, seq)| seq.len()).collect();
-    let query = TempFasta::new("mixer_replay_q.fa", &queries);
+    let query = TempFasta::new("mixer_q.fa", &queries);
     let query_path = query.0.display().to_string();
     let argv = [
         "losat",
@@ -997,16 +996,17 @@ fn megablast_db_batches_are_the_mixer_replayed_on_their_extensions() {
     // The mixer of the loop: the database is below 3,000,000,000 letters (the least target of
     // 1,000,000 hits), MegaBLAST's largest batch 5,000,000 less 1,000 letters.
     let sizes = LoopBatchSizes::of_blastn_app(0, 4_999_000, 2_060);
-    let mut of_batch = counts.iter();
-    let replayed = sizes.replay(
-        0,
-        lengths.len(),
-        &mut |first: usize, size: u32| -> usize {
-            next_counted_batch(lengths.len(), first, size, &mut |record| lengths[record]).0
-        },
-        &mut |_| *of_batch.next().expect("no more batches than the loop's") as u32 as u64,
-    );
-    assert_eq!(replayed, batches, "{counts:?}");
+    let mut stepped = sizes.clone();
+    let mut cut = vec![0..0];
+    for &count in &counts {
+        let first = cut[cut.len() - 1].end;
+        let end = next_counted_batch(lengths.len(), first, stepped.current(), &mut |record| {
+            lengths[record]
+        });
+        cut.push(first..end.0);
+        stepped.searched(count);
+    }
+    assert_eq!(cut[1..], batches, "{counts:?}");
     // The first query's extensions, not the mixer's least or largest size, size the second
     // batch.
     let mut second = sizes.clone();

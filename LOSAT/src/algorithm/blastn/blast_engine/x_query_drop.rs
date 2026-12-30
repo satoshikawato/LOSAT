@@ -529,6 +529,44 @@ impl<'s> Store<'s> {
         Ok(batch)
     }
 
+    /// Copies of the records `range`, which the loop has not taken (it takes them later, `take`),
+    /// with their letters: what a pass over the database searches ahead of the loop (`db_pass.rs`).
+    pub(super) fn look(
+        &self,
+        range: std::ops::Range<usize>,
+        pool: &SearchPool<'_>,
+    ) -> anyhow::Result<Vec<FastaRecord>> {
+        if let Some(parts) = &self.parts {
+            let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
+            return parts.read(range, true, pool);
+        }
+        if let Some(set) = &self.set {
+            return Ok(set.records(range, pool));
+        }
+        let left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = left.taken;
+        let mut batch = left.records.as_slice()[range.start - first..range.end - first].to_vec();
+        let mut stores: Vec<Option<Arc<PackedLetters>>> = Vec::new();
+        let from = left
+            .packed
+            .partition_point(|(index, _)| *index < range.start);
+        for (index, store) in left.packed.iter().skip(from) {
+            if *index >= range.end {
+                break;
+            }
+            stores.resize_with(range.len(), || None);
+            stores[index - range.start] = Some(Arc::clone(store));
+        }
+        drop(left);
+        unpack(
+            &mut batch,
+            stores,
+            |store, letters| store.unpack_into(letters),
+            pool,
+        );
+        Ok(batch)
+    }
+
     /// Writes the reader's messages of every record (none taken yet).
     pub(super) fn write_warnings(
         &self,
@@ -576,8 +614,8 @@ impl Drop for Store<'_> {
 }
 
 impl PartsLeft {
-    /// `Store::take` of the parts: the records `range` made again from their parts (by `pool`'s
-    /// threads with two or more), and the parts all of whose records are taken dropped.
+    /// `Store::take` of the parts: the records `range` (`read`), and the parts all of whose records
+    /// are taken dropped.
     fn take(
         &mut self,
         range: std::ops::Range<usize>,
@@ -589,6 +627,27 @@ impl PartsLeft {
             "LOSAT_X_BNQPARTS: the batch of the records {range:?} after those up to {}",
             self.taken
         );
+        let batch = self.read(range.clone(), false, pool)?;
+        self.taken = range.end;
+        while self
+            .parts
+            .front()
+            .is_some_and(|(first, part)| first + part.len() <= self.taken)
+        {
+            self.parts.pop_front();
+        }
+        Ok(batch)
+    }
+
+    /// The records `range`, none of them taken, made again from their parts (by `pool`'s threads
+    /// with two or more): with the letters that have a vector of their own moved out of the parts,
+    /// or copied where the parts `keep` them.
+    fn read(
+        &mut self,
+        range: std::ops::Range<usize>,
+        keep: bool,
+        pool: &SearchPool<'_>,
+    ) -> anyhow::Result<Vec<FastaRecord>> {
         let t0 = crate::utils::xtiming::clock();
         // The runs of the batch's records in each part: (part, first record in the part, first
         // record in the batch).
@@ -603,14 +662,18 @@ impl PartsLeft {
                 at = (first + part.len()).min(range.end);
             }
         }
-        // The letters of the batch's records that have their own vector, moved out of their parts.
+        // The letters of the batch's records that have their own vector.
         let mut owned: Vec<Option<Vec<u8>>> = Vec::new();
         for (run, &(index, from, offset)) in runs.iter().enumerate() {
             let end = runs.get(run + 1).map_or(range.len(), |&(_, _, next)| next) - offset + from;
             for (at, letters) in &mut self.parts[index].1.own {
                 if (from..end).contains(at) {
                     owned.resize_with(range.len(), || None);
-                    owned[offset + *at - from] = Some(std::mem::take(letters));
+                    owned[offset + *at - from] = Some(if keep {
+                        letters.clone()
+                    } else {
+                        std::mem::take(letters)
+                    });
                 }
             }
         }
@@ -663,14 +726,6 @@ impl PartsLeft {
                 .enumerate()
                 .map(|(offset, own)| make(offset, own))
                 .collect();
-        }
-        self.taken = range.end;
-        while self
-            .parts
-            .front()
-            .is_some_and(|(first, part)| first + part.len() <= self.taken)
-        {
-            self.parts.pop_front();
         }
         add_unpack_time(t0);
         Ok(batch)

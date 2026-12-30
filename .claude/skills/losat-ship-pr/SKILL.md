@@ -159,8 +159,12 @@ rules are in `LOSAT/tests/check_review_record.py`; it can be run from a branch:
 - The promotion PR (`promote/<date>` to `main`) is opened as a draft, and the Owner marks it ready;
   it merges by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or
   more files, a maintainer merges it or dispatches Auto-merge).
-- A PR that changes agent instructions, skills, settings, product decisions (`docs/product_decisions/`),
-  or `AGENTS.md` waits for the Owner's merge.
+- A PR that changes agent instructions, skills, settings or `AGENTS.md` waits for the Owner's merge.
+  So does one whose entry in `docs/product_decisions/` decides what the Owner has not decided: a
+  non-identical mode, a speed switch under a rule, a change of an Owner's decision on a named case
+  that the records on dev do not mark as superseded, or a bug of NCBI's that the reviewer doubts.
+  An entry that records what is decided, or a proven bug of NCBI's (`AGENTS.md` rule 3), merges by
+  auto-merge.
 
 ## After the merge
 

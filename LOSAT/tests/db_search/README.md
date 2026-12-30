@@ -4823,6 +4823,16 @@ Rows `db.partline.*` of `../db_search_manifest/psiblast.partline.tsv`. Letters m
   they are two hits, and neighbours among the sequences found again: NCBI writes one line for them there.
 - `c0 c1` with `c_q.faa`: `gb|AAA00001.1|` (found again) and `gb|AAA00001.2|` (new) are one hit and a line in each part.
 
+## `psi_xml_long/`: a long query that an earlier query has reported (line RG-ID)
+
+Rows `db.xmllong.*` of `../db_search_manifest/psiblast.xmllong.tsv` and a test of `../psiblast_pssm_files.rs`. Letters made
+for these runs (random, 2026-12-29): `sp|Q80TD3|AAA_HUMAN` of 1,025 letters (`p1025`), the same without its last letter
+(`p1024`), and `sp|Q80TD4|BBB_HUMAN`, its first 500 letters with about 30 % of them changed. `p<n>.faa` is the database's
+source and the query file with the long record first, `p<n>_ba.faa` the one with it second. Made in this folder by NCBI BLAST+
+2.17.0:
+
+    for d in p1025 p1024; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done
+
 ## `x72h/`: a self-search of more than one query batch (line RG-XT item X7-2h-V3)
 
 Inputs of the rows `db.x72h.*` of `../db_search_manifest/<program>.x72h.tsv` and of the library test

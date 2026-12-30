@@ -1381,11 +1381,10 @@ rule.
    is valid when it equals NCBI's output for a nearby input or configuration that does
    not reach the defect (evidence under `docs/evidence/`).
 2. **NCBI gives a deterministic result, even one that looks wrong:** LOSAT reproduces it
-   byte for byte. This is not an exception. (Changed on 2026-12-30: a result that is a bug of
-   NCBI need not be reproduced; see root `AGENTS.md` rule 3 and this record's fragment of that
-   day.) The maintainer may keep an explicit rejection
+   byte for byte. This is not an exception. The maintainer may keep an explicit rejection
    instead for a setting without a practical use whose reproduction is costly (version
-   1.1: the two items so marked below).
+   1.1: the two items so marked below). (Since 2026-12-30 not where the result is a bug of
+   NCBI: `PD-LOSAT-NCBI-DEFECTS #2555`.)
 3. **NCBI fails, and no valid result can be defined or checked:** an explicit rejection
    ("... is not supported by LOSAT's BLASTN"). This is not an exception.
 4. **NCBI accepts an input deterministically that LOSAT rejected:** LOSAT ports it.

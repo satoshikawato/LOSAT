@@ -307,24 +307,11 @@ impl IterationState {
 
 /// What the round driver hands one round's search (`BlastpReports::psi_round`), and what the
 /// search hands back (`outcome`, filled by `blast_engine::psi_round::round_outcome` from the
-/// round's Seq-aligns before the formatter's cut).
+/// round's Seq-aligns before the formatter's cut). What is the query's (`PsiRoundShared`) is held
+/// once for all of its calls, deltablast's round 1 of a `-subject` set holding one for each
+/// query and record; the call's own is here. The query's fields are read through `Deref`.
 pub(crate) struct PsiRoundIo {
-    /// The iteration state before this round's `Advance` (its number and previous set).
-    pub(crate) state: IterationState,
-    pub(crate) save_last: bool,
-    /// The PSSM engine's options and the files' requests (`PsiRoundPlan::request`).
-    pub(crate) request: std::sync::Arc<PssmRequest>,
-    /// The Seq-id of the next PSSM's query: the PSSM query's of `-in_pssm`, `None` for a FASTA
-    /// query (`Query_<n>`).
-    pub(crate) query_id: Option<Box<crate::seqid::ParsedSeqId>>,
-    /// Whether the query is a FASTA query (`-query`), not the PSSM's of `-in_pssm` or `-in_msa`:
-    /// NCBI's loop drops it from the scope after its rounds, before its XML2 and JSON report is
-    /// made (`blast_xml2::queries_dropped`).
-    pub(crate) fasta_query: bool,
-    /// deltablast `-num_iterations 1`: the round writes the report of a search without rounds
-    /// (no "Results from round" line, no `# Iteration:` line), whose PSSM files and next PSSM
-    /// the round driver still makes.
-    pub(crate) silent: bool,
+    pub(crate) shared: std::sync::Arc<PsiRoundShared>,
     /// deltablast's round 1, a result after the batch's first (`CDeltaBlast::Run` makes the
     /// results of the batch's queries one after another, and `CPsiBl2Seq`'s search of `-subject`
     /// one for each subject; the round's inclusion set and next PSSM are made of the first,
@@ -336,18 +323,10 @@ pub(crate) struct PsiRoundIo {
     /// (`BlastBuildSearchResultSet` sizes the query's messages to the results), so this one
     /// writes none.
     pub(crate) later_subject: bool,
-    /// deltablast: the letters of the round's query and of the next PSSM's, the query of the
-    /// domains' PSSM's Bioseq (the record's with each O and the lower case of `-lcase_masking` as
-    /// X, `delta_hooks::CddPssm`); `None` for psiblast (the record's).
-    pub(crate) pssm_letters: Option<std::sync::Arc<[u8]>>,
     /// psiblast's query that repeats an earlier record's ids (`query_batch::RepeatQuery`): that
     /// record's whole letters (the Bioseq of the scope), of which its next PSSMs are made where
     /// `pssm_letters` is `None`; its rounds search the record's (`searched_letters`).
     pub(crate) scope_letters: Option<Vec<u8>>,
-    /// deltablast from round 2 on: round 1's ancillary data (of the first query of the batch),
-    /// with which NCBI makes the last PSSM of `-save_pssm_after_last_round`
-    /// (deltablast_app.cpp:569-577 reads the function's round-1 result, `results_1st_query`).
-    pub(crate) first_round_ancillary: Option<Box<super::pssm::PssmAncillary>>,
     /// Boxed, and made by no later subject's result of deltablast's round 1 of a subject set
     /// (`later_subject`): only a query's first result's outcome is its round's.
     pub(crate) outcome: std::sync::Mutex<Option<Box<RoundOutcome>>>,
@@ -382,6 +361,42 @@ pub(crate) struct PsiRoundIo {
     /// the round driver tells whether the archive's own run would make the same
     /// (`blastp::blast_engine::psi_round::archives_at_boundary`); `false` for every other call.
     pub(crate) archive_keys: bool,
+}
+
+/// What a round's calls of one query have the same (`PsiRoundIo::shared`).
+pub(crate) struct PsiRoundShared {
+    /// The iteration state before this round's `Advance` (its number and previous set).
+    pub(crate) state: IterationState,
+    pub(crate) save_last: bool,
+    /// The PSSM engine's options and the files' requests (`PsiRoundPlan::request`).
+    pub(crate) request: std::sync::Arc<PssmRequest>,
+    /// The Seq-id of the next PSSM's query: the PSSM query's of `-in_pssm`, `None` for a FASTA
+    /// query (`Query_<n>`).
+    pub(crate) query_id: Option<Box<crate::seqid::ParsedSeqId>>,
+    /// Whether the query is a FASTA query (`-query`), not the PSSM's of `-in_pssm` or `-in_msa`:
+    /// NCBI's loop drops it from the scope after its rounds, before its XML2 and JSON report is
+    /// made (`blast_xml2::queries_dropped`).
+    pub(crate) fasta_query: bool,
+    /// deltablast `-num_iterations 1`: the round writes the report of a search without rounds
+    /// (no "Results from round" line, no `# Iteration:` line), whose PSSM files and next PSSM
+    /// the round driver still makes.
+    pub(crate) silent: bool,
+    /// deltablast: the letters of the round's query and of the next PSSM's, the query of the
+    /// domains' PSSM's Bioseq (the record's with each O and the lower case of `-lcase_masking` as
+    /// X, `delta_hooks::CddPssm`); `None` for psiblast (the record's).
+    pub(crate) pssm_letters: Option<std::sync::Arc<[u8]>>,
+    /// deltablast from round 2 on: round 1's ancillary data (of the first query of the batch),
+    /// with which NCBI makes the last PSSM of `-save_pssm_after_last_round`
+    /// (deltablast_app.cpp:569-577 reads the function's round-1 result, `results_1st_query`).
+    pub(crate) first_round_ancillary: Option<Box<super::pssm::PssmAncillary>>,
+}
+
+impl std::ops::Deref for PsiRoundIo {
+    type Target = PsiRoundShared;
+
+    fn deref(&self) -> &PsiRoundShared {
+        &self.shared
+    }
 }
 
 impl PsiRoundIo {

@@ -6097,6 +6097,24 @@ impl<'f, 't> CallFinds<'f, 't> {
     }
 }
 
+impl Resting for HeldLetters {
+    fn is_resting(&self) -> bool {
+        let HeldLetters {
+            held,
+            found,
+            found_records,
+            own,
+        } = self;
+        held.is_empty() && found.is_empty() && found_records.is_empty() && own.is_empty()
+    }
+
+    fn resting() -> &'static Self {
+        static RESTING: std::sync::LazyLock<HeldLetters> =
+            std::sync::LazyLock::new(Default::default);
+        &RESTING
+    }
+}
+
 impl HeldLetters {
     /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`
     /// (deltablast's domain sequences from the domain database, `domain`, and the domain

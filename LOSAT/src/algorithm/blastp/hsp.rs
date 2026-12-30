@@ -1215,6 +1215,18 @@ impl<H: HitListHsp> BlastpHitList<H> {
         }
     }
 
+    /// Whether the list is `new(hitlist_size)`, as the search made it.
+    pub(crate) fn is_new_of(&self, hitlist_size: usize) -> bool {
+        self.hsplist_max == hitlist_size
+            && self.hsplist_count == 0
+            && self.hsplist_array.is_empty()
+            && self.worst_evalue.to_bits() == 0.0f64.to_bits()
+            && self.low_score == i32::MAX
+            && !self.heapified
+            && self.hsplist_current == 0
+            && self.num_hits == 0
+    }
+
     /// An empty hit list (`new`) whose lists go into `array`, emptied first: the memory of an
     /// earlier list kept for reuse (the RPS traceback's, `RpsTraceScratch::lists`). The list
     /// reads `hsplist_current` and `hsplist_count`, never the array's capacity, and

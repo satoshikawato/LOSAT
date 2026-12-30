@@ -13942,13 +13942,71 @@ struct SearchedCall<'a> {
     // Boxed: only a call of a database or PHI-BLAST holds them, and a result of a split `-subject`
     // set (`psi_round::subject_results`) holds none.
     phi_call: Option<Box<phi_hooks::PhiCall>>,
-    hit_lists: Vec<Option<BlastpHitList>>,
+    hit_lists: HitLists,
     listed_subjects: Option<Box<database::ListedSubjects>>,
     titles: Option<Box<database::HeldTitles>>,
     utf8: crate::algorithm::common::database::CallUtf8,
     /// The `-subject` finds of a result of a set that has some (`psi_round::subject_results`),
     /// which are its record's alone; `None`: those of `shared.args`.
     own_finds: Option<Arc<crate::blastinput::query_batch::SubjectFinds>>,
+}
+
+/// A result's hit lists, by query. A result of a split `-subject` set whose lists are empty
+/// (`psi_round::subject_results`) holds the search's one empty set (`CallShared::empty_hits`), not
+/// a copy of its own: such a result is held for each query and record of a set, hits or not.
+enum HitLists {
+    Empty(Arc<[Option<BlastpHitList>]>),
+    Own(Vec<Option<BlastpHitList>>),
+}
+
+impl std::ops::Deref for HitLists {
+    type Target = [Option<BlastpHitList>];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Empty(lists) => lists,
+            Self::Own(lists) => lists,
+        }
+    }
+}
+
+impl HitLists {
+    /// The lists as the search's empty set where they are `empty`'s (by their sizes, with no
+    /// HSP list and `BlastpHitList::new`'s other values), else as they are.
+    fn of(lists: Vec<Option<BlastpHitList>>, empty: Option<&Arc<[Option<BlastpHitList>]>>) -> Self {
+        match empty {
+            Some(empty)
+                if lists.len() == empty.len()
+                    && lists.iter().zip(empty.iter()).all(|(list, empty)| {
+                        match (list, empty) {
+                            (None, None) => true,
+                            (Some(list), Some(empty)) => list.is_new_of(empty.hsplist_max),
+                            _ => false,
+                        }
+                    }) =>
+            {
+                Self::Empty(empty.clone())
+            }
+            _ => Self::Own(lists),
+        }
+    }
+
+    fn into_vec(self) -> Vec<Option<BlastpHitList>> {
+        match self {
+            Self::Empty(lists) => lists.to_vec(),
+            Self::Own(lists) => lists,
+        }
+    }
+
+    fn make_mut(&mut self) -> &mut Vec<Option<BlastpHitList>> {
+        if let Self::Empty(lists) = self {
+            *self = Self::Own(lists.to_vec());
+        }
+        match self {
+            Self::Own(lists) => lists,
+            Self::Empty(_) => unreachable!("made its own above"),
+        }
+    }
 }
 
 /// What every result of one search (`search_call`) has the same: `SearchedCall`'s fields of the
@@ -13985,6 +14043,13 @@ struct CallShared<'a> {
     /// The contexts that the reports read (`psi_round::report_contexts`): made by the first of
     /// the search's results that asks, owned only where they differ from `contexts`.
     report_contexts: std::sync::OnceLock<Option<Vec<QueryContext>>>,
+    /// The labels of the reports (`report_prep::report_labels`) of the search's results, made by
+    /// the first that asks, with the number of the records that they were made of: the
+    /// results of a split `-subject` set show one record each, and the same labels.
+    report_labels: std::sync::OnceLock<(usize, Arc<report_prep::ReportLabels>)>,
+    /// The empty hit lists of a split `-subject` set's results (`HitLists`); `None` for a call
+    /// that is not one.
+    empty_hits: Option<Arc<[Option<BlastpHitList>]>>,
 }
 
 impl<'a> std::ops::Deref for SearchedCall<'a> {
@@ -14332,14 +14397,12 @@ struct CallPrefetch<'a> {
     // Boxed (here to `subject_seen`): a result of a `-subject` set holds none of them, and holds
     // 480,000 of this record at 20 queries and 24,000 records.
     uncut: Option<Box<report_prep::UncutLists>>,
-    held: report_prep::HeldLetters,
+    held: report_prep::Sparse<report_prep::HeldLetters>,
     psi_found_before: Option<Box<psi_round::FoundBefore>>,
     psiblast_pssms: Option<Box<crate::algorithm::psiblast::pssm::PssmFiles>>,
-    subject_input_label: Vec<u8>,
-    shown_num_sequences: i64,
-    shown_total_letters: i64,
-    shown_database: Option<Box<crate::report::pairwise::PairwiseDatabase>>,
-    context: ReportContext,
+    /// The labels of the reports, which the results of a search that has several share
+    /// (`CallShared::report_labels`).
+    labels: Arc<report_prep::ReportLabels>,
     pairwise_hits: Option<Arc<Vec<PairwiseHit>>>,
     output_format_start: Option<Instant>,
     query_warning_lines: Vec<Vec<u8>>,
@@ -15215,11 +15278,13 @@ fn search_head<'a>(
                 t_search,
                 final_traceback_start: None,
                 report_contexts: std::sync::OnceLock::new(),
+                report_labels: std::sync::OnceLock::new(),
+                empty_hits: None,
             }),
             subject: None,
             x_meta,
             phi_call: phi_call.map(Box::new),
-            hit_lists,
+            hit_lists: HitLists::Own(hit_lists),
             listed_subjects: listed_subjects.map(Box::new),
             titles: None,
             utf8: Default::default(),
@@ -15272,6 +15337,7 @@ fn search_final<'a>(
     let final_traceback_start = blastp_timing_start(timing_enabled);
     // Unboxed for this stage (a result of a split `-subject` set holds none).
     let mut listed = listed_subjects.take().map(|boxed| *boxed);
+    let hit_lists = hit_lists.make_mut();
     traceback::finish_hit_lists(args, hit_lists, prelim_hitlist_size, sorts_results);
     // NCBI's Seq-aligns of the hit lists (`LocalBlastResults2SeqAlign` below): none for a subject
     // that the seqid list keeps without a definition line (line DBID item lineless; `-ungapped`:
@@ -15588,12 +15654,13 @@ fn prefetch_call<'a>(
         subject,
         x_meta,
         phi_call,
-        mut hit_lists,
+        hit_lists,
         listed_subjects,
         titles,
         utf8,
         own_finds,
     } = searched;
+    let mut hit_lists = hit_lists.into_vec();
     let mut phi_call = phi_call.map(|phi| *phi);
     let listed_subjects = listed_subjects.map(|listed| *listed);
     let titles = titles.map(|held| *held);
@@ -15772,13 +15839,16 @@ fn prefetch_call<'a>(
         &records_parsed,
     )?;
 
-    let report_prep::ReportLabels {
-        subject_input_label,
-        shown_num_sequences,
-        shown_total_letters,
-        shown_database,
-        context,
-    } = report_prep::report_labels(&setup, subject_records);
+    let labels = shared.report_labels.get_or_init(|| {
+        (
+            subject_records.len(),
+            Arc::new(report_prep::report_labels(&setup, subject_records)),
+        )
+    });
+    let labels = match labels {
+        (records, labels) if *records == subject_records.len() => labels.clone(),
+        _ => Arc::new(report_prep::report_labels(&setup, subject_records)),
+    };
 
     // The requested output formats; only the reporting depends on the format, the search above
     // does not.
@@ -16466,6 +16536,7 @@ fn prefetch_call<'a>(
     }
     let titles = listed_titles.map(database::ListedTitles::held);
     let utf8 = reads.into_held();
+    let hit_lists = HitLists::of(hit_lists, shared.empty_hits.as_ref());
     let searched = SearchedCall {
         shared,
         subject,
@@ -16480,14 +16551,10 @@ fn prefetch_call<'a>(
     let prefetched = CallPrefetch {
         engine_counts,
         uncut: uncut.map(Box::new),
-        held,
+        held: report_prep::Sparse::of(held),
         psi_found_before: psi_found_before.map(Box::new),
         psiblast_pssms: psiblast_pssms.map(Box::new),
-        subject_input_label,
-        shown_num_sequences,
-        shown_total_letters,
-        shown_database: shown_database.map(Box::new),
-        context,
+        labels,
         pairwise_hits,
         output_format_start,
         query_warning_lines,
@@ -16660,11 +16727,7 @@ fn report_call(
         held,
         psi_found_before,
         psiblast_pssms,
-        subject_input_label,
-        shown_num_sequences,
-        shown_total_letters,
-        shown_database,
-        context,
+        labels,
         pairwise_hits,
         output_format_start,
         mut query_warning_lines,
@@ -16688,11 +16751,10 @@ fn report_call(
         records_parsed,
         mut set_writes,
     } = extras.into_value();
-    let (uncut, psi_found_before, mut psiblast_pssms, shown_database) = (
+    let (uncut, psi_found_before, mut psiblast_pssms) = (
         uncut.map(|boxed| *boxed),
         psi_found_before.map(|boxed| *boxed),
         psiblast_pssms.map(|boxed| *boxed),
-        shown_database.map(|boxed| *boxed),
     );
     let (subject_start_exception, subject_seen) = (
         subject_start_exception.map(|boxed| *boxed),
@@ -16974,10 +17036,10 @@ fn report_call(
         listed_parsed,
         listed_sources,
         pairwise_database: &pairwise_database,
-        shown_database: &shown_database,
-        subject_input_label: &subject_input_label,
-        shown_num_sequences,
-        shown_total_letters,
+        shown_database: &labels.shown_database,
+        subject_input_label: &labels.subject_input_label,
+        shown_num_sequences: labels.shown_num_sequences,
+        shown_total_letters: labels.shown_total_letters,
         subjects,
         subject_records,
         subject_titles,
@@ -17001,7 +17063,7 @@ fn report_call(
         psi_found_before: &psi_found_before,
         rps_gapped_k: &rps_gapped_k,
         no_alignment_set: &no_alignment_set,
-        context: &context,
+        context: &labels.context,
         call_batches: &call_batches,
         filtered_empty,
         rps_multi_volume,

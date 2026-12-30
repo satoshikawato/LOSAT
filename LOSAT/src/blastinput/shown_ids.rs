@@ -118,7 +118,7 @@ struct NamedIds {
     kept: KeyBits,
     /// The scope's keys of the queries' ids that are not listed.
     upper: KeyBits,
-    /// The spellings that an id's 21 bits do not hold ([`NamedId::spelling`]).
+    /// The spellings that an id's 21 bits do not hold ([`NamedId::list`]).
     long: LongSpellings,
 }
 
@@ -191,7 +191,7 @@ impl NamedIds {
 /// An id of a name or a patent as [`NamedIds`] lists it: 40 bits of its handle's hash, and in 21 what NCBI
 /// shows of it in the spelling of the first id of its handle that its scope read, exactly: which letters of
 /// a name, or of a patent's country and number, are lower-case, and a patent's document type
-/// ([`Self::spelling`]). So two ids of one handle that are spelled apart never compare alike, whatever the
+/// ([`Self::list`], [`Spelling`]). So two ids of one handle that are spelled apart never compare alike, whatever the
 /// hash: no find is written on a hash taken for equality. Two handles of one hash may be refused as one. A
 /// handle keeps the type (`gb`, `emb`, `dbj`) and the release of a name, and gives back the letter case of an
 /// accession, a local or general id and a PDB id (NCBI BLAST+ 2.17.0, 2026-12-28).
@@ -223,41 +223,27 @@ impl NamedId {
     fn list(id: &ParsedSeqId, key: u64, flags: u64, listed: &mut Vec<u64>) -> bool {
         let place = listed.len();
         listed.push(0);
-        let mut spelling = Spelling {
-            listed,
-            word: 0,
-            at: 0,
-        };
+        let mut spelling = Spelling::new(listed);
         let (handle, is_long) = match (id, id.textseq()) {
             (_, Some(text)) => {
                 let name = text.name.as_deref().unwrap_or_default();
                 let mut handle = FxHasher::default();
                 (key, id.alternative(), &text.release, name.len()).hash(&mut handle);
-                let (steps, last) = name.as_chunks::<8>();
-                for letters in steps {
-                    handle.write_u64(spelling.add_step(u64::from_le_bytes(*letters)));
-                }
-                if !last.is_empty() {
-                    let letters = last.iter().rev();
-                    let letters = letters.fold(0, |word, &letter| word << 8 | u64::from(letter));
-                    handle.write_u64(spelling.add_step(letters));
-                }
+                spelling.add_letters(name, |capitals| handle.write_u64(capitals));
                 (Some(handle.finish()), name.len() > 20)
             }
             (ParsedSeqId::Patent(patent), None) => {
                 use crate::seqid::model::PatentNumber::{AppNumber, Number};
                 let (Number(number) | AppNumber(number)) = &patent.cit.id;
-                for letter in patent.cit.country.iter().chain(number) {
-                    spelling.add(u64::from(letter.is_ascii_lowercase()), 1);
-                }
+                let letters = [patent.cit.country.as_slice(), number].concat();
+                spelling.add_letters(&letters, |_| {});
                 if let Some(doc_type) = &patent.cit.doc_type {
                     spelling.end_word(doc_type.len() as u64);
                     for &letter in doc_type {
                         spelling.end_word(u64::from(letter));
                     }
                 }
-                let letters = patent.cit.country.len() + number.len();
-                let is_long = letters > 20 || patent.cit.doc_type.is_some();
+                let is_long = letters.len() > 20 || patent.cit.doc_type.is_some();
                 (exact_handle_key(id), is_long)
             }
             _ => (exact_handle_key(id), false),
@@ -270,8 +256,9 @@ impl NamedId {
         if is_long {
             listed.push(word);
         }
-        // The high bits of a product depend on every bit of the hash.
-        let handle = (handle ^ (handle >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        // The high bits of a product depend on every bit of the hash, which has 32 on a 32-bit target, and
+        // of the key, which has 64 on each.
+        let handle = (handle ^ (handle >> 32) ^ key).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let letters = if is_long { u64::from(Self::LONG) } else { word };
         listed[place] = Self(handle & !Self::BELOW_HANDLE | flags)
             .spelled(letters)
@@ -312,12 +299,26 @@ impl Spelling<'_> {
     /// Another word follows.
     const MORE: u64 = 1 << 63;
 
-    /// Adds `count` letters, `lower` of them lower-case.
-    fn add(&mut self, lower: u64, count: u32) {
-        self.word |= lower << self.at;
-        self.at += count;
-        if self.at == Self::LETTERS {
-            self.end_word(0);
+    /// The spelling of an id of which `listed` holds no word yet.
+    fn new(listed: &mut Vec<u64>) -> Spelling<'_> {
+        Spelling {
+            listed,
+            word: 0,
+            at: 0,
+        }
+    }
+
+    /// Adds the letters `letters` of an id, all that it has, and gives them to `each` in capitals, 8 a
+    /// step ([`Self::add_step`]).
+    #[inline]
+    fn add_letters(&mut self, letters: &[u8], mut each: impl FnMut(u64)) {
+        let (steps, last) = letters.as_chunks::<8>();
+        for step in steps {
+            each(self.add_step(u64::from_le_bytes(*step)));
+        }
+        if !last.is_empty() {
+            let last = last.iter().rev();
+            each(self.add_step(last.fold(0, |step, &letter| step << 8 | u64::from(letter))));
         }
     }
 
@@ -340,7 +341,11 @@ impl Spelling<'_> {
         let past = low + EACH * (0x7f - b'z' as u64);
         let lower = from & !past & !letters & HIGH;
         // The product takes the bit of byte n to bit 56 + n.
-        self.add((lower >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56, 8);
+        self.word |= (lower >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56 << self.at;
+        self.at += 8;
+        if self.at == Self::LETTERS {
+            self.end_word(0);
+        }
         letters & !(lower >> 2)
     }
 }

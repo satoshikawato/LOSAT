@@ -327,11 +327,7 @@ fn a_step_of_letters_tells_the_lower_case_ones() {
             let mut letters = *b"aZz{@`[A";
             letters[at] = byte;
             let mut listed = Vec::new();
-            let mut spelling = Spelling {
-                listed: &mut listed,
-                word: 0,
-                at: 0,
-            };
+            let mut spelling = Spelling::new(&mut listed);
             let capitals = spelling.add_step(u64::from_le_bytes(letters));
             let lower = |(at, letter): (usize, &u8)| u64::from(letter.is_ascii_lowercase()) << at;
             let lower: u64 = letters.iter().enumerate().map(lower).sum();

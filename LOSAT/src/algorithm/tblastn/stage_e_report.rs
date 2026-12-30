@@ -263,14 +263,14 @@ impl<'a> ShownSubjects<'a> {
     /// place: a found query's (`seen`), else a holder's of that query's batch alone (`scoped_at`),
     /// as `tabular::values_at` reads them.
     fn pair_record(&self, q_idx: usize, rank: usize) -> Option<PairRecord<'a>> {
-        let query = match *self {
-            Self::Fasta { seen, .. } if seen.any() => seen.of(q_idx, u32::try_from(rank).ok()?),
-            Self::Database { reported, seen, .. } if seen.any() => {
-                seen.of(q_idx, *reported.ordinals.get(rank)?)
+        let finds = match *self {
+            Self::Fasta { seen, .. } => {
+                crate::report::pairwise::ReportedFinds::new(seen, None, &[])
             }
-            _ => None,
+            Self::Database { .. } => self.reported_finds(),
         };
-        query.map(PairRecord::Query).or_else(|| {
+        let query = finds.of(q_idx, rank).map(PairRecord::Query);
+        query.or_else(|| {
             let (_, held) = self.scoped_at(q_idx, rank)?;
             Some(PairRecord::Holder(&held.bioseq.record, held.length))
         })

@@ -82,15 +82,22 @@ const REACH_CALLS: [(&str, &str, (bool, bool)); 2] = [
 enum End {
     /// Without an error.
     Whole,
-    /// With the archive's error (`-subject`'s second round), where the archive's own search runs
+    /// With the archive's error, which holds this text ([`SUBJECT_ROUND_2`] of `-subject`'s second
+    /// round, [`SHORT_BTD_ERROR`]), where the archive's own search runs
     /// with `LOSAT_X_PSIARCH=0`: after the formats searched before it are whole (the formats
     /// searched after it are `unwritten`).
-    ArchiveFails,
+    ArchiveFails(&'static str),
     /// With an error of the shared search, which holds this text. The archive ended before it (its
     /// own error, or a boundary where its own run may differ); with `LOSAT_X_PSIARCH=0` the call
     /// ends before the archive's own search, which writes nothing.
     SearchFails(&'static str),
 }
+
+/// The archive's error at the second round of a `-subject` search.
+const SUBJECT_ROUND_2: &str = "Empty reference for";
+
+/// The archive's error over a `taxdb.btd` that is shorter than its `taxdb.bti` says.
+const SHORT_BTD_ERROR: &str = "saves a message of it in the BLAST archive";
 
 /// The cases of the rounds after the first (`child_rounds`): where the archive's own run may or
 /// may not differ from the shared search, and where it fails on its own.
@@ -176,7 +183,7 @@ const SHORT_BTD: Rounds = Rounds {
     database: Some("tests/db_search/ids/prd_ax"),
     query: &["tests/db_search/ids/prd_q.faa"],
     envs: &["taxdb_offset_error_pfmax"],
-    end: End::ArchiveFails,
+    end: End::ArchiveFails(SHORT_BTD_ERROR),
     unwritten: &[1],
     ..SHARED
 };
@@ -321,7 +328,7 @@ const FOUND_QUERY: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-static ROUNDS: [Rounds; 74] = [
+static ROUNDS: [Rounds; 77] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -355,7 +362,7 @@ static ROUNDS: [Rounds; 74] = [
         query: &["tests/fasta/psiblast/tk.faa"],
         options: &["-num_iterations", "3"],
         formats: &["0", "6", "7", "11"],
-        end: End::ArchiveFails,
+        end: End::ArchiveFails(SUBJECT_ROUND_2),
         envs: &["pf0", "pf1000"],
         ..SHARED
     },
@@ -367,7 +374,7 @@ static ROUNDS: [Rounds; 74] = [
         subject: Some("tests/fasta/PajaWSV.faa"),
         query: &["tests/fasta/psiblast/tk.faa"],
         options: &["-num_iterations", "3"],
-        end: End::ArchiveFails,
+        end: End::ArchiveFails(SUBJECT_ROUND_2),
         formats: &["6", "11", "11"],
         ..SHARED
     },
@@ -380,7 +387,7 @@ static ROUNDS: [Rounds; 74] = [
             "tests/fasta/psiblast/q4c_tk_pol.faa",
         ],
         options: &["-num_iterations", "3"],
-        end: End::ArchiveFails,
+        end: End::ArchiveFails(SUBJECT_ROUND_2),
         ..SHARED
     },
     // The archive ends at the first query's round 2, then the search fails at the second query:
@@ -403,7 +410,7 @@ static ROUNDS: [Rounds; 74] = [
         query: &["tests/fasta/psiblast/tk.faa"],
         options: &["-num_iterations", "3"],
         formats: &["6", "5", "11"],
-        end: End::ArchiveFails,
+        end: End::ArchiveFails(SUBJECT_ROUND_2),
         ..SHARED
     },
     // XML after the archive: the archive's own search runs before XML's, so the archive's error
@@ -414,7 +421,7 @@ static ROUNDS: [Rounds; 74] = [
         query: &["tests/fasta/psiblast/tk.faa"],
         options: &["-num_iterations", "3"],
         formats: &["6", "11", "5"],
-        end: End::ArchiveFails,
+        end: End::ArchiveFails(SUBJECT_ROUND_2),
         unwritten: &[2],
         ..SHARED
     },
@@ -460,7 +467,7 @@ static ROUNDS: [Rounds; 74] = [
         subject: Some("tests/fasta/psiblast/ps5_subj_two.faa"),
         query: &["tests/fasta/psiblast/tk.faa"],
         formats: &["0", "6", "7", "11"],
-        end: End::ArchiveFails,
+        end: End::ArchiveFails(SUBJECT_ROUND_2),
         ..SHARED
     },
     // A `-subject` search whose first round finds nothing: no round 2, so the archive is whole.
@@ -506,7 +513,7 @@ static ROUNDS: [Rounds; 74] = [
         query: &["tests/fasta/psiblast/tk.faa"],
         options: &["-num_iterations", "3"],
         formats: &["7 std sscinames", "11"],
-        end: End::ArchiveFails,
+        end: End::ArchiveFails(SUBJECT_ROUND_2),
         ..SHARED
     },
     Rounds {
@@ -535,12 +542,15 @@ static ROUNDS: [Rounds; 74] = [
         ..SHARED
     },
     // A `taxdb.btd` shorter than its `taxdb.bti` says: NCBI saves a message of it in the archive at
-    // each lookup of the last taxid, so LOSAT's archive ends with an error before its first byte
-    // (line RG-ID item S1): read one by one, with the prefetch of the archive's own run at rounds
-    // and at one round, and after the organism report.
+    // each lookup of the last taxid, so LOSAT ends with an error before the archive of the round
+    // that holds one (line RG-ID item S1): round 2's where the PSSM reads one by one (round 1's is
+    // written), the first where the archive's own run prefetches, at rounds, at one round and after
+    // the organism report.
     Rounds {
         name: "short_btd_lookup",
         envs: &["taxdb_offset_error_pf0"],
+        unwritten: &[],
+        reach: (true, true),
         ..SHORT_BTD
     },
     Rounds {
@@ -680,7 +690,7 @@ static ROUNDS: [Rounds; 74] = [
         subject: Some("tests/fasta/PajaWSV.faa"),
         msa: Some("tests/fixtures/msa/ps6_b_db_0.aln"),
         formats: &["18", "11"],
-        end: End::ArchiveFails,
+        end: End::ArchiveFails(SUBJECT_ROUND_2),
         reach: (false, true),
         own_shares: true,
         ..SHARED
@@ -1352,7 +1362,7 @@ fn rounds_call(dir: &Path, case: &Rounds) {
         let (writers, diagnostics, result) = reports_of(case.formats);
         keep_pssm_files("run");
         match (&result, case.end) {
-            (Err(error), End::ArchiveFails | End::SearchFails(_)) => {
+            (Err(error), End::ArchiveFails(_) | End::SearchFails(_)) => {
                 write("error", error.to_string().as_bytes())
             }
             (Ok(()), End::Whole) => write("error", b""),
@@ -1741,8 +1751,7 @@ fn the_archive_of_rounds_writes_the_bytes_of_its_own_run() {
                     continue;
                 }
                 // The archive's own error, after the other formats' bytes (in today's order).
-                End::ArchiveFails => "Empty reference for",
-                End::SearchFails(text) => text,
+                End::ArchiveFails(text) | End::SearchFails(text) => text,
             };
             for part in ["error", "collect-error"] {
                 let error = joined.text(&format!("{}-{part}", case.name));

@@ -51,7 +51,7 @@
 | S12 | [検索画面](session_s12_w3_search_ui.md) | W3 | 研究作業と境界条件の E2E | 完了（2026-10-06、[ゲート記録](../evidence/losat_web_w3/README.md)。研究作業と境界条件の E2E 12 件 × 3 ブラウザ、多数のレコードの計測、コードレビューと 2 回の画面レビュー。表示名は BLASTN 系（DW-21）） |
 | S13 | [結果画面](session_s13_w4_results_ui.md) | W4 | 5 program の E2E、HSP と行・節の対応 | 完了（2026-10-09、[ゲート記録](../evidence/losat_web_w4/README.md)。`feature/losat-web-gui` への merge は SFc、`39a563f1`） |
 | S13b | [画面を NCBI BLAST Web に寄せる](session_s13b_w4b_ncbi_style_ui.md) | W4b | NCBI の参照画面との対応表、検索画面と結果画面がそれに従う（画面レビュー）、E2E と HSP の対応の試験、計測が S13 から大きく悪くならない | 完了（2026-10-10、[ゲート記録](../evidence/losat_web_w4b/README.md)。判断 1〜88 は保守者が 2026-10-10 に承認、DW-27 の (5)） |
-| S14 | [抽出と候補](session_s14_w5_extraction_candidates.md) | W5 | 原配列との一致 | 未着手 |
+| S14 | [抽出と候補](session_s14_w5_extraction_candidates.md) | W5 | 原配列との一致 | 配列の「Download」は dev にある。候補は取りやめ（Owner 2026-12-29） |
 | S15 | [出力と再現性](session_s15_w6_export_session.md) | W6 | 再計算しない再読込、明示的なつなぎ直し | 未着手 |
 | S16 | [配信の仕上げ](session_s16_w7_delivery.md) | W7 | V-OFF・V-PRIV、プレビューでの隔離 | 未着手 |
 | SF | [BLASTN の FASTA の読み方（`CFastaReader` の移植）](session_sf_e2h_blastn_fasta_reader.md) | E2h | NCBI の `CFastaReader` の経路の関数の移植とアダプタの索引の走査で、TD-12 の拒否をなくす（DW-13。範囲は TBLASTX・TBLASTN・BLASTP の同じ種類の拒否を含む、DW-23） | 途中（2026-10-08、[ゲート記録](../evidence/losat_web_e2h/README.md)。棚卸し 222 行、権威の記録、移植の計画、読み込み器（S0）、NCBI の fixture 3932 行。program への接続と移植、ゲート、監査は SFb） |

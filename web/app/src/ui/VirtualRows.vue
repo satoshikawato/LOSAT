@@ -26,7 +26,7 @@ const props = withDefaults(
   defineProps<{
     count: number;
     rowPx: number;
-    /** Rows shown at most before the list scrolls; 3.5 cuts the fourth in half. */
+    /** Rows shown at most before the list scrolls. */
     maxRows?: number;
     /** Position of the selected row, brought into view when the selection or the count changes. */
     reveal?: number | undefined;
@@ -178,7 +178,7 @@ function onKeydown(event: KeyboardEvent): void {
   const row = event.target as HTMLElement;
   const control = row === rowElement(from) ? undefined : row.dataset['rowControl'];
   if (row !== rowElement(from) && control === undefined) return;
-  const page = Math.max(1, Math.floor(Math.min(props.count, props.maxRows)) - 1);
+  const page = Math.max(1, Math.min(props.count, props.maxRows) - 1);
   let to: number;
   switch (event.key) {
     case 'ArrowDown':
@@ -212,8 +212,6 @@ function onKeydown(event: KeyboardEvent): void {
   event.preventDefault();
   void focusRow(Math.max(0, Math.min(props.count - 1, to)), control);
 }
-/** Moves the focus to the row at `position`, or to its control of that name (after the parent moved or removed a row). */
-defineExpose({ focusRow });
 
 /** The width of the vertical scroll bar, which appears with more rows than `maxRows` (none where scroll bars overlay). */
 let gutter: number | undefined;

@@ -1376,7 +1376,7 @@ impl BlockRange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeqLocation {
     /// Index of the volume in the database.
-    volume: usize,
+    pub(crate) volume: usize,
     /// The sequence's OID in the volume.
     vol_oid: u32,
     /// The id the caller gave (an ordinal id or an OID): the first ordinal id of the block that
@@ -4729,9 +4729,10 @@ impl SeqDb {
     }
 
     /// The ordinal id by which the reports read the profile of the OID `oid` that the alias
-    /// files' ranges or a list leave out (`included_ordinal` gives none), where NCBI's lookup of
-    /// its Seq-align id throws on the id itself, so that NCBI's reports write it as they write an
-    /// included profile whose id throws (`rps_search::volumes::report_ordinal_ids`): an ordinal id
+    /// files' ranges or a list leave out (`included_ordinal` gives none): one whose Seq-align id's
+    /// lookup throws on the id itself, so that NCBI's reports write it as they write an included
+    /// profile whose id throws, and one without a Seq-align, whose header alone is read
+    /// (`rps_search::volumes::report_ordinal_ids`): an ordinal id
     /// past the included ones (`OidFilter::outside_ordinal`), which [`SeqDb::oid`] maps back to
     /// `oid` and every read by ordinal id takes. `None` for an included OID or one past the
     /// volumes.
@@ -6157,6 +6158,19 @@ impl SeqDb {
             slot.push(at);
             read
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+    /// NCBI's caches of header records empty again: rpsblast and rpstblastn open each volume anew
+    /// for each query batch, and no load of the reports reads through what they open. The loads
+    /// still pending go too.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn reopen_header_caches(&self) {
+        self.with_title_caches(|caches| {
+            caches.headers = HeaderCache::default();
+            caches.pending_loads.clear();
+        });
     }
 
     /// A load of the sequence at `at` that NCBI may make or not, after the Seq-align reads of its

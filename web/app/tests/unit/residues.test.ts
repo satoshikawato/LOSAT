@@ -167,7 +167,7 @@ async function joined(data: DataService, texts: readonly string[]) {
 }
 
 const QUERY = '>q1\nMKVLAAGIVG\n>q2\nMKKK\n';
-const DATABASE: DatabaseSnapshot = { name: 'my dbs/nr', folder: 'my dbs', kind: 'protein', fileCount: 3, totalBytes: 9, taxdb: true, sqlite: false, blastdbEnv: 'my dbs' };
+const DATABASE: DatabaseSnapshot = { name: 'my dbs/nr', folder: 'my dbs', kind: 'protein', fileCount: 3, totalBytes: 9, files: [], taxdb: true, sqlite: false, blastdbEnv: 'my dbs' };
 /** The files of a database made without -parse_seqids, which has no file of IDs (domain/blast-db.ts, `databaseFilesHaveIds`). */
 const FILES: readonly DirectoryFile[] = ['pin', 'phr', 'psq'].map((ext) => ({ name: `my dbs/nr.${ext}`, file: new File([ext], `nr.${ext}`) }));
 const databaseSearch: SearchRequest = { program: 'blastp', query: { text: QUERY }, database: DATABASE, files: FILES, parameters: [], requestedThreads: 'auto' };
@@ -260,6 +260,17 @@ describe('the letters of the records of a run\'s inputs', () => {
     expect(scan.mock.calls.map(([{ role }, bytes]) => [role, bytes.size])).toEqual([['query', texts.query.join('').length], ['subject', texts.subject.join('').length]]);
   });
 
+  it('reads an input as the program that searched, which a search strategy file can name', async () => {
+    const { coordinator, data, reader } = setup();
+    const runId = await search(coordinator, { program: 'blastx', query: { text: '>q\nACGTACGT\n' }, subject: { text: '>s\nACGT\n' }, parameters: [], requestedThreads: 'auto' });
+    const { snapshot, record } = find(coordinator, runId)!;
+    const run = { ...find(coordinator, runId)!, snapshot: { ...snapshot, strategy: { name: 's.asn', fileName: 'my.ss', size: 1, sha256: '0' } }, record: { ...record, program: 'tblastx' as const } };
+    const file = openRunResidues({ run: () => run, lettersTurn: (...args) => coordinator.lettersTurn(...args), data });
+    await text(file.read([{ runId, source: 'subject', position: 0, id: '', length: 4, intervals: [{ from: 1, to: 4 }] }]));
+    file.close();
+    expect(reader.given.map(({ request }) => request.reader.program)).toEqual(['tblastx']);
+  });
+
   it('reads the records of the engine from the whole input where that mixes a lone CR with LF', async () => {
     const { coordinator, read, reader, data } = setup();
     const texts = ['>a\nAC\n', 'GG\rGG\n', '>c\nTTT\n'];
@@ -314,13 +325,13 @@ describe('the letters of the records of a run\'s inputs', () => {
     const opened = vi.spyOn(data, 'openResidues');
     const run = { runId, number: 1, program: 'blastn' } as const;
     const targets = [2, 0, 1, 0].map((s, rank) =>
-      extractionTarget(run, { q_idx: 0, s_idx: s, rank, q_start: 1, q_end: 2, s_start: 1, s_end: 2, query_frame: null, subject_frame: null }, 'subject', recordKeyAt(records, s)),
+      extractionTarget(run, { q_idx: 0, s_idx: s, rank, s_start: 1, s_end: 2 }, recordKeyAt(records, s)),
     );
     // The third HSP is of the second record; with a bound of two records the last two HSPs are read together.
     for (const [maxRecords, passes] of [[undefined, [[0, 1, 2]]], [2, [[0, 2], [1]]]] as const) {
       opened.mockClear();
       const file = open();
-      const made = extractionFasta(planExtraction(targets, { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' }), file.read, undefined, maxRecords);
+      const made = extractionFasta(planExtraction(targets, { kind: 'hit' }), file.read, undefined, maxRecords);
       expect((await text(made)).split('\n').filter((line) => /^[A-Z]/.test(line))).toEqual(['GG', 'AC', 'AA', 'AC']);
       const readings = opened.mock.calls.flatMap(([, reads]) => reads);
       expect(readings.map(({ records: wanted }) => wanted.map(({ record }) => record))).toEqual(passes);
@@ -529,8 +540,8 @@ describe('the letters of the subjects of a -db run', () => {
     const { snapshot } = find(coordinator, runId)!;
     const hits = await data.readHits(runId);
     const run = { runId, number: snapshot.number, program: snapshot.program, database: true } as const;
-    const targets = hits.map((hit) => extractionTarget(run, { ...hit, round: 0 } as never, 'subject', { id: `s${hit.s_idx}`, length: hit.subject_length! }));
-    const plan = planExtraction(targets, { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' });
+    const targets = hits.map((hit) => extractionTarget(run, { ...hit, round: 0 }, { id: `s${hit.s_idx}`, length: hit.subject_length! }));
+    const plan = planExtraction(targets, { kind: 'hit' });
     const lines = (await text(extractionFasta(plan, read()))).split('\n').filter((line) => line !== '' && !line.startsWith('>')).join('');
     expect(plan.pieces.length).toBeGreaterThan(1);
     expect(lines).toBe(plan.pieces.map(({ position, interval }) => PROTEIN[position]!.slice(interval.actual.from - 1, interval.actual.to)).join(''));
@@ -560,7 +571,6 @@ describe('the letters of the subjects of a -db run', () => {
     const files = new SequenceFiles({
       runs: coordinator.state,
       residues: { run: (id) => find(coordinator, id), lettersTurn: (...args) => coordinator.lettersTurn(...args), data },
-      data,
       downloader: memoryDownloader((file) => saved.push(file)),
     });
     // The page's state, as useStore gives it, and what the status region is told, each telling once.
@@ -571,20 +581,19 @@ describe('the letters of the subjects of a -db run', () => {
     const scope = effectScope();
     const page = scope.run(() => {
       watch(told.status, ({ text }) => text !== '' && toldTexts.push(text), { flush: 'sync' });
-      return fastaFiles(files, state, app, shallowRef({ resultsHeld: true, candidatesHeld: false }));
+      return fastaFiles(files, state, app);
     })!;
     try {
       const source = {
         id: { runId, qIdx: 0, round: 0, rank: 1 },
         run: { runId, number: 1, program: 'blastp', database: true },
-        query: { position: 0, id: 'q1', length: 10, unit: 'aa' },
         subject: { position: 0, id: 's0', length: PROTEIN[0].length, unit: 'aa' },
-        coordinates: { q_start: 1, q_end: 4, s_start: 1, s_end: 4, query_frame: null, subject_frame: null },
+        coordinates: { s_start: 1, s_end: 4 },
       } as const;
-      page.extract('list', { sources: [source], fileName: 'run-1.aligned.fa', region: { kind: 'hit' }, form: 'ncbi' });
+      page.extract('list', { sources: [source], fileName: 'run-1.aligned.fa', region: { kind: 'hit' } });
       // The file is under way from the call, and a second one is refused; `busy` comes with its writing, once its code has loaded.
       expect(files.state.get()).not.toHaveProperty('busy');
-      expect(await files.extract({ sources: [source], fileName: 'run-1.sequences.fa', form: 'ncbi' })).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
+      expect(await files.extract({ sources: [source], fileName: 'run-1.sequences.fa', region: { kind: 'whole' } })).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
       await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([{ runId, runNumber: 1 }]));
       const waiting = `Waiting for run ${find(coordinator, running)!.snapshot.number}`;
       await vi.waitFor(() => expect(toldTexts).toEqual([waiting]));

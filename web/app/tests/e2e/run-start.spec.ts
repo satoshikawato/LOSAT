@@ -41,8 +41,10 @@ async function shoot(target: Locator | Page, name: string, browserName: string):
 async function look(page: Page, target: Locator, name: string, browserName: string, height = 900, drawn: () => Promise<void> = async () => undefined): Promise<void> {
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height });
+    // The results' canvases take the new width with the first frame after the change, which a busy machine draws late: until then
+    // the page is as wide as they were, and `drawn` would find them settled at their old size.
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width} px`).toBeLessThanOrEqual(0);
     await drawn();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width} px`).toBeLessThanOrEqual(0);
     expect(await axeViolations(page, ['main']), `axe: ${name} at ${width} px`).toEqual([]);
     await shoot(target, `${name}-${width}`, browserName);
   }

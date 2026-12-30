@@ -4,8 +4,8 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3033-3194
 //! The switch chooses between two vector forms of `s_BlastAlignPackedNucl` on aarch64 and on x86-64
 //! CPUs with SSSE3 and SSE4.1; other targets run `xdrop_align` either way. So the report must not
-//! depend on it, and with `LOSAT_X_STATS` the `[X_STATS] DPNTSO calls= declined=` line shows that the kernel
-//! ran (the unit tests compare single extensions with the scalar port).
+//! depend on it, and with `LOSAT_X_STATS` the `[X_STATS] DPNTSO calls= declined=` line shows that
+//! the kernel ran (the unit tests compare single extensions with the scalar port).
 
 use std::path::Path;
 use std::process::Command;

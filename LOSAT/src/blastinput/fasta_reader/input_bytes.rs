@@ -6,8 +6,8 @@ use std::io::Read;
 /// How the reader's buffers of a line and of a record's letters grow, as a type: a reader over an
 /// opened file or a slice (`Doubled`) has none of the code of the other one.
 pub trait Growth {
-    /// The two buffers take no more than the input can still fill, and the letters of a record that
-    /// keeps its buffer take that at once (`FastaStream::line_room`, `FastaStream::record_room`).
+    /// A buffer of `reader::SEQ_DATA_KEPT` bytes that needs more takes one block for all that the input
+    /// can still fill (`FastaStream::line_room`, `FastaStream::record_room`).
     const TO_THE_END: bool;
 }
 

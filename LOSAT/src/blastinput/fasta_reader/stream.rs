@@ -220,20 +220,17 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
         held + available.map_or(0, |left| left(self.input.get_mut()).unwrap_or(0))
     }
 
-    /// `ToTheEnd` of a long line being read: where the next bytes need a block that would be twice as
-    /// long, it is no longer than the rest of the input fills.
+    /// `ToTheEnd` of a line being read, before the next bytes of the buffered input: a line as long as
+    /// the letters that a record keeps (`SEQ_DATA_KEPT`) takes one block for all that the input still
+    /// has.
     fn line_room(&mut self, line: &mut Vec<u8>) {
         if line.len() >= SEQ_DATA_KEPT && line.capacity() - line.len() < self.input.capacity() {
-            let left = self.left();
-            if left < line.capacity() {
-                line.reserve_exact(left);
-            }
+            line.reserve_exact(self.left());
         }
     }
 
-    /// `ToTheEnd` of a record's letters `letters` before `more` bytes of a line are added: once the
-    /// record keeps the buffer (`SEQ_DATA_KEPT`), one block for every letter that the input can still
-    /// give it. What the record does not fill it gives back (`assemble_seq`), for the next one.
+    /// `line_room` of a record's letters `letters` before those of a line of `more` bytes, which is
+    /// read. What the record does not fill it gives back (`assemble_seq`), for the next one.
     fn record_room(&mut self, letters: &mut Vec<u8>, more: usize) {
         if letters.len() >= SEQ_DATA_KEPT && letters.capacity() - letters.len() < more {
             letters.reserve_exact(more + self.left());
@@ -705,6 +702,11 @@ impl<R: Read, G: Growth> LineReader<R, G> {
             return &self.line;
         }
         self.stream.advance(&mut self.line);
+        if G::TO_THE_END && self.line.len() >= SEQ_DATA_KEPT {
+            // The block of `line_room` gives back what a doubling would not have taken: the line of the
+            // next record, which may be longer, mostly fits in it.
+            self.line.shrink_to(2 * self.line.len());
+        }
         &self.line
     }
 

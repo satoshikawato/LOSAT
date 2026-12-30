@@ -98,7 +98,8 @@ fn a_record_takes_one_block_that_its_input_bounds() {
             let kept = HELD.load(Relaxed) - before;
             // The window, and a buffer below the length at which a record keeps it.
             let small = 4 * MIB;
-            let line = if width > MIB { width } else { 0 };
+            // The block of a long line, which stays for the next one.
+            let line = if width > MIB { input.min(2 * width) } else { 0 };
             assert!(longest <= input, "{case}: a block of {longest} for {input}");
             assert!(peak <= input + line + small, "{case}: {peak} for {input}");
             assert!(

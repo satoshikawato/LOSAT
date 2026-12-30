@@ -8,17 +8,17 @@ LOSAT Web and the `losat` package for web pages run the command line's search en
 | A search usually runs on a server | [The search runs in the tab](#your-sequences-stay-in-the-tab); sequences are not sent anywhere |
 | At most 4 GiB of memory, and no mapped files | [Reads the database in place](#a-database-larger-than-the-tabs-memory), piece by piece |
 | Threads only on isolated pages | [Uses them where the page allows](#threads-in-a-tab), and one thread elsewhere |
-| Narrower vector instructions than the native program can use | [What that costs](#what-it-costs-speed), as measured in Node.js |
+| Narrower vector instructions than the native program can use | [Computes 8 or 16 cells of an alignment at once](#what-it-costs-speed), not 16 or 32 |
 
 ## One engine, compiled twice
 
-LOSAT Web is not a JavaScript rewrite. It is the command line's Rust search code, compiled to WebAssembly, a binary format that browsers can run. An adapter that connects it to the page passes the same argument list, and the engine checks those options with the command line's own tables. The adapter adds no search code of its own.
+LOSAT Web is not a JavaScript rewrite. It is the command line's Rust search code, compiled to WebAssembly, a binary format that browsers can run. An adapter connects it to the page and passes it your options as the same list of arguments that the `losat` command takes. The engine checks them with the command line's own tables. The adapter adds no search code of its own.
 
 <img src="images/browser-one-engine.svg" alt="LOSAT's search code is one source, compiled twice: to the losat command and, with an adapter that connects it to the page, to the WebAssembly engine of LOSAT Web in a browser tab. The same arguments give the same output bytes in both; tests compare 22 searches at 1 to 32 threads in Chromium, Firefox and WebKit." width="100%">
 
 **One source, two programs.** The tests run 22 searches of `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` in the three browsers and compare their `-outfmt` 0, 6 and 7 output, byte for byte, with that of the `losat` command built from the same source. WebKit is the one that comes with the test tool Playwright, not Safari.
 
-Eighteen of those 22 searches have stored output from NCBI BLAST+ 2.17.0, and LOSAT Web matches it in the formats stored for them, apart from LOSAT's version line and message words. Seven database searches in the three browsers match BLAST+ 2.17.0's stored `-outfmt` 6 output on the same terms, at 1 and 4 threads. PSI-BLAST is compared with the `losat` command only: single outputs in the browsers, and `-outfmt` 0, 6, 7 and the PSSM files in Node.js, a program that runs WebAssembly outside a browser. Before running an engine file, the page checks its SHA-256 checksum and refuses any other file.
+Eighteen of those 22 searches have stored output from NCBI BLAST+ 2.17.0, and LOSAT Web matches it in the formats stored for them, apart from LOSAT's version line and message words. Seven database searches in the three browsers match BLAST+ 2.17.0's stored `-outfmt` 6 output on the same terms, at 1 and 4 threads. For PSI-BLAST, the browser tests compare single outputs with those of the `losat` command. Its `-outfmt` 0, 6 and 7 and its PSSM files are compared with the command's in Node.js, a program that runs WebAssembly outside a browser. There, some of the reports are also compared with stored BLAST+ 2.17.0 output. Before running an engine file, the page checks its SHA-256 checksum and refuses any other file.
 
 ## Your sequences stay in the tab
 
@@ -28,7 +28,7 @@ NCBI's Web BLAST runs on NCBI's servers, so you can search hosted databases with
 
 **What crosses the edge of the tab.** Of the arrows that cross its edge, orange ones leave and grey ones enter. The visit count of losat.app sends the page's address and title, browser data, an approximate place and a random number for the browser, and none of your sequences, names or options.
 
-LOSAT's own files come from its own site, which the page also checks for a newer release when opened and at most once an hour when shown again. The losat.app site also loads Google's visit counter, though blocking it does not change searches. Everything else is fetched only when you ask: sequences by accession without cookies or referrer, larger example sets by public file address, or NCBI's WindowMasker counts, for which NCBI gets the taxonomy ID.
+LOSAT's own files come from its own site, which the page also checks for a newer release when opened and at most once an hour when shown again. The losat.app site also loads Google's visit counter, though blocking it does not change searches. Everything else is fetched only when you ask: sequences by accession, without cookies; larger example sets by public file address; or NCBI's WindowMasker counts, for which NCBI gets the taxonomy ID.
 
 While the tab is open, results stay in private browser storage under names that say nothing about your data. After you close the tab they stay on disk until LOSAT Web is next opened in that browser. Where the browser does not allow private storage, results stay in the tab's memory, up to 512 MB. Reloading clears the form, results and access to chosen files, while downloaded examples and WindowMasker counts stay until you delete them.
 
@@ -36,7 +36,7 @@ While the tab is open, results stay in private browser storage under names that 
 
 A browser tab gives WebAssembly at most 4 GiB of memory, and a page cannot map a file into it. On the command line, BLAST+ maps the database files into its memory, and the system loads the pages that the search reads. NCBI's `ref_prok_rep_genomes` takes 27 GB on disk. In a `megablast` search of it at 16 threads, BLAST+ had 25 GiB in memory at its peak, most of it mapped database. The system can take these pages back, so BLAST+ does not need 25 GiB; what a tab lacks is the mapping.
 
-LOSAT does not need the database in memory: on the command line it already reads a database in blocks of up to 1 MiB, or a longer sequence whole, into buffers that it uses again ([The database: read in pieces, not mapped](why-faster.md#the-database-read-in-pieces-not-mapped)). The browser engine is the same code, so it reads the database in the same way. You choose the database folder, the files stay where they are, and for each block the engine asks the browser for those bytes of the file. The database is never copied whole into the tab's memory or into the browser's storage, and none of it is sent to a server. The browser tests use small databases; a database of more than 4 GiB has so far been searched only in Node.js.
+LOSAT does not need the database in memory: on the command line it already reads a database in blocks of up to 1 MiB, or a longer sequence whole, into buffers that it uses again ([The database: read in pieces, not mapped](why-faster.md#the-database-read-in-pieces-not-mapped)). The browser engine is the same code, so it reads the database in the same way. You choose the database folder, the files stay where they are, and for each block the engine asks the browser for those bytes of the file. The database is never copied whole into the tab's memory or into the browser's storage, and none of it is sent to a server. The browser tests use small databases. In WebAssembly, LOSAT has so far searched a database of more than 4 GiB only in Node.js, not in a browser.
 
 <img src="images/browser-database-pieces.svg" alt="Left, BLAST+ on the command line: a 27-GB database on disk is mapped into the program's memory, 25 GiB at the peak, far more than the 4 GiB that a tab can hold. Right, LOSAT's WebAssembly build, run in Node.js: the database folder stays on disk, pieces of it are read into the program's memory in blocks of up to 1 MiB or one longer sequence, and the search peaks at 568 MiB, inside the 4 GiB that a tab allows." width="100%">
 
@@ -48,7 +48,7 @@ What has to fit in the 4 GiB is the rest: the queries, the lookup tables and the
 
 ## Threads in a tab
 
-Running on several threads needs shared memory, one block of memory that all threads can access together. Browsers allow shared memory only on a cross-origin isolated page, served with headers that keep it separate from other sites. Searches run in browser workers, background threads beside the page, so the page stays free.
+Running on several threads needs shared memory, one block of memory that all threads can access together. Browsers allow shared memory only on a cross-origin isolated page. The site sends such a page with two HTTP headers, short instructions to the browser that keep the page separate from other sites. Searches run in browser workers, background threads beside the page, so the page stays free.
 
 <img src="images/browser-threads.svg" alt="Left, an isolated page like losat.app, whose two headers allow shared memory: one search runs on 8 threads that share one memory of up to 4 GiB; up to 32 threads are possible, and Auto uses at most half of the processors and fewer for a small input. Right, a page without the two headers: the same search runs on one thread with its own memory, gives the same output, and Run details say why: this page is not cross-origin isolated." width="100%">
 
@@ -56,25 +56,25 @@ Running on several threads needs shared memory, one block of memory that all thr
 
 With **Threads** on Auto, LOSAT Web uses one thread for a small input and more for a larger one. It picks at most half of the processors the browser reports, and never more than 32. You can also choose a number yourself, up to the browser's reported processors and at most 32.
 
-A threaded search sets aside addresses for up to 4 GiB, not memory in use; where the browser refuses, it tries less, down to 1 GiB. If the page is not isolated, if 1 GiB cannot be set aside, or if the browser lacks the thread support LOSAT uses, the search runs on one thread instead. The output is the same, and **Run details** shows why after **Serial because**.
+A threaded search reserves room for up to 4 GiB of memory. This is an upper limit, not memory in use. Where the browser refuses, LOSAT asks for less, down to 1 GiB. If the page is not isolated, if not even 1 GiB can be reserved, or if the browser lacks the thread support LOSAT uses, the search runs on one thread instead. The output is the same, and **Run details** shows why after **Serial because**.
 
 ## What it costs: speed
 
-Published WebAssembly timings come from LOSAT v0.2.0's threaded command module in Node.js, not from a browser ([WebAssembly](performance.md#webassembly)). Across those nine searches, WebAssembly reached 57% to 73% of native LOSAT's speed at 1 thread, except `megablast` at 31%. At 16 threads it reached 29% to 77%, except `tblastx` at 10%. In Node.js, it was faster than native BLAST+ 2.17.0 in 7 of 9 searches at 1 thread and 6 of 9 at 16.
+The table in [WebAssembly](performance.md#webassembly) times nine searches. Its WebAssembly runs were not made in a browser. They are runs of LOSAT v0.2.0's command-line program for several threads, compiled to WebAssembly, in Node.js. Native LOSAT is the ordinary `losat` program, compiled for the processor. WebAssembly reached 57% to 73% of native LOSAT's speed at 1 thread, except `megablast` at 31%. At 16 threads it reached 29% to 77%, except `tblastx` at 10%. It was faster than native BLAST+ 2.17.0 in 7 of the 9 searches at 1 thread and in 6 at 16.
 
-Since v0.2.0, three costs were found and removed. The first two were timed before and after with development builds in Node.js, and the third with a development build of LOSAT's WebAssembly engine:
+Since v0.2.0, three costs were found and removed. The first two were timed before and after the fix, with development builds in Node.js. For the third, only its share of the search before the fix was measured, with a development build of LOSAT's WebAssembly engine:
 
 - **Threads waiting for memory in `blastx`.** In threaded WebAssembly, all threads share one lock when asking for memory. Reusing two working areas per thread cut a 16-thread search of 100 genes against Swiss-Prot from 16.45 to 7.66 seconds.
 - **Extra memory reads in `megablast`.** With a large query batch, WebAssembly followed a chain of reads for each word instead of using native LOSAT's packed lookup table. Switching to the packed table cut a 16-thread search of bacterial draft contigs against one `ref_prok_rep_genomes` volume from 5.47 to 3.59 seconds.
-- **One thread translating a long subject in `tblastx`.** On a 493-nucleotide cDNA against a 4.6-megabase genome at 8 threads, one thread translated the whole subject while the others waited. That step took 28.6% to 36.2% of the search before all free threads were put to work on it. Native LOSAT had this cost too, and it is not shown to explain `tblastx`'s 10% in v0.2.0.
+- **One thread translating a long subject in `tblastx`.** On a 493-nucleotide cDNA against a 4.6-megabase genome at 8 threads, one thread translated the whole subject while the others waited. That step took 28.6% to 36.2% of the search before all free threads were put to work on it. Native LOSAT had this cost too. It has not been shown to be the reason for `tblastx`'s 10% in v0.2.0.
 
-WebAssembly uses 128-bit vector instructions, which handle 8 or 16 alignment cells at once instead of 16 or 32 with AVX2 in native LOSAT. In a browser, the first search on a page runs while the browser is still optimizing the engine's code, so later searches of the same kind can be faster.
+To extend a hit with gaps, BLAST fills a matrix of scores. Vector instructions compute several cells of it at once ([Gapped alignment](why-faster.md#gapped-alignment-many-cells-per-instruction)). WebAssembly's compute 8 or 16 cells, and native LOSAT's compute 16 or 32 on processors that have AVX2. In a browser, the first search on a page runs while the browser is still optimizing the engine's code, so later searches of the same kind can be faster.
 
-Other things have not been measured yet: speeds inside a browser, the nine-search table after the three fixes above, WebAssembly timings for `psiblast`, and how much of the speed gap comes from narrower vector instructions.
+No comparison of LOSAT in a browser with native LOSAT or with BLAST+ has been published yet. Also missing are the nine searches after the three fixes above, WebAssembly timings for `psiblast`, and a measurement of how much of the gap comes from the narrower vector instructions.
 
 ## Limits
 
-LOSAT Web is a **Preview**: the release's claim to match BLAST+ does not cover it. Of LOSAT's WebAssembly builds, the claim covers only the serial command module that runs outside the browser, for example in Node.js. LOSAT Web omits `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `blastdbcmd`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py`. The `losat` package is built from the repository, not published on npm.
+LOSAT Web is a **Preview**: the release's claim to match BLAST+ does not cover it. Of LOSAT's WebAssembly builds, the claim covers only the command-line program for one thread, which runs outside the browser, for example in Node.js. LOSAT Web omits `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `blastdbcmd`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py`. The `losat` package is built from the repository, not published on npm.
 
 A FASTA input can hold at most 2.1 GB of text after decompression, counted across all inputs joined in one run. Even below 2.1 GB, many records can exceed browser memory: with short names and enough computer memory, LOSAT Web accepts about 6 million 150-nucleotide reads, while 9 million fail with "This input needs more memory than the browser can give." A search needs more memory than loading does, so an accepted input can still fail. LOSAT Web sets no limit of its own on a database's size; at most 1,024 of its files can be open at once, and no test has reached that.
 

@@ -36,9 +36,8 @@ use super::prelim_subject::ScanBatch;
 use super::x_bn_ext_first;
 use super::{
     blastn_trace, extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi,
-    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_dc_csr, x_push_ungapped,
-    DiagHashTable, DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit,
-    COMPRESSION_RATIO, X_HIT_AHEAD,
+    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_push_ungapped, DiagHashTable,
+    DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
 

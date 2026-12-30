@@ -103,6 +103,13 @@ const path = require("node:path");
 const v8 = require("node:v8");
 const { WASI } = require("node:wasi");
 
+// V8 of Node 24 can free one compiled import wrapper of a module twice when its collector of WebAssembly code runs
+// while instances of a shared memory come and go on worker threads, and then ends the process: "Check failed:
+// jit_page_->allocations_.erase(addr) == 1" (https://github.com/nodejs/node/issues/66366; three runs of the CI job
+// v-abi, 2026-11-27 to 12-29). So this process, its workers included, keeps its compiled code. Node 22 and 26 do not
+// have the error: remove this line once CI runs V-ABI on Node 26, or on a Node 24 with V8's fix (9b8ca54d5a).
+v8.setFlagsFromString("--no-wasm-code-gc");
+
 const ROOT = path.resolve(__dirname, "../../..");
 const { createThreadHost } = require(path.join(ROOT, "LOSAT/tests/wasi_thread_host"));
 const { unsignedWasiImports, environImports } = require(path.join(ROOT, "LOSAT/tests/wasi_artifact"));

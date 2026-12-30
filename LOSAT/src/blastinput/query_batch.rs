@@ -6018,7 +6018,7 @@ fn read_batches(
             if stop_error.is_some() {
                 stop_batch = Some(start..end);
                 if let Some(scopes) = query_scopes.as_mut() {
-                    let records = (&input_records[..], &input.skipped[..]);
+                    let records = (input_records, &input.skipped[..]);
                     scopes.add_stopped_batch(records, input_start..input_end, start);
                 }
             }
@@ -6050,7 +6050,7 @@ fn read_batches(
         let mut refused = false;
         if let Some(scopes) = query_scopes.as_mut() {
             let batch = input_start..input_end;
-            let records = (&input_records[..], &input.skipped[..]);
+            let records = (input_records, &input.skipped[..]);
             if let Err(refusal) = scopes.add_batch_of(records, batch, start) {
                 refused = true;
                 if ScopeRefusal::of(&refusal).is_some_and(ScopeRefusal::xml_takes) {

@@ -518,6 +518,31 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
     }
 }
 
+// `Spelling::add_step` against the letters one by one, every byte at every place.
+#[test]
+fn a_step_of_letters_tells_the_lower_case_ones() {
+    for byte in 0..=u8::MAX {
+        for at in 0..8 {
+            let mut letters = *b"aZz{@`[A";
+            letters[at] = byte;
+            let mut listed = Vec::new();
+            let mut spelling = Spelling {
+                listed: &mut listed,
+                word: 0,
+                at: 0,
+            };
+            let capitals = spelling.add_step(u64::from_le_bytes(letters));
+            let lower = |(at, letter): (usize, &u8)| u64::from(letter.is_ascii_lowercase()) << at;
+            let lower: u64 = letters.iter().enumerate().map(lower).sum();
+            assert_eq!((spelling.word, spelling.at), (lower, 8), "{byte} {at}");
+            assert_eq!(
+                capitals.to_le_bytes(),
+                letters.map(|letter| letter.to_ascii_uppercase())
+            );
+        }
+    }
+}
+
 // Line RG-XT item qloc-ownid, review RVQR S4: two spellings of one handle are never taken for one, also where
 // another handle has its hash (made here), in any order, nor is one spelling for two: of a long name, of a
 // patent with a document type and of a tag past its first 64 letters too, whose spelling the bits number.
@@ -531,21 +556,28 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
         Typed,
     }
     use Of::{AfterUpper, Id, Typed};
-    let named = |text: &str, of: Of, long: &mut LongSpellings| {
+    let list = |text: &str, of: Of, listed: &mut Vec<u64>| {
         let mut id = query(text).ids.swap_remove(0);
         if let (ParsedSeqId::Patent(patent), Typed) = (&mut id, of) {
             patent.cit.doc_type = Some(b"A1".to_vec());
         }
-        let mut named = NamedId::of(&id, 1, long).unwrap();
-        named.set(NamedId::AFTER_UPPER, of == AfterUpper);
+        let flags = u64::from(of == AfterUpper) * NamedId::AFTER_UPPER;
+        let place = listed.len();
+        assert!(NamedId::list(&id, 1, flags, listed));
         // One hash for every handle.
-        NamedId(named.0 << NamedId::HANDLE >> NamedId::HANDLE)
+        listed[place] &= NamedId::BELOW_HANDLE;
     };
-    let misread = |unread: Vec<NamedId>| {
+    let read = |unread: Vec<u64>| {
         let (mut ids, mut verdict) = (NamedIds::default(), ShownVerdict::default());
         ids.unread = unread;
         ids.read(&mut verdict);
+        assert!(ids.unread.is_empty());
         verdict.misread
+    };
+    let misread = |ids: &[(&str, Of)]| {
+        let mut unread = Vec::new();
+        ids.iter().for_each(|&(id, of)| list(id, of, &mut unread));
+        read(unread)
     };
     let name = "gb||abcdefghijklmnopqrstu";
     let last = "gb||abcdefghijklmnopqrstU";
@@ -580,13 +612,11 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
         (&[(&tag, Id), (&tag, Id)], false),
         (&[(&tag, Id), (&other_tag, Id)], true),
     ] {
-        let long = &mut LongSpellings::default();
-        let unread = ids.iter().map(|&(id, of)| named(id, of, long)).collect();
-        assert_eq!(misread(unread), wanted, "{ids:?}");
+        assert_eq!(misread(ids), wanted, "{ids:?}");
     }
-    // Longer than one step of the numbers (64 letters), a letter of each step or none a capital.
-    for count in [64, 65, 128, 129, 200] {
-        let others = [0, 1, 64, 65, 128, 129, 200].into_iter();
+    // Around the words of a spelling (56 letters) and the steps of 8, a letter of each or none a capital.
+    for count in [8, 9, 20, 21, 55, 56, 57, 112, 113, 200] {
+        let others = [0, 1, 8, 9, 20, 21, 56, 57, 112, 113, 200].into_iter();
         let others: Vec<usize> = others.filter(|&other| other <= count).collect();
         for (&first, &second) in others
             .iter()
@@ -594,19 +624,26 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
         {
             let [a, b] = [first, second].map(|other| of_letters(count, other));
             let context = format!("{count} letters, capital {first} and {second}");
-            let long = &mut LongSpellings::default();
-            let apart = misread(vec![named(&a, Id, long), named(&b, Id, long)]);
+            let apart = misread(&[(&a, Id), (&b, Id)]);
             assert_eq!(apart, first != second, "{context}");
         }
     }
-    // Every two spellings of a name of at most 20 letters differ in the bits, and longer names of one form
-    // share a number.
+    // Two spellings of a name whose lower-case letters are among the first 20 differ in the bits, and names of
+    // one form of others share a number.
     let mut numbers = LongSpellings::default();
-    let mut of = |name: &str| named(&format!("gb||{name}"), Id, &mut numbers).letters();
-    let (upper, mixed) = ("ABCDEFGHIJ000KLMNOPQRST", "ABCDEFGHIJ000KLMNOPQRSt");
+    let mut of = |name: &str| {
+        let mut listed = Vec::new();
+        list(&format!("gb||{name}"), Id, &mut listed);
+        let mut listed = listed.into_iter();
+        let named = numbers.next(&mut listed).unwrap();
+        assert!(listed.next().is_none());
+        named.letters()
+    };
+    let (upper, mixed) = ("ABCDEFGHIJKLMNOPQRST", "ABCDEFGHIJKLMNOPQRSt");
     assert_eq!((of(upper), of(mixed)), (0, 1 << 19));
     let (upper, mixed) = ("ABCDEFGHIJKLMNOPQRSTUV", "aBCDEFGHIJKLMNOPQRSTUV");
     assert_eq!((of(upper), of(mixed)), (0, 1));
+    assert_eq!(of(&"ABCDEFGH".repeat(15)), 0);
     let forms = [
         "hypothetical_locus_tag_number_1",
         "hypothetical_locus_tag_number_2",
@@ -614,12 +651,12 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
     ];
     assert_eq!(
         forms.map(&mut of),
-        [0, 0, 1].map(|form| NamedId::LONG + form)
+        [0, 0, 1].map(|form| NamedId::NUMBERED + form)
     );
     // Past the last number an id that comes twice is not told.
-    let untold = NamedId(u64::from(NamedId::UNTOLD) << NamedId::FLAGS);
-    assert_eq!(untold.letters(), NamedId::UNTOLD);
+    let untold = u64::from(NamedId::UNTOLD) << NamedId::FLAGS;
+    assert_eq!(NamedId(untold).letters(), NamedId::UNTOLD);
     for (times, wanted) in [(1, false), (2, true)] {
-        assert_eq!(misread(vec![untold; times]), wanted);
+        assert_eq!(read(vec![untold; times]), wanted);
     }
 }

@@ -775,6 +775,10 @@ fn an_infos_spelling_tells_which_ids_its_handle_gives_back() {
         pdb("1ABC", Some(65), None, None),
         pdb("1abc", Some(65), None, None),
     ];
+    let info_spelling = |id: &P| {
+        let letters: Vec<bool> = info_letters(id).collect();
+        (!handle_is_own(id)).then(|| (letters, info_doc_type(id).cloned()))
+    };
     let mut told = [0, 0];
     for first in &ids {
         for id in (ids.iter()).filter(|id| mask_handle_key(id) == mask_handle_key(first)) {

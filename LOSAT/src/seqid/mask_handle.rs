@@ -547,23 +547,14 @@ pub(crate) fn general_info_id(id: &ParsedSeqId) -> ParsedSeqId {
     info
 }
 
-/// What the info of `id`'s handle keeps of the Seq-id `id` that made it and the handle does not give
-/// back for another one ([`handle_seq_id`]): two Seq-ids of one handle, whichever made its info, show
-/// alike exactly where theirs are equal. `None` where the handle gives back all
-/// ([`handle_is_own`]). Not for a GenBank, EMBL or DDBJ accession that packs, whose info keeps
-/// the alternative for other accessions too ([`packed_genbank_family`]).
-pub(crate) fn info_spelling(id: &ParsedSeqId) -> Option<InfoSpelling> {
-    (!handle_is_own(id)).then(|| (info_letters(id).collect(), info_doc_type(id).cloned()))
-}
-
-/// Whether the handle of `id` gives back `id` whatever Seq-id made its info ([`info_spelling`]): its FASTA
-/// text ([`handle_fasta_is_own`]), and no document type.
+/// Whether the handle of `id` gives back `id` whatever Seq-id made its info ([`handle_seq_id`]): its FASTA
+/// text ([`handle_fasta_is_own`]), and no document type. Else two Seq-ids of one handle, whichever made its
+/// info, show alike exactly where their letters ([`info_letters`]) and document types ([`info_doc_type`]) are
+/// equal. Not for a GenBank, EMBL or DDBJ accession that packs, whose info keeps the alternative for other
+/// accessions too ([`packed_genbank_family`]).
 pub(crate) fn handle_is_own(id: &ParsedSeqId) -> bool {
     handle_fasta_is_own(id) && info_doc_type(id).is_none()
 }
-
-/// Which of its letters ([`info_letters`]) are in lower case, and a patent's document type.
-pub(crate) type InfoSpelling = (Vec<bool>, Option<Vec<u8>>);
 
 /// The document type of a patent id, which its handle does not hold.
 pub(crate) fn info_doc_type(id: &ParsedSeqId) -> Option<&Vec<u8>> {
@@ -573,7 +564,7 @@ pub(crate) fn info_doc_type(id: &ParsedSeqId) -> Option<&Vec<u8>> {
     }
 }
 
-/// Of the letters of `id` that its handle does not give back in their case ([`info_spelling`]), whether
+/// Of the letters of `id` that its handle does not give back in their case, whether
 /// each is in lower case: a name's, a patent's country's and number's, and those after the first 64 of a
 /// local string id, a general id's database and string tag, or an accession.
 pub(crate) fn info_letters(id: &ParsedSeqId) -> impl Iterator<Item = bool> + '_ {

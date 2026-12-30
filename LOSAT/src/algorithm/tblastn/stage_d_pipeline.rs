@@ -353,6 +353,15 @@ pub(super) struct LocalStageDScoring<'a> {
     pub smith_waterman: bool,
 }
 
+impl LocalStageDScoring<'_> {
+    /// Whether a batch's `error` is of its set-up, before the search asks for the database's
+    /// sequences: a `SetupEngineError`, or any error with an `unlisted_matrix`, with which no batch
+    /// gets past its set-up.
+    pub(super) fn failed_at_set_up(&self, error: &anyhow::Error) -> bool {
+        self.unlisted_matrix.is_some() || error.is::<SetupEngineError>()
+    }
+}
+
 impl Default for LocalStageDScoring<'_> {
     fn default() -> Self {
         Self {

@@ -3437,10 +3437,7 @@ fn search(
                         break;
                     }
                     Err(error) => {
-                        // With a matrix that NCBI's tables do not have, no batch gets past its
-                        // set-up.
-                        let set_up = error.is::<super::stage_d_pipeline::SetupEngineError>()
-                            || scoring.unlisted_matrix.is_some();
+                        let set_up = scoring.failed_at_set_up(&error);
                         request_search_oids(!set_up, database);
                         match batch_failure(error) {
                             Ok(failure) => {

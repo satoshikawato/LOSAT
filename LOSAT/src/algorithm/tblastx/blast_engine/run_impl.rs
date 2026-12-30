@@ -5522,17 +5522,9 @@ fn run_batch_loop(
                         Ok(batch) if batch.searched => BatchSetUp::Searched,
                         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
                         // None of the given records has a valid context (review 2 B1/B2): whether
-                        // the subjects pass the checks of a batch with one (`subject_setup_checks`).
-                        // With a `-matrix` without a table NCBI crashes on a batch with one
-                        // (`batch_matrix_error`).
+                        // the subjects pass the checks of a batch with one (`subjects_pass_setup`).
                         Ok(_) => BatchSetUp::NoValidContext {
-                            subjects_pass: args.scoring_matrix().table().is_some()
-                                && subject_setup_checks(
-                                    subjects.subjects,
-                                    &subjects.numbers,
-                                    args.app().name(),
-                                )
-                                .is_ok(),
+                            subjects_pass: subjects_pass_setup(args, subjects),
                         },
                         Err(error) if error.is::<SubjectsUnreadable>() => stores_error
                             .take()
@@ -6882,6 +6874,15 @@ fn subject_setup_checks(
         return Err(SubjectsUnreadable.into());
     }
     Ok(())
+}
+
+/// Whether a batch with a valid context would pass its set-up up to the subjects
+/// (`subject_setup_checks`): not with a `-matrix` without a table, on which NCBI crashes there
+/// (`batch_matrix_error`).
+fn subjects_pass_setup(args: &TblastxArgs, subjects: &RunSubjects<'_>) -> bool {
+    let program = args.app().name();
+    args.scoring_matrix().table().is_some()
+        && subject_setup_checks(subjects.subjects, &subjects.numbers, program).is_ok()
 }
 
 /// Searches one query batch against the subjects and returns its hits and query statistics: the

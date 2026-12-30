@@ -1,4 +1,4 @@
-use super::super::tabular::scope_index;
+use super::super::tabular::{found_alone, scope_index};
 use super::*;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::table::{member, named};
@@ -61,7 +61,7 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     let meet_asked = |ids: &[&str], names_asked: bool| {
         let set = bioseq_set(ids);
         let bioseqs = bioseqs(&set);
-        ids_meet(&bioseqs, &scope_index(&bioseqs), || names_asked).is_some()
+        ids_meet(&bioseqs, &scope_index(&bioseqs), || names_asked, |_| true).is_some()
     };
     let meet = |ids: &[&str]| meet_asked(ids, false);
     assert!(!meet(&[GB_1, REF]));
@@ -99,14 +99,14 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     let set = bioseq_set(&[GB_1, REF]);
     let one = bioseqs(&set)[0];
     assert_eq!(
-        ids_meet(&[one, one], &scope_index(&[one, one]), || true),
+        ids_meet(&[one, one], &scope_index(&[one, one]), || true, |_| true),
         None
     );
     // Only the Bioseqs that meet are of the scope.
     let set = bioseq_set(&[REF, GB_1, CHAIN_A, GB_2]);
     let some = bioseqs(&set);
     assert_eq!(
-        ids_meet(&some, &scope_index(&some), || true),
+        ids_meet(&some, &scope_index(&some), || true, |_| true),
         Some(vec![1, 3])
     );
 }
@@ -172,7 +172,7 @@ fn no_id_finds_a_bioseq_that_ids_meet_leaves_out() {
         let index = scope_index(&subjects);
         for &id in &asked {
             let name_alone = id.textseq().is_some_and(|text| text.accession.is_none());
-            let met = ids_meet(&subjects, &index, || name_alone).unwrap_or_default();
+            let met = ids_meet(&subjects, &index, || name_alone, |_| true).unwrap_or_default();
             // NCBI's scope finds a PDB id by its tree's key, where `CSeq_id::Match` takes a `chain`
             // for any `chain-id`.
             let finds = |held: &ParsedSeqId| match (id, held) {
@@ -307,6 +307,75 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     assert_eq!(later.finds(&subjects, &xp), Some(Finds::Several));
     assert!(later.look(&request, &named, Read::Handle).is_some());
     assert_eq!(later.finds(&subjects, &xp), Some(Finds::One(1)));
+}
+
+// The lookups of an object, with those of its description lines and the ids that its titles bind,
+// find the same Bioseqs in a scope of the members that they can reach (`ids_meet`,
+// `reached_subjects`) as in one of all.
+#[test]
+fn lookups_find_the_same_in_a_scope_of_the_members() {
+    let mut state = 1u32;
+    let mut below = |end: usize| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 16) as usize % end
+    };
+    let (mut fewer, mut several) = (0, 0);
+    for _ in 0..3000 {
+        let mut texts = |count: usize, most: usize| -> Vec<String> {
+            let mut one = || {
+                let ids = (0..1 + below(most)).map(|_| ANY_IDS[below(ANY_IDS.len())]);
+                ids.collect::<Vec<_>>().join(", ")
+            };
+            (0..count).map(|_| one()).collect()
+        };
+        let (held, asked) = (texts(6, 2), texts(3, 1));
+        let of =
+            |texts: &[String]| bioseq_set(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+        let (held, asked) = (of(&held), of(&asked));
+        let (subjects, asked) = (bioseqs(&held), bioseqs(&asked));
+        let asked: Vec<&ParsedSeqId> = asked.iter().flat_map(|bioseq| bioseq.ids()).collect();
+        let index = scope_index(&subjects);
+        let reached = reached_subjects(&[], (&subjects, &index), asked.iter().copied());
+        let reaches = |at: usize| reached.as_ref().is_none_or(|reached| reached[at]);
+        let name_alone = |id: &&ParsedSeqId| {
+            (id.textseq()).is_some_and(|text| text.accession.is_none() && text.name.is_some())
+        };
+        let mut met = ids_meet(&subjects, &index, || asked.iter().any(name_alone), reaches)
+            .unwrap_or_default();
+        met.retain(|&at| reaches(at));
+        fewer += usize::from(!met.is_empty() && met.len() < subjects.len());
+        let request = Request {
+            subjects: &subjects,
+            queries: &[],
+            queries_answer: &|_, _| None,
+            others_answer: &|id, blockers| found_alone(&index, &subjects, id, blockers),
+        };
+        let (first, prefetch) = (below(2) == 0, below(2) == 0);
+        let finds = |members: Vec<usize>| {
+            let mut scope = SubjectScope::new(&subjects, members, first, None);
+            let mut found = Vec::new();
+            for (at, &id) in asked.iter().enumerate() {
+                let read = if prefetch && at == 0 {
+                    Read::Prefetch
+                } else {
+                    Read::Handle
+                };
+                found.push(scope.look(&request, id, read));
+                let Some(Some(Some(Finds::One(at)))) = found.last().copied() else {
+                    continue;
+                };
+                let line = line_id(subjects[at], None).expect("a best id");
+                found.push(scope.look(&request, &line, Read::Handle));
+                scope.title(&request, TitleSource::Subject(at), true);
+            }
+            found.extend(asked.iter().map(|id| Some(scope.finds(&subjects, id))));
+            (found, scope.find_unsure())
+        };
+        let of_all = finds(all(&subjects));
+        several += usize::from(of_all.0.contains(&Some(Some(Finds::Several))));
+        assert_eq!(finds(met), of_all, "{asked:?}");
+    }
+    assert!(fewer > 300 && several > 10, "{fewer} {several}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
@@ -513,22 +582,85 @@ fn a_title_of_a_query_takes_an_id_of_a_later_query() {
 // rows ask it.
 #[test]
 fn a_title_can_bind_an_id_of_a_query() {
+    let meet_of = |queries: &[Bioseq<'_>], subjects: &[Bioseq<'_>]| {
+        titles_meet(queries, (subjects, &scope_index(subjects)), true)
+    };
     let set = bioseq_set(&[NAMED, REF, "genbank { accession \"AB000001\" }", CHAIN_A]);
     let all = bioseqs(&set);
     let meet = |queries: &[usize], subject: usize| {
         let queries: Vec<_> = queries.iter().map(|&at| all[at]).collect();
-        titles_meet(&queries, &[all[subject]], true)
+        meet_of(&queries, &[all[subject]])
     };
     let changed = bioseq_set(&[&format!("{REF}, {GB_1}")]);
     let other = bioseqs(&changed);
-    assert_eq!(titles_meet(&[all[1]], &other, true), Some(vec![0]));
+    assert_eq!(meet_of(&[all[1]], &other), Some(vec![0]));
     // Equal Bioseqs, no common id, and a subject whose PDB id gives its title.
     assert_eq!(meet(&[1], 1), None);
     assert_eq!(meet(&[0], 1), None);
-    assert_eq!(titles_meet(&[all[1]], &[all[3]], true), None);
+    assert_eq!(meet_of(&[all[1]], &[all[3]]), None);
     // The title of `AB000001.1` binds `AB000001` of the other query, not the reverse.
     assert_eq!(meet(&[0, 2], 1), Some(Vec::new()));
     assert_eq!(meet(&[0, 1], 3), None);
+}
+
+// The keys of the index give every `-subject` Bioseq that shares a key with a query, whatever the
+// ids: `titles_meet` says what the walk over all pairs says.
+#[test]
+fn titles_meet_as_the_walk_over_all_pairs_says() {
+    const CHAINS: [&str; 5] = [
+        "pdb { mol \"1ABC\", chain 66, chain-id \"A\" }",
+        "pdb { mol \"1ABC\", chain-id \"\" }",
+        "pdb { mol \"1ABC\" }",
+        "pdb { mol \"1ABC\", chain 65, rel str \"y\" }",
+        "swissprot { name \"NAMEX\", release \"unreviewed\" }",
+    ];
+    let mut state = 1u32;
+    let mut below = |end: usize| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 16) as usize % end
+    };
+    let (mut some, mut by_query) = (0, 0);
+    for _ in 0..3000 {
+        let mut ids = || -> Vec<String> {
+            let mut id = || *(ANY_IDS.iter().chain(&CHAINS)).nth(below(32)).unwrap();
+            let mut bioseq = |more: bool| [id(), id()][..1 + usize::from(more)].join(", ");
+            vec![bioseq(true), bioseq(false), bioseq(true), bioseq(false)]
+        };
+        let (queries, subjects) = (ids(), ids());
+        let texts =
+            |ids: &[String]| bioseq_set(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+        let (queries, subjects) = (texts(&queries[..1 + below(4)]), texts(&subjects));
+        let (queries, mut subjects) = (bioseqs(&queries), bioseqs(&subjects));
+        // One equal to the first, which the index leaves out.
+        subjects.push(subjects[0]);
+        let keys = |bioseq: Bioseq<'_>| {
+            let mut keys = Vec::new();
+            bioseq
+                .ids()
+                .for_each(|id| meeting_keys(id, |key| keys.push(key)));
+            keys
+        };
+        let binds = |bioseq: &Bioseq<'_>| {
+            let own = keys(*bioseq);
+            title_asks(*bioseq, true) != TitleAsks::Nothing
+                && (queries.iter()).any(|&query| {
+                    query.value().value != bioseq.value().value
+                        && keys(query).iter().any(|key| own.contains(key))
+                })
+        };
+        let walked: Vec<usize> = (0..4).filter(|&at| binds(&subjects[at])).collect();
+        let met = titles_meet(&queries, (&subjects, &scope_index(&subjects)), true);
+        let meet = !walked.is_empty() || queries.iter().any(binds);
+        some += usize::from(!walked.is_empty());
+        by_query += usize::from(walked.is_empty() && meet);
+        assert_eq!(met.is_some(), meet);
+        // Of Bioseqs that are equal, the first stands for the others.
+        let met = met.unwrap_or_default();
+        let value = |at: usize| subjects[at].value().value;
+        assert!(met.iter().all(|&at| binds(&subjects[at])));
+        assert!((walked.iter()).all(|&at| met.iter().any(|&held| value(held) == value(at))));
+    }
+    assert!(some > 100 && by_query > 10, "{some} {by_query}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4060

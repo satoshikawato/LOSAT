@@ -7697,7 +7697,16 @@ fn describe_by_others(
         .map(|source| !matches!(source, SubjectSource::Bioseq(_) | SubjectSource::Query(_)))
         .collect();
     for pq in planned {
-        if pq.runs.iter().all(|&at| own[at as usize]) {
+        // Mostly every line shows its own Bioseq's title, which the runs tell without a walk over
+        // their Seq-aligns.
+        let shows_own = pq.runs.iter().zip(&pq.run_ids).all(|(&at, id)| {
+            let (at, source) = (at as usize, &sources[at as usize]);
+            own[at] = own[at]
+                || (scope.deflines_field(source).is_none()
+                    && matches!(scope.line_shows(source, id, None), Ok(None)));
+            own[at]
+        });
+        if shows_own {
             continue;
         }
         let described = std::cell::OnceCell::<FxHashSet<usize>>::new();
@@ -7715,11 +7724,12 @@ fn describe_by_others(
                 continue;
             }
             // The lines of a Bioseq that has some are read for each Seq-align.
-            let lined = scope.deflines_field(&sources[at]).is_some();
+            let lines = (scope.deflines_field(&sources[at])).map(|field| (field, align));
+            let lined = lines.is_some();
             if lined && !described(run) {
                 continue;
             }
-            let line = scope.line_shows(&sources[at], pq.run_ids[run], align);
+            let line = scope.line_shows(&sources[at], pq.run_ids[run], lines);
             match line.transpose() {
                 Some(line) => others.push((run, at, line, lined)),
                 None => own[at] = !lined,

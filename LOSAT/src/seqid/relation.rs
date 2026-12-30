@@ -28,7 +28,7 @@ use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::defline_set::{
     compare, compare_ordered, general_id_match, local_str_match, object_id_number,
@@ -969,6 +969,8 @@ pub(crate) struct ScopeIndex {
     /// The PDB ids added: bit 0 one, bit 1 one whose key in NCBI's tree can hold another
     /// (`pdb_key_may_hold_another`).
     pdb_kinds: u8,
+    /// Whether a `giim` id was added.
+    giim: bool,
     /// The kinds of release of the names added, which their keys keep apart (`NameRelease`): bit
     /// 0 none, bit 1 none on a Swiss-Prot id, bits 2 and 3 the two of `SWISSPROT_RELEASES`, bit 4
     /// another.
@@ -1218,6 +1220,7 @@ impl ScopeIndex {
             self.version_kinds |= 1 << u8::from(text.version.is_some());
         }
         self.pdb_kinds |= pdb_kind_bits(id);
+        self.giim |= matches!(id, ParsedSeqId::Giim(_));
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
         if name_kind != 0 {
@@ -1290,6 +1293,67 @@ impl ScopeIndex {
         pairs
     }
 
+    /// The Bioseqs, in order, that have an id with an accession or a name of one of `ids`, whatever
+    /// its alternative, version and release and whichever of the two it is there, or another id by
+    /// which a data source finds one of `ids`: a superset, of an index made by
+    /// [`Self::noting_pairs`]. `None` where the keys do not tell, for a PDB id that another one can
+    /// match under another own key ([`pdb_kind_bits`]).
+    pub(crate) fn sharers<'i>(
+        &self,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) -> Option<Vec<usize>> {
+        let (mut sharers, mut several) = (Vec::new(), FxHashSet::default());
+        let mut ask = |key| {
+            if let Some(held) = self.get(key) {
+                let first = (held >> 1) as usize;
+                sharers.push(first);
+                if held & 1 == 1 {
+                    several.insert(first);
+                }
+            }
+        };
+        let releases = [
+            NameRelease::Any,
+            NameRelease::Is(SWISSPROT_RELEASES[0]),
+            NameRelease::Is(SWISSPROT_RELEASES[1]),
+            NameRelease::SwissprotWithout,
+        ];
+        for id in ids {
+            let Some(text) = id.textseq() else {
+                let pdb = pdb_kind_bits(id);
+                if pdb != 0 && (self.pdb_kinds | pdb) & 2 != 0 {
+                    return None;
+                }
+                OwnKeys::of(id).keys().iter().for_each(|&key| ask(key));
+                continue;
+            };
+            for part in [&text.accession, &text.name].into_iter().flatten() {
+                let mut buf = [0; KEY_PART];
+                let part = upper_part(part, &mut buf);
+                let accession = part_hasher(VERSION_KIND, &part);
+                [false, true]
+                    .into_iter()
+                    .for_each(|versioned| ask(part_key(&accession, versioned)));
+                if self.name_kinds == 0 {
+                    continue;
+                }
+                let name = part_hasher(NAME_KIND, &part);
+                for release in releases {
+                    ask(name_kind_key(&name, false, release));
+                    ask(name_kind_key(&name, true, release));
+                }
+            }
+        }
+        if !several.is_empty() {
+            let pairs = self.pairs.iter().flatten();
+            sharers
+                .extend(pairs.filter_map(|(first, item)| several.contains(first).then_some(item)));
+        }
+        sharers.sort_unstable();
+        sharers.dedup();
+        Some(sharers)
+    }
+
     /// Whether names of several kinds of release were added, whose keys differ where the names are
     /// one.
     pub(crate) fn names_of_several_releases(&self) -> bool {
@@ -1299,6 +1363,11 @@ impl ScopeIndex {
     /// The kinds of the PDB ids added ([`pdb_kind_bits`]).
     pub(crate) fn pdb_kinds(&self) -> u8 {
         self.pdb_kinds
+    }
+
+    /// Whether a `giim` id was added.
+    pub(crate) fn holds_giim(&self) -> bool {
+        self.giim
     }
 
     /// Whether a Bioseq with a name and no accession was added.
@@ -1572,9 +1641,7 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
             let mut hasher = DefaultHasher::new();
             hasher.write(b"weak class");
             hasher.write_usize(part.len());
-            for &letter in part {
-                hasher.write_u8(letter.to_ascii_uppercase());
-            }
+            hasher.write(&upper_part(part, &mut [0; KEY_PART]));
             hasher.finish()
         })
 }

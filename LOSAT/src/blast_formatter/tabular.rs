@@ -30,8 +30,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
 use super::subject_scope::{
-    ids_meet, line_id, pdb_keys_mix, titles_meet, LookupPlan, RowLookups, ScopeRows, SubjectScope,
-    TitleSource,
+    ids_meet, line_id, pdb_keys_mix, reached_subjects, titles_meet, LookupPlan, RowLookups,
+    ScopeRows, SubjectScope, TitleSource,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -987,7 +987,7 @@ fn repeated_bioseq(
 
 /// The one Bioseq of `subjects` that `id` finds by their index `index` (`subject_finds`): several
 /// where it finds more, or where that is not known.
-fn found_alone(
+pub(super) fn found_alone(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],
     id: &ParsedSeqId,
@@ -1975,14 +1975,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// The other Bioseq of the request whose title the description line of a hit shows: the one
     /// that the line's Seq-id ([`line_id`]) finds, where it is not the Bioseq `source` of the
-    /// request, which the hit's subject id `id` found. `align` is the hit's first Seq-align.
+    /// request, which the hit's subject id `id` found. `lines`: the definition lines of a Bioseq that
+    /// has some ([`Self::deflines_field`]) and the hit's first Seq-align.
     /// `None` also where the order of the lookups decides and LOSAT does not follow it. `Err`: what
     /// LOSAT refuses.
     pub(super) fn line_shows(
         &self,
         source: &SubjectSource,
         id: &ParsedSeqId,
-        align: &ReadAlign<'_>,
+        lines: Option<(DeflinesField<'r>, &ReadAlign<'_>)>,
     ) -> std::result::Result<Option<Bioseq<'r>>, Cow<'static, str>> {
         let bioseq = match *source {
             SubjectSource::Bioseq(at) => Some(self.subjects[at]),
@@ -1992,9 +1993,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let Some(bioseq) = bioseq.filter(|_| !self.order_unknown) else {
             return Ok(None);
         };
-        let Some(line) =
-            line_id(bioseq, self.deflines_field(source), align).filter(|line| **line != *id)
-        else {
+        let Some(line) = line_id(bioseq, lines).filter(|line| **line != *id) else {
             return Ok(None);
         };
         let own = OwnKeys::of(&line);
@@ -6675,13 +6674,14 @@ pub(super) fn lookup_plan<'p, 'a>(
     prefetches: bool,
     (rows, headers): (ScopeRows<'p>, bool),
 ) -> Result<Option<LookupPlan<'p, 'a>>> {
-    // The Seq-ids that the object looks up.
-    let asked = || {
-        let aligns = (sets.iter()).flat_map(|set| iter_set(&alignments[set.clone()], false));
+    // The Seq-ids that the object looks up, of the Seq-aligns or of their pieces.
+    let asked_of = |pieces: bool| {
+        let aligns = (sets.iter()).flat_map(move |set| iter_set(&alignments[set.clone()], pieces));
         (request.queries.seq_locs())
             .filter_map(|loc| location_id(&loc))
             .chain(aligns.flat_map(|align| (0..2).filter_map(move |row| align.seq_id(row).ok())))
     };
+    let asked = || asked_of(false);
     // Whether it looks up a text Seq-id that is a name alone.
     let names_asked = || {
         asked().any(|id| {
@@ -6700,29 +6700,7 @@ pub(super) fn lookup_plan<'p, 'a>(
     {
         return Err(refused_in(inputs.formats(), PDB_KEYS_MIX));
     }
-    let mut members = ids_meet(subjects, index, names_asked);
-    if let ScopeRows::Pairwise(rows) = rows {
-        if let Some(titled) = titles_meet(&queries, subjects, !rows.headings) {
-            let members = members.get_or_insert_default();
-            members.extend(titled);
-            members.sort_unstable();
-            members.dedup();
-        }
-    }
-    let Some(members) = members else {
-        return Ok(None);
-    };
-    // A `giim` id has a new handle at each lookup, which no place holds: NCBI's search setup ends at
-    // a `-subject` Bioseq that it names. The lookups then answer or refuse as without the order.
-    let mut ids = subjects.iter().flat_map(|bioseq| bioseq.ids());
-    if ids.any(|id| matches!(id, ParsedSeqId::Giim(_))) {
-        return Ok(None);
-    }
-    let prefetched = match prefetches {
-        true => prefetch_reads(sets, alignments, inputs.formats())?,
-        false => None,
-    };
-    let headers = match headers {
+    let headers: Vec<_> = match headers {
         // From the run's index of its next subject (`subject_header_texts`).
         true => (subjects.iter().cycle())
             .skip(inputs.subject_index.get() as usize)
@@ -6730,6 +6708,38 @@ pub(super) fn lookup_plan<'p, 'a>(
             .map_while(|subject| subject.best_id())
             .collect(),
         false => Vec::new(),
+    };
+    // Asked only where the order may decide a lookup.
+    let reached = OnceCell::new();
+    let reaches = |at: usize| {
+        let reached: &Option<Vec<bool>> = reached.get_or_init(|| {
+            let pieces = (rows.ungapped().then(|| asked_of(true)).into_iter()).flatten();
+            let asked = asked().chain(pieces).chain(headers.iter().copied());
+            reached_subjects(&queries, (subjects, index), asked)
+        });
+        reached.as_ref().is_none_or(|reached| reached[at])
+    };
+    let mut members = ids_meet(subjects, index, names_asked, reaches);
+    if let ScopeRows::Pairwise(rows) = rows {
+        if let Some(titled) = titles_meet(&queries, (subjects, index), !rows.headings) {
+            let members = members.get_or_insert_default();
+            members.extend(titled);
+            members.sort_unstable();
+            members.dedup();
+        }
+    }
+    let Some(mut members) = members else {
+        return Ok(None);
+    };
+    members.retain(|&at| reaches(at));
+    // A `giim` id has a new handle at each lookup, which no place holds: NCBI's search setup ends at
+    // a `-subject` Bioseq that it names. The lookups then answer or refuse as without the order.
+    if index.holds_giim() {
+        return Ok(None);
+    }
+    let prefetched = match prefetches {
+        true => prefetch_reads(sets, alignments, inputs.formats())?,
+        false => None,
     };
     let blocks = match rows {
         ScopeRows::Pairwise(_) => queries.iter().filter_map(|query| query.best_id()).collect(),

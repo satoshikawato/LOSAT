@@ -78,7 +78,8 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   - by NCBI's runs: a message that names an id, two outputs that differ, and a run with new ids that ends with an error,
     writes a message that the plain run does not write, or shows a hit of length 0 or leaves one out: NCBI does not find
     a sequence by its own id there either, so its run is no expectation. A table with neither `length` nor `slen` runs
-    once more with `slen` for each set of new ids, to see such a hit.
+    once more with `slen` for each set of new ids: an error or a hit of length 0 there refuses the row, also where the old
+    ids give the same.
   The judge decides which sequence's id, title, length and letters a hit shows. Where the new ids also change which hits
   NCBI joins, or its statistics (NCBI joins neighbouring hits whose ids match; two queries with one id), the row is no
   `ncbi-own` row until the cause is read in NCBI's source: compare the new freeze with NCBI's plain output first.

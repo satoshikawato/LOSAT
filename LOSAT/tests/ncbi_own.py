@@ -27,7 +27,7 @@ module makes one: NCBI runs the same search with ids that meet nothing, and the 
 - NCBI must find each hit by its own new id. Where it does not, it ends with an error, writes a message that the run
   with the old ids has not, or shows a hit of length 0: such a row is refused too (`problem_of_run`). A table with
   neither `length` nor `slen` does not show the last: each of its runs with new ids is made once more with `slen`
-  (`with_length`), and a hit of length 0 there refuses the row.
+  (`with_length`), and an error or a hit of length 0 there refuses the row, also where the old ids give the same.
 
 Refused by its cells or inputs, with the reason (`own_problems`, `read_inputs`, `rebuilt`): outfmt 8, 9, 11 and 12 (ids
 in parts), 19 to 21 (not proved), PSSM files with ids, profile databases on the side `db`, id lists of the database,

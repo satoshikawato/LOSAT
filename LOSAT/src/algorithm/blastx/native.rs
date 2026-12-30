@@ -379,10 +379,8 @@ fn run_inner(
         options.num_threads,
         &outfmt_bytes,
     )?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
-    options.filtered_empty = database
-        .as_ref()
-        .is_some_and(|database| database.filtered_empty());
+    let runs = app::xinclude_check_for(&choice, args.out.as_deref()).is_ok();
+    options.take_database(database.as_ref(), runs, &settings.matrix_search);
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
     // names' formatters warn without it. A `-db` search asks its database; a `-subject` search

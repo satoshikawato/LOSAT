@@ -2213,7 +2213,16 @@ most 9 in BLOSUM62).
   frequency ratios of two psiblast rounds against `paja` with their scores computed by makeprofiledb at its default
   scale 100 (as CDD's). `rps/build.sh NCBI_BIN OUT_DIR` records how they were made with NCBI BLAST+ 2.17.0; makeprofiledb
   writes the date into the index files, so the committed `.gz` files are the fixtures (a rebuild differs).
-  `rps_pam30.aux` is `rps_mini.aux` with `PAM30` and gap costs 9/1 (row `db.rps.rej.matrix`). `empty.aux` is an empty
+  `rps_b45.aux`, `rps_b50.aux`, `rps_b80.aux`, `rps_b90.aux`, `rps_pam30.aux`, `rps_p70.aux`, `rps_p250.aux` and
+  `rps_b62_9_2.aux` are `rps_mini.aux` with another matrix or other gap costs (14/2, 13/2, 10/1, 10/1, 9/1, 10/1, 14/2
+  and 9/2), `rps_low45.aux` with `blosum45` 14/2, `rps_foo.aux` with the unknown name `FOO` and `rps_b62_3_3.aux` with
+  gap costs that BLOSUM62's table does not hold (rows `db.rps.mat.*`, `db.rpstbn.mat.*`, `db.dl.mat.*`; line RL4 item
+  rps-other-matrix-databases, frozen 2026-12-26). `rps_b45_19_1.aux` is `rps_b45.aux` with the gap costs 19/1, whose
+  gapped Lambda moves at the scale 100 (rows `*.mat.b45_19_1.*`, frozen 2026-12-30); LOSAT refuses `rps_ident.aux`, the
+  matrix `IDENTITY`, and `rps_b45_late.aux`, `rps_b45.aux` after 5,000 empty lines (rows `db.rps.rej.mat.*`,
+  `db.rpstbn.rej.mat.*`). `rps_mini_cols.wcounts.gz` is `rps_mini.freq` with each column of zeros filled
+  with the counts of the nearest later column that has some, or of the last one before it (deltablast refuses a column
+  of zeros; each profile's end row stays) (rows `db.dl.mat.*.sh.*`). `empty.aux` is an empty
   file (0 bytes), put in place of `rps_mini.aux` for NCBI's engine error of a `.aux` without a matrix name (row
   `db.rpstbn.emptyaux.6`). `rps_mini_lenpre.aux` is `rps_mini.aux` with its first length `190.5` and
   `rps_mini_ktail.aux` with its last K `4.163980e-02x` (rows `db.rps.auxpre.len.6`, `db.rps.auxpre.ktail.6`: NCBI's

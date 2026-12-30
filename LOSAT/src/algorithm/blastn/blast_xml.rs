@@ -19,6 +19,7 @@ use super::hsp::BlastnHitList;
 use super::pairwise::{found_rows_into, xml_rows_into};
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::common::GapEditOp;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::{
@@ -160,6 +161,8 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
     } else {
         0
     };
+    // The edit script of a minus-strand HSP in the order of its rows.
+    let mut row_ops: Vec<GapEditOp> = Vec::new();
     let (mut query_row, mut subject_row): (Vec<u8>, Vec<u8>) =
         (Vec::with_capacity(row_cap), Vec::with_capacity(row_cap));
     // The call's output buffer, that of the call before where the writer keeps it.
@@ -361,6 +364,17 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                         }
                         .context("BLASTN report rows of a final HSP")?;
                         let minus = hsp.query_frame < 0;
+                        // NCBI reference (598d8ae6):
+                        // c++/src/algo/blast/format/blastxml2_format.cpp:200-210
+                        // (`Dense_seg.Reverse`: the last segment comes first, as in the rows.)
+                        let ops = match hsp.gap_info.as_deref() {
+                            Some(ops) if minus => {
+                                row_ops.clear();
+                                row_ops.extend(ops.iter().rev().copied());
+                                Some(&row_ops[..])
+                            }
+                            ops => ops,
+                        };
                         hsps.hsp(&XmlHsp {
                             score: hsp.raw_score,
                             bit_score: hsp.bit_score,
@@ -380,7 +394,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             // script (`-ungapped`) is a Dense-diag: no gaps, one segment over
                             // the row (`count_hsp` of no script), whatever `-` its query row
                             // shows past the query's record (`pairwise::context_letters`).
-                            ops: hsp.gap_info.as_deref(),
+                            ops,
                             query_first: hsp.q_start as i32 - 1,
                             query_step: 1,
                             blastn: true,

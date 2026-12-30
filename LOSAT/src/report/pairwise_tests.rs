@@ -4813,6 +4813,49 @@ fn a_record_that_holds_binary_definition_lines_is_headed_by_its_lines() {
     ));
 }
 
+// Line DBID item s7v (rows db.x7.s7.v.bn.repm.f1 and .lcr.loc.f1): the copy of the query and the
+// records found as it are one row, a found record's where one is aligned, in whichever order.
+#[test]
+fn the_row_of_the_querys_copy_and_its_finds_is_a_find_s() {
+    use crate::blastinput::fasta_reader::believed::{generated_ids, BelievedIds};
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::db_subject::ParsedSubject;
+    let ids = BelievedIds::new(generated_ids("Query_1"), SeqLocStrand::Unknown);
+    let query = Arc::new(ParsedSubject::of_record(&ids, b"q"));
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 4];
+    // Subject 0 is the copy, 3 another sequence; one hit a subject, in the order `subjects`.
+    let keys = |found: &[u32], subjects: &[u32]| {
+        let hits: Vec<PairwiseHit> = (subjects.iter())
+            .map(|&s_idx| {
+                PairwiseHit::from(Hit {
+                    s_idx,
+                    ..make_hit()
+                })
+            })
+            .collect();
+        let query_hits: Vec<_> = hits.iter().enumerate().collect();
+        let group =
+            crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |_, _| false)
+                .unwrap();
+        let records: Vec<FoundRecord> = (found.iter())
+            .map(|&s_idx| ((0, s_idx), Arc::clone(&query)))
+            .collect();
+        blastp_section_hsps(
+            subjects.len(),
+            &group,
+            (&[None, None, None, None], FoundRecords::new(&records), None),
+            |s_idx| s_idx == 0 || found.contains(&s_idx),
+            |_| crate::report::query_anchored::SeqKey::Query,
+            false,
+        )
+        .subject_keys()
+    };
+    assert_eq!(keys(&[1], &[0, 3, 1]), (vec![1, 3, 1], Some(1)));
+    assert_eq!(keys(&[1], &[1, 3, 0]), (vec![1, 3, 1], Some(1)));
+    assert_eq!(keys(&[1, 2], &[0, 2, 1]), (vec![2, 2, 2], Some(2)));
+    assert_eq!(keys(&[], &[3, 0]), (vec![3, 0], Some(0)));
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
 // Line WPUB, review 11 B2 and S1 (rows `db.sortjoin.blastx.pf1.found.1`, `...tblastn.found.b1.1`):
 // a hit of two subjects of which the scope finds one as a query, read one by one. The other one's

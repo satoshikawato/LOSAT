@@ -15,6 +15,7 @@
 //! archive has them too (`QueryWarnings::hold_unreached`).
 
 use super::support::{search_called_to, search_owned, TempFasta};
+use crate::cli::Commands;
 use crate::lib_child_support;
 
 const Q0: &[u8] = b"CFNKPDIMGHQNASQQWTCNQRLIYDMMFPYWDRQCFYQAWTSMSRYIFVGNPAVKTCVRKVRHFYKVALDRGMIWIRNMTAKSWPLQKGQCMQENRSRSYGRATHGHCDEIENFTTYIL";
@@ -370,5 +371,40 @@ fn a_round_that_refuses_outfmt_18_leaves_the_archive_its_run() {
             "{formats:?}: the archive"
         );
         assert!(take_file() == *pssm, "{formats:?}: the PSSM file");
+    }
+}
+
+/// The command of a format's run alone in the harness of these tests (`support::call_command`
+/// without the call's files) reads no name of the call's strategy file, which its shared search
+/// makes on the disk: the command holds the strategy's request, unrefused, whatever the name. A
+/// file of the working directory is such a name as the call's file `C:\...` on Windows, which the
+/// names of LOSAT Web's run, Linux's, read as one of that directory and refuse: the run alone then
+/// ended at its first request, without the posts that the call's shared search had written.
+#[test]
+fn a_run_alone_of_the_harness_reads_no_name_of_the_strategy_file() {
+    for program in [
+        "blastp", "psiblast", "tblastn", "blastn", "blastx", "tblastx",
+    ] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            "q.fa",
+            "-subject",
+            "s.fa",
+            "-export_search_strategy",
+            "Cargo.toml",
+        ]
+        .map(str::to_owned);
+        let strategy = match super::support::call_command(&argv, Some(6), false) {
+            Commands::Blastp(args) => args.strategy,
+            Commands::Blastn(args) => args.strategy,
+            Commands::Blastx(args) => args.strategy,
+            Commands::Tblastn(args) => args.strategy,
+            Commands::Tblastx(args) => args.strategy,
+            _ => None,
+        };
+        let strategy = strategy.expect("the strategy's request");
+        assert!(!strategy.refused(), "{program}");
     }
 }

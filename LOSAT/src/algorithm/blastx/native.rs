@@ -2728,7 +2728,7 @@ impl<'a> SubjectRecords<'a> {
         refusals: &mut R,
         earlier: Option<&EarlierRecords<'_, super::held_record::HeldRecord>>,
     ) -> Result<crate::blastinput::query_batch::SubjectFinds> {
-        if !ids.differs() {
+        if !ids.resolves() {
             return Ok(Default::default());
         }
         let parsed = self.parsed.get_or_init(|| {
@@ -2759,7 +2759,7 @@ impl<'a> SubjectRecords<'a> {
                     crate::report::query_bioseq::QueryRecordRef {
                         believed: Some(believed?),
                         local_id: &skipped.internal_id,
-                        title: &[],
+                        title: skipped.title(),
                         length,
                         letters: &[],
                         source: None,

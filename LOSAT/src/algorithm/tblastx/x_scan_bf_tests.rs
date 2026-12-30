@@ -84,9 +84,13 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
         let rank = x_compact(&mut compact);
         assert!(compact.backbone.len() < lookup.backbone.len());
         // LOSAT_X_TBXSCANBYTE: the scan on presence bytes, on any table that `fits`.
-        let presence = crate::algorithm::tblastx::x_scan_byte::x_table_presence(&lookup)
-            .filter(|_| x_tbx_scan_byte().on())
-            .map(|(bytes, _)| bytes);
+        let mode = match x_tbx_scan_byte() {
+            crate::algorithm::tblastx::x_scan_byte::XScanByte::Sparse => {
+                crate::algorithm::tblastx::x_scan_byte::XScanByte::On { avx2: false }
+            }
+            mode => mode,
+        };
+        let presence = crate::algorithm::tblastx::x_scan_byte::x_table_presence(mode, &lookup);
         let longest = lookup.longest_chain.max(1) as usize;
         // A translated frame in ncbistdaa: residues 1..=25 (X = 21, stop = 25 included),
         // sentinel 0 after the last one.

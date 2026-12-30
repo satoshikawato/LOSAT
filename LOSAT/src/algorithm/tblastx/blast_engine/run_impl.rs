@@ -2544,7 +2544,7 @@ pub(crate) fn library_batch_sizes(
         Some(name) => held.total_length(&name, settings, args.db_mask.option().is_some()),
         None => i64::from(crate::blastinput::seq_range::subject_letters(
             args.subject_loc.as_deref(),
-            subjects,
+            subjects.iter().map(|record| record.seq().len()),
         )? as i32),
     };
     blastn_app_batch_sizes(total_length)
@@ -4496,8 +4496,8 @@ type ParsedRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>;
 /// query with other contents, resolved once the batch whose first searched query is `start` has
 /// joined the run's scope (`query_batch::SubjectFinds::resolve`, for the reports `formats`):
 /// LOSAT's refusal where NCBI cannot place such a find or LOSAT's writer does not write it, else
-/// the records found. Empty, with nothing made or looked up, where no read found a record as
-/// another (`IdScope::differs`): an ordinary run, a `-db` search. The scope's numbers are the
+/// the records found. Empty, with nothing made or looked up, where the reads give it nothing to
+/// judge (`IdScope::resolves`): an ordinary run, a `-db` search. The scope's numbers are the
 /// run's input records (`input_records`); the records' parsed ids (`parsed`) are made once.
 fn resolve_subject_finds(
     args: &TblastxArgs,
@@ -4511,7 +4511,7 @@ fn resolve_subject_finds(
     else {
         return Ok(Default::default());
     };
-    if !scope.differs() {
+    if !scope.resolves() {
         return Ok(Default::default());
     }
     let query_scopes = reports.query_scopes.borrow();

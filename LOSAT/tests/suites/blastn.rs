@@ -12,6 +12,8 @@ mod blastn_batch_refusal;
 mod blastn_bn_csr;
 #[path = "../blastn_bn_seed_lists.rs"]
 mod blastn_bn_seed_lists;
+#[path = "../blastn_chunk_bytes.rs"]
+mod blastn_chunk_bytes;
 #[path = "../blastn_chunk_stops.rs"]
 mod blastn_chunk_stops;
 #[path = "../blastn_csr_qs_keep.rs"]
@@ -36,6 +38,8 @@ mod blastn_dc_latest;
 mod blastn_dc_qs_ahead;
 #[path = "../blastn_dc_seed_lean.rs"]
 mod blastn_dc_seed_lean;
+#[path = "../blastn_diag_history.rs"]
+mod blastn_diag_history;
 #[path = "../blastn_diag_lv.rs"]
 mod blastn_diag_lv;
 #[path = "../blastn_disc_lookup_par.rs"]

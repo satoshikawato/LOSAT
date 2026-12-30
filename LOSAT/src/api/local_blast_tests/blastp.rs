@@ -3792,8 +3792,7 @@ fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
     // whose load of the dual record fails as NCBI BLAST+'s does (`oid headers do not contain
     // target gi/seq_id`, exit 2; as rows `db.pdbchain.pf9.*`). The two-round run of
     // `q_dualxb.faa`, which this test read before, now writes outfmt 5 and 13 to 16, where the
-    // rounds' PSSM searches write the found query, and its outfmt 0 and 1 refuse only at their
-    // reports, after the prefetch (`FoundBefore::refuse_unsure_shown`).
+    // rounds' PSSM searches write the found query.
     let letters = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.faa");
     let fasta = TempFasta::new(
         "psiblast_all_failed_no_prefetch.fa",

@@ -34,6 +34,7 @@ pub(crate) use crate::algorithm::tblastx::blast_engine::run_local_database as ru
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:128-133
 pub use crate::algorithm::blastn::blast_engine::run_local as run_local_blastn;
+pub(crate) use crate::algorithm::blastn::blast_engine::run_local_letters as run_local_letters_blastn;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
 pub(crate) use crate::algorithm::blastn::blast_engine::run_local_database as run_local_database_blastn;
 
@@ -433,9 +434,8 @@ impl OutFile {
                 }
             },
             OutState::Made { .. } => Ok(()),
-            // A call that goes on after a first attempt failed (`run::refusal_end`'s probe) meets
-            // the same error again where its run makes the file: `create_out_file`'s, which is the
-            // same for every failure of it.
+            // After a failed attempt: `create_out_file`'s error again, which is the same for every
+            // failure of it.
             OutState::Failed => Err(crate::cli::inaccessible("out", &self.path)),
         }
     }

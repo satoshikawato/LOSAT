@@ -879,6 +879,19 @@ fn each_formats_writer_says_whether_it_translates_the_found_querys_rows() {
     }
 }
 
+/// The formats whose reports make a title for a `-subject` record without one.
+#[test]
+fn the_formats_that_make_titles_are_pinned() {
+    for number in (0..=18).chain([20]) {
+        let writer = output_format(number.to_string()).found_writer(true);
+        assert_eq!(
+            writer.makes_titles(),
+            matches!(number, 0..=5 | 13..=16 | 18),
+            "{number}"
+        );
+    }
+}
+
 /// Line RG-XT item X7-6: a `-subject` search's finds are read by the subject index, a `-db`
 /// search's by the reported sequence's ordinal id (`FoundIds::of_pair`); none where none is noted.
 #[test]

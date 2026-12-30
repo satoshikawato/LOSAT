@@ -204,8 +204,8 @@ impl SubjectStatistics {
 
 /// No NCBI counterpart (buffer reuse only): the lists that `finish_ungapped` makes for one subject.
 /// A worker keeps them in its table (`seed::Diagonals::x_ungapped`) from one subject to the next:
-/// an ungapped search links every subject with an initial hit, twice. Each list is emptied and
-/// filled again before it is read.
+/// with sum statistics an ungapped search links every subject with an initial hit, and those with
+/// HSPs left after the reap a second time. Each list is emptied and filled again before it is read.
 #[derive(Default)]
 pub(crate) struct UngappedBuffers {
     link_hsps: Vec<LinkHsp>,
@@ -351,7 +351,7 @@ pub fn normalize_scores(list: &mut LinkedHspList, options: &ResolvedOptions) -> 
         .collect()
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:511-532
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:767-833
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-836
 pub fn identity_and_positive(
     h: &super::kappa::RedoneHsp,
     batch: &PreparedQueryBatch,
@@ -366,7 +366,7 @@ pub fn identity_and_positive(
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:746-825
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-836
 /// The identities and positives of the alignment `edit_script` of `p`: `positive_pair` is whether a
 /// pair of two different letters scores above 0.
 fn count_identities(

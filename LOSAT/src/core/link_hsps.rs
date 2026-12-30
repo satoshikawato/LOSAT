@@ -416,8 +416,8 @@ struct SortedHsp {
 }
 
 /// No NCBI counterpart (buffer reuse only): the lists `even_gap_link_hsps` makes for one subject.
-/// A caller that links many subjects keeps them from one to the next (BLASTX's ungapped search,
-/// `blastx::statistics::UngappedBuffers`); each is emptied and filled again before it is read.
+/// A caller that links many subjects can keep them from one to the next, as BLASTX's ungapped
+/// search does (`blastx::statistics::UngappedBuffers`); each is emptied and filled again before it is read.
 #[derive(Default)]
 pub(crate) struct LinkBuffers {
     order: Vec<u64>,

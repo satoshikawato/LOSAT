@@ -1537,7 +1537,7 @@ pub(super) fn pairwise_hits(
                         query_case: Default::default(),
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:530-531
                         // The Seq-align's `num_ident` (`seqalign::query_records`): the engine's
-                        // identities on the unmasked query frame (`statistics::identity_and_positive`),
+                        // identities on the unmasked query frame (`statistics::count_identities`),
                         // not those of the rows (`a.identity`), which the display's translation
                         // and the subject's stored gap characters make.
                         seqalign_num_ident: hsp.identity as i64,

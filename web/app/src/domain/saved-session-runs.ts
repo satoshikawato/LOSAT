@@ -6,6 +6,8 @@ import {
   failureText,
   recordKeyAt,
   recordKeys,
+  WINDOW_MASKER_FLAG,
+  WINDOW_MASKER_TAXID_FLAG,
   withFoundSubjects,
   type InputRole,
   type OutputFormat,
@@ -169,7 +171,7 @@ export interface SaveOptions {
 /** The runs to save: `session` of those that will open again (none: undefined), and each of the others with the reason. */
 export interface SessionToSave {
   readonly session?: SavedSession;
-  readonly leftOut: readonly { readonly number: number; readonly message: string }[];
+  readonly leftOut: readonly { readonly number: number; readonly problem: string }[];
 }
 
 /**
@@ -182,7 +184,7 @@ export async function sessionToSave(
   stream: (run: SavedRun, block: PlacedBlock, start: number, end: number) => Promise<Uint8Array>,
 ): Promise<SessionToSave> {
   const kept: SavedRun[] = [];
-  const leftOut: { readonly number: number; readonly message: string }[] = [];
+  const leftOut: { readonly number: number; readonly problem: string }[] = [];
   for (const run of runs) {
     try {
       const manifest = checkManifest(savedSession([run], options).manifest);
@@ -197,9 +199,8 @@ export async function sessionToSave(
       kept.push(run);
     } catch (error) {
       if (failureName(error) === 'AbortError') throw error;
-      const { number } = run.snapshot;
       const problem = error instanceof SessionFileError ? error.problem.replace(/^runs\[0\]\./, 'its ') : failureText(error).message;
-      leftOut.push({ number, message: `Run ${number} cannot be saved in a session file: ${problem}` });
+      leftOut.push({ number: run.snapshot.number, problem });
     }
   }
   return { ...(kept.length === 0 ? {} : { session: savedSession(kept, options) }), leftOut };
@@ -345,12 +346,14 @@ function foundSubjects({ foundIds = {}, subjectLengths = {} }: Partial<ShownIds>
 
 /**
  * The runs of a session file, in its order, with the IDs `runIds`; `newId` gives those of their groups. A run keeps its number,
- * unless the session has a run of that number already (`taken`): it then gets the next one after all of both.
+ * unless the session has a run of that number already (`taken`): it then gets the next one after all of both, the lower of two
+ * such runs of the file the lower one.
  */
 export function loadedRuns(parts: SessionParts, runIds: readonly string[], newId: () => string, taken: ReadonlySet<number> = new Set()): readonly SavedRun[] {
   const { inputs, databaseFiles, runs } = parts.manifest;
   const groups = new Map<number, string>();
-  let last = [...taken, ...runs.map(({ number }) => number)].reduce((most, number) => Math.max(most, number), 0);
+  const last = [...taken, ...runs.map(({ number }) => number)].reduce((most, number) => Math.max(most, number), 0);
+  const renumbered = runs.map(({ number }) => number).filter((number) => taken.has(number)).sort((a, b) => a - b);
   const databaseOf = (database: SessionDatabase): DatabaseSnapshot => Object.freeze({ ...database, files: databaseFiles[database.files - 1]!, notHeld: true as const });
   const shownIdsOf = ({ query, subject, found }: NonNullable<SessionRun['record']['shownIds']>, position: number): ShownIds => {
     const shown = Object.freeze({ query: parts.ids(query), subject: parts.ids(subject) });
@@ -387,7 +390,7 @@ export function loadedRuns(parts: SessionParts, runIds: readonly string[], newId
       snapshot: Object.freeze({
         ...asItIs(run, SNAPSHOT_FIELDS),
         runId: runIds[k]!,
-        number: taken.has(run.number) ? ++last : run.number,
+        number: taken.has(run.number) ? last + 1 + renumbered.indexOf(run.number) : run.number,
         query: inputOf(run, 'query'),
         subject: inputOf(run, 'subject'),
         ...(database === undefined ? {} : { database: databaseOf(database) }),
@@ -427,24 +430,43 @@ export type NotInFile =
    * records in them than the run searched.
    */
   | { readonly what: 'sequences'; readonly role: InputRole; readonly name: string; readonly size: number; readonly why?: string }
-  /** Its database: no other output formats, no letters of its sequences, and no titles beyond those in the outputs. */
-  | { readonly what: 'database'; readonly name: string }
-  /** The -conffile that the session no longer had. */
-  | { readonly what: 'conffile'; readonly name: string }
+  /**
+   * Its database: no other output formats, no letters of its sequences, and no titles beyond those in the outputs. `repeats`:
+   * that of -filtering_db. `madeBy`: the run of the page that made it, whose files are on no disk.
+   */
+  | { readonly what: 'database'; readonly name: string; readonly repeats?: true; readonly madeBy?: number }
+  /** The files that its options name, which searching again reads. */
+  | { readonly what: 'files'; readonly files: readonly { readonly flag: string; readonly name: string }[] }
   /** Outputs that blast_formatter had made of the run. */
   | { readonly what: 'made-outputs'; readonly count: number };
 
-/** `opened`: what `openSession` gave, of a file that was opened. */
-export function notInFile({ inputs }: Pick<SessionManifest, 'inputs'>, run: SessionRun, opened?: Pick<SessionParts, 'misread'>): readonly NotInFile[] {
-  const { database, conffile, madeOutputs } = run;
+/** `parts`: what `openSession` gave, of a file that was opened; `snapshot`: the run on the page, of one that was saved. */
+export function notInFile(
+  { inputs }: Pick<SessionManifest, 'inputs'>,
+  run: SessionRun,
+  { parts, snapshot }: { readonly parts?: Pick<SessionParts, 'misread'>; readonly snapshot?: Pick<RunSnapshot, 'database' | 'filteringDb'> } = {},
+): readonly NotInFile[] {
+  const { database, filteringDb, conffile, windowMasker, queryFile, optionFiles = [], strategy, madeOutputs } = run;
+  const madeBy = (made: DatabaseSnapshot | undefined) => (made?.madeBy === undefined ? {} : { madeBy: made.madeBy });
+  const files = [
+    ...(queryFile === undefined ? [] : [queryFile]),
+    ...optionFiles,
+    ...(database?.filterFiles ?? []),
+    ...(windowMasker === undefined
+      ? []
+      : [windowMasker.origin === undefined ? { flag: WINDOW_MASKER_FLAG, name: windowMasker.name } : { flag: WINDOW_MASKER_TAXID_FLAG, name: `${windowMasker.origin.taxid}` }]),
+    ...(strategy === undefined ? [] : [{ flag: '-import_search_strategy', name: strategy.name }]),
+    ...(conffile === undefined || conffile.held ? [] : [{ flag: '-conffile', name: conffile.name }]),
+  ].map(({ flag, name }) => ({ flag, name }));
   return [
     ...(['query', 'subject'] as const).flatMap((role): NotInFile[] => {
       const { size, held } = inputs[run[role].text - 1]!;
-      const why = opened?.misread(run, role);
+      const why = parts?.misread(run, role);
       return held && why === undefined ? [] : [{ what: 'sequences', role, name: run[role].name, size, ...(why === undefined ? {} : { why }) }];
     }),
-    ...(database === undefined ? [] : [{ what: 'database' as const, name: database.name }]),
-    ...(conffile === undefined || conffile.held ? [] : [{ what: 'conffile' as const, name: conffile.name }]),
+    ...(database === undefined ? [] : [{ what: 'database' as const, name: database.name, ...madeBy(snapshot?.database) }]),
+    ...(filteringDb === undefined ? [] : [{ what: 'database' as const, name: filteringDb.name, repeats: true as const, ...madeBy(snapshot?.filteringDb) }]),
+    ...(files.length === 0 ? [] : [{ what: 'files' as const, files }]),
     ...(madeOutputs === undefined ? [] : [{ what: 'made-outputs' as const, count: madeOutputs }]),
   ];
 }

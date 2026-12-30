@@ -5,7 +5,7 @@ import { sha256Hex } from 'losat';
 import { recordKeys, type RecordIds, type RecordKeys } from 'losat/domain';
 import { PROGRAMS } from '../../src/domain/programs';
 import type { InputSnapshot, RunRecord, RunSnapshot } from '../../src/domain/run';
-import { writeSession, type SessionBlocks } from '../../src/domain/saved-session';
+import { writeSession, type SessionBlocks, type SessionManifest } from '../../src/domain/saved-session';
 import { openSession, type SessionSink } from '../../src/domain/saved-session-open';
 import { COUNTS_FIELDS, DATABASE_FIELDS, INPUT_FIELDS, loadedResult, loadedRuns, notInFile, RECORD_FIELDS, RESULT_FIELDS, savedSession, sessionToSave, SNAPSHOT_FIELDS, type SavedRun } from '../../src/domain/saved-session-runs';
 import { browserCompression } from '../../src/infra/browser/compression';
@@ -167,7 +167,7 @@ describe('the runs of a session file', () => {
       scan: (by, bytes) => (readers.push(`${by.program} ${by.role}`), scan(by, bytes)),
     });
     let id = 0;
-    return { parts, readers, loaded: loadedRuns(parts, parts.manifest.runs.map((_, k) => `run-${k}`), () => `new-${++id}`), lacks: parts.manifest.runs.map((run) => notInFile(parts.manifest, run, parts)) };
+    return { parts, readers, loaded: loadedRuns(parts, parts.manifest.runs.map((_, k) => `run-${k}`), () => `new-${++id}`), lacks: parts.manifest.runs.map((run) => notInFile(parts.manifest, run, { parts })) };
   };
 
   it('open without a text that does not give their records, and say so', async () => {
@@ -268,7 +268,7 @@ describe('the runs of a session file', () => {
     const { shownIds } = found.record;
     const halved = { ...found, record: { shownIds: { query: shownIds.query, subject: shownIds.subject, foundIds: { 0: 'x' } } } };
     const { leftOut } = await sessionToSave([halved], { app, savedAt: 1, sequences: true }, () => Promise.reject(new Error('not read')));
-    expect(leftOut).toEqual([{ number: run.snapshot.number, message: `Run ${run.snapshot.number} cannot be saved in a session file: its subject record 0 was found as a query without its length` }]);
+    expect(leftOut).toEqual([{ number: run.snapshot.number, problem: `its subject record 0 was found as a query without its length` }]);
   });
 
   it('keep the IDs of a table whose memory has more bytes than its records', async () => {
@@ -305,20 +305,19 @@ describe('the runs of a session file', () => {
     }
   });
 
-  it('cost nothing of the memory before the page agreed to the size', async () => {
+  it('cost nothing of the memory before the storage has room, and where the tab cannot hold them', async () => {
     const run = await plain('blastn');
     const asked: number[] = [];
     let stored = 0;
-    const no = { begin: (_: unknown, memory: number) => (asked.push(memory), Promise.reject(new Error('too large'))), store: () => (stored++, Promise.resolve()) };
+    const no = { begin: (manifest: SessionManifest) => (asked.push(manifest.runs.length), Promise.reject(new Error('too large'))), store: () => (stored++, Promise.resolve()) };
     await expect(open(await fileOf([run]), no)).rejects.toThrow('too large');
-    // Two texts of 8 bytes, and two tables of an ID, a length and an end.
-    expect([asked, stored]).toEqual([[52], 0]);
+    expect([asked, stored]).toEqual([[1], 0]);
     const huge = await fileOf([run]).then((bytes) => new TextDecoder('latin1').decode(bytes));
     const lying = huge.replace('"ids":2,', `"ids":${2 ** 52},`);
     const manifest = /manifest (\d+)/.exec(huge)![1]!;
     const file = lying.replace(manifest, String(Number(manifest) + lying.length - huge.length));
-    await expect(open(bytesOf(file))).rejects.toThrow('the browser has no memory for the');
-    // The page is asked first.
+    await expect(open(bytesOf(file))).rejects.toThrow(/^This browser tab has no memory for the .+ of its sequences and files\.$/);
+    // The storage is asked first.
     await expect(open(bytesOf(file), no)).rejects.toThrow('too large');
   });
 
@@ -334,9 +333,9 @@ describe('the runs of a session file', () => {
     const { session, leftOut } = await sessionToSave([bad, good, scored, wrongArgv], { app, savedAt: 1, sequences: true }, stream);
     expect(session!.manifest.runs.map(({ number }) => number)).toEqual([good.snapshot.number]);
     expect(leftOut).toEqual([
-      { number: bad.snapshot.number, message: `Run ${bad.snapshot.number} cannot be saved in a session file: its hits has a HSP record 1 that has rank 7, not 0, the next one of its query and round` },
-      { number: scored.snapshot.number, message: `Run ${scored.snapshot.number} cannot be saved in a session file: its scores has a line 1 that has no q_idx` },
-      { number: named.snapshot.number, message: `Run ${named.snapshot.number} cannot be saved in a session file: its argv[2] is "x", not "q.fa", as the run's program and inputs give it` },
+      { number: bad.snapshot.number, problem: `its hits has a HSP record 1 that has rank 7, not 0, the next one of its query and round` },
+      { number: scored.snapshot.number, problem: `its scores has a line 1 that has no q_idx` },
+      { number: named.snapshot.number, problem: `its argv[2] is "x", not "q.fa", as the run's program and inputs give it` },
     ]);
   });
 
@@ -345,7 +344,7 @@ describe('the runs of a session file', () => {
     const short = await plain('blastn', { result: { hitCount: 2, failed: [] }, blocks: blocksOf({ hits: hits.length }) });
     const options = { app, savedAt: 1, sequences: true };
     const { session, leftOut } = await sessionToSave([short], options, (_, __, start, end) => Promise.resolve(bytesOf(hits).slice(start, end)));
-    expect([session, leftOut.map(({ message }) => message.split(': ')[1])]).toEqual([undefined, ['its hits has 1 HSP records, but the manifest gives 2']]);
+    expect([session, leftOut.map(({ problem }) => problem)]).toEqual([undefined, ['its hits has 1 HSP records, but the manifest gives 2']]);
     const cancelled = Object.assign(new Error('cancelled'), { name: 'AbortError' });
     await expect(sessionToSave([short, await plain('blastn')], options, () => Promise.reject(cancelled))).rejects.toBe(cancelled);
   });
@@ -371,10 +370,15 @@ describe('the runs of a session file', () => {
       const { manifest } = savedSession([run], { app, savedAt: 1, sequences });
       return notInFile(manifest, manifest.runs[0]!);
     };
-    const always = [{ what: 'database', name: 'my dbs/nt' }, { what: 'made-outputs', count: 2 }];
+    const files = [['-phi_pattern', 'f'], ['-gilist', 'f'], ['-window_masker_taxid', '9606'], ['-import_search_strategy', 'f']].map(([flag, name]) => ({ flag, name }));
+    const always = [{ what: 'database', name: 'my dbs/nt' }, { what: 'database', name: snapshot.filteringDb!.name, repeats: true }, { what: 'files', files }, { what: 'made-outputs', count: 2 }];
     expect(lacks(full, true)).toEqual(always);
+    // A database that a run of the page made is on no disk.
+    const { manifest } = savedSession([full], { app, savedAt: 1, sequences: true });
+    const made = notInFile(manifest, manifest.runs[0]!, { snapshot: { database: { ...snapshot.database!, madeBy: 1 }, filteringDb: { ...snapshot.filteringDb!, madeBy: 2 } } });
+    expect(made.slice(0, 2)).toEqual([{ ...always[0], madeBy: 1 }, { ...always[1], madeBy: 2 }]);
     // The empty subject of a -db run is not a text that was left out.
-    expect(lacks(without, false)).toEqual([{ what: 'sequences', role: 'query', name: 'q.fa', size: full.snapshot.query.bytes.length }, always[0], { what: 'conffile', name: 'f' }, always[1]]);
+    expect(lacks(without, false)).toEqual([{ what: 'sequences', role: 'query', name: 'q.fa', size: full.snapshot.query.bytes.length }, ...always.slice(0, 2), { what: 'files', files: [...files, { flag: '-conffile', name: 'f' }] }, always.at(-1)]);
     expect(lacks(await plain('blastn'), true)).toEqual([]);
     const [loaded] = await open(await fileOf([await plain('blastn')]));
     expect(loaded!.snapshot.query.recordStarts).toEqual(new Float64Array([0]));

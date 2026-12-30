@@ -27,7 +27,7 @@ const FILE_QUERY: Readonly<Record<string, Exclude<QuerySource, 'fasta'>>> = { '-
 const CHOOSE_FILE = 'choose the file';
 const CHOOSE_DATABASE = 'choose the database';
 /** Of a taxonomy ID: the browser keeps no counts for it any more, or others than those that the run read. */
-const countsGone = ({ number }: RunSnapshot): string => `the counts of Run ${number} are no longer kept`;
+const countsGone = ({ number }: RunSnapshot): string => `this browser does not have the counts of Run ${number}`;
 const MSA_MASTER = '-msa_master_idx';
 const MSA_IGNORE = '-ignore_msa_master';
 /** The options that every program reads and the engine's `describe` does not list, and whether they take a value. */

@@ -305,7 +305,6 @@ function databaseText({ name, madeBy }: DatabaseSnapshot): string {
   return madeBy === undefined ? name : `${name} (made by run ${madeBy})`;
 }
 
-/** The items of a message's list. */
-export function named(items: readonly string[]): readonly string[] {
+function named(items: readonly string[]): readonly string[] {
   return items.length <= MOST_NAMED ? items : [...items.slice(0, MOST_NAMED), `and ${items.length - MOST_NAMED} more`];
 }

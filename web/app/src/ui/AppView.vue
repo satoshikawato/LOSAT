@@ -53,6 +53,7 @@ import ResumeNotice from './ResumeNotice.vue';
 import SearchPanel from './SearchPanel.vue';
 import PageFooter from './PageFooter.vue';
 import { useRunAnnouncements } from './run-announcements';
+import { announceSessionFile } from './session-file-announcements';
 import StorageStatus, { hasStorageNotice } from './StorageStatus.vue';
 import { tabNavigation, type MainTab } from './tab-history';
 import TabList from './TabList.vue';
@@ -313,6 +314,7 @@ watch(selfTestOpen, (open) => {
 const mainTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 useRunAnnouncements(state, useStore(props.results.state));
+announceSessionFile(useStore(props.sessionFile.state));
 /** The results tab's view, kept while the search tab is shown and when another run opens. */
 const resultsView = ref<ResultsView>('hits');
 
@@ -322,6 +324,8 @@ const resultsView = ref<ResultsView>('hits');
  * completes, then its results. The results panel comes into view with the focus on its heading.
  */
 async function openResults(runId: string): Promise<void> {
+  // What it says is of the runs before this one.
+  props.sessionFile.dismiss();
   tab.value = 'results';
   void props.results.open(runId);
   const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsLazy.failed);

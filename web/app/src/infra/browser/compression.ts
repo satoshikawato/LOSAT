@@ -73,20 +73,26 @@ export const browserCompression: Compression = {
       await feeding;
     }
   },
-  async *gunzip(file) {
+  async *gunzip(file, signal) {
+    signal?.throwIfAborted();
     const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+    // It ends a read in progress at once; what the file system still does for it, nobody waits for.
+    const stop = () => void reader.cancel().catch(() => undefined);
+    signal?.addEventListener('abort', stop, { once: true });
     // What is done with a piece runs before the next one is asked for: its time counts too.
     const giveWay = givingWay();
     try {
       for (;;) {
         const { done, value } = await reader.read();
+        signal?.throwIfAborted();
         if (done) return;
         yield value;
         await giveWay();
       }
     } finally {
       // An iteration that stopped early (a refused file) stops reading it.
-      await reader.cancel().catch(() => undefined);
+      signal?.removeEventListener('abort', stop);
+      stop();
     }
   },
 };

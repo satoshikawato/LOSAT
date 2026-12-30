@@ -6,11 +6,11 @@ import { Store } from './store';
 import { untilAborted } from './until-aborted';
 
 export interface SessionMessage {
-  /** `partial`: it was done, and `without` says what the file does not have. `error`: nothing was saved or opened. */
+  /** `partial`: it was done, and `lists` says what the file does not have. `error`: nothing was saved or opened. */
   readonly kind: 'info' | 'partial' | 'error';
   readonly text: string;
-  /** The runs that the file does not have, and what it lacks of the others. */
-  readonly without: readonly string[];
+  /** What was not saved, and what the file does not have of the runs in it: each list under its title. */
+  readonly lists: readonly { readonly title: string; readonly items: readonly string[] }[];
 }
 
 export interface SessionFileState {
@@ -49,6 +49,11 @@ export class SessionFile {
     this.stop?.abort();
   }
 
+  /** Takes the message away: the user closed it, or started a search. */
+  dismiss(): void {
+    if (this.state.get().message !== undefined) this.state.set({});
+  }
+
   private async run(text: string, failed: string, start: (work: SessionFileWork, progress: SessionProgress, signal: AbortSignal) => Promise<SessionMessage>): Promise<void> {
     if (this.stop !== undefined) return;
     const { signal } = (this.stop = new AbortController());
@@ -68,7 +73,7 @@ export class SessionFile {
         signal,
       );
     } catch (error) {
-      if (!signal.aborted) message = { kind: 'error', text: `${failed} ${failureText(error).message}`, without: [] };
+      if (!signal.aborted) message = { kind: 'error', text: `${failed} ${failureText(error).message}`, lists: [] };
     }
     this.stop = undefined;
     this.state.set(message === undefined ? {} : { message });

@@ -59,8 +59,8 @@ export type SessionBlocks = Readonly<Record<'out0' | 'out6' | 'out7' | 'hits' | 
 export const OUTPUT_BLOCKS = Object.freeze({ 0: 'out0', 6: 'out6', 7: 'out7', [CUSTOM_OUTPUT]: 'outcustom', [ARCHIVE_STREAM]: 'arch' } as const satisfies Record<StoredOutput, SessionStream>);
 
 /**
- * What a session file may hold: what the browser or a search cannot have more of. How much an opened file takes of the page's
- * memory is asked before its first block (`openSession`), since it depends on the browser.
+ * What a session file may hold: what the browser or a search cannot have more of. What an opened file takes of the page's
+ * memory has no limit here: the browser gives it before the first block, or the file is refused (`SessionParts`).
  */
 export interface SessionLimits {
   /**

@@ -186,6 +186,8 @@ interface CommittedRun {
   readonly state: 'committed';
   readonly token: string;
   readonly lengths: Readonly<Lengths>;
+  /** Of a run of a session file: where each stream starts in the one block that has them all (`savedPath`). */
+  readonly starts?: Readonly<Lengths>;
 }
 
 /** A run of a session file whose blocks arrive (`openSavedRuns`), until `takeSavedRuns` commits it. */
@@ -196,9 +198,14 @@ interface LoadingRun {
   /** The blocks that the run has, in the order in which they arrive, and which of them the next bytes belong to. */
   readonly streams: readonly SessionStream[];
   next: number;
-  /** That block once it has bytes, and how many it has. */
-  writer: BlockWriter | undefined;
+  /** How many bytes that block has. */
   written: number;
+  /**
+   * The one stored block of the run, which has the file's blocks one after another. Firefox makes, opens and closes a file of
+   * the site's storage in 26 ms, whatever its size: with a file for each block, 30 small runs took 6 to 8 s to open.
+   */
+  writer: BlockWriter | undefined;
+  sealed: boolean;
   /** Settles when the calls so far have ended: a later call, and the removal of the blocks, wait for it. */
   chain: Promise<unknown>;
 }
@@ -781,8 +788,10 @@ export class DataService implements DataGateway {
   }
 
   async getOutputFile(runId: string, output: StoredOutput, fileName: string, type: string): Promise<File> {
-    this.committed(runId, output);
-    return this.storage.store.readFile(blockPath(this.runs.get(runId)!.token, output), fileName, type);
+    const length = this.committed(runId, output);
+    const { path, start, whole } = placeOf(this.runs.get(runId) as CommittedRun, output);
+    const file = await this.storage.store.readFile(path, fileName, type);
+    return whole ? file : new File([file.slice(start, start + length)], fileName, { type, lastModified: file.lastModified });
   }
 
   async readOutputRange(runId: string, format: RunOutput, start: number, end: number): Promise<Uint8Array> {
@@ -792,11 +801,15 @@ export class DataService implements DataGateway {
   /** Bytes [start, end) of a stream of a committed run; `what` names it in an error. */
   private async readStreamRange(runId: string, stream: OutputStream, what: string, start: number, end: number): Promise<Uint8Array> {
     const length = this.committed(runId, stream);
-    const run = this.runs.get(runId)!;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > length) {
       throw new RangeError(`bytes [${start}, ${end}) are not in ${what} of run ${runId} (${length} bytes)`);
     }
-    return this.storage.store.read(blockPath(run.token, stream), start, end - start);
+    return this.readRange(this.runs.get(runId) as CommittedRun, stream, start, end);
+  }
+
+  private readRange(run: CommittedRun, stream: OutputStream, start: number, end: number): Promise<Uint8Array> {
+    const place = placeOf(run, stream);
+    return this.storage.store.read(place.path, place.start + start, end - start);
   }
 
   async readHits(runId: string): Promise<readonly HspRecord[]> {
@@ -866,8 +879,9 @@ export class DataService implements DataGateway {
         blocks,
         streams: SESSION_STREAMS.filter((stream) => blocks[stream] !== undefined),
         next: 0,
-        writer: undefined,
         written: 0,
+        writer: undefined,
+        sealed: false,
         chain: Promise.resolve(),
       });
     }
@@ -887,24 +901,25 @@ export class DataService implements DataGateway {
         const current = run.streams[run.next];
         if (current === undefined) throw new Error(`bytes of block ${stream} of run ${runId} came after its last block`);
         if (run.blocks[current] !== 0) throw new Error(`bytes of block ${stream} of run ${runId} came where block ${current} belongs`);
-        await this.sealLoaded(run, current);
+        nextLoaded(run);
       }
       const length = run.blocks[stream]!;
       if (run.written + bytes.length > length) throw new Error(`block ${stream} of run ${runId} is longer than its ${length} bytes`);
-      run.writer ??= await this.storage.store.create(blockPath(run.token, STREAM_OF[stream]));
+      run.writer ??= await this.storage.store.create(savedPath(run.token));
       run.writer.append(bytes);
       run.written += bytes.length;
-      if (run.written === length) await this.sealLoaded(run, stream);
+      if (run.written === length) nextLoaded(run);
+      // Its file closes before the next run's opens.
+      if (run.streams.slice(run.next).every((rest) => run.blocks[rest] === 0)) await this.sealLoaded(run);
     });
   }
 
-  /** Ends the block that the next bytes of a loading run belong to, which has all its bytes (it is made here where it has none). */
-  private async sealLoaded(run: LoadingRun, stream: SessionStream): Promise<void> {
-    const writer = run.writer ?? (await this.storage.store.create(blockPath(run.token, STREAM_OF[stream])));
-    await writer.seal();
-    run.writer = undefined;
-    run.written = 0;
-    run.next++;
+  /** Ends the stored block of a loading run that has all its bytes; one of no bytes is made here. */
+  private async sealLoaded(run: LoadingRun): Promise<void> {
+    if (run.sealed) return;
+    run.writer ??= await this.storage.store.create(savedPath(run.token));
+    await run.writer.seal();
+    run.sealed = true;
   }
 
   async takeSavedRuns(runIds: readonly string[]): Promise<void> {
@@ -912,8 +927,9 @@ export class DataService implements DataGateway {
       await this.loadStep(runId, async (run) => {
         for (let stream = run.streams[run.next]; stream !== undefined; stream = run.streams[run.next]) {
           if (run.blocks[stream] !== 0) throw new Error(`block ${stream} of run ${runId} has ${run.written} of its ${run.blocks[stream]} bytes`);
-          await this.sealLoaded(run, stream);
+          nextLoaded(run);
         }
+        await this.sealLoaded(run);
       });
     }
     // All in one step, after the last of them is whole.
@@ -923,8 +939,17 @@ export class DataService implements DataGateway {
       return [runId, run] as const;
     });
     for (const [runId, { token, blocks }] of taken) {
-      const lengths = SESSION_STREAMS.flatMap((stream) => (blocks[stream] === undefined ? [] : [[STREAM_OF[stream], blocks[stream]] as const]));
-      this.runs.set(runId, { state: 'committed', token, lengths: Object.freeze(Object.fromEntries(lengths) as Lengths) });
+      const lengths: Lengths = {};
+      const starts: Lengths = {};
+      let start = 0;
+      for (const stream of SESSION_STREAMS) {
+        const length = blocks[stream];
+        if (length === undefined) continue;
+        lengths[STREAM_OF[stream]] = length;
+        starts[STREAM_OF[stream]] = start;
+        start += length;
+      }
+      this.runs.set(runId, { state: 'committed', token, lengths: Object.freeze(lengths), starts: Object.freeze(starts) });
     }
   }
 
@@ -1080,7 +1105,7 @@ export class DataService implements DataGateway {
     if (run.state !== 'committed') return 'kept';
     let failure: { readonly error: unknown } | undefined;
     try {
-      await this.storage.store.read(blockPath(run.token, HITS_STREAM), 0, Math.min(1, run.lengths[HITS_STREAM]!));
+      await this.readRange(run, HITS_STREAM, 0, Math.min(1, run.lengths[HITS_STREAM]!));
     } catch (error) {
       failure = { error };
     }
@@ -1379,7 +1404,7 @@ export class DataService implements DataGateway {
 
   private async readStream(runId: string, stream: OutputStream): Promise<Uint8Array> {
     const length = this.committed(runId, stream);
-    return this.storage.store.read(blockPath(this.runs.get(runId)!.token, stream), 0, length);
+    return this.readRange(this.runs.get(runId) as CommittedRun, stream, 0, length);
   }
 
   /** The bytes of a stream of a committed run; throws for a run that is not committed, and for an output that it does not write. */
@@ -1432,6 +1457,19 @@ function unknownRevision(revisionId: string): Error {
 
 function runPrefix(token: string): string {
   return `runs/${token}`;
+}
+
+/** The block of a run of a session file: all its streams, in the order of SESSION_STREAMS. */
+const savedPath = (token: string): string => `${runPrefix(token)}/saved`;
+
+/** Where the bytes of a stream of a committed run start, and whether its block has nothing else. */
+const placeOf = ({ token, starts }: CommittedRun, stream: OutputStream): { readonly path: string; readonly start: number; readonly whole: boolean } =>
+  starts === undefined ? { path: blockPath(token, stream), start: 0, whole: true } : { path: savedPath(token), start: starts[stream]!, whole: false };
+
+/** The next bytes of a loading run belong to its next block. */
+function nextLoaded(run: LoadingRun): void {
+  run.written = 0;
+  run.next++;
 }
 
 function blockPath(token: string, stream: OutputStream): string {

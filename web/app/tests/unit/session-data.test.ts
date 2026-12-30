@@ -143,6 +143,9 @@ describe('loading the runs of a session file', () => {
     const store = new MemoryBlockStore();
     const data = service(store);
     await search(data, 'searched', textsOf(RUN_2, 2));
+    const made: string[] = [];
+    const create = store.create.bind(store);
+    store.create = (path) => (made.push(path), create(path));
     const [one, two] = await load(data, file);
     for (const [saved, loaded] of [['one', one!], ['two', two!]] as const) {
       const streams = await saving.savedStreams(saved);
@@ -158,6 +161,12 @@ describe('loading the runs of a session file', () => {
     // An output of no bytes is one that the run has.
     expect(await data.readOutput(one!, CUSTOM_OUTPUT)).toEqual(new Uint8Array(0));
     expect(await (await data.getOutputFile(one!, ARCHIVE_STREAM, 'a.asn', 'text/plain')).text()).toBe('Blast4-archive');
+    const archive = await data.getOutputFile(one!, ARCHIVE_STREAM, 'a.asn', 'text/plain');
+    expect([archive.name, archive.type, archive.size]).toEqual(['a.asn', 'text/plain', 14]);
+    expect(await data.readOutputRange(one!, 0, 2, 5)).toEqual(await saving.readOutputRange('one', 0, 2, 5));
+    await expect(data.readOutputRange(one!, 0, 0, RUN_1.blocks.out0 + 1)).rejects.toThrow(RangeError);
+    // A file for each run, not for each of its eight streams: Firefox takes 26 ms for each file.
+    expect(made).toEqual(['runs/token-2/saved', 'runs/token-3/saved']);
     // blast_formatter reads the archive of a loaded run as of any other.
     await data.openToolRun('made', one);
     expect(await data.checkStoredResults()).toEqual({ removed: [], unreadable: [] });
@@ -379,6 +388,6 @@ describe('loading the runs of a session file', () => {
     await discarded;
     expect((await settled).map((one) => one.status)).toEqual(['fulfilled', 'rejected']);
     expect(inner.usage()).toBe(0);
-    await expect(inner.read('runs/token-1/out0', 0, 0)).rejects.toThrow();
+    await expect(inner.read('runs/token-1/saved', 0, 0)).rejects.toThrow();
   });
 });

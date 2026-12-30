@@ -1,10 +1,12 @@
 // "Save session" and "Open session…" (application/session-file.ts, session-file-work.ts) with the FakeEngine, the real Data
 // worker's service and the real gzip: what one session saves, another shows, and what is refused or cancelled changes nothing.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { effectScope, shallowRef } from 'vue';
 import { sha256Hex } from 'losat';
 import { Coordinator, engineCounts, engineInput, type RunView, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { SessionFile, type SessionFileWork } from '../../src/application/session-file';
-import { notInFileText, runsText, sessionFileWork, type SessionFileDeps } from '../../src/application/session-file-work';
+import { lackLines, openedMessage, runsText, savedMessage, type Lack } from '../../src/application/session-file-words';
+import { sessionFileWork, type SessionFileDeps } from '../../src/application/session-file-work';
 import { isTerminal, noSequences, type CountsSnapshot, type RunStatus } from '../../src/domain/run';
 import { savedSession } from '../../src/domain/saved-session-runs';
 import { writeSession } from '../../src/domain/saved-session';
@@ -15,6 +17,8 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import RunDetails from '../../src/ui/RunDetails.vue';
 import SessionFileActions from '../../src/ui/SessionFileActions.vue';
+import { announceSessionFile } from '../../src/ui/session-file-announcements';
+import { told } from '../../src/ui/announcer';
 import { memoryDownloader, type SavedFile } from './support/memory-downloader';
 import { NodeInflater } from './support/node-inflater';
 import { renderHtml } from './support/ssr';
@@ -100,10 +104,10 @@ describe('Save session and Open session', () => {
   it('show in another session what the first one had, and say what the file does not have', async () => {
     const one = await savedOne();
     expect(one.saved.map(({ name }) => name)).toEqual([NAME]);
-    expect(message(one)).toEqual({ kind: 'partial', text: expect.stringMatching(/^Saved losat-session-20261231-054000\.losat-session\.gz \(.+\) with Runs 1 and 3\.$/), without: ['Run 2: WindowMasker · Make counts'] });
+    expect(message(one)).toEqual({ kind: 'partial', text: expect.stringMatching(/^Saved losat-session-20261231-054000\.losat-session\.gz \(.+\) with Runs 1 and 3\.$/), lists: [{ title: 'Not saved:', items: ['1 run of a tool'] }] });
     const two = session();
     await two.file.open(one.file1);
-    expect(message(two)).toEqual({ kind: 'info', text: `Opened Runs 1 and 3 from ${NAME}.`, without: [] });
+    expect(message(two)).toEqual({ kind: 'info', text: `Opened Runs 1 and 3 from ${NAME}.`, lists: [] });
     const before = one.runs().filter((run) => run.snapshot.kind !== ('tool' as never));
     expect(two.shown).toEqual([two.runs()[1]!.snapshot.runId]);
     for (const [k, opened] of two.runs().entries()) {
@@ -128,7 +132,7 @@ describe('Save session and Open session', () => {
     await two.file.open(file1);
     await two.ended((await queued).runId!);
     expect(new Set(numbers(two)).size).toBe(4);
-    expect(message(two)?.text).toBe(`Opened Runs 3 and 4 from ${NAME} (Runs 1 and 3 in the file).`);
+    expect(message(two)?.text).toBe(`Opened Runs 3 and 4 from ${NAME}. Run 1 of the file is Run 4 here.`);
     await two.search();
     expect(numbers(two)).toEqual([1, 2, 4, 3, 5]);
   });
@@ -173,14 +177,13 @@ describe('Save session and Open session', () => {
     for (let round = 0; round < 2; round++) {
       const two = session();
       await two.file.open(file);
-      expect(message(two)).toMatchObject({ kind: 'partial', text: 'Opened Run 1 from names.gz.', without: lacks });
+      expect(message(two)).toMatchObject({ kind: 'partial', text: 'Opened Run 1 from names.gz.', lists: [{ title: 'Not in the file:', items: lacks }] });
       await expect(two.coordinator.exportInput(two.runs()[0]!.snapshot.runId, 'query')).rejects.toThrow('run 1 was opened from a session file, which does not have the sequences of its query');
       await two.file.save();
-      expect(message(two)?.without).toEqual(lacks);
+      expect(message(two)?.lists).toEqual([{ title: 'Not in the file:', items: lacks }]);
       file = new File([two.saved[0]!.bytes as BlobPart], 'names.gz');
     }
     expect(noSequences(1, 'query', { size: 1, why: 'x' })).toBe('run 1 was opened from a session file, and this LOSAT Web does not read the sequences of its query as the run did: x');
-    expect(notInFileText(1, { what: 'sequences', role: 'query', name: 'q', size: 1, why: 'x' })).toBe('the sequences of the query q of Run 1, as this LOSAT Web does not read them as the run did: x');
   });
 
   it('open a run whose sequences are read otherwise here, without them, and say why', async () => {
@@ -189,40 +192,102 @@ describe('Save session and Open session', () => {
     const index = two.data.indexInput.bind(two.data);
     two.data.indexInput = (reader) => index(reader, new Blob(['>other\nACG\n']));
     await two.file.open(file1);
-    expect(message(two)?.without).toHaveLength(4);
-    expect(message(two)?.without[0]).toMatch(/^the sequences of the query losat-run1\S* of Run 1, as this LOSAT Web does not read them as the run did: ./);
+    // The file has them: another list than what it lacks.
+    expect(message(two)?.lists).toEqual([{ title: 'In the file, but this LOSAT Web does not read them as the run did:', items: expect.any(Array) }]);
+    expect(message(two)?.lists[0]!.items).toHaveLength(4);
+    expect(message(two)?.lists[0]!.items[0]).toMatch(/^the sequences of the query losat-run1\S* of Run 1: ./);
     await expect(two.coordinator.exportInput(two.runs()[0]!.snapshot.runId, 'query')).rejects.toThrow(/does not read the sequences of its query as the run did/);
   });
 
-  it('do nothing after Cancel, whenever it comes', async () => {
-    const { file1 } = await savedOne();
+  /** The steps at which the work waits: the calls of the Data worker and the coordinator, the last of the outputs among them. */
+  const steps = async (file1: File) => {
     const counted = session();
-    let stores = 0;
-    const append = counted.data.appendSavedRun.bind(counted.data);
-    counted.data.appendSavedRun = (...args) => (stores++, append(...args));
+    const append = vi.spyOn(counted.data, 'appendSavedRun');
     await counted.file.open(file1);
-    // Every step at which the work asks the Data worker, and the last of the outputs, after which it would commit the runs.
-    for (const [step, at] of [['readSavedStream', 1], ['openSavedRuns', 1], ['appendSavedRun', 1], ['indexInput', 1], ['appendSavedRun', stores]] as const) {
+    return [['savedRun', 1], ['readSavedStream', 1], ['openSavedRuns', 1], ['appendSavedRun', 1], ['appendSavedRun', append.mock.calls.length], ['indexInput', 1], ['takeSavedRuns', 1], ['addOpened', 1]] as const;
+  };
+
+  it('end at once with Cancel at a call that does not answer, and leave nothing once it does', async () => {
+    const { file1 } = await savedOne();
+    for (const [step, at] of await steps(file1)) {
       const two = session();
       await two.search();
       const stored = two.store.usage();
-      const call = two.data[step].bind(two.data) as (...args: unknown[]) => Promise<unknown>;
+      const owner = (step in two.data ? two.data : two.coordinator) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+      const call = owner[step]!.bind(owner);
       let calls = 0;
-      let taken = 0;
-      const take = two.data.takeSavedRuns.bind(two.data);
-      two.data.takeSavedRuns = (runIds) => (taken++, take(runIds));
-      (two.data as unknown as Record<string, unknown>)[step] = (...args: unknown[]) => {
-        if (++calls === at) two.file.cancel();
-        return call(...args);
+      let answer = (): void => undefined;
+      owner[step] = async (...args) => {
+        if (++calls !== at) return call(...args);
+        // The Data worker does the work, and its answer waits.
+        const done = call(...args);
+        await new Promise<void>((resolve) => (answer = resolve));
+        return done;
       };
-      await (step === 'readSavedStream' ? two.file.save() : two.file.open(file1));
-      expect(calls, step).toBe(at);
-      expect(taken, step).toBe(0);
+      const saving = step === 'savedRun' || step === 'readSavedStream';
+      const ended = saving ? two.file.save() : two.file.open(file1);
+      if (step === 'addOpened') {
+        // Its turn after a search that is being queued.
+        (two.coordinator as unknown as { enqueueTurn: Promise<unknown> }).enqueueTurn = new Promise<void>((resolve) => (answer = resolve));
+        owner[step] = (...args) => (calls++, call(...args));
+      }
+      await vi.waitFor(() => expect(calls, step).toBe(at));
+      expect(two.file.state.get().work, step).toBeDefined();
+      two.file.cancel();
+      await ended;
       expect(two.file.state.get(), step).toEqual({});
-      expect(two.saved).toEqual([]);
-      expect(numbers(two)).toEqual([1]);
-      expect(two.store.usage(), step).toBe(stored);
+      answer();
+      await vi.waitFor(() => expect(two.store.usage(), step).toBe(stored));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect([two.store.usage(), (two.data as unknown as { runs: Map<string, unknown> }).runs.size, two.saved.length], step).toEqual([stored, 1, 0]);
+      expect(numbers(two), step).toEqual([1]);
+      expect(two.shown).toEqual([]);
+      // The buttons work again.
+      owner[step] = call;
+      await two.file.open(file1);
+      expect(message(two)?.kind, step).toBe('info');
     }
+  });
+
+  it('end at once with Cancel while a read of the file does not answer', async () => {
+    const two = session();
+    let cancelled = false;
+    const file = Object.assign(new File([], 'cloud.gz'), { stream: () => new ReadableStream({ cancel: () => void (cancelled = true) }) });
+    const opening = two.file.open(file as File);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(two.file.state.get().work?.text).toBe('Opening cloud.gz');
+    two.file.cancel();
+    await opening;
+    expect(two.file.state.get()).toEqual({});
+    await vi.waitFor(() => expect(cancelled).toBe(true));
+  });
+
+  it('remove the stored runs where the session cannot take them', async () => {
+    const { file1 } = await savedOne();
+    const two = session();
+    two.coordinator.addOpened = () => Promise.reject(new Error('no'));
+    await two.file.open(file1);
+    expect(message(two)?.text).toBe(`${NAME} was not opened. no`);
+    expect(two.store.usage()).toBe(0);
+  });
+
+  it('count a piece of the file once it is stored, and the reading of the texts, and reach the end with the runs', async () => {
+    const { file1 } = await savedOne();
+    const two = session();
+    const seen: string[] = [];
+    const said = (step: string, call: (...args: never[]) => Promise<unknown>) => async (...args: never[]) => {
+      seen.push(`${step} ${two.file.state.get().work!.percent}`);
+      return call(...args);
+    };
+    for (const step of ['appendSavedRun', 'indexInput', 'takeSavedRuns'] as const) Object.assign(two.data, { [step]: said(step, two.data[step].bind(two.data) as never) });
+    await two.file.open(file1);
+    const of = (step: string) => seen.filter((one) => one.startsWith(step)).map((one) => Number(one.split(' ')[1]));
+    // The gzip data comes in one piece, and the bar moves with what is stored of it.
+    expect(of('appendSavedRun')[0]).toBeLessThan(10);
+    expect(new Set(of('appendSavedRun')).size).toBeGreaterThan(5);
+    expect(Math.max(...of('appendSavedRun'))).toBeLessThan(of('indexInput')[0]!);
+    expect(of('indexInput')[0]!).toBeLessThan(of('indexInput').at(-1)!);
+    expect(of('takeSavedRuns')).toEqual([99]);
   });
 
   it('save the other runs where the outputs of one are gone, and nothing where all are', async () => {
@@ -232,10 +297,10 @@ describe('Save session and Open session', () => {
     const streams = one.data.savedStreams.bind(one.data);
     one.data.savedStreams = (runId) => (runId === gone ? Promise.reject(new Error('the browser removed them')) : streams(runId));
     await one.file.save();
-    expect(message(one)).toMatchObject({ text: expect.stringMatching(/with Run 2\.$/), without: ['Run 1 cannot be saved in a session file: the browser removed them'] });
+    expect(message(one)).toMatchObject({ text: expect.stringMatching(/with Run 2\.$/), lists: [{ title: 'Could not be saved:', items: ['Run 1: the browser removed them'] }] });
     one.data.savedStreams = () => Promise.reject(new Error('gone'));
     await one.file.save();
-    expect(message(one)).toMatchObject({ kind: 'error', text: 'The session was not saved: no run of it can be in a session file.' });
+    expect(message(one)).toMatchObject({ kind: 'error', text: 'The session was not saved: no run of it can be in a session file.', lists: [{ title: 'Could not be saved:', items: ['Run 1: gone', 'Run 2: gone'] }] });
     expect(one.saved).toHaveLength(1);
   });
 
@@ -251,8 +316,11 @@ describe('Save session and Open session', () => {
     const work = sessionFileWork({ ...one.deps, coordinator: { state: coordinator.state, savedRun, addOpened: coordinator.addOpened.bind(coordinator) } });
     const { signal } = new AbortController();
     const said = await work.save(() => undefined, signal);
-    expect(said.without).toEqual([expect.stringMatching(/^Run 2 cannot be saved in a session file: its argv/), '2 outputs that blast_formatter made of Run 1']);
-    expect((await work.open(fileOf(one.saved[0]!), () => undefined, signal)).without).toEqual(['2 outputs that blast_formatter made of Run 3']);
+    expect(said.lists).toEqual([
+      { title: 'Could not be saved:', items: [expect.stringMatching(/^Run 2: its argv/)] },
+      { title: 'Not in the file:', items: ['2 outputs that blast_formatter made of Run 1'] },
+    ]);
+    expect((await work.open(fileOf(one.saved[0]!), () => undefined, signal)).lists).toEqual([{ title: 'Not in the file:', items: ['2 outputs that blast_formatter made of Run 3'] }]);
   });
 
   it('store nothing where the browser has no room for the runs', async () => {
@@ -289,7 +357,7 @@ describe('Save session and Open session', () => {
         progress(45, 200, 100);
         await new Promise<void>((resolve) => (end = resolve));
         progress(300, 200, 100);
-        return { kind: 'info', text: 'Saved.', without: [] };
+        return { kind: 'info', text: 'Saved.', lists: [] };
       },
       open: () => Promise.reject(new Error('not called')),
     };
@@ -312,8 +380,79 @@ describe('Save session and Open session', () => {
 
   it('name runs and what a file lacks of them', () => {
     expect([[2], [2, 1], [1, 2, 3, 5, 8, 7]].map(runsText)).toEqual(['Run 2', 'Runs 1 and 2', 'Runs 1 to 3, 5, 7 and 8']);
-    expect(notInFileText(2, { what: 'database', name: 'mydb/nr' })).toBe('the database mydb/nr of Run 2, which other output formats and the letters of its sequences need');
-    expect(notInFileText(2, { what: 'made-outputs', count: 1 })).toBe('1 output that blast_formatter made of Run 2');
+    const lacks = (item: Lack['item'], ...numbers: number[]) => numbers.map((number) => ({ number, item }));
+    const db = { what: 'database', name: 'mydb/nr' } as const;
+    const files = { what: 'files', files: [{ flag: '-in_pssm', name: 'a.asn' }, { flag: '-gilist', name: 'b' }] } as const;
+    expect(lackLines([
+      ...lacks(db, 2, 1, 3), ...lacks({ ...db, madeBy: 4 }, 5), ...lacks({ ...db, repeats: true }, 5), ...lacks(files, 1, 3),
+      ...lacks({ what: 'made-outputs', count: 1 }, 2),
+    ])).toEqual([
+      'the database mydb/nr of Runs 1 to 3, which other output formats and the letters of the sequences need',
+      'the database mydb/nr of Run 5 (made by Run 4 on this page: download its files to keep it), which other output formats and the letters of the sequences need',
+      'the repeats database mydb/nr of Run 5, which searching again needs',
+      'the files of Runs 1 and 3 that searching again needs: -in_pssm a.asn, -gilist b',
+      '1 output that blast_formatter made of Run 2',
+    ]);
+    // Many of one kind are counted.
+    const many = Array.from({ length: 30 }, (_, k) => k + 1);
+    expect(lackLines(many.flatMap((k) => [...lacks({ what: 'sequences', role: 'query', name: `q${k}`, size: 1 }, k), ...lacks({ ...db, name: `db${k}`, madeBy: 40 }, k), ...lacks({ what: 'files', files: [{ flag: '-in_pssm', name: `${k}` }] }, k), ...lacks({ what: 'made-outputs', count: 2 }, k)]))).toEqual([
+      'the sequences of 30 inputs of Runs 1 to 30',
+      'the 30 databases of Runs 1 to 30 (made on this page: download their files to keep them), which other output formats and the letters of the sequences need',
+      'the files of Runs 1 to 30 that searching again needs, such as those of -in_pssm or an ID list',
+      '60 outputs that blast_formatter made of Runs 1 to 30',
+    ]);
+  });
+
+  it('name every run that was refused, first, and count the others by kind', () => {
+    const refused = Array.from({ length: 25 }, (_, k) => ({ number: 25 - k, problem: 'gone' }));
+    const { kind, lists } = savedMessage('Saved.', { refused, without: [...Array<'cancelled'>(22).fill('cancelled'), 'failed', 'tool', 'tool'] }, []);
+    expect(kind).toBe('partial');
+    expect(lists[0]).toEqual({ title: 'Could not be saved:', items: refused.map((_, k) => `Run ${k + 1}: gone`) });
+    expect(lists[1]).toEqual({ title: 'Not saved:', items: ['22 cancelled runs', '1 failed run', '2 runs of tools'] });
+  });
+
+  it('say which numbers changed, in the order of both', async () => {
+    expect(openedMessage('a.gz', [[1, 1], [2, 2]], []).text).toBe('Opened Runs 1 and 2 from a.gz.');
+    expect(openedMessage('a.gz', [[1, 8], [2, 9], [5, 10], [7, 7]], []).text).toBe('Opened Runs 7 to 10 from a.gz. Runs 1, 2 and 5 of the file are Runs 8 to 10 here.');
+    // A file whose runs are not by number: the lower number gets the lower one.
+    const { file1 } = await savedOne();
+    const one = session();
+    await one.search();
+    await one.file.open(file1);
+    await one.file.save();
+    expect(numbers(one)).toEqual([1, 4, 3]);
+    const two = session();
+    for (let k = 0; k < 4; k++) await two.search();
+    await two.file.open(fileOf(one.saved[0]!));
+    expect(numbers(two)).toEqual([1, 2, 3, 4, 5, 7, 6]);
+    expect(message(two)?.text).toBe(`Opened Runs 5 to 7 from ${NAME}. Runs 1, 3 and 4 of the file are Runs 5 to 7 here.`);
+  });
+
+  it('are told once, at the start and at the end, and the message goes when it is closed', async () => {
+    let end!: () => void;
+    const lists = [{ title: 'Not saved:', items: ['1 failed run'] }];
+    const file = new SessionFile(() => Promise.resolve({ save: () => new Promise((resolve) => (end = () => resolve({ kind: 'partial', text: 'Saved.', lists }))), open: () => Promise.reject(new Error('damaged')) }));
+    const state = shallowRef(file.state.get());
+    file.state.subscribe((now) => (state.value = now));
+    const scope = effectScope();
+    scope.run(() => announceSessionFile(state));
+    const before = told.status.value.key;
+    const saving = file.save();
+    await vi.waitFor(() => expect(told.status.value.text).toBe('Saving the session…'));
+    file.dismiss();
+    expect(file.state.get().work).toBeDefined();
+    end();
+    await saving;
+    await vi.waitFor(() => expect(told.status.value.text).toBe('Saved. Not saved: 1 failed run.'));
+    // The panel comes and goes with its tab, and tells nothing.
+    expect(await renderHtml(SessionFileActions, { session: file, runs: [] })).toContain('Close');
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(told.status.value.key).toBe(before + 2);
+    file.dismiss();
+    expect(file.state.get()).toEqual({});
+    await file.open(new File([], 'x.gz'));
+    await vi.waitFor(() => expect(told.alert.value.text).toBe('x.gz was not opened. damaged'));
+    scope.stop();
   });
 });
 

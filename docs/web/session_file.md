@@ -11,9 +11,12 @@ of a run whether the file has it),
 
 On the page it is saved with "Save session" and opened with "Open session…", on the line of the heading "Results"
 (`ui/SessionFileActions.vue`; `application/session-file.ts` has the state and Cancel, `application/session-file-work.ts` the
-work, which loads when one of them starts). Opening adds the runs of the file after those of the page and replaces none; a run
-whose number is taken gets the next free one. After both, the page lists what the file does not have: runs that did not
-complete, runs of the tools, databases, and outputs that blast_formatter made.
+work, which loads when one of them starts, and `application/session-file-words.ts` what the page says of it). Opening adds the runs of the file after those of the page and replaces none; a run
+whose number is taken gets the next free one, and the page says which. After both, the page lists what the file does not have:
+runs that did not complete, runs of the tools, databases, files of options, and outputs that blast_formatter made. A search
+that could not be saved is named with the reason. While a file is saved or opened, the page shows the per cent, the size of the
+session and Cancel, which ends the wait at once, also for a call that does not answer: nothing is saved then, or no run is added,
+and what was stored is removed.
 
 ## What it holds, and what it never holds
 
@@ -45,7 +48,11 @@ queued, running, cancelled and failed runs are not saved.
   LOSAT Web reads other records than the run searched ("Opening", step 5); `notInFile` then also says why;
 - outputs that blast_formatter had made of it in the session: only their number is in the file (`madeOutputs`). Of a run
   whose sequences are in the file they can be made again; of a `-db` run only with its database;
-- a `-conffile` that the session no longer had.
+- the files that its options name, which searching it again reads: `-in_pssm`, `-in_msa`, `-phi_pattern`, the ID lists,
+  `-import_search_strategy`, the WindowMasker counts, the database of `-filtering_db`, and a `-conffile` that the session no
+  longer had. "Edit Search" asks for them.
+
+A database that a makeblastdb run of the page made is on no disk: on saving, the page says to download its files to keep it.
 
 The HSP records hold the aligned sequences, and argv and names are saved as they are: a session file is not free of the
 user's data.
@@ -205,7 +212,7 @@ The limits are what a search or a browser cannot have more of. Names, IDs, words
 |---|---|
 | manifest block | 16,777,216 bytes (16 MiB), refused from the header line, before the block is read. It is parsed before the page is asked for the memory of the file; the most of a file made by hand takes some 0.6 GB then. What grows with the records of a run is in blocks: 100 runs of 10,000 records take 0.12 MB, and 100 runs on a database of 3,000 files 0.35 MB |
 | the text of one input | 2,145,000,000 bytes, the most that the page searches |
-| what the page keeps in memory (texts, record tables, `conffile`, `printed`, `file<k>`) | no fixed one: `openSession` gives the total before the first block, and the page asks or refuses; then the browser must give all of it at once |
+| what the page keeps in memory (texts, record tables, `conffile`, `printed`, `file<k>`) | no fixed one: the browser must give all of it at once, before the first block; where it cannot, the file is refused in a plain sentence with the size. The page does not ask |
 | stored outputs | no fixed limit: they are compared with the free storage before the first is stored |
 | first line, header lines, end line | 64 bytes |
 | one HSP record | 2^29 - 24 bytes, the longest text that Chromium holds |
@@ -214,11 +221,13 @@ The limits are what a search or a browser cannot have more of. Names, IDs, words
 
 `openSession` reads the file in pieces. In this order:
 
-1. The manifest is checked. The page then gets it with the bytes of memory that the runs would keep (`begin`): it compares the
-   stored outputs with the free storage, and asks or refuses where the memory is much. A file of 10 MB can state gigabytes.
-2. The browser is asked for all of that memory at once, before the first block is read.
+1. The manifest is checked. The page then gets it (`begin`), and compares the stored outputs with the free storage. It asks the
+   user nothing: it shows the size of the session, and Cancel.
+2. The browser is asked at once for all the memory that the runs keep in the page, before the first block is read. A file of
+   10 MB can state gigabytes: where the tab has no memory for them, the file is refused, and the message gives the size.
 3. Each block is checked as its bytes pass (`BlockChecks`), a text against its SHA-256 when it ends. The texts, record tables and
-   small files are put together once in the memory that the page keeps; the stored outputs go to the Data worker, one call at a time.
+   small files are put together once in the memory that the page keeps; the stored outputs go to the Data worker, one call at a time,
+   which keeps those of a run in one file of the browser's storage (making a file takes Firefox some 26 ms).
 4. The bytes are read to their end: the end line, and after it gzip's checksum, which alone covers outputs such as outfmt 0.
 5. Each text is read by the engine's reader, which also finds the places of the records, which are not in the file. Where it
    does not give the records by which a run counts its hits, or the reader refuses it, that run opens as one whose text was left
@@ -229,7 +238,7 @@ The limits are what a search or a browser cannot have more of. Names, IDs, words
 Only then does `openSession` return, and only then may the page take the runs into the session (`takeSavedRuns`, in one step).
 
 **The load is all or nothing.** Until the last step no result of the file can be read; after a refusal, a failure or a
-cancel, `discardSavedRuns` removes what was stored, and the runs that the session had are as they were.
+cancel, `discardSavedRuns` (and `deleteRun`, where the runs were taken and the session did not get them) removes what was stored, and the runs that the session had are as they were.
 
 **Nothing is searched.** The runs get new IDs. The argv of a file is shown and copied, never run by itself.
 

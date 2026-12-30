@@ -168,6 +168,7 @@ const inputs = computed(() => {
             {{ snapshot.filteringDb.fileCount === 1 ? 'file' : 'files' }}, {{ formatBytes(snapshot.filteringDb.totalBytes) }}<template
               v-if="snapshot.filteringDb.madeBy !== undefined"
             >, made by run {{ snapshot.filteringDb.madeBy }}</template
+            ><template v-if="snapshot.filteringDb.notHeld">, not in the session file</template
             >)
           </dd>
         </template>
@@ -229,7 +230,7 @@ const inputs = computed(() => {
               {{ record.windowMasker.origin.taxid }}: {{ countsFile }} from {{ countsHost }}<template v-if="countsDate"> ({{ countsDate }})</template>,
             </template>
             <template v-else-if="record.windowMasker.origin?.kind === 'made'">
-              {{ record.windowMasker.origin.taxid }}: {{ countsFile }} made in this browser by run {{ record.windowMasker.origin.made.run }} ({{ countsDate }}),
+              {{ record.windowMasker.origin.taxid }}: {{ countsFile }} made in {{ run.opened ? 'the browser that ran the search' : 'this browser' }} by run {{ record.windowMasker.origin.made.run }} ({{ countsDate }}),
             </template>
             <template v-else>{{ record.windowMasker.name }},</template>
             {{ formatBytes(record.windowMasker.size) }}

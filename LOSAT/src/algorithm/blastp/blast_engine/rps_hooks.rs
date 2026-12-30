@@ -447,13 +447,7 @@ pub(super) fn rps_search(
         masked: std::sync::OnceLock::new(),
     };
     let mut merge = VolumeMerge {
-        batches: &run.batches,
-        spans: &steps.spans,
-        starts: (volumes.order.iter())
-            .map(|&index| volumes.starts[index])
-            .collect(),
-        table_k: run.gapped_params.k,
-        cbs,
+        steps: &steps,
         hit_lists: &mut *hit_lists,
         setup: setup.clone(),
         refused: None,

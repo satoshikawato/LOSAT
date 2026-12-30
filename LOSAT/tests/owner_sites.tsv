@@ -112,8 +112,9 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	6	3	#18
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	4	2	#1709 (PS15b-4: adds `for batch in &call.batches`); #1841 (PS8b: write_phi_xml walks PhiCall::batches to emit one XML Iteration per pattern occurrence, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2112-2150)
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks/volume_steps.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/split_steps.rs	wrap	5	5	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/sw_c0.rs	loop	4	4	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	1	1	
@@ -148,8 +149,9 @@ batch-driver	LOSAT/src/algorithm/common/database.rs	loop	3	3
 batch-driver	LOSAT/src/algorithm/common/database.rs	wrap	3	3	
 batch-driver	LOSAT/src/algorithm/pssm_search/gapalign.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/rps_search/engine.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/rpstblastn/search/window.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/tblastn/database.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/database.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/match_redo.rs	wrap	4	4	

@@ -2,7 +2,6 @@
 //! and merges them: the set-up of a volume for the run's queries (`VolumeSteps::open`) and the
 //! merge of its lists into the run's (`VolumeMerge::volume`).
 
-use std::ops::Range;
 use std::sync::OnceLock;
 
 use super::*;
@@ -295,12 +294,7 @@ impl<'s> VolumeSteps<'s> {
 
 /// The merge of the volumes' results into the run's, in the volumes' order.
 pub(super) struct VolumeMerge<'m> {
-    pub(super) batches: &'m [Range<usize>],
-    pub(super) spans: &'m [usize],
-    /// The first ordinal id of each volume in the order.
-    pub(super) starts: Vec<u32>,
-    pub(super) table_k: f64,
-    pub(super) cbs: u8,
+    pub(super) steps: &'m VolumeSteps<'m>,
     pub(super) hit_lists: &'m mut [Option<BlastpHitList>],
     /// The volumes' set-up, with those of the volumes merged.
     pub(super) setup: RpsVolumeSetup,
@@ -325,6 +319,7 @@ impl VolumeMerge<'_> {
         set_up: VolumeSetUp,
         results: Option<RpsVolumeResults>,
     ) -> bool {
+        let steps = self.steps;
         let refused = (self.setup.admit(set_up.setup).err()).or(set_up.failed);
         if refused.is_some() {
             self.refused = refused;
@@ -341,7 +336,7 @@ impl VolumeMerge<'_> {
         // finishes batch 0 over every volume before it sets up batch 1, so a failing batch ends
         // the run only when it is batch 0; otherwise the later volumes go on for the batches
         // before it (one of them may fail there first), as `search_window` of RPSTBLASTN does.
-        let live = (self.failed.as_ref()).map_or(self.spans.len(), |(batch, _)| *batch);
+        let live = (self.failed.as_ref()).map_or(steps.spans.len(), |(batch, _)| *batch);
         // The live batches' results in NCBI's order (`RpsVolumeResults::batches`): each batch's
         // traced lists, up to the first batch that fails. After a failing batch, the volume's
         // lists of the batches before it are merged still, as NCBI searches each of them over
@@ -349,8 +344,10 @@ impl VolumeMerge<'_> {
         // batch 0 leaves nothing to merge or report: blastp's driver writes what NCBI writes
         // before it (`batch_report_error`).
         let mut traced = Vec::new();
-        let batches = results.batches(self.spans).into_iter();
-        for (number, batch) in batches.take(live).enumerate() {
+        for (number, batch) in (results.batches(&steps.spans).into_iter())
+            .take(live)
+            .enumerate()
+        {
             match batch {
                 Ok(results) => traced.extend(results),
                 Err(error) => {
@@ -363,7 +360,7 @@ impl VolumeMerge<'_> {
             return false;
         }
         // The volume's local ordinal ids become the database's.
-        let start = self.starts[position];
+        let start = steps.volumes.starts[steps.volumes.order[position]];
         let mut lists: Vec<Option<BlastpHitList>> = Vec::with_capacity(traced.len());
         let mut k_marks = Vec::with_capacity(traced.len());
         for traced in traced {
@@ -379,7 +376,7 @@ impl VolumeMerge<'_> {
         if position > 0 {
             // Merged into the running lists at once: no later volume's lists are held.
             if let Some(query) = merge_volume(self.hit_lists, lists) {
-                let batch = (self.batches.iter())
+                let batch = (steps.run.batches.iter())
                     .take_while(|batch| batch.end <= query)
                     .count();
                 self.evalue_absent = Some(self.evalue_absent.map_or(batch, |b| b.min(batch)));
@@ -391,8 +388,9 @@ impl VolumeMerge<'_> {
         // or LOSAT's refusal, blastp's driver searches the batches before again alone and
         // reports them, `batch_report_error`).
         if self.failed.is_none() {
-            let (karlin_k, cbs) = (&set_up.karlin_k, self.cbs > 0);
-            self.gapped_k = batch_gapped_k(self.batches, &k_marks, karlin_k, self.table_k, cbs);
+            let table_k = steps.run.gapped_params.k;
+            let (karlin_k, cbs) = (&set_up.karlin_k, steps.cbs > 0);
+            self.gapped_k = batch_gapped_k(&steps.run.batches, &k_marks, karlin_k, table_k, cbs);
         }
         for (slot, list) in self.hit_lists.iter_mut().zip(lists) {
             *slot = list;

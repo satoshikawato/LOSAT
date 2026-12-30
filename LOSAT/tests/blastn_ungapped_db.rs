@@ -289,6 +289,13 @@ const REAP_CASES: [ReapCase; 3] = [
         &["-word_size", "11", "-evalue", "1.2e-10"],
         "q1\ts1\t28\t28\t0\t1\t28\t48\t75\t6.56e-13\t56\n",
     ),
+    (
+        "TACAGGAACTTATAGAATAATTCTGGATGTTCCAAACGAGCCTCCCGATAGCATATCGAAATATTTCCGTAGTTATACGTCT",
+        "AGCGCTGTCGGTCTTGTTGGCTTCTGGATGTTCCAAACGAGCCTCCCGAGCTACTATCGAACGATTCGGGATGGCGTGGAACG\
+         AGGA",
+        &["-word_size", "7", "-evalue", "1.2e-12"],
+        "q1\ts1\t28\t28\t0\t21\t48\t22\t49\t9.72e-13\t56\n",
+    ),
 ];
 
 /// NCBI drops the HSPs over the e-value with the score of their ungapped extension before the
@@ -300,6 +307,10 @@ const REAP_CASES: [ReapCase; 3] = [
 /// - The extension reads an ambiguity letter of the subject as one of its bases, the re-evaluation
 ///   as itself: in the third case an alignment of the letters R and Y has the e-value 1.04e-10
 ///   after it, under the threshold, and NCBI does not write it.
+/// - An extension from a word past an HSP already found runs back over it, through mismatches: in
+///   the fourth case 28 matches, 5 mismatches and 7 matches score 55, over the e-value, and the 28
+///   matches 56, under it. Without the first reap LOSAT wrote them twice (NCBI does so too where
+///   `-evalue` lets both pass).
 ///
 /// Expected: NCBI BLAST+ 2.17.0's blastn, the same rows with `-subject` and, at 1 and 4 threads,
 /// with `-db`.

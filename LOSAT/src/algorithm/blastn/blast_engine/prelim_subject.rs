@@ -2184,8 +2184,9 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // The core reaps the list of every search, gapped or not. An ungapped list's scores are still
     // those of the ungapped extensions here: an HSP that is over the e-value threshold with that
     // score is gone before the re-evaluation, which can raise the score: the extension read an
-    // ambiguity letter of the subject as one of its bases, or `-off_diagonal_range` saved it below
-    // the word cutoff and its best stretch scores more.
+    // ambiguity letter of the subject as one of its bases, or it ran over an HSP already found and
+    // scores less than its best stretch, that HSP (more often with `-off_diagonal_range`, which
+    // saves extensions below the word cutoff too).
     reap_prelim(batch, &mut combined_prelim_hits);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1480-1541
     // An ungapped (`-ungapped`) search finishes each subject's HSP list here, in the

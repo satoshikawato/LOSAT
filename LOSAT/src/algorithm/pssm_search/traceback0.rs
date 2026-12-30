@@ -32,7 +32,7 @@ use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
 use crate::core::link_hsps::{EvenGapLinkParams, LinkContext};
 use crate::stats::KarlinParams;
-use crate::utils::matrix::standard_score;
+use crate::utils::matrix::aligned_counts;
 
 /// What the traceback of every list reads: the PSSM, the query's one context, the subjects, the
 /// scoring and the hit-saving options.
@@ -490,7 +490,7 @@ pub(super) fn preliminary_hsp(local: &BlastpHsp) -> BlastpPreliminaryHsp {
 
 /// The final HSP of a traced one: 1-based starts, no composition adjustment, and the counts of
 /// `Blast_HSPGetNumIdentitiesAndPositives` on the unmasked query with the search's matrix
-/// (`sbp->matrix`; rpsblast's is BLOSUM62), with the gaps and mismatches that the reports read.
+/// (`sbp->matrix`; rpsblast's is the `.aux`'s), with the gaps and mismatches that the reports read.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:796-833
 pub(crate) fn final_hsp(
@@ -506,17 +506,13 @@ pub(crate) fn final_hsp(
     for op in &edit_script {
         match *op {
             GapEditOp::Sub(n) => {
-                for (&ql, &sl) in query_nomask[q..q + n as usize]
-                    .iter()
-                    .zip(&subject[s..s + n as usize])
-                {
-                    if ql == sl {
-                        num_ident += 1;
-                        num_positives += 1;
-                    } else if standard_score(matrix, ql, sl) > 0 {
-                        num_positives += 1;
-                    }
-                }
+                let (identities, positives) = aligned_counts(
+                    matrix,
+                    &query_nomask[q..q + n as usize],
+                    &subject[s..s + n as usize],
+                );
+                num_ident += identities;
+                num_positives += positives;
                 q += n as usize;
                 s += n as usize;
                 length += n as usize;

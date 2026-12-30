@@ -302,6 +302,56 @@ fn streamed_sequences_give_the_frames_of_the_copy() {
     assert!(ambiguous > 0, "a fixture with ambiguity runs");
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1403-1405
+/// LOSAT_X_TBXPACKXLATE: with `-db_hard_mask` the preliminary frames are still those of the stored
+/// bases, and no block is kept for the letters' frames, for the sequences of a database with
+/// ambiguity runs and of one in several volumes.
+#[test]
+fn hard_masked_streams_give_the_frames_of_the_stored_bases() {
+    use crate::algorithm::common::db_mask_search::SearchMask;
+    use crate::algorithm::common::x_db_stream::XDbStream;
+    use crate::blastinput::db_mask::MaskKind;
+    use crate::seqdb::{SeqDb, SeqType};
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
+    let (mut ambiguous, mut masked) = (0, 0);
+    for name in ["mask_nucl_v4", "mask_nucl_v5", "mask_nucl_mv"] {
+        let db = SeqDb::open(tests.join(name).to_str().unwrap(), SeqType::Nucleotide).unwrap();
+        let hard = Some(SearchMask {
+            algo_id: 11,
+            kind: MaskKind::Hard,
+        });
+        let stream = XDbStream::new(&db, 1, "TBLASTX").unwrap().with_mask(hard);
+        let subjects = Subjects::Stream(&stream);
+        on_pools(|pool| {
+            for id in [1, 4, 11] {
+                let table = GeneticCode::from_id(id);
+                for oid in 0..subjects.count() {
+                    let want = subjects.with_search_bases(oid, |letters, bases| {
+                        generate_frames(bases.unwrap_or(letters), &table)
+                    });
+                    let (_, frames, of_letters, kept) = subjects
+                        .x_preliminary_frames(oid, &table, 0, pool)
+                        .unwrap()
+                        .unwrap();
+                    assert_same(&frames, &want, &format!("{name} {oid} code {id}"));
+                    assert!(!of_letters && kept.is_none(), "{name} {oid}");
+                }
+            }
+        });
+        ambiguous += (0..subjects.count())
+            .filter(|&oid| subjects.with_search_bases(oid, |_, bases| bases.is_some()))
+            .count();
+        let runs = |store: &PackedNucleotide| store.ambiguity_runs().len();
+        masked += (0..subjects.count())
+            .filter(|&oid| {
+                runs(&stream.read_stage(oid).unwrap()) > runs(&stream.read(oid).unwrap())
+            })
+            .count();
+    }
+    assert!(ambiguous > 0, "a sequence with ambiguity runs");
+    assert!(masked > 0, "a sequence with stored masks");
+}
+
 /// A read of a `-db` stream that fails during the search (`XDbStream::x_failing`) is the
 /// `XReadError` of its subject's frames, preliminary and of the letters read again. A query
 /// batch's failure (`XReadFailure`) keeps the error of the smallest ordinal id whose read
@@ -657,8 +707,8 @@ fn skipped_draws_are_draws() {
     }
 }
 
-/// LOSAT_X_TBXFRAMEPAR: the fills of stored sequences (`bases_into`, the preliminary stage's, and
-/// `letters_to`, the letters') and of records (a copy of the letters) give the pool form the
+/// LOSAT_X_TBXFRAMEPAR: the fills of stored sequences (`bases_into`, the preliminary stage's with
+/// `LOSAT_X_TBXPACKXLATE=0`, and `letters_to`, the letters') and of records (a copy of the letters) give the pool form the
 /// frames of the one pass, with ambiguity runs (stored bases under them arbitrary) and without,
 /// for small windows and `X_FRAME_WINDOW`, on both pools; and so do the views of a `-db` stream's
 /// blocks of every fixture database.

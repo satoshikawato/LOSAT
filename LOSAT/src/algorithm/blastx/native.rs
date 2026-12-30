@@ -379,10 +379,8 @@ fn run_inner(
         options.num_threads,
         &outfmt_bytes,
     )?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
-    options.filtered_empty = database
-        .as_ref()
-        .is_some_and(|database| database.filtered_empty());
+    let runs = app::xinclude_check_for(&choice, args.out.as_deref()).is_ok();
+    options.take_database(database.as_ref(), runs, &settings.matrix_search);
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
     // names' formatters warn without it. A `-db` search asks its database; a `-subject` search
@@ -1531,12 +1529,8 @@ pub(super) fn batch_titles(
         .is_some_and(crate::report::diag_log::Posts::has_text);
     // NCBI's posts of the titles that the batch's Seq-aligns read, in `read_titles`' order.
     let aligned = results.iter().flat_map(|batch| {
-        batch.queries.iter().flat_map(|lists| {
-            lists
-                .iter()
-                .filter(move |list| super::report::reported(list, gapped))
-                .filter_map(|list| u32::try_from(list.oid).ok())
-        })
+        let lists = batch.queries.iter().flatten();
+        lists.filter_map(|list| u32::try_from(list.oid).ok())
     });
     let titles = match titles {
         Ok(titles) => titles,
@@ -1565,6 +1559,13 @@ pub(super) fn batch_titles(
     database
         .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles), &scope)?
         .write(diagnostics, archive)?;
+    // RPSTBLASTN's lists of several volumes are cut below by the number of their Seq-aligns'
+    // subjects (`BatchResults::cut_lists`): those without one leave after the reads of their ids.
+    if database.program == super::args::ProgramName::RPSTBLASTN.refusal {
+        for lists in results.iter_mut().flat_map(|batch| &mut batch.queries) {
+            lists.retain(|list| super::report::reported(list, gapped));
+        }
+    }
     Ok(Some(titles))
 }
 

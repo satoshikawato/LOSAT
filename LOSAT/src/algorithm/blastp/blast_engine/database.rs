@@ -4206,6 +4206,10 @@ impl ListedTitles<'_> {
             for hsp_list in &hit_list.hsplist_array[..count] {
                 let rank = hsp_list.oid as usize;
                 if let Some(subject) = &self.parsed[rank] {
+                    // No report shows a subject without a Seq-align (`seqalign_order`).
+                    if !crate::algorithm::blastp::hsp::list_has_seqalign(hsp_list) {
+                        continue;
+                    }
                     let ordinal = self.listed.ordinals[rank];
                     crate::report::query_bioseq::check(
                         &mut self.seen,

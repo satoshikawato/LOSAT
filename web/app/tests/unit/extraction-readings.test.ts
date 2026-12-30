@@ -53,15 +53,15 @@ describe.skipIf(reactors === undefined)('the letters of a run from one reading o
       return writer.toString();
     });
     texts.push(last(texts.pop()!));
-    const run = await searched(session, { program: 'blastn', query: { text: `>q\n${query}\n` }, subject: await joined(texts), parameters: [] }, { query: [query], subject: letters });
+    const run = await searched(session, { program: 'blastn', query: { text: `>q\n${query}\n` }, subject: await joined(texts), parameters: [] }, letters);
     const open = vi.spyOn(session.data, 'openResidues');
     const seen = await checkExtraction(run);
     const all = letters.map((_, position) => position);
-    expect([...seen.records.subject].sort((a, b) => a - b)).toEqual(all);
-    expect([...seen.records.subject]).not.toEqual(all);
-    expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
-    // For the queries' four files a reading of the one record, and for the subjects' four one of the whole input.
+    expect([...seen.records].sort((a, b) => a - b)).toEqual(all);
+    expect([...seen.records]).not.toEqual(all);
+    expect(seen.strands).toEqual(new Set(['plus', 'minus']));
+    // For each of the three files, one reading of the whole input.
     const readings = open.mock.calls.map(([, reads]) => reads.map(({ records }) => records.map(({ record }) => record)));
-    expect(readings).toEqual([...Array(4).fill([[0]]), ...Array(4).fill([all])]);
+    expect(readings).toEqual(Array(3).fill([all]));
   });
 });

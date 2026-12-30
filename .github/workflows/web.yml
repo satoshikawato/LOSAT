@@ -638,10 +638,10 @@ jobs:
   # One job per browser and shard (until 2026-11 one job ran the three, 31 min): `--project`
   # selects the same tests that the browser ran there and `--shard` a part of them, with the same
   # two workers. Playwright splits a project's tests by count, in order, not by duration. A browser
-  # ran 461 tests on 2026-12-10 and 693 on 2026-12-30, and with two shards each for Chromium and
-  # Firefox and three for WebKit the longest jobs took 26, 32 and 27 min (42 runs of pull requests,
-  # 2026-12-29/30; medians 22, 25 and 22), one of Firefox's reaching the limit below: now three
-  # shards each for Chromium and Firefox, four for WebKit.
+  # had 461 tests on 2026-12-10 and 693 on 2026-12-30, and with two shards each for Chromium and
+  # Firefox and three for WebKit the longest jobs that passed took 26, 32 and 27 min (38 or 39 of
+  # each, 2026-12-29/30; medians 23, 26 and 22), and one more of Firefox's was stopped at the limit
+  # below: now three shards each for Chromium and Firefox, four for WebKit.
   # Each job has Chromium as well (the image holds all three), for the storage tests' Chromium profile
   # (tests/e2e/support/profile.ts).
   browser-engine:
@@ -744,7 +744,7 @@ jobs:
   # jobs of those names): one file runs the walk for nightly.yml, a dispatch and this call. web-walk.yml
   # has no pull_request trigger, so a run of this workflow walks once; a newer run cancels the walk of
   # the one before it (this workflow's concurrency; web-walk.yml's own group does the same). Every
-  # other run skips it. It takes no slot of the limit of pull request runs: so few runs have it.
+  # other run skips it. It takes no slot of the limit of pull request runs, because few runs have it.
   walk:
     needs: [changes]
     if: needs.changes.outputs.walk == 'true'

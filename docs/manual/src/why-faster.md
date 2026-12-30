@@ -222,6 +222,12 @@ On GRCh38, peak memory was 1,021 MiB for BLAST+ and 192 MiB for LOSAT, or 19% (1
 - **Further cases in the v0.2.0 release record.** The [v0.2.0 release record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/release/v0.2.0.md#open-known-differences-at-v020) lists other cases, mostly from development builds, including slow `blastn -db` runs with non-default `-word_size 7` on mixed-length databases. On the pyani genomes at 16 threads in a development build, BLAST+ took 61.4 seconds and LOSAT took 1,235 seconds (20× slower). With its own options in v0.2.0, pyani ran 1.7× faster in [Inside published tools](performance.md#inside-published-tools).
 - **WebAssembly builds.** Running LOSAT in WebAssembly is slower than the native program, as described in [WebAssembly](performance.md#webassembly).
 
+## Could BLAST+ do the same?
+
+Yes, every change on this page could be made in BLAST+ as well. C and C++, the languages of BLAST+, can express each of them. The program was also designed so that parts of it can be replaced. The [BLAST+ paper](https://doi.org/10.1186/1471-2105-10-421) notes that another design can take the place of the lookup table, and that a new module can supply the database sequences without changing the BLAST algorithm code.
+
+Others have used NCBI's BLAST code to build separate tools that give the same results faster: [GPU-BLAST](https://doi.org/10.1093/bioinformatics/btq644) for protein searches and [G-BLASTN](https://doi.org/10.1093/bioinformatics/btu047) for nucleotide searches. Both move part of the work to a graphics processor, while LOSAT uses only the CPU.
+
 ## How we know
 
 Unless noted, numbers compare LOSAT v0.2.0 (`6739af03d`) against BLAST+ 2.17.0 on two Xeon Gold 6338 CPUs with AVX2, with matching output unless stated. Marked development-build numbers come from builds before v0.2.0. The allocator profile for `megablast`'s private memory comes from a build of 25 December 2026, just after v0.2.0. Full inputs and tables appear in the [v0.2.0 benchmark report](https://github.com/satoshikawato/LOSAT/blob/main/benchmarks/v0.2.0/README.md).

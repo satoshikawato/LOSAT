@@ -1959,7 +1959,7 @@ fn reach_ports_give(
 }
 
 // No NCBI counterpart (reviews RV_IMX6 R6-1 and RV_IMX7 R7-1): with scores past the 16-bit lanes'
-// `MAX_M` and the X-drops of a search, a call keeps the `Int4` instance, as dev's did, while its best
+// `MAX_M` and the X-drops of a search, a scalar port keeps the `Int4` instance while its best
 // score stays within `room` (2^31 - 1 less the largest score: `dp_fits_int4`), its rows in runs of
 // at most `room / max_m + 1` where `max_m * min(m, n)` passes `room`: two unrelated random sequences
 // of 40,000 letters at 30000/-30000 (gap costs 90000/60000, X-drop 2,000,000; every row at once), at
@@ -2278,7 +2278,7 @@ fn calls_reading_the_gap_letter_bound_the_x_drop_by_its_mininit() {
 // No NCBI counterpart (review RV_IMX9 R9-1): NCBI's count of extra cells, `x_dropoff / gap_extend +
 // 3`, which the `Int4` instance forms in `Int4`, leaves `Int4` at a gap extension of 1 from an X-drop
 // of 2^31 - 3 on, where the sums' bound of `dp_fits_int4` (`x + max(goe + gap_extend, -low) <=
-// 2^31`, here `x + 2`) still holds. Scores 3000/-1 (X-drops past the vector kernels) and gap costs
+// 2^31`, here `x + 2`) still holds. Scores 3000/-1 (the clamped X-drop is on the 32-bit lanes) and gap costs
 // 0/1: at an X-drop of 2^31 - 4 (a count of 2^31 - 1) the call keeps the `Int4` instance, its walk
 // checked; at 2^31 - 3 and 2^31 - 2 `dp_fits_int4` sends it past that instance, `Int4Checked` sees
 // the count leave `Int4` (NCBI's run is undefined), and each scalar port and dispatch gives the
@@ -2842,8 +2842,8 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
 }
 
 // The two halves' sum (NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3014,4715)
-// up to 2^31 - 2 and past it, for a reward of the scalar port (32766) and one of the vector kernels
-// (2000, whose sum passes `Int4` inside one half too).
+// up to 2^31 - 2 and past it, for the largest reward (32766, on the 32-bit lanes) and one of the
+// other lanes' (2000); both sums pass `Int4` inside one half too.
 #[test]
 fn a_dp_score_past_int4_is_the_mark() {
     use super::*;
@@ -2907,6 +2907,58 @@ fn a_dp_score_past_int4_is_the_mark() {
                     Some(right) => assert_eq!(score, right, "{what}"),
                     None => assert!(past_limit(score), "{what}: {score}"),
                 }
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:423-429,3061-3085
+// The scalar ports' own score of one half up to 2^31 - 2 and past it (`DpScore::score`): the vector
+// kernels take such a call in a search, and the ports run it with `LOSAT_X_DP32=0`, without
+// kernels and past the lanes' X-drops.
+#[test]
+fn a_scalar_ports_score_past_int4_is_the_mark() {
+    use super::*;
+    use crate::core::score_limit::past_limit;
+    let reward = 32_766;
+    let matrix = build_blastna_matrix(reward, -reward);
+    let (go, ge, x) = (3 * reward, 2 * reward, 20 * reward);
+    for (letters, right) in [
+        (65_540, Some(2_147_483_640)),
+        (65_541, None),
+        (70_000, None),
+    ] {
+        let q = test_letters(letters);
+        let mut sc = GapAlignScratch::new();
+        let forward = extend_gapped_one_direction_with_traceback_scalar(
+            &q, &q, reward, -reward, &matrix, go, ge, x, &mut sc,
+        );
+        let reverse = extend_gapped_reverse_with_traceback_scalar(
+            &q, &q, letters, letters, &matrix, go, ge, x, &mut sc,
+        );
+        let packed = blast_align_packed_nucl_scalar(
+            &q,
+            &nt_packed(&q),
+            letters,
+            letters,
+            -1,
+            &matrix,
+            go,
+            ge,
+            x,
+            false,
+            -1,
+            &mut sc,
+        );
+        for (port, ends, score) in [
+            ("forward", (forward.0, forward.1), forward.2),
+            ("reverse", (reverse.0, reverse.1), reverse.2),
+            ("score only", (packed.0, packed.1), packed.2),
+        ] {
+            assert_eq!(ends, (letters, letters), "{port}, {letters} letters");
+            match right {
+                Some(right) => assert_eq!(score, right, "{port}, {letters} letters"),
+                None => assert!(past_limit(score), "{port}, {letters} letters: {score}"),
             }
         }
     }

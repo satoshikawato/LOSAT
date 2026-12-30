@@ -636,7 +636,7 @@ fn letters_at(seq: &[u8], first: isize, last: isize) -> &[u8] {
 /// `-xdrop_gap_final` of about 6 x 10^4 bits or more, dev's `Int4` instance could stop at an
 /// overflowing sum in a debug build, stop at a traceback read outside its rows, write without a
 /// word an alignment read from a byte that its loops did not write, or walk without end). With such
-/// scores and the search's X-drops, a call on long sequences (both of 71,582 letters or more at
+/// scores and the search's X-drops, a scalar port's call on long sequences (both of 71,582 letters or more at
 /// `-reward 30000`) runs its rows in runs of at most 71,582 and keeps the `Int4` instance unless
 /// its best score passes `room`, from where one more matched letter takes the alignment's score
 /// past `Int4` (line RG-XT row bn-score-past-int4). A bound on the call's lengths alone had sent
@@ -645,7 +645,7 @@ fn letters_at(seq: &[u8], first: isize, last: isize) -> &[u8] {
 /// best score came within the largest score of it (over 35,790 matched letters at `-reward 30000`)
 /// to them from its start, its `Int4` rows thrown away (review RV_IMX7 R7-1). With X-drops at which
 /// `MININT` passes, such as `-xdrop_gap 80000 -xdrop_gap_final 80000` at `-reward 30000 -penalty
-/// -30000 -gapopen 90000 -gapextend 60000` (raw 1526195626), a call keeps the `Int4` instance while
+/// -30000 -gapopen 90000 -gapextend 60000` (raw 1526195626), a scalar port's call keeps the `Int4` instance while
 /// the X-drop stays `max(goe + gap_extend, -low)` below 2^31 (and NCBI's count of extra cells in
 /// `Int4`); a bound of `x + max_m < 2^30` alone had sent every such call to `Int4Checked` (15 % to
 /// 19 % more instructions than dev on p4ab row `pxd`, the same output).

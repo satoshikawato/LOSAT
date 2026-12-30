@@ -1296,8 +1296,8 @@ fn large_x_drop_takes_the_wide_lanes() {
 
 // Prebuilt tables with a score above the 16-bit lanes' `MAX_M` (blastn's `-reward` above 2000) take
 // the 32-bit lanes at every X-drop, small ones too: `xdrop_align` answers, `X32_RUNS` counts the
-// call, and the offsets, score, script and cells are the scalar loops'. Rewards up to 32767, the
-// largest that blastn accepts and the tables hold; every row form, both trace layouts.
+// call, and the offsets, score, script and cells are the scalar loops'. Scores up to 32767, the
+// largest that the tables hold (blastn accepts one less); every row form, both trace layouts.
 #[test]
 fn scores_past_the_16_bit_lanes_take_the_wide_lanes() {
     let mut rng = Rng(0x3A84_6B1F_70D2_95CB);
@@ -1364,6 +1364,59 @@ fn scores_past_the_16_bit_lanes_take_the_wide_lanes() {
     }
     if x_kernels_run() && x_dp32() {
         assert!(small_x > 100 && ops_total > 0, "small X-drops {small_x}");
+    }
+    // declined: from an X-drop of 2^30 - 32767 on, one the clamp leaves as it is (`R` is above it)
+    let score = |a: u8, b: u8| match (a, b) {
+        (15, _) | (_, 15) => i32::MIN / 2,
+        _ if a == b => 30_000,
+        _ => -30_000,
+    };
+    let t = build_tables(&score, 16).expect("the tables hold these scores");
+    let scores = Scores::Tables { t: &t, n: 16 };
+    let q: Vec<u8> = (0..150).map(|_| rng.below(4) as u8).collect();
+    let p = Problem {
+        s: q.clone(),
+        q,
+        n: 16,
+        m: (0..256)
+            .map(|i| score((i / 16) as u8, (i % 16) as u8))
+            .collect(),
+    };
+    let rows = row_seq(&p.q, 0, 150);
+    let (go, ge, top_x) = (1 << 28, 1 << 20, (1 << 30) - 1 - MAX_M32);
+    assert!(clamp_bound(&p, 150, 150, go, ge) > 1 << 30);
+    for (x, answered) in [(top_x, true), (top_x + 1, false)] {
+        let cols = col_seq(&p.s, false, 150);
+        let got = xdrop_align(
+            &rows, &cols, &scores, 150, 150, go, ge, x, true, true, &mut sc,
+        );
+        let answered = answered && x_kernels_run() && x_dp32();
+        assert_eq!(got.is_some(), answered, "X-drop {x}");
+        if let Some(got) = got {
+            let expected = reference(&p, 150, 150, go, ge, x, true, false);
+            assert_eq!(
+                (got.a_offset, got.b_offset, got.score, got.fence_hit),
+                (expected.0, expected.1, expected.2, expected.3)
+            );
+            assert_eq!(sc.ops, expected.4);
+        }
+    }
+    // and a -32768 table entry (the gap letter) at an X-drop and gap costs of the 16-bit lanes
+    let mut s = p.s.clone();
+    s[0] = 15;
+    let cols = col_seq(&s, false, 150);
+    let amb = X32_AMB.with(|n| n.get());
+    for tb in [false, true] {
+        let got = xdrop_align(
+            &rows, &cols, &scores, 150, 150, 4000, 2000, 9000, tb, tb, &mut sc,
+        );
+        assert!(
+            got.is_none(),
+            "the scalar port runs a call with a gap letter"
+        );
+    }
+    if x_kernels_run() && x_dp32() {
+        assert_eq!(X32_AMB.with(|n| n.get()) - amb, 2);
     }
     let past = |a: u8, b: u8| if a == b { i16::MAX as i32 + 1 } else { -1 };
     assert!(

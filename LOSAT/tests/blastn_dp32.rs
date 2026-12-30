@@ -18,9 +18,9 @@
 //! supported set of NCBI's), and preliminary and final X-drops of 1e5 bits (raw about 425,000):
 //! the extensions from a seed reach thousands of letters each way, so their clamped X-drop stays
 //! past the 16-bit lanes and both the packed score-only extension and the traceback take the
-//! 32-bit lanes. And the same pair at reward 3000, penalty -3000 and gap costs 9000 / 6000 with
-//! X-drops of 5 bits (raw below 26,700, which the 16-bit lanes hold): there the reward, above
-//! their largest score (2000), is what takes every extension to the 32-bit lanes.
+//! 32-bit lanes. And the same pair at reward 2001, penalty -2001 and gap costs 4002 / 2001 with
+//! X-drops of 5 bits, all of which the 16-bit lanes hold: there the reward, above their largest
+//! score (2000), is what takes every extension to the 32-bit lanes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -103,7 +103,7 @@ fn pair(dir: &TestDir) -> (PathBuf, PathBuf) {
 /// Reward, penalty, gap costs and X-drops of the two searches (the head of this file).
 const SEARCHES: [[&str; 6]; 2] = [
     ["5", "-4", "10", "6", "1e5", "1e5"],
-    ["3000", "-3000", "9000", "6000", "5", "5"],
+    ["2001", "-2001", "4002", "2001", "5", "5"],
 ];
 
 /// One search (`-outfmt 0` on standard output) with the given variables as its only `LOSAT_*`

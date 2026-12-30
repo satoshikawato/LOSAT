@@ -73,9 +73,10 @@ pub(crate) struct DeltaRun {
 /// application's name (`ResolvedBlastpArgs::formatter_app`), `-db`'s name and report (outfmt 7's
 /// `# Database:`, outfmt 5's `<BlastOutput_db>` / `<Statistics_db-*>`, and outfmt 8/9/12's
 /// `Blast Database Title`), deltablast's `-matrix` (positives, middle line, and XML parameters),
-/// its XML search parameters (`-evalue`, gap costs, `-seg` / `-soft_masking`), and whether
-/// `-outfmt 11` skips the domain section (`-num_iterations 1`, `deltablast_app.cpp:360-362`) or
-/// formats it as pairwise (`-num_iterations` other than 1, `deltablast_app.cpp:409-418`).
+/// its XML search parameters (`-evalue`, gap costs, `-seg` / `-soft_masking`,
+/// `-comp_based_stats`), and whether `-outfmt 11` skips the domain section (`-num_iterations 1`,
+/// `deltablast_app.cpp:360-362`) or formats it as pairwise (`-num_iterations` other than 1,
+/// `deltablast_app.cpp:409-418`).
 #[derive(Debug)]
 pub(crate) struct DomainFormatter {
     /// `-db` as NCBI keeps it (`# Database:` in outfmt 7, `<BlastOutput_db>` in outfmt 5).
@@ -94,10 +95,12 @@ pub(crate) struct DomainFormatter {
     pub(crate) gap_extend: i32,
     /// deltablast's `-seg` / `-soft_masking` filter string (outfmt 5 `<Parameters_filter>`).
     pub(crate) filter: Vec<u8>,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:188-201
-    /// deltablast's `-comp_based_stats` (`cbs` in outfmt 13 to 16), not the domain search's own: 2
-    /// and 3 are 1 by then, as the search of the query's PSSM sets it in the options that the
-    /// formatter reads before the domain sections are written (`in_pssm::position_based_mode`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-199
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:544-545
+    /// deltablast's `-comp_based_stats` (`cbs` in outfmt 13 to 16), not the domain search's own.
+    /// 2 and 3 are 1: the search of the query's PSSM, which runs before the domain sections are
+    /// written, resets them in the options that the formatter reads
+    /// (`in_pssm::position_based_mode`).
     pub(crate) cbs: i32,
     /// `true` when `-num_iterations 1`: NCBI writes only the archive for `-outfmt 11` and skips
     /// domain results. `false` when `-num_iterations != 1`: NCBI calls `PrintOneResultSet` on

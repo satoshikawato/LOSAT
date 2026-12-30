@@ -5518,7 +5518,7 @@ pub(crate) fn check(
     {
         return Ok(());
     }
-    // A scope of one batch does not tell one query from several (`Found::Unnumbered`).
+    // The scope of one batch does not tell a find of one query from one of several.
     if !matches!(found, crate::seqid::relation::Found::Query { .. }) {
         seen.note_shown(scopes, run.writers, query);
     }

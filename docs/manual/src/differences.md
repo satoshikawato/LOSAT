@@ -309,6 +309,10 @@ Record: [the decision record on blastdbcmd output that NCBI gets wrong](https://
 
 In `windowmasker` (masking or `-mk_counts`) with text-matched `-ids` or `-exclude_ids` (without `-text_match F`), a line giving an empty id—starting with space/tab, or `>`, `|`, `>|`, `>>`, `>>|` alone or before space/tab—prints `bad id: ...: ignoring`, skips the line and masks (or counts) as NCBI does for the file without it; NCBI prints the error and crashes (exit status 139) without output.
 
+### `blast_formatter`: showing the sequence that was aligned
+
+In `blast_formatter -archive` (and when a `-subject` search writes `-outfmt 11`), NCBI BLAST+ looks sequences up by Seq-id. Where sequences share a Seq-id (query and `-subject`, two `-subject` or two database sequences) or queries are stored only as locations (`-parse_deflines`), NCBI can show another sequence's letters, title, length and identity beside the search's score: for example, 100.000 % (150 letters) where the archive's identity count and the search give 92.000 % (138 letters). LOSAT shows the record with that exact Seq-id (each place's own in `-outfmt 11`), checks the shown sequences against that count where another sequence could stand under that id, and stops with an error before writing the report if the archive lacks the aligned sequence ([What LOSAT refuses](refusals.md#blast_formatter)). Archives with unique Seq-ids match NCBI. If LOSAT stops, run the search again with the wanted `-outfmt`, and give `-parse_deflines` queries unique ids. Record: [approved exception #2577](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2577.md).
+
 ### `blast_formatter`: queries in a set inside the archive's set of queries
 
 On a hand-made `blast_formatter -archive` input with nested query sets whose query masks name no more queries than top-level entries (including unmasked archives), LOSAT formats every query in order in every output format it writes (refusing archives whose masks name more queries than top-level entries); NCBI crashes (exit status 139). Approved exception 41.

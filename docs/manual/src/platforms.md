@@ -13,7 +13,7 @@ LOSAT runs natively on five platforms, as two WebAssembly (WASI) modules, and as
 | macOS x86_64 | `LOSAT-0.2.0-x86_64-apple-darwin.tar.gz` | Supported |
 | WASI serial (`wasm32-wasip1`) | `LOSAT-0.2.0-wasm32-wasip1.tar.gz` | Supported (matches NCBI BLAST+ 2.17.0 on the release test set, apart from LOSAT's version line; the same bytes as Linux x86_64) |
 | WASI threads (`wasm32-wasip1-threads`) | `LOSAT-0.2.0-wasm32-wasip1-threads.tar.gz` | Supported (tested in CI; outside the release's NCBI parity claim) |
-| Web GUI (browser) | not a release file | Preview (outside the release's NCBI parity claim) |
+| LOSAT Web (browser) | [losat.app](https://losat.app) | Supported (tested in CI: the same output as the `losat` command) |
 
 On Linux aarch64, 43 cases were compared with NCBI BLAST+ on that platform, and every other case gives the same bytes as Linux x86_64. Windows and macOS are Supported on the same terms.
 
@@ -74,6 +74,6 @@ Any WASI preview 1 host passing preopened files and `PWD` can run the serial mod
 
 `node:wasi` resolves `..` lexically before opening files, so `makeblastdb -out gone/../db` and `-query gone/../q.fa` succeed when `gone` is missing, whereas native Linux `losat` and NCBI BLAST+ error.
 
-## Web GUI (Preview)
+## LOSAT Web
 
-[LOSAT Web (Browser GUI)](web.md) (`web/app`) runs searches locally in the browser without uploading sequences, reading local BLAST databases in place and refusing remote NCBI options; only when you ask, fetching a sequence by accession sends that accession to NCBI, EBI, UniProt or CNCB, and downloading WindowMasker counts sends the taxonomy ID to NCBI. Status is **Preview**, outside release files and the release's NCBI parity claim ([boundary decision](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-WEB-APP-BOUNDARY.md)). The same engine powers browser [gbdraw](https://github.com/satoshikawato/gbdraw).
+[LOSAT Web (Browser GUI)](web.md) (`web/app`) runs searches locally in the browser without uploading sequences, reading local BLAST databases in place and refusing remote NCBI options; only when you ask, fetching a sequence by accession sends that accession to NCBI, EBI, UniProt or CNCB, and downloading WindowMasker counts sends the taxonomy ID to NCBI. The same engine powers browser [gbdraw](https://github.com/satoshikawato/gbdraw).

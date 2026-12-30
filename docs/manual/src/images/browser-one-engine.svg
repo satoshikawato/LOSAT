@@ -45,8 +45,8 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <path class="n2" d="M658 166h58v4h-58zM658 175h46v4h-46zM658 184h52v4h-52z"/>
 <path class="ns" d="M490 167H513" marker-end="url(#an)"/>
 <path class="ns" d="M622 167H645" marker-end="url(#an)"/>
-<text class="m" x="406" y="219">compiled to WebAssembly, with an adapter</text>
-<text class="m" x="406" y="237">that connects it to the page</text>
+<text class="m" x="406" y="219">compiled to WebAssembly,</text>
+<text class="m" x="406" y="237">a format that browsers can run</text>
 <path class="ls" d="M290 68V89" marker-end="url(#al)"/>
 <path class="ls" d="M470 68V89" marker-end="url(#al)"/>
 

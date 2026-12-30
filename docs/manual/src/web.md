@@ -2,7 +2,7 @@
 
 LOSAT Web runs local sequence searches in your browser on LOSAT's WebAssembly engine (`losat`), following the NCBI Web BLAST layout (Graphic Summary and Descriptions on one page).
 
-> **Status: Preview.** Outside the v0.2.0 CLI NCBI parity claim ([Web GUI boundary decision](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-WEB-APP-BOUNDARY.md)).
+Open it at <https://losat.app>. [How LOSAT runs in a browser](how-browser.md) explains how it works.
 
 ## Key properties
 
@@ -49,4 +49,4 @@ npm run dev -w losat-web
 
 ## See also
 
-- [How LOSAT runs in a browser](how-browser.md), [WebAssembly and Browser](libraries/webassembly.md) (`WasmEngine`), [Platforms and WebAssembly](platforms.md), [gbdraw](https://github.com/satoshikawato/gbdraw)
+- [WebAssembly and Browser](libraries/webassembly.md) (`WasmEngine`), [Platforms and WebAssembly](platforms.md), [gbdraw](https://github.com/satoshikawato/gbdraw)

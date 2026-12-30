@@ -176,8 +176,9 @@
 //! No NCBI counterpart for the pieces, windows and buffers: they choose where the same bytes are
 //! made and change no value NCBI computes.
 
+use std::borrow::Cow;
 use std::io;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use crate::algorithm::common::tabular::SubjectId;
 use crate::api::local_blast::FormatProbe;
@@ -291,11 +292,11 @@ pub(crate) fn write_output<W: ReportWrite>(
     pool: Option<&SearchPool<'_>>,
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut W,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[SubjectId],
     loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
     epilog: Option<usize>,
@@ -654,7 +655,7 @@ trait RowParts {
 
 /// The default fields' rows (`write_on_pool`): the query's and the subject's tabular ids.
 struct RowIds<'a> {
-    query_ids: &'a [Arc<[u8]>],
+    query_ids: &'a [&'a [u8]],
     subject_ids: &'a [SubjectId],
 }
 
@@ -696,7 +697,7 @@ struct Pieces<'a, P> {
     /// The bytes of a query's header lines besides its title (0 for a report without them),
     /// which the piece in which the query begins counts with the title, of `titles`.
     header_bytes: usize,
-    titles: &'a [Arc<[u8]>],
+    titles: &'a [Cow<'a, [u8]>],
     row: RowBytes,
     piece_bytes: usize,
     /// Whether the report has warnings, which each query's start posts (`Post::Query`).
@@ -712,7 +713,7 @@ impl<'a, P: RowParts> Pieces<'a, P> {
         hit_lists: &'a [Option<BlastnHitList>],
         parts: P,
         header_bytes: usize,
-        titles: &'a [Arc<[u8]>],
+        titles: &'a [Cow<'a, [u8]>],
         row: RowBytes,
         piece_bytes: usize,
         warns: bool,
@@ -1060,10 +1061,10 @@ fn write_on_pool<W: ReportWrite>(
     cut: Cut,
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut W,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[SubjectId],
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
     epilog: Option<usize>,
@@ -1387,6 +1388,23 @@ fn write_lines_on_pool(
         }
     }
     lines.write_epilog(writer, warnings)
+}
+
+/// Drops the final hit lists of a call's reports, whose last reader was the call's last format, on
+/// `pool` (from `pool`; else on the calling thread): the lists of a batch of many queries are many
+/// small blocks, which one thread freed while the pool's others waited. No NCBI counterpart: it
+/// frees memory only (`BlastHSPResults` is freed on NCBI's one thread).
+pub(crate) fn drop_lists(pool: Option<&SearchPool<'_>>, hit_lists: Vec<Option<BlastnHitList>>) {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if let Some(pool) = pool {
+        pool.install(|| hit_lists.into_par_iter().for_each(drop));
+        return;
+    }
+    let _ = pool;
+    drop(hit_lists);
 }
 
 /// `f` of every item of `items` (pieces, queries, subjects), in order, on `pool`.

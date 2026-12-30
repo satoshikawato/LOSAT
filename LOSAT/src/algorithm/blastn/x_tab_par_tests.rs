@@ -3,6 +3,7 @@ use super::*;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::tabular::TabularKind;
 use std::io::Write;
+use std::sync::Arc;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
 struct Rng(u64);
@@ -95,11 +96,24 @@ fn ids(prefix: &str, n: usize) -> Vec<Arc<[u8]>> {
         .collect()
 }
 
+/// `ids` as the reports take the queries' ids, borrowed (of a few names, kept to the process's end).
+fn query_ids(prefix: &str, n: usize) -> Vec<&'static [u8]> {
+    let leaked = |i| &*Box::leak(format!("{prefix}{i}").into_bytes().into_boxed_slice());
+    (0..n).map(leaked).collect()
+}
+
+/// `ids` as the reports take the queries' titles.
+fn query_titles(prefix: &str, n: usize) -> Vec<Cow<'static, [u8]>> {
+    (0..n)
+        .map(|i| Cow::Owned(format!("{prefix}{i}").into_bytes()))
+        .collect()
+}
+
 struct Case {
     hit_lists: Vec<Option<BlastnHitList>>,
-    query_ids: Vec<Arc<[u8]>>,
+    query_ids: Vec<&'static [u8]>,
     subject_ids: Vec<crate::algorithm::common::tabular::SubjectId>,
-    query_titles: Vec<Arc<[u8]>>,
+    query_titles: Vec<Cow<'static, [u8]>>,
     unsearched: Vec<bool>,
     warnings: Vec<crate::report::diag_log::Posts>,
     /// The reads of subjects that write texts, by query (`QueryWarnings::with_subject_reads`).
@@ -110,9 +124,9 @@ struct Case {
 fn case(rng: &mut Rng, queries: usize, max_rows: u64) -> Case {
     Case {
         hit_lists: hit_lists(rng, queries, max_rows),
-        query_ids: ids("query_", queries),
+        query_ids: query_ids("query_", queries),
         subject_ids: ids("lcl|subject_", 3).into_iter().map(Some).collect(),
-        query_titles: ids("query title ", queries),
+        query_titles: query_titles("query title ", queries),
         unsearched: (0..queries).map(|_| rng.below(9) == 0).collect(),
         warnings: (0..queries)
             .map(|q| {
@@ -758,8 +772,8 @@ fn inside_hsp(
 /// The records, hit lists and warnings of a field-list report (`field_run`).
 struct FieldCase {
     queries: Vec<FastaRecord>,
-    query_ids: Vec<Arc<[u8]>>,
-    query_titles: Vec<Arc<[u8]>>,
+    query_ids: Vec<&'static [u8]>,
+    query_titles: Vec<Cow<'static, [u8]>>,
     query_lengths: Vec<usize>,
     subjects: Vec<FastaRecord>,
     subject_ids: Vec<SubjectId>,
@@ -851,8 +865,8 @@ fn field_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
     decodes.insert(1, title_posts("D1"));
     decodes.insert(2, title_posts("D2"));
     FieldCase {
-        query_ids: ids("Query_", queries),
-        query_titles: ids("Query_ query ", queries),
+        query_ids: query_ids("Query_", queries),
+        query_titles: query_titles("Query_ query ", queries),
         query_lengths,
         queries: query_records,
         subject_ids: ids("s", 3).into_iter().map(Some).collect(),
@@ -1824,7 +1838,7 @@ fn a_default_rows_writes_are_in_its_reservation() {
         ..hsp(rng, q_idx, s_idx)
     };
     let config = OutputConfig::ncbi_compat();
-    let query_ids = ids("query_", 2);
+    let query_ids = query_ids("query_", 2);
     let subject_ids: Vec<SubjectId> = ids("lcl|subject_", 2).into_iter().map(Some).collect();
     let mut hsp_index = 0;
     let mut row_ends = |hsp: &BlastnHsp| {
@@ -1895,9 +1909,9 @@ fn a_default_rows_writes_are_in_its_reservation() {
         .collect();
     let case = Case {
         hit_lists,
-        query_ids: ids("query_", 2),
+        query_ids: query_ids("query_", 2),
         subject_ids: ids("lcl|subject_", 2).into_iter().map(Some).collect(),
-        query_titles: ids("query title ", 2),
+        query_titles: query_titles("query title ", 2),
         unsearched: vec![false; 2],
         warnings: (0..2)
             .map(|_| crate::report::diag_log::Posts::new())

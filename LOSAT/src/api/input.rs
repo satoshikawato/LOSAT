@@ -1126,7 +1126,7 @@ impl<'a> Inputs<'a> {
     /// whole result.
     ///
     /// The signal stays set: a search that starts with it is not run, and a new search takes a new
-    /// signal. The [`Search`](super::Search) can be used again.
+    /// signal. The [`Search`] can be used again.
     pub fn stop(self, signal: &'a crate::utils::stop::StopSignal) -> Self {
         Self {
             stop: Some(signal),

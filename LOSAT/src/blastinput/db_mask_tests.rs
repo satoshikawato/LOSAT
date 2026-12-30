@@ -1690,6 +1690,14 @@ fn past_chunk(frame: Option<i8>, left: i64, right: i64, end: i64) -> Option<Past
     })
 }
 
+/// `past` of a range that starts before the second chunk of its sequence, at 4,999,900.
+fn before_chunk(left: i64, right: i64) -> Option<PastScan> {
+    past(None, left, right).map(|range| PastScan {
+        past_chunk: Some(ChunkSide::Start(4_999_900)),
+        ..range
+    })
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:289-307
 // A range of a cut sequence that is not its chunk's last and ends past the chunk: refused, also
 // where every mask lies inside the sequence (the index's length alone does not decide it).
@@ -1706,6 +1714,16 @@ fn first_past_scan_refuses_a_blastn_range_that_ends_past_its_chunk() {
         assert_eq!(
             searched_exact(&[(5_100_000, 4_000_000)], 6_200_000, scan),
             past_chunk(None, 0, 5_100_000, 5_000_000)
+        );
+        // Ranges [0, 6000000), [5900000, 5100000), [4000000, L): the first chunk has the first
+        // alone, cut to its end, and the last one starts before the second chunk.
+        assert_eq!(
+            searched_exact(
+                &[(6_000_000, 5_900_000), (5_100_000, 4_000_000)],
+                6_200_000,
+                scan
+            ),
+            before_chunk(4_000_000, 6_200_000)
         );
         // A range that ends in its chunk, and the same masks in a sequence of one chunk.
         assert_eq!(
@@ -1733,29 +1751,31 @@ fn first_past_scan_refuses_a_blastn_range_that_ends_past_its_chunk() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:289-307
 // NCBI raises only the first range of a chunk to the chunk's start: a later one that starts before
-// it, of at least a word, is refused for BLASTN with `-db_soft_mask` (the index's length alone does
-// not decide it).
+// it, of at least a word, is refused with `-db_soft_mask` but in the translated programs, which
+// scan it (the index's length alone does not decide it).
 #[test]
-fn first_past_scan_refuses_a_blastn_range_that_starts_before_its_chunk() {
+fn first_past_scan_refuses_a_range_that_starts_before_its_chunk() {
     const LETTERS: usize = 6_200_000;
-    let start = |left, right| {
-        past(None, left, right).map(|range| PastScan {
-            past_chunk: Some(ChunkSide::Start(4_999_900)),
-            ..range
-        })
-    };
-    for window in [0, 40] {
-        let scan = HardScan::Nucleotide {
+    let scans = [0, 40].into_iter().flat_map(|window| {
+        let nucleotide = HardScan::Nucleotide {
             scanned_word: 11,
             lead: 0,
             ungapped: false,
             window,
         };
+        let protein = HardScan::Protein {
+            word: 3,
+            window,
+            zero_words: false,
+        };
+        [(nucleotide, 11), (protein, 3)]
+    });
+    for (scan, word) in scans {
         // Ranges [0, 5500000), [5600000, 2000000), [2100000, L): the second chunk takes all three.
         let masks = [(5_500_000, 5_600_000), (2_000_000, 2_100_000)];
         assert_eq!(
             searched_exact(&masks, LETTERS, scan),
-            start(2_100_000, 6_200_000)
+            before_chunk(2_100_000, 6_200_000)
         );
         // The same masks in order, and in a sequence of one chunk.
         assert_eq!(searched_exact(&[masks[1], masks[0]], LETTERS, scan), None);
@@ -1767,34 +1787,45 @@ fn first_past_scan_refuses_a_blastn_range_that_starts_before_its_chunk() {
             ),
             None
         );
-        // At the chunk's start, one letter before it, and a range before it that is shorter than
-        // a word (10 letters) or holds one (11).
+        // Out of order too, but the range that starts before the second chunk is its first.
+        assert_eq!(
+            searched_exact(
+                &[(3_000_000, 3_000_100), (1_000_000, 1_000_100)],
+                LETTERS,
+                scan
+            ),
+            None
+        );
+        // At the chunk's start, one letter before it, and a range before it that is one letter
+        // shorter than a word or holds one.
         let ending = |end| [(5_500_000, 5_600_000), (4_000_000, end)];
         assert_eq!(searched_exact(&ending(4_999_900), LETTERS, scan), None);
         assert_eq!(
             searched_exact(&ending(4_999_899), LETTERS, scan),
-            start(4_999_899, 6_200_000)
+            before_chunk(4_999_899, 6_200_000)
         );
-        let short = |letters| {
+        let short = |letters: u32| {
             [
                 (5_500_000, 5_600_000),
                 (2_000_000, 2_100_000),
                 (2_100_000 + letters, 5_700_000),
             ]
         };
-        assert_eq!(searched_exact(&short(10), LETTERS, scan), None);
+        assert_eq!(searched_exact(&short(word - 1), LETTERS, scan), None);
         assert_eq!(
-            searched_exact(&short(11), LETTERS, scan),
-            start(2_100_000, 2_100_011)
+            searched_exact(&short(word), LETTERS, scan),
+            before_chunk(2_100_000, 2_100_000 + i64::from(word))
         );
-        // The hard ranges are no chunk's list, and the protein programs scan such a range.
+        // The hard ranges are no chunk's list.
         assert_eq!(first_past_scan(&masks, LETTERS, scan, false), None);
-        let protein = HardScan::Protein {
+        // A frame of the same length and its masks.
+        let translated = HardScan::Translated {
             word: 3,
-            window,
+            window: 40,
             zero_words: false,
         };
-        assert_eq!(searched_exact(&masks, LETTERS, protein), None);
+        let bases = masks.map(|(start, end)| (3 * start, 3 * end));
+        assert_eq!(searched_exact(&bases, 3 * LETTERS, translated), None);
     }
 }
 

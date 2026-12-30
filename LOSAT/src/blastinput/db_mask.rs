@@ -525,11 +525,12 @@ impl ResolvedMask {
     /// `WordPastEnd`, in the text of [`ResolvedMask::mask_refusal`]. NCBI reads outside the
     /// sequence's own data there: in BLASTN and the protein programs another sequence's letters or
     /// unmapped memory, in the translated programs another reading frame's letters or memory outside
-    /// the translation. A range that ends past its chunk (`ChunkSide::End`) reads the
+    /// the translation. Just past the right limit TBLASTX's NCBI output can be deterministic; it is
+    /// refused as `WordPastEnd` is. A range that ends past its chunk (`ChunkSide::End`) reads the
     /// sequence's own letters, but NCBI's gapped stage then starts past the chunk's end, where it
-    /// gives rows or crashes. One that starts before its chunk (`ChunkSide::Start`, BLASTN) does
-    /// too, at negative offsets of the chunk, which LOSAT's scan does not have. Just past the right limit TBLASTX's NCBI output can be
-    /// deterministic; it is refused as `WordPastEnd` is.
+    /// gives rows or crashes. A range that starts before its chunk (`ChunkSide::Start`) reads the
+    /// sequence's own letters too, and NCBI gives its rows; the scans of LOSAT's BLASTN, BLASTP and
+    /// BLASTX would leave letters out there.
     fn past_scan_refusal(
         &self,
         oid: u32,
@@ -999,11 +1000,11 @@ const ALL_READABLE: (i64, i64) = (i64::MIN, i64::MAX);
 /// scanned but holds no word once clipped, with a later range that does, is refused too: LOSAT's
 /// scan, which tests the clipped range, would leave the later one out. So is a scanned range that
 /// ends past its chunk's end inside the sequence (`ChunkSide::End`): NCBI cuts only the last
-/// range of a chunk, and an inverted mask puts another one's end past it. BLASTN's scan refuses the
-/// other side too (`ChunkSide::Start`): NCBI raises only the first range of a chunk to its start,
-/// and with masks out of the order of their start a later one can start before the chunk, where
-/// NCBI scans the letters at negative offsets of the chunk. The translated programs scan them
-/// (`common::translated_chunks::scan_lead`).
+/// range of a chunk, and an inverted mask puts another one's end past it. In BLASTN, BLASTP and
+/// BLASTX so is one that starts before its chunk (`ChunkSide::Start`): NCBI raises only the first
+/// range of a chunk to its start, and with masks out of the order of their start a later one can
+/// start before the chunk, where NCBI scans the letters at negative offsets of the chunk. TBLASTN
+/// and TBLASTX scan them (`common::translated_chunks::scan_lead`).
 pub(crate) fn first_past_scan(
     masks: &[(u32, u32)],
     length: usize,
@@ -1076,7 +1077,7 @@ pub(crate) fn first_past_scan(
                     } else if index > 0
                         && chunk.offset > 0
                         && left < chunk.offset as i64
-                        && matches!(scan, HardScan::Nucleotide { .. })
+                        && !matches!(scan, HardScan::Translated { .. })
                     {
                         ChunkSide::Start(chunk.offset as i64)
                     } else {

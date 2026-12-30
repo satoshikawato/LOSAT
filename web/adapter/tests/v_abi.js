@@ -886,7 +886,7 @@ let phiOccurrencesUntabled = 0;
 // occurrence's table has its row, and Max Score and E value of the objects of each occurrence are those of that occurrence's
 // table in outfmt 0 (`out0`, the run's stream 0, which the case compares with the CLI's), `Score (Bits)` and `E Value`, row by
 // row: the k-th table with rows of the reports' first rounds is the k-th occurrence with subjects of a query whose first
-// occurrence has subjects, its rows the first `-num_descriptions` of the occurrence's objects. A query whose first occurrence
+// occurrence has subjects, its rows the first `-num_descriptions` rows, each of one object or of the objects of one `joined` list. A query whose first occurrence
 // has none has `No hits found` there and no table, whatever its other occurrences found (NCBI's blast_format.cpp:2110-2116,
 // LOSAT's `write_phi_round_report`), so its occurrences' objects have no rows in outfmt 0 to compare. Not compared under
 // -html, without outfmt 0, or where outfmt 0 is another search than outfmt 6 (abi_v2.md §7: its hit list can be another).

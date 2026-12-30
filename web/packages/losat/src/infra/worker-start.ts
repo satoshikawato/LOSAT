@@ -6,11 +6,13 @@ import { Places } from './reactor/places.js';
 const turn = new Places(1);
 
 /**
- * Milliseconds from the making of a worker in which its script has to run: the limit of an engine file's request, as what can
- * take long here is one request too, of a script of at most 40 kB. No browser gave up such a request without an answer within
- * 5 minutes. A busy page does not come near it: its starts took up to 0.5 s. The end of a worker does not end its script's
- * request (measured 2026-12-30): Chromium and Firefox then hold the request of the next such worker back for 20 s, which this
- * limit lets pass; WebKit gives the next one the same request, so none starts before that ends or the page is loaded again.
+ * Milliseconds from the making of a worker in which its script has to run: one request, of a script of about 33 kB at most as
+ * the site sends it. A page cannot see how much of the script came, so this is the time for all of it, not that of a silence as
+ * in download.ts: a script that comes at less than about 1 kB/s is given up too. No browser gave up such a request without an
+ * answer within 5 minutes. A busy page does not come near it: its starts took up to 0.5 s. The end of a worker does not end
+ * its script's request (measured 2026-12-30): Chromium and Firefox then hold the request of the next such worker back for
+ * 20 s, which this limit lets pass; WebKit gives the next one the same request, so none starts before that ends or the page is
+ * loaded again.
  */
 const START_LIMIT_MS = DOWNLOAD_STALL_MS;
 
@@ -20,6 +22,26 @@ export class WorkerStartTimeout extends Error {
     super(`its script did not run within ${START_LIMIT_MS / 1000} seconds`);
     this.name = 'WorkerStartTimeout';
   }
+}
+
+/** A limit that ends later than this after its time was not counted by a page that ran (limitStart). */
+const STOOD_STILL_MS = 100;
+
+/**
+ * Calls `late` once if the function that it returns is not called within `limitMs`: for a worker made now, whose maker
+ * calls that function when the worker's script runs, or when the worker ends before.
+ *
+ * Where the page stood still meanwhile (a browser stopped by the system, a computer that slept), its script may be there with
+ * its message still to be taken: the time then counts again from the start.
+ */
+export function limitStart(late: () => void, limitMs: number = START_LIMIT_MS): () => void {
+  let limit: ReturnType<typeof setTimeout>;
+  const count = (): void => {
+    const begun = performance.now();
+    limit = setTimeout(() => (performance.now() - begun > limitMs + STOOD_STILL_MS ? count() : late()), limitMs);
+  };
+  count();
+  return () => clearTimeout(limit);
 }
 
 /**
@@ -41,9 +63,9 @@ export async function startInTurn<T>(start: (started: () => void, over: AbortSig
   const over = new AbortController();
   const stopped = (): void => over.abort(stop!.reason);
   stop?.addEventListener('abort', stopped);
-  const limit = setTimeout(() => over.abort(new WorkerStartTimeout()), START_LIMIT_MS);
+  const inTime = limitStart(() => over.abort(new WorkerStartTimeout()));
   const started = (): void => {
-    clearTimeout(limit);
+    inTime();
     stop?.removeEventListener('abort', stopped);
     leave();
   };

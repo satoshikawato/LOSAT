@@ -70,7 +70,7 @@ interface RpcUnread {
   readonly unread: true;
 }
 
-/** The client's pending calls, after a message that one of the sides could not read. */
+/** The client's pending calls, after a message that one of the sides could not read; none of them, the first message of a client with a limit (RpcLife.limitStart). */
 interface RpcCheck {
   readonly check: readonly number[];
 }
@@ -207,8 +207,14 @@ export function serveRpc<T extends object>(
 
 /** How a client learns that its worker could not start or has ended (rpcClient). */
 export interface RpcLife {
-  /** The error of every call once the endpoint reported an error before its first answer: a worker that could not start. */
+  /** The error of every call once the endpoint reported an error before its first message, or gave none in time (`limitStart`): a worker that could not start. */
   readonly notStarted?: (detail: string) => Error;
+  /**
+   * Limits the time to the endpoint's first message (`limitStart` of the package): the client asks for one at once, and one
+   * that does not come in time is a worker that could not start. A request for its script that gets no answer gives no
+   * error event, and every call waited for good.
+   */
+  readonly limitStart?: (late: () => void) => () => void;
   /**
    * Settles once the worker has ended without an error event (line WQA's sweep, D2, 2026-11-19): every pending and later
    * call then rejects with its error, where they waited for good.
@@ -220,8 +226,8 @@ export interface RpcLife {
 
 /**
  * Returns an object whose `methods` call the served object behind `endpoint`. If the
- * endpoint reports an error before its first answer (a worker that failed to start), or
- * `life.ended` settles, every pending and later call rejects with that error.
+ * endpoint reports an error before its first answer, or gives none in time (a worker that
+ * failed to start), or `life.ended` settles, every pending and later call rejects with that error.
  */
 export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: readonly Methods<T>[], life: RpcLife = {}): T {
   let nextId = 0;
@@ -231,7 +237,14 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
     { resolve(value: unknown): void; reject(error: Error): void; readonly update?: (...values: unknown[]) => void }
   >();
   let answered = false;
+  let inTime: (() => void) | undefined;
+  const heard = () => {
+    answered = true;
+    inTime?.();
+  };
+  const notStarted = (detail: string) => end(life.notStarted?.(detail) ?? new Error(`the worker stopped${detail ? `: ${detail}` : ''}`));
   const end = (error: Error) => {
+    inTime?.();
     if (broken !== undefined) return;
     broken = error;
     for (const call of pending.values()) call.reject(error);
@@ -251,7 +264,7 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
     endpoint.postMessage(message, []);
   };
   const unread = () => {
-    answered = true;
+    heard();
     unreadInRow++;
     check();
   };
@@ -266,7 +279,7 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
       unread();
       return;
     }
-    answered = true;
+    heard();
     unreadInRow = 0;
     if ('lost' in response) {
       for (const id of response.lost) {
@@ -295,11 +308,16 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
     // An error before the first answer means the worker failed to start. Later errors are
     // uncaught exceptions of a running worker; the served calls report their own errors.
     if (answered) return;
-    const detail = (event as ErrorEvent).message ?? '';
-    end(life.notStarted?.(detail) ?? new Error(`the worker stopped${detail ? `: ${detail}` : ''}`));
+    notStarted((event as ErrorEvent).message ?? '');
   });
   void life.ended?.then(end);
   endpoint.start?.();
+  if (life.limitStart !== undefined) {
+    inTime = life.limitStart(() => notStarted('its script did not run in time'));
+    // Answered whatever the served object does (RpcLost), so the worker's first message does not wait for a call.
+    const first: RpcCheck = { check: [] };
+    endpoint.postMessage(first, []);
+  }
   const client: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
   for (const method of methods) {
     client[method] = (...args) =>

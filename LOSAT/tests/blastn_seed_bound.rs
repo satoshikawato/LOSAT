@@ -468,7 +468,7 @@ fn database_sequences_scanned_a_second_time_give_the_same_search() {
     let db = make_database(&write_file("history_db.fa", &text), "history_db");
     let target = ("-db", db.as_path());
     let args = ["-task", "blastn-short", "-evalue", "10"];
-    check_on(queries(), target, &args, &[4], By::Batch);
+    check_on(queries(), target, &args, &[4], By::Both);
 
     let one_thread = blastn(queries(), target, &args, 1, &[TIMING]);
     let extended = calls(&one_thread.1, "ungapped_extend");

@@ -5518,7 +5518,8 @@ pub(crate) fn check(
     {
         return Ok(());
     }
-    if matches!(found, crate::seqid::relation::Found::Several { .. }) {
+    // A scope of one batch does not tell one query from several (`Found::Unnumbered`).
+    if !matches!(found, crate::seqid::relation::Found::Query { .. }) {
         seen.note_shown(scopes, run.writers, query);
     }
     // The first lookup of the sequence in the run (`FirstReports`, by that Seq-align id: a

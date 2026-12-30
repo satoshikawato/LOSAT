@@ -1,0 +1,162 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/ppn/sn_recbound.fna).
+           2 sequences; 540 total letters
+
+
+
+Query= KCW99999 ppn recbound 1
+
+Length=410
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW99999 ppn recbound 1                                               333     8e-96
+
+
+>KCW99999 ppn recbound 1
+Length=410
+
+ Score = 333 bits (180),  Expect = 8e-96
+ Identities = 66/180 (37%), Gaps = 0/180 (0%)
+ Strand=Plus/Plus
+
+Query  231  GTTACTTCTTATGCTTCTAAAATTTGTGGTTCTAAACCGACTCGTGAAATTCATACTGAT  290
+            | |  |  |  | || || ||  |  |  | ||||||       |    |   ||     
+Sbjct  1    GCTGATGTTACTTCTGCTGAACATAATACTGCTAAACGTGAAGCTCTGCTGGGTATGTGG  60
+
+Query  291  TATATTGAAAAAGATTGTCATTATATGGCTCGTGAACATGGTATGGGTTATCCGTGGGAT  350
+             | ||    ||     ||||| |       |       |  |   | | ||      || 
+Sbjct  61   CAAATGTCTAATCTGCGTCATGAACATTGGCTGACTGGTACTCGTGATAATTTTCATGAA  120
+
+Query  351  AATGGTCAAAATTCTATTTGGGAAGCTGCTGGTCGTTGGCCGTGTTGTGATGCTCATTgg  410
+            ||        || | ||||       |   | |  |        ||| |||| |  |   
+Sbjct  121  AAACTGATGGATCCGATTTCTATTCATTGGGATACTACTTATGATTGGGATGTTGGTGAT  180
+
+
+ Score = 333 bits (180),  Expect = 8e-96
+ Identities = 46/180 (26%), Gaps = 0/180 (0%)
+ Strand=Plus/Plus
+
+Query  1    GCTGATGTTACTTCTGCTGAACATAATACTGCTAAACGTGAAGCTCTGCTGGGTATGTGG  60
+                || |   |     |  | |||    |    |     |        ||    |    
+Sbjct  181  ATATATATATATATATATATATATATATATATATATATATATATATATATGTTACTTCTT  240
+
+Query  61   CAAATGTCTAATCTGCGTCATGAACATTGGCTGACTGGTACTCGTGATAATTTTCATGAA  120
+                |    ||  |      |  | |  | ||                | | |     ||
+Sbjct  241  ATGCTTCTAAAATTTGTGGTTCTAAACCGACTCGTGAAATTCATACTGATTATATTGAAA  300
+
+Query  121  AAACTGATGGATCCGATTTCTATTCATTGGGATACTACTTATGATTGGGATGTTGGTGat  180
+            ||  |  |   |          |  |   ||       |     | ||    | |   | 
+Sbjct  301  AAGATTGTCATTATATGGCTCGTGAACATGGTATGGGTTATCCGTGGGATAATGGTCAAA  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 206682
+
+
+Query= KCW99999 ppn recbound 1
+
+Length=410
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW99999 ppn recbound 1                                               333     4e-96
+
+
+>KCW99999 ppn recbound 1
+Length=410
+
+ Score = 333 bits (180),  Expect = 4e-96
+ Identities = 46/180 (26%), Gaps = 0/180 (0%)
+ Strand=Plus/Plus
+
+Query  1    GCTGATGTTACTTCTGCTGAACATAATACTGCTAAACGTGAAGCTCTGCTGGGTATGTGG  60
+                || |   |     |  | |||    |    |     |        ||    |    
+Sbjct  181  ATATATATATATATATATATATATATATATATATATATATATATATATATGTTACTTCTT  240
+
+Query  61   CAAATGTCTAATCTGCGTCATGAACATTGGCTGACTGGTACTCGTGATAATTTTCATGAA  120
+                |    ||  |      |  | |  | ||                | | |     ||
+Sbjct  241  ATGCTTCTAAAATTTGTGGTTCTAAACCGACTCGTGAAATTCATACTGATTATATTGAAA  300
+
+Query  121  AAACTGATGGATCCGATTTCTATTCATTGGGATACTACTTATGATTGGGATGTTGGTGAT  180
+            ||  |  |   |          |  |   ||       |     | ||    | |   | 
+Sbjct  301  AAGATTGTCATTATATGGCTCGTGAACATGGTATGGGTTATCCGTGGGATAATGGTCAAA  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 88400
+
+
+Query= m ppn recbound 3
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW99999 ppn recbound 1                                               333     7e-96
+
+
+>KCW99999 ppn recbound 1
+Length=410
+
+ Score = 333 bits (180),  Expect = 7e-96
+ Identities = 46/180 (26%), Gaps = 0/180 (0%)
+ Strand=Plus/Plus
+
+Query  1    GCTGATGTTACTTCTGCTGAACATAATACTGCTAAACGTGAAGCTCTGCTGGGTATGTGG  60
+                || |   |     |  | |||    |    |     |        ||    |    
+Sbjct  181  ATATATATATATATATATATATATATATATATATATATATATATATATATGTTACTTCTT  240
+
+Query  61   CAAATGTCTAATCTGCGTCATGAACATTGGCTGACTGGTACTCGTGATAATTTTCATGAA  120
+                |    ||  |      |  | |  | ||                | | |     ||
+Sbjct  241  ATGCTTCTAAAATTTGTGGTTCTAAACCGACTCGTGAAATTCATACTGATTATATTGAAA  300
+
+Query  121  AAACTGATGGATCCGATTTCTATTCATTGGGATACTACTTATGATTGGGATGTTGGTGAT  180
+            ||  |  |   |          |  |   ||       |     | ||    | |   | 
+Sbjct  301  AAGATTGTCATTATATGGCTCGTGAACATGGTATGGGTTATCCGTGGGATAATGGTCAAA  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 180782
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/ppn/sn_recbound.fna).
+    Posted date:  Unknown
+  Number of letters in database: 540
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

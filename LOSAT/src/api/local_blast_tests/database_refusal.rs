@@ -11,7 +11,8 @@
 use super::blastp::drawn_protein;
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_refused_beside_outfmt_5,
-    search_refusing, temp_path, TempFasta,
+    assert_rows_show_their_records, fasta_own_records, search_refusing, temp_path, OwnRecord,
+    TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -420,6 +421,28 @@ const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
     pad: (b'X', 0),
 };
 
+/// TBLASTX's rows and outfmt 5 of the search `argv` of two queries, a hit of the one database
+/// sequence `id` (`DisplayIdSearch::judged_with`) and a later batch's query `later` that has its id,
+/// show that sequence with its own title and letters, and the later query with its own name and
+/// length.
+fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
+    let own = OwnRecord::new(&format!("{id} database sequence"), &drawn(true, 11));
+    assert_rows_show_their_records(argv, &[own], &[id]);
+    let (result, sinks, _) = search_refusing(argv, &[("5", false)]);
+    assert_eq!(result, Ok(()), "outfmt 5 alone");
+    let xml = String::from_utf8_lossy(&sinks[0]);
+    let values = |tag: &str| -> Vec<&str> {
+        xml.lines()
+            .filter_map(|line| line.trim().strip_prefix(&format!("<{tag}>")))
+            .map(|line| line.split('<').next().unwrap_or_default())
+            .collect()
+    };
+    assert_eq!(values("Hit_def"), ["database sequence"], "{id}");
+    assert_eq!(values("Hit_len"), ["360"], "{id}");
+    assert_eq!(values("Iteration_query-def")[1..], ["later"], "{id}");
+    assert_eq!(values("Iteration_query-len")[1..], ["360"], "{id}");
+}
+
 // A database sequence whose Seq-align id, its one id, is the id of a query of a later query batch
 // than the one that reports it, read with `-parse_deflines` (by the id itself, `lcl|qz`, or by an id
 // that NCBI BLAST+'s scope takes first, `pir|KCPIR7|`, where the reporting batch's query
@@ -433,7 +456,9 @@ const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
 // format as its run alone (line RG item X7-2h, review RV2H-1 B2-1, F3i). Psiblast reads one query
 // a batch, and searches outfmt 0 and 6 apart from outfmt 5 (`api::run::search_groups`): its other
 // formats here are 15 and 16, whose reports keep one batch's scope; where its reporting query is
-// found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well.
+// found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well. TBLASTX looks no
+// sequence up by its id: every format writes the database sequence itself, and the later query is
+// searched and written as itself (`assert_seq_align_id_shown_as_itself`).
 #[test]
 fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     for search in DISPLAY_ID_SEARCHES.iter().chain([&PSIBLAST]) {
@@ -447,10 +472,14 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
             &[("lcl|qh", true, true), ("lcl|qz later", false, false)],
             &["-parse_deflines"],
             |argv| {
+                let xml = ("5", search.program != "tblastx");
                 for other in others {
-                    for formats in [[(other, false), ("5", true)], [("5", true), (other, false)]] {
+                    for formats in [[(other, false), xml], [xml, (other, false)]] {
                         assert_formats_as_alone(argv, &formats);
                     }
+                }
+                if search.program == "tblastx" {
+                    assert_seq_align_id_shown_as_itself(argv, "lcl|qz");
                 }
             },
         );
@@ -463,12 +492,16 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
             &["-parse_deflines"],
             |argv| {
                 let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
-                assert!(refuses("5"), "outfmt 5 alone");
+                let xml = ("5", search.program != "tblastx");
+                assert_eq!(refuses("5"), xml.1, "{}: outfmt 5 alone", search.program);
                 for other in others {
                     let other = (other, refuses(other));
-                    for formats in [[other, ("5", true)], [("5", true), other]] {
+                    for formats in [[other, xml], [xml, other]] {
                         assert_formats_as_alone(argv, &formats);
                     }
+                }
+                if search.program == "tblastx" {
+                    assert_seq_align_id_shown_as_itself(argv, "pir|KCPIR7|");
                 }
             },
         );
@@ -727,8 +760,7 @@ fn tblastx_writes_the_hit_itself_where_a_formats_scope_finds_a_query() {
 // criterion of Owner decision 15, which X7-6 superseded for `-subject`, Q-X76-15=A) both are the
 // same bytes, and every format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes
 // as its command line alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5,
-// and TBLASTX's pairwise report, which writes each query's self-hit in its own batch from the
-// found query's record since line RG item X7-3 PR-D, `db.x72h.tx.self.f0`;
+// and TBLASTX's pairwise report, `db.x72h.tx.self.f0`, whose hits are the database's own records;
 // PSIBLAST's outfmt 5, which cuts the hit lists before each round's PSSM, is searched apart from
 // its other formats by LOSAT Web and the library, `BlastpApp::search_cuts`: its row
 // `db.x72h.ps.self.f5` checks it alone). Where the later query's title is another
@@ -771,6 +803,11 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
             "-parse_deflines",
         ];
         assert_formats_as_alone_with(&argv, &web(false), true);
+        if program == "tblastx" {
+            let own = fasta_own_records(&["tests/db_search/x72h/self_n.fna"]);
+            let argv = [&argv[..], &["-evalue", "1e-10"]].concat();
+            assert_rows_show_their_records(&argv, &own, &["v3n1", "v3n2", "v3n3"]);
+        }
     }
     let query = format!("{FIXTURES}/self_p_title.faa");
     let database = format!("{FIXTURES}/self_p");

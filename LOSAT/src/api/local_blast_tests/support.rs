@@ -1369,7 +1369,10 @@ pub(super) fn assert_all_failed_web_call_ends_run(program: &str, padding: (u8, u
 
 /// The command line of [`assert_all_failed_call_ends_run`] for `program`, with its query file
 /// (kept in the returned `TempFasta`).
-fn all_failed_call_argv(program: &str, (letter, pad): (u8, usize)) -> (TempFasta, Vec<String>) {
+pub(super) fn all_failed_call_argv(
+    program: &str,
+    (letter, pad): (u8, usize),
+) -> (TempFasta, Vec<String>) {
     let protein = pdbnorm_1ab8_letters();
     let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
     let back = |residue: &u8| -> &'static [u8] {
@@ -1848,8 +1851,7 @@ pub(super) fn sseq_as_query_slices(table: &str, query: &str) -> Vec<String> {
 /// and subject row as the custom tabular report of the same call writes them (`sstart send nident
 /// sseq`, which NCBI BLAST+ 2.17.0 writes, `db.x76.*.sloc*` rows), for a pair whose Seq-align
 /// `-subject_loc`'s remap moves as for one it keeps at the searched coordinates (line WUX item
-/// D-59-3, 2026-12-18: TBLASTX's records read the found query at the searched coordinates of a
-/// moved pair).
+/// D-59-3, 2026-12-18). TBLASTX shows the `-subject` record itself, at its own coordinates, in both.
 pub(super) fn assert_hit_records_as_table(
     program: &str,
     queries: &[&str],
@@ -1882,7 +1884,11 @@ pub(super) fn assert_hit_records_as_table(
         assert!(
             table.lines().any(|row| {
                 let fields: Vec<&str> = row.split('\t').collect();
-                fields[0] == fields[1]
+                match program {
+                    // TBLASTX names the record itself (`ParsedSubject::as_own`).
+                    "tblastx" => ["gb|KCW91005.1|KCNAMEE", "gb|KCW91004|"].contains(&fields[1]),
+                    _ => fields[0] == fields[1],
+                }
             }),
             "{query}: no row of the found pair: {table}"
         );
@@ -1955,5 +1961,147 @@ pub(super) fn assert_loads_of_batches_before(program: &str, database: &str, exte
                 assert!(*sink == ncbi, "{what}: NCBI's bytes of {row}");
             }
         }
+    }
+}
+
+/// A record that a subject row can show: its Seq-ids as its definition line writes them, its title
+/// and its letters.
+pub(super) struct OwnRecord {
+    ids: String,
+    title: String,
+    letters: Vec<u8>,
+}
+
+impl OwnRecord {
+    /// The record of the definition line `defline` (Seq-ids, then the title) with `letters`.
+    pub(super) fn new(defline: &str, letters: &[u8]) -> Self {
+        let (ids, title) = defline.split_once(' ').unwrap_or((defline, ""));
+        Self {
+            ids: ids.to_owned(),
+            title: title.to_owned(),
+            letters: letters.to_vec(),
+        }
+    }
+
+    /// Whether the row's `sseqid` names this record alone: each of its parts is one of the record's
+    /// Seq-ids.
+    fn has_id(&self, sseqid: &str) -> bool {
+        let mut parts = sseqid.split('|').filter(|part| !part.is_empty()).peekable();
+        parts.peek().is_some() && parts.all(|part| self.ids.split('|').any(|own| own == part))
+    }
+
+    /// Whether `stitle` is this record's title (`N/A` for none), which a database made without
+    /// `-parse_seqids` stores with the first word of the definition line.
+    fn has_title(&self, stitle: &str) -> bool {
+        match self.title.as_str() {
+            "" => stitle == "N/A",
+            title => stitle == title || stitle == format!("{} {title}", self.ids),
+        }
+    }
+
+    /// The translation (genetic code 1) of the record's letters from `start` to `end`, of the minus
+    /// strand where `start` is the larger one, read from the input's letters here, not by the
+    /// program's own translation. `None` past the record's end.
+    fn translated(&self, start: usize, end: usize) -> Option<String> {
+        const CODE: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
+        let (low, high) = (start.min(end), start.max(end));
+        let mut bases: Vec<usize> = self
+            .letters
+            .get(low.checked_sub(1)?..high)?
+            .iter()
+            .map(|letter| {
+                b"TCAG"
+                    .iter()
+                    .position(|base| base == letter)
+                    .expect("a fixture of A, C, G and T")
+            })
+            .collect();
+        if start > end {
+            // T and A, C and G are two apart in `TCAG`.
+            bases.reverse();
+            bases.iter_mut().for_each(|base| *base = (*base + 2) % 4);
+        }
+        let residue = |codon: &[usize]| CODE[codon[0] * 16 + codon[1] * 4 + codon[2]];
+        (bases.len() % 3 == 0).then(|| {
+            bases
+                .chunks(3)
+                .map(|codon| char::from(residue(codon)))
+                .collect()
+        })
+    }
+}
+
+/// The records of the FASTA files `paths` (of the crate), of a definition line that holds several
+/// its first.
+pub(super) fn fasta_own_records(paths: &[&str]) -> Vec<OwnRecord> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut records = Vec::new();
+    for path in paths {
+        let text = std::fs::read_to_string(manifest.join(path)).expect(path);
+        for record in text.split("\n>") {
+            let record = record.strip_prefix('>').unwrap_or(record);
+            let (defline, letters) = record.split_once('\n').expect("a definition line");
+            let first = defline.split('\u{1}').next().unwrap_or(defline);
+            let letters: Vec<u8> = letters
+                .lines()
+                .flat_map(|line| line.trim().bytes())
+                .collect();
+            records.push(OwnRecord::new(first, &letters));
+        }
+    }
+    records
+}
+
+/// The records of the database `database` (a path under `tests/`) by their ordinal ids, for one
+/// whose input file is no fixture: `blastdbcmd -entry all`, which looks no Seq-id up.
+pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
+    let words = ["-db", database, "-entry", "all", "-outfmt", "%i\t%t\t%s"];
+    let mut output = Vec::new();
+    crate::api::run_blastdbcmd(&words, &mut io::empty(), &mut output, &mut Vec::new())
+        .unwrap_or_else(|error| panic!("blastdbcmd {database}: {error}"));
+    String::from_utf8(output)
+        .expect("ASCII records")
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            OwnRecord::new(
+                &format!("{} {}", fields[0], fields[1]),
+                fields[2].as_bytes(),
+            )
+        })
+        .collect()
+}
+
+/// Each row of the search `argv` of a translated nucleotide database or `-subject` shows one record
+/// of `records`: the id, the title, the length and the letters at `sstart` to `send` are all of that
+/// one record, whatever other record or query has its Seq-id (`report::db_subject::ParsedSubject::
+/// as_own`). The records whose Seq-ids are `reported` have rows.
+pub(super) fn assert_rows_show_their_records(
+    argv: &[&str],
+    records: &[OwnRecord],
+    reported: &[&str],
+) {
+    const FIELDS: &str = "6 sseqid stitle slen sstart send sseq";
+    let (result, sinks, _) = search_refusing(argv, &[(FIELDS, false)]);
+    assert_eq!(result, Ok(()), "{argv:?}");
+    let table = String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8");
+    let mut shown = Vec::new();
+    for row in table.lines() {
+        let fields: Vec<&str> = row.split('\t').collect();
+        let [sseqid, stitle, slen, sstart, send, sseq] = fields[..] else {
+            panic!("{argv:?}: the fields of {row}");
+        };
+        let number = |field: &str| field.parse::<usize>().expect("a number");
+        let record = records.iter().find(|record| {
+            record.has_id(sseqid)
+                && record.has_title(stitle)
+                && record.letters.len() == number(slen)
+                && record.translated(number(sstart), number(send)).as_deref() == Some(sseq)
+        });
+        let record = record.unwrap_or_else(|| panic!("{argv:?}: no record is that of {row}"));
+        shown.push(record.ids.as_str());
+    }
+    for ids in reported {
+        assert!(shown.contains(ids), "{argv:?}: no row of {ids}: {table}");
     }
 }

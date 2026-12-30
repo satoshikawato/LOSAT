@@ -2336,7 +2336,7 @@ fn trim_end_gaps_adds_back_each_end_gap() {
         1_073_741_824,
         (0, 9, 0, 7),
     );
-    assert_eq!(score, (-2_147_483_000i64 + 3_221_225_471) as i32);
+    assert_eq!(score, -2_147_483_000 + 3_221_225_471);
     assert_eq!(ends, (0, 7, 0, 7));
     assert_eq!(ops, vec![Sub(7)]);
 
@@ -2827,4 +2827,85 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
             "the long pairs did not move the rows ({far})"
         );
     }
+}
+
+// The two halves' sum (NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3020,4680)
+// up to 2^31 - 2 and past it, for a reward of the scalar port (32766) and one of the vector kernels
+// (2000, whose sum passes `Int4` inside one half too).
+#[test]
+fn a_dp_score_past_int4_is_the_mark() {
+    use super::*;
+    use crate::core::score_limit::past_limit;
+    for (reward, letters, right) in [
+        (32_766, 65_540, Some(2_147_483_640)),
+        (32_766, 65_541, None),
+        (32_766, 131_080, None),
+        (2_000, 1_073_741, Some(2_147_482_000)),
+        (2_000, 1_073_800, None),
+    ] {
+        let query = test_letters(letters);
+        let packed: Vec<u8> = query
+            .chunks(4)
+            .map(|four| {
+                let shifted = four.iter().zip([6, 4, 2, 0]);
+                shifted.fold(0, |byte, (letter, shift)| byte | (letter << shift))
+            })
+            .collect();
+        let matrix = build_blastna_matrix(reward, -reward);
+        let (gap_open, gap_extend, x_drop) = (3 * reward, 2 * reward, 20 * reward);
+        let mut scratch = GapAlignScratch::new();
+        for start in [5, letters / 2, letters - 9] {
+            let prelim = extend_gapped_heuristic_with_scratch(
+                &query,
+                &packed,
+                letters,
+                start,
+                start,
+                1,
+                reward,
+                -reward,
+                &matrix,
+                gap_open,
+                gap_extend,
+                x_drop,
+                &mut scratch,
+                true,
+            );
+            let traced = extend_gapped_heuristic_with_traceback_with_scratch(
+                &query,
+                &query,
+                start,
+                start,
+                1,
+                reward,
+                -reward,
+                &matrix,
+                gap_open,
+                gap_extend,
+                x_drop,
+                &mut scratch,
+            );
+            for (stage, score, ends) in [
+                ("score only", prelim.4, (prelim.0, prelim.1)),
+                ("traceback", traced.4, (traced.0, traced.1)),
+            ] {
+                let what = format!("{stage}, {letters} x {reward} from {start}");
+                assert_eq!(ends, (0, letters), "{what}");
+                match right {
+                    Some(right) => assert_eq!(score, right, "{what}"),
+                    None => assert!(past_limit(score), "{what}: {score}"),
+                }
+            }
+        }
+    }
+}
+
+/// `count` letters 0 to 3 without a period.
+fn test_letters(count: usize) -> Vec<u8> {
+    let mut state = 1u32;
+    let mut next = || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 30) as u8
+    };
+    (0..count).map(|_| next()).collect()
 }

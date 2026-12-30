@@ -25,6 +25,8 @@ pub mod blast_encoding;
 pub mod blast_util;
 /// The even-gap linking of a gapped search's HSPs with sum statistics (psiblast's `-sum_stats true`).
 pub(crate) mod link_hsps;
+/// The largest alignment score (`Int4`) and the error of a search that passes it.
+pub(crate) mod score_limit;
 /// The X-drops in raw scores of the protein programs (`-xdrop_ungap`, `-xdrop_gap`, `-xdrop_gap_final`).
 pub(crate) mod x_drop;
 

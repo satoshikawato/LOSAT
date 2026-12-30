@@ -53,6 +53,7 @@
 //! walked without a word, as before.
 
 use super::extension::UngappedData;
+use crate::core::score_limit::{alignment_score, past_limit};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// BLASTNA alphabet size (`blast_encoding.h:91-92`).
@@ -231,11 +232,53 @@ fn walk(
         }
     }
 
+    let length = q_end - q_beg;
+    if sum_leaves_int4(length, matrix) {
+        score = exact_score(q_seq, s_seq_packed, q_start, s_start, length, matrix, score);
+    }
+
     UngappedData {
         q_start,
         s_start,
-        length: q_end - q_beg,
+        length,
         score,
+    }
+}
+
+/// No NCBI counterpart: whether the score of `length` letter pairs under `matrix`, whose largest
+/// score is that of a match (`matrix[0]`), could pass `Int4`, in which the walks form it.
+#[inline(always)]
+pub(crate) fn sum_leaves_int4(length: usize, matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> bool {
+    length as u64 * u64::from(matrix[0].unsigned_abs()) > i32::MAX as u64
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:194-200,222-228
+/// The score of a walk's segment, formed again in 64 bits, where the walk's `Int4` score `walked`
+/// could have wrapped: the mark of a score past `Int4` (`score_limit`), else `walked` (a walk
+/// past the query's sentinels keeps its wrapped sums).
+#[cold]
+#[inline(never)]
+fn exact_score(
+    q_seq: &[u8],
+    s_seq_packed: &[u8],
+    q_start: usize,
+    s_start: usize,
+    length: usize,
+    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+    walked: i32,
+) -> i32 {
+    let exact: i64 = (0..length)
+        .map(|i| {
+            let p = s_start + i;
+            let base = (s_seq_packed[p >> 2] >> ((!p & 3) << 1)) & 3;
+            i64::from(cell(matrix, q_seq[q_start + i], base as usize))
+        })
+        .sum();
+    let score = alignment_score(exact);
+    if past_limit(score) {
+        score
+    } else {
+        walked
     }
 }
 

@@ -1,4 +1,6 @@
+use super::x_ungap_count::sum_leaves_int4;
 use crate::core::blast_encoding::COMPRESSION_RATIO;
+use crate::core::score_limit::{alignment_score, past_limit};
 
 /// BLASTNA alphabet size.
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_encoding.h:91-92
@@ -402,6 +404,23 @@ impl SmallNaWord<'_> {
 #[path = "extension_small_na_tests.rs"]
 mod small_na_tests;
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:292-298,322-328
+/// The score of the first `blocks` blocks of four letters of `query` and `subject` (packed), as the
+/// approximate extension adds them, formed in 64 bits.
+#[cold]
+#[inline(never)]
+fn block_score(query: &[u8], subject: &[u8], blocks: usize, score_table: &[i32; 256]) -> i32 {
+    let exact: i64 = subject[..blocks]
+        .iter()
+        .enumerate()
+        .map(|(block, s_byte)| {
+            let q_byte = query_four_base_byte(query, block * COMPRESSION_RATIO);
+            i64::from(score_table[(q_byte ^ s_byte) as usize])
+        })
+        .sum();
+    alignment_score(exact)
+}
+
 /// Approximate ungapped extension (4-base blocks) with optional exact recomputation.
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:261-349
 pub(crate) fn extend_hit_ungapped_approx_ncbi(
@@ -496,7 +515,17 @@ pub(crate) fn extend_hit_ungapped_approx_ncbi(
         s_idx += 1;
     }
 
-    if score >= reduced_cutoff {
+    // The sums above wrap past `Int4`: a segment that could pass it is scored again.
+    let blocks = (new_q + 1 - q_start as isize).max(0) as usize / COMPRESSION_RATIO;
+    if score >= reduced_cutoff
+        || (sum_leaves_int4(blocks * COMPRESSION_RATIO, matrix)
+            && past_limit(block_score(
+                &q_seq[q_start..],
+                &s_seq_packed[s_start / COMPRESSION_RATIO..],
+                blocks,
+                score_table,
+            )))
+    {
         return extend_hit_ungapped_exact_ncbi(
             q_seq,
             s_seq_packed,

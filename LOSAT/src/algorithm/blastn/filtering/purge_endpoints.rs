@@ -19,6 +19,7 @@ use super::super::hsp::{adjust_blastn_offsets, BlastnHsp};
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
 use super::super::tracing as blastn_trace;
 use crate::common::GapEditOp;
+use crate::core::score_limit::alignment_score;
 use rustc_hash::FxHashMap;
 use std::cmp::Ordering;
 use std::num::NonZeroUsize;
@@ -935,12 +936,16 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
     } else {
         (gap_open, gap_extend)
     };
+    // The sums, doubled by `factor`, are formed in 64 bits (`score_limit`).
+    let factor = i64::from(factor);
+    let (gap_open_eval, gap_extend_eval) = (i64::from(gap_open_eval), i64::from(gap_extend_eval));
+    let cutoff_score = i64::from(cutoff_score);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:507-514
     let matrix = score_matrix;
 
-    let mut score: i32 = 0;
-    let mut sum: i32 = 0;
+    let mut score: i64 = 0;
+    let mut sum: i64 = 0;
 
     // NCBI uses raw pointers without bounds checks (c++/src/algo/blast/core/blast_hits.c:528-559).
     // Pre-validate the alignment span so we can safely use unchecked loads.
@@ -1054,7 +1059,7 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
                                     let score = unsafe {
                                         *matrix.get_unchecked(q_code * BLASTNA_SIZE + s_code)
                                     };
-                                    sum += factor * score;
+                                    sum += factor * i64::from(score);
                                     query_pos += 1;
                                     subject_pos += 1;
                                     op_index += 1;
@@ -1086,23 +1091,23 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
                         let s_code = unsafe { *s_ptr.add(subject_pos) & 0x0f } as usize;
                         let score =
                             unsafe { *matrix.get_unchecked(q_code * BLASTNA_SIZE + s_code) };
-                        sum += factor * score;
+                        sum += factor * i64::from(score);
                     } else if query_pos < q_seq.len() && subject_pos < s_seq.len() {
                         let q_code = (q_seq[query_pos] & 0x0f) as usize;
                         let s_code = (s_seq[subject_pos] & 0x0f) as usize;
-                        sum += factor * matrix[q_code * BLASTNA_SIZE + s_code];
+                        sum += factor * i64::from(matrix[q_code * BLASTNA_SIZE + s_code]);
                     }
                     query_pos += 1;
                     subject_pos += 1;
                     op_index += 1;
                 }
                 GapEditOp::Del(n) => {
-                    sum -= gap_open_eval + gap_extend_eval * (n as i32);
+                    sum -= gap_open_eval + gap_extend_eval * i64::from(n);
                     subject_pos += n as usize;
                     op_index += n as usize;
                 }
                 GapEditOp::Ins(n) => {
-                    sum -= gap_open_eval + gap_extend_eval * (n as i32);
+                    sum -= gap_open_eval + gap_extend_eval * i64::from(n);
                     query_pos += n as usize;
                     op_index += n as usize;
                 }
@@ -1145,7 +1150,7 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
             if best_end_esp_index == best_start_esp_index {
                 best_end_esp_num += ext as i32;
             }
-            score += (ext as i32) * reward;
+            score += ext as i64 * i64::from(reward);
         }
 
         let mut qp = best_q_end;
@@ -1167,7 +1172,7 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
                 gap_ops[best_end_esp_index] = GapEditOp::Sub(n + ext as u32);
             }
             best_end_esp_num += ext as i32;
-            score += (ext as i32) * reward;
+            score += ext as i64 * i64::from(reward);
         }
     }
 
@@ -1177,7 +1182,7 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:414-470 s_UpdateReevaluatedHSP
-    hit.raw_score = score;
+    hit.raw_score = alignment_score(score);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:452-458
     // Back to NCBI's `Int4` offsets in the context.
     let best_q_start = (best_q_start as isize - query.start as isize) as i32;

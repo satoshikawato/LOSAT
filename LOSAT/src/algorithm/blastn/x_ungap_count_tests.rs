@@ -403,3 +403,54 @@ fn full_width_words_match_all_ungapped_results_at_every_alignment() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:148-349
+// An ungapped extension up to 2^31 - 2 and past it, by the exact and the approximate extension.
+#[test]
+fn an_ungapped_score_past_int4_is_the_mark() {
+    use crate::algorithm::blastn::alignment::build_blastna_matrix;
+    use crate::algorithm::blastn::extension as ext;
+    use crate::core::score_limit::past_limit;
+    let reward = 32_766;
+    let matrix = build_blastna_matrix(reward, -reward);
+    let table = ext::build_nucl_score_table(reward, -reward);
+    // 2^32 / 32766 is 131080.0: at 131,100 letters the wrapped score is small and above 0.
+    for (letters, right) in [
+        (65_540, Some(2_147_483_640)),
+        (65_541, None),
+        (131_100, None),
+    ] {
+        // All A: the packed subject's bytes are 0.
+        let (query, packed) = (vec![0u8; letters], vec![0u8; letters.div_ceil(4)]);
+        for start in [0, letters / 8 * 4, letters - 12] {
+            let exact = ext::extend_hit_ungapped_exact_ncbi(
+                &query,
+                &packed,
+                start,
+                start,
+                letters,
+                20 * reward,
+                &matrix,
+            );
+            let approximate = ext::extend_hit_ungapped_approx_ncbi(
+                &query,
+                &packed,
+                start,
+                start,
+                start + 12,
+                letters,
+                20 * reward,
+                &table,
+                i32::MAX - 40 * reward,
+                &matrix,
+            );
+            for hit in [exact, approximate] {
+                assert_eq!((hit.q_start, hit.length), (0, letters));
+                match right {
+                    Some(right) => assert_eq!(hit.score, right),
+                    None => assert!(past_limit(hit.score), "{letters} {start} {}", hit.score),
+                }
+            }
+        }
+    }
+}

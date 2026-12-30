@@ -12,10 +12,11 @@
 //! dense path used for ordinary gap costs.
 
 use super::{
-    affine_first_mismatch, debug_greedy_traceback_enabled, finish_greedy_gapped_core, gdb3,
-    gdb3_i64, prior_at, prior_row_base, AffineRow, ContextQuery, GapAlignOpType,
-    GapPrelimEditBlock, GreedyAlignScratch, GreedyGappedCore, GreedyOffset, GreedySeed, SeqPointer,
-    INVALID_DIAG, INVALID_GREEDY_OFFSET, INVALID_OFFSET,
+    affine_first_mismatch, alignment_score, debug_greedy_traceback_enabled,
+    finish_greedy_gapped_core, gdb3, gdb3_i64, greedy_scores_leave_int4, prior_at, prior_row_base,
+    AffineRow, ContextQuery, GapAlignOpType, GapPrelimEditBlock, GreedyAlignScratch,
+    GreedyGappedCore, GreedyOffset, GreedySeed, SeqPointer, INVALID_DIAG, INVALID_GREEDY_OFFSET,
+    INVALID_OFFSET,
 };
 
 /// Sentinel for an absent parent node in `AffineNode`.
@@ -168,13 +169,14 @@ fn get_next_sparse_affine_tback_from_indel(
     state
 }
 
-/// Returns true when the dense 32-bit affine greedy table sizes or per-distance score products
-/// would overflow `i32`.
+/// Returns true when the dense 32-bit affine greedy table sizes, the per-distance score products or
+/// the scores of a half of at most `letters` letters could overflow `i32`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:802-873,979-1125
 #[cold]
 #[inline(never)]
 pub(super) fn dense_affine_overflows(
+    letters: i32,
     max_dist: i32,
     mut xdrop_threshold: i32,
     mut match_score: i32,
@@ -193,6 +195,9 @@ pub(super) fn dense_affine_overflows(
     let mut op_cost = match_score + mismatch_score;
     let mut gap_open = in_gap_open;
     let mut gap_extend = in_gap_extend + match_score_half;
+    if greedy_scores_leave_int4(letters, max_dist, match_score, gap_extend) {
+        return true;
+    }
     let score_common_factor = gdb3(&mut op_cost, &mut gap_open, &mut gap_extend);
     let max_penalty = op_cost.max(gap_open + gap_extend);
     let Some(xdrop_offset) = xdrop_threshold
@@ -314,7 +319,7 @@ pub(super) fn greedy_gapped_alignment_sparse(
     }
 
     let score = if reward % 2 == 1 {
-        ((i64::from(score_right) + i64::from(score_left)) / 2) as i32
+        (score_right + score_left) / 2
     } else {
         score_right + score_left
     };
@@ -328,7 +333,7 @@ pub(super) fn greedy_gapped_alignment_sparse(
         s_ext_l,
         q_ext_r,
         s_ext_r,
-        score,
+        alignment_score(score),
         fwd_start_point,
         rev_start_point,
         scratch,
@@ -358,7 +363,7 @@ pub(super) fn blast_affine_greedy_align_sparse<const REVERSE: bool>(
     mut edit_block: Option<&mut GapPrelimEditBlock>,
     fence_hit: &mut bool,
     seed: &mut GreedySeed,
-) -> i32 {
+) -> i64 {
     let mut seq1_index: i32;
     let mut seq2_index: i32;
     let mut index: i32;
@@ -408,7 +413,7 @@ pub(super) fn blast_affine_greedy_align_sparse<const REVERSE: bool>(
         if let Some(block) = edit_block.as_mut() {
             block.add(GapAlignOpType::Sub, index);
         }
-        return index * match_score;
+        return i64::from(index) * i64::from(match_score);
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:920-1201
@@ -709,5 +714,5 @@ pub(super) fn blast_affine_greedy_align_sparse<const REVERSE: bool>(
         block.add(GapAlignOpType::Sub, sparse.rows[0].at(0).match_off);
     }
 
-    best_score as i32
+    best_score
 }

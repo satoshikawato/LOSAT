@@ -72,6 +72,7 @@ use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLo
 use crate::algorithm::blastn::x_subject_store::x_blastna_into;
 use crate::blastinput::db_mask::ResolvedMask;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::core::score_limit::{past_limit, score_limit_error};
 use crate::utils::threading::SearchPool;
 
 /// What the preliminary search of a subject reads of its batch, in groups below. Built once per
@@ -178,8 +179,9 @@ pub(super) struct PrelimBatch<'a> {
     /// `-db_hard_mask`, the database and the masking (the algorithm whose masks a database
     /// sequence's search reads, and the kind), and the first error of those reads by ordinal id
     /// (the batch returns it after the preliminary stage). The same cell holds the chunk-merge
-    /// refusals (`record_batch_chunk_merge_error`) and the out-of-memory report of a full list of
-    /// initial hits (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
+    /// refusals (`record_batch_chunk_merge_error`), the alignment scores past the limit
+    /// (`merge_chunk_list`) and the out-of-memory report of a full list of initial hits
+    /// (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
     /// (`ErrorAt`, `record_first_error`).
     pub(super) lcase_masking: bool,
     pub(super) db_mask: Option<(&'a database::BlastnDatabase, &'a ResolvedMask)>,
@@ -1377,6 +1379,36 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
     );
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:564-580
+/// Merges the list `hits` of subject `s_idx`'s chunk (its offset and overlap), not empty and sorted
+/// by score, into the subject's, and gives back its emptied buffer. `None`: the list holds a score
+/// past the limit (`score_limit`), or NCBI does not define the merge; the error is in the
+/// batch's error cell (`record_first_error`) and the subject's search ends.
+fn merge_chunk_list<const UNGAPPED: bool>(
+    batch: &PrelimBatch<'_>,
+    s_idx: usize,
+    (offset, overlap): (usize, usize),
+    combined: &mut Vec<PrelimHit>,
+    hits: Vec<PrelimHit>,
+) -> Option<Vec<PrelimHit>> {
+    if past_limit(hits[0].prelim_score) {
+        record_first_error(
+            batch.db_mask_error,
+            (s_idx as u32, offset),
+            score_limit_error(),
+        );
+        return None;
+    }
+    let split = HspListSplit::Subject { offset };
+    match merge_prelim_hit_lists(combined, hits, split, overlap, !UNGAPPED) {
+        Ok(hits) => Some(hits),
+        Err(_) => {
+            record_batch_chunk_merge_error(batch, s_idx, offset);
+            None
+        }
+    }
+}
+
 /// The preliminary search of one subject's chunks and the merge of their lists: the chunks that
 /// `split_state` cuts (`SubjectSplitState::next_chunk`, skipping a chunk without a range), each
 /// searched by `prelim_chunk_hits` with the subject's scratches on this thread, or, with a pool of
@@ -1559,24 +1591,14 @@ pub(super) fn collect_subject_prelim<
                         let hits = if hits.is_empty() {
                             hits
                         } else {
-                            let hits = match merge_prelim_hit_lists(
+                            let Some(hits) = merge_chunk_list::<UNGAPPED>(
+                                batch,
+                                subject.s_idx,
+                                (chunk.offset, chunk.overlap),
                                 &mut combined_prelim_hits,
                                 hits,
-                                HspListSplit::Subject {
-                                    offset: chunk.offset,
-                                },
-                                chunk.overlap,
-                                !UNGAPPED,
-                            ) {
-                                Ok(hits) => hits,
-                                Err(_) => {
-                                    record_batch_chunk_merge_error(
-                                        batch,
-                                        subject.s_idx,
-                                        chunk.offset,
-                                    );
-                                    return Vec::new();
-                                }
+                            ) else {
+                                return Vec::new();
                             };
                             if subject_besthit {
                                 prelim_subject_best_hit(&mut combined_prelim_hits, query_lengths);
@@ -1736,16 +1758,14 @@ pub(super) fn collect_subject_prelim<
                         if hits.is_empty() {
                             continue;
                         }
-                        if merge_prelim_hit_lists(
+                        let merged = merge_chunk_list::<UNGAPPED>(
+                            batch,
+                            subject.s_idx,
+                            (offset, overlap),
                             &mut combined_prelim_hits,
                             hits,
-                            HspListSplit::Subject { offset },
-                            overlap,
-                            !UNGAPPED,
-                        )
-                        .is_err()
-                        {
-                            record_batch_chunk_merge_error(batch, subject.s_idx, offset);
+                        );
+                        if merged.is_none() {
                             return Vec::new();
                         }
                         if subject_besthit {
@@ -1815,20 +1835,14 @@ pub(super) fn collect_subject_prelim<
                     let hits = if hits.is_empty() {
                         hits
                     } else {
-                        let hits = match merge_prelim_hit_lists(
+                        let Some(hits) = merge_chunk_list::<UNGAPPED>(
+                            batch,
+                            subject.s_idx,
+                            (chunk.offset, chunk.overlap),
                             &mut combined_prelim_hits,
                             hits,
-                            HspListSplit::Subject {
-                                offset: chunk.offset,
-                            },
-                            chunk.overlap,
-                            !UNGAPPED,
-                        ) {
-                            Ok(hits) => hits,
-                            Err(_) => {
-                                record_batch_chunk_merge_error(batch, subject.s_idx, chunk.offset);
-                                return Vec::new();
-                            }
+                        ) else {
+                            return Vec::new();
                         };
                         if subject_besthit {
                             prelim_subject_best_hit(&mut combined_prelim_hits, query_lengths);

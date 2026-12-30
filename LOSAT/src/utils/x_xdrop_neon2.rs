@@ -523,7 +523,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                     stw(e.add(b), subsu16w(ldw(e.add(b)), dv));
                     b += 16;
                 }
-                base += best_rel;
+                base += i64::from(best_rel);
                 best_rel = 0;
             }
             // no diagonal into the first lane of the band: lane 0 of the row's first block (`hpm`)
@@ -791,7 +791,7 @@ unsafe fn align8<const TB: bool, const NIB: bool>(
                     stw(e.add(b), subsu8w(ldw(e.add(b)), dv));
                     b += 32;
                 }
-                base += best_rel;
+                base += i64::from(best_rel);
                 best_rel = 0;
             }
             let mut hpm = hpm0;

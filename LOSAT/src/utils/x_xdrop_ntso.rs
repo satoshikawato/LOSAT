@@ -613,7 +613,7 @@ unsafe fn body<const REV: bool, const W32: bool>(
     }
 
     let mut cells: u64 = 0;
-    let mut base: i32 = 0;
+    let mut base: i64 = 0;
     let mut a_off = 0usize;
     // the lane of the best cell (below 0 once the rows moved past it)
     let mut b_off = 0isize;
@@ -861,14 +861,14 @@ unsafe fn body<const REV: bool, const W32: bool>(
                 stx(e.add(b), _mm_subs_epu8(ldx(e.add(b)), dv));
                 b += 16;
             }
-            base += d;
+            base += i64::from(d);
             set_best!(bias);
         }
     }
     Some((
         (b_off + sh as isize) as usize,
         a_off,
-        base + best - bias,
+        crate::core::score_limit::alignment_score(base + i64::from(best - bias)),
         cells,
     ))
 }

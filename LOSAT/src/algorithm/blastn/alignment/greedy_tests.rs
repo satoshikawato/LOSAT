@@ -929,14 +929,17 @@ fn affine_greedy_handles_gap_costs_above_32767_and_up_to_int_max() {
     // detect i32 overflow and fall back to sparse without panic.
     // For 1/-2 32767/32767: doubled gap_extend = 65535, so 30_000 * 65535 = 1.97e9 fits i32
     // while 33_000 * 65535 = 2.16e9 overflows i32::MAX.
-    assert!(!greedy_sparse::dense_affine_overflows(1000, 54, 1, 2, 5, 2));
     assert!(!greedy_sparse::dense_affine_overflows(
-        30_000, 54, 1, 2, 32_767, 32_767
+        1000, 1000, 54, 1, 2, 5, 2
+    ));
+    assert!(!greedy_sparse::dense_affine_overflows(
+        1000, 30_000, 54, 1, 2, 32_767, 32_767
     ));
     assert!(greedy_sparse::dense_affine_overflows(
-        33_000, 54, 1, 2, 32_767, 32_767
+        1000, 33_000, 54, 1, 2, 32_767, 32_767
     ));
     assert!(greedy_sparse::dense_affine_overflows(
+        1000,
         1000,
         i32::MAX / 2,
         1,
@@ -948,14 +951,15 @@ fn affine_greedy_handles_gap_costs_above_32767_and_up_to_int_max() {
     // gap_extend = 41, so smd = 4_294_955 fits i32 while smd * 500 crosses i32::MAX between
     // max_dist = 104_755 (2_147_477_500) and 104_756 (2_147_498_000).
     assert!(!greedy_sparse::dense_affine_overflows(
-        104_755, 54, 1000, 2000, 10_000, 20_000
+        1000, 104_755, 54, 1000, 2000, 10_000, 20_000
     ));
     assert!(greedy_sparse::dense_affine_overflows(
-        104_756, 54, 1000, 2000, 10_000, 20_000
+        1000, 104_756, 54, 1000, 2000, 10_000, 20_000
     ));
     // Odd-reward wrapping_mul(2) turns x_drop < -2^30 into a large positive xdrop_offset;
     // the entry pre-filter must not skip `dense_affine_overflows` for such values.
     assert!(greedy_sparse::dense_affine_overflows(
+        1000,
         1000,
         -1_100_000_000,
         1,
@@ -1315,10 +1319,10 @@ fn greedy_gapped_alignment_handover_from_doubling_loop_persists_max_dist() {
     let gap_extend = 30_000;
     let x_drop = 60_000;
     assert!(!greedy_sparse::dense_affine_overflows(
-        32_768, x_drop, reward, -penalty, gap_open, gap_extend
+        1000, 32_768, x_drop, reward, -penalty, gap_open, gap_extend
     ));
     assert!(greedy_sparse::dense_affine_overflows(
-        65_536, x_drop, reward, -penalty, gap_open, gap_extend
+        1000, 65_536, x_drop, reward, -penalty, gap_open, gap_extend
     ));
 
     // Every 2nd base mismatches so score oscillates without x-dropping (drop <= 30_000 < x_drop)
@@ -1459,5 +1463,79 @@ fn greedy_gapped_alignment_handover_from_doubling_loop_persists_max_dist() {
             scratch.sparse_mem.is_some(),
             "{label}: follow-up call should route straight to sparse via persisted scratch.max_dist"
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2808-2857
+// The greedy alignment's score up to 2^31 - 2 and past it, with and without gap costs. An odd reward
+// doubles the halves' scores, and gap costs of 0 the sum of the extents, so NCBI's `Int4` wraps from
+// a score of 2^30 on; the alignment is that of the same scoring divided by the reward.
+#[test]
+fn a_greedy_score_past_int4_is_the_mark_and_one_below_it_is_right() {
+    use crate::core::score_limit::past_limit;
+    let mut state = 7u32;
+    let mut query: Vec<u8> = Vec::new();
+    for _ in 0..140_000 {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        query.push((state >> 30) as u8);
+    }
+    let align = |letters: usize, start: usize, unit: i32, gaps: (i32, i32), traceback: bool| {
+        let query = &query[..letters];
+        let mut subject = query.to_vec();
+        for at in (1_000..letters).step_by(9_001) {
+            subject[at] = (subject[at] + 1) % 4;
+        }
+        subject.remove(letters / 3);
+        let pointer = |buf| SeqPointer {
+            buf,
+            start: 0,
+            len: buf.len() as i32,
+        };
+        let start = start as i32;
+        let s_off = if start > letters as i32 / 3 {
+            start - 1
+        } else {
+            start
+        };
+        let core = greedy_gapped_alignment_internal(
+            pointer(query),
+            pointer(&subject[..]),
+            subject.len(),
+            start,
+            s_off,
+            unit,
+            -2 * unit,
+            gaps.0 * unit,
+            gaps.1 * unit,
+            30 * unit,
+            &mut GreedyAlignScratch::new(),
+            traceback,
+        )
+        .expect("no fence");
+        let ends = (core.q_start, core.q_end, core.s_start, core.s_end);
+        (core.score, ends)
+    };
+    for gaps in [(0, 0), (5, 2)] {
+        for traceback in [false, true] {
+            for start in [3, 20_000, 34_990] {
+                for unit in [32_765, 32_766] {
+                    // Scores between 2^30 and 2^31.
+                    let (small, ends) = align(35_000, start, 2, gaps, traceback);
+                    let (large, large_ends) = align(35_000, start, unit, gaps, traceback);
+                    let what = format!("{gaps:?} {traceback} {start} {unit}");
+                    assert_eq!(large_ends, ends, "{what}");
+                    assert_eq!(
+                        i64::from(large),
+                        i64::from(small / 2) * i64::from(unit),
+                        "{what}"
+                    );
+                    assert!(large > 1 << 30, "{what}");
+                    for letters in [66_000, 135_000] {
+                        let (score, _) = align(letters, start, unit, gaps, traceback);
+                        assert!(past_limit(score), "{what} {letters}: {score}");
+                    }
+                }
+            }
+        }
     }
 }

@@ -78,6 +78,7 @@ use super::super::tracing as blastn_trace;
 use super::super::ungapped;
 use crate::blastinput::app::{self as app, Program};
 use crate::core::blast_hits::reap_by_query_coverage;
+use crate::core::score_limit::{past_limit, score_limit_error};
 use crate::report::record::QueryNames;
 // EXPERIMENT (LOSAT_X_BNSTORE): the subjects' letters read from the records or from packed subjects.
 use super::super::x_subject_store::{
@@ -15079,6 +15080,26 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &shown,
         )
     })?;
+    // An alignment that only the traceback, or the ungapped lists' re-evaluation, takes past the
+    // score limit (the preliminary stage's end the search above); the lists are in score order.
+    let past = |list: &BlastnHspList| {
+        list.hsps
+            .first()
+            .is_some_and(|hsp| past_limit(hsp.raw_score))
+    };
+    if hit_lists
+        .iter()
+        .flatten()
+        .any(|hit_list| hit_list.hsplist_array.iter().any(past))
+    {
+        return Err(database_search_error(
+            score_limit_error(),
+            first_batch,
+            reborrow_outputs(&mut outputs),
+            intro,
+            &shown,
+        ));
+    }
     let mut batch = batch_result(hit_lists, Vec::new());
     if let Some(timing) = timing.as_ref() {
         batch.timing = blastn_timing_text(timing.as_ref(), t_search_start, t_total);

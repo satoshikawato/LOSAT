@@ -21,12 +21,13 @@ const message = (page: Page) => page.getByTestId('session-message');
 
 async function searchTwice(page: Page): Promise<void> {
   await openSearch(page);
-  for (const [run, query, wordSize] of [[1, QUERY, '11'], [2, QUERY.slice(0, QUERY.indexOf('>q2')), '7']] as const) {
+  for (const [run, query, wordSize] of [[1, QUERY, '16'], [2, QUERY.slice(0, QUERY.indexOf('>q2')), '20']] as const) {
     await page.getByTestId('tab-search').click();
     await paste(page, 'query', query);
-    await paste(page, 'subject', SUBJECT);
+    // A subject for each run: the form keeps an input that it already has.
+    await paste(page, 'subject', SUBJECT.replaceAll('s1', `s${run}`));
     await openParameters(page);
-    await page.getByTestId('param--word_size').fill(wordSize);
+    await page.getByTestId('param-word_size').selectOption(wordSize);
     await submit(page);
     await waitStatus(page, run, 'completed');
   }
@@ -61,15 +62,17 @@ async function shown(page: Page, run: number) {
   const hits = await page.getByTestId('results-hits').innerText();
   const stored = await storedOutputs(page, run);
   await editSearch(page, run);
-  return { summary, hits, stored, query: await source(page, 'query'), subject: await source(page, 'subject'), wordSize: await page.getByTestId('param--word_size').inputValue() };
+  return { summary, hits, stored, query: await source(page, 'query'), subject: await source(page, 'subject'), wordSize: await page.getByTestId('param-word_size').inputValue() };
 }
 
-/** Puts the search of a run into the form, whose inputs are then those of the run. */
-async function editSearch(page: Page, run: number): Promise<void> {
+/** Puts the search of a run into the form, whose inputs are then those of the run; they were named by Run `first`. */
+async function editSearch(page: Page, run: number, first = run): Promise<void> {
   await pickRun(page, run);
   await page.getByTestId('results-edit-search').click();
-  await expect(page.getByTestId('settings-message')).toContainText(`Loaded Run ${run}.`, { timeout: SESSION_TIMEOUT });
-  for (const role of ['query', 'subject'] as const) await settled(page, role);
+  for (const role of ['query', 'subject'] as const) {
+    await expect(page.getByTestId(`${role}-source-0`)).toContainText(`losat-run${first}-`, { timeout: SESSION_TIMEOUT });
+    await settled(page, role);
+  }
   await openParameters(page);
 }
 
@@ -79,7 +82,7 @@ test('a saved session opens after a reload with the same results, downloads and 
   // The comparison below is of something: each run has its own query and word size.
   expect(before[0]!.query).toContain('2 records');
   expect(before[1]!.query).toContain('1 record');
-  expect(before.map(({ wordSize }) => wordSize)).toEqual(['11', '7']);
+  expect(before.map(({ wordSize }) => wordSize)).toEqual(['16', '20']);
   const file = await save(page);
   expect(file.name).toMatch(/^losat-session-\d{8}-\d{6}\.losat-session\.gz$/);
   await said(page, 'with Runs 1 and 2.');
@@ -100,7 +103,7 @@ test('a saved session opens after a reload with the same results, downloads and 
   await expect(page.getByTestId('session-open')).toBeFocused();
   await save(page);
   await said(page, 'with Runs 1 to 4.');
-  await editSearch(page, 3);
+  await editSearch(page, 3, 1);
   await submit(page);
   await waitStatus(page, 5, 'completed');
   await expect(message(page)).toBeHidden();

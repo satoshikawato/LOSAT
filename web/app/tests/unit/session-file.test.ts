@@ -323,6 +323,20 @@ describe('Save session and Open session', () => {
     expect((await work.open(fileOf(one.saved[0]!), () => undefined, signal)).lists).toEqual([{ title: 'Not in the file:', items: ['2 outputs that blast_formatter made of Run 3'] }]);
   });
 
+  it('save the other runs where one cannot be written', async () => {
+    const one = session();
+    await one.search();
+    await one.search();
+    const savedRun = one.coordinator.savedRun.bind(one.coordinator);
+    one.coordinator.savedRun = async (view) => {
+      const run = await savedRun(view);
+      return run.snapshot.number === 1 ? { ...run, record: { ...run.record, shownIds: { ...run.record.shownIds!, foundIds: { 0: 'x' } } } } : run;
+    };
+    await one.file.save();
+    expect(message(one)?.text).toMatch(/with Run 2\.$/);
+    expect(message(one)?.lists).toEqual([{ title: 'Could not be saved:', items: ['Run 1: its subject record 0 was found as a query without its length'] }]);
+  });
+
   it('store nothing where the browser has no room for the runs', async () => {
     const { file1 } = await savedOne();
     const two = session();
@@ -475,5 +489,10 @@ describe('an input that an opened run only names', () => {
     const ofDatabase = async (notHeld?: true) => renderHtml(RunDetails, { run: { ...opened, snapshot: { ...opened.snapshot, database: { ...database, ...(notHeld && { notHeld }) } } }, loaded });
     expect(await ofDatabase(true)).toContain('not in the session file');
     expect(await ofDatabase()).not.toContain('not in the session file');
+    const repeats = await renderHtml(RunDetails, { run: { ...opened, snapshot: { ...opened.snapshot, filteringDb: { ...database, notHeld: true } } }, loaded });
+    expect(repeats).toMatch(/Repeats database.*not in the session file/s);
+    const origin = { kind: 'made', taxid: 9606, made: { run: 3, argv: [], inputs: [], engineBuild: 'x', madeAt: 0 } };
+    const counted = { ...opened, record: { ...opened.record, windowMasker: { name: 'wm', size: 1, sha256: 'x', ends: 'x', retained: false, loadMs: 1, origin } } } as unknown as RunView;
+    expect(await renderHtml(RunDetails, { run: counted, loaded })).toContain('made in the browser that ran the search by run 3');
   });
 });

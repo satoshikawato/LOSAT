@@ -6030,11 +6030,13 @@ pub(super) fn total_bits(hits: &[&PairwiseHit]) -> f64 {
 // With `-sorthits` (`columns`, NCBI's `eShowTotalScore`, `eShowQueryCoverage` and
 // `eShowPercentIdent`) the header and the rows add the total score, the query cover and the
 // identity of the subject's best HSP. `m_MaxPercentIdentityLen` starts at the 9 letters of
-// "Max ident" and grows to the widest identity of a row that NCBI computes (not a given row's,
-// below): one at or below -100000000 (`SortColumnValues::width`). A computed identity whose value
-// plus one half lies outside `int` (identities other than 0 over an alignment length of 0 are
-// infinite) has no defined value as the `int` that NCBI shows and pads with, nor has a computed
-// cover of a query of length 0: refused (`SortColumnValues::checked`).
+// "Max ident" and grows to the widest identity of a row that NCBI computes: one at or below
+// -100000000 (`SortColumnValues::width`). Not a given row's (below): NCBI reads its width of two
+// counts that `GetSeqAlignSetCalcParamsFromASN` never sets, so that one file has 8 or 10 blanks
+// after `0%` by what the memory held (align_format_util.cpp:4511-4533). A computed identity whose
+// value plus one half lies outside `int` (identities other than 0 over an alignment length of 0
+// are infinite) has no defined value as the `int` that NCBI shows and pads with, nor has a
+// computed cover of a query of length 0: refused (`SortColumnValues::checked`).
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1110-1113,1143-1146
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546

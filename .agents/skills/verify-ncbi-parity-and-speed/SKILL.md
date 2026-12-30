@@ -46,7 +46,7 @@ Do not mix a parity correction with an unrelated optimization. Establish parity 
 
 ## Prove the parity gate
 
-Run the focused fixture, then the program/task comparison suite. Require exact output for every field covered by the declared gate. Apply only the named exception in `references/exceptions.md`; do not broaden it by analogy.
+Run the focused fixture, then the program/task comparison suite. Require exact output for every field covered by the declared gate. Apply only a recorded exception (`references/exceptions.md`); do not broaden it by analogy.
 
 For native and Wasm paths, compare each path with the same input and options. Preserve NCBI result order after parallel reduction. Test serial, requested thread count, and repeated execution when scheduling changes.
 

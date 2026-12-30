@@ -317,6 +317,12 @@ In `windowmasker` (masking or `-mk_counts`) with text-matched `-ids` or `-exclud
 
 On a hand-made `blast_formatter -archive` input with nested query sets whose query masks name no more queries than top-level entries (including unmasked archives), LOSAT formats every query in order in every output format it writes (refusing archives whose masks name more queries than top-level entries); NCBI crashes (exit status 139). Approved exception 41.
 
+### Alias files that name each other, or themselves, as `./a` or `../x/a`
+
+When alias files (`.pal`, `.nal`) name each other in a ring (`a.pal` holds `DBLIST b`, `b.pal` holds `DBLIST ./a`), every LOSAT program that opens the database ends with `Illegal configuration: DB alias files are mutually recursive.` NCBI BLAST+ compares only the spellings of the names, so it opens the same files again and again under longer names: it ends with that error, with `Too many open files, please raise the open file limit`, with a message that holds a path of about 4,000 letters, or with a crash, depending on the number of files in the ring, the limit of open files and the size of the stack.
+
+An alias file that names the volume of its own name as `./a` (`a.pal` holding `DBLIST ./a other` beside `a.pin`) opens when run in its folder and gives the database of `DBLIST a other`: `other` counts once. NCBI BLAST+ ends with `Too many open files` at the usual limit of 1,024 open files, and with a higher limit counts `other` about 2,000 times, which changes E-values. Write such a name without `./`; then both programs give the same result from every folder. Record: [exception #2598](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2598.md).
+
 ### `blastdbcheck`: alias count checks and `-ends` near 2^31
 
 In `blastdbcheck`, alias files whose `FIRST_OID`, `LAST_OID`, `MAXOID`, `NSEQ`, `LENGTH` or `OIDLIST` combinations overflow signed 32- or 64-bit arithmetic (e.g. `FIRST_OID 65535` with `LAST_OID 65535`) pass without false error while keeping other warnings like missing `.msk`; `-ends` near `-2147483648` fails with `OID not found` like nearby negative values (`-ends -2147483638`), whereas NCBI wraps 32-bit subtraction and passes all OIDs. In-bounds values match NCBI.

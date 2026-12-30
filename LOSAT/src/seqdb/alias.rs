@@ -1989,7 +1989,7 @@ impl Resolver<'_, '_> {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:809-813
     // NCBI compares the names as they are spelled. A name such as `./a` or `../x/a` makes a longer
     // spelling of the same file at each pass, so NCBI goes round until the path is too long to
-    // open, or until its stack is full (PD-LOSAT-NCBI-DEFECTS exception #PRNUM).
+    // open, or until its stack is full (PD-LOSAT-NCBI-DEFECTS exception #2598).
     /// Whether the alias file `path` is one of those being expanded, however both are spelled: the
     /// same file name in the same folder ([`Self::normal_dir`]). A link of another folder to such
     /// a file is another alias file: its names are looked for beside the link.

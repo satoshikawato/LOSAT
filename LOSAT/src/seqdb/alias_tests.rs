@@ -2781,7 +2781,7 @@ fn path_of(path: &[u8]) -> PathBuf {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
-// PD-LOSAT-NCBI-DEFECTS exception #PRNUM
+// PD-LOSAT-NCBI-DEFECTS exception #2598
 /// An alias file that names the volume of its own name as `./more` is the database that the name
 /// `more` gives, in the working directory: each other name of its `DBLIST` counts once, where NCBI
 /// counts it again at each of its passes over the alias file (about 2,000).

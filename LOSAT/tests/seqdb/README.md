@@ -35,7 +35,7 @@ Small NCBI BLAST databases for the unit tests in `LOSAT/src/seqdb/tests.rs`.
     `ring`) are from runs of NCBI BLAST+ 2.17.0 on 2026-12-31 (line PARITY) with 65,536 open files
     where the column `note` says so: NCBI opens such an alias file again at each pass, and with the
     usual limit of 1,024 ends with `Too many open files`. Row `f20` had 16 GiB of stack: with 8 MiB
-    NCBI crashes there (`PD-LOSAT-NCBI-DEFECTS` exception #PRNUM).
+    NCBI crashes there (`PD-LOSAT-NCBI-DEFECTS` exception #2598).
   - `relative.tsv`: runs from the crate root with relative directories in `BLASTDB` and in the
     registry value (`{P}`: the crate root).
   - `registry.tsv`: the value of `[BLAST] BLASTDB` that NCBI's registry gives for an environment

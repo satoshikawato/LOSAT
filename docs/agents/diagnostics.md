@@ -1420,7 +1420,7 @@ Rebuilding less:
   (`XSubjectSide::KEEP_FROM_BATCHES`, `KEEP_LIMIT`; whether a plan is kept is decided from the
   subject's length by the first batch that reaches it, `XSubjectSide::keeps`, and a plan that is
   not kept is made per use as the plans of a search without a side are: since 2026-10-28 without
-  residues when its first frame has 1 MiB or more, `TBNUNITXLATE`). The batches go to
+  residues when they do not fit the 1.5 MiB buffer a thread keeps, `TBNUNITXLATE`). The batches go to
   `x_search_batches` at any thread count. A
   search of one to three batches keeps none and translates a subject again for each batch, as
   NCBI does (`blast_engine.c:627-631`): one batch has no later reader, and two or three give
@@ -7872,7 +7872,8 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_TBNUNITXLATE=1` tblastn (speed and memory; in the strict set from the pull request that added it,
   2026-10-23; `=0` turns it off; `tblastn/x_subject_translate.rs` `x_packed_lean_plan`, `x_unit_residues`,
   `tblastn/search_gapped.rs` `XUnitResiduesPool`): the plan of a packed subject (every `-db` sequence, `-subject`
-  with `TBNSTORE`) whose first frame has 1 MiB or more (3,145,722 bases) and which is made for its use alone
+  with `TBNSTORE`) of 786,429 bases or more (its residues do not fit the 1.5 MiB buffer a thread keeps,
+  `X_JOINED_BYTES`; before 2026-12-30 3,145,722 bases, a first frame of 1 MiB) which is made for its use alone
   (a search that keeps no plan of it: fewer than 4 query batches, or, since 2026-10-28, a plan that the 256 MiB
   of kept plans of `TBNSSIDE` refuses and every batch makes per use; `XSubjectSide::keeps`) has no residues: its
   frames have their lengths and its units
@@ -7923,7 +7924,7 @@ Scheduling (each value computed by one thread with the original function; order 
   same bytes and limit as before, `plan_bytes_of`), and a plan the limit refuses, which every batch made per
   use with its six frames (a human chromosome of 128 Mb or more never fits; a search of 4 batches at 16 or 32
   threads keeps its side, `TBNKEEPFEW`), is made as a plan without a side is: without residues when its
-  first frame has 1 MiB or more. Same reports; no new rule (`=0` makes every plan with its frames, as before
+  first frame has 1 MiB or more (the bound of that time). Same reports; no new rule (`=0` makes every plan with its frames, as before
   the widening for such a search). Measured 2026-10-28 on the workstation (node 1, physical cores with their HT
   siblings idle, `--membind=1`, cores warmed 3 s, pairs with the order alternated, walls by the driver's monotonic
   clock, peak anonymous memory sampled every 50 ms from the process; load 22-138 from node 0), the pull request's
@@ -7941,6 +7942,18 @@ Scheduling (each value computed by one thread with the original function; order 
   NCBI BLAST+ 2.17.0 on the first batch alone (35 proteins) at 16 threads holds 6,240 MiB of anonymous memory
   (capped at 900 s, unfinished; node 0), above the 4-batch search with the change (3,477) and the base's one batch
   (2,474).
+  Widened 2026-12-30 from 3,145,722 to 786,429 bases, the plans that do not fit the buffer a thread keeps. Timed on
+  the workstation (node 1, a lease of 16 physical cores, 15 to 120 rounds with the order alternated, dev d3c241317b
+  against f16bdf0d70; every report the same bytes): 30 sequences of 1.5 to 3.1 Mb with one protein, `-db`, at 1 / 4 /
+  16 threads wall -16 / -17 / -16 %, max RSS -18 / -49 / -67 % (18 / 31 / 84 MiB before); the same as `-subject` wall
+  -0.2 / -0.7 / -3.8 %, max RSS -3 / -32 / -56 %; 12 E. coli sequences of 0.8 to 3.1 Mb `-db` wall -13 / -11 / -9 %,
+  max RSS -11 / -42 / -47 %; with 20 proteins wall -0.5 to -2.1 % on both sets. At one
+  thread with 20 proteins `/usr/bin/time` gave 0.5 MiB more max RSS on 60 sequences of 480 to 800 kb and 0.6 MiB more on 16 long
+  sequences followed by 57,775 cDNAs, but that kernel counts in steps of about 1 MiB: the exact peaks (page tables read at every
+  system call, 12 and 9 rounds) were +0.02 MiB (standard error 0.06) of 18.3 and -0.58 (0.07) of 20.8. **Where it does not hold:** one sequence of 1.0 or 1.6 Mb took
+  0.2 to 0.3 % more instructions and 1 to 4 % less time. A lower bound was measured and not taken: from 393, 196, 98 or
+  49 kb on, sequences of 60 to 460 kb took 1 to 4 % more time at one thread, since each strand reads the packed
+  bytes again, and with no bound the 57,775 cDNAs took 4.2 times the time at 16 threads.
 - `LOSAT_X_TBNSTORE=1` tblastn `-subject`: each subject record's letters are packed as soon as the
   reader has read it (`sequence/packed_subject.rs`, the shape of a BLAST database volume: ncbi2na 4
   bases per byte with the remainder count in the last byte, the runs of letters other than `ACGT`

@@ -14,9 +14,10 @@
 //!    comparator of the chunk's init sort (`XRecord::cmp`); a compact list with the task's scratch
 //!    vector as the buffer (`x_stable_sort_with`, no allocation; `map_init` gives each split of the
 //!    pool's work its own scratch).
-//! 2. A chunk's init list is the k-way merge of its units' sorted lists (`x_kway`) in a Vec of their
-//!    total length: the smallest head by the comparator, ties to the lower unit. No sort of the
-//!    chunk list. A subject without an init HSP returns before any chunk is merged (`x_merge`).
+//! 2. A chunk's init list is the k-way merge of its units' sorted lists (`XKway`): the smallest head
+//!    by the comparator, ties to the lower unit. No sort of the chunk list, and no list of it: the
+//!    conversion takes each init HSP as the merge gives it. A subject without an init HSP returns
+//!    before any chunk is merged (`x_merge`).
 //! 3. The conversion runs the ported loop (`convert_init_hsps_unsorted`); its final sort is a stable
 //!    sort of each maximal run of HSPs equal in K1 = (score desc, subject start asc, subject end
 //!    desc), the first three keys of `ScoreCompareHSPs` (`x_sort_k1_runs`). A list that is not in
@@ -39,7 +40,7 @@
 //! b. Items 1 and 2: the chunk's init list of the switch off is stable_sort(U_1 ++ ... ++ U_k) of
 //!    its units' lists in unit order; the units' sorts are stable_sort(U_i) (`XRecord::cmp` on a
 //!    compact record is `score_compare_init_hsps_ncbi` on its `InitHSP`: the record's `len` is
-//!    `s_end - s_start` and its `q_start` is `q_start_absolute`), and `x_kway` is the merge of (a).
+//!    `s_end - s_start` and its `q_start` is `q_start_absolute`), and `XKway` is the merge of (a).
 //!    The records are expanded by the statements of `x_expand_unit` (`XExpand`).
 //! c. Item 3: the conversion keeps the init order and assigns `hsp_list_order` in it. The init list
 //!    is sorted by (score, s_start, length), so the converted list is sorted by K1: before the
@@ -55,13 +56,20 @@
 //!    end of every HSP, which keeps the order); the backward merge with ties to C is the merge of
 //!    (a).
 //!
-//! Memory: the units' lists of a chunk live until its merge ends (with the switch off each is
-//! dropped once it is expanded); the chunk's init list is made at its length; the frame merge holds
-//! the combined list grown by the frame list's length and the frame list, as the append does, and
-//! no index array or sort buffer. The chunk's init list and its converted list are given glibc's
-//! mapped capacity from 1 MiB on (`x_frame_capacity`): they are made and freed by whichever thread
-//! merges the frame (with LOSAT_X_TBXBOARD, any of the search's threads), and a block of 1 to 32 MiB
-//! freed in a thread's arena stays resident there.
+//! Memory: a subject of a large set has a few init HSPs in a few of its units, and every list made
+//! for it would go through the allocator, which threaded WebAssembly has one of behind one lock.
+//! So the merge reads the units' lists where they are, and the lists it needs between them and the
+//! combined list belong to the worker, which fills them again for its next subject
+//! (`XSubjectUnits`): the units' lists and the list of a frame that is merged into a combined list
+//! with HSPs. The first frame with HSPs is converted into the combined list itself, which is made
+//! once, at the length of all the subject's records. On the search's board (LOSAT_X_TBXBOARD) each
+//! frame has a list of its own.
+//! What a worker keeps is at most as large as its largest subject's, and less than 1 MiB a kind:
+//! units' lists that together have 1 MiB or more go as soon as their chunk is merged, and a frame
+//! list of that size when the subject's merge ends (`x_mapped::x_keep_small`). Lists of HSPs get
+//! glibc's mapped capacity from 1 MiB on (`x_frame_capacity`): they are made and freed by whichever
+//! thread merges the frame, and a block of 1 to 32 MiB freed in a thread's arena stays resident
+//! there.
 //!
 //! With `LOSAT_X_STATS` the counters of the items above are printed (`print_summary`) whenever the
 //! switch is on, with zeros where no unit path ran.
@@ -95,7 +103,7 @@ pub(super) trait XRecord: Sized {
     /// The order of the chunk's init sort (`score_compare_init_hsps_ncbi` on the `InitHSP`).
     fn cmp(a: &Self, b: &Self) -> Ordering;
     /// The `InitHSP` the switch off puts into the chunk's init list for this record.
-    fn init_hsp(self, unit: &XExpand<'_, '_>) -> InitHSP;
+    fn init_hsp(&self, unit: &XExpand<'_, '_>) -> InitHSP;
 }
 
 impl XRecord for InitHSP {
@@ -103,8 +111,8 @@ impl XRecord for InitHSP {
         score_compare_init_hsps_ncbi(a, b)
     }
 
-    fn init_hsp(self, _unit: &XExpand<'_, '_>) -> InitHSP {
-        self
+    fn init_hsp(&self, _unit: &XExpand<'_, '_>) -> InitHSP {
+        *self
     }
 }
 
@@ -121,19 +129,21 @@ impl XRecord for XUnitHsp {
             .then_with(|| a.q_start.cmp(&b.q_start))
     }
 
-    fn init_hsp(self, unit: &XExpand<'_, '_>) -> InitHSP {
-        unit.init_hsp(&self)
+    fn init_hsp(&self, unit: &XExpand<'_, '_>) -> InitHSP {
+        unit.init_hsp(self)
     }
 }
 
 /// A unit's list, sorted in its task (item 1).
 pub(super) trait XUnitSort: Default {
-    // No NCBI counterpart: a vector used again, to which nothing is added but its capacity.
-    /// The vector of unit lists that `taker`'s scratch keeps from the worker's last subject
-    /// (`XSubjectUnits::keep_lists`), or an empty one.
+    // No NCBI counterpart: vectors used again, of which only the capacity is read.
+    /// The unit lists that `taker`'s scratch keeps from the worker's last subject
+    /// (`XSubjectUnits::keep_lists`), or none.
     fn x_kept(_taker: &mut XTaker) -> Vec<Self> {
         Vec::new()
     }
+    /// Gives the list to the unit that runs next with `scratch`, which writes its records into it.
+    fn x_reuse(self, _scratch: &mut XScratch) {}
     /// The sort of the tests (`slice::sort_by`), also that of an uncompacted list in its task.
     fn x_sort(&mut self);
     /// The sort of the unit's task, which may use the task's scratch as its buffer.
@@ -156,12 +166,16 @@ impl XUnitSort for Vec<InitHSP> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310
 // The compact records of a unit are its list twice when its task ends: the exact copy the task
 // returns and the scratch vector it was copied from (`run_unit_compact`; the scratch, one per
-// taker of units, is cleared at the start of its next unit). In the task the stable sort runs
+// thread that takes units, is cleared at the start of its next unit). In the task the stable sort runs
 // between the two (`x_stable_sort_with`), so it allocates nothing; `slice::sort_by` allocates a
 // buffer of up to the list's length in each of the pool's tasks at once.
 impl XUnitSort for Vec<XUnitHsp> {
     fn x_kept(taker: &mut XTaker) -> Vec<Self> {
         XScratch::kept(taker).map_or_else(Vec::new, |kept| std::mem::take(&mut kept.outputs))
+    }
+
+    fn x_reuse(self, scratch: &mut XScratch) {
+        scratch.list = self;
     }
 
     fn x_sort(&mut self) {
@@ -247,54 +261,56 @@ fn x_merge_pass<T: Copy>(
     }
 }
 
-/// No NCBI counterpart: the capacity of a frame merge's list of `n` elements of `T` (the chunk's
-/// init list and its converted list), mapped by glibc from 1 MiB on so that its free returns it to
-/// the OS whichever thread made it (module documentation, "Memory"; `utils/x_mapped.rs`). It
-/// chooses only the capacity; every list keeps its length and elements.
-fn x_frame_capacity<T>(n: usize) -> usize {
-    crate::utils::x_mapped::x_mapped_capacity(n, std::mem::size_of::<T>())
+/// No NCBI counterpart: the capacity of a list of `n` HSPs, mapped by glibc from 1 MiB on so that
+/// its free returns it to the OS whichever thread made it (module documentation, "Memory";
+/// `utils/x_mapped.rs`). It chooses only the capacity; every list keeps its length and elements.
+fn x_frame_capacity(n: usize) -> usize {
+    x_mapped::x_mapped_capacity(n, std::mem::size_of::<UngappedHit>())
 }
 
-/// The stable merge of `lists`, each sorted by `R::cmp`, ties to the lower list (item 2), each
-/// record expanded by `unit`, in a Vec of their total length (and `x_frame_capacity`).
-fn x_kway<R: XRecord>(lists: Vec<Vec<R>>, unit: &XExpand<'_, '_>) -> Vec<InitHSP> {
-    let total = lists.iter().map(Vec::len).sum();
-    let mut merged = Vec::with_capacity(x_frame_capacity::<InitHSP>(total));
-    // The empty lists are left out; the others keep their order, so a tie still goes to the lower
-    // unit.
-    let mut lists: Vec<std::vec::IntoIter<R>> = lists
-        .into_iter()
-        .filter(|list| !list.is_empty())
-        .map(Vec::into_iter)
-        .collect();
-    let mut heads: Vec<Option<R>> = lists.iter_mut().map(Iterator::next).collect();
-    let mut live = heads.len();
-    while live > 1 {
-        let mut best: Option<usize> = None;
-        for (i, head) in heads.iter().enumerate() {
-            let Some(r) = head else { continue };
-            let smaller = match best {
-                None => true,
-                Some(b) => R::cmp(r, heads[b].as_ref().expect("a live head")) == Ordering::Less,
-            };
-            if smaller {
-                best = Some(i);
+/// The stable merge of the lists of a chunk's units, each sorted by `R::cmp`, ties to the lower
+/// list (item 2), each record expanded by `unit`.
+struct XKway<'a, 'b, 'c, R> {
+    /// What is left of each list, `heads[..live]`: none of them empty, in the units' order.
+    heads: [&'a [R]; X_MAX_GROUPS],
+    live: usize,
+    unit: &'a XExpand<'b, 'c>,
+}
+
+impl<'a, 'b, 'c, R: XRecord> XKway<'a, 'b, 'c, R> {
+    /// The merge of `lists`, one of each unit of a chunk (at most `X_MAX_GROUPS`).
+    fn new(lists: &'a [Vec<R>], unit: &'a XExpand<'b, 'c>) -> Self {
+        let mut heads: [&[R]; X_MAX_GROUPS] = [&[]; X_MAX_GROUPS];
+        let mut live = 0;
+        // The empty lists are left out; the others keep their order, so a tie still goes to the
+        // lower unit.
+        for list in lists.iter().filter(|list| !list.is_empty()) {
+            heads[live] = list;
+            live += 1;
+        }
+        Self { heads, live, unit }
+    }
+}
+
+impl<R: XRecord> Iterator for XKway<'_, '_, '_, R> {
+    type Item = InitHSP;
+
+    fn next(&mut self) -> Option<InitHSP> {
+        let heads = &mut self.heads[..self.live];
+        let mut best = 0;
+        for i in 1..heads.len() {
+            if R::cmp(&heads[i][0], &heads[best][0]) == Ordering::Less {
+                best = i;
             }
         }
-        let b = best.expect("a live head");
-        let next = lists[b].next();
-        if next.is_none() {
-            live -= 1;
+        let (record, rest) = heads.get(best)?.split_first()?;
+        heads[best] = rest;
+        if rest.is_empty() {
+            heads[best..].rotate_left(1);
+            self.live -= 1;
         }
-        let r = std::mem::replace(&mut heads[b], next).expect("a live head");
-        merged.push(r.init_hsp(unit));
+        Some(record.init_hsp(self.unit))
     }
-    if let Some(b) = heads.iter().position(Option::is_some) {
-        let r = heads[b].take().expect("the last live head");
-        merged.push(r.init_hsp(unit));
-        merged.extend(lists[b].by_ref().map(|r| r.init_hsp(unit)));
-    }
-    merged
 }
 
 /// K1: the first three keys of `score_compare_ungapped_hits_ncbi` (score, subject start, subject end).
@@ -341,21 +357,11 @@ fn x_sort_k1_runs(hits: &mut [UngappedHit]) {
 // list, ties to the combined list (item 4, argument d). The frame list's elements are first copied
 // onto the end of the combined list as place holders, so that every step is a swap.
 /// Appends `frame` to the sorted `combined` and sorts the result as `Blast_HSPListAppend` does.
-fn x_merge_frame(combined: &mut Vec<UngappedHit>, mut frame: Vec<UngappedHit>) {
-    if frame.is_empty() {
-        return;
-    }
-    if !ungapped_hits_is_sorted_by_score_ncbi(&frame) {
-        KM_FRAME_UNSORTED.fetch_add(1, AtomicOrdering::Relaxed);
-        sort_ungapped_hits_by_score_ncbi(&mut frame);
-    }
-    if combined.is_empty() {
-        *combined = frame;
-        return;
-    }
+/// `frame` is sorted (`x_merge_one_frame`); its elements are not read after this.
+fn x_merge_frame(combined: &mut Vec<UngappedHit>, frame: &mut [UngappedHit]) {
     let (mut i, mut j) = (combined.len(), frame.len());
     combined.reserve_exact(j);
-    combined.extend_from_slice(&frame);
+    combined.extend_from_slice(frame);
     // combined[..i] are the combined elements not yet placed, combined[i + j..] the merged tail,
     // frame[..j] the frame elements not yet placed.
     while j > 0 {
@@ -373,184 +379,180 @@ fn x_merge_frame(combined: &mut Vec<UngappedHit>, mut frame: Vec<UngappedHit>) {
     }
 }
 
+/// The units of one subject frame that saved init HSPs, and their lists, both in unit order.
+struct XFrameUnits<'a, R> {
+    units: &'a [XUnit],
+    lists: &'a mut [Vec<R>],
+    /// The records of `lists`.
+    records: usize,
+}
+
+/// The frames of `units` (listed frame by frame) with init HSPs in `lists`, the units' lists.
+fn x_frames<'a, R>(
+    units: &'a [XUnit],
+    mut lists: &'a mut [Vec<R>],
+) -> impl Iterator<Item = XFrameUnits<'a, R>> {
+    units.chunk_by(|a, b| a.f == b.f).filter_map(move |units| {
+        let (own, rest) = std::mem::take(&mut lists).split_at_mut(units.len());
+        lists = rest;
+        let records = x_records(own);
+        (records > 0).then_some(XFrameUnits {
+            units,
+            lists: own,
+            records,
+        })
+    })
+}
+
+/// The number of records of `lists`.
+fn x_records<R>(lists: &[Vec<R>]) -> usize {
+    lists.iter().map(Vec::len).sum()
+}
+
 /// `combined_ungapped_hits` of one subject from its units' sorted lists (items 2-4); adds the init
-/// HSPs to the `[X_STATS] PAIRPAR` counter.
+/// HSPs to the `[X_STATS] PAIRPAR` counter. `frame_hits` is the worker's list for a frame that is
+/// merged into others; it and `lists` keep only their memory.
 fn x_merge<R: XRecord + Send>(
-    frame_chunks: &XFrameChunks,
     units: &[XUnit],
-    lists: Vec<Vec<R>>,
+    lists: &mut [Vec<R>],
+    frame_hits: &mut Vec<UngappedHit>,
     inp: &XSubject<'_>,
 ) -> Vec<UngappedHit> {
+    assert_eq!(units.len(), lists.len(), "one output per unit");
+    let records = x_records(lists);
     // No NCBI counterpart: a subject without an init HSP has an empty list. Most short subjects end
-    // here, without the frames' lists and without a visit to the board.
-    if lists.iter().all(Vec::is_empty) {
+    // here, without a visit to the board.
+    if records == 0 {
         return Vec::new();
     }
-    // The lists of each frame's units, in unit order (the units are listed frame by frame).
-    let mut per_frame: Vec<Vec<Vec<R>>> = (0..frame_chunks.len()).map(|_| Vec::new()).collect();
-    let mut lists = lists.into_iter();
-    let mut next_unit = 0usize;
-    for (f, frame_lists) in per_frame.iter_mut().enumerate() {
-        while next_unit < units.len() && units[next_unit].f == f {
-            frame_lists.push(lists.next().expect("one output per unit"));
-            next_unit += 1;
-        }
+    if counting() {
+        INIT_HSPS.fetch_add(records as u64, AtomicOrdering::Relaxed);
     }
-    let first_unit: Vec<usize> = {
-        let mut starts = Vec::with_capacity(frame_chunks.len());
-        let mut u = 0usize;
-        for f in 0..frame_chunks.len() {
-            starts.push(u);
-            while u < units.len() && units[u].f == f {
-                u += 1;
-            }
-        }
-        starts
-    };
+    // No NCBI counterpart: lists of 1 MiB or more together are not kept (module documentation,
+    // "Memory").
+    let kept: usize = lists.iter().map(Vec::capacity).sum();
+    let free = kept * std::mem::size_of::<R>() >= x_mapped::X_MAPPED_FROM;
     // EXPERIMENT (LOSAT_X_TBXBOARD): the frames on the search's board (tblastx/x_work_board.rs).
     // No NCBI counterpart: a frame's list depends on that frame's units only, and the frames are
-    // put together below in frame order as before, so the list is the same.
+    // put together below in frame order as in the loop after this, so the list is the same.
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    if frame_chunks.len() > 1 {
-        if let Some((board, _)) = crate::algorithm::tblastx::x_work_board::current() {
-            let inputs: Vec<std::sync::Mutex<Option<Vec<Vec<R>>>>> = per_frame
-                .into_iter()
-                .map(|frame_lists| std::sync::Mutex::new(Some(frame_lists)))
+    if let Some((board, _)) = crate::algorithm::tblastx::x_work_board::current() {
+        if x_frames(units, lists).nth(1).is_some() {
+            let frames: Vec<_> = x_frames(units, lists)
+                .map(|frame| std::sync::Mutex::new((frame, Vec::new())))
                 .collect();
-            let outputs: Vec<std::sync::OnceLock<Vec<UngappedHit>>> = (0..frame_chunks.len())
-                .map(|_| std::sync::OnceLock::new())
-                .collect();
-            let run = |f: usize, _: &mut crate::algorithm::tblastx::x_work_board::XTaker| {
-                let frame_lists = inputs[f]
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take()
-                    .expect("a frame is merged once");
-                let frame = x_merge_one_frame(
-                    f,
-                    frame_chunks.frame(f),
-                    &units[first_unit[f]..first_unit[f] + frame_lists.len()],
-                    frame_lists,
-                    inp,
-                );
-                if outputs[f].set(frame).is_err() {
-                    unreachable!("a frame is merged once");
-                }
+            let run = |i: usize, _: &mut XTaker| {
+                let mut frame = frames[i].lock().unwrap_or_else(|e| e.into_inner());
+                let (frame, hits) = &mut *frame;
+                x_merge_one_frame(frame, free, inp, hits);
             };
-            board.run_groups(frame_chunks.len(), &run);
+            board.run_groups(frames.len(), &run);
             let mut combined_ungapped_hits: Vec<UngappedHit> = Vec::new();
-            for frame in outputs {
-                x_merge_frame(
-                    &mut combined_ungapped_hits,
-                    frame.into_inner().expect("every frame ran"),
-                );
+            for frame in frames {
+                let (_, mut hits) = frame.into_inner().unwrap_or_else(|e| e.into_inner());
+                if combined_ungapped_hits.is_empty() {
+                    combined_ungapped_hits = hits;
+                    combined_ungapped_hits.reserve_exact(records - combined_ungapped_hits.len());
+                } else {
+                    x_merge_frame(&mut combined_ungapped_hits, &mut hits);
+                }
             }
             return combined_ungapped_hits;
         }
     }
-    let mut combined_ungapped_hits: Vec<UngappedHit> = Vec::new();
-    for (f, frame_lists) in per_frame.into_iter().enumerate() {
-        let n = frame_lists.len();
-        let frame = x_merge_one_frame(
-            f,
-            frame_chunks.frame(f),
-            &units[first_unit[f]..first_unit[f] + n],
-            frame_lists,
-            inp,
-        );
-        x_merge_frame(&mut combined_ungapped_hits, frame);
+    let mut combined_ungapped_hits = Vec::with_capacity(x_frame_capacity(records));
+    for mut frame in x_frames(units, lists) {
+        if combined_ungapped_hits.is_empty() {
+            x_merge_one_frame(&mut frame, free, inp, &mut combined_ungapped_hits);
+        } else {
+            frame_hits.clear();
+            x_merge_one_frame(&mut frame, free, inp, frame_hits);
+            x_merge_frame(&mut combined_ungapped_hits, frame_hits);
+        }
     }
+    x_mapped::x_keep_small(frame_hits);
     combined_ungapped_hits
 }
 
-/// The list of subject frame `f`: its chunks' k-way merges, converted, and the chunks put together
-/// (the body of `x_merge`'s frame loop; `units` and `lists` are the frame's, in unit order).
+/// The list of one subject frame in `frame_hits`, which is empty: its chunks' k-way merges,
+/// converted, and the chunks put together. With `free` the units' lists of a chunk are freed when it
+/// is merged.
 fn x_merge_one_frame<R: XRecord>(
-    f: usize,
-    chunks: &[SubjectChunk],
-    units: &[XUnit],
-    lists: Vec<Vec<R>>,
+    frame: &mut XFrameUnits<'_, R>,
+    free: bool,
     inp: &XSubject<'_>,
-) -> Vec<UngappedHit> {
-    let unit = XExpand::new(f, inp);
-    let mut lists = lists.into_iter();
-    let mut next_unit = 0usize;
-    let mut chunks_merged = 0u64;
-    let mut frame_ungapped_hits: Vec<UngappedHit> = Vec::new();
-    for (k, chunk) in chunks.iter().enumerate() {
-        let mut chunk_lists = Vec::new();
-        while next_unit < units.len() && units[next_unit].f == f && units[next_unit].k == k {
-            chunk_lists.push(lists.next().expect("one output per unit"));
-            next_unit += 1;
+    frame_hits: &mut Vec<UngappedHit>,
+) {
+    debug_assert!(frame_hits.is_empty());
+    let unit = XExpand::new(frame.units[0].f, inp);
+    frame_hits.reserve_exact(x_frame_capacity(frame.records));
+    let mut lists = &mut *frame.lists;
+    // A chunk without an init HSP, or without units, adds nothing to the frame's list.
+    for units in frame.units.chunk_by(|a, b| a.k == b.k) {
+        let (own, rest) = lists.split_at_mut(units.len());
+        lists = rest;
+        let records = x_records(own);
+        if records == 0 {
+            continue;
         }
-        let init_hsps = x_kway(chunk_lists, &unit);
-        chunks_merged += 1;
-        if counting() {
-            INIT_HSPS.fetch_add(init_hsps.len() as u64, AtomicOrdering::Relaxed);
-        }
-        let mut hits = if init_hsps.is_empty() {
-            Vec::new()
+        let chunk = &units[0].chunk;
+        // The first chunk's list is made in the frame's list.
+        let first = frame_hits.is_empty();
+        let exact = if first {
+            std::mem::take(frame_hits)
         } else {
-            let exact = Vec::with_capacity(x_frame_capacity::<UngappedHit>(init_hsps.len()));
-            let mut hits =
-                convert_init_hsps_unsorted::<false>(init_hsps, inp.contexts, inp.s_frames, exact);
-            x_sort_k1_runs(&mut hits);
-            hits
+            Vec::with_capacity(x_frame_capacity(records))
         };
+        let mut hits = convert_init_hsps_unsorted::<false>(
+            XKway::new(own, &unit),
+            inp.contexts,
+            inp.s_frames,
+            exact,
+        );
+        if free {
+            own.fill_with(Vec::new);
+        }
+        x_sort_k1_runs(&mut hits);
         adjust_tblastx_chunk_subject_offsets(&mut hits, chunk.offset);
-        let merged = !hits.is_empty();
-        if !hits.is_empty() && frame_ungapped_hits.is_empty() {
-            frame_ungapped_hits = hits;
-        } else if !hits.is_empty() {
-            merge_tblastx_subject_chunk_hits(
-                &mut frame_ungapped_hits,
-                hits,
-                chunk.offset,
-                chunk.overlap,
-            )
-            .expect(TWO_HIT_CHUNK_MERGE_IS_DEFINED);
+        if first {
+            *frame_hits = hits;
+        } else {
+            merge_tblastx_subject_chunk_hits(frame_hits, hits, chunk.offset, chunk.overlap)
+                .expect(TWO_HIT_CHUNK_MERGE_IS_DEFINED);
         }
-        if merged && inp.subject_besthit {
-            frame_subject_besthit(&mut frame_ungapped_hits);
+        if inp.subject_besthit {
+            frame_subject_besthit(frame_hits);
         }
     }
-    if counting() {
-        KM_CHUNKS.fetch_add(chunks_merged, AtomicOrdering::Relaxed);
-    }
-    // The frame's own sort of `x_merge_frame` (a no-op when sorted), here so that it runs with the
-    // frame on the board.
-    if !frame_ungapped_hits.is_empty()
-        && !ungapped_hits_is_sorted_by_score_ncbi(&frame_ungapped_hits)
-    {
+    // The frame's own sort before `x_merge_frame` (a no-op when sorted), here so that it runs with
+    // the frame on the board.
+    if !ungapped_hits_is_sorted_by_score_ncbi(frame_hits) {
         KM_FRAME_UNSORTED.fetch_add(1, AtomicOrdering::Relaxed);
-        sort_ungapped_hits_by_score_ncbi(&mut frame_ungapped_hits);
+        sort_ungapped_hits_by_score_ncbi(frame_hits);
     }
-    frame_ungapped_hits
 }
 
 // No NCBI counterpart: counts; it does not change any value NCBI computes.
-/// Counts a subject whose units saved `records` init HSPs; the chunks of one with any are counted
-/// where its frames are merged (`x_merge_one_frame`).
-pub(super) fn count_subject(frame_chunks: &XFrameChunks, records: u64) {
+/// Counts a subject and its chunks.
+pub(super) fn count_subject(frame_chunks: &XFrameChunks) {
     if on() {
         KM_SUBJECTS.fetch_add(1, AtomicOrdering::Relaxed);
-        if records == 0 {
-            KM_CHUNKS.fetch_add(frame_chunks.chunks.len() as u64, AtomicOrdering::Relaxed);
-        }
+        KM_CHUNKS.fetch_add(frame_chunks.chunks.len() as u64, AtomicOrdering::Relaxed);
     }
 }
 
 /// `XPairPar::merge_subject` with the switch on (the units sorted their lists).
-pub(super) fn merge_subject(x_units: XSubjectUnits, inp: &XSubject<'_>) -> Vec<UngappedHit> {
+pub(super) fn merge_subject(x_units: &mut XSubjectUnits, inp: &XSubject<'_>) -> Vec<UngappedHit> {
     let t_merge = timing().then(Instant::now);
     let XSubjectUnits {
-        frame_chunks,
+        frame_chunks: _,
         units,
         outputs,
+        frame_hits,
     } = x_units;
     let combined = match outputs {
-        XUnitOutputs::Full(lists) => x_merge(&frame_chunks, &units, lists, inp),
-        XUnitOutputs::Compact(records) => x_merge(&frame_chunks, &units, records, inp),
+        XUnitOutputs::Full(lists) => x_merge(units, lists, frame_hits, inp),
+        XUnitOutputs::Compact(records) => x_merge(units, records, frame_hits, inp),
     };
     add_ns(&NS_MERGE, t_merge);
     combined

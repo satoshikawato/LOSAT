@@ -7399,7 +7399,14 @@ fn search_query_batch<S: TbxScore>(
             s_frames,
             s_frames_preliminary_owned,
             x_db_mask,
-        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize, parallel_pool) {
+        } = match subject_prep::subject_frames(
+            subjects,
+            s_idx,
+            &db_code,
+            wordsize,
+            parallel_pool,
+            &mut st.x_frames,
+        ) {
             Ok(Some(made)) => made,
             Ok(None) => {
                 subject_emit.emit(st, s_idx);
@@ -7643,9 +7650,12 @@ fn search_query_batch<S: TbxScore>(
         // NCBI-style subject frame base offsets for sum-statistics linking
         // (`subject_link::subject_frame_bases`).
         let subject_frame_bases = subject_link::subject_frame_bases(s_frames_listed);
-        // Nothing after this reads the preliminary frames (the seed stage has ended); they are
-        // freed before the first linking call, where the heap peaks.
-        drop(s_frames_preliminary_owned);
+        // Nothing after this reads the preliminary frames (the seed stage has ended); long ones are
+        // freed before the first linking call, where the heap peaks, others are kept for the
+        // frames made next.
+        if let Some(frames) = s_frames_preliminary_owned {
+            x_keep_frames(&mut st.x_frames, frames);
+        }
 
         // What the two linking calls and the stages between and after them read
         // (subject_link.rs).
@@ -7703,13 +7713,17 @@ fn search_query_batch<S: TbxScore>(
         // A subject with ambiguous bases gets the frames of its letters here, after its
         // preliminary frames were freed, when HSPs are left for the re-evaluation (none are read
         // otherwise).
-        let x_letter_frames: Vec<OwnedFrame>;
+        let mut x_letter_frames: Vec<OwnedFrame> = Vec::new();
         let (s_frames, s_frames_report): (&[OwnedFrame], &[OwnedFrame]) = if x_letter_frames_later {
-            x_letter_frames = if prelinked_ungapped_hits.is_empty() {
-                Vec::new()
-            } else {
-                match subjects.x_letter_frames(s_idx, &db_code, x_kept.take(), parallel_pool) {
-                    Ok(frames) => frames,
+            if !prelinked_ungapped_hits.is_empty() {
+                match subjects.x_letter_frames(
+                    s_idx,
+                    &db_code,
+                    x_kept.take(),
+                    parallel_pool,
+                    &mut st.x_frames,
+                ) {
+                    Ok(frames) => x_letter_frames = frames,
                     Err(error) => {
                         x_read_failure.fail(s_idx, error);
                         st.hits.clear();
@@ -7717,7 +7731,7 @@ fn search_query_batch<S: TbxScore>(
                         return;
                     }
                 }
-            };
+            }
             x_lap.lap(XStage::Translate);
             (&x_letter_frames, &x_letter_frames)
         } else {
@@ -7778,6 +7792,14 @@ fn search_query_batch<S: TbxScore>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1475
         bar.inc(1);
         st.diag_offset = diag_offset;
+        x_keep_frames(
+            &mut st.x_frames,
+            if x_letter_frames_later {
+                x_letter_frames
+            } else {
+                s_frames
+            },
+        );
         subject_emit.emit(st, s_idx);
     };
     // No NCBI counterpart: LOSAT_TIMING, the clock before the subject loop (x_search_timing.rs).

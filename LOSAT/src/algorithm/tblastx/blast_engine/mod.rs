@@ -94,7 +94,7 @@ pub(crate) use super::sum_stats_linking::{
 pub(crate) use super::tracing::{
     trace_final_hit_if_match, trace_hsp_target, trace_match_target, trace_ungapped_hit_if_match,
 };
-pub(crate) use super::translation::{generate_frames, OwnedFrame, QueryFrame};
+pub(crate) use super::translation::{generate_frames, x_keep_frames, OwnedFrame, QueryFrame};
 pub(crate) use crate::stats::karlin::bit_score as calc_bit_score;
 
 // Import OffsetPair from scan submodule
@@ -205,6 +205,8 @@ pub(crate) struct WorkerState<S> {
     // No NCBI counterpart: the unit path's form of the two arrays above (x_pair_par.rs).
     /// What the unit path keeps from one subject of this worker to the next (`XScratch`).
     pub x_taker: crate::algorithm::tblastx::x_work_board::XTaker,
+    /// The frames of this worker's last subject, for their memory (`translation::x_keep_frames`).
+    pub x_frames: Vec<OwnedFrame>,
     /// The scores of the search's matrix (`scoring.rs`), which the subject's closures take as an
     /// argument.
     pub sc: S,

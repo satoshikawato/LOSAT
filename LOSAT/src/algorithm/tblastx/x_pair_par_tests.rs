@@ -578,6 +578,7 @@ fn a_walk_past_a_nullb_into_another_group_is_seen_by_its_units() {
                 Ok(XPairPar::<Blosum62Score>::merge_subject(
                     pp.run_subject_units(&inp, pool, &mut XTaker::default()),
                     &inp,
+                    &mut XTaker::default(),
                 ))
             })
             .expect("search pool");
@@ -2081,6 +2082,7 @@ fn compact_check(
             frame_chunks: frame_chunks.clone(),
             units: units.clone(),
             outputs: XUnitOutputs::Full(full),
+            frame_hits: Vec::new(),
         },
         &inp,
     );
@@ -2089,6 +2091,7 @@ fn compact_check(
             frame_chunks: frame_chunks.clone(),
             units: units.clone(),
             outputs: XUnitOutputs::Compact(compact),
+            frame_hits: Vec::new(),
         },
         &inp,
     );
@@ -2098,10 +2101,11 @@ fn compact_check(
         XUnitOutputs::Compact(sorted_compact),
     ] {
         let merged = x_kmerge::merge_subject(
-            XSubjectUnits {
+            &mut XSubjectUnits {
                 frame_chunks: frame_chunks.clone(),
                 units: units.clone(),
                 outputs,
+                frame_hits: Vec::new(),
             },
             &inp,
         );
@@ -2109,6 +2113,127 @@ fn compact_check(
     }
     seen.hits = today.len();
     seen
+}
+
+/// Random records of the units of `inp`, few distinct values so that ties are common: none in half
+/// of the units, `most` at most in the others.
+fn random_unit_records(
+    rng: &mut Rng,
+    inp: &XSubject<'_>,
+    unit: &XUnit,
+    most: u64,
+) -> Vec<XUnitHsp> {
+    let n = if rng.below(2) == 0 {
+        0
+    } else {
+        rng.below(most + 1)
+    };
+    (0..n)
+        .map(|_| {
+            let ctx_idx = rng.below(inp.contexts.len() as u64) as usize;
+            let ctx = &inp.contexts[ctx_idx];
+            let len = 1 + rng.below(ctx.aa_len.min(unit.chunk.length).min(3) as u64) as i32;
+            let q_start = ctx.frame_base + rng.below((ctx.aa_len as i32 - len + 1) as u64) as i32;
+            let s_start = rng.below((unit.chunk.length as i32 - len + 1) as u64) as i32;
+            XUnitHsp {
+                q_start,
+                s_start,
+                len,
+                q_seed: q_start,
+                s_seed: s_start,
+                score: 20 + rng.below(4) as i32,
+                ctx_idx: ctx_idx as u32,
+            }
+        })
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:561-562,578-581
+// LOSAT_X_TBXKMERGE: subjects of every size, one after the other through the lists that one worker
+// keeps (`XSubjectUnits::keep_lists`), get the lists of fresh ones and of `merge_subject_listed`
+// (the switch off), also with the frames on a board. The merged list has the capacity of
+// x_kmerge.rs ("Memory"), and the worker keeps less than 1 MiB of each kind.
+#[test]
+fn kept_lists_merge_as_fresh_ones() {
+    let mut rng = Rng(0x0ddb_a11c_afe5_0007);
+    let mut kept = XTaker::default();
+    let (mut merged_chunks, mut large, mut several_frames, mut none) = (0, 0, 0, 0);
+    for case_no in 0..240 {
+        let case = CompactCase::random(&mut rng, &aa("ACDEKW"), 20, 400);
+        let mut inp = case.inp();
+        inp.subject_besthit = case_no % 5 == 0;
+        // Chunks of 150 letters overlap by 100; at the full length a frame is one chunk.
+        let max_dbseq_len = if case_no % 3 == 0 { 150 } else { 5_000_000 };
+        let (frame_chunks, units) = list_units(&case.pp, &inp, max_dbseq_len);
+        // 1 MiB of records are about 37,000.
+        let most = match case_no % 40 {
+            39 => 60_000,
+            n => [3, 40, 700][n % 3],
+        };
+        let mut records: Vec<Vec<XUnitHsp>> = units
+            .iter()
+            .map(|unit| random_unit_records(&mut rng, &inp, unit, most))
+            .collect();
+        records.iter_mut().for_each(XUnitSort::x_sort);
+        let of = |outputs, frame_hits| XSubjectUnits {
+            frame_chunks: frame_chunks.clone(),
+            units: units.clone(),
+            outputs: XUnitOutputs::Compact(outputs),
+            frame_hits,
+        };
+        let want =
+            XPairPar::<Blosum62Score>::merge_subject_listed(of(records.clone(), Vec::new()), &inp);
+        let fresh = x_kmerge::merge_subject(&mut of(records.clone(), Vec::new()), &inp);
+        shadow_compare(inp.s_idx, &fresh, &want);
+        // The kept lists, filled as the units fill them.
+        let mut lists = <Vec<XUnitHsp> as XUnitSort>::x_kept(&mut kept);
+        lists.resize_with(units.len(), Vec::new);
+        for (list, records) in lists.iter_mut().zip(&records) {
+            *list = x_unit_copy(records, false, std::mem::take(list));
+        }
+        let frame_hits = std::mem::take(&mut XScratch::of(&mut kept, false).frame_hits);
+        let mut x_units = of(lists, frame_hits);
+        let got = x_kmerge::merge_subject(&mut x_units, &inp);
+        shadow_compare(inp.s_idx, &got, &want);
+        x_units.keep_lists(&mut kept);
+        let scratch = XScratch::of(&mut kept, false);
+        let lists_kept: usize = scratch.outputs.iter().map(Vec::capacity).sum();
+        assert!(lists_kept * std::mem::size_of::<XUnitHsp>() < x_mapped::X_MAPPED_FROM);
+        let hits_kept = scratch.frame_hits.capacity() * std::mem::size_of::<UngappedHit>();
+        assert!(hits_kept < x_mapped::X_MAPPED_FROM);
+        let n: usize = records.iter().map(Vec::len).sum();
+        let hit = std::mem::size_of::<UngappedHit>();
+        assert_eq!(got.capacity(), x_mapped::x_mapped_capacity(n, hit));
+
+        let frames_with_records = units
+            .chunk_by(|a, b| a.f == b.f)
+            .filter(|frame| {
+                let at = |unit: &XUnit| (unit.f, unit.k, unit.g);
+                let mut of_frame = units.iter().zip(&records);
+                of_frame.any(|(u, list)| !list.is_empty() && frame.iter().any(|v| at(v) == at(u)))
+            })
+            .count();
+        several_frames += usize::from(frames_with_records > 1);
+        merged_chunks += usize::from(units.iter().any(|unit| unit.k > 0) && n > 0);
+        large += usize::from(n * std::mem::size_of::<XUnitHsp>() >= x_mapped::X_MAPPED_FROM);
+        none += usize::from(n == 0);
+
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        if case_no % 10 == 9 {
+            use crate::algorithm::tblastx::x_work_board::{enter, XBoard};
+            crate::utils::threading::with_search_pool(4, "tblastx", |_| {
+                let board = XBoard::default();
+                let batch = board.batch(1, 4);
+                let _entered = enter(&board, &batch);
+                let got = x_kmerge::merge_subject(&mut of(records.clone(), Vec::new()), &inp);
+                shadow_compare(inp.s_idx, &got, &want);
+                Ok(())
+            })
+            .expect("search pool");
+        }
+    }
+    let seen = [merged_chunks, large, several_frames, none];
+    assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
 }
 
 const COMPACT_ALPHABETS: [&str; 3] = ["ACDEKW", "AW", "ACDEFGHIKLMNPQRSTVWY"];
@@ -2509,6 +2634,7 @@ fn unmap_check(case: &CompactCase) -> (usize, usize) {
             frame_chunks: frame_chunks.clone(),
             units: units.clone(),
             outputs: XUnitOutputs::Compact(today_records),
+            frame_hits: Vec::new(),
         },
         &inp,
     );
@@ -2517,6 +2643,7 @@ fn unmap_check(case: &CompactCase) -> (usize, usize) {
             frame_chunks,
             units,
             outputs: XUnitOutputs::Compact(mapped_records),
+            frame_hits: Vec::new(),
         },
         &inp,
     );
@@ -3026,6 +3153,7 @@ fn units_equal_the_masked_reference(
         let one = XPairPar::<MatrixScore>::merge_subject(
             pp.run_subject_units(&inp, &serial, &mut XTaker::default()),
             &inp,
+            &mut XTaker::default(),
         );
         merged += one.len();
         // Against the reference's own lists, converted and merged by the reference's
@@ -3078,18 +3206,15 @@ fn units_equal_the_masked_reference(
             assert_eq!(got.frame_chunks, fresh.frame_chunks, "case {case_no}");
             assert_eq!(got.units.len(), fresh.units.len(), "case {case_no}");
             assert_eq!(got.records(), fresh.records(), "case {case_no}");
-            lists_left = got.records() == 0 && kept.scratch.is_some();
-            if got.records() == 0 {
-                got.keep_lists(&mut kept);
-                continue;
-            }
-            // The subject loop drops the scratch here; every other case keeps it, so that the
-            // next subject also meets a used table without lists.
+            lists_left = true;
+            // The subject loop frees the scratch's large buffers here, and a subject whose units
+            // other threads ran lost its scratch.
+            x_give_back(&mut kept);
             if case_no % 2 == 0 {
                 kept.scratch = None;
             }
-            let got = XPairPar::<MatrixScore>::merge_subject(got, &inp);
-            let want = XPairPar::<MatrixScore>::merge_subject(fresh, &inp);
+            let got = XPairPar::<MatrixScore>::merge_subject(got, &inp, &mut kept);
+            let want = XPairPar::<MatrixScore>::merge_subject(fresh, &inp, &mut XTaker::default());
             assert_eq!(got.len(), want.len(), "case {case_no}: a kept taker");
             for (k, (a, b)) in got.iter().zip(&want).enumerate() {
                 assert!(x_same_hit(a, b), "case {case_no}: hit {k} of a kept taker");
@@ -3100,6 +3225,7 @@ fn units_equal_the_masked_reference(
                 let got = XPairPar::<MatrixScore>::merge_subject(
                     pp.run_subject_units(&inp, pool, &mut XTaker::default()),
                     &inp,
+                    &mut XTaker::default(),
                 );
                 assert_eq!(got.len(), expect.len(), "case {case_no} threads {threads}");
                 for (k, (a, b)) in got.iter().zip(&expect).enumerate() {

@@ -47,7 +47,8 @@ pub(super) struct SubjectFrames {
 
 /// The preliminary frames of subject `s_idx` (`Subjects::x_preliminary_frames`, the genetic code
 /// `db_code`, made on the threads of the search pool `pool`); `None` for a subject shorter than
-/// `wordsize * 3 + 2` bases, which is not searched.
+/// `wordsize * 3 + 2` bases, which is not searched. They take the memory of `frames_kept`, the
+/// frames of the worker's last subject.
 /// A read of a `-db` subject that fails is the error.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
@@ -60,6 +61,7 @@ pub(super) fn subject_frames(
     db_code: &GeneticCode,
     wordsize: i32,
     pool: &SearchPool<'_>,
+    frames_kept: &mut Vec<OwnedFrame>,
 ) -> Result<Option<SubjectFrames>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1296-1308 (translate all frames for subject sequences)
     // Only the frames the preliminary stage translates are made here, in windows
@@ -85,6 +87,7 @@ pub(super) fn subject_frames(
             db_code,
             (wordsize * 3 + 2) as usize,
             pool,
+            frames_kept,
         )? {
             Some(made) => made,
             None => return Ok(None),
@@ -228,12 +231,11 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
             x_lap.lap(XStage::Units);
             let records = x_units.records();
             x_pipe_seed.units_done(records);
-            // No NCBI counterpart: the worker keeps the units' scratch for its next subject only
-            // where nothing comes between the two. A subject with init HSPs goes on to its merge,
-            // its linking call and its re-evaluation, where a search's memory peaks: the scratch goes
-            // before them, as it went at the end of every subject's units.
+            // No NCBI counterpart: the worker keeps the units' scratch for its next subject. A
+            // subject with init HSPs goes on to its merge, its linking call and its re-evaluation,
+            // where a search's memory peaks: a large diagonal table or record vector goes before them.
             if records > 0 {
-                x_taker.scratch = None;
+                x_pair_par::x_give_back(x_taker);
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:616-617
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:102-115
@@ -252,13 +254,7 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
             }
             x_units_stage.end();
             x_lap.lap(XStage::UnitsRelease);
-            // Without init HSPs the merged list is empty, and the lists stay for the next subject.
-            let x_hits = if records > 0 {
-                x_pair_par::XPairPar::<S>::merge_subject(x_units, &x_subject)
-            } else {
-                x_units.keep_lists(x_taker);
-                Vec::new()
-            };
+            let x_hits = x_pair_par::XPairPar::<S>::merge_subject(x_units, &x_subject, x_taker);
             x_lap.lap(XStage::Merge);
             *combined_ungapped_hits = x_hits;
             &[]

@@ -495,7 +495,7 @@ impl<M: TbxScore> XPairPar<M> {
         records.clear();
         let mapped = self.x_unit_records(unit, scratch, &mut records);
         self.scan_unit_batched_or_bf::<_, PF>(unit, inp, scratch, &mut records);
-        let exact = x_unit_copy(&records, mapped);
+        let exact = x_unit_copy(&records, mapped, std::mem::take(&mut scratch.list));
         scratch.records = records;
         exact
     }

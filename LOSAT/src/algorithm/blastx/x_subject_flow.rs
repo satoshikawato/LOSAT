@@ -13,8 +13,8 @@
 //! owner takes each task's subjects in order, or searches the task itself when no helper has
 //! started it, and makes the same sink calls, in the same order, as the waves.
 //!
-//! A task's value is `compute_subject` for each of its subjects, which depends on the subject and
-//! the query chunk alone, not on the diagonal table it runs on, while no diagonal offset passes
+//! A task's value is `compute_subject_any` for each of its subjects (the search and the statistics
+//! of its HSPs), which depends on the subject and the query chunk alone, not on the diagonal table it runs on, while no diagonal offset passes
 //! 2^30: an entry left by an earlier subject lies at least a window behind the next subject's
 //! offsets (`Diagonals::finish_subject`), as in a cleared table. `chosen` keeps the waves when
 //! `-window_size` plus twice the longest subject exceeds 2^28, where the bit-field wrap of NCBI's
@@ -40,7 +40,7 @@ use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::XBuildBoard;
 use anyhow::Result;
 use std::sync::OnceLock;
 
-/// No NCBI counterpart: the subjects of one task, the oid of the first subject `compute_subject`
+/// No NCBI counterpart: the subjects of one task, the oid of the first subject `compute_subject_any`
 /// refused and its error. A task stops at its first error, so the owner hands the subjects before
 /// it to the sink and then returns the error, as the waves do.
 type Task = (
@@ -323,6 +323,8 @@ fn x_shadow_check(kept: &[(usize, SubjectComputation)], failed_at: Option<usize>
         again.0.len(),
         "LOSAT_X_BXSUBJFLOWSHADOW: the subjects with results differ"
     );
+    // What the sink gets: `raw`, `purged` and `containment` are kept only for a sink that reads
+    // them, so an HSP that the reap drops in one of the two is compared only there.
     for ((oa, ca), (ob, cb)) in kept.iter().zip(&again.0) {
         assert!(
             oa == ob

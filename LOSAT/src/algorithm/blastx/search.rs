@@ -51,7 +51,7 @@ pub(crate) trait PreliminarySink {
         Ok(())
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1450-1458
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:541-555
     fn preliminary_purge(
         &mut self,
         _oid: usize,
@@ -879,7 +879,7 @@ mod db_masked;
 /// What the search of one subject gives: the HSPs for the HSP stream (`hsps`), and for a sink that
 /// reads them (`PreliminarySink::x_wants_containment`) the HSPs before the purge of the ones with
 /// common endpoints (`raw`), those after it (`purged`) and the containment tests. Between
-/// `compute_subject_scored` and `finish_subject`, `purged` holds the HSPs and `hsps` nothing.
+/// `compute_subject_scored` and `finish_computation`, `purged` holds the HSPs and `hsps` nothing.
 struct SubjectComputation {
     raw: Vec<PreliminaryHsp>,
     purged: Vec<PreliminaryHsp>,
@@ -904,7 +904,7 @@ impl SubjectComputation {
         self.raw.is_empty() && self.containment.is_empty() && self.hsps.is_empty()
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:541-555
     /// Hands subject `oid` to the sink: the calls of the search's loops for each subject, which
     /// make them in the order of the subjects.
     fn hand_to(
@@ -930,7 +930,7 @@ impl SubjectComputation {
 /// (`statistics::SubjectStatistics::finish`), with the parameters the subject was searched with.
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn finish_subject(
+fn finish_computation(
     mut computed: SubjectComputation,
     subjects: Subjects<'_>,
     batch: &PreparedQueryBatch,
@@ -1065,7 +1065,7 @@ fn compute_subject_any(
         oid,
         statistics.observed,
     )?;
-    finish_subject(computed, subjects, batch, params, options, oid, statistics)
+    finish_computation(computed, subjects, batch, params, options, oid, statistics)
 }
 
 /// [`compute_subject`] or [`compute_subject_of`] by the search's matrix.
@@ -1194,7 +1194,7 @@ fn compute_own_subject(
             ));
         }
     }
-    finish_subject(computed, subjects, batch, params, options, oid, statistics)
+    finish_computation(computed, subjects, batch, params, options, oid, statistics)
 }
 
 /// The body of [`compute_subject`] with the matrix of `scoring`: BLOSUM62's stages are today's
@@ -1250,8 +1250,8 @@ fn compute_subject_with<S: super::seed::BxScoring>(
         });
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1451-1455
-    // Worker-local cutoff preparation precedes WordFinder as in NCBI; only
-    // adoption/observer notification is replayed on the serial OID collector.
+    // The cutoffs are made before the word finder runs, as in NCBI, by the thread that searches the
+    // subject; `finish_computation` links with them.
     // `db_length` is `BlastSeqSrcGetTotLen` (blast_engine.c:1407), not the statistics' total:
     // `Subjects::total_length`.
     // With the statistics of each subject, `compute_own_subject` makes them again for a reader

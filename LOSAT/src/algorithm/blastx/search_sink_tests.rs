@@ -5,6 +5,9 @@ use std::path::Path;
 /// What the search gives its sink, in order.
 struct Recorder {
     observed: bool,
+    gapped: bool,
+    /// The preliminary e-value.
+    cutoff: f64,
     /// `chunk_start`, and each subject with its HSPs.
     calls: Vec<String>,
     /// The subjects of `subject`, chunk after chunk.
@@ -33,6 +36,10 @@ impl PreliminarySink for Recorder {
     }
     fn subject(&mut self, oid: usize, hsps: Vec<Hsp>) -> Result<()> {
         assert!(!hsps.is_empty(), "subject {oid} without HSPs");
+        for h in &hsps {
+            assert!(h.num >= 1 && h.evalue <= self.cutoff, "{oid} {h:?}");
+            assert_eq!(h.identity > 0 && h.bit_score > 0.0, !self.gapped, "{h:?}");
+        }
         self.oids.last_mut().unwrap().push(oid);
         self.calls.push(format!("{oid} {hsps:?}"));
         Ok(())
@@ -64,7 +71,8 @@ fn inputs(length: usize, copies: usize) -> (Vec<FastaRecord>, Vec<FastaRecord>) 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:339-388
 /// The sink gets the same subjects with the same HSPs (links, e-values, identities) in the order of
 /// the subjects at every number of threads, whether or not it also reads the HSPs before the
-/// statistics, and no subject without HSPs. The cases take the subject flow, the chunks of a split
+/// statistics, and no subject without HSPs. (NCBI's values are the frozen reports' to check.) The
+/// cases take the subject flow, the chunks of a split
 /// query side by side, and those chunks in order; an ungapped search is not split.
 #[test]
 fn the_sink_gets_the_subjects_with_hsps_in_order_at_every_thread_count() {
@@ -82,6 +90,8 @@ fn the_sink_gets_the_subjects_with_hsps_in_order_at_every_thread_count() {
             options.num_threads = threads;
             let mut sink = Recorder {
                 observed,
+                gapped,
+                cutoff: crate::algorithm::blastx::statistics::prelim_evalue(&options, false),
                 calls: Vec::new(),
                 oids: Vec::new(),
                 purges: 0,

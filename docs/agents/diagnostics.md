@@ -9206,9 +9206,10 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.950 at 8 / 16, no pair above 1. Max RSS there: Swiss-Prot 15.6 / 31.3 / 38.4 MiB against 219.4 / 231.4 /
   239.9, `uniref50.03` 52.3 / 63.1 MiB against 2,825.7 / 2,835.7.
 - BXEVALEMPTY (graduated 2026-10-27, in the set from the pull request that added it, with BXDBSTREAM, 2026-10-22; no
-  variable, no `LOSAT_X_BXEVALEMPTYSHADOW` and no `[X_SHADOW] BXEVALEMPTY` line; its early return went when the
-  statistics moved to the searching threads: a subject without preliminary HSPs no longer reaches the evaluation, and
-  the lookups are made once per search, `statistics::GappedBlocks`) (BLASTX, speed): the gapped evaluation of a subject without
+  variable, no `LOSAT_X_BXEVALEMPTYSHADOW` and no `[X_SHADOW] BXEVALEMPTY` line; gone since the statistics moved to
+  the searching threads: a subject without preliminary HSPs no longer reaches the evaluation, and the preliminary
+  stage makes the lookups once per query batch, `statistics::GappedBlocks`; what follows describes it as it was)
+  (BLASTX, speed): the gapped evaluation of a subject without
   preliminary HSPs (`statistics::evaluate_gapped`, which the sink calls for every subject, and the composition redo
   and the traceback call for theirs) returns at once the list that both of its ways give for no input
   (`link_uneven`'s first lines, and its loop: no HSP, best e-value 0), without the Karlin and Gumbel lookups and the

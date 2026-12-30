@@ -527,7 +527,7 @@ impl PreliminarySink for Runtime<'_> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:583-593
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1450-1458
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:541-555
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3916-3921
     fn containment(&mut self, h: &PreliminaryHsp, contained: bool) {
         self.observer.containment(h, contained);

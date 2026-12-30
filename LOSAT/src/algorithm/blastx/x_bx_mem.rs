@@ -716,7 +716,7 @@ impl XDiagSlot {
 }
 
 // No NCBI counterpart: buffer reuse only. A table left while a panic unwinds (written for a
-// subject whose `finish_subject` did not run) is dropped, not kept.
+// subject whose `Diagonals::finish_subject` did not run) is dropped, not kept.
 impl Drop for XDiagSlot {
     fn drop(&mut self) {
         if let Some(mut table) = self.table.take() {

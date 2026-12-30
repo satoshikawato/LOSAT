@@ -66,7 +66,8 @@ use crate::seqdb::{SeqDb, SequenceBlock};
 
 use super::database::{too_long, x_check_whole, MAX_DBSEQ_LEN};
 
-/// Sequences whose lengths the sink's cursor reads with one read of the index (64 KiB of offsets).
+/// Sequences whose lengths `XStreamDb::x_lengths_from` reads with one read of the index (64 KiB of
+/// offsets).
 #[cfg(feature = "parallel")]
 const LENGTH_WINDOW: usize = 16_384;
 

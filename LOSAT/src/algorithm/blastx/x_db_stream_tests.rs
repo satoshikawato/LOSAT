@@ -79,6 +79,18 @@ fn every_read_gives_the_bytes_and_lengths_of_the_files() {
                     }
                 }
             }
+            // The lengths that the bounds of the subject flow's tasks are made from.
+            #[cfg(feature = "parallel")]
+            for first in 0..n {
+                let lengths = stream.x_lengths_from(first).unwrap();
+                assert!(
+                    !lengths.is_empty() && first + lengths.len() <= n,
+                    "{name} {first}"
+                );
+                for (length, residues) in lengths.iter().zip(&residues[first..]) {
+                    assert_eq!(*length as usize, residues.len(), "{name} {first}");
+                }
+            }
             let outside = XStream {
                 db: &stream,
                 block: None,

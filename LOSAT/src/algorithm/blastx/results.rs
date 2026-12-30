@@ -406,11 +406,6 @@ impl HspStream {
             !self.finalized && self.sorted.is_none(),
             "BLASTX HSP stream is finalized"
         );
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:162-165
-        // No writer keeps anything of a list without HSPs.
-        if hsps.is_empty() {
-            return Ok(Vec::new());
-        }
         if let Some(culling) = &mut self.culling {
             culling.write(oid, hsps, trace);
             return Ok(Vec::new());

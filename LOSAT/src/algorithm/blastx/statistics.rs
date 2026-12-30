@@ -20,7 +20,7 @@ use crate::{
 use anyhow::{ensure, Result};
 
 /// The gapped Karlin block, its lambda divided by `scale`, and the Gumbel block that
-/// `evaluate_gapped` reads: the same for every subject of a search.
+/// `evaluate_gapped` reads: the same for every subject of a query batch.
 pub(crate) struct GappedBlocks {
     ka: KarlinParams,
     gumbel: Option<BlastGumbelBlk>,
@@ -128,7 +128,7 @@ fn reap_preliminary(list: &mut LinkedHspList, cutoff: f64) {
 }
 
 /// What the statistics of a subject's preliminary HSPs read besides the subject and its query
-/// chunk, made once for a search (`search::search_core`).
+/// chunk, made once per query batch (`search::search_core`).
 pub(super) struct SubjectStatistics {
     /// The blocks of a gapped search.
     blocks: Option<GappedBlocks>,

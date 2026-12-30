@@ -43,15 +43,17 @@ use crate::writedb::asn_defline::TitleAsks;
 /// do not tell (`ScopeIndex::names_of_several_releases`). Any other lookup finds the one Bioseq
 /// that it can match, whatever was found before. `index` is the report's index of these Bioseqs,
 /// which knows the few that have a key alike: each with the first that has it, so that two others
-/// of a key are both here by their pairs with that one.
+/// of a key are both here by their pairs with that one. `reaches`: whether a lookup of the object
+/// can find a Bioseq ([`reached_subjects`]), and so those that share an id with it.
 pub(super) fn ids_meet(
     subjects: &[Bioseq<'_>],
     index: &ScopeIndex,
     names_asked: impl Fn() -> bool,
+    reaches: impl Fn(usize) -> bool,
 ) -> Option<Vec<usize>> {
     let meeting = |pairs: &mut dyn Iterator<Item = (usize, usize)>| {
         let (mut met, mut named) = (Vec::new(), Vec::new());
-        for (one, other) in pairs {
+        for (one, other) in pairs.filter(|&(one, _)| reaches(one)) {
             let (at, one, other) = ([one, other], subjects[one], subjects[other]);
             match shared(one, other) {
                 Some(Shared::Id) if one.value().value != other.value().value => met.extend(at),
@@ -136,6 +138,42 @@ pub(super) fn titles_meet(
     near.retain(|&at| binds(subjects[at]));
     let meet = !near.is_empty() || (several && queries.iter().any(|&query| binds(query)));
     meet.then_some(near)
+}
+
+/// Which of the `-subject` Bioseqs the lookups of an object can find: those that the Seq-ids `asked`
+/// or those of the queries `queries` can, and those that share an id with one of these, by whose
+/// ids description lines look their titles up. `None` where the index does not tell
+/// ([`ScopeIndex::sharers`]), or where one of these Bioseqs has definition lines, which hold ids of
+/// their own.
+pub(super) fn reached_subjects<'r>(
+    queries: &[Bioseq<'r>],
+    (subjects, index): (&[Bioseq<'r>], &ScopeIndex),
+    asked: impl Iterator<Item = &'r ParsedSeqId>,
+) -> Option<Vec<bool>> {
+    let lined = |bioseq: Bioseq<'_>| own_lines(bioseq).is_some();
+    if queries.iter().any(|&query| lined(query)) {
+        return None;
+    }
+    let mut reached = vec![false; subjects.len()];
+    // The rows of a query and a hit ask the same two.
+    let mut previous: [Option<&ParsedSeqId>; 2] = [None; 2];
+    let asked = asked.filter(|&id| {
+        let again = previous.contains(&Some(id));
+        previous = [previous[1], Some(id)];
+        !again
+    });
+    let mut ids: Vec<&ParsedSeqId> = (queries.iter().flat_map(|query| query.ids()))
+        .chain(asked)
+        .collect();
+    while !ids.is_empty() {
+        let mut found = index.sharers(ids)?;
+        found.retain(|&at| !std::mem::replace(&mut reached[at], true));
+        if found.iter().any(|&at| lined(subjects[at])) {
+            return None;
+        }
+        ids = (found.iter()).flat_map(|&at| subjects[at].ids()).collect();
+    }
+    Some(reached)
 }
 
 /// Calls `emit` with the keys of `id`: two ids of which one can find a Bioseq by the other have one
@@ -254,7 +292,8 @@ pub(super) fn pdb_keys_mix<'r>(
 
 /// The lookups of an object's report in NCBI's order ([`SubjectScope::replay`]).
 pub(super) struct LookupPlan<'p, 'a> {
-    /// The `-subject` Bioseqs that the order of the lookups can decide between ([`ids_meet`]).
+    /// The `-subject` Bioseqs that the order of the lookups can decide between ([`ids_meet`]), of
+    /// those that they can find ([`reached_subjects`]).
     pub(super) members: Vec<usize>,
     /// The subject ids of every Seq-align that the prefetch read, in order; `None` where no
     /// prefetch runs or one of NCBI's exceptions ended its reads.
@@ -284,7 +323,7 @@ pub(super) enum ScopeRows<'s> {
 }
 
 impl ScopeRows<'_> {
-    fn ungapped(self) -> bool {
+    pub(super) fn ungapped(self) -> bool {
         match self {
             ScopeRows::Fields(rows) => rows.ungapped,
             ScopeRows::Pairwise(rows) => rows.order.ungapped,
@@ -706,8 +745,9 @@ impl SubjectScope {
     /// among all. Several where it changes with the Bioseqs that a pick by memory addresses may have
     /// found (`may_be_found`).
     fn finds_unbound(&self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> Option<Finds> {
+        let all = self.finds_in(subjects, id, false)?;
         let before = self.finds_in(subjects, id, true);
-        let found = before.or_else(|| self.finds_in(subjects, id, false));
+        let found = before.or(Some(all));
         let picks: Vec<usize> = (self.may_be_found.iter().copied())
             .filter(|&at| !self.found[at] && self.finds_one(subjects[at], id))
             .collect();
@@ -1025,12 +1065,15 @@ impl SubjectScope {
     /// asks the Bioseq's synonyms (`GetSynonyms`), which binds to the Bioseq each handle that is
     /// not bound yet and is one of its ids', or is of the tree and the accession of one, with its
     /// version or none; the accession alone also where nothing asked for it ([`unversioned_info`]);
-    /// and the accession and version alone of an id with a name or a release.
+    /// and the accession and version alone of an id with a name or a release. No other Bioseq has an
+    /// id that the title of a `-subject` Bioseq which is none of the scope's binds.
     fn title(&mut self, request: &Request<'_, '_>, source: TitleSource, description: bool) {
         let Some(bioseq) = source.bioseq(request) else {
             return;
         };
-        if self.titled.contains(&source) {
+        let alone =
+            matches!(source, TitleSource::Subject(at) if self.members.binary_search(&at).is_err());
+        if alone || self.titled.contains(&source) {
             return;
         }
         let sure = match title_asks(bioseq, description) {

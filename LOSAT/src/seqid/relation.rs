@@ -969,6 +969,8 @@ pub(crate) struct ScopeIndex {
     /// The PDB ids added: bit 0 one, bit 1 one whose key in NCBI's tree can hold another
     /// (`pdb_key_may_hold_another`).
     pdb_kinds: u8,
+    /// Whether a `giim` id was added.
+    giim: bool,
     /// The kinds of release of the names added, which their keys keep apart (`NameRelease`): bit
     /// 0 none, bit 1 none on a Swiss-Prot id, bits 2 and 3 the two of `SWISSPROT_RELEASES`, bit 4
     /// another.
@@ -1218,6 +1220,7 @@ impl ScopeIndex {
             self.version_kinds |= 1 << u8::from(text.version.is_some());
         }
         self.pdb_kinds |= pdb_kind_bits(id);
+        self.giim |= matches!(id, ParsedSeqId::Giim(_));
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
         if name_kind != 0 {
@@ -1360,6 +1363,11 @@ impl ScopeIndex {
     /// The kinds of the PDB ids added ([`pdb_kind_bits`]).
     pub(crate) fn pdb_kinds(&self) -> u8 {
         self.pdb_kinds
+    }
+
+    /// Whether a `giim` id was added.
+    pub(crate) fn holds_giim(&self) -> bool {
+        self.giim
     }
 
     /// Whether a Bioseq with a name and no accession was added.
@@ -1633,9 +1641,7 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
             let mut hasher = DefaultHasher::new();
             hasher.write(b"weak class");
             hasher.write_usize(part.len());
-            for &letter in part {
-                hasher.write_u8(letter.to_ascii_uppercase());
-            }
+            hasher.write(&upper_part(part, &mut [0; KEY_PART]));
             hasher.finish()
         })
 }

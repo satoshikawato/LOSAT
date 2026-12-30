@@ -50,6 +50,18 @@ fn run_with_env(
     stdin: &[u8],
     envs: &[(&str, &Path)],
 ) -> Finished<Output, TempFile> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    run_in(dir, args, threads, stdin, envs)
+}
+
+/// `run_with_env` in the directory `dir`.
+fn run_in(
+    dir: &Path,
+    args: &[&str],
+    threads: &str,
+    stdin: &[u8],
+    envs: &[(&str, &Path)],
+) -> Finished<Output, TempFile> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let name_text = name.to_string_lossy();
@@ -66,7 +78,7 @@ fn run_with_env(
         command.env(name, value);
     }
     let mut child = command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(dir)
         .arg("tblastx")
         .args(args)
         .args(["-num_threads", threads])
@@ -221,10 +233,10 @@ fn an_unknown_matrix_comes_after_the_options_and_the_queries() {
 }
 
 // No NCBI counterpart: NCBI 2.17.0 reads a name that starts with `identity` (any case) as
-// IDENTITY's table without IDENTITY's statistics and aborts (`free(): invalid size`, exit status
-// 134) when it sets up the first batch with letters, after its prolog; LOSAT refuses that batch
-// where NCBI aborts, after the prolog and before the first batch's reports, as its other refusals
-// of NCBI defects. Without queries NCBI reads no matrix (`empty_identityx`: the prolog and the
+// IDENTITY's table without IDENTITY's statistics and crashes (`free(): invalid size`, exit status
+// 134) when it sets up the first batch with a valid context, after its prolog; LOSAT refuses that
+// batch there, after the prolog and before the batch's reports, as its other refusals of NCBI
+// defects. Without queries NCBI reads no matrix (`empty_identityx`: the prolog and the
 // epilog with `Matrix: IDENTITYX`, exit status 0); the refused run's output is that run's prolog.
 #[test]
 fn a_name_read_as_identity_without_its_statistics_is_refused() {
@@ -270,6 +282,184 @@ fn a_name_read_as_identity_without_its_statistics_is_refused() {
         &["-query", "-", "-subject", SUBJECT, "-matrix", "IDENTITYX"],
         0,
     );
+}
+
+/// `-matrix` names of NCBI's score block without a statistics table: one read as IDENTITY, and one of
+/// a file with BLOSUM62's scores (`tests/fixtures/unlisted_matrix`), with the start of LOSAT's
+/// refusal.
+const UNLISTED: [(&str, &str); 2] = [
+    ("IDENTITYX", "-matrix IDENTITYX is read as IDENTITY"),
+    (
+        "MYMAT",
+        "-matrix MYMAT is not a matrix of NCBI BLAST+'s tables",
+    ),
+];
+
+/// `-query - -subject ns.fa -matrix matrix -outfmt format` with `query` on the pipe, `BLASTMAT` the
+/// directory of the matrix files and, with `split`, `BATCH_SIZE`: the run of the frozen NCBI output
+/// of these tests, whose reports show no letter of the subjects.
+fn run_unlisted(
+    matrix: &str,
+    query: &str,
+    format: &str,
+    threads: &str,
+    split: Option<&str>,
+) -> Finished<Output, TempFile> {
+    let subjects = TempFile::new("losat_tblastx_unlisted_matrix", "ns.fa");
+    let path: &Path = subjects.as_ref();
+    let letters = "ACGTTGCAAG".repeat(1000);
+    let records: String = (1..=4).map(|n| format!(">s{n}\n{letters}\n")).collect();
+    fs::write(path, records).expect("write the subjects");
+    let matrices = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unlisted_matrix");
+    let mut envs = vec![("BLASTMAT", matrices.as_path())];
+    envs.extend(split.map(|size| ("BATCH_SIZE", Path::new(size))));
+    run_in(
+        path.parent().expect("the subjects' directory"),
+        &[
+            "-query", "-", "-subject", "ns.fa", "-matrix", matrix, "-outfmt", format,
+        ],
+        threads,
+        query.as_bytes(),
+        &envs,
+    )
+}
+
+/// The status and the output of `run_unlisted` at 1 and 4 threads; `out` and `err` are frozen files.
+fn unlisted_equals_ncbi(
+    (matrix, query, format): (&str, &str, &str),
+    (status, out, err): (i32, &[u8], &[u8]),
+) {
+    let (out, err) = (
+        temp_support::expected_losat_bytes(out.to_vec()),
+        temp_support::expected_losat_bytes(err.to_vec()),
+    );
+    for threads in ["1", "4"] {
+        let output = run_unlisted(matrix, query, format, threads, None);
+        let case = format!("{matrix} outfmt {format} n{threads}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&err),
+            "{case} stderr"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&out),
+            "{case} stdout"
+        );
+        assert_eq!(output.status.code(), Some(status), "{case}");
+    }
+}
+
+/// A query without a valid context, and the same with a query without letters after it.
+fn queries_without_context() -> [(&'static str, String); 2] {
+    let x = format!(">x\n{}\n", "N".repeat(63));
+    [("x", x.clone()), ("xe", format!("{x}>e\n\n"))]
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1351-1489, :3103-3105, :3136
+/// A batch without a valid context never reaches the statistics table that its `-matrix` lacks: NCBI
+/// BLAST+ 2.17.0 reports it without hits and with a warning (the XML and JSON reports do not know
+/// the name), and so does LOSAT (line D35-E1-IDMX). The archive (`-outfmt 11`) has no warning.
+#[test]
+fn an_unlisted_matrix_reports_a_batch_without_a_valid_context() {
+    for (matrix, _) in UNLISTED {
+        for (name, query) in queries_without_context() {
+            let warnings = fixture(&format!("unlisted_{name}.err"));
+            let report = fixture(&format!("{}_{name}_0.out", matrix.to_lowercase()));
+            unlisted_equals_ncbi((matrix, &query, "0"), (0, &report, &warnings));
+            unlisted_equals_ncbi((matrix, &query, "6"), (0, b"", &warnings));
+            unlisted_equals_ncbi(
+                (matrix, &query, "15"),
+                (
+                    3,
+                    &fixture("identityx_blank_15.out"),
+                    b"BLAST engine error: unsupported score matrix\n",
+                ),
+            );
+            let archive = run_unlisted(matrix, &query, "11", "1", None);
+            assert_eq!(archive.status.code(), Some(0), "{matrix} {name} outfmt 11");
+            assert_eq!(
+                String::from_utf8_lossy(&archive.stderr),
+                "",
+                "{matrix} {name} outfmt 11"
+            );
+        }
+    }
+}
+
+/// The first batch with a valid context, on which NCBI BLAST+ 2.17.0 crashes, is refused: in the
+/// first batch before any report, in a later one after the reports and warnings of those before
+/// (`BATCH_SIZE`). NCBI's output, cut by the crash, is the first bytes of that report (to `No hits
+/// found`).
+#[test]
+fn an_unlisted_matrix_refuses_a_batch_with_a_valid_context() {
+    let [(_, x), _] = queries_without_context();
+    let query = format!("{x}>nq\n{SEQUENCE}\n");
+    let expected = |name: &str| {
+        let bytes = temp_support::expected_losat_bytes(fixture(name));
+        String::from_utf8(bytes).expect("the frozen file is text")
+    };
+    let warning = expected("unlisted_x.err");
+    for (matrix, refusal) in UNLISTED {
+        // The report of the first batch's query, without the epilog.
+        let report = expected(&format!("{}_x_0.out", matrix.to_lowercase()));
+        let first_report = &report[..report.find("\n\n  Database: ").expect("the epilog")];
+        for (format, split) in [
+            ("0", None),
+            ("6", None),
+            ("0", Some("10")),
+            ("6", Some("10")),
+        ] {
+            for threads in ["1", "4"] {
+                let output = run_unlisted(matrix, &query, format, threads, split);
+                let case = format!("{matrix} outfmt {format} BATCH_SIZE {split:?} n{threads}");
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(output.status.code(), Some(1), "{case}: {stderr}");
+                let refused = if split.is_some() {
+                    stderr.strip_prefix(warning.as_str())
+                } else {
+                    Some(&*stderr)
+                };
+                assert!(
+                    refused.is_some_and(|text| !text.contains("Warning")
+                        && text.contains(refusal)
+                        && text.contains("not supported by LOSAT's TBLASTX")),
+                    "{case}: {stderr}"
+                );
+                match (format, split) {
+                    ("0", Some(_)) => assert_eq!(stdout, first_report, "{case}"),
+                    ("0", None) => assert!(
+                        first_report.starts_with(&*stdout) && !stdout.contains("Query="),
+                        "{case}: {stdout}"
+                    ),
+                    _ => assert_eq!(stdout, "", "{case}"),
+                }
+            }
+        }
+    }
+}
+
+/// The file decides: a text that is not a matrix is NCBI's error 2 for any batch with letters, and a
+/// matrix whose scores are all positive gives no query a valid context.
+#[test]
+fn a_matrix_file_is_read() {
+    let [(_, x), _] = queries_without_context();
+    unlisted_equals_ncbi(
+        ("TEXTF", &x, "0"),
+        (
+            3,
+            &fixture("textf_x_0.out"),
+            b"BLAST engine error: Error: Unknown error code 2 \n",
+        ),
+    );
+    let query = String::from_utf8(fixture("nq.fna")).expect("the query is text");
+    let warning = fixture("all1_v.err");
+    unlisted_equals_ncbi(
+        ("ALL1", &query, "0"),
+        (0, &fixture("all1_v_0.out"), &warning),
+    );
+    unlisted_equals_ncbi(("ALL1", &query, "6"), (0, b"", &warning));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
@@ -459,4 +649,28 @@ fn another_matrix_takes_the_unit_path_with_the_reference_output() {
         );
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI BLAST+ 2.17.0 prints the bytes of the name as typed.
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_utf8_is_printed_as_typed() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unlisted_matrix");
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .current_dir(fixtures)
+        .args([
+            "tblastx", "-query", "n.x.fa", "-subject", "n.v.fa", "-matrix",
+        ])
+        .arg(std::ffi::OsStr::from_bytes(b"IDENTITY\xff"))
+        .output()
+        .expect("run LOSAT");
+    assert_eq!(output.status.code(), Some(0));
+    let line = b"\nMatrix: IDENTITY\xff\n";
+    let report = output.stdout.as_slice();
+    assert!(
+        report.windows(line.len()).any(|window| window == line),
+        "{}",
+        String::from_utf8_lossy(report)
+    );
 }

@@ -4463,10 +4463,10 @@ fn a_ranged_seq_id_writes_its_archive() {
 // NCBI BLAST+ 2.17.0 (`LOSAT/tests/ncbi_lookup_paths.rs`, env parity S4; line RG-XT
 // web-matrix-search-path probe of 2026-12-24 with the `[NCBI] Data` of a `-conffile`): the
 // `-matrix` of an ungapped search (TBLASTX's always) that NCBI's tables do not have is looked for
-// as a file, also in the folder of the registry's `[NCBI] Data`; NCBI reads a file that it finds
-// (it aborts, exit status 134, on a matrix, and fails with "Unknown error code 2", exit status 3,
-// on this file, which is not one), which LOSAT refuses, naming the file, and without a file the
-// search fails with NCBI's "Unknown error code -1" (exit status 3). A run of LOSAT Web
+// as a file, also in the folder of the registry's `[NCBI] Data`; NCBI reads a file that it finds.
+// On a matrix it aborts (exit status 134), which LOSAT refuses, naming the file; on a file that is
+// not a matrix the search fails with NCBI's "Unknown error code 2", and without a file with its
+// "Unknown error code -1" (exit status 3 both). A run of LOSAT Web
 // looks the file up with the settings of its start, its `-subject` search as its `-db` search and
 // the command line (`give_run_resources`; line RG-XT web-matrix-search-path: the run gave the
 // `-subject` search none, so it failed with NCBI's error of a name without a file).
@@ -4474,9 +4474,16 @@ fn a_ranged_seq_id_writes_its_archive() {
 fn an_unknown_matrix_is_looked_for_as_a_file_as_on_the_command_line() {
     let folder = std::env::temp_dir().join(format!("losat-wms-matrix-{}", std::process::id()));
     std::fs::create_dir_all(folder.join("none")).unwrap();
-    std::fs::write(folder.join("MYMAT"), "# any text\n").unwrap();
+    std::fs::create_dir_all(folder.join("text")).unwrap();
+    std::fs::write(folder.join("text/MYMAT"), "# any text\n").unwrap();
+    let matrix = losat_dir().join("tests/fixtures/unlisted_matrix/MYMAT");
+    std::fs::copy(matrix, folder.join("MYMAT")).unwrap();
     let registry = |data: &std::path::Path| format!("[NCBI]\nData={}\n", data.display());
     let found = Registered::new("wms_matrix_found.ini", registry(&folder).as_bytes());
+    let not_a_matrix = Registered::new(
+        "wms_matrix_text.ini",
+        registry(&folder.join("text")).as_bytes(),
+    );
     let missing = Registered::new(
         "wms_matrix_missing.ini",
         registry(&folder.join("none")).as_bytes(),
@@ -4492,7 +4499,11 @@ fn an_unknown_matrix_is_looked_for_as_a_file_as_on_the_command_line() {
         ("tblastx", &[][..], &nucleotide_db),
     ] {
         let name = program.to_uppercase();
-        for conffile in ["wms_matrix_found.ini", "wms_matrix_missing.ini"] {
+        for (conffile, ncbi_error) in [
+            ("wms_matrix_found.ini", None),
+            ("wms_matrix_text.ini", Some("Unknown error code 2")),
+            ("wms_matrix_missing.ini", Some("Unknown error code -1")),
+        ] {
             let mut words = argv(program, options);
             words.extend([
                 "-matrix",
@@ -4511,19 +4522,19 @@ fn an_unknown_matrix_is_looked_for_as_a_file_as_on_the_command_line() {
             let database = run_db_of(&db_words).0.unwrap_err();
             for (search, error) in [("-subject", &subject), ("-db", &database)] {
                 let case = format!("{program} {search} {conffile}: {error}");
-                if conffile == "wms_matrix_found.ini" {
+                if let Some(ncbi_error) = ncbi_error {
+                    assert!(error.contains(ncbi_error), "{case}");
+                } else {
                     assert!(
                         error.contains("-matrix mymat is not a matrix of NCBI BLAST+'s tables")
                             && error.contains(&file)
                             && error.contains(&format!("not supported by LOSAT's {name}")),
                         "{case}"
                     );
-                } else {
-                    assert!(error.contains("Unknown error code -1"), "{case}");
                 }
             }
         }
     }
-    drop((found, missing));
+    drop((found, not_a_matrix, missing));
     let _ = std::fs::remove_dir_all(&folder);
 }

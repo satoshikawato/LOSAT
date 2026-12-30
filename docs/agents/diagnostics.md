@@ -5285,10 +5285,10 @@ Scheduling (each value computed by one thread with the original function; order 
   owners' buckets, once to count and once to place, and each thread owns a contiguous run of cell blocks;
   the whole build is one `rayon::broadcast` whose threads pass a spin barrier between the reading and the
   owners' work of each chunk (one `rayon::scope` per phase and chunk started its last job about 0.15 ms
-  late each time; v4-R R16). The scans read a word's run instead of walking its chain: the strip scan of
-  `LOSAT_X_PAIRPARDISC` and of its diagonal-array stage, and the reference scan (with `LOSAT_X_BNDCONE=0` one thread, and the subject and
-  chunk tasks of a pool; and the cases outside those stages) put the words through a FIFO
-  of 32 words that prefetches each word's `offsets` element on entry and the first and last cache line of
+  late each time; v4-R R16). The scans read a word's run instead of walking its chain: the reference scan (with
+  `LOSAT_X_BNDCONE=0` one thread, and the subject and chunk tasks of a pool; and the cases outside the stages of
+  `LOSAT_X_PAIRPARDISC`), and with `LOSAT_X_DCEMITHOIST=0` those stages' strip scan (by default it goes in blocks of
+  words, `x_dc_emit.rs`), put the words through a FIFO of 32 words that prefetches each word's `offsets` element on entry and the first and last cache line of
   its run 16 words later (x86_64; elsewhere the FIFO only delays the words); the words, pairs and their
   order are the chain walk's. The masked-word test of `s_TypeOfWord` (`contains_hit`) searches the run.
   The `[TIMING] disc_lookup_build` interval includes the CSR builds (in `loop` or `pool_fill` of
@@ -5309,8 +5309,12 @@ Scheduling (each value computed by one thread with the original function; order 
   or two templates, and `LOSAT_X_DCCSR`'s CSR), any thread count, with or without `LOSAT_X_PAIRPARFOLD`'s partitions
   and `LOSAT_X_SEEDPIECE`'s pieces; in the strict set from the pull request that added it, 2026-11-26, for the CSR
   alone, and since #2552 for every form: `LOSAT_X_DCEMITHOIST=0` turns it off) scans a strip in blocks of
-  64 words (`blast_engine/x_dc_emit.rs`). The scan kernel tests a word's presence bit and writes its place and cell to
-  a buffer without a branch; a full buffer goes through three loops: prefetch the cells; read the heads and
+  64 words (`blast_engine/x_dc_emit.rs`). The words come in groups, the four (eight with both templates) that end in
+  one byte of the subject, their cells computed for 16 bytes at a time (`disc_lookup::disc_scan_groups`). One test per
+  group asks whether any of its words has its presence bit; if so, all of them are written to a buffer, each with its
+  place and cell, and their bits move the buffer's end without a further branch. So a group without a hit costs one
+  branch that is predicted (a few short queries, where nearly every group is one), and a group with hits none per
+  word. A buffer with 64 words or more goes through three loops: prefetch the cells; read the heads and
   prefetch the pairs, dropping empty cells without a branch; walk the pairs into the seed list, whose end stays in
   registers (`SeedOut::x_push_all`). The forms of the table differ only in how a cell gives its pairs (`Cells`), so
   there is one pair loop. A word of the second template has bit 31 of its cell set, so the buffer keeps the
@@ -5434,7 +5438,7 @@ Scheduling (each value computed by one thread with the original function; order 
   `a_chunk_whose_ranges_step_back_goes_to_the_chains` the decision and the folds on ranges out of order (and at
   the rule's edges, touching ranges and a short range out of order, on the maps), and
   `LOSAT/tests/blastn_dc_latest.rs` the reports with `=0`'s at 1 and 4 threads, windows 40, 24, 12 and 4, a
-  masked subject and `-ungapped`, and on the database edge1 at 1 thread, gapped and `-ungapped`: unmasked
+  masked subject and `-ungapped`, and on the database edge1 at 1, 2 and 4 threads, gapped and `-ungapped`: unmasked
   (every subject on the maps) and with `-db_soft_mask 11` (every subject on the chains, `back=5`).
   `LOSAT/tests/blastn_db_soft_order.rs` holds NCBI's rows of searches whose ranges step back, and of one whose masks
   are in order (nested, touching and overlapping), which stays on the maps.
@@ -5596,6 +5600,8 @@ Scheduling (each value computed by one thread with the original function; order 
     (`Cut::run_cold`), so that the loads of the inputs `seed_of_pair` reads stay out of the loop as in the strips' scan
     (a closure called from both loops stayed a call per pair, and a room test before each pair kept those loads in
     the loop: about 30 and 17 instructions more per seed, dc-megablast of 31,168 cDNAs x 3 Mb at 4 threads, `perf`);
+    for dc-megablast this is the scan with `LOSAT_X_DCEMITHOIST=0`: the block scan (`x_dc_emit.rs` `block`) reads none
+    of those inputs for a pair and tests the room before each one;
   - a piece is an arena of 16,384 / 64 + P blocks of 64 seeds with their positions (20 bytes each; P partitions,
     rounded up to a multiple of 4), each partition's seeds a chain of blocks in scan order: its first block (block p),
     then runs of 4 blocks (a page of seeds) taken in order from the front of the arena, and once those are given out
@@ -5755,8 +5761,7 @@ Scheduling (each value computed by one thread with the original function; order 
   on a pool of 2+ threads (or on one thread, a subject or chunk task of the pool included: `LOSAT_X_BNDCONE`): the two-hit seed stage of a subject chunk with a discontiguous megablast
   table (one or two templates) and the diagonal hash (query block over 8000 letters, `scan_range`
   0, a subject masked or not, which the thread searches by itself or, since #2552 on one thread, as a task, no debug or trace). The pool threads scan strips of the subject
-  with the discontiguous scan kernel (both templates' chains in NCBI's order, the query context of
-  each pair), and the owner thread folds the pairs in scan order through a copy of the two-hit
+  (the words, and both templates' chains, in NCBI's order; `LOSAT_X_DCEMITHOIST`), and the owner thread folds the pairs in scan order through a copy of the two-hit
   diagonal-hash code (window test, `s_TypeOfWord`, ungapped extension, every insert;
   `blastn/blast_engine/x_pair_seed_disc.rs`). The helpers scan at most two strips per thread
   ahead of the owner and reuse the owner's consumed buffers. The owner's fold is the slower side

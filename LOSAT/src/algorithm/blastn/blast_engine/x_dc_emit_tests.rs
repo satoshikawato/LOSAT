@@ -138,12 +138,17 @@ fn words_of(x: &Inputs<'_>, disc: &DiscTemplates, job: &StripJob) -> Vec<Word> {
     words
 }
 
-/// The number of words of each block that `words` make: a block ends with the first place that
-/// brings it to `emit::BLOCK` words.
-fn blocks_of(words: &[Word]) -> Vec<usize> {
+/// The group of a word at `s` of a template of `t` letters: the byte with its last letter.
+fn group_of(s: usize, t: usize) -> usize {
+    (s + t - 1) / 4
+}
+
+/// The number of words of each block that `words` make: a block ends with the first group (of
+/// templates of `t` letters) that brings it to `emit::BLOCK` words.
+fn blocks_of(words: &[Word], t: usize) -> Vec<usize> {
     let (mut blocks, mut n) = (Vec::new(), 0usize);
-    for place in words.chunk_by(|a, b| a.0 == b.0) {
-        n += place.len();
+    for group in words.chunk_by(|a, b| group_of(a.0, t) == group_of(b.0, t)) {
+        n += group.len();
         if n >= emit::BLOCK {
             blocks.push(n);
             n = 0;
@@ -170,6 +175,13 @@ struct Seen {
     block_last: usize,
     /// Seeds of a query exactly as long as the template.
     whole_query: usize,
+    /// The groups of one word with a presence bit: the word's place in the group, and whether it is
+    /// the second template's.
+    alone: BTreeSet<(usize, bool)>,
+    /// The places in their groups of the first and the last word of the strips with a seed that lie
+    /// in one group, and of the longer ones.
+    in_a_group: BTreeSet<(usize, usize)>,
+    ends: BTreeSet<(usize, usize)>,
 }
 
 /// Whether `got`, seeds of the block scan, are the reference's: the same pairs in the same order,
@@ -207,16 +219,30 @@ fn check_strip(x: &Inputs<'_>, job: &StripJob, limits: &[usize], seen: &mut Seen
     emit::scan_table::<_, false>(x, disc, job, from, &mut pushed);
     assert_eq!(pushed.seeds, got, "{at}: through push");
     let words = words_of(x, disc, job);
+    let t = disc.template_length;
     seen.seeds += got.len();
+    for group in words.chunk_by(|a, b| group_of(a.0, t) == group_of(b.0, t)) {
+        if let &[(s, second, _)] = group {
+            seen.alone.insert(((s + t - 1) % 4, second));
+        }
+    }
+    if !want.is_empty() {
+        let ends = ((job.start + t - 1) % 4, (job.end + t - 1) % 4);
+        if group_of(job.start, t) == group_of(job.end, t) {
+            seen.in_a_group.insert(ends);
+        } else {
+            seen.ends.insert(ends);
+        }
+    }
     seen.words.insert(words.len());
-    seen.blocks.extend(blocks_of(&words));
+    seen.blocks.extend(blocks_of(&words, t));
     seen.whole_query += want
         .iter()
         .filter(|s| x.query_contexts[s.context as usize].len == disc.template_length)
         .count();
     let heads = x.two_stage.x_disc_chains(disc).0;
     let mut limits = limits.to_vec();
-    if let (false, Some(&first)) = (limits.is_empty(), blocks_of(&words).first()) {
+    if let (false, Some(&first)) = (limits.is_empty(), blocks_of(&words, t).first()) {
         if let Some(next) = words.get(first) {
             let seeds = want.iter().filter(|s| (s.s as usize) < next.0).count();
             limits.extend([seeds.saturating_sub(1), seeds]);
@@ -253,7 +279,7 @@ fn check_strip(x: &Inputs<'_>, job: &StripJob, limits: &[usize], seen: &mut Seen
             seen.second += usize::from(stop.second);
             seen.inside_second += usize::from(inside && stop.second);
             let mut end = 0usize;
-            for block in blocks_of(piece) {
+            for block in blocks_of(piece, t) {
                 seen.block_first += usize::from(end > 0 && nth == end);
                 end += block;
                 seen.block_last += usize::from(block >= emit::BLOCK && nth + 1 == end);
@@ -263,6 +289,15 @@ fn check_strip(x: &Inputs<'_>, job: &StripJob, limits: &[usize], seen: &mut Seen
         let whole: Vec<Seed> = got_pieces.into_iter().flat_map(|piece| piece.0).collect();
         assert!(whole == got, "{at}: the pieces together");
     }
+}
+
+/// Whether the cases had a word with a presence bit alone in its group at each place (of each
+/// template), and strips with seeds that start and end at each place of a group, inside one group
+/// and over more.
+fn assert_groups_seen(seen: &Seen, two: bool) {
+    assert_eq!(seen.alone.len(), if two { 8 } else { 4 }, "{seen:?}");
+    assert_eq!(seen.in_a_group.len(), 10, "{seen:?}");
+    assert_eq!(seen.ends.len(), 16, "{seen:?}");
 }
 
 /// `check_strip` on the strips of a subject whole and masked (`plan_strips`), and on strips of the
@@ -331,6 +366,19 @@ fn check_case(rng: &mut Lcg, c: &Case, lookup: &TwoStageLookup, seen: &mut Seen,
         });
         jobs.push(job.unwrap_or_else(|| panic!("{at}: no strip of {want} words")));
     }
+    // strips of 1 to 9 places around a word with a presence bit, from each place of a byte, and
+    // those of about the groups that `disc_scan_groups` hands over at once
+    for len in (1..10).chain([61, 64, 65, 66, 67, 68, 130]) {
+        for shift in 0..4 {
+            let word = places[rng.below(places.len() as u64) as usize].0;
+            let start = (word - word % 4 + shift).saturating_sub(rng.below(len as u64) as usize);
+            jobs.push(StripJob {
+                start,
+                end: (start + len - 1).min(full.end),
+                ..full
+            });
+        }
+    }
     for job in &jobs {
         let at = format!("{at} {job:?}");
         check_strip(&x, job, &[1, 2, 7, 50, 64, 65, 200], seen, &at);
@@ -379,10 +427,12 @@ fn the_block_scan_gives_the_seeds_and_stops_of_the_scan_of_chains() {
         for words in [0, 1, 63, 64, 65, 128] {
             assert!(seen.words.contains(&words), "{words} words: {seen:?}");
         }
-        // (a block is full at 64 words, or at 65 where a place has words of both templates)
-        assert_eq!(seen.blocks.last(), Some(&(emit::BLOCK + usize::from(two))));
+        // (a block is full at 64 words, and ends with the group, of four words or of eight)
+        assert!(seen.blocks.last() <= Some(&(emit::BLOCK + if two { 7 } else { 3 })));
+        assert_groups_seen(&seen, two);
         assert!(
             seen.blocks.contains(&emit::BLOCK)
+                && seen.blocks.contains(&(emit::BLOCK + 2))
                 && seen.seeds > 100_000
                 && seen.inside > 1000
                 && seen.block_first > 10
@@ -433,8 +483,10 @@ fn the_block_scan_gives_the_seeds_and_stops_of_the_scan_of_a_csr() {
     for words in [0, 1, 63, 64, 65, 128] {
         assert!(seen.words.contains(&words), "{words} words: {seen:?}");
     }
+    assert_groups_seen(&seen, false);
     assert!(
-        seen.blocks.last() == Some(&emit::BLOCK)
+        seen.blocks.contains(&(emit::BLOCK + 2))
+            && seen.blocks.last() <= Some(&(emit::BLOCK + 3))
             && seen.seeds > 100_000
             && seen.inside > 1000
             && seen.block_first > 10

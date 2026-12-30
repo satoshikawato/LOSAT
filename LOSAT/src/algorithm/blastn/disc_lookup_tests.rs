@@ -216,6 +216,74 @@ fn scans_give_every_word_of_any_range_and_stop_where_told() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:2202-2273,2289-2367
+// The scan in groups (`disc_scan_groups`) gives the words of `disc_word_scan_subject`, for one
+// template and for both, on ranges that start and end at each place of a byte, shorter than a group
+// and around one and two calls' groups; it reads no byte after the last word's (the packed sequence
+// ends there), and stops when told.
+#[test]
+fn the_scan_in_groups_gives_the_words_of_the_scan() {
+    fn groups<const T: usize>(
+        packed: &[u8],
+        templates: [DiscTemplateType; T],
+        tl: i32,
+        range: [i32; 2],
+        max_calls: usize,
+    ) -> Vec<(i32, [u32; T])> {
+        let (mut words, mut calls) = (Vec::new(), 0usize);
+        disc_scan_groups(packed, templates, tl, range, &mut |first, n, cells| {
+            assert!((1..=DISC_GROUPS).contains(&n));
+            for g in 0..n {
+                for k in 0..4 {
+                    let s = first + (4 * g + k) as i32;
+                    assert_eq!(
+                        (s + tl - 1) % 4,
+                        k as i32,
+                        "a group is not one byte's words"
+                    );
+                    words.push((s, std::array::from_fn(|t| cells[t][k][g])));
+                }
+            }
+            calls += 1;
+            calls < max_calls
+        });
+        words
+    }
+    let inside = |range: [i32; 2], s: i32| range[0] <= s && s <= range[1];
+    let per_call = 4 * DISC_GROUPS as i32;
+    for t in ALL_TEMPLATES {
+        let tl = template_length(t);
+        let seq = bases(tl + 300, 77 + t as u64);
+        let index = |s: i32, t| index_from_bases(&seq, s as usize, t);
+        for start in (0..5).chain([30, 31, 32, 33]) {
+            let spans = (0..12).chain(per_call - 5..per_call + 5);
+            for span in spans.chain(2 * per_call - 5..2 * per_call + 5) {
+                let range = [start, start + span - 1];
+                let letters = (start + span) as usize + tl - 1;
+                let packed = pack(&seq[..letters]);
+                let at = format!("{t:?} {range:?}");
+                let got = groups(&packed, [t], tl as i32, range, usize::MAX);
+                assert!(
+                    got.len() < span as usize + 7,
+                    "{at}: groups outside the range"
+                );
+                let got = got.iter().filter(|w| inside(range, w.0));
+                let want = (range[0]..=range[1]).map(|s| (s, [index(s, t)]));
+                assert!(got.copied().eq(want), "{at}");
+                if t as i32 % 2 == 1 {
+                    let both = [t, t.next()];
+                    let got = groups(&packed, both, tl as i32, range, usize::MAX);
+                    let got = got.iter().filter(|w| inside(range, w.0));
+                    let want = (range[0]..=range[1]).map(|s| (s, both.map(|t| index(s, t))));
+                    assert!(got.copied().eq(want), "{at} both");
+                }
+                let first_call = groups(&packed, [t], tl as i32, range, 1);
+                assert!(first_call.len() <= 4 * DISC_GROUPS, "{at}: not stopped");
+            }
+        }
+    }
+}
+
 #[test]
 fn template_choice_follows_weight_length_and_type() {
     assert_eq!(

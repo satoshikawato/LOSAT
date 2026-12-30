@@ -2025,6 +2025,8 @@ fn a_strip_with_more_seeds_than_the_list_gives_the_hits_of_the_reference() {
                 .build()
                 .unwrap();
             let got = pool.install(|| task_chunks(&mut c, &lookup, &chunks, 40, array));
+            let stage_on = one_thread_on() && if array { arr_on() } else { on() };
+            assert_eq!(got.is_some(), stage_on, "{at}: the stage");
             for (k, (hits, _)) in got.into_iter().flatten().enumerate() {
                 assert!(hits.len() > 5, "{at} chunk {k}");
                 assert_eq!(hits, expected[k], "{at} chunk {k}");

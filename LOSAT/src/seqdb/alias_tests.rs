@@ -2761,12 +2761,58 @@ fn alias_files_that_name_each_other_by_other_spellings_end_every_walk() {
     write("both.pal", "left ./right");
     write("third.pal", "volume");
     std::fs::write(dir.join("volume.pin"), b"").unwrap();
+    let names = |files: Vec<Vec<u8>>| -> std::collections::BTreeSet<String> {
+        let texts = files.iter().map(|path| std::str::from_utf8(path).unwrap());
+        texts.map(|path| file_name(path).to_string()).collect()
+    };
     let (volumes, alias_files) = listed("both").unwrap().files;
-    assert_eq!(volumes.len(), 3, "{volumes:?}");
-    assert_eq!(alias_files.len(), 5, "{alias_files:?}");
+    assert_eq!(names(volumes), ["volume".to_string()].into());
+    assert_eq!(
+        names(alias_files),
+        ["both.pal", "left.pal", "right.pal", "third.pal"]
+            .map(String::from)
+            .into()
+    );
 }
 
 /// The path of the bytes that the database lookups give.
 fn path_of(path: &[u8]) -> PathBuf {
     PathBuf::from(std::str::from_utf8(path).unwrap())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
+// PD-LOSAT-NCBI-DEFECTS exception #PRNUM
+/// An alias file that names the volume of its own name as `./more` is the database that the name
+/// `more` gives, in the working directory: each other name of its `DBLIST` counts once, where NCBI
+/// counts it again at each of its passes over the alias file (about 2,000).
+#[cfg(unix)]
+#[test]
+fn an_alias_file_that_names_its_volume_by_another_spelling_is_read_once() {
+    use super::super::SearchPath;
+    let dir = crate::utils::test_dir::TempDir::unique("alias-own");
+    let db = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
+    for ext in ["pin", "phr", "psq"] {
+        std::fs::copy(
+            db.join(format!("ord.pdb.{ext}")),
+            dir.join(format!("more.{ext}")),
+        )
+        .unwrap();
+        std::fs::copy(
+            db.join(format!("prot_v4.{ext}")),
+            dir.join(format!("other.{ext}")),
+        )
+        .unwrap();
+    }
+    let search = SearchPath::new(&dir, None, None);
+    let read = |own: &str| {
+        std::fs::write(dir.join("more.pal"), format!("DBLIST {own} other\n")).unwrap();
+        let opened = SeqDb::open_in(b"more", SeqType::Protein, &search).unwrap();
+        let volumes = super::info_volumes(b"more", SeqType::Protein, &search).unwrap();
+        (opened.printed_num_seqs(), opened.title().to_vec(), volumes)
+    };
+    let plain = read("more");
+    assert_eq!(plain.0.to_string(), "14");
+    for own in ["./more", ".//more", "././more"] {
+        assert_eq!(read(own), plain, "{own}");
+    }
 }

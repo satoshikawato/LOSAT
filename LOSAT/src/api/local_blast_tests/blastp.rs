@@ -3460,51 +3460,50 @@ fn formats_of_one_answer_write_or_refuse_as_alone() {
 // also beside a format that refuses.
 #[test]
 fn psiblast_refuses_joined_hits_in_the_held_reports_alone() {
-    without_sequence_ids(|| {
-        let argv = |cut| {
-            let mut argv = vec![
-                "psiblast",
-                "-db",
-                "tests/db_search/d63pj/a_p",
-                "-query",
-                "tests/db_search/d63pj/q.faa",
-            ];
-            if cut {
-                argv.extend(["-max_target_seqs", "1"]);
-            }
-            argv
-        };
-        for (cut, refusal, hits) in [
-            (false, "follow each other in the hits of query 1 and", 2),
-            (true, "that the cut to -max_target_seqs 1 counts", 1),
-        ] {
-            let argv = argv(cut);
-            let table = "6 sseqid qcovs";
-            for formats in [
-                [("15", true), ("5", false), (table, false)],
-                [("5", false), (table, false), ("16", true)],
-            ] {
-                assert_formats_as_alone(&argv, &formats);
-            }
-            for held in ["13", "14", "15", "16"] {
-                let error = search_refusing(&argv, &[(held, false)]).0.unwrap_err();
-                assert!(error.contains(refusal), "outfmt {held}: {error}");
-            }
-            let (result, sinks, _) = search_refusing(&argv, &[("5", false), (table, false)]);
-            assert_eq!(result, Ok(()));
-            let xml = String::from_utf8_lossy(&sinks[0]);
-            let first = xml.split("</Hit>").next().unwrap();
-            assert_eq!(xml.matches("<Hit>").count(), hits, "{xml}");
-            assert_eq!(first.matches("<Hsp>").count(), 4, "{first}");
-            let rows = String::from_utf8_lossy(&sinks[1]);
-            let rows_of = |id: &str| rows.lines().filter(|row| row.starts_with(id)).count();
-            assert_eq!(
-                [rows_of("pdb|1ABC| \t"), rows_of("pdb|1ABC|A\t")],
-                [2, 2],
-                "{rows}"
-            );
+    let argv = |cut| {
+        let mut argv = vec![
+            "losat",
+            "psiblast",
+            "-db",
+            "tests/db_search/d63pj/a_p",
+            "-query",
+            "tests/db_search/d63pj/q.faa",
+        ];
+        if cut {
+            argv.extend(["-max_target_seqs", "1"]);
         }
-    });
+        argv
+    };
+    for (cut, refusal, hits) in [
+        (false, "follow each other in the hits of query 1 and", 2),
+        (true, "that the cut to -max_target_seqs 1 counts", 1),
+    ] {
+        let argv = argv(cut);
+        let table = "6 sseqid qcovs";
+        for formats in [
+            [("15", true), ("5", false), (table, false)],
+            [("5", false), (table, false), ("16", true)],
+        ] {
+            assert_formats_as_alone(&argv, &formats);
+        }
+        for held in ["13", "14", "15", "16"] {
+            let error = search_refusing(&argv, &[(held, false)]).0.unwrap_err();
+            assert!(error.contains(refusal), "outfmt {held}: {error}");
+        }
+        let (result, sinks, _) = search_refusing(&argv, &[("5", false), (table, false)]);
+        assert_eq!(result, Ok(()));
+        let xml = String::from_utf8_lossy(&sinks[0]);
+        let first = xml.split("</Hit>").next().unwrap();
+        assert_eq!(xml.matches("<Hit>").count(), hits, "{xml}");
+        assert_eq!(first.matches("<Hsp>").count(), 4, "{first}");
+        let rows = String::from_utf8_lossy(&sinks[1]);
+        let rows_of = |id: &str| rows.lines().filter(|row| row.starts_with(id)).count();
+        assert_eq!(
+            [rows_of("pdb|1ABC| \t"), rows_of("pdb|1ABC|A\t")],
+            [2, 2],
+            "{rows}"
+        );
+    }
 }
 
 /// A library call of `search_refusing` with the PSSM file `file` (`-out_pssm` of `argv`) removed

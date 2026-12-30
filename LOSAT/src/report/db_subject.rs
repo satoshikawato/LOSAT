@@ -6175,8 +6175,11 @@ impl ParsedSubject {
     /// (`common::database::note_copies`).
     pub fn as_own(mut self, record: u32) -> Self {
         self.own = Some(record);
-        // Its own record is read, whatever NCBI's formatters find by the Seq-align id.
+        // Its own record is read, whatever NCBI's lookup by the Seq-align id gives: another
+        // sequence, none (`HandleLookup::NoBioseq`), or a throw (`HandleLookup::Throws`).
         self.unfetchable = false;
+        self.scope_finds_none = false;
+        self.own_build = OwnBuild::Built;
         self
     }
 

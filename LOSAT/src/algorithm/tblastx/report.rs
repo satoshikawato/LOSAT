@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::{record_frame, KeptSearched, Placements};
+use crate::blastinput::seq_range::{record_frame, Placements};
 use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::subject_pos::SubjectPos;
@@ -906,7 +906,7 @@ pub(crate) fn pairwise_hits(
     db_code: &GeneticCode,
     query_placements: &Placements,
     query_lengths: &[usize],
-    subject_placements: (&Placements, &KeptSearched),
+    subject_placements: &Placements,
     pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
@@ -1114,8 +1114,6 @@ pub(crate) struct PairwiseRows<'a> {
     /// length).
     query_lengths: &'a [usize],
     subject_placements: &'a Placements,
-    /// The pairs that `-subject_loc`'s remap keeps at the searched coordinates (`shift_hit`).
-    subject_kept: &'a KeptSearched,
     /// The pairs whose rows' Seq-ids match (`query_row_masks`; none asked when no query shows a
     /// mask).
     pairs: crate::seqid::relation::RowPairs,
@@ -1132,7 +1130,7 @@ impl<'a> PairwiseRows<'a> {
         db_code: &'a GeneticCode,
         query_placements: &'a Placements,
         query_lengths: &'a [usize],
-        (subject_placements, subject_kept): (&'a Placements, &'a KeptSearched),
+        subject_placements: &'a Placements,
         pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     ) -> Self {
         let query_masks: Vec<Vec<FrameMasks>> = query_stats
@@ -1165,7 +1163,6 @@ impl<'a> PairwiseRows<'a> {
             query_placements,
             query_lengths,
             subject_placements,
-            subject_kept,
             pairs,
         }
     }
@@ -1248,11 +1245,7 @@ impl<'a> PairwiseRows<'a> {
     fn placed(&self, hsp: &TblastxHsp) -> Placed {
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
         let mut hit = hsp.hit.clone();
-        shift_hit(
-            &mut hit,
-            self.query_placements,
-            (self.subject_placements, self.subject_kept),
-        );
+        shift_hit(&mut hit, self.query_placements, self.subject_placements);
         let query_length = self
             .query_lengths
             .get(q_idx)
@@ -1288,20 +1281,16 @@ struct Placed {
 
 /// Moves a hit's reported coordinates from the searched letters into the records: by the
 /// start of the query's interval (`RemapToQueryLoc`) and of the subject's interval
-/// (`s_RemapToSubjectLoc`), in nucleotides, on either strand; a pair that the subject's remap
-/// keeps at the searched coordinates (`kept`, `Placements::remap_offset`, line WUX item D-59-3)
-/// stays there.
+/// (`s_RemapToSubjectLoc`), in nucleotides, on either strand. Also for a subject whose Seq-id
+/// NCBI's remap takes for the query's (`gb|X|` searched for `gb|X.1|`), which NCBI BLAST+ leaves
+/// at the searched coordinates (`PD-LOSAT-NCBI-DEFECTS`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
 /// A subject interval has the strand both, so `RemapAlignToLoc` (seq_align_util.cpp:71-78)
 /// moves its row by the interval's start.
-fn shift_hit(
-    hit: &mut crate::common::Hit,
-    queries: &Placements,
-    (subjects, kept): (&Placements, &KeptSearched),
-) {
+fn shift_hit(hit: &mut crate::common::Hit, queries: &Placements, subjects: &Placements) {
     let q_shift = queries.offset(hit.q_idx as usize);
-    let s_shift = subjects.remap_offset(kept, hit.q_idx as usize, hit.s_idx as usize);
+    let s_shift = subjects.offset(hit.s_idx as usize);
     hit.q_start += q_shift;
     hit.q_end += q_shift;
     hit.s_start += s_shift;
@@ -1313,9 +1302,9 @@ fn shift_hit(
 pub(crate) fn shift_to_records(
     hits: &mut [TblastxHsp],
     queries: &Placements,
-    subjects: (&Placements, &KeptSearched),
+    subjects: &Placements,
 ) {
-    if !queries.ranged() && !subjects.0.ranged() {
+    if !queries.ranged() && !subjects.ranged() {
         return;
     }
     for hsp in hits {

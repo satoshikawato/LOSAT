@@ -77,9 +77,9 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
-        let shift = self.names.record_offset(q_idx, s_idx);
+        let shift = self.names.record_offset(s_idx);
         let length = self.subject_letters.length(s_idx);
         let end = (to as usize + 1 - shift).min(length);
         let start = (from as usize - shift).min(end);

@@ -6469,12 +6469,13 @@ pub(crate) fn refuse_held_joins<'a>(
         return Ok(());
     }
     let subjects: Vec<Option<ListedRecord<'_>>> = keys.into_iter().map(subject).collect();
+    let places: Vec<usize> = (0..subjects.len()).collect();
     let hits = crate::report::blast_xml::hit_ranges(
-        &subjects,
-        |subject| Some(*subject),
-        |first, subject| {
-            (first.zip(subject)).is_some_and(|(first, subject)| {
-                let (first, own) = (first.own.alignment_id(), subject.own.alignment_id());
+        &places,
+        |&at| Some(at),
+        |first, at| {
+            (subjects[first].zip(subjects[at])).is_some_and(|(first, own)| {
+                let (first, own) = (first.own.alignment_id(), own.own.alignment_id());
                 crate::report::db_subject::joined_in_reports(first, own)
             })
         },

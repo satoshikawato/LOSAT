@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 288" width="760" height="288" role="img">
+<title>Your sequences, database, options and results stay in the browser tab; what crosses its edge is LOSAT's own files, a sequence by accession when you ask for one, and the visit count of losat.app</title>
+<style>
+text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;font-size:13px;fill:#334155}
+.h{font-size:17px;font-weight:700}.b{font-size:14px;font-weight:700}.m{fill:#5B6B82}
+.bg{fill:#FFFFFF;stroke:#CBD5E1}.p{fill:#F4F6F9}.box{fill:#FFFFFF;stroke:#94A3B8}
+.e{fill:#FFFFFF;stroke:#CBD5E1;stroke-width:.8}.d{fill:none;stroke:#94A3B8;stroke-dasharray:4 3}
+.n1{fill:#CBD5E1}.n2{fill:#94A3B8}.n3{fill:#475569}.nt{fill:#334155}.ns{fill:none;stroke:#475569;stroke-width:1.6}
+.l1{fill:#F9CDBD}.l3{fill:#D94E1F}.lt{fill:#B93E14}.ls{fill:none;stroke:#D94E1F;stroke-width:1.6}
+.ld{fill:none;stroke:#D94E1F;stroke-dasharray:4 3;stroke-width:1.2}.thin{stroke-width:1.1}
+.inv{fill:#FFFFFF;font-weight:700}
+@media (prefers-color-scheme:dark){
+text{fill:#CBD5E1}.m{fill:#94A3B8}
+.bg{fill:#0F1117;stroke:#334155}.p{fill:#181D28}.box{fill:#0F1117;stroke:#64748B}
+.e{fill:#0F1117;stroke:#3A465A}.d{stroke:#64748B}
+.n1{fill:#3F4C61}.n2{fill:#64748B}.n3{fill:#B6C2D3}.nt{fill:#E2E8F0}.ns{stroke:#B6C2D3}
+.l1{fill:#5E2E1C}.l3{fill:#F27441}.lt{fill:#F58A5E}.ls{stroke:#F27441}.ld{stroke:#F27441}
+.inv{fill:#0F1117}}
+</style>
+<defs><marker id="an" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="n3" d="M0 0L8 4L0 8z"/></marker><marker id="al" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="l3" d="M0 0L8 4L0 8z"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="759" height="287" rx="8"/>
+<rect class="p" x="20" y="16" width="332" height="256" rx="6"/>
+<rect class="ls" x="20" y="16" width="332" height="256" rx="6"/>
+<text class="h lt" x="34" y="41">LOSAT Web in a browser tab</text>
+<rect class="l1" x="34" y="66" width="112" height="32" rx="4"/>
+<text x="90" y="87" text-anchor="middle">your sequences</text>
+<rect class="l1" x="34" y="108" width="112" height="32" rx="4"/>
+<text x="90" y="129" text-anchor="middle">your database</text>
+<rect class="l1" x="34" y="150" width="112" height="32" rx="4"/>
+<text x="90" y="171" text-anchor="middle">your options</text>
+<rect class="l3" x="180" y="105" width="62" height="38" rx="4"/>
+<text class="inv" x="211" y="129" text-anchor="middle">search</text>
+<rect class="l1" x="274" y="105" width="64" height="38" rx="4"/>
+<text x="306" y="129" text-anchor="middle">results</text>
+<path class="ls" d="M148 82L176 112" marker-end="url(#al)"/>
+<path class="ls" d="M148 124H176" marker-end="url(#al)"/>
+<path class="ls" d="M148 166L176 136" marker-end="url(#al)"/>
+<path class="ls" d="M244 124H270" marker-end="url(#al)"/>
+<text class="b lt" x="34" y="215">all of this stays in your browser</text>
+<text x="34" y="236">Your sequences, their names, your file names,</text>
+<text x="34" y="254">options and results are not sent.</text>
+
+<text class="h nt" x="500" y="41">Outside</text>
+<rect class="box" x="500" y="58" width="240" height="56" rx="4"/>
+<text class="b nt" x="512" y="81">LOSAT's own site</text>
+<text class="m" x="512" y="101">before a search</text>
+<rect class="box" x="500" y="130" width="240" height="70" rx="4"/>
+<text class="b nt" x="512" y="152">NCBI, EBI, UniProt or CNCB</text>
+<text class="m" x="512" y="171">only when you ask for a sequence</text>
+<text class="m" x="512" y="189">or an example set</text>
+<rect class="box" x="500" y="216" width="240" height="56" rx="4"/>
+<text class="b nt" x="512" y="239">Google Analytics</text>
+<text class="m" x="512" y="259">visit count, on losat.app</text>
+
+<text x="428" y="80" text-anchor="middle">page and engine</text>
+<path class="ns" d="M498 88H334" marker-end="url(#an)"/>
+<text x="428" y="146" text-anchor="middle">accession</text>
+<path class="ls" d="M334 154H496" marker-end="url(#al)"/>
+<text x="428" y="178" text-anchor="middle">sequence</text>
+<path class="ns" d="M498 186H334" marker-end="url(#an)"/>
+<text x="428" y="238" text-anchor="middle">page address,</text>
+<path class="ls" d="M334 246H496" marker-end="url(#al)"/>
+<text x="428" y="263" text-anchor="middle">browser data</text>
+</svg>

@@ -1032,8 +1032,9 @@ export class Coordinator {
     if (this.active !== undefined) this.failActive(this.active, error);
   }
 
-  /** Ends the active run with `error` now, and its search; it keeps no outputs. */
+  /** Ends the run `runId` with `error` now, and its search, if it is the active one; it keeps no outputs. */
   private failActive(runId: string, error: Error): void {
+    if (this.active !== runId) return;
     // First the run's wait, so that it ends with this error rather than with the cancel of its search.
     this.stopActive?.(error);
     this.toolAbort?.abort();

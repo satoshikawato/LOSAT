@@ -30,6 +30,7 @@ import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
 import { beginDataSession, type SessionLocks } from '../data/session';
+import { workerComparing } from './comparing';
 import { workerHashing } from './hashing';
 import type { EngineDownloadPost } from './methods';
 import type { RpcEndpoint } from './rpc';
@@ -114,7 +115,7 @@ if (ENGINE_ASSETS === null) {
 const session = beginDataSession({ token, locks, opfs: opfsAccess });
 const parts = sessionParts(
   session,
-  { scanner, inflater, checker, letters, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
+  { scanner, inflater, checker, letters, compare: workerComparing, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
   {
     examples: () => opfsExampleStore(heldLocks()),
     counts: (kept) => opfsCountsStore(heldLocks(), kept, workerHashing, estimateStorage),

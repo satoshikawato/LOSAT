@@ -9,7 +9,6 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { DiskFile } from './support/disk-file';
 import { NodeInflater } from './support/node-inflater';
-import { settle } from './support/wait';
 
 const decoder = new TextDecoder();
 const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
@@ -258,22 +257,17 @@ describe.each([
     }
   });
 
-  it('is read after the one before, and no further than to where it is stopped', async () => {
+  it('is read beside another one, and stops at once also where the disk does not answer', async () => {
     const data = service(blockBytes);
     const files = ['a.fa', 'b.fa'].map((name) => new DiskFile(OLD, name));
     const [first, second] = await Promise.all(files.map((file) => chosen(data, file)));
-    let go = () => {};
-    files[0]!.hold = new Promise((resolve) => (go = resolve));
+    files[0]!.hold = new Promise(() => undefined);
     const stop = new AbortController();
     const stopped = data.unchanged([first!.revisionId], stop.signal);
-    const next = data.unchanged([second!.revisionId]);
-    await settle();
-    expect(files.map(({ streams }) => streams)).toEqual([1, 0]);
+    await data.unchanged([second!.revisionId]);
+    expect(files.map(({ streams }) => streams)).toEqual([1, 1]);
     stop.abort(new Error('nobody waits for it'));
-    go();
     await expect(stopped).rejects.toThrow('nobody waits for it');
-    await next;
-    expect(files.map(({ streams, stopped: ended }) => [streams, ended])).toEqual([[1, 1], [1, 0]]);
   });
 
   it('is given to makeblastdb with the marks of its blocks, or not at all', async () => {

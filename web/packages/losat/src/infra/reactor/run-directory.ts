@@ -698,14 +698,16 @@ export class RunDirectory {
         // Two blocks are not held at once.
         this.block = undefined;
         let bytes: Uint8Array | undefined;
+        let cause: unknown;
         try {
           bytes = read(from, Math.min(size, from + blockBytes));
-        } catch {
+        } catch (error) {
           // The browser refuses a file that changed, or that is gone.
+          cause = error;
         }
         if (bytes === undefined || blockMark(bytes) !== marks[index]) {
           Atomics.compareExchange(this.refusal, 0, 0, file + 1);
-          throw new RunFileChangedError(this.files[file]!.name);
+          throw new RunFileChangedError(this.files[file]!.name, cause === undefined ? undefined : { cause });
         }
         this.block = block = { file, index, bytes };
       }

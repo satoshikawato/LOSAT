@@ -6,16 +6,32 @@ import { ChangedFileError } from '../../domain/chosen-file';
 import { InputMemoryError } from '../../ports/data';
 import { pageMemory } from './input-memory';
 
+/** The marks of the blocks of a file that were read so far (`FileBlocks` has them all). */
+export interface FileMarks {
+  readonly blockBytes: number;
+  readonly marks: readonly (string | undefined)[];
+}
+
+/** `SourceFile.unchanged` of `file`, of which `read` was read so far, wherever it runs: gives the marks of all its blocks. */
+export type CompareFile = (file: File, read: FileMarks, signal?: AbortSignal) => Promise<readonly string[]>;
+
+/** The reading on the thread that asks for it. */
+export const compareHere: CompareFile = async (file, { blockBytes, marks }, signal) =>
+  (await new SourceFile(file, blockBytes, true, marks).unchanged(signal)).marks;
+
 export class SourceFile {
   /** The mark of each block of `blockBytes`, from its first reading; none are kept of a file in memory (`onDisk` false). */
-  private readonly marks: Array<string | undefined> = [];
+  private readonly marks: Array<string | undefined>;
 
   constructor(
     readonly file: File,
     private readonly blockBytes: number,
     /** Whether the file is the user's own, not one that LOSAT inflated: only that one can change. */
     private readonly onDisk: boolean,
-  ) {}
+    marks: readonly (string | undefined)[] = [],
+  ) {
+    this.marks = [...marks];
+  }
 
   get size(): number {
     return this.file.size;
@@ -79,13 +95,16 @@ export class SourceFile {
    * Reads the whole file once more, one block in memory at a time, and rejects with a ChangedFileError unless each block is the
    * one that was read first, and the file ends at its size: a stream of the file, as a read of the whole of it, gives the bytes
    * after the size that the file had too (`read`). Gives the marks of the blocks, for a run that reads the file itself. Ends
-   * with the reason of `signal` at the part of the stream after it was given.
+   * with the reason of `signal` once that is given, also where the disk does not answer.
    */
   async unchanged(signal?: AbortSignal): Promise<FileBlocks> {
     signal?.throwIfAborted();
     const { blockBytes, size } = this;
     const block = await pageMemory(async () => new Uint8Array(Math.min(blockBytes, size)));
     const parts = this.file.stream().getReader();
+    // A read that waits for the disk ends with the stream.
+    const stop = () => void parts.cancel().catch(() => undefined);
+    signal?.addEventListener('abort', stop, { once: true });
     let index = 0;
     let filled = 0;
     try {
@@ -108,10 +127,19 @@ export class SourceFile {
         }
       }
     } finally {
-      await parts.cancel().catch(() => undefined);
+      signal?.removeEventListener('abort', stop);
+      stop();
     }
     if (index * blockBytes < size) throw this.changed();
     return { blockBytes, marks: this.marks.map((mark) => mark!) };
+  }
+
+  /** Has `compare` read the whole file once more (`unchanged`), and takes the marks of the blocks that were not read before. */
+  async compared(compare: CompareFile, signal?: AbortSignal): Promise<FileBlocks> {
+    const { blockBytes } = this;
+    const marks = await compare(this.file, { blockBytes, marks: this.marks }, signal);
+    marks.forEach((mark, i) => (this.marks[i] ??= mark));
+    return { blockBytes, marks };
   }
 
   /** The first bytes of the file as it is now, at most `length`: for the page to show, not to search. */

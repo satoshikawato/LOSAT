@@ -80,7 +80,7 @@ import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type B
 import { inflateAndScan, inflateHead, InflatedTooLargeError, inflateToWriter, SLICE_BYTES, type Settled } from './inflate';
 import { pageError, pageMemory, readRange, withinMemory } from './input-memory';
 import { lineEndsBefore, readPieces, readWhole } from './run-input';
-import { SourceFile } from './source-file';
+import { compareHere, SourceFile, type CompareFile } from './source-file';
 import { hasEntryBytes } from './zip-entries';
 
 /** The storage of the working session (session.ts, startDataSession). */
@@ -116,6 +116,8 @@ export interface DataServiceDeps {
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
   /** Largest range of a source that a scan reads at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
+  /** The reading that tells whether a file of the user's changed (`unchanged`); on this thread by default. */
+  readonly compare?: CompareFile;
   /** The synchronous read of a source by a `checker` that reads on this thread; FileReaderSync's by default. */
   readonly readBlob?: BlobReader;
   /** Largest range of a source that a check reads at once and holds; BLOB_WINDOW_BYTES by default. */
@@ -237,8 +239,6 @@ interface Source {
 
 export class DataService implements DataGateway {
   private readonly sources = new Map<string, Source>();
-  /** The last of the readings of `unchanged`, which go one after another: one block in memory, and one place of the disk. */
-  private comparing: Promise<void> = Promise.resolve();
   private readonly firstScans = new Map<string, FirstScan>();
   private readonly revisions = new Map<string, DatasetRevision>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
@@ -248,6 +248,7 @@ export class DataService implements DataGateway {
   private readonly sessionFiles = new Map<string, { readonly prefix: string; readonly path: string }>();
   private readonly chunkBytes: number;
   private readonly checkPieceBytes: number;
+  private readonly compare: CompareFile;
   private readonly maxInputBytes: number;
   /**
    * Settles, never with an error, when the last check of an input larger than one window has ended (checkInput). It holds no
@@ -267,6 +268,7 @@ export class DataService implements DataGateway {
 
   constructor(private readonly deps: DataServiceDeps) {
     this.chunkBytes = deps.readChunkBytes ?? 8 * 1024 * 1024;
+    this.compare = deps.compare ?? compareHere;
     this.checkPieceBytes = deps.checkPieceBytes ?? BLOB_WINDOW_BYTES;
     this.maxInputBytes = deps.maxInputBytes ?? MAX_FASTA_BYTES;
     const { session } = deps;
@@ -387,9 +389,9 @@ export class DataService implements DataGateway {
       const bytes = await readWhole(ranges);
       // The engine accepts any records of an assembled input, so nothing after this would notice a part that is missing.
       if (bytes.length !== ranges.size) throw new UnavailableError(`LOSAT put together ${bytes.length} of the ${ranges.size} bytes of the input`);
-      // A source that is the whole input was read whole for it.
+      // A source that is the whole input was read whole for it. Not one beside another, also where that has no text: it may have some now.
       const { text, given } = this.sourceOf(parts[0]!.revision.sourceId);
-      const readWholly = ranges.columns.starts.length === 1 && ranges.size === given.size && text === given;
+      const readWholly = revisionIds.length === 1 && ranges.columns.starts.length === 1 && ranges.size === given.size && text === given;
       return {
         bytes,
         sha256: await this.deps.digest(bytes),
@@ -403,15 +405,11 @@ export class DataService implements DataGateway {
 
   async unchanged(revisionIds: readonly string[], signal?: AbortSignal): Promise<void> {
     const files = new Set(revisionIds.map((revisionId) => this.sourceOf(this.revision(revisionId).sourceId).given));
-    const turn = this.comparing.then(async () => {
-      for (const file of files) await file.unchanged(signal);
-    });
-    this.comparing = turn.catch(() => undefined);
-    return turn;
+    for (const file of files) await file.compared(this.compare, signal);
   }
 
   async fileAsRead(file: File, sourceId?: string): Promise<FileBlocks> {
-    return (sourceId === undefined ? new SourceFile(file, this.chunkBytes, true) : this.sourceOf(sourceId).given).unchanged();
+    return (sourceId === undefined ? new SourceFile(file, this.chunkBytes, true) : this.sourceOf(sourceId).given).compared(this.compare);
   }
 
   /**

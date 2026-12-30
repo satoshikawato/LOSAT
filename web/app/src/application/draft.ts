@@ -2932,6 +2932,8 @@ export class SearchDraft {
       }
       this.updateSource(role, key, (source) => ({
         ...source,
+        // What was read of the file, for "Make database" of it (`subjectDatabaseInput`).
+        ...(tooLarge && ref !== undefined ? { sourceId: ref.sourceId } : {}),
         status: 'failed',
         error: tooLarge ? tooLargeText(error, role, lead) : failureText(error).message,
         ...(unavailable ? { unavailable: true } : {}),

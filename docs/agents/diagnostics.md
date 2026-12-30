@@ -5304,33 +5304,40 @@ Scheduling (each value computed by one thread with the original function; order 
   both arms) x1.003. `=0` is dev's (x0.998); instructions of megablast and blastn at one thread move by at most
   0.04 %. Peak RSS with `MALLOC_ARENA_MAX=1`: 374 against 386 MiB (`-subject`, 16 threads) and 113 against
   115 MiB (`-db`); with the default arenas both arms vary between about 130 and 144 MiB on `-db`.
-- `LOSAT_X_DCEMITHOIST=1` (BLASTN `-task dc-megablast` with one template, and megablast given template options,
-  wherever the strips scan reads a table laid out as CSR (`LOSAT_X_DCCSR`): the stages of `LOSAT_X_PAIRPARDISC` and
-  `LOSAT_X_PAIRPARDISCARR`, any thread count, with or without `LOSAT_X_PAIRPARFOLD`'s partitions and
-  `LOSAT_X_SEEDPIECE`'s pieces; in the strict set from the pull request that added it, 2026-11-26:
-  `LOSAT_X_DCEMITHOIST=0` turns it off) hands each word's run of that scan to one loop per run
-  (`blast_engine/x_pair_seed_disc.rs` `scan_strip_disc_csr` with `hoist = true`, `DcPairs`, argument in its
-  comment) instead of calling `seed_of_pair` for every pair (`x_csr_run_ref`). `seed_of_pair` read for every pair
-  what is fixed for the strip or the word: the lookup width and the word length through the table (equal for a
-  table with templates, so its word extension never runs there), `s_range` through a reference, the form of the
-  query's context index (`LOSAT_X_CTXO1`'s `Div` or `Blocks`, chosen per offset and its fields read again), the
-  subject's bound test, and a strip list's length and capacity for each push. Now the form is made once per strip
-  as a value (`x_ctx_o1::CtxO1::x_view`, the single owner of `CtxO1::get`'s arithmetic) and chosen once per block
-  of 32 words (the scan hands its words to the ring and the emit in blocks, `x_csr_words`), each form with its own loop, the subject's bound is tested once per word, the context is read with checked
-  indexing (`&contexts[context_idx]`), and a strip's list writes directly into spare capacity when room fits the
-  run and falls back to `Vec::push` on growth (`SeedOut::x_push_run`, keeping allocation growth identical to
-  `Vec::push`); a word's presence bit is not tested again (every word in the ring passed it).
-  The pairs, the seeds and their order are `seed_of_pair`'s; a piece's cut (`Cut::fit`, `Cut::run_cold`, which
-  keeps `seed_of_pair`) is the same. `[TIMING] x_dc_emit_hoist: strips=` counts strips scanned through the hoisted
-  CSR emit. The unit test `the_hoisted_emit_gives_the_seeds_of_seed_of_pair` compares `DcPairs::run` with
-  `seed_of_pair` pair by pair (every field of every seed, in order) on random runs and edge offsets for every form
-  of the context index (`Div`, `Blocks` with and without ranks, crowded `Blocks`, the runs, the table, the binary
-  search past the contexts) and words at the subject's end;
-  `the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan` compares both modes on CSR tables (strips of 1
-  to 33 per subject, masked subjects, four context forms, and seed pieces of 1 to 7 seeds that stop inside runs,
-  with each piece's stop); `x_ctx_o1`'s tests check the forms' values with `get` at every offset; and
-  `LOSAT/tests/blastn_dc_emit_hoist.rs` checks whole reports and `strips=` with `=0`'s on a CSR table at 1 and 4
-  threads (seed pieces of the default size and of 2 seeds, and the partitions' lists) and on chains.
+- `LOSAT_X_DCEMITHOIST=1` (BLASTN `-task dc-megablast`, and megablast given template options, wherever the strips
+  scan runs: the stages of `LOSAT_X_PAIRPARDISC` and `LOSAT_X_PAIRPARDISCARR`, every form of the table (chains of one
+  or two templates, and `LOSAT_X_DCCSR`'s CSR), any thread count, with or without `LOSAT_X_PAIRPARFOLD`'s partitions
+  and `LOSAT_X_SEEDPIECE`'s pieces; in the strict set from the pull request that added it, 2026-11-26, for the CSR
+  alone, and since perf/spd-dc-emit for every form: `LOSAT_X_DCEMITHOIST=0` turns it off) scans a strip in blocks of
+  64 words (`blast_engine/x_dc_emit.rs`). The scan kernel tests a word's presence bit and writes its place and cell to
+  a buffer without a branch; a full buffer goes through three loops: prefetch the cells; read the heads and
+  prefetch the pairs, dropping empty cells without a branch; walk the pairs into the seed list, whose end stays in
+  registers (`SeedOut::x_push_all`). The forms of the table differ only in how a cell gives its pairs (`Cells`), so
+  there is one pair loop. A word of the second template has bit 31 of its cell set, so the buffer keeps the
+  order of the reference (first template, second template, next place). A seed's query context is not looked up at
+  the scan: the fold looks it up where it reads it (`seed_context`), which the fold in registers
+  (`LOSAT_X_DCFOLDREG`) does only for a seed it extends. The bounds test of `seed_of_pair` cannot fail for a word of
+  a discontiguous table: the table holds only words whose whole template lies in one query (`fill_disc_mb_tables`),
+  the tested word is not longer than the template, and a strip's last word ends a template before the scan range's
+  end. A piece's cut keeps the element it stopped at (`Cells::stop`) and goes on there (`Cells::resume`).
+  With `=0` a CSR takes `scan_strip_disc_csr` with `seed_of_pair` for every pair, and chains take the
+  prefetch queue of heads and a call per word (`x_disc_word_pairs`). `[TIMING] x_dc_emit_hoist: strips=` counts the
+  strips scanned in blocks.
+  Tests: `x_dc_emit_tests.rs` compares the block scan's seeds, in order, and a piece's stops with those of `=0`'s scan
+  on chains and on CSR tables, for every template, one and both, words of 11 and 12 letters, masked queries and
+  subjects, a query exactly as long as the template, strips of 0 to 200 words around one and two blocks, pieces of 1 to
+  1,000 seeds, and scan ranges that end past the subject's letters; `LOSAT/tests/blastn_dc_emit_hoist.rs` compares
+  whole reports and `strips=` with `=0`'s on a CSR table and on chains of one and two templates at 1 and 4 threads.
+  Evidence (2026-12-28 and 2026-12-29, workstation; every output equal between the arms, and NCBI's in the first two
+  sets). 16 threads, node 1, medians of 5 rounds, the seed stage with the word-by-word scan against the blocks (NCBI
+  2.17.0 once, but 5 rounds of the first): 100 D. melanogaster cDNAs against the zebrafish genome 2.20 -> 1.11 s (NCBI 3.18
+  s), with both templates 5.19 -> 3.10 s (7.21 s), 2,000 mouse cDNAs against it (CSR) 5.60 -> 4.18 s (32.02 s), 4,000 zebrafish
+  cDNAs against 100,000 human cDNAs (CSR) 2.89 -> 2.21 s (22.63 s), the 100 cDNAs against the zebrafish cDNAs 0.22 -> 0.13 s
+  (0.35 s); max RSS -2.4 % to +2.0 %. One thread, the first search: instructions x0.783 (244.5 -> 191.5 G). Together with
+  the subject tasks of `LOSAT_X_BNDCONE` against dev `7109218365`, instructions, two rounds: tandem arrays of 3 Mb at 8
+  threads x0.70 and x0.79, of 12 Mb x0.70, the 4,000 cDNAs at 4 threads x0.41, a synthetic `-db` of many sequences at
+  4 threads x0.41.
+  The form before it, for the CSR alone (one loop per run of a word and per form of the context index):
   Evidence (2026-11-26, workstation node 1, 16 cores, memory bound to the node; dev `f4a7370af` including
   `LOSAT_X_DCFOLDREG`, its merge default ON, and `=0` in one lease, rotated, matched binary/output path lengths,
   medians; reports byte-identical across all arms and rounds): dc-megablast of 31,168 D. melanogaster cDNAs

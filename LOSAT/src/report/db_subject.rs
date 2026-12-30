@@ -12301,9 +12301,10 @@ pub struct HitLoads {
     /// ([`CallReads::found`], [`HitLoads::found`], by key for [`HitLoads::found_in`]): empty
     /// where no reported subject is found.
     found: FoundSubjects,
-    /// The subjects that the scope of every report that reaches them finds as a query and that
-    /// no report or read loads ([`HitLoads::loaded`]: not loaded): empty where no reported
-    /// subject is found.
+    /// The subjects that the scope of a report finds as a query and that no report or read loads
+    /// ([`HitLoads::loaded`]: not loaded), also where a report without the find lists them and
+    /// loads nothing of them ([`ScopeLoads::load_seen`]): empty where no reported subject is
+    /// found.
     found_only: std::collections::HashSet<usize>,
     /// The found subjects whose `Hit` the making of a held report loads, in either walk
     /// (`CallReads::making_reads`: at an arrival or the epilog whose scope finds no query for its
@@ -15978,8 +15979,10 @@ impl<'l> ScopeLoads<'l> {
         // A report that the run does not reach writes nothing of the subject: where the scope of
         // every report that shows it finds a query for the id and nothing loads it
         // (`HitLoads::found_only`), a later batch that lists it without a find (`every` is false)
-        // changes nothing. Nor does a report of such a batch that reads the length alone
-        // (`6 qseqid slen`): it loads nothing, as where its batch is the call's one scope.
+        // changes nothing. Nor does a report that the run reaches and that loads nothing of it:
+        // its hit comes after one that threw or past the cuts, or its rows read at most the length
+        // of a subject whose Bioseq's build alone throws (`6 qseqid slen`), which they write as
+        // where their batch is the call's one scope ([`HitLoad::Unread`]).
         let seen_by_scope = (every || self.loads.found_only.contains(&key))
             && !self.loads.made_reads.contains(&key);
         let load = if seen_by_scope {

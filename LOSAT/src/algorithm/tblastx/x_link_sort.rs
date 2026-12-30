@@ -2,7 +2,8 @@
 //! output order once where the reference sorts twice, and an index sort of `PARALLEL_MIN`
 //! indices or more runs as a stable parallel sort when its call may use the search pool. Every
 //! sort returns the index order of the statements it replaced ("today's": one stable `sort_by`
-//! per sort, `sort_today` below), element for element, at any number of threads.
+//! per sort, `sort_today` below, now the tests' reference), element for element, at any number of
+//! threads; the serial sort is `sort_ascending`, in place.
 //!
 //! This file is a child module of `sum_stats_linking/linking.rs` (declared there with `#[path]`,
 //! beside `x_hsp_inplace.rs`), so it names that file's comparators without changing them.
@@ -277,7 +278,7 @@ fn x_board_sort<C>(
     let chunks = (n / CHUNK_MIN).clamp(1, rayon::current_num_threads());
     let bounds: Vec<usize> = (0..=chunks).map(|c| c * n / chunks).collect();
     let less = |a: usize, b: usize| compare(&records[a], &records[b]) == Ordering::Less;
-    let mut other: Vec<usize> = vec![0; n];
+    let mut other: Vec<usize> = crate::utils::x_mapped::x_mapped_from(std::iter::repeat_n(0, n));
     // The runs of the current round as [start, end) of the data in `src`.
     let mut runs: Vec<(usize, usize)> = bounds.windows(2).map(|w| (w[0], w[1])).collect();
     {
@@ -347,7 +348,8 @@ fn x_board_sort<C>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1380-1381
 // The statement `x_hsp_inplace.rs` had here (and the reference bodies have): a stable sort of the
 // indices with the comparator applied to the records they name.
-/// Today's index sort.
+/// Today's index sort, the reference of the tests.
+#[cfg(test)]
 fn sort_today<C>(indices: &mut [usize], records: &[UngappedHit], compare: C)
 where
     C: Fn(&UngappedHit, &UngappedHit) -> Ordering,
@@ -355,9 +357,24 @@ where
     indices.sort_by(|&lhs, &rhs| compare(&records[lhs], &records[rhs]));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1380-1381
+// The order of `sort_today` for indices that ascend, as both callers give them (`0..n`): with ties
+// broken by the index the comparator is a total order whose one result is the stable order (module
+// doc, (S)), so an unstable sort gives it, and that one sorts in place: `sort_by` would take a
+// buffer of up to the size of the indices.
+/// The serial index sort of ascending `indices`.
+fn sort_ascending<C>(indices: &mut [usize], records: &[UngappedHit], compare: C)
+where
+    C: Fn(&UngappedHit, &UngappedHit) -> Ordering,
+{
+    debug_assert!(indices.is_sorted());
+    indices
+        .sort_unstable_by(|&lhs, &rhs| compare(&records[lhs], &records[rhs]).then(lhs.cmp(&rhs)));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:485-486
 // The same stable sort of the same indices with the same comparator: rayon's stable parallel sort
-// when the call may use the pool and the list is long, today's statement otherwise. For a total
+// when the call may use the pool and the list is long, `sort_ascending` otherwise. For a total
 // preorder both return the one stable order (module doc, (S) and item 2).
 /// The index order of `sort_today`; `true` when the sort ran on the pool.
 fn sort_stable<C>(
@@ -372,7 +389,7 @@ where
 {
     // EXPERIMENT (LOSAT_X_TBXBOARD): a sort inside a board item stays on its thread.
     if crate::algorithm::tblastx::x_work_board::in_item() {
-        sort_today(indices, records, compare);
+        sort_ascending(indices, records, compare);
         return false;
     }
     #[cfg(all(
@@ -398,7 +415,7 @@ where
         return true;
     }
     let _ = (on_pool, parallel_min);
-    sort_today(indices, records, compare);
+    sort_ascending(indices, records, compare);
     false
 }
 

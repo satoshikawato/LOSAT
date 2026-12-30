@@ -80,6 +80,7 @@ use crate::utils::glibc_fma_libm::GlibcLibm;
 // Diagnostic (LOSAT_TIMING): the clock of a linking call (tblastx/x_link_timing.rs). It reads
 // the clock only in a call the batch function armed, and the linking reads nothing from it.
 use crate::algorithm::tblastx::x_link_timing::{LinkLap, LinkStage};
+use crate::utils::x_mapped::{x_mapped_capacity, x_mapped_from};
 use crate::utils::x_order::apply_permutation_in_place;
 #[cfg(test)]
 use std::cell::Cell;
@@ -142,7 +143,7 @@ where
     if hits.len() <= 1 {
         return;
     }
-    let mut indices: Vec<usize> = (0..hits.len()).collect();
+    let mut indices: Vec<usize> = x_mapped_from(0..hits.len());
     {
         let original: &[UngappedHit] = hits;
         // The same index order from a stable parallel sort when the list is long and the call may
@@ -339,7 +340,7 @@ fn replay_in_place_counted(
     allow_parallel: bool,
 ) -> (Vec<UngappedHit>, bool) {
     let n = results.len();
-    let mut order: Vec<usize> = (0..n).collect();
+    let mut order: Vec<usize> = x_mapped_from(0..n);
     // The index order of the two reference sorts from one stable sort with
     // `s_FwdCompareHSPsTransl`, ties by `s_RevCompareHSPsTransl`, on the pool when the list is
     // long and the call may use it (tblastx/x_link_sort.rs, items 1 and 2 of its header).
@@ -357,7 +358,7 @@ fn replay_in_place_counted(
         .map(|h| h.link_id as usize)
         .max()
         .unwrap_or(0);
-    let mut id_to_index = vec![SENTINEL_IDX; max_link_id + 1];
+    let mut id_to_index = x_mapped_from(std::iter::repeat_n(SENTINEL_IDX, max_link_id + 1));
     for (index, &position) in order.iter().enumerate() {
         let hit = &results[position];
         if (hit.link_id as usize) < id_to_index.len() {
@@ -365,7 +366,7 @@ fn replay_in_place_counted(
         }
     }
 
-    let mut replayed_indices = Vec::with_capacity(n);
+    let mut replayed_indices = Vec::with_capacity(x_mapped_capacity(n, size_of::<usize>()));
     for index in 0..n {
         let hit = &results[order[index]];
         if hit.linked_set && !hit.start_of_chain {

@@ -30,6 +30,7 @@ where
     let order: &mut [usize] = if n <= ORDER_ON_STACK {
         &mut on_stack[..n]
     } else {
+        on_heap.reserve_exact(super::x_mapped::x_mapped_capacity(n, size_of::<usize>()));
         on_heap.resize(n, 0);
         &mut on_heap
     };

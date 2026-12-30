@@ -74,6 +74,13 @@ pub(crate) fn x_mapped_capacity(elements: usize, size: usize) -> usize {
     }
 }
 
+/// No NCBI counterpart: `items` collected into a vector of `x_mapped_capacity`.
+pub(crate) fn x_mapped_from<T>(items: impl ExactSizeIterator<Item = T>) -> Vec<T> {
+    let mut v = Vec::with_capacity(x_mapped_capacity(items.len(), std::mem::size_of::<T>()));
+    v.extend(items);
+    v
+}
+
 /// No NCBI counterpart (LOSAT_X_BPDBKEEP; LOSAT_X_TBNLUTLEAN, TBLASTN's lookup tables): the
 /// capacity, in elements of `size` bytes, of a buffer
 /// of `elements` that glibc maps whatever its size and whose free leaves the mmap threshold as it

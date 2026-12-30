@@ -36,6 +36,8 @@ use std::collections::BTreeMap;
 use crate::algorithm::blastn::hsp::{HitList, HitListEntry};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::blast_hits::trim_by_max_hsps;
+use crate::utils::x_mapped::{x_mapped_capacity, x_mapped_from};
+use crate::utils::x_order::x_sort_stable_by_order;
 
 use crate::core::hspfilter_besthit::BestHitParams;
 
@@ -76,8 +78,9 @@ impl HitListEntry for TblastxHspList {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1452-1454
     fn sort_by_evalue(&mut self) {
-        self.hsps
-            .sort_by(|a, b| crate::common::evalue_compare_hsps(&a.hit, &b.hit));
+        x_sort_stable_by_order(&mut self.hsps, |a, b| {
+            crate::common::evalue_compare_hsps(&a.hit, &b.hit)
+        });
     }
 }
 
@@ -119,7 +122,15 @@ impl QueryLists {
     /// where NCBI does not sort them (`HitList::put_in_traceback_order`: a database length of 0 or
     /// of 2^63 or more; the preliminary list's heap order is not the traceback's).
     pub(super) fn finish(self, filters: &HitFilters<'_>, sorts_results: bool) -> Vec<TblastxHsp> {
-        let mut ordered = Vec::new();
+        // The most HSPs that the lists give: the vector is made once.
+        let most = self
+            .lists
+            .iter()
+            .flatten()
+            .flat_map(|hit_list| &hit_list.hsplist_array)
+            .map(|list| list.hsps.len())
+            .sum();
+        let mut ordered = Vec::with_capacity(x_mapped_capacity(most, size_of::<TblastxHsp>()));
         let hitlist_size = self.hitlist_size;
         for mut hit_list in self.lists.into_iter().flatten() {
             if !sorts_results {
@@ -151,7 +162,9 @@ pub(super) fn subject_list(
     mut hsps: Vec<TblastxHsp>,
     filters: &HitFilters<'_>,
 ) -> Option<Vec<TblastxHsp>> {
-    hsps.sort_by(|a, b| crate::common::score_compare_hsps(&a.hit, &b.hit));
+    x_sort_stable_by_order(&mut hsps, |a, b| {
+        crate::common::score_compare_hsps(&a.hit, &b.hit)
+    });
     let context_lengths = filters.context_lengths(q_idx);
     if filters.reap_by_query_coverage(&mut hsps, &context_lengths) {
         return None;
@@ -333,16 +346,15 @@ impl HitCollector {
                     query_lengths: &self.query_lengths,
                     subject_besthit: self.subject_besthit,
                 };
-                // Each query's HSPs moved once into a list grown by `push` (a list is kept
+                // Each query's HSPs moved once into a list of their number (a list is kept
                 // until the batch ends; `split_off` would keep every list at the capacity of
                 // the whole subject's).
-                hits.sort_by_key(|hsp| hsp.hit.q_idx);
-                let mut hits = hits.into_iter().peekable();
-                while let Some(q_idx) = hits.peek().map(|hsp| hsp.hit.q_idx) {
-                    let mut list = Vec::new();
-                    while let Some(hsp) = hits.next_if(|hsp| hsp.hit.q_idx == q_idx) {
-                        list.push(hsp);
-                    }
+                x_sort_stable_by_order(&mut hits, |a, b| a.hit.q_idx.cmp(&b.hit.q_idx));
+                let mut hits = hits.into_iter();
+                while let Some(q_idx) = hits.as_slice().first().map(|hsp| hsp.hit.q_idx) {
+                    let same = |hsp: &&TblastxHsp| hsp.hit.q_idx == q_idx;
+                    let count = hits.as_slice().iter().take_while(same).count();
+                    let list = x_mapped_from(hits.by_ref().take(count));
                     let Some(list) = subject_list(q_idx, list, &filters) else {
                         continue;
                     };

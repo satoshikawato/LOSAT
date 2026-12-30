@@ -584,7 +584,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "losat"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "pylosat"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arrow-array",
  "arrow-ipc",

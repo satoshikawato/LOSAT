@@ -1,6 +1,6 @@
 {
   "name": "losat",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "LOSAT's local sequence search in the browser: the host of its two WebAssembly reactors (ABI v2).",
   "license": "MIT",

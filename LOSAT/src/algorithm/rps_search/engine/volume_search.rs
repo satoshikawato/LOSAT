@@ -72,7 +72,7 @@ pub(crate) struct RpsVolumeSearch {
 }
 
 /// The value of a mutex that a thread which panicked may have held: the panic ends the run.
-pub(super) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

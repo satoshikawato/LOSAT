@@ -38,7 +38,7 @@ use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
     RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
 };
-use crate::config::{ProteinScoringSpec, ScoringMatrix};
+use crate::config::ProteinScoringSpec;
 use crate::core::blast_util::frame_to_context;
 use crate::stats::KarlinParams;
 

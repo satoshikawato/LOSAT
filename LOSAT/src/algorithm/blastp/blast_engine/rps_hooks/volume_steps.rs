@@ -12,7 +12,7 @@ use crate::algorithm::rps_search::volumes::RpsUnit;
 use crate::core::psi::PsiScoreBlk;
 use crate::stats::BlastGumbelBlk;
 
-/// The sum over the valid queries: a query is searched where it is valid and has letters.
+/// Whether a query is searched: it is valid and has letters.
 pub(super) fn searched(ctx: &QueryContext) -> bool {
     ctx.is_valid && ctx.aa_len > 0
 }

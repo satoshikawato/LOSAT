@@ -1,5 +1,6 @@
 use super::volume_search::VolumeSearch;
 use super::*;
+use crate::algorithm::rps_search::traceback::formatter_identities;
 use crate::algorithm::rps_search::volumes::ProfileLetters;
 use crate::seqdb::rps::RpsVolumeFiles;
 
@@ -1742,7 +1743,7 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
             &crate::utils::threading::SearchPool::x_serial(),
             &RpsWorkers::new(1),
         );
-        let moved_lengths = results.moved_lengths();
+        let moved_lengths = results.moved_lengths().to_vec();
         let mut query_of = 0..;
         (results.batches(&run.batches).into_iter())
             .map(|batch| match batch {

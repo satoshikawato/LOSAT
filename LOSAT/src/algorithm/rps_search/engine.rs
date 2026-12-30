@@ -692,7 +692,7 @@ impl RpsRun<'_> {
     /// The volume's results where LOSAT refuses its search before any query's cutoffs (the
     /// unit's concatenated length, `rps_hooks::rps_search`; RPSTBLASTN's `-ungapped`,
     /// `TranslatedRpsSearch::check_options`; the scale, the gap costs times the scale and the
-    /// X-drops at it, `search_volume`): nothing is searched, a query without a valid context gets
+    /// X-drops at it, `set_up_volume`): nothing is searched, a query without a valid context gets
     /// no hits (its traced lists empty, as the search gives it), and the refusal goes to the
     /// first batch with a valid query (`RpsVolumeResults::batches`).
     ///
@@ -760,7 +760,7 @@ impl RpsVolumeResults {
     /// The results of the query batches whose numbers of queries are `spans`, in query order:
     /// each batch's traced lists, up to the first batch that fails, whose error ends the list.
     /// A batch's error is the first refusal of its queries' cutoffs (NCBI sets the cutoffs of the
-    /// whole batch before its scan, `search_volume`), else the first error of its queries'
+    /// whole batch before its scan, `set_up_volume`), else the first error of its queries'
     /// searches in query order (the queries search at the same time). The batch of the first
     /// valid query, the first one NCBI searches, meets the volume's refusal before the cutoffs
     /// first (`RpsRun::refused_volume`); a run without a valid query never meets it (NCBI

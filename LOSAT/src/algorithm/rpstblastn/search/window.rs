@@ -7,6 +7,7 @@ use std::sync::{Mutex, OnceLock};
 
 use super::*;
 use crate::algorithm::rps_search::engine::volume_flow::{search_volumes, RpsVolumeStart};
+use crate::algorithm::rps_search::engine::volume_search::locked;
 use crate::algorithm::rps_search::engine::RpsVolumeResults;
 use crate::algorithm::rps_search::volumes::{merge_evalue_absent_refusal, RpsUnit};
 use crate::core::psi::PsiScoreBlk;
@@ -644,13 +645,6 @@ struct BatchSetUp {
     parameters: Option<Vec<ContextParameters>>,
     /// Those with the preliminary stage's search spaces, where they are not the set-up's.
     prelim: Option<Vec<ContextParameters>>,
-}
-
-/// The value of a mutex that a thread which panicked may have held: the panic ends the run.
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The merge of the window's volumes, in the volumes' order.

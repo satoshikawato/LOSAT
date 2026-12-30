@@ -485,8 +485,8 @@ pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: Specula
                             // slot's scratch. They depend on their arguments only, so the value is the one
                             // the ordered loop would compute.
                             let mut x_scratch = XAheadScratch {
-                                gap: &mut **scratch,
-                                greedy: &mut **x_greedy_scratch,
+                                gap: scratch,
+                                greedy: x_greedy_scratch,
                             };
                             x_trace_compute(traceback_ctx, prelim_hits, index, &mut x_scratch)
                                 .map(|x_traced| (index, x_traced))

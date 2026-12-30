@@ -596,7 +596,7 @@ fn seed_unmap_active() -> bool {
 // EXPERIMENT (LOSAT_X_TBXPREFETCH, module doc): the unit scan prefetches the cell of the hit this
 // many entries ahead in its `scansub` batch. 16 hits are about 16 x 4 ns of scan on the measured
 // CPUs, longer than a load from L3, where the tables that gained fit. No NCBI counterpart.
-const X_PREFETCH_AHEAD: usize = 16;
+const X_PREFETCH_AHEAD: usize = 64;
 // The built-in number of the switch: the smallest largest-unit table, in KiB, of a subject whose
 // units prefetch. Measured with the hint on every table (A/B in docs/agents/diagnostics.md, entry
 // `LOSAT_X_TBXPREFETCH`): tables of 1.65 MiB and more gained on both measured CPUs (L2 of one core

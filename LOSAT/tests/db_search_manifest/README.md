@@ -68,6 +68,9 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   cannot be judged this way (outfmt 8, 9, 11, 12 and 19 to 21, a message that names an id, a profile database on the side
   `db`, a database that makeblastdb does not write again byte for byte from its records). `check` compares as for any
   `ncbi` row, on every machine, at every thread count with the 1-thread bytes.
+  The judge decides which sequence's id, title, length and letters a hit shows. Where the new ids also change which hits
+  NCBI joins, or its statistics (NCBI joins neighbouring hits whose ids match; two queries with one id), the row is no
+  `ncbi-own` row until the cause is read in NCBI's source: compare the new freeze with NCBI's plain output first.
   `db_search_fixtures.py own-proof --ncbi-bin DIR --jobs N --out FILE` proves the judge: it runs plain `ncbi` rows this way
   (`--program`, `--only`, `--rows FILE`) and compares with their frozen bytes, which must be the same where no id meets
   another (`apart`; `meet`: an id text occurs twice, `unread`: a database's ids cannot be read); no CI job runs it, since

@@ -1235,9 +1235,9 @@ pub struct BlastpPairwiseReport {
     /// its sums here (an alias file's `LENGTH` can pass 2^32 on a 32-bit target).
     pub database_num_sequences: i64,
     pub database_total_letters: i64,
-    /// `options.GetMatrixName()`; `None` where NCBI's options name no matrix (a null `const
-    /// char*`: an RPS search that set up no query batch, `write_matrix_line`).
-    pub matrix_name: Option<String>,
+    /// `options.GetMatrixName()`, its bytes as typed; `None` where NCBI's options name no matrix (a
+    /// null `const char*`: an RPS search that set up no query batch, `write_matrix_line`).
+    pub matrix_name: Option<Vec<u8>>,
     pub gap_open: i32,
     pub gap_extend: i32,
     /// `GetWordThreshold()`, a double.
@@ -4059,12 +4059,13 @@ fn write_tblastn_unsearched_query_footer_spacing<W: crate::report::ostream::Repo
 /// batch's set-up names the database's; the null `const char*` sets `badbit` on the formatter's
 /// stream, which throws (`ReportWrite::badbit`): the report ends after `Matrix: ` (NCBI BLAST+
 /// 2.17.0: rpsblast and rpstblastn with an empty pipe, outfmt 0 to 4, exit status 6).
-fn write_matrix_line(writer: &mut impl ReportWrite, matrix_name: Option<&str>) -> io::Result<()> {
+fn write_matrix_line(writer: &mut impl ReportWrite, matrix_name: Option<&[u8]>) -> io::Result<()> {
     writer.write_all(b"Matrix: ")?;
     let Some(name) = matrix_name else {
         return writer.badbit();
     };
-    writeln!(writer, "{name}")
+    writer.write_all(name)?;
+    writeln!(writer)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:503-579
@@ -8321,7 +8322,7 @@ pub struct TblastxPairwiseReport {
     /// The `-matrix` name as typed (`options.GetMatrixName()`), BLOSUM62 when omitted; `None`
     /// where the options of an archive name none (blast_formatter's), whose matrix line sets
     /// badbit (`write_matrix_line`).
-    pub matrix_name: Option<String>,
+    pub matrix_name: Option<Vec<u8>>,
     /// `-threshold` and `-window_size` (the epilog prints them when they are not 0).
     pub word_threshold: f64,
     pub window_size: i32,

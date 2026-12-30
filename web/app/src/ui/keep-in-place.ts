@@ -7,7 +7,8 @@
 // list of queries, the Graphic Summary, the Descriptions, the table of the HSPs, the Dot Plot: the pointer over it, or
 // the focus in it, with the list, its canvas or its rows on the screen), or else at the control that their last key was pressed on (while it has the
 // focus and is on the screen); else the place the change's caller gives (the
-// Alignments: the Range being read, which is the place the last keeping kept while nothing moved it since). So the plot
+// Alignments: the Range being read, which is the place the last keeping kept while nothing moved it since; the Dot Plot as
+// it is made: its section's end, for a reader below it, ResultsPanel's readBelow). So the plot
 // does not move from under the pointer as a Range above it is read, nor as a subject chosen in it brings its heading,
 // and a jump to the Alignments (the focus leaves the plot) keeps the Range jumped to, not the plot (2026-12-05); and a
 // key press of "Show earlier matches" or "Show later matches" leaves the button, its ring and its Tab where they were,
@@ -344,7 +345,8 @@ let last: { anchor: Element | undefined; place: Place; aim: number; left: number
  * page's top or end stopped it). The reader did not move: what they read is where they read it, though the change
  * brought something else onto the screen beside it (the Ranges that "Show earlier matches" brings start on the screen
  * above the Range being read; 2026-12-24: a keeping of each of their sections read kept the first of them, and the Range
- * being read went 942 px down, out of the view). A change that keeps no place leaves it the place kept.
+ * being read went 942 px down, out of the view). A change that keeps no place leaves it the place kept. The end of the Dot
+ * Plot's section is such a place too: the reader below it is still there as a Range is read.
  */
 export function placeKept(): Place | undefined {
   if (last === undefined || last.anchor !== undefined) return undefined;
@@ -433,4 +435,8 @@ export function jumpTo(element: Element): void {
 /** The top of `element` in the window, while it is in the page. */
 export function topOf(element: Element | undefined): number | undefined {
   return element?.isConnected === true ? element.getBoundingClientRect().top : undefined;
+}
+/** The end of `element` in the window, while it is in the page. */
+export function endOf(element: Element | undefined): number | undefined {
+  return element?.isConnected === true ? element.getBoundingClientRect().bottom : undefined;
 }

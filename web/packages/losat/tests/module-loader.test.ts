@@ -2,11 +2,12 @@
 // a worker of its own, off the page's main thread, and gets the compiled module, the asset (a browser that cannot post a
 // compiled module) or the loader's error with its meaning (an UnavailableError stays one). With a fake loader worker; the
 // real one runs in the browsers (web/app/tests/e2e).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isUnavailable, type EngineDownloadProgress } from '../src/ports/engine.ts';
 import { loadInWorker } from '../src/infra/engine-worker/module-loader.ts';
 import type { LoaderAnswer, LoaderCommand } from '../src/infra/engine-worker/protocol.ts';
 import type { ReactorAsset } from '../src/infra/reactor/assets.ts';
+import { DOWNLOAD_STALL_MS } from '../src/infra/reactor/download.ts';
 
 const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm.gzip', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
 const NOT_STARTED = 'LOSAT could not start the part that runs searches';
@@ -157,6 +158,30 @@ describe('the module loader', () => {
     expect(last.loader.posted).toEqual([{ asset: ASSET }]);
     last.loader.answer({ type: 'checked' });
     await last.loading;
+  });
+
+  it('ends a loader whose script does not run in time, as one that cannot be loaded, and starts the next', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const first = start();
+      const failure = first.loading.catch((error: unknown) => error);
+      const second = start();
+      await vi.advanceTimersByTimeAsync(DOWNLOAD_STALL_MS - 1);
+      expect(first.loader.terminated).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first.loader.terminated).toBe(true);
+      expect(isUnavailable(await failure)).toBe(true);
+      expect(await failure).toMatchObject({ message: NOT_STARTED });
+      expect(second.loader.posted).toEqual([{ asset: ASSET }]);
+      // A loader whose script runs has no limit here: its download has one of its own.
+      second.loader.answer({ type: 'started' });
+      await vi.advanceTimersByTimeAsync(10 * DOWNLOAD_STALL_MS);
+      expect(second.loader.terminated).toBe(false);
+      second.loader.answer({ type: 'checked' });
+      await expect(second.loading).resolves.toEqual({ asset: ASSET });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('holds no loader back when the worker of the one before it cannot be created', async () => {

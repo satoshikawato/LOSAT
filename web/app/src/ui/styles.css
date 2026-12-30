@@ -2248,7 +2248,8 @@ label.inline {
 }
 
 /* The Dot Plot's section before its plot is shown (ResultsPanel): about as tall as its plot with the tools and the legend
-   on a phone, so that the page does not end at its heading, and what a taller plot adds comes below it. */
+   on a phone, so that the page does not end at its heading. What a taller plot adds comes below it, unless the reader is
+   at what follows the section (ResultsPanel's readBelow). */
 .dotplot-placeholder {
   min-height: 45rem;
 }

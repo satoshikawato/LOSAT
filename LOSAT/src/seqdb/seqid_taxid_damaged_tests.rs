@@ -228,6 +228,30 @@ pub(super) fn sweep(
     sweep_with((256, ROUNDS), tag, dir, targets, opens, read);
 }
 
+/// Ends the test process, naming the case, when one case of the sweep `tag` takes 5 minutes: a
+/// reading that does not end cannot be stopped from outside its thread. The sweep sends each case's
+/// name when it starts, and drops the sender when it ends.
+fn watch_for_hangs(tag: &str) -> std::sync::mpsc::Sender<String> {
+    use std::sync::mpsc::RecvTimeoutError;
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+    let (started, cases) = std::sync::mpsc::channel();
+    let tag = tag.to_owned();
+    std::thread::spawn(move || {
+        let mut running = "the intact files".to_owned();
+        loop {
+            match cases.recv_timeout(LIMIT) {
+                Ok(case) => running = case,
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {
+                    eprintln!("{tag}: {running}: the reading did not end in {LIMIT:?}");
+                    std::process::abort();
+                }
+            }
+        }
+    });
+    started
+}
+
 /// [`sweep`] with at most `cuts` cut lengths and `rounds` seeded rounds of each target
 /// ([`cases_of`]), for large files.
 pub(crate) fn sweep_with(
@@ -243,6 +267,7 @@ pub(crate) fn sweep_with(
         read(dir, &mut trace);
         trace.finish()
     };
+    let started = watch_for_hangs(tag);
     let intact = read_all();
     assert_eq!(
         intact.0, opens,
@@ -256,6 +281,9 @@ pub(crate) fn sweep_with(
         let (mut seeded_opened, mut seeded_reached) = (0, 0);
         for case in cases_of(&orig, &mut rng, cuts, rounds) {
             std::fs::write(&path, &case.bytes).unwrap();
+            started
+                .send(format!("{target}: {}", case.describe()))
+                .unwrap();
             match catch_unwind(AssertUnwindSafe(&read_all)) {
                 Err(_) => problems.push(format!("{target}: {} panicked", case.describe())),
                 Ok((opened, digest)) if case.round.is_some() && opened == opens => {

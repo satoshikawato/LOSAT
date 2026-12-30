@@ -130,6 +130,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     assert!(cache.into_made().0.is_empty());
     let records = [FastaRecord::new("Subject_1".to_string(), b"one", b"ACGT")];
     let set = XmlSubjects::Records {
+        joins_ids: true,
         records: &records,
         length: &|_| 4,
         protein: false,
@@ -151,6 +152,7 @@ fn a_subject_sets_names_go_to_the_cache_of_the_next_call_and_are_not_made_again(
         FastaRecord::new("Subject_2".to_string(), b"two", b"ACGT"),
     ];
     let subjects = XmlSubjects::Records {
+        joins_ids: true,
         records: &records,
         length: &|_| 4,
         protein: false,
@@ -695,6 +697,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
     ];
     let length = |s_idx: usize| [4, 6][s_idx];
     let own = XmlSubjects::Records {
+        joins_ids: true,
         records: &records,
         length: &length,
         protein: false,
@@ -723,6 +726,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
         false,
     );
     let found = XmlSubjects::Records {
+        joins_ids: true,
         records: &records,
         length: &length,
         protein: false,

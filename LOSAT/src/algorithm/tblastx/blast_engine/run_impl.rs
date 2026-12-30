@@ -2753,12 +2753,12 @@ fn write_tblastx_outputs(
         .collect();
     // The records of a subject set whose ids `-parse_deflines` read, by subject index.
     let records_parsed = if args.parse_deflines && run.database.is_none() {
-        crate::report::db_subject::parsed_records(
+        crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
             run.subjects
                 .iter()
                 .map(|record| (record.believed(), record.title.as_slice())),
             args.show_gis,
-        )
+        ))
     } else {
         Vec::new()
     };

@@ -779,6 +779,7 @@ fn write_xml_of<const PHI: bool>(
         }
         _ => crate::report::blast_xml::XmlSubjects::Records {
             protein: true,
+            joins_ids: true,
             records: subject_records,
             length: &record_length,
             found: crate::report::blast_xml::FoundHits {

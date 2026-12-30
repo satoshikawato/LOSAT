@@ -327,6 +327,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             records: run.subjects,
             length: &subject_length,
             protein: false,
+            joins_ids: false,
             found: crate::report::blast_xml::FoundHits {
                 query_bioseqs: run.seen,
                 protein: false,

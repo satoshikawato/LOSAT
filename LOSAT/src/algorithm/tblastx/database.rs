@@ -562,13 +562,20 @@ pub(crate) fn read_titles(
         if !subjects.unlisted_read(ordinal, || true) || titles.contains_key(&ordinal) {
             continue;
         }
-        let title = shared::read_header(
+        let title = shared::read_own_header(
             &headers,
             ordinal,
             first_query + hsp.hit.q_idx as usize,
             database.program,
         )?;
         titles.insert(ordinal, title);
+    }
+    if database.parsed_seqids() {
+        // Each subject of the batch once, in report order (a set of them would sort).
+        let read = ordered
+            .chunk_by(|a, b| a.hit.s_idx == b.hit.s_idx)
+            .map(|hsps| hsps[0].hit.s_idx);
+        shared::note_copies(&database.db, read, titles, database.program)?;
     }
     Ok(headers.first_utf8())
 }

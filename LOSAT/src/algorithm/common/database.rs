@@ -5548,6 +5548,93 @@ pub(crate) fn read_header_without_lookup(
     )
 }
 
+/// [`read_header_without_lookup`] for a program that shows every hit as the sequence that it is
+/// aligned to (`ParsedSubject::as_own`): no other sequence of its Seq-ids is looked for.
+pub(crate) fn read_own_header(
+    headers: &HeaderReader<'_>,
+    ordinal: u32,
+    query: usize,
+    program: &str,
+) -> Result<ReportedHeader> {
+    let header = read_header_without_lookup(headers, ordinal, query, program)?;
+    Ok(match header {
+        ReportedHeader::Parsed(subject) => ReportedHeader::Parsed(std::sync::Arc::new(
+            std::sync::Arc::unwrap_or_clone(subject).as_own(ordinal),
+        )),
+        stored => stored,
+    })
+}
+
+/// Which of the subjects `read` of a query batch, read by [`read_own_header`] into `titles`, are
+/// copies of one record: the same definition lines but for their taxids
+/// (`db_subject::joins_as_copy`) and the same letters. Such subjects are one hit where they follow
+/// each other, as in NCBI BLAST+; each other one is a hit of its own. Letters are read only of two
+/// sequences with the same lines.
+pub(crate) fn note_copies(
+    db: &SeqDb,
+    read: impl IntoIterator<Item = u32>,
+    titles: &mut std::collections::BTreeMap<u32, ReportedHeader>,
+    program: &str,
+) -> Result<()> {
+    let parsed = |titles: &std::collections::BTreeMap<u32, ReportedHeader>, ordinal| match titles
+        .get(&ordinal)
+    {
+        Some(ReportedHeader::Parsed(subject)) => Some(std::sync::Arc::clone(subject)),
+        _ => None,
+    };
+    // The first sequence of each record, by its first title.
+    let mut firsts: std::collections::HashMap<Vec<u8>, Vec<u32>> = std::collections::HashMap::new();
+    for ordinal in read {
+        let Some(subject) = parsed(titles, ordinal) else {
+            continue;
+        };
+        let alike = firsts.entry(subject.first_title().to_vec()).or_default();
+        let mut copied = None;
+        for &first in alike.iter() {
+            let Some(earlier) = parsed(titles, first) else {
+                continue;
+            };
+            if first == ordinal
+                || earlier.own() == subject.own()
+                || (crate::report::db_subject::joins_as_copy(&earlier, &subject)
+                    && same_sequence_letters(db, first, ordinal, program)?)
+            {
+                copied = Some(earlier.own());
+                break;
+            }
+        }
+        match copied {
+            None => alike.push(ordinal),
+            // The copies of `ordinal` that earlier batches found are copies of `first` too.
+            Some(record) if record != subject.own() => {
+                for title in titles.values_mut() {
+                    if let ReportedHeader::Parsed(copy) = title {
+                        if copy.own() == subject.own() {
+                            let own = std::sync::Arc::unwrap_or_clone(std::sync::Arc::clone(copy));
+                            *copy = std::sync::Arc::new(own.as_own(record.unwrap_or(ordinal)));
+                        }
+                    }
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether the sequences `a` and `b` of `db` have the same letters as the reports read them.
+fn same_sequence_letters(db: &SeqDb, a: u32, b: u32, program: &str) -> Result<bool> {
+    let refused = |error| database_error(error, program);
+    if db.seqtype() == SeqType::Protein {
+        let (a, b) = (
+            db.x_read_sequence_pooled(a).map_err(refused)?,
+            db.x_read_sequence_pooled(b).map_err(refused)?,
+        );
+        return Ok(a.protein(0) == b.protein(0));
+    }
+    Ok(db.loader_iupac(a).map_err(refused)? == db.loader_iupac(b).map_err(refused)?)
+}
+
 /// The definition lines of the database sequence `holder` of `db` as NCBI's data loader builds
 /// its Bioseq of them ([`bioseq_lines`]: the parsed Seq-ids of its header, or an ordinal header's
 /// `gnl|BL_ORD_ID|` line, line RG-KB item 12i-b): the reader of a call's walk for a holder that

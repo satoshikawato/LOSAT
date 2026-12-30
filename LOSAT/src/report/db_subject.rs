@@ -101,6 +101,10 @@ pub struct ParsedSubject {
     /// The sequence of the database that this subject is (`in_database`; `None` for a `-subject`
     /// record), by which the run's loads name it ([`ScopeWalk`]).
     sequence: Option<DbSequence>,
+    /// The record that this subject is, where the program shows every hit as the sequence that it
+    /// is aligned to ([`ParsedSubject::as_own`]): two subjects are one hit exactly where this is
+    /// one record. `None` in the programs that still join hits as NCBI BLAST+ 2.17.0 does.
+    own: Option<u32>,
     /// `-show_gis`: the outfmt 0 description line and heading show it (`description`, `heading`).
     show_gis: bool,
     /// The name of the organism of the subject Bioseq's first source, from which NCBI makes its
@@ -5773,6 +5777,7 @@ impl ParsedSubject {
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
             own_build: OwnBuild::throwing(lookup == Some(HandleLookup::Throws)),
             sequence: None,
+            own: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
             record: None,
@@ -5996,6 +6001,7 @@ impl ParsedSubject {
             scope_finds_none: false,
             own_build: OwnBuild::Built,
             sequence: None,
+            own: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
             record: Some(RequestRecord {
@@ -6053,6 +6059,7 @@ impl ParsedSubject {
             scope_finds_none: true,
             own_build: OwnBuild::Built,
             sequence: None,
+            own: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
             record: None,
@@ -6160,6 +6167,19 @@ impl ParsedSubject {
     pub fn in_database(mut self, sequence: DbSequence) -> Self {
         self.sequence = Some(sequence);
         self
+    }
+
+    /// The subject shown as itself alone: `record` is its ordinal id (a `-subject` record's
+    /// index), or that of the first of the copies of one record that it is one of
+    /// (`common::database::note_copies`).
+    pub fn as_own(mut self, record: u32) -> Self {
+        self.own = Some(record);
+        self
+    }
+
+    /// The record of [`ParsedSubject::as_own`].
+    pub fn own(&self) -> Option<u32> {
+        self.own
     }
 
     /// Whether `sequence` is what a load of this subject by its Seq-align id gives wherever the
@@ -8808,6 +8828,21 @@ pub fn parsed_records<'a>(
         .collect()
 }
 
+/// The subjects of `parsed_records` for a program that shows every hit as its own sequence
+/// ([`ParsedSubject::as_own`]): two records are never one hit, whatever their ids.
+pub fn own_records(
+    records: Vec<Option<std::sync::Arc<ParsedSubject>>>,
+) -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
+    (0u32..)
+        .zip(records)
+        .map(|(index, record)| {
+            record.map(|record| {
+                std::sync::Arc::new(std::sync::Arc::unwrap_or_clone(record).as_own(index))
+            })
+        })
+        .collect()
+}
+
 /// LOSAT's refusals of outfmt 0 of the subjects of `parsed_records`, in their order: those that
 /// outfmt 0 shows by their parsed ids (`ParsedSubject::shown_as_record`) go through
 /// `check_pairwise_record`. A call passes the result to the refusal of each of its formats that
@@ -8877,6 +8912,20 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     compare(a, b) == Sic::Yes
 }
 
+/// Whether the hits of `a` and `b` are one where the program shows every hit as its own sequence
+/// ([`ParsedSubject::as_own`]): both are one record. `None` in the other programs. NCBI BLAST+
+/// 2.17.0 joins two sequences whose ids match, which hides the second one
+/// (`PD-LOSAT-NCBI-DEFECTS`).
+fn joined_as_own(a: &ParsedSubject, b: &ParsedSubject) -> Option<bool> {
+    Some(a.own? == b.own?)
+}
+
+/// Whether the organism report (outfmt 18) counts the hits of `a` and `b`, which follow each
+/// other, as one sequence's: `joined_as_own`, else by the ids (`joined_in_reports`).
+pub fn joined_in_tax_report(a: &ParsedSubject, b: &ParsedSubject) -> bool {
+    joined_as_own(a, b).unwrap_or_else(|| joined_in_reports(&a.alignment_id, &b.alignment_id))
+}
+
 // No NCBI counterpart: before the sort, LOSAT joins the hits that NCBI joins only where they are
 // copies of one record; it refuses the others (`common::database::refuse_joined_hits`). Where a
 // sort makes two other database sequences neighbours, the reread after it joins them as NCBI
@@ -8916,6 +8965,9 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
         return earlier == later;
+    }
+    if let Some(joined) = joined_as_own(earlier, later) {
+        return joined;
     }
     (earlier.record.is_some()
         && later.record.is_some()
@@ -8957,7 +9009,8 @@ pub fn rank_joins_in_hit(
 /// ids, `QuerySections::reread`, and never asks this).
 pub fn rejoins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     match (earlier.hit, later.hit) {
-        (None, None) => joined_in_reports(&earlier.alignment_id, &later.alignment_id),
+        (None, None) => joined_as_own(earlier, later)
+            .unwrap_or_else(|| joined_in_reports(&earlier.alignment_id, &later.alignment_id)),
         _ => joins_in_hit(earlier, later),
     }
 }
@@ -13219,6 +13272,7 @@ impl HitLoads {
                                     _ if subject.empty_handle() => return None,
                                     HitLoad::Loaded | HitLoad::Placed => AnchoredRow::Own {
                                         sequence: None,
+                                        own: None,
                                         line: NO_LINE,
                                         target: subject.target,
                                     },

@@ -48,6 +48,8 @@ const props = defineProps<{
   draft: SearchDraft;
   settings: SearchSettingsFiles;
   examples: ExampleLoader;
+  /** Whether runs hold results, which a reload loses. */
+  resultsHeld: boolean;
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
   engineDownloads: Store<EngineDownloads>;
@@ -277,7 +279,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       </label>
     </fieldset>
     <p class="program-summary" data-testid="program-summary">{{ program.summary }}</p>
-    <ExampleLine :examples="examples" :program="state.program" :held="attentionState" />
+    <ExampleLine :examples="examples" :program="state.program" :results-held="resultsHeld" />
 
     <InputPanel v-for="role in roles" :key="role" :draft="draft" :state="state" :role="role" :subject-database="subjectDatabase" />
 

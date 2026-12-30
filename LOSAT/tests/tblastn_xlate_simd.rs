@@ -1,5 +1,5 @@
 //! tblastn's frames of a packed subject read from its packed bytes, 32 codons at a time with AVX2
-//! (`LOSAT_X_TBNXLATESIMD`, in the strict set; `src/algorithm/tblastn/x_subject_translate.rs`),
+//! (`LOSAT_X_TBNXLATESIMD`, in the strict set; `src/algorithm/tblastx/x_packed_translate.rs`),
 //! on whole searches.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596

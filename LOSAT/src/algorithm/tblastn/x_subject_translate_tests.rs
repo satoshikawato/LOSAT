@@ -2,7 +2,13 @@ use super::super::search_seed::x_scan_plan;
 use super::*;
 use crate::algorithm::tblastn::search_seed::XUnit;
 use crate::algorithm::tblastx::translation::generate_frames;
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
+use crate::algorithm::tblastx::x_packed_translate::{x_phase_one_w128, x_phase_residues_w128};
 use crate::config::ScoringMatrix;
+use crate::utils::genetic_code::GeneticCode;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:95-103 and
 // c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474,515-520
@@ -172,59 +178,6 @@ fn x_every_byte_resolves_as_in_the_reference_path() {
         assert_eq!(ours.to_string(), expected);
         assert_eq!(theirs.to_string(), expected);
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:999-1002,1022-1037
-// The two tables of every genetic code against this loop over the genetic-code string
-// (`GeneticCode::table`, in ncbieaa), and against frames 1 and -1 of the reference path's
-// `generate_frames` on the codon as letters.
-#[test]
-fn x_codon_tables_are_ncbis_translation_tables_for_every_genetic_code() {
-    let mapping = [2usize, 1, 3, 0];
-    for db_gencode in genetic_codes() {
-        let code = GeneticCode::try_from_id(db_gencode).unwrap();
-        let tables = x_codon_tables(db_gencode).unwrap();
-        let mut forward = [0u8; 64];
-        let mut reverse = [0u8; 64];
-        for index1 in 0..4usize {
-            for index2 in 0..4usize {
-                for index3 in 0..4usize {
-                    let (bp1, bp2, bp3) = (3 - index1, 3 - index2, 3 - index3);
-                    let codon = (mapping[bp1] << 4) + (mapping[bp2] << 2) + mapping[bp3];
-                    reverse[(index3 << 4) + (index2 << 2) + index1] =
-                        aa_char_to_ncbistdaa(code.table[codon]);
-                    let codon = (mapping[index1] << 4) + (mapping[index2] << 2) + mapping[index3];
-                    forward[(index1 << 4) + (index2 << 2) + index3] =
-                        aa_char_to_ncbistdaa(code.table[codon]);
-                }
-            }
-        }
-        assert_eq!(tables.forward, forward, "genetic code {db_gencode}");
-        assert_eq!(tables.reverse, reverse, "genetic code {db_gencode}");
-        for index in 0..64usize {
-            let codon = [
-                b"ACGT"[index >> 4],
-                b"ACGT"[(index >> 2) & 3],
-                b"ACGT"[index & 3],
-            ];
-            let frames = generate_frames(&codon, &code);
-            assert_eq!(frames.len(), 2);
-            assert_eq!(
-                (frames[0].frame, frames[0].aa_seq[1]),
-                (1, tables.forward[index]),
-                "genetic code {db_gencode}, codon {index}"
-            );
-            assert_eq!(
-                (frames[1].frame, frames[1].aa_seq[1]),
-                (-1, tables.reverse[index]),
-                "genetic code {db_gencode}, codon {index}"
-            );
-        }
-    }
-    assert_eq!(
-        x_codon_tables(0).err().map(|error| error.to_string()),
-        GeneticCode::try_from_id(0).err()
-    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1080-1091,1100-1102
@@ -531,13 +484,10 @@ fn x_packed_plans_are_the_reference_plans() {
 // The frames read from the packed bytes, by the word loop alone and with the vector loop
 // first, are those of `x_generate_frames` on the store's codes: every length from 0 to 400
 // bases (every phase of the last bytes, groups of 8 and 32 codons and the codons after
-// them) and some long ones, for three genetic codes, and the vector loop takes the groups
-// where the CPU has it.
+// them) and some long ones, for three genetic codes.
 #[test]
 fn x_packed_frames_read_from_the_bytes_are_the_frames_of_the_codes() {
     use crate::sequence::packed_subject::PackedNucleotide;
-    #[cfg(target_arch = "x86_64")]
-    let mut vector_codons = 0usize;
     let lengths = (0..=400).chain([1_000, 4_999, 49_151, 49_153, 100_003]);
     for length in lengths {
         let subject = letters(b"ACGTACGTN", length, length as u64 + 7);
@@ -564,21 +514,6 @@ fn x_packed_frames_read_from_the_bytes_are_the_frames_of_the_codes() {
                 );
             }
         }
-        #[cfg(target_arch = "x86_64")]
-        if x_avx2_available() && length >= 3 {
-            let tables = x_codon_tables(1).unwrap();
-            let codons = length / 3;
-            let mut plus = vec![0u8; codons + 2];
-            let mut minus = vec![0u8; codons + 2];
-            // SAFETY: the CPU has AVX2.
-            vector_codons += unsafe {
-                x_phase_residues_avx2(store.packed(), 0, codons, tables, &mut plus, &mut minus)
-            };
-        }
-    }
-    #[cfg(target_arch = "x86_64")]
-    if x_avx2_available() {
-        assert!(vector_codons > 30_000, "{vector_codons}");
     }
 }
 
@@ -614,12 +549,14 @@ fn x_w128_loops_write_the_residues_of_the_word_loop() {
                 let codons = (length - phase) / 3;
                 let mut plus = vec![0u8; codons + 2];
                 let mut minus = vec![0u8; codons + 2];
-                x_phase_residues(packed, phase, codons, tables, &mut plus, &mut minus, false);
+                let (plus_in, minus_in) = (&mut plus[1..=codons], &mut minus[1..=codons]);
+                x_phase_residues(packed, phase, codons, tables, plus_in, minus_in, false);
                 let mut w_plus = vec![UNTOUCHED; codons + 2];
                 let mut w_minus = vec![UNTOUCHED; codons + 2];
+                let (plus_in, minus_in) = (&mut w_plus[1..=codons], &mut w_minus[1..=codons]);
                 // SAFETY: on x86-64 the CPU has SSSE3 and SSE4.1 (checked above).
                 let done = unsafe {
-                    x_phase_residues_w128(packed, phase, codons, tables, &mut w_plus, &mut w_minus)
+                    x_phase_residues_w128(packed, phase, codons, tables, plus_in, minus_in)
                 };
                 assert_eq!(done % 16, 0);
                 vector_codons += done;
@@ -646,17 +583,15 @@ fn x_w128_loops_write_the_residues_of_the_word_loop() {
                 for minus_strand in [false, true] {
                     let mut out = vec![0u8; codons + 2];
                     let mut w_out = vec![UNTOUCHED; codons + 2];
-                    // SAFETY: on x86-64 the CPU has SSSE3 and SSE4.1 (checked above).
+                    let (out_in, w_in) = (&mut out[1..=codons], &mut w_out[1..=codons]);
                     let one = if minus_strand {
-                        x_phase_one::<true>(packed, phase, codons, tables, &mut out, false);
-                        unsafe {
-                            x_phase_one_w128::<true>(packed, phase, codons, tables, &mut w_out)
-                        }
+                        x_phase_one::<true>(packed, phase, codons, tables, out_in, false);
+                        // SAFETY: on x86-64 the CPU has SSSE3 and SSE4.1 (checked above).
+                        unsafe { x_phase_one_w128::<true>(packed, phase, codons, tables, w_in) }
                     } else {
-                        x_phase_one::<false>(packed, phase, codons, tables, &mut out, false);
-                        unsafe {
-                            x_phase_one_w128::<false>(packed, phase, codons, tables, &mut w_out)
-                        }
+                        x_phase_one::<false>(packed, phase, codons, tables, out_in, false);
+                        // SAFETY: as above.
+                        unsafe { x_phase_one_w128::<false>(packed, phase, codons, tables, w_in) }
                     };
                     assert_eq!(one, done, "{what}");
                     for j in 0..codons {
@@ -724,8 +659,8 @@ fn x_w128_loops_read_every_codon_at_every_place() {
                         phase,
                         codons,
                         tables,
-                        &mut plus,
-                        &mut minus,
+                        &mut plus[1..=codons],
+                        &mut minus[1..=codons],
                     )
                 };
                 // SAFETY: as above.
@@ -736,14 +671,14 @@ fn x_w128_loops_read_every_codon_at_every_place() {
                             phase,
                             codons,
                             tables,
-                            &mut out[0],
+                            &mut out[0][1..=codons],
                         ),
                         x_phase_one_w128::<true>(
                             store.packed(),
                             phase,
                             codons,
                             tables,
-                            &mut out[1],
+                            &mut out[1][1..=codons],
                         ),
                     ]
                 };
@@ -1063,66 +998,6 @@ fn c5_waiting_buffers_and_new_plans_fit_in_the_replaced_page() {
         assert!(spares.count(made, false).is_none());
         spares.fill(page(Vec::new(), &[70_000]).0.into_iter());
         assert_eq!(spares.waiting(), waiting);
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596 (see
-// `x_phase_words`)
-// One strand of one phase read by the word loop alone and with the vector loop first is the
-// strand `x_phase_residues` writes: every length from 0 to 400 bases (every phase of the last
-// bytes, groups of 8 and 32 codons and the codons after them) and some long ones, every phase,
-// three genetic codes, written over a buffer of other bytes; the vector loop takes the groups
-// where the CPU has it.
-#[test]
-fn x_one_strand_of_a_phase_is_that_strand_of_both() {
-    use crate::sequence::packed_subject::PackedNucleotide;
-    #[cfg(target_arch = "x86_64")]
-    let mut vector_codons = 0usize;
-    let lengths = (0..=400).chain([1_000, 4_999, 49_151, 49_153, 100_003]);
-    for length in lengths {
-        let subject = letters(b"ACGTACGTN", length, length as u64 + 11);
-        let store = PackedNucleotide::from_subject_letters(&subject).expect("letters");
-        for db_gencode in [1, 4, 11] {
-            let tables = x_codon_tables(db_gencode).unwrap();
-            for phase in (0..3).filter(|&phase| phase + 3 <= length) {
-                let codons = (length - phase) / 3;
-                let mut plus = vec![0u8; codons + 2];
-                let mut minus = vec![0u8; codons + 2];
-                x_phase_residues(
-                    store.packed(),
-                    phase,
-                    codons,
-                    tables,
-                    &mut plus,
-                    &mut minus,
-                    false,
-                );
-                for simd in [false, true] {
-                    let mut one = vec![0xAB; codons + 2];
-                    x_phase_one::<false>(store.packed(), phase, codons, tables, &mut one, simd);
-                    assert_eq!(one[1..=codons], plus[1..=codons], "{length} {phase} {simd}");
-                    one.fill(0xCD);
-                    x_phase_one::<true>(store.packed(), phase, codons, tables, &mut one, simd);
-                    assert_eq!(
-                        one[1..=codons],
-                        minus[1..=codons],
-                        "{length} {phase} {simd}"
-                    );
-                }
-                #[cfg(target_arch = "x86_64")]
-                if x_avx2_available() && db_gencode == 1 {
-                    let mut one = vec![0u8; codons + 2];
-                    // SAFETY: the CPU has AVX2.
-                    vector_codons += unsafe {
-                        x_phase_one_avx2::<true>(store.packed(), phase, codons, tables, &mut one)
-                    };
-                }
-            }
-        }
-    }
-    #[cfg(target_arch = "x86_64")]
-    if x_avx2_available() {
-        assert!(vector_codons > 90_000, "{vector_codons}");
     }
 }
 

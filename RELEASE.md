@@ -33,13 +33,17 @@ these are the steps around them.
    "step 1"), with the release's contract `docs/release/vX.Y.Z_rc_contract.json` (a copy of the
    last one with an empty lineage; `LOSAT/tests/test_prepare_release_candidate.py` fails without
    it). `LOSAT/Cargo.toml` and `LOSAT/Cargo.lock` are runtime inputs, which stay as they are from
-   the promotion to the tag.
+   the promotion to the tag. So do the documents that tests or the program read; they are final
+   here: `docs/manual/src/refusals.md` (it names the version), `docs/agents/`,
+   `docs/product_decisions/`, `docs/evidence/` (but for the release's own folder), `LICENSE`,
+   `THIRD_PARTY_NOTICES` and `THIRD_PARTY_LICENSES`.
 2. Promote `dev` to `main` (`CONTRIBUTING.md`, "Branches and auto-merge") and keep `main` frozen until
    the tag ("Publish" below).
 3. Before the tag, in `dev` before step 2 or after it by a pull request into `main` that changes
    nothing but documents: the release record, `CHANGELOG.md` and the pages (the table's rows "step
-   3"). `SECURITY.md` waits for step 7. The files at the tag can never be corrected, so the record's
-   status line does not say that the release is not published yet. It is
+   3"), without those of step 1, whose change would need new tests. `SECURITY.md` waits for step 7.
+   The files at the tag can never be corrected, so the record's status line does not say that the
+   release is not published yet. It is
 
    `Status: the record as of the tag; the publication and later corrections are in
    [the record on main](https://github.com/satoshikawato/LOSAT/blob/main/docs/release/vX.Y.Z.md).`
@@ -90,7 +94,8 @@ Dates are the maintainer's, in Japan time.
 | `LOSAT/Cargo.lock`, `python/Cargo.lock`, `web/adapter/Cargo.lock`, `web/package-lock.json` | the same version, for LOSAT's own packages | `cargo` and `npm`, step 1, in the same commit |
 | `docs/release/vX.Y.Z.md`, line `Status:` | at the tag, the line of step 3; then published, date, tag, commit of `main` | release session, steps 3 and 7 |
 | `CHANGELOG.md` | the section `## [vX.Y.Z] - <date>` | `scripts/changelog_fragments.py collect`, step 3; the date again in step 7 |
-| `README.md`, `LOSAT/README.md` (the page on crates.io), `docs/manual/src/`, `python/README.md`, `web/packages/losat/README.md` | archive names, version lines, "LOSAT vX.Y.Z is published" and links to the tag's files | documentation, step 3 |
+| `docs/manual/src/refusals.md` | "Not part of vX.Y.Z", "Status in vX.Y.Z" | documentation, step 1 |
+| `README.md`, `LOSAT/README.md` (the page on crates.io), the rest of `docs/manual/src/`, `python/README.md`, `web/packages/losat/README.md` | archive names, version lines, "LOSAT vX.Y.Z is published" and links to the tag's files | documentation, step 3 |
 | `SECURITY.md` | the published version and the supported minor version | release session, step 7 |
 
 ## v0.2.0

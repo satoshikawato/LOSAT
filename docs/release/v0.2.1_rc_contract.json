@@ -27,7 +27,7 @@
   "certification_lineage": {
     "candidate_sha": "",
     "candidate_sha_note": "C, the tested commit of dev (docs/release/v0.2.1_certification_plan.md). Each set names the commit it ran on: C, or an ancestor of C from which nothing that the set reads has changed up to C.",
-    "runtime_input_note": "Every file of the repository is a runtime input, except runtime_input_excludes: documents, the release's own tools, and what no set of tests reads. runtime_input_documents are the documents in an excluded folder that cargo test reads. A run's own workflow file counts for its set too.",
+    "runtime_input_note": "Every file of the repository is a runtime input, except runtime_input_excludes: documents, the release's own tools, what no set of tests reads, and the npm and Cargo files of LOSAT Web and pylosat that an advisory fix changes (none of the release's eight files is built from them). The Rust tests read three excluded folders for one check of names: scripts, tests and .github (no_test_script_or_workflow_sets_a_name; .github also holds nextest.toml); ci.yml runs every Rust test on a pull request that changes them, also into main. runtime_input_documents are the documents in an excluded folder that cargo test reads. A run's own workflow file counts for its set too.",
     "runtime_input_paths": [
       "."
     ],
@@ -35,7 +35,6 @@
       ".agents",
       ".claude",
       ".codex",
-      ".gitattributes",
       ".github",
       ".gitignore",
       ".vscode",
@@ -46,7 +45,6 @@
       "CODE_OF_CONDUCT.md",
       "CONTRIBUTING.md",
       "LOSAT/README.md",
-      "LOSAT/fuzz",
       "LOSAT/tests/prepare_release_candidate.py",
       "LOSAT/tests/test_prepare_release_candidate.py",
       "LOSAT/tests/test_verify_release_archive.py",
@@ -79,10 +77,13 @@
       "docs/user",
       "docs/wasm_reactor_memory_followup_20260914.md",
       "docs/web",
-      "packaging",
+      "python/Cargo.lock",
       "python/README.md",
       "scripts",
       "tests",
+      "web/adapter/Cargo.lock",
+      "web/package-lock.json",
+      "web/package.json",
       "web/packages/losat/README.md"
     ],
     "runtime_input_documents": [
@@ -104,6 +105,35 @@
           "G"
         ],
         "why": "Rust test code and texts: these sets build the programs without the tests, and their scripts read neither"
+      },
+      {
+        "paths": [
+          "packaging/**"
+        ],
+        "sets": [
+          "A",
+          "B",
+          "D",
+          "E",
+          "F",
+          "G",
+          "J"
+        ],
+        "why": "the Bioconda recipe, which one Rust test reads"
+      },
+      {
+        "paths": [
+          "LOSAT/fuzz/**"
+        ],
+        "sets": [
+          "B",
+          "D",
+          "E",
+          "F",
+          "G",
+          "J"
+        ],
+        "why": "the fuzz targets: set A compares the hash of their build.rs, and Rust tests read their folder"
       },
       {
         "paths": [
@@ -185,14 +215,22 @@
         "name": "platform_native_certification",
         "commit": null,
         "run_id": null,
-        "conclusion": null
+        "conclusion": null,
+        "jobs": [
+          "Aggregate four exact native platform certificates"
+        ]
       },
       "C": {
         "workflow": "platform-checks.yml",
         "name": "platform_checks",
         "commit": null,
         "run_id": null,
-        "conclusion": null
+        "conclusion": null,
+        "jobs": [
+          "same hashes on all platforms",
+          "outputs (macos-x64)",
+          "cargo test (macos-x64 rest)"
+        ]
       },
       "F": {
         "workflow": "nightly.yml",
@@ -200,21 +238,34 @@
         "commit": null,
         "run_id": null,
         "conclusion": null,
-        "job": "full output regressions"
+        "jobs": [
+          "full output regressions"
+        ],
+        "other_jobs_may_fail": true
       },
       "G": {
         "workflow": "wasm-threading.yml",
         "name": "wasm_threading",
         "commit": null,
         "run_id": null,
-        "conclusion": null
+        "conclusion": null,
+        "jobs": [
+          "integration"
+        ],
+        "steps": [
+          "Install optional serial compatibility target"
+        ]
       },
       "H": {
         "workflow": "ci.yml",
         "name": "promotion_pr_rust_job",
         "commit": null,
         "run_id": null,
-        "conclusion": null
+        "conclusion": null,
+        "jobs": [
+          "cargo test (lib 1/2)",
+          "cargo test (rest 1/4)"
+        ]
       },
       "I": {
         "workflow": "release-candidate.yml",
@@ -230,21 +281,24 @@
         "tool": "LOSAT/tests/certify_integrated_runtime_v010.py",
         "commit": null,
         "evidence_sha256": null,
-        "evidence_manifest": "docs/evidence/release_v021/A/MANIFEST.tsv"
+        "evidence_manifest": "docs/evidence/release_v021/A/MANIFEST.tsv",
+        "commit_file": "docs/evidence/release_v021/A/summary.json"
       },
       "D": {
         "name": "oracle_rerun_subject",
         "tool": "docs/evidence/losat_web_e2a/run_oracle.py + check_losat.py",
         "commit": null,
         "evidence_sha256": null,
-        "evidence_manifest": "docs/evidence/release_v021/D/MANIFEST.tsv"
+        "evidence_manifest": "docs/evidence/release_v021/D/MANIFEST.tsv",
+        "commit_file": "docs/evidence/release_v021/D/README.md"
       },
       "E": {
         "name": "oracle_rerun_db",
         "tool": "LOSAT/tests/db_search_fixtures.py freeze + check",
         "commit": null,
         "evidence_sha256": null,
-        "evidence_manifest": "docs/evidence/release_v021/E/MANIFEST.tsv"
+        "evidence_manifest": "docs/evidence/release_v021/E/MANIFEST.tsv",
+        "commit_file": "docs/evidence/release_v021/E/README.md"
       }
     },
     "ws_evidence": {

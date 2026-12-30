@@ -247,6 +247,8 @@ def validate_lineage_shape(lineage: object) -> None:
     runs = lineage.get("runs")
     if not isinstance(runs, dict) or sorted(runs) != list(EXPECTED_RUN_KEYS):
         raise ReleaseFailure("RC lineage runs must be B, C, F, G, H, I")
+    if not all(isinstance(runs[label].get("jobs"), list) and runs[label]["jobs"] for label in TESTED_RUN_KEYS):
+        raise ReleaseFailure("RC lineage runs must name the jobs that decide")
     local = lineage.get("local_evidence")
     if not isinstance(local, dict) or sorted(local) != list(LOCAL_EVIDENCE_KEYS):
         raise ReleaseFailure("RC lineage local_evidence must be A, D, E")
@@ -373,11 +375,21 @@ def require_evidence(repo_root: Path, label: str, item: dict[str, object]) -> No
         name, _, digest = (row.split("\t") + ["", ""])[:3]
         if sha256_path(evidence_file(repo_root, name, f"local evidence {label}: a listed file")) != digest:
             raise ReleaseFailure(f"local evidence {label}: {name} differs from its manifest")
+    if item.get("commit_file") not in [row.split("\t")[0] for row in rows]:
+        raise ReleaseFailure(f"local evidence {label}: the manifest does not list {item.get('commit_file')}")
+    require_commit_named(repo_root, item["commit_file"], item["commit"], f"local evidence {label}")
+
+
+def require_commit_named(repo_root: Path, name: str, commit: str, label: str) -> None:
+    """The evidence names the commit that the contract gives its set: it is not that of an earlier commit."""
+    if commit not in evidence_file(repo_root, name, label).read_text(encoding="utf-8"):
+        raise ReleaseFailure(f"{label}: {name} does not name the set's commit {commit}")
 
 
 def check_runs(contract: dict[str, object], repository: str, fetch: Callable[[str], object]) -> list[str]:
-    """Compare every run of the contract with GitHub: its workflow, its commit and its result (of the run, or of its
-    one job that the contract names). `fetch` reads a path of GitHub's API."""
+    """Compare every run of the contract with GitHub: its workflow, its commit, its result (unless other jobs than the
+    named ones may fail), and the jobs and steps that decide: a run that skipped them ends with success too.
+    `fetch` reads a path of GitHub's API."""
     lines = []
     for label in TESTED_RUN_KEYS:
         run = contract["certification_lineage"]["runs"][label]
@@ -391,14 +403,19 @@ def check_runs(contract: dict[str, object], repository: str, fetch: Callable[[st
             raise ReleaseFailure(
                 f"run {label} ({run['run_id']}) ran on {found.get('head_sha')}, not on {run['commit']}"
             )
-        job, result = run.get("job"), found.get("conclusion")
-        if job:
-            jobs = fetch(f"{where}/jobs?per_page=100")["jobs"]
-            results = [item["conclusion"] for item in jobs if item["name"] == job]
-            result = results[0] if len(results) == 1 else f"{len(results)} jobs of the name {job}"
-        if result != "success":
-            raise ReleaseFailure(f"run {label} ({run['run_id']}) ended with {result} on GitHub")
-        lines.append(f"{label}: {run['workflow']} {run['run_id']} on {run['commit']}{f', job {job}' if job else ''}")
+        jobs = fetch(f"{where}/jobs?per_page=100")["jobs"]
+        results = [] if run.get("other_jobs_may_fail") else [("the run", [found.get("conclusion")])]
+        results += [(f"job {name}", [job["conclusion"] for job in jobs if job["name"] == name]) for name in run["jobs"]]
+        steps = [step for job in jobs if job["name"] in run["jobs"] for step in job.get("steps", [])]
+        results += [
+            (f"step {name}", [step["conclusion"] for step in steps if step["name"] == name])
+            for name in run.get("steps", [])
+        ]
+        for what, ends in results:
+            if ends != ["success"]:
+                ended = ", ".join(map(str, ends)) or "nothing: it is not there"
+                raise ReleaseFailure(f"run {label} ({run['run_id']}): {what} ended with {ended} on GitHub")
+        lines.append(f"{label}: {run['workflow']} {run['run_id']} on {run['commit']}, {', '.join(run['jobs'])}")
     return lines
 
 
@@ -495,6 +512,7 @@ def validate_candidate(
         if not isinstance(record, str) or not record:
             raise ReleaseFailure(f"contract not filled: ws evidence J {label} has no record")
         evidence_file(repo_root, record, f"ws evidence J {label}: the record")
+        require_commit_named(repo_root, record, lineage["ws_evidence"]["J"]["commit"], f"ws evidence J {label}")
     return True
 
 

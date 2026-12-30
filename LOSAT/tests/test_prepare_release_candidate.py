@@ -70,15 +70,17 @@ def unfilled_contract() -> dict:
     return contract
 
 
-def filled_contract(candidate_sha: str) -> dict:
-    """The repository contract with every lineage field filled, as on the cut day."""
+def filled_contract(candidate_sha: str, *also: str) -> dict:
+    """The repository contract with every lineage field filled, as on the cut day, with the evidence of
+    `evidence_files(candidate_sha, *also)`."""
     contract = raw_contract()
     lineage = contract["certification_lineage"]
     lineage["candidate_sha"] = candidate_sha
     for label in release.TESTED_RUN_KEYS:
         lineage["runs"][label].update(commit=candidate_sha, run_id=1000 + ord(label), conclusion="success")
     for label, item in lineage["local_evidence"].items():
-        item.update(commit=candidate_sha, evidence_sha256=hashlib.sha256(manifest_text(label).encode()).hexdigest())
+        manifest = evidence_files(candidate_sha, *also)[item["evidence_manifest"]]
+        item.update(commit=candidate_sha, evidence_sha256=hashlib.sha256(manifest.encode()).hexdigest())
     evidence = lineage["ws_evidence"]["J"]
     evidence.update(commit=candidate_sha, records=dict.fromkeys(evidence["records"], J_RECORD))
     return contract
@@ -87,13 +89,15 @@ def filled_contract(candidate_sha: str) -> dict:
 J_RECORD = "docs/evidence/release_v021/J/record.md"
 
 
-def evidence_name(label: str) -> str:
-    return f"docs/evidence/release_v021/{label}/log.txt"
-
-
-def manifest_text(label: str) -> str:
-    """The manifest of a set's evidence: one file, which holds the set's letter."""
-    return f"path\tbytes\tsha256\n{evidence_name(label)}\t1\t{hashlib.sha256(label.encode()).hexdigest()}\n"
+def evidence_files(*commits: str) -> dict[str, str]:
+    """The evidence of A, D, E and J, which names the commits that they ran on: path and text."""
+    files = {J_RECORD: f"set J at {commits}\n"}
+    for label, item in raw_contract()["certification_lineage"]["local_evidence"].items():
+        text = f"set {label} at {commits}\n"
+        files[item["commit_file"]] = text
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        files[item["evidence_manifest"]] = f"path\tbytes\tsha256\n{item['commit_file']}\t{len(text)}\t{digest}\n"
+    return files
 
 
 def imported(scripts) -> set[Path]:
@@ -138,13 +142,18 @@ def git(root: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def commit_file(root: Path, relative: str, text: str) -> str:
-    path = root / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    git(root, "add", relative)
-    git(root, "commit", "-q", "-m", f"edit {relative}")
+def commit_files(root: Path, files: dict[str, str]) -> str:
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    git(root, "add", *files)
+    git(root, "commit", "-q", "-m", f"edit {', '.join(files)}")
     return git(root, "rev-parse", "HEAD")
+
+
+def commit_file(root: Path, relative: str, text: str) -> str:
+    return commit_files(root, {relative: text})
 
 
 class TempRepo:
@@ -164,12 +173,7 @@ class TempRepo:
             commit_file(self.root, f"scripts/{script}", (REPO_ROOT / "scripts" / script).read_text(encoding="utf-8"))
         commit_file(self.root, "LOSAT/tests/fixture.txt", "fixture\n")
         commit_file(self.root, "README.md", "readme\n")
-        contract = unfilled_contract()
-        commit_file(self.root, CONTRACT_REL.as_posix(), json.dumps(contract))
-        for label, item in contract["certification_lineage"]["local_evidence"].items():
-            commit_file(self.root, evidence_name(label), label)
-            commit_file(self.root, item["evidence_manifest"], manifest_text(label))
-        commit_file(self.root, J_RECORD, "record\n")
+        commit_file(self.root, CONTRACT_REL.as_posix(), json.dumps(unfilled_contract()))
         self.base = git(self.root, "rev-parse", "HEAD")
 
     def close(self) -> None:
@@ -291,9 +295,14 @@ class ContractTests(unittest.TestCase):
         self.assertRegex(lineage["candidate_sha"], r"^(|[0-9a-f]{40})$")
         # The whole repository, so that a file that nobody thought of counts; what is left out is named.
         self.assertEqual(lineage["runtime_input_paths"], ["."])
+        # The evidence of the release comes after the tests.
+        evidence = f"docs/evidence/release_v{VERSION.replace('.', '')}"
+        self.assertIn(evidence, lineage["runtime_input_excludes"])
+        for item in lineage["local_evidence"].values():
+            for key in ("evidence_manifest", "commit_file"):
+                self.assertTrue(item[key].startswith(f"{evidence}/"), item[key])
         for path in (*lineage["runtime_input_excludes"], *lineage["runtime_input_documents"]):
-            # The evidence of the release comes after the tests.
-            if path != f"docs/evidence/release_v{VERSION.replace('.', '')}":
+            if path != evidence:
                 self.assertTrue((REPO_ROOT / path).exists(), path)
         for item in lineage["unread"]:
             for path in item["paths"]:
@@ -466,6 +475,7 @@ class LineageTests(unittest.TestCase):
         self.repo = TempRepo()
         self.addCleanup(self.repo.close)
         self.tested = self.repo.head()
+        self.recorded = commit_files(self.repo.root, evidence_files(self.tested))
 
     def commit(self, relative: str, text: str) -> str:
         git(self.repo.root, "checkout", "-q", "main")
@@ -500,7 +510,7 @@ class LineageTests(unittest.TestCase):
                 self.commit(relative, "// changed\n")
                 self.refuses(f"changes runtime inputs after the tested commit: {relative}", filled_contract(self.tested))
                 git(self.repo.root, "checkout", "-q", "main")
-                git(self.repo.root, "reset", "-q", "--hard", self.tested)
+                git(self.repo.root, "reset", "-q", "--hard", self.recorded)
 
     def test_refuses_an_unfilled_tested_commit(self) -> None:
         for value in ("", "abc", "A" * 40, None):
@@ -526,10 +536,11 @@ class LineageTests(unittest.TestCase):
         """A fix makes a new tested commit: only the sets that read the changed files run again (the rest keep theirs)."""
         def kept(relative: str) -> set[str]:
             after = self.commit(relative, "changed\n")
+            commit_files(self.repo.root, evidence_files(after, self.tested))
             source = self.repo.release_source()
             valid = set()
             for label in release.SET_KEYS:
-                contract = filled_contract(after)
+                contract = filled_contract(after, self.tested)
                 lineage = contract["certification_lineage"]
                 sets = {**lineage["runs"], **lineage["local_evidence"], **lineage["ws_evidence"]}
                 sets[label]["commit"] = self.tested
@@ -540,7 +551,7 @@ class LineageTests(unittest.TestCase):
                 except release.ReleaseFailure as error:
                     self.assertRegex(str(error), f"set {label} must run again.*{re.escape(relative)}")
             git(self.repo.root, "checkout", "-q", "main")
-            git(self.repo.root, "reset", "-q", "--hard", self.tested)
+            git(self.repo.root, "reset", "-q", "--hard", self.recorded)
             return valid
 
         for relative, expected in (
@@ -560,6 +571,10 @@ class LineageTests(unittest.TestCase):
             ("rust-toolchain.toml", ""),
             ("LOSAT/examples/library_command_line.rs", "ABDEFJ"),
             ("web/app/src/main.ts", "ABDEFJ"),
+            (".gitattributes", ""),
+            ("LOSAT/fuzz/build.rs", "BDEFGJ"),
+            ("packaging/bioconda/meta.yaml.template", "ABDEFGJ"),
+            ("web/package-lock.json", "ABCDEFGHJ"),
             ("a_new_folder/file.txt", ""),
             (".github/workflows/nightly.yml", "ABCDEGHJ"),
             (".github/workflows/auto-merge.yml", "ABCDEFGHJ"),
@@ -578,9 +593,11 @@ class LineageTests(unittest.TestCase):
 
     def test_accepts_a_set_on_another_commit_with_the_same_files(self) -> None:
         """A run of the promotion's pull request may stand on a merge commit that holds C's files."""
+        git(self.repo.root, "checkout", "-q", "--detach", self.tested)
         git(self.repo.root, "commit", "-q", "--allow-empty", "-m", "the same files")
         same = self.repo.head()
-        git(self.repo.root, "reset", "-q", "--hard", self.tested)
+        git(self.repo.root, "checkout", "-q", "main")
+        git(self.repo.root, "reset", "-q", "--hard", self.recorded)
         contract = filled_contract(self.tested)
         contract["certification_lineage"]["runs"]["H"]["commit"] = same
         self.assertTrue(self.validate(contract))
@@ -602,48 +619,106 @@ class LineageTests(unittest.TestCase):
                 self.refuses(f"rules changed after the tested commit .*: {name}$", contract)
 
     def test_refuses_evidence_that_is_not_what_the_contract_says(self) -> None:
-        contract = filled_contract(self.tested)
-        contract["certification_lineage"]["local_evidence"]["A"]["evidence_sha256"] = "0" * 64
-        self.refuses("local evidence A: .* is not the file of evidence_sha256", contract)
-        contract = filled_contract(self.tested)
-        contract["certification_lineage"]["ws_evidence"]["J"]["records"]["memory_against_ncbi"] = "TODO"
-        self.refuses("ws evidence J memory_against_ncbi: the record is no file", contract)
-        self.commit(evidence_name("D"), "another log")
-        self.refuses("local evidence D: .* differs from its manifest", filled_contract(self.tested))
-        self.commit(filled_contract(self.tested)["certification_lineage"]["local_evidence"]["E"]["evidence_manifest"], "TODO\n")
-        contract = filled_contract(self.tested)
-        contract["certification_lineage"]["local_evidence"]["E"]["evidence_sha256"] = hashlib.sha256(b"TODO\n").hexdigest()
-        git(self.repo.root, "checkout", "-q", "main")
-        self.commit(evidence_name("D"), "D")
-        self.refuses("local evidence E: .* lists no file", contract)
+        def contract() -> dict:
+            return filled_contract(self.tested)
+
+        wrong = contract()
+        wrong["certification_lineage"]["local_evidence"]["A"]["evidence_sha256"] = "0" * 64
+        self.refuses("local evidence A: .* is not the file of evidence_sha256", wrong)
+        wrong = contract()
+        wrong["certification_lineage"]["ws_evidence"]["J"]["records"]["memory_against_ncbi"] = "TODO"
+        self.refuses("ws evidence J memory_against_ncbi: the record is no file", wrong)
+        local = contract()["certification_lineage"]["local_evidence"]
+        self.commit(local["D"]["commit_file"], "another log")
+        self.refuses("local evidence D: .* differs from its manifest", contract())
+        self.commit(local["D"]["commit_file"], evidence_files(self.tested)[local["D"]["commit_file"]])
+        for manifest, message in (
+            ("TODO\n", "lists no file"),
+            (evidence_files(self.tested)[local["D"]["evidence_manifest"]], "does not list docs/.*/E/README.md"),
+        ):
+            with self.subTest(message):
+                self.commit(local["E"]["evidence_manifest"], manifest)
+                wrong = contract()
+                wrong["certification_lineage"]["local_evidence"]["E"]["evidence_sha256"] = hashlib.sha256(
+                    manifest.encode()).hexdigest()
+                self.refuses(f"local evidence E: .* {message}", wrong)
+
+    def test_refuses_the_evidence_of_another_commit(self) -> None:
+        """After a fix, the new commit in the contract with the evidence of the run before it."""
+        after = self.commit("LOSAT/src/lib.rs", "// a fix\nfn runtime() {}\n")
+        new = evidence_files(after)
+        local = raw_contract()["certification_lineage"]["local_evidence"]
+        paths = {label: (item["commit_file"], item["evidence_manifest"]) for label, item in local.items()}
+        for label, names in {**paths, "J": (J_RECORD,)}.items():
+            with self.subTest(label):
+                old = evidence_files(self.tested)
+                git(self.repo.root, "checkout", "-q", "main")
+                git(self.repo.root, "reset", "-q", "--hard", after)
+                commit_files(self.repo.root, {**new, **{name: old[name] for name in names}})
+                contract = filled_contract(after)
+                if label in local:
+                    digest = hashlib.sha256(old[local[label]["evidence_manifest"]].encode()).hexdigest()
+                    contract["certification_lineage"]["local_evidence"][label]["evidence_sha256"] = digest
+                self.refuses(f"evidence {label}.* does not name the set's commit {after}", contract)
 
     def test_runs_are_compared_with_github(self) -> None:
         contract = filled_contract(self.tested)
         runs = contract["certification_lineage"]["runs"]
-        job = runs["F"]["job"]
-        self.assertIn(f"name: {job}\n", (REPO_ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
 
-        def github(label: str | None = None, jobs: tuple = ((job, "success"), ("audit", "failure")), **change: object):
+        def github(label: str | None = None, *, jobs: dict | None = None, steps: dict | None = None, **change: object):
+            """GitHub's answers: every run as wanted, but for the changes of the run `label`."""
             def fetch(path: str) -> dict:
+                found = next(key for key in release.TESTED_RUN_KEYS if f"/{runs[key]['run_id']}" in path)
                 if path.endswith("/jobs?per_page=100"):
-                    return {"jobs": [{"name": name, "conclusion": result} for name, result in jobs]}
-                found = next(key for key in release.TESTED_RUN_KEYS if path.endswith(f"/{runs[key]['run_id']}"))
+                    ends = dict.fromkeys(runs[found]["jobs"], "success") | {"another job": "skipped"}
+                    done = dict.fromkeys(runs[found].get("steps", []), "success") | {"another step": "skipped"}
+                    if found == label:
+                        ends, done = ends | (jobs or {}), done | (steps or {})
+                    return {"jobs": [
+                        {"name": name, "conclusion": end, "steps": [{"name": s, "conclusion": e} for s, e in done.items()]}
+                        for name, end in ends.items() if end
+                    ]}
+                # The nightly run failed in another job than the one that is set F.
                 answer = {"path": f".github/workflows/{runs[found]['workflow']}", "head_sha": self.tested,
                           "conclusion": "failure" if found == "F" else "success"}
                 return {**answer, **change} if found == label else answer
             return fetch
 
-        # The nightly run failed in another job than the one that is set F.
         self.assertEqual(len(release.check_runs(contract, "o/n", github())), len(release.TESTED_RUN_KEYS))
-        for message, fetch in (
+        refused = [
             ("run B .* is a run of .github/workflows/ci.yml", github("B", path=".github/workflows/ci.yml")),
             ("run C .* ran on a{40}, not on", github("C", head_sha="a" * 40)),
-            ("run H .* ended with cancelled", github("H", conclusion="cancelled")),
-            ("run F .* ended with failure", github(jobs=((job, "failure"),))),
-            ("run F .* ended with 0 jobs", github(jobs=())),
-        ):
+            ("run H .* the run ended with cancelled", github("H", conclusion="cancelled")),
+            ("run G .* step Install .* ended with skipped",
+             github("G", steps={"Install optional serial compatibility target": "skipped"})),
+        ]
+        # A run that skipped the deciding job, or that does not have it, ends with success too.
+        for label in release.TESTED_RUN_KEYS:
+            for job in runs[label]["jobs"]:
+                for end, words in (("skipped", "skipped"), ("failure", "failure"), (None, "nothing")):
+                    refused.append((f"run {label} .* job {re.escape(job)} ended with {words}", github(label, jobs={job: end})))
+        for message, fetch in refused:
             with self.subTest(message), self.assertRaisesRegex(release.ReleaseFailure, message):
                 release.check_runs(contract, "o/n", fetch)
+
+    def test_the_deciding_jobs_are_those_of_the_workflows(self) -> None:
+        """Each name stands in its workflow; the names that a matrix makes are made here again."""
+        runs = raw_contract()["certification_lineage"]["runs"]
+        shards = {f"cargo test ({part} 1/{shards})" for part, shards in ci_scope.SHARDS.items()}
+        self.assertEqual(set(runs["H"]["jobs"]), shards)
+        for label in release.TESTED_RUN_KEYS:
+            text = (REPO_ROOT / ".github/workflows" / runs[label]["workflow"]).read_text(encoding="utf-8")
+            for name in [*runs[label]["jobs"], *runs[label].get("steps", [])]:
+                with self.subTest(f"{label}: {name}"):
+                    platform = re.fullmatch(r"(outputs|cargo test) \((macos-x64)( rest)?\)", name)
+                    if label == "H":
+                        self.assertIn("name: cargo test (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.shards }})\n", text)
+                    elif platform:
+                        part = " ${{ matrix.part }}" if platform[3] else ""
+                        self.assertIn(f"name: {platform[1]} (${{{{ matrix.id }}}}{part})\n", text)
+                        self.assertIn(platform[2], text)
+                    else:
+                        self.assertRegex(text, rf"(?m)^ *(- )?name: {re.escape(name)}$|^  {re.escape(name)}:$")
 
     def test_refuses_missing_or_failed_runs(self) -> None:
         cases = [(label, {"run_id": None}) for label in release.TESTED_RUN_KEYS]
@@ -672,7 +747,7 @@ class LineageTests(unittest.TestCase):
             os.environ.pop("GITHUB_ACTIONS", None)
             with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
                 checked = release.validate_candidate(
-                    self.repo.root, self.tested, unfilled_contract(), allow_unfilled_lineage=True
+                    self.repo.root, self.recorded, unfilled_contract(), allow_unfilled_lineage=True
                 )
             self.assertFalse(checked)
             self.assertIn("NOT checked", stderr.getvalue())

@@ -18,6 +18,9 @@
 //! nothing of them (an error of the re-evaluation or of a mask's read, a warning) may reach the run,
 //! with and without `-ungapped`; the third test sees that their initial hits do not size the next
 //! query batch, and the fourth that a MegaBLAST index that fails after it does not end the search.
+//!
+//! `an_ungapped_list_is_reaped_before_its_reevaluation_as_ncbi` is about the e-value reap before that
+//! re-evaluation, with `-subject` too.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -221,6 +224,130 @@ fn ungapped_hsps_of_a_database_are_reevaluated_on_their_own_sequence_as_ncbi() {
         }
     }
     assert!(failed.is_empty(), "rows differ from NCBI's: {failed:?}");
+}
+
+/// A search of `an_ungapped_list_is_reaped_before_its_reevaluation_as_ncbi`: the query, the subject,
+/// `-window_size`, `-off_diagonal_range`, and NCBI's rows (`OUTFMT`).
+type ReapCase = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+
+const REAP_CASES: [ReapCase; 2] = [
+    (
+        "TGTGACTCTGGTAAGGGGGGTCCCCATGGGTCCGCCGAGACGTGGCCGTGGCGGTGGCGCTGCGGATTAGGGTAACTTTG\
+         TCGCGCTCCGCTGAATTAAAAGTGGGAATGAAGAATTGGGCGGCAACGCATAGCCGGCGGGGT",
+        "TCAAGAGGTCGTATAGGAAAAGACGTTGGATGAGAGTGCAAGAGCGGACTGGGTGGGCGAGTGGAAGTGCGCATTTACGA\
+         GGTGGGGGGGCACTTCATAAGAGTAGGGA",
+        "14",
+        "7",
+        "q1\ts1\t6\t6\t0\t38\t43\t21\t26\t2.8\t12\n\
+         q1\ts1\t8\t7\t1\t61\t68\t68\t75\t5.3\t11\n\
+         q1\ts1\t8\t7\t1\t118\t125\t85\t92\t5.3\t11\n",
+    ),
+    (
+        "CTCGAGGAGTGTCCCTCCACGCGAGGCCTCCGCCTCGCTACACA",
+        "TCCAGGGCGCATACGGAGGCGCAGATTGTCCACGGAACCCTACGCCAGAGGTCCACCTGGATCCCCGCCAGTGTTCGAGT\
+         GCGTCACACCTCCCCCCCACCAGGGTCCCAGCGAGCACCGTTCGGAGGACTCCAGCTCCACGCCTTGCGGCACCCTCTGG\
+         AGGCCCGTCCCCCCAGCTCCTCTCTGCGGTCCCGTTAATC",
+        "16",
+        "9",
+        "q1\ts1\t8\t8\t0\t15\t22\t136\t143\t0.12\t16\n\
+         q1\ts1\t9\t8\t1\t23\t31\t125\t133\t0.80\t13\n\
+         q1\ts1\t9\t8\t1\t11\t19\t167\t175\t0.80\t13\n\
+         q1\ts1\t6\t6\t0\t16\t21\t29\t34\t1.5\t12\n\
+         q1\ts1\t6\t6\t0\t23\t28\t160\t165\t1.5\t12\n\
+         q1\ts1\t8\t7\t1\t7\t14\t24\t31\t2.8\t11\n\
+         q1\ts1\t5\t5\t0\t23\t27\t16\t20\t5.3\t10\n\
+         q1\ts1\t5\t5\t0\t16\t20\t52\t56\t5.3\t10\n\
+         q1\ts1\t5\t5\t0\t14\t18\t89\t93\t5.3\t10\n\
+         q1\ts1\t5\t5\t0\t21\t25\t111\t115\t5.3\t10\n\
+         q1\ts1\t5\t5\t0\t15\t19\t130\t134\t5.3\t10\n",
+    ),
+];
+
+/// NCBI drops the HSPs over the e-value with the score of their ungapped extension before the
+/// re-evaluation (`s_BlastSearchEngineCore`), and again after it. With `-off_diagonal_range` an
+/// extension below the word cutoff is saved too: here one runs past an HSP already found and scores
+/// less than it, and its best stretch is that HSP, which LOSAT wrote twice without the first reap.
+/// Expected: NCBI BLAST+ 2.17.0's blastn, the same rows with `-subject` and, at 1 and 4 threads,
+/// with `-db`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:885-900,1492-1535
+#[test]
+fn an_ungapped_list_is_reaped_before_its_reevaluation_as_ncbi() {
+    let run_dir = RunDir {
+        path: std::env::temp_dir()
+            .join(format!("losat-blastn-ungapped-reap-{}", std::process::id())),
+        keep: false,
+    };
+    let dir = run_dir.path.as_path();
+    std::fs::create_dir_all(dir).unwrap();
+    for (n, (query, subject, window, range, expected)) in REAP_CASES.into_iter().enumerate() {
+        let path = |name: &str| dir.join(format!("{name}{n}")).to_str().unwrap().to_string();
+        let (query_file, subject_file, db) = (path("q"), path("s"), path("db"));
+        std::fs::write(&query_file, format!(">q1\n{query}\n")).unwrap();
+        std::fs::write(&subject_file, format!(">s1\n{subject}\n")).unwrap();
+        let made = losat()
+            .args([
+                "makeblastdb",
+                "-dbtype",
+                "nucl",
+                "-in",
+                &subject_file,
+                "-out",
+                &db,
+            ])
+            .output()
+            .expect("run losat makeblastdb");
+        assert!(
+            made.status.success(),
+            "makeblastdb: {}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let targets: [&[&str]; 3] = [
+            &["-subject", &subject_file],
+            &["-db", &db, "-num_threads", "1"],
+            &["-db", &db, "-num_threads", "4"],
+        ];
+        for target in targets {
+            let output = losat()
+                .args(["blastn", "-task", "blastn", "-query", &query_file])
+                .args(target)
+                .args([
+                    "-word_size",
+                    "4",
+                    "-window_size",
+                    window,
+                    "-off_diagonal_range",
+                    range,
+                ])
+                .args([
+                    "-ungapped",
+                    "-strand",
+                    "plus",
+                    "-dust",
+                    "no",
+                    "-evalue",
+                    "10",
+                ])
+                .args(["-outfmt", OUTFMT])
+                .output()
+                .expect("run losat blastn");
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{target:?}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                expected,
+                "{target:?}"
+            );
+        }
+    }
 }
 
 /// The ordinal id whose index entry gets a negative length (its letters end where they start).

@@ -68,6 +68,9 @@ export interface RunFile {
 export type RunFileOption = 'logfile' | 'export_search_strategy' | 'out_pssm' | 'out_ascii_pssm';
 const RUN_FILE_OPTIONS: readonly RunFileOption[] = Object.freeze(['logfile', 'export_search_strategy', 'out_pssm', 'out_ascii_pssm']);
 
+/** Whether `value` is an option whose file a run makes. */
+export const isRunFileOption = (value: unknown): value is RunFileOption => RUN_FILE_OPTIONS.includes(value as RunFileOption);
+
 /**
  * A file of the engine's archive of a run's files (stream 8, `readStoredZip`), with the option whose file it is
  * as the engine says (the comment of its entry, docs/web/abi_v2.md §5): absent in the archive of a module before
@@ -289,7 +292,7 @@ export function readStoredZip(archive: Uint8Array): StoredRunFile[] {
     }
     if (comment === '') {
       files.push({ name: entry.text, bytes: entry.bytes });
-    } else if (RUN_FILE_OPTIONS.includes(comment as RunFileOption)) {
+    } else if (isRunFileOption(comment)) {
       files.push({ name: entry.text, bytes: entry.bytes, label: comment as RunFileOption });
     } else {
       fail(`entry ${n} has the comment ${JSON.stringify(comment)}, which is no option of a run's file`);

@@ -17,7 +17,7 @@ use super::tabular::{
     bioseq_aa, genetic_codes, map_sequence, object_queries, prefetch_object, prefetches,
     LetterCache, ObjectInputs, QueryLookups, ScopeBioseqs, SubjectSource, Subjects,
 };
-use crate::report::archive::read::options::EProgram;
+use crate::report::archive::read::options::{BuiltOptions, EProgram};
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
@@ -280,7 +280,8 @@ pub(super) fn lost(id: &ParsedSeqId) -> anyhow::Error {
 /// Which subject ids of an object without a database are of one hit. Before its first byte, a hit
 /// whose record is not the sequence aligned is refused: the identical letters of the two records
 /// along the Seq-align are not the archive's count (`num_ident`). A letter that a search replaces,
-/// or an ambiguous one, may count or not. A row whose records can stand in no other's place
+/// or an ambiguous one, may count or not (tblastn's counts leave out masked letters, which is not
+/// told here: refused). A row whose records can stand in no other's place
 /// ([`OwnRecords::shared`]) reads no letter; a Seq-align without a count is left to the formats.
 pub(super) fn prove(
     inputs: &ObjectInputs<'_>,
@@ -290,6 +291,9 @@ pub(super) fn prove(
 ) -> Result<HitIds> {
     let first_object = inputs.loaders.first_object();
     let (ungapped, codes) = (!inputs.formatter.gapped, genetic_codes(inputs.options));
+    // NCBI reference (598d8ae6): c++/include/algo/blast/api/sseqloc.hpp:79-95
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:800-810
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1462-1464
     // NCBI's search reads a translated `-subject` record by the standard code, whatever
     // `-db_gencode` says; LOSAT's by the option.
     let standard = (codes.numbers[1] > 1).then(|| GeneticCodes::new(codes.numbers[0], 1));
@@ -313,7 +317,7 @@ pub(super) fn prove(
         records = records.with_queries(queries);
         for (loc, query) in request.queries.seq_locs().zip(&records.queries) {
             let length = query.and_then(Bioseq::length);
-            if let Some(id) = length.and_then(|length| ends_past(&loc, length)) {
+            if let Some(id) = length.and_then(|length| other_end(&loc, inputs.options, length)) {
                 return Err(lost(id));
             }
         }
@@ -416,12 +420,15 @@ fn whole_queries(
     .collect()
 }
 
-/// The id of the query location `loc` where it ends past a record of `length` letters: the record
-/// is not the query's. (Where it ends before, it can be of `-query_loc`: the archive does not
-/// tell.)
-fn ends_past<'r>(loc: &V<'r>, length: i64) -> Option<&'r ParsedSeqId> {
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:586-607
+/// The id of the query location `loc` where it does not end as one of a record of `length` letters
+/// does, at the last letter or by a `-query_loc`: the record is not the query's. NCBI writes the
+/// `-query_loc` as it cuts the first query, which can be shorter than a later one, and none where
+/// it leaves that one whole (a later query that it cuts is refused then).
+fn other_end<'r>(loc: &V<'r>, options: &BuiltOptions, length: i64) -> Option<&'r ParsedSeqId> {
+    let ends = (length - 1).min(i64::from(options.query_range.to_open))..length;
     match loc.choice() {
-        ("int", int) if int.field(member::seq_interval::TO).int() >= length => {
+        ("int", int) if !ends.contains(&int.field(member::seq_interval::TO).int()) => {
             Some(int.field(member::seq_interval::ID).seq_id())
         }
         _ => None,
@@ -557,7 +564,7 @@ pub(super) fn prove_located(
         };
         let block = lookups.entry(&queries, block);
         if let Some(loc) = locs.next().filter(|_| block.found()) {
-            if let Some(id) = ends_past(&loc, block.length) {
+            if let Some(id) = other_end(&loc, inputs.options, block.length) {
                 return Err(lost(id));
             }
         }
@@ -597,8 +604,7 @@ pub(super) fn prove_located(
 /// prefetch has loaded it before the report looks the id up, which finds it by the id itself; the
 /// loads of the archive's earlier objects hold no other sequence of the id, as the database has
 /// none. The database is taken for the one that was searched: under one that was changed since,
-/// the counts of the archive tell nothing. A location without hits is none that ends past its
-/// sequence.
+/// the counts of the archive tell nothing. A location without hits ends where its sequence does.
 fn database_whole(
     inputs: &ObjectInputs<'_>,
     request: &Request,
@@ -653,7 +659,7 @@ fn database_whole(
         let length = super::tabular::location_id(loc)
             .and_then(only)
             .and_then(length_of);
-        length.is_some_and(|length| ends_past(loc, length).is_none())
+        length.is_some_and(|length| other_end(loc, inputs.options, length).is_none())
     };
     let mut queries = sets.iter().zip(&locs).zip(whole);
     queries.all(|((set, loc), whole)| whole || (set.is_empty() && within(loc)))

@@ -1060,7 +1060,7 @@ fn the_queries_of_each_form_are_read() {
     let (one, two) = (gb(", version 1"), gb(", version 2"));
     let both = [one.clone(), one.clone(), two.clone()];
     assert_eq!(sets(&both), Ok(vec![0..2, 2..3]));
-    assert_eq!(sets(&[two.clone()]), Ok(vec![0..0, 0..1]));
+    assert_eq!(sets(std::slice::from_ref(&two)), Ok(vec![0..0, 0..1]));
     // An id that matches both queries, a run in another order and a run of no query.
     let untold = Err(Stop::HitsOutOfOrder);
     assert_eq!(sets(&[gb("")]), untold);

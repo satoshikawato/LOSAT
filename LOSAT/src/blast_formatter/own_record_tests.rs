@@ -251,6 +251,20 @@ fn a_query_without_hits_proves_no_record() {
     let own_hit = before.to_owned() + &second.replacen("AAA00003", "AAA00001", 1);
     assert_written(&own_hit, &FORMATS);
     assert_refused(&own_hit.replacen("to 199", "to 200", 1), &FORMATS, lost);
+    // So is a shorter one, but where the archive holds the `-query_loc`.
+    let shorter = own_hit.replacen("to 199", "to 189", 1);
+    assert_refused(&shorter, &FORMATS, lost);
+    let ranged = |text: &str, end: i32| {
+        let range = format!(
+            "algorithm-options {{ {{ name \"RequiredStart\", value integer 0 }}, \
+             {{ name \"RequiredEnd\", value integer {end} }},"
+        );
+        text.replacen("algorithm-options {", &range, 1)
+    };
+    // (As it cuts the first query, of 150 letters.)
+    assert_written(&ranged(&shorter, 189), &FORMATS);
+    assert_written(&ranged(&shorter, 149), &FORMATS);
+    assert_refused(&ranged(&shorter, 194), &FORMATS, lost);
 }
 
 // blastp -parse_deflines. own_qdrop: the queries gi|2|gb|AAA00003|, gb|AAA00003| and lcl|3, of

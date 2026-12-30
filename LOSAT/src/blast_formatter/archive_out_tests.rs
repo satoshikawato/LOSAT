@@ -225,10 +225,13 @@ fn seq_loc_query_that_no_place_holds_is_refused_in_outfmt_11() {
 fn seq_loc_query_of_a_subject_is_written_in_outfmt_11() {
     // An interval of the subject's local id: the subject Bioseq as the query (`IsLocalId`), and the
     // range of the first location, 2 of its 4 letters.
-    let (status, out, err) = run_bytes(
-        &located_subject_archive("int { from 1, to 2, id local str \"Subject_1\" }"),
-        &["-outfmt", "11"],
-    );
+    let archive = located_subject_archive("int { from 1, to 2, id local str \"Subject_1\" }");
+    let end = "{ 1, 10, 1 }\n        }\n      }";
+    let range =
+        "{ name \"RequiredStart\", value integer 1 }, { name \"RequiredEnd\", value integer 2 }";
+    let archive = String::from_utf8(archive).unwrap();
+    let archive = archive.replacen(end, &format!("{end}, program-options {{ {range} }}"), 1);
+    let (status, out, err) = run_bytes(archive.as_bytes(), &["-outfmt", "11"]);
     assert_eq!((status, err.as_str()), (0, ""));
     let text = String::from_utf8(out).unwrap();
     assert!(

@@ -1739,31 +1739,20 @@ fn the_writer_reads_the_other_rows_kept_for_its_query() {
     assert!(of_query::<Vec<(SeqKey, bool)>>(&[], 0).is_none());
 }
 
-/// The query rows of the other molecule than the subjects' or the section's rows' that the
-/// pre-pass keeps for a query (`validate_object_hits`) reach its section's writer
-/// (`of_query`): the query-anchored report of a BLASTP archive whose Seq-align's query id
-/// names a nucleotide query sequence gives NCBI's bytes (the row `l2q_bpng2_1` of
-/// tests/blast_formatter/cases.tsv, with LOSAT's version statement; NCBI BLAST+ 2.17.0). A protein
-/// query in a BLASTN archive (`l2q_bnpg1`) is not the sequence that was aligned: refused.
+/// A nucleotide query in a BLASTP archive, or a protein one in a BLASTN archive, is not the
+/// sequence that was aligned: refused.
 #[test]
-fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
+fn a_query_of_the_other_molecule_is_refused() {
     let rows = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
-    let run = |archive: &str| {
+    for archive in ["l2q_bpng2", "l2q_bnpg1"] {
         let bytes = std::fs::read(format!("{rows}/in/{archive}.asn")).unwrap();
         let line = ["-archive", "-", "-outfmt", "1"].map(std::ffi::OsString::from);
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = super::super::run_with(&line, &mut &bytes[..], &mut out, &mut err);
-        (status, out, String::from_utf8(err).unwrap())
-    };
-    let (status, out, err) = run("l2q_bpng2");
-    assert_eq!((status, err.as_str()), (0, ""));
-    // NCBI's bytes with LOSAT's version statement (`crate::wording`).
-    let ncbi = std::fs::read(format!("{rows}/ncbi/l2q_bpng2_1.out")).unwrap();
-    let ncbi = crate::wording::losat_output_bytes(&ncbi);
-    assert!(out == *ncbi, "{}", String::from_utf8_lossy(&out));
-    let (status, out, err) = run("l2q_bnpg1");
-    assert_eq!((status, out.len()), (1, 0), "{err}");
-    assert!(err.contains("does not hold the sequence of"), "{err}");
+        let err = String::from_utf8(err).unwrap();
+        assert_eq!((status, out.len()), (1, 0), "{err}");
+        assert!(err.contains("does not hold the sequence of "), "{err}");
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498

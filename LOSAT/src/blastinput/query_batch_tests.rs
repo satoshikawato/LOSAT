@@ -300,6 +300,12 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     let gb_name = ParsedSeqId::Genbank(text(None, Some(b"NAMEA"), None));
     let gb_unversioned = ParsedSeqId::Genbank(text(Some(b"AAA00007"), None, None));
     let one = std::slice::from_ref::<ParsedSeqId>;
+    let believed = |id: &ParsedSeqId| {
+        crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            vec![id.clone()],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
     // The scope of the record `held` (number 0, 2 letters): by `add`, or by `add_after_refusal`
     // after a refusal.
     let holding = |held: &ParsedSeqId, program: &str, refused: bool| {
@@ -333,7 +339,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             for (held, id) in [(&pir_name, &pir_accession), (&pir_accession, &pir_name)] {
                 let mut scope = holding(held, program, refused);
                 assert_eq!(
-                    scope.meets_with_keys(one(id), program, &mut Vec::new()),
+                    scope.meets_with_keys(&believed(id), program, &mut Vec::new()),
                     Meets::New,
                     "{id:?} {refused}"
                 );
@@ -341,21 +347,19 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             }
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
-                scope.meets_with_keys(one(&pir_accession), program, &mut Vec::new()),
-                Meets::Repeat {
-                    first: Some((0, 2))
-                }
+                scope.meets_with_keys(&believed(&pir_accession), program, &mut Vec::new()),
+                Meets::Repeat { first: (0, 2) }
             );
             let mut scope = holding(&gb_named, program, refused);
             assert_eq!(
-                scope.meets_with_keys(one(&gb_name), program, &mut Vec::new()),
+                scope.meets_with_keys(&believed(&gb_name), program, &mut Vec::new()),
                 Meets::Other
             );
             let error = scope.add(one(&gb_name), (1, 2), program, program);
             let error = error.unwrap_err().to_string();
             assert!(error.contains("with and without an accession"), "{error}");
             let mut scope = holding(&gb_named, program, refused);
-            let meets = scope.meets_with_keys(one(&gb_unversioned), program, &mut Vec::new());
+            let meets = scope.meets_with_keys(&believed(&gb_unversioned), program, &mut Vec::new());
             let added = scope.add(one(&gb_unversioned), (1, 2), program, program);
             if program == "BLASTN" {
                 assert_eq!(meets, Meets::Other);
@@ -366,6 +370,166 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                 assert!(added.unwrap(), "another form of an earlier id");
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 463
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1447
+/// NCBI BLAST+ 2.17.0 (`-parse_deflines`; blastp `-subject`, and the rows `db.ppn.*`): a query is a
+/// repeat of an earlier one of its scope only where that one has the handle of its Seq-loc id; one
+/// with another name, type or form of the earlier accession is searched with its own letters.
+#[test]
+fn a_query_of_another_handle_is_searched_with_its_own_letters() {
+    use super::{BatchCount, QueryScopeSpan, QueryScopes};
+    // Each record's defline ids, and the earlier record whose letters NCBI reads for the last one.
+    let cases: &[(&[&str], Option<usize>)] = &[
+        (&["gb|KCW99999.1|KCNA", "gb|KCW99999.1|KCNB"], None),
+        (&["gb|KCW99999.1|KCNA", "gb|KCW99999.1|"], None),
+        (&["gb|KCW99999.1|", "gb|KCW99999.1|KCNB"], None),
+        (&["gb|KCW99999.1|KCNA", "emb|KCW99999.1|KCNA"], None),
+        (&["gb|KCW99999.1|", "ref|KCW99999.1|"], None),
+        (&["ref|NP_000001.1|", "gb|NP_000001.1|"], None),
+        (&["gb|JAAAAA010000001.1|", "emb|JAAAAA010000001.1|"], None),
+        (&["ref|KCW99999.1|NA", "ref|KCW99999.1|NB"], None),
+        (&["sp|KCW99999.1|NA_HUMAN", "tr|KCW99999.1|NA_HUMAN"], None),
+        (&["gb|KCW99999|KCNA", "gb|KCW99999|KCNB"], None),
+        (&["tpg|KCW99999.1|", "tpe|KCW99999.1|"], None),
+        (&["lcl|5", "lcl|05"], None),
+        (&["gnl|db|5", "gnl|db|05"], None),
+        (
+            &["gi|5|gb|KCW99999.1|KCNA", "gi|6|gb|KCW99999.1|KCNB"],
+            None,
+        ),
+        (&["gi|5|gb|KCW99999.1|KCNA", "gb|KCW99999.1|KCNB"], None),
+        (&["gb|KCW99999.1|KCNA", "gi|6|gb|KCW99999.1|KCNB"], None),
+        (&["gb|KCW99999.1|KCNA", "gb|KCW99999.1|kcna"], Some(0)),
+        (&["gb|KCW99999.1|", "emb|KCW99999.1|"], Some(0)),
+        (&["ref|NP_000001.1|", "ref|NP_000001.1|"], Some(0)),
+        (&["lcl|5", "lcl|5"], Some(0)),
+        (&["gnl|db|5", "gnl|DB|5"], Some(0)),
+        (&["pat|US|RE33188|1", "pgp|US|RE33188|1"], Some(0)),
+        (
+            &["gi|5|gb|KCW99999.1|KCNA", "gi|5|gb|KCW99999.1|KCNB"],
+            Some(0),
+        ),
+        // The second or a later record of the accession is the one repeated.
+        (
+            &["gb|X12345.1|A", "gb|X12345.1|B", "gb|X12345.1|B"],
+            Some(1),
+        ),
+        (
+            &["gb|X12345.1|A", "gb|X12345.1|B", "gb|X12345.1|A"],
+            Some(0),
+        ),
+        (
+            &[
+                "gb|X12345.1|A",
+                "gb|X12345.1|B",
+                "gb|X12345.1|C",
+                "gb|X12345.1|c",
+            ],
+            Some(2),
+        ),
+        // Several ids of a record with accessions: each own key with its own mark.
+        (
+            &["gb|X12345.1|A|ref|NP_000002.1|B", "gb|NP_000002.1|A"],
+            None,
+        ),
+        (
+            &["gb|X12345.1|A|ref|NP_000002.1|B", "ref|NP_000002.1|B"],
+            Some(0),
+        ),
+        (
+            &[
+                "gb|X12345.1|A|ref|NP_000002.1|B",
+                "gb|X12345.1|A|ref|NP_000002.1|B",
+            ],
+            Some(0),
+        ),
+        // By the Seq-loc id, whatever the other id finds.
+        (
+            &[
+                "gi|1|gb|X12345.1|",
+                "gi|2|gb|Y12345.1|",
+                "gi|1|gb|Y12345.1|",
+            ],
+            Some(0),
+        ),
+    ];
+    for &(ids, repeated) in cases {
+        // Record `n` of `9 - n` letters: a repeat reads within the earlier one's.
+        let mut fasta = String::new();
+        for (n, id) in ids.iter().enumerate() {
+            fasta += &format!(">{id} r{n}\n{}\n", &"MKVLAGTRS"[n..]);
+        }
+        let records = parsed_records(fasta.as_bytes());
+        let last = records.len() - 1;
+        for subject in [false, true] {
+            for tells in [false, true] {
+                let mut count = if tells {
+                    BatchCount::new(QueryScopeSpan::of(subject, false), "BLASTP")
+                } else {
+                    BatchCount::of_search(true, subject, false, "BLASTP").unwrap()
+                };
+                let counted = records
+                    .iter()
+                    .map(|record| count.count(record.believed(), record.seq().len(), false))
+                    .last();
+                assert_eq!(
+                    counted,
+                    Some(9 - repeated.unwrap_or(last)),
+                    "{ids:?} {tells}"
+                );
+            }
+            let mut scopes = QueryScopes::new(QueryScopeSpan::of(subject, false), "BLASTP");
+            (scopes.add_batch(&records, &vec![false; records.len()], 0))
+                .unwrap_or_else(|error| panic!("{ids:?}: {error}"));
+            let repeat = QueryScopes::repeat(Some(&scopes), last);
+            assert_eq!(repeat.map(|repeat| repeat.first_input), repeated, "{ids:?}");
+        }
+        assert_eq!(
+            super::repeated_earlier(&records, "BLASTN").contains(&repeated.unwrap_or(last)),
+            repeated.is_some(),
+            "{ids:?}"
+        );
+    }
+    // Refused as before: a Seq-loc id that is new beside another id of an earlier record, and one
+    // record with two ids of one accession.
+    for ids in [
+        &[
+            "gb|X12345.1|A|ref|NP_000002.1|",
+            "gb|X12345.1|B|ref|NP_000002.1|",
+        ][..],
+        &["gb|X12345.1|A|gb|X12345.1|B"],
+        &["gb|X12345.1|A", "gb|X12345.1|B|gb|X12345.1|C"],
+    ] {
+        let fasta: String = ids.iter().map(|id| format!(">{id} x\nMKV\n")).collect();
+        let records = parsed_records(fasta.as_bytes());
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        let added = scopes.add_batch(&records, &vec![false; records.len()], 0);
+        assert!(added.is_err(), "{ids:?}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:713-719
+/// The rows `db.ppn.bp.*.f5` (NCBI BLAST+ 2.17.0): a query searched with its own letters still shows
+/// the earlier query of its batch in outfmt 5 where `CSeq_id::Match` takes the earlier Seq-id for
+/// its own (another name, `gb|` and `dbj|`), not where it does not (`gb|` and `ref|`).
+#[test]
+fn a_query_of_another_handle_shows_the_earlier_query_it_matches() {
+    use super::QueryScopeSpan::{Batch, Run};
+    const NO: (Option<usize>, bool) = (None, false);
+    for span in [Run, Batch] {
+        for pair in [
+            &b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1|KCNB second\nMK\n"[..],
+            b">gb|KCW99999.1|KCNA first\nMKV\n>dbj|KCW99999.1|KCNB second\nMK\n",
+            b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1| second\nMK\n",
+        ] {
+            assert_eq!(xml_shows(span, pair, 2), (vec![NO, (Some(0), true)], 0));
+        }
+        let reft: &[u8] = b">gb|KCW99999.1| first\nMKV\n>ref|KCW99999.1| second\nMK\n";
+        assert_eq!(xml_shows(span, reft, 2), (vec![NO, NO], 1));
     }
 }
 
@@ -803,11 +967,18 @@ fn batch_count_scope_of_a_million_queries() {
         count.count(record.believed(), record.seq().len(), false);
     }
     count.end_batch();
+    let mut letters = BatchCount::of_search(true, true, false, "BLASTP").unwrap();
+    for record in &records {
+        letters.count(record.believed(), record.seq().len(), false);
+    }
+    letters.end_batch();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
     scopes
         .add_batch(&records, &vec![false; records.len()], 0)
         .expect("no repeated id");
     for (name, scope) in [
+        // NCBI's count of the letters reads the own keys alone.
+        ("BatchCount of a search", &letters.scope),
         ("BatchCount", &count.scope),
         ("QueryScopes", &scopes.adding),
     ] {
@@ -818,7 +989,12 @@ fn batch_count_scope_of_a_million_queries() {
             scope.index.key_bytes(),
             scope.letters.capacity() * std::mem::size_of::<usize>()
         );
-        assert_eq!(scope.index.key_count(), 1_090_000, "{name}");
+        let keys = if name == "BatchCount of a search" {
+            1_000_000
+        } else {
+            1_090_000
+        };
+        assert_eq!(scope.index.key_count(), keys, "{name}");
     }
     // One block of the batch's records' letters (review 4 of line XT item X7-2a-1, N3).
     assert_eq!(scopes.adding.letters.capacity(), 1_000_000);
@@ -3252,6 +3428,12 @@ fn a_repeats_view_shows_the_earlier_records_id_and_keeps_its_own_local_id() {
     assert_eq!(&*view.names().query_id(), b"AB000001.1");
     assert_eq!(&*view.names().query_id(), &*first.names().query_id());
     assert_eq!(&*view.query_line(), b"AB000001.1 q one");
+    // NCBI's warnings name the query by its Seq-loc's id, its own record's, with the title of the
+    // earlier record (rows `db.ppn.*.girep*`), whichever trait or view of the names gives it.
+    use crate::blastinput::fasta_reader::InputRecord;
+    assert_eq!(view.warning_id(), b"NP_000001");
+    assert_eq!(view.believed_warning_id(), Some(&b"NP_000001"[..]));
+    assert_eq!(first.warning_id(), b"AB000001");
 }
 
 /// A batch that NCBI's check stops (`add_stopped_batch`) adds its repeats to the scopes but not

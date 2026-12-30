@@ -568,6 +568,61 @@ fn a_handle_that_a_sure_one_is_better_than_never_ends_the_walk() {
     assert_eq!(choice(&packed_before, &[0, 1, 0, 0]), Some(0));
 }
 
+/// Two ids are one `CSeq_id_Handle` exactly where their own keys and their marks are equal.
+#[test]
+fn an_own_key_with_its_mark_is_the_handle() {
+    let ids: Vec<ParsedSeqId> = [
+        "gb|KCW99999.1|",
+        "emb|KCW99999.1|",
+        "dbj|kcw99999.1|",
+        "gb|KCW99999|",
+        "gb|KCW99999.2|",
+        "ref|KCW99999.1|",
+        "gb|KCW99999.1|KCNA",
+        "gb|KCW99999.1|kcna",
+        "gb|KCW99999.1|KCNB",
+        "emb|KCW99999.1|KCNA",
+        "sp|KCW99999.1|KCNA",
+        "tr|KCW99999.1|KCNA",
+        "gb|JAAAAA010000001.1|",
+        "emb|JAAAAA010000001.1|",
+        "ref|NP_000001.1|",
+        "gb|NP_000001.1|",
+        "ref|NP_000001.1|NAME",
+        "tpg|KCW99999.1|",
+        "tpe|KCW99999.1|",
+        "gb||KCNA",
+        "gb||kcna",
+        "lcl|5",
+        "lcl|05",
+        "lcl|abc",
+        "lcl|ABC",
+        "gnl|db|5",
+        "gnl|DB|5",
+        "gnl|db|05",
+        "gnl|db|x",
+        "gi|5",
+        "pat|US|RE33188|1",
+        "pgp|US|RE33188|1",
+        "pdb|1ABC|A",
+        "pdb|1ABC|B",
+    ]
+    .iter()
+    .map(|text| id(text))
+    .chain([
+        ParsedSeqId::Local(ObjectId::Id(5)),
+        ParsedSeqId::Local(ObjectId::Str(b"5".to_vec())),
+    ])
+    .collect();
+    for a in &ids {
+        for b in &ids {
+            let same =
+                OwnKeys::of(a).keys() == OwnKeys::of(b).keys() && handle_mark(a) == handle_mark(b);
+            assert_eq!(same, one_handle(a, b), "{a:?} {b:?}");
+        }
+    }
+}
+
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
 // `lc4`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 5 and 6, two runs equal): the own key of a local or
 // general tag of a number holds both its forms (`id 123`, `str "123"`), and a patent's its `number`

@@ -501,7 +501,9 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
     /// The word finder over the scan ranges of a `-subject` with lower-case letters. A function of
     /// its own, whose closures and one-hit extension (`RangeRows`) are not the whole scan's: one
     /// instance for both would have two callers, and the scan of a whole subject, which every other
-    /// search runs, would no longer hold it.
+    /// search runs, would no longer hold it. The one-hit rule stands here a second time and must
+    /// stay that of `word_finder`'s loop
+    /// (`a_pssm_word_finder_finds_the_same_with_one_range_of_the_whole_subject`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-509, 551-603, 762-802
     #[cold]

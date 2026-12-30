@@ -22,6 +22,7 @@ import { LICENSE_LINKS } from '../../src/ui/licenses';
 import { DOWNLOADING_ENGINE } from '../../src/ui/run-phase';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { tabBack, tabForward } from './support/keyboard';
 import { focused, listen, spoken, type Spoken } from './support/live';
 import { arrives, navigate, reload } from './support/navigate';
 import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, releaseOf, update, workers } from './support/offline';
@@ -51,8 +52,9 @@ const test = base.extend<{ site: DeployedSite; folder: string }, { next: string 
   context: async ({ profile, browserName }, use) => {
     await use(await standIn(profile.context, browserName));
     await profile.context.close();
-    // One or two releases, each with the engine unpacked.
-    rmSync(profile.dir, { recursive: true, force: true });
+    // One or two releases, each with the engine unpacked. Windows deletes no file that a process of the browser still has
+    // open for a moment after the context has closed.
+    rmSync(profile.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   },
   // Beside the empty tab that the browser starts with: it stays open when a test closes the tabs of the site.
   page: async ({ context }, use) => use(await context.newPage()),
@@ -786,13 +788,13 @@ test('a first visit that cannot keep the site works, says why, and can try again
   // The line holds the focus that its Try again left only until the focus moves on (WA2-AX-04): then it is text again, so
   // a mouse click on it focuses nothing, as on any text, and Shift+Tab after the click goes to the control before it.
   const line = offlineState(page);
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect.soft(await focused(page), 'Tab from the line').not.toBe('offline-state');
   await expect.soft(line, 'the line once the focus moved on').not.toHaveAttribute('tabindex');
   const box = (await line.boundingBox())!;
   await page.mouse.click(box.x + 10, box.y + box.height / 2);
   expect.soft(await focused(page), 'the line clicked').toBe('BODY');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   expect.soft(await focused(page), 'Shift+Tab after the line clicked').toBe('self-test');
 });
 

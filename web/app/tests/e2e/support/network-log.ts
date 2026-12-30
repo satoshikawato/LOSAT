@@ -29,6 +29,16 @@ import { SERVICE_WORKER_PATH } from '../../../src/domain/release';
 import { REPOSITORY } from './harness-server';
 import { E2E_ORIGIN } from './origin';
 
+/**
+ * The tunnels that a browser opens for itself, by Playwright project: Microsoft Edge asks its maker's services whatever
+ * the page is. In the platform run of 2026-12-30 the proxy saw 620 of them, and neither the events nor the reports of the
+ * site's policy, which see what a page or a worker of the site asks, saw one. Only the proxy leaves them out: a request of
+ * the site to the same host is still wrong by the two other sources.
+ */
+export const BROWSERS_OWN: Readonly<Record<string, readonly string[]>> = {
+  msedge: ['edge.microsoft.com:443', 'www.bing.com:443'],
+};
+
 /** Where the browser sends the reports of the site's policy, as the proxy or the served build asks it to. */
 export const REPORTS = '/csp-report';
 
@@ -212,7 +222,10 @@ export class NetworkLog {
   private checked = 0;
   private placesChecked = 0;
 
-  private constructor(private readonly markers: Markers) {
+  private constructor(
+    private readonly markers: Markers,
+    private readonly own: readonly string[],
+  ) {
     this.server = createServer((request, response) => {
       const url = request.url ?? '';
       // A browser asks a proxy with the whole address (RFC 9112, 3.2.2), also for a page's request to the proxy's own port. A
@@ -241,9 +254,9 @@ export class NetworkLog {
     }
   }
 
-  /** Starts the proxy. Give its address to the context (`proxy`), then `watch` the context before it opens a page. */
-  static async start(markers: Markers): Promise<NetworkLog> {
-    const log = new NetworkLog(markers);
+  /** Starts the proxy; `own` are the tunnels that the browser opens for itself (`BROWSERS_OWN`). Give its address to the context (`proxy`), then `watch` the context before it opens a page. */
+  static async start(markers: Markers, own: readonly string[] = []): Promise<NetworkLog> {
+    const log = new NetworkLog(markers, own);
     await new Promise<void>((resolve, reject) => {
       log.server.once('error', reject);
       log.server.listen(0, '127.0.0.1', resolve);
@@ -325,6 +338,7 @@ export class NetworkLog {
   /** Check 1: why a request is none of those that the site makes. */
   private refused(request: SentRequest): Problem[] {
     if (request.seenBy === 'policy') return [{ check: 'allow-list', seenBy: 'policy', what: `${describe(request)}: the site's policy stopped it` }];
+    if (request.seenBy === 'proxy' && request.method === 'CONNECT' && this.own.includes(request.url)) return [];
     const reasons: string[] = [];
     const site = isSite(request.url);
     if (site) {

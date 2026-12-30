@@ -8,6 +8,7 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { COUNTS, stubCountsSite } from './support/counts-site';
 import { REPOSITORY } from './support/harness-server';
+import { tabBack } from './support/keyboard';
 import { described, openFiles, openParameters, openSearch, paste, pickRun, program, result, settled, submit, task, waitStatus } from './support/search';
 import { test } from './support/test';
 
@@ -338,7 +339,7 @@ test('Edit Search gives a FASTA run back to the form, with the inputs that the f
   await page.getByTestId('results-edit-search').click();
   await asks(page, 'Replace the query with that of Run 1?', 'The query (1 pasted sequence) in the form has not been searched. This cannot be undone.');
   // "Replace" is before "Cancel".
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   await expect(page.getByTestId('replace-input-confirm')).toBeFocused();
   await page.keyboard.press('Enter');
   await searchShown(page);

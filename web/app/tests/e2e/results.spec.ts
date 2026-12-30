@@ -633,8 +633,9 @@ async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key:
       }
       const headBox = head.getBoundingClientRect();
       if (inView && outside(headBox)) cut.push(`${col}: the header ends at ${px(headBox.right)}, the box at ${px(right)}`);
-      // The header's words, in order, each with the top of its line.
-      const lines: { word: string; top: number }[] = [];
+      // The header's words, in order, each with its place on the page. The sort mark may come from another font than the
+      // words, whose letters are higher or lower (Firefox on Windows): it is on the line of a word whose height holds its middle.
+      const lines: { word: string; top: number; bottom: number }[] = [];
       const walker = document.createTreeWalker(head, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
         for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
@@ -644,11 +645,15 @@ async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key:
           const tops = new Set(rects.map((rect) => Math.round(rect.top)));
           const end = inView ? Math.min(headBox.right, right) : headBox.right;
           if (tops.size !== 1 || rects.some((rect) => rect.left < headBox.left - 0.5 || rect.right > end + 0.5)) cut.push(`${col}: the header's "${word[0]}" is not whole`);
-          lines.push({ word: word[0], top: Math.round(rects[0]?.top ?? NaN) });
+          lines.push({ word: word[0], top: rects[0]?.top ?? NaN, bottom: rects[0]?.bottom ?? NaN });
         }
       }
       const mark = lines.findIndex(({ word }) => word === '▲' || word === '▼');
-      if (mark > 0 && lines[mark]!.top !== lines[mark - 1]!.top) cut.push(`${col}: the sort mark is not on the line of "${lines[mark - 1]!.word}"`);
+      if (mark > 0) {
+        const middle = (lines[mark]!.top + lines[mark]!.bottom) / 2;
+        const { word, top, bottom } = lines[mark - 1]!;
+        if (!(middle > top && middle < bottom)) cut.push(`${col}: the sort mark (middle ${px(middle)}) is not on the line of "${word}" (${px(top)} to ${px(bottom)})`);
+      }
       if (!inView) continue;
       for (const row of rows) {
         const cellBox = row.querySelector<HTMLElement>(`[data-field="${col}"]`)!.getBoundingClientRect();
@@ -1949,8 +1954,8 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   await expect(section).toHaveAttribute('data-state', 'failed');
   // Reached with the keyboard: Firefox shows the keyboard's ring on the label only after the focus moved by a key.
   await section.getByTestId('range-retry').focus();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
+  await tabBack(page);
+  await tabForward(page);
   await expect(section.getByTestId('range-retry')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(section).toHaveAttribute('data-state', 'ready');
@@ -1959,14 +1964,14 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   const label = second.getByTestId('range-label');
   const ring = (held: HTMLElement) => `${getComputedStyle(held).outlineStyle} ${getComputedStyle(held).outlineOffset}`;
   expect.soft(await label.evaluate(ring), 'the ring of the label that holds the focus').toBe('auto 2px');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   // The second Range is the last: its Next Match is disabled.
   expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toBe('range-previous@2');
   await expect.soft(label, 'the label once the focus moved on').not.toHaveAttribute('tabindex');
   const box = (await label.boundingBox())!;
   await page.mouse.click(box.x + 20, box.y + box.height / 2);
   expect.soft(await focusedInRange(page), 'the label clicked').toBe('BODY@');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   // The first Range's Next Match: its Previous and First Match are disabled.
   expect.soft(await focusedInRange(page), 'Shift+Tab after the label clicked').toBe('range-next@1');
 });
@@ -2288,7 +2293,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(rangeBlocks(page)).toHaveCount(total);
   await expect(later).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show later pressed, the last Range brought').toBe(`range-label@${shown + 1}`);
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect.soft(await focusedInRange(page), 'Tab after Show later left').toBe(`range-next@${shown + 1}`);
 
   // The second subject, and its last Range chosen in the HSP table: the window moves to it. Show earlier, with Space, until
@@ -2313,7 +2318,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', '1');
   await expect(earlier).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show earlier pressed, the first Range brought').toBe('range-label@1');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
 });
 
@@ -2426,10 +2431,10 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
       samePlace(await topIn(earlier), top, `Show earlier pressed ${press}: the button`);
       if (press === 1) {
         const scroll = await scrollOf(page);
-        await page.keyboard.press('Tab');
+        await tabForward(page);
         expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toBe(`range-next@${start + 1}`);
         samePlace(await scrollOf(page), scroll, 'Tab after Show earlier pressed: the page');
-        await page.keyboard.press('Shift+Tab');
+        await tabBack(page);
         expect(await focusedInRange(page)).toBe('alignments-show-earlier@');
       }
     }
@@ -2439,7 +2444,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     const label = await topIn(rangeBlocks(page).first().getByTestId('range-label'));
     expect.soft(Math.abs(label - top), `the first Range's label (${label}) where the button was (${top})`).toBeLessThanOrEqual(tall);
     const scroll = await scrollOf(page);
-    await page.keyboard.press('Tab');
+    await tabForward(page);
     expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
     samePlace(await scrollOf(page), scroll, 'Tab after Show earlier left: the page');
   });

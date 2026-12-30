@@ -751,7 +751,9 @@ class Search:
         """The search as an iterator of `Batch`, one of NCBI's query batches at a time;
         `phi_pattern` and `subject_rows` as `run`'s. A failure of the inputs or of the search's
         start raises `LosatError` here (a start's with the messages it wrote in
-        `diagnostics_bytes`), one of a batch from the step that meets it (`Batches`)."""
+        `diagnostics_bytes`), one of a batch from the step that meets it (`Batches`).
+        An `out_ascii_pssm` file that cannot be written does not stop the search: the step after
+        the last batch raises its error."""
         return Batches(
             _pylosat.Batches(
                 self._program,

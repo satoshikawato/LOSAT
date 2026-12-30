@@ -8905,8 +8905,8 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
 // (`joins_in_hit`); copies are the pairs of them that are one Bioseq for its scope.
 /// Whether `later`, which follows `earlier` in a hit list, is a copy of `earlier`'s record: their
 /// Seq-align ids match (`joined_in_reports`) and they have the same definition lines but for
-/// their taxids, so the reports show them as one Bioseq (`rank_own_bioseq_in_hit`; the tabular
-/// coverage's copies, `rank_joins_as_copy`). NCBI shows that hit
+/// their taxids, so the reports show them as one Bioseq (`rank_own_bioseq_in_hit`). The tabular
+/// coverage compares the ids' FASTA strings instead (`tabular::subject_coverage`). NCBI shows that hit
 /// with the names of the copy its lookup gives first, and each alignment with the letters of the
 /// copy its scope holds for the Seq-align id; the reports that read the Bioseq refuse either
 /// subject where another sequence holding its Seq-align id is not shown as it (`fetched`: other

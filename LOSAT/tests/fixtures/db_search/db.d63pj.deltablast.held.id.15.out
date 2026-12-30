@@ -1,0 +1,92 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/d63pj/held/p"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 0.001,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "V00001.1",
+              "query_title": "one",
+              "query_len": 400,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|V00001.1|",
+                      "accession": "V00001",
+                      "title": "one"
+                    }
+                  ],
+                  "len": 250,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 197.949,
+                      "score": 502,
+                      "evalue": 1.7787e-65,
+                      "identity": 5,
+                      "positive": 15,
+                      "query_from": 88,
+                      "query_to": 199,
+                      "hit_from": 3,
+                      "hit_to": 114,
+                      "align_len": 112,
+                      "gaps": 0,
+                      "qseq": "KMFALTLVNHHLMEDGVSFAHDYCHSEMPSLMSLGQTKPRQNMVMPEDWDPYEDKSFGDMGPNVENMHLAEFEFVSGFWWEFHKLFYDFDTMLSCEDGGWRWHHTALSVCCC",
+                      "hseq": "CRNADNNKEPSYTKAMTGAFAHDILLTHYVINQMFFRYTYCFMFCIGYMPDHEHDACGTWMSWQDGKRSHQNFAQYTKDVSSMMKKMFALTLVNHHLMEDGVSFAHDYCHSE",
+                      "midline": "   A         +                +  +        M        +E  + G      +     +                   T+++                  "
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 187.163,
+                      "score": 474,
+                      "evalue": 2.30225e-61,
+                      "identity": 4,
+                      "positive": 21,
+                      "query_from": 1,
+                      "query_to": 106,
+                      "hit_from": 11,
+                      "hit_to": 116,
+                      "align_len": 106,
+                      "gaps": 0,
+                      "qseq": "PCCRNADNNKEPSYTKAMTGAFAHDILLTHYVINQMFFRYTYCFMFCIGYMPDHEHDACGTWMSWQDGKRSHQNFAQYTKDVSSMMKKMFALTLVNHHLMEDGVSF",
+                      "hseq": "EPSYTKAMTGAFAHDILLTHYVINQMFFRYTYCFMFCIGYMPDHEHDACGTWMSWQDGKRSHQNFAQYTKDVSSMMKKMFALTLVNHHLMEDGVSFAHDYCHSEMP",
+                      "midline": "            ++   +T    + +   +         Y                D   +  ++    +   +  +    ++ +   +    +   H        "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 505,
+                "hsp_len": 32,
+                "eff_space": 162288,
+                "kappa": 0.0436114621483392,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

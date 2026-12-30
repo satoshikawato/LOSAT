@@ -176,7 +176,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
         .is_err());
 }
 
-// Line WQA, D63-presort-join (NCBI's rows `db.d63pj.psiblast2.*.msa.*`): the `Hit` of
+// Line WQA, D63-presort-join (as NCBI's rows `db.d63pj.psiblast.dual.*`): the `Hit` of
 // `pdb|1ABC|` shows the HSPs of `pdb|1ABC|A`, a record of its own whose lookup throws. NCBI's
 // `try` of each HSP gets its own Seq-align's Bioseq: the first record's HSP is written whole and
 // the joined one's as the `catch` writes it, in the call's own report and, the same bytes, in the

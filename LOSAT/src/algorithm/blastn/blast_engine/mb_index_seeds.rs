@@ -35,7 +35,10 @@
 //! volume with no searched sequence is not read. A later search of an old-style index of fewer
 //! sequences than the database ends in the same way (`null_results`). NCBI's result at one thread
 //! is LOSAT's at any `-num_threads`, but where a negative length stops the scan of several threads
-//! before that sequence: nothing throws then, as in NCBI ([`IndexSeeds::stopped_at`]).
+//! before that sequence: nothing throws then, as in NCBI ([`IndexSeeds::stopped_at`]). Where the
+//! negative length is that sequence's own (or an excluded one's right before it), several threads of
+//! NCBI's write their rows without the error; LOSAT ends with it, as no block from there on is
+//! listed (`database::BlockCut`).
 
 use std::sync::{Mutex, OnceLock};
 
@@ -816,7 +819,8 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
 ) -> Vec<PrelimHit> {
     subject_scratch.prelim_hits.clear();
     subject_scratch.ungapped_hits.clear();
-    let s_seq_packed = &subject.x_prelim_subject.packed_full()[chunk.offset / COMPRESSION_RATIO..];
+    // The index's seeds and their extensions read only letters below the chunk's length.
+    let s_seq_packed = subject.chunk_packed(chunk);
     let found = match subject.hard_index {
         // A hard chunk is scanned from its residual (`next_hard_chunk`).
         Some(placed) => {
@@ -854,7 +858,7 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
     }
     // NCBI's indexed word finder does not count the hits it saves (no
     // `Blast_UngappedStatsUpdate`).
-    chunk_hsp_list::<UNGAPPED>(
+    let hits = chunk_hsp_list::<UNGAPPED>(
         scan.batch,
         subject,
         chunk,
@@ -863,7 +867,11 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
         subject_scratch,
         reuse_prelim_hits,
         false,
-    )
+    );
+    // No NCBI counterpart: on a worker's table the gapped extensions above are not in the counts of
+    // the next chunk that the worker scans, which a search again takes back (`diag_spec.rs`).
+    subject_scratch.diag_hash.drop_counts();
+    hits
 }
 
 #[cfg(test)]

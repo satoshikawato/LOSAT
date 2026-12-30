@@ -754,6 +754,15 @@ fn open_errors_are_ncbis_database_errors_or_losats_refusals() {
     );
 }
 
+/// A subject's whole stored bytes, as the preliminary stage reads them (`SubjectPacked::whole`).
+fn whole_packed(subject: &BlastnSubjectRef<'_>) -> Vec<u8> {
+    subject
+        .packed
+        .whole(&mut None)
+        .expect("the subject's stored bytes")
+        .to_vec()
+}
+
 /// A kernel that records what it is given and keeps every third sequence.
 fn recording_kernel(
     seen: &std::sync::Mutex<Vec<(u32, usize, Vec<u8>)>>,
@@ -763,7 +772,7 @@ fn recording_kernel(
         assert!(subject.letters.is_none() && subject.blastna.is_none());
         seen.lock()
             .unwrap()
-            .push((ordinal, subject.length, subject.packed.to_vec()));
+            .push((ordinal, subject.length, whole_packed(&subject)));
         (ordinal % 3 == 0).then_some(ordinal)
     }
 }
@@ -780,9 +789,9 @@ fn run_blocks(
             database,
             pool,
             threads > 1,
-            block_bytes,
+            BlockCut::all(block_bytes),
             2,
-            &|| 0u32,
+            &|_| 0u32,
             &recording_kernel(&seen),
             &mut |ordinal, kept| {
                 assert_eq!(ordinal, kept);
@@ -877,7 +886,8 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     }
                     let blastna = subject.blastna.expect("the traceback's letters");
                     assert_eq!(blastna.len(), subject.length);
-                    assert_eq!(subject.packed.len(), subject.length / 4 + 1);
+                    // The traceback is given no packed bytes (`x_listed_subject`).
+                    assert_eq!(subject.packed.stored_len(), 0);
                     let letters: String = blastna
                         .iter()
                         .map(|&code| BLASTNA_TO_IUPACNA[usize::from(code)] as char)
@@ -1742,8 +1752,9 @@ fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
     assert!(compared >= 20, "{compared} forms opened");
 }
 
-/// `first_read_error` gives the read error of a sequence before `end` alone, though one block
-/// holds the whole database: here sequence 8 ends past the sequence file.
+/// A search that ends at the ordinal id `end` (`BlockCut::end`) returns the read error of a
+/// sequence before `end` alone, though one block holds the whole database: here sequence 8 ends
+/// past the sequence file.
 #[test]
 fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
     let dir = temp_dir("first-read-error");
@@ -1762,14 +1773,43 @@ fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
         &ApplicationSettings::default(),
     )
     .unwrap();
-    let error = |end: u32| first_read_error(&database, end).map(|error| format!("{error:#}"));
-    assert_eq!(error(0), None);
-    assert_eq!(error(8), None);
-    let first = error(u32::MAX);
-    assert!(first.is_some());
-    assert_eq!(error(9), first);
+    let search = |database: &BlastnDatabase, threads: usize, end: u32| {
+        let mut merged = Vec::new();
+        let searched = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+            Ok(search_blocks(
+                database,
+                end,
+                pool,
+                threads > 1,
+                &|_| (),
+                &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| Some(ordinal),
+                &mut |ordinal, _: u32| merged.push(ordinal),
+            ))
+        })
+        .unwrap();
+        (searched.map_err(|error| format!("{error:#}")), merged)
+    };
     let whole = open("nucl_v4");
-    assert!(first_read_error(&whole, u32::MAX).is_none());
+    let threads: &[usize] = if cfg!(feature = "parallel") {
+        &[1, 4]
+    } else {
+        &[1]
+    };
+    for &threads in threads {
+        for end in [0, 1, 8] {
+            let before = (Ok(ScanEnd::default()), (0..end).collect::<Vec<_>>());
+            assert_eq!(search(&database, threads, end), before, "{threads} {end}");
+            assert_eq!(search(&whole, threads, end), before, "{threads} {end}");
+        }
+        let first = search(&database, threads, u32::MAX).0;
+        assert!(first.is_err(), "{threads}");
+        assert_eq!(search(&database, threads, 9).0, first, "{threads}");
+        assert_eq!(
+            search(&whole, threads, u32::MAX).0,
+            Ok(ScanEnd::default()),
+            "{threads}"
+        );
+    }
 }
 
 // Line RG-XT item X7-2h-U12 (U10G's KNOWN 1 in BLASTN, row `db.runend.bn.src.0`): what NCBI's run

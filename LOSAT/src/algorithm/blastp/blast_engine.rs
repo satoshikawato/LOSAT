@@ -5594,7 +5594,7 @@ fn open_search_database(
             // rpsblast: its search units read the statistics where the formatter reads the
             // database (`rps_hooks::with_units`, `make_formatter`).
             let database = if rps {
-                rps_hooks::with_units(resolved, database)
+                rps_hooks::with_units(resolved, database, settings)
             } else {
                 database
             };
@@ -8100,6 +8100,7 @@ fn make_formatter(
     // item D35-RPSOID0).
     if let Some(database) = database {
         database.read_at_formatter()?;
+        rps_hooks::take_scoring(args, database);
         // rpsblast: what the application and each batch's RPS set-up set in the options handle,
         // which the requests of the archive and of the search strategy hold (written batch by
         // batch, after this point): the database's length is its search units'.
@@ -17221,7 +17222,7 @@ fn report_call(
 
 /// NCBI's error of a query batch whose score block cannot load an unknown `-matrix` name
 /// (`blastx::query_setup::unknown_matrix_message`), or the empty matrix name of an RPS database's
-/// `.aux` (`rps_hooks::rps_search`, `RpsVolumeError::NoMatrix`: rpsblast's batch and deltablast's
+/// `.aux` (`rps_hooks::rps_search`, `RpsVolumeError::ScoreBlock`: rpsblast's batch and deltablast's
 /// domain search): the error of each query, then the messages of
 /// its reader, as NCBI's `TSearchMessages::ToString` writes them: the O warning of a protein
 /// query and `Sequence contains no data` of a record without letters (`query_messages`), or the
@@ -17235,8 +17236,22 @@ fn unknown_matrix_message(
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     start: usize,
 ) -> String {
+    let errors = [crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX.to_vec()];
+    String::from_utf8(score_block_message(&errors, records, scopes, start))
+        .expect("messages of text are text")
+}
+
+/// `unknown_matrix_message` for a score block that posts `errors` for each query
+/// (`rps_hooks::rps_volume_error`).
+fn score_block_message(
+    errors: &[Vec<u8>],
+    records: &[FastaRecord],
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+    start: usize,
+) -> Vec<u8> {
     use crate::report::query_warnings::{messages_of, QueryRead};
-    crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
+    crate::algorithm::common::unknown_matrix::score_block_message_of(
+        errors,
         records.iter().enumerate().map(|(query, record)| {
             messages_of(
                 record.seq(),

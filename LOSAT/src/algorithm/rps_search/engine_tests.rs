@@ -1,4 +1,40 @@
+use super::volume_search::VolumeSearch;
 use super::*;
+use crate::algorithm::rps_search::volumes::ProfileLetters;
+use crate::seqdb::rps::RpsVolumeFiles;
+
+impl RpsRun<'_> {
+    /// The run's results on one volume alone, its units shared by the threads of `pool`.
+    fn search_volume(
+        &self,
+        files: &RpsVolumeFiles,
+        letters: &ProfileLetters<'_>,
+        pool: &crate::utils::threading::SearchPool<'_>,
+        workers: &RpsWorkers,
+    ) -> RpsVolumeResults {
+        let search = match self.set_up_volume(files) {
+            Ok(search) => search,
+            Err(refusal) => return self.refused_volume(refusal),
+        };
+        let volume = VolumeSearch {
+            run: self,
+            files,
+            letters,
+            search: &search,
+        };
+        let work = || {
+            workers.with(|scratch| {
+                while let Some(unit) = search.take_unit() {
+                    volume.run_unit(scratch, unit);
+                }
+            })
+        };
+        pool.install(|| {
+            rayon::scope(|scope| (0..pool.threads()).for_each(|_| scope.spawn(|_| work())))
+        });
+        search.take_results(self)
+    }
+}
 
 // C11 6.3.1.4: a double converts to `int` truncated toward zero when the truncated value is
 // representable; otherwise (and for NaN) the behaviour is undefined, which `int4_of` refuses.
@@ -49,7 +85,7 @@ fn x_drop_run<'a>(
 ) -> RpsRun<'a> {
     RpsRun {
         queries: Vec::new(),
-        batches: &[],
+        batches: Vec::new(),
         matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
@@ -58,7 +94,7 @@ fn x_drop_run<'a>(
             alpha: 1.9,
             beta: -30.0,
         },
-        gumbel: Some(gumbel),
+        gumbel: Some(*gumbel),
         cutoff_subject_length: 0,
         eff_lengths: (0, 0),
         evalue: 10.0,
@@ -285,7 +321,7 @@ fn the_sum_statistics_cutoffs_are_per_query_batch() {
         let cutoffs = |batches: &[usize]| {
             RpsRun {
                 queries: queries(),
-                batches,
+                batches: batches.to_vec(),
                 cutoff_subject_length: subject_length,
                 ..x_drop_run(&gumbel, &options, 15.0, 25.0)
             }
@@ -363,7 +399,7 @@ fn the_sum_statistics_cutoffs_of_six_frames_are_by_query_and_frame() {
     let cutoffs = |batches: &[usize], subject_length: i32| {
         RpsRun {
             queries: queries(),
-            batches,
+            batches: batches.to_vec(),
             gumbel: None,
             cutoff_subject_length: subject_length,
             ..x_drop_run(&gumbel, &options, 15.0, 25.0)
@@ -958,7 +994,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         .collect();
     let run = RpsRun {
         queries,
-        batches: &[6],
+        batches: vec![6],
         matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
@@ -967,7 +1003,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
             alpha: 1.9,
             beta: -30.0,
         },
-        gumbel: Some(&gumbel),
+        gumbel: Some(gumbel),
         cutoff_subject_length: 180,
         eff_lengths: (0, 0),
         evalue: 10.0,
@@ -1327,7 +1363,7 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         let base = x_drop_run(&gumbel, options, case.gapped_bits, 25.0);
         let run = RpsRun {
             queries,
-            batches: case.spans,
+            batches: case.spans.to_vec(),
             matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda: case.lambda,
@@ -1513,13 +1549,13 @@ fn the_bit_scores_read_lambda_as_the_first_e_value_at_the_scale_leaves_it() {
         let base = x_drop_run(&gumbel, &options, 15.0, 25.0);
         let run = RpsRun {
             queries: vec![cutoff_query(&letters, 20_000_000)],
-            batches: &[1],
+            batches: vec![1],
             matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda,
                 ..base.gapped
             },
-            gumbel: block,
+            gumbel: block.copied(),
             cbs,
             sbp: (cbs > 0).then_some(&sbp),
             cutoff_subject_length: 180,
@@ -1589,8 +1625,8 @@ fn the_traceback_set_up_reads_the_lambdas_that_the_e_values_left() {
         let valid = || cutoff_query(&letters, 1_000_000);
         let run = RpsRun {
             queries: vec![invalid, valid(), valid(), valid()],
-            batches: &[2, 2],
-            gumbel: block,
+            batches: vec![2, 2],
+            gumbel: block.copied(),
             eff_lengths: db,
             ..x_drop_run(&gumbel, &options, 15.0, last)
         };
@@ -1688,7 +1724,7 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
             queries: [&quiet, &letters, &quiet, &letters]
                 .map(|letters| cutoff_query(letters, 20_000_000))
                 .into(),
-            batches: &[1, 1, 2],
+            batches: vec![1, 1, 2],
             matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda,
@@ -1708,7 +1744,7 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
         );
         let moved_lengths = results.moved_lengths();
         let mut query_of = 0..;
-        (results.batches(run.batches).into_iter())
+        (results.batches(&run.batches).into_iter())
             .map(|batch| match batch {
                 Ok(traced) => traced
                     .iter()

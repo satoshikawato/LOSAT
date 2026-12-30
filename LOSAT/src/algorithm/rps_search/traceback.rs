@@ -50,7 +50,7 @@ pub(crate) struct RpsTraceback<'a> {
     /// The final X-drop at the scale of a batch whose set-up reads the table's Lambda.
     pub(crate) x_drop_final: i32,
     /// The set-ups of the batches that read a moved one (`RpsRun::traceback_set_ups`).
-    pub(crate) set_ups: Vec<MovedSetUp>,
+    pub(crate) set_ups: &'a [MovedSetUp],
     /// The `.aux` matrix (`RpsRun::matrix`).
     pub(crate) matrix: crate::config::ScoringMatrix,
     /// `kbp_gap_std` (the table's values of the `.aux` matrix and gap costs), whose K each list
@@ -298,7 +298,7 @@ impl RpsTraceback<'_> {
 
     /// The final X-drop at the scale of the batch of the query `q_idx`.
     pub(super) fn x_drop_final_of(&self, q_idx: u32) -> i32 {
-        MovedSetUp::of(&self.set_ups, q_idx as usize)
+        MovedSetUp::of(self.set_ups, q_idx as usize)
             .map_or(self.x_drop_final, |set_up| set_up.x_drop_final)
     }
 
@@ -333,7 +333,7 @@ impl RpsTraceback<'_> {
         if let Some(redo) = self.redo.as_ref() {
             // Without the Gumbel block the redo reads context 0's search space (the redo's copy
             // of the query information keeps it, blast_traceback.c:1238-1245).
-            let moved = MovedSetUp::of(&self.set_ups, q_idx as usize);
+            let moved = MovedSetUp::of(self.set_ups, q_idx as usize);
             let statistics = RpsQueryStats {
                 batch_kbp: &query.batch_kbp,
                 stats: match moved.and_then(|set_up| set_up.lengths) {

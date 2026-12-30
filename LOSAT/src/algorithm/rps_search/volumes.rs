@@ -1066,7 +1066,7 @@ impl<'a> ProfileLetters<'a> {
 
 /// The set-up of the volumes of one run: the program of LOSAT's refusals, the matrix and gap
 /// costs of the first volume set up, and the volumes it regrouped.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RpsVolumeSetup {
     program: &'static str,
     first_costs: Option<(String, i32, i32)>,
@@ -1095,7 +1095,7 @@ pub(crate) struct RpsVolumeSetup {
 /// What NCBI's search opens (`CLocalRPSBlast::Run`; deltablast's domain search:
 /// `with_database`), which names a volume in its errors of the volume's files
 /// (`CBlastRPSInfo::x_Init`; `rps::recorded_volume_path`).
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum SearchOpens {
     /// Each volume by its recorded path (rpsblast's and rpstblastn's database of several
     /// volumes; a set-up without a database, `costs`): the `.freq` error names that path
@@ -1186,6 +1186,32 @@ impl RpsVolumeSetup {
         self.check_files(volume, &files)?;
         self.checked.insert(path);
         Ok(Ok(files))
+    }
+
+    /// A set-up for the opening of one volume, whatever volumes open at the same time: this one
+    /// without the first volume's costs, which `admit` compares in the volumes' order.
+    pub(crate) fn for_volume(&self) -> Self {
+        Self {
+            first_costs: None,
+            ..self.clone()
+        }
+    }
+
+    /// Takes over what `opened` (`for_volume`) found in its volume, the next one in the order: the
+    /// refusal of a volume whose matrix or gap costs are not the first volume's, before any other
+    /// refusal of that volume, as `check_files` orders them.
+    pub(crate) fn admit(&mut self, opened: Self) -> Result<()> {
+        if let Some(costs) = opened.first_costs {
+            if self.first_costs.get_or_insert_with(|| costs.clone()) != &costs {
+                bail!(
+                    "a profile database whose volumes differ in the matrix or the gap costs is not supported by LOSAT's {}",
+                    self.program
+                );
+            }
+        }
+        self.regrouped.extend(opened.regrouped);
+        self.checked.extend(opened.checked);
+        Ok(())
     }
 
     /// The matrix and gap costs of the volumes' `.aux` (`search_sets`): those of the first volume

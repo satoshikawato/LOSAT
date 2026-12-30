@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Focused tests for the exact-SHA release-candidate handoff (v0.2.1 on)."""
+"""Focused tests for the exact-SHA release-candidate handoff (v0.3.0 on)."""
 
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def filled_contract(candidate_sha: str, *also: str) -> dict:
     return contract
 
 
-J_RECORD = "docs/evidence/release_v021/J/record.md"
+J_RECORD = "docs/evidence/release_v030/J/record.md"
 
 
 def evidence_files(*commits: str) -> dict[str, str]:
@@ -335,7 +335,7 @@ class ContractTests(unittest.TestCase):
 
     def test_no_set_reads_what_the_contract_calls_unread(self) -> None:
         """The scripts of a set and what they import are none of its unread files. (Which data files a script opens is not
-        seen here: the v0.2.1 plan's review traced D, E and F.)"""
+        seen here: the v0.3.0 plan's review traced D, E and F.)"""
         tools = {
             "A": ["LOSAT/tests/certify_integrated_runtime_v010.py"],
             "B": ["LOSAT/tests/certify_platform_native_v010.py"],
@@ -499,7 +499,7 @@ class LineageTests(unittest.TestCase):
 
     def test_accepts_document_and_tool_changes_after_the_tested_commit(self) -> None:
         self.commit("README.md", "new readme\n")
-        self.commit("docs/release/v0.2.1.md", "record\n")
+        self.commit("docs/release/v0.3.0.md", "record\n")
         for name in raw_contract()["certification_lineage"]["runtime_input_excludes"]:
             if name.endswith(".py") or name.endswith(".md"):
                 self.commit(name, "# tooling only\n")
@@ -577,7 +577,7 @@ class LineageTests(unittest.TestCase):
             ("LOSAT/tests/test_tool.py", "ABDEFJ"),
             ("LOSAT/tests/db_search_manifest/psiblast.tsv", "ABDJ"),
             ("LOSAT/tests/db_search_fixtures.py", "J"),
-            ("docs/release/v0.2.1.md", "ABCDEFGHJ"),
+            ("docs/release/v0.3.0.md", "ABCDEFGHJ"),
             ("docs/manual/src/platforms.md", "ABCDEFGHJ"),
             ("docs/manual/src/refusals.md", "ABDEFJ"),
             ("docs/evidence/losat_web_e1a/baseline/hashes.tsv", "J"),

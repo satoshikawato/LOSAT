@@ -849,7 +849,7 @@ def render_wasi(blocks: list[tuple[dict, str]]) -> list[str]:
 
 # LOSAT/.cargo/config.toml builds losat.exe with `+crt-static`; python/ (the wheel) does not.
 MICROSOFT_C_RUNTIME = [
-    "From v0.2.1 on, losat.exe of the GitHub release holds the parts of Microsoft's C runtime that it uses,",
+    "From v0.3.0 on, losat.exe of the GitHub release holds the parts of Microsoft's C runtime that it uses,",
     "from the static libraries of Visual Studio (libcmt, libvcruntime) and of the Windows SDK (libucrt), so",
     "that it needs no Visual C++ Redistributable. They are Microsoft's, under the license terms of those two",
     "products, and not under LOSAT's license. The Windows wheel of pylosat does not hold them.",
@@ -860,7 +860,7 @@ MICROSOFT_C_RUNTIME = [
 def render_zig(blocks: list[tuple[dict, str]]) -> list[str]:
     meta = next(h for h, _ in blocks if h["kind"] == "meta")
     lines = [
-        f"The Linux wheels of pylosat (`maturin build --zig`) and, from v0.2.1 on, the Linux archives of the",
+        f"The Linux wheels of pylosat (`maturin build --zig`) and, from v0.3.0 on, the Linux archives of the",
         f"GitHub release (`cargo zigbuild`) are linked by zig {meta['version']}, so that they run on glibc 2.17 and",
         "later. zig links in LLVM's libunwind, and can link functions of its own",
         "compiler_rt. It also compiles glibc's small static parts (stat64, fstat64, lstat64, atexit and",

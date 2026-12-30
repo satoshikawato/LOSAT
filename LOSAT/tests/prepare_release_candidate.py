@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Assemble and verify the artifacts of a LOSAT release candidate (v0.2.1 on), each for one exact commit.
+"""Assemble and verify the artifacts of a LOSAT release candidate (v0.3.0 on), each for one exact commit.
 
 The release is the version in `LOSAT/Cargo.toml`; its contract is `docs/release/v<version>_rc_contract.json`
-(schema 3).  Three commits matter (RELEASE.md, "Release source"; docs/release/v0.2.1_certification_plan.md):
+(schema 3).  Three commits matter (RELEASE.md, "Release source"; docs/release/v0.3.0_certification_plan.md):
 
 - C, the tested commit of `dev` that the contract names;
 - R, the head of `main` to release: C plus commits that change no runtime input;

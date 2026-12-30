@@ -1,7 +1,7 @@
 # Release Procedure
 
-> **The next release (v0.2.1 on) starts at the [release checklist](#release-checklist)**; its
-> tests are in the [v0.2.1 release test plan](docs/release/v0.2.1_certification_plan.md). The
+> **The next release (v0.3.0 on) starts at the [release checklist](#release-checklist)**; its
+> tests are in the [v0.3.0 release test plan](docs/release/v0.3.0_certification_plan.md). The
 > scope, platforms and order of v0.2.0 are in [docs/release/v0.2.0.md](docs/release/v0.2.0.md) and
 > the [v0.2.0 release test plan](docs/release/v0.2.0_certification_plan.md). The v0.1.0 gate and
 > tag instructions below are a historical reference only.
@@ -26,7 +26,7 @@ write the release's summary above that line, and commit the changes.
 
 ## Release checklist
 
-For every release from v0.2.1 on. The release's own test plan says which checks its candidate needs;
+For every release from v0.3.0 on. The release's own test plan says which checks its candidate needs;
 these are the steps around them.
 
 1. In `dev`, before the promotion: the new version in the files that carry it (the table's rows
@@ -71,7 +71,7 @@ these are the steps around them.
    not, the session tells the maintainer before the next upload of step 6, with the outputs that the
    job's log names. Otherwise step 6 does not wait for this run. The rows `bioconda:` and `crates:`
    still show the version before this one, with a warning; the first weekly run after those channels
-   have this version checks their new files. Until then the macOS job fails for v0.2.1, in its rows
+   have this version checks their new files. Until then the macOS job fails for v0.3.0, in its rows
    `bioconda:osx-arm64` and `bioconda:osx-64` alone, with `2 failures` each (the output
    `score.blastp.mat.chain.BLOSUM62.6` at 1 and 4 threads): v0.2.0 has frozen files whose names
    differ only in the case of letters, which macOS cannot keep apart.
@@ -100,7 +100,7 @@ Dates are the maintainer's, in Japan time.
 
 ## v0.2.0
 
-The [v0.2.0 release record](docs/release/v0.2.0.md) holds the scope, the platform status and the items still open. The [release test plan](docs/release/v0.2.0_certification_plan.md) lists the runs on the candidate commit and their order (section 7); v0.2.0 has its own contract (`docs/release/v0.2.0_rc_contract.json`), assembler (`LOSAT/tests/prepare_release_candidate_v020.py`) and workflow (`.github/workflows/release-readiness-v020.yml`); the last two are at the tag `v0.2.0`, and version-neutral ones took their place for v0.2.1. The v0.1.0 workflow and exact-SHA contract below are historical and must not be presented as a v0.2.0 artifact handoff.
+The [v0.2.0 release record](docs/release/v0.2.0.md) holds the scope, the platform status and the items still open. The [release test plan](docs/release/v0.2.0_certification_plan.md) lists the runs on the candidate commit and their order (section 7); v0.2.0 has its own contract (`docs/release/v0.2.0_rc_contract.json`), assembler (`LOSAT/tests/prepare_release_candidate_v020.py`) and workflow (`.github/workflows/release-readiness-v020.yml`); the last two are at the tag `v0.2.0`, and version-neutral ones took their place for v0.3.0. The v0.1.0 workflow and exact-SHA contract below are historical and must not be presented as a v0.2.0 artifact handoff.
 
 ## v0.1.0 Release Candidate Gate
 
@@ -204,7 +204,7 @@ review. Do not edit an artifact or checksum after the workflow creates it.
 
 ## Release source
 
-From v0.2.1 on, a release's tag is on a commit that `scripts/release_source.py` makes: a child of the
+From v0.3.0 on, a release's tag is on a commit that `scripts/release_source.py` makes: a child of the
 commit of `main` that is released, without the development comments of the packages' Rust source
 (`SOURCE_DIRS` in the script) and with nothing else changed (the maintainer's decision of 2026-12-26,
 `docs/decisions/OWNER_DECISIONS.d/2412.md`). The binaries, the wheels, the crate on crates.io and

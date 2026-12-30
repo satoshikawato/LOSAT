@@ -1,8 +1,8 @@
 {
   "schema_version": 3,
-  "release": "v0.2.1",
+  "release": "v0.3.0",
   "package_name": "losat",
-  "package_version": "0.2.1",
+  "package_version": "0.3.0",
   "cert_toolchain": {
     "rust": "1.92.0",
     "cargo": "1.92.0",
@@ -26,7 +26,7 @@
   },
   "certification_lineage": {
     "candidate_sha": "",
-    "candidate_sha_note": "C, the tested commit of dev (docs/release/v0.2.1_certification_plan.md). Each set names the commit it ran on: C, or an ancestor of C from which nothing that the set reads has changed up to C.",
+    "candidate_sha_note": "C, the tested commit of dev (docs/release/v0.3.0_certification_plan.md). Each set names the commit it ran on: C, or an ancestor of C from which nothing that the set reads has changed up to C.",
     "runtime_input_note": "Every file of the repository is a runtime input, except runtime_input_excludes: documents, the release's own tools, what no set of tests reads, and the npm, Cargo and pip files of LOSAT Web, pylosat and the fuzz targets that an advisory fix changes, with the generated THIRD_PARTY_LICENSES (of these, the release's eight files hold that list alone; ci.yml compares it with the lock files). The Rust tests read three excluded folders for one check of names: scripts, tests and .github (no_test_script_or_workflow_sets_a_name; .github also holds nextest.toml); ci.yml runs every Rust test on a pull request that changes them, also into main. runtime_input_documents are the documents in an excluded folder that cargo test reads. A run's own workflow file counts for its set too.",
     "runtime_input_paths": [
       "."
@@ -63,7 +63,7 @@
       "docs/cli_v2_migration.md",
       "docs/decisions",
       "docs/evidence/release_v020",
-      "docs/evidence/release_v021",
+      "docs/evidence/release_v030",
       "docs/losat_library_surface_plan.md",
       "docs/losat_web_gui_plan.md",
       "docs/losat_web_gui_sessions",
@@ -289,24 +289,24 @@
         "tool": "LOSAT/tests/certify_integrated_runtime_v010.py",
         "commit": null,
         "evidence_sha256": null,
-        "evidence_manifest": "docs/evidence/release_v021/A/MANIFEST.tsv",
-        "commit_file": "docs/evidence/release_v021/A/summary.json"
+        "evidence_manifest": "docs/evidence/release_v030/A/MANIFEST.tsv",
+        "commit_file": "docs/evidence/release_v030/A/summary.json"
       },
       "D": {
         "name": "oracle_rerun_subject",
         "tool": "docs/evidence/losat_web_e2a/run_oracle.py + check_losat.py",
         "commit": null,
         "evidence_sha256": null,
-        "evidence_manifest": "docs/evidence/release_v021/D/MANIFEST.tsv",
-        "commit_file": "docs/evidence/release_v021/D/README.md"
+        "evidence_manifest": "docs/evidence/release_v030/D/MANIFEST.tsv",
+        "commit_file": "docs/evidence/release_v030/D/README.md"
       },
       "E": {
         "name": "oracle_rerun_db",
         "tool": "LOSAT/tests/db_search_fixtures.py freeze + check",
         "commit": null,
         "evidence_sha256": null,
-        "evidence_manifest": "docs/evidence/release_v021/E/MANIFEST.tsv",
-        "commit_file": "docs/evidence/release_v021/E/README.md"
+        "evidence_manifest": "docs/evidence/release_v030/E/MANIFEST.tsv",
+        "commit_file": "docs/evidence/release_v030/E/README.md"
       }
     },
     "ws_evidence": {
@@ -538,7 +538,7 @@
       "runner": "ubuntu-24.04",
       "binary_name": "losat",
       "archive_format": "tar.gz",
-      "filename": "LOSAT-0.2.1-x86_64-unknown-linux-gnu.tar.gz",
+      "filename": "LOSAT-0.3.0-x86_64-unknown-linux-gnu.tar.gz",
       "features": "default",
       "build_command": "CARGO_PROFILE_RELEASE_STRIP=none cargo zigbuild --release --bin losat --locked --target x86_64-unknown-linux-gnu.2.17",
       "build_tools": {
@@ -553,7 +553,7 @@
       "runner": "ubuntu-24.04-arm",
       "binary_name": "losat",
       "archive_format": "tar.gz",
-      "filename": "LOSAT-0.2.1-aarch64-unknown-linux-gnu.tar.gz",
+      "filename": "LOSAT-0.3.0-aarch64-unknown-linux-gnu.tar.gz",
       "features": "default",
       "build_command": "CARGO_PROFILE_RELEASE_STRIP=none cargo zigbuild --release --bin losat --locked --target aarch64-unknown-linux-gnu.2.17",
       "build_tools": {
@@ -568,7 +568,7 @@
       "runner": "windows-2025",
       "binary_name": "losat.exe",
       "archive_format": "zip",
-      "filename": "LOSAT-0.2.1-x86_64-pc-windows-msvc.zip",
+      "filename": "LOSAT-0.3.0-x86_64-pc-windows-msvc.zip",
       "features": "default",
       "build_command": "cargo build --release --bin losat --locked"
     },
@@ -578,7 +578,7 @@
       "runner": "macos-15",
       "binary_name": "losat",
       "archive_format": "tar.gz",
-      "filename": "LOSAT-0.2.1-aarch64-apple-darwin.tar.gz",
+      "filename": "LOSAT-0.3.0-aarch64-apple-darwin.tar.gz",
       "features": "default",
       "build_command": "cargo build --release --bin losat --locked"
     },
@@ -588,7 +588,7 @@
       "runner": "macos-15-intel",
       "binary_name": "losat",
       "archive_format": "tar.gz",
-      "filename": "LOSAT-0.2.1-x86_64-apple-darwin.tar.gz",
+      "filename": "LOSAT-0.3.0-x86_64-apple-darwin.tar.gz",
       "features": "default",
       "build_command": "cargo build --release --bin losat --locked"
     },
@@ -598,7 +598,7 @@
       "runner": "ubuntu-24.04",
       "binary_name": "losat.wasm",
       "archive_format": "tar.gz",
-      "filename": "LOSAT-0.2.1-wasm32-wasip1.tar.gz",
+      "filename": "LOSAT-0.3.0-wasm32-wasip1.tar.gz",
       "features": "no-default-features,no-web-abi-v1",
       "build_command": "cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1 --locked",
       "runner_script": "LOSAT/tests/run_losat_wasi.js"
@@ -609,7 +609,7 @@
       "runner": "ubuntu-24.04",
       "binary_name": "losat.wasm",
       "archive_format": "tar.gz",
-      "filename": "LOSAT-0.2.1-wasm32-wasip1-threads.tar.gz",
+      "filename": "LOSAT-0.3.0-wasm32-wasip1-threads.tar.gz",
       "features": "wasm-threads,no-web-abi-v1",
       "build_command": "cargo build --release --bin losat --target wasm32-wasip1-threads --features wasm-threads,no-web-abi-v1 --locked",
       "runner_script": "LOSAT/tests/run_losat_wasi_threads.js"
@@ -620,7 +620,7 @@
       "runner": "ubuntu-24.04",
       "binary_name": null,
       "archive_format": "crate",
-      "filename": "losat-0.2.1.crate",
+      "filename": "losat-0.3.0.crate",
       "features": "default",
       "build_command": "cargo package --locked"
     }

@@ -1,6 +1,6 @@
 name: Release candidate
 
-# The files of a release (v0.2.1 on; set I of docs/release/v<version>_certification_plan.md): the eight
+# The files of a release (v0.3.0 on; set I of docs/release/v<version>_certification_plan.md): the eight
 # artifacts of docs/release/v<version>_rc_contract.json (five native targets, serial and threaded Wasm, the
 # crate), built from the release source S and packed, extracted and smoked by
 # LOSAT/tests/prepare_release_candidate.py; then downloaded on a fresh runner and checked again

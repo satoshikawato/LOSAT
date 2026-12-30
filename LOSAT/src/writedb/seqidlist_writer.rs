@@ -26,8 +26,14 @@ pub(crate) enum SeqidlistError {
 }
 
 /// What the list says of the database `db` whose volume paths are `volumes` (`GetVolumeLength`,
-/// the base names of `FindVolumePaths` with true joined by spaces, `GetDate`).
-fn database_info(db: &SeqDb, volumes: &[Vec<u8>], info: &mut SeqidListInfo) {
+/// the base names of `FindVolumePaths` with true joined by spaces, `GetDate`, whose exception
+/// ends the run before the ids are read).
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/seqidlist_writer.cpp:85-103
+fn database_info(
+    db: &SeqDb,
+    volumes: &[Vec<u8>],
+    info: &mut SeqidListInfo,
+) -> Result<(), SeqDbError> {
     info.db_vol_length = db
         .volumes()
         .iter()
@@ -38,7 +44,8 @@ fn database_info(db: &SeqDb, volumes: &[Vec<u8>], info: &mut SeqidListInfo) {
         .map(|volume| path_base_name(volume))
         .collect();
     info.db_vol_names = names.join(b" ".as_slice());
-    info.db_create_date = db.date().as_bytes().to_vec();
+    info.db_create_date = db.date().map_err(SeqDbError::Ncbi)?.to_vec();
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/seqidlist_writer.cpp:67-187
@@ -65,7 +72,7 @@ pub(crate) fn seqidlist_bytes(
                 b"Seqidlist requires v5 database ".to_vec(),
             ));
         }
-        database_info(db, volumes, &mut info);
+        database_info(db, volumes, &mut info).map_err(SeqidlistError::Reader)?;
     }
     let mut ids = seqidlist::process_for_v5(idlist, &mut |_| {}).map_err(|invalid| {
         SeqidlistError::InvalidId {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::algorithm::tblastx::blast_aascan::{s_blast_aa_scan_subject, XNoBase};
 use crate::algorithm::tblastx::lookup::build_ncbi_lookup;
 use crate::algorithm::tblastx::translation::{generate_frames, QueryFrame};
 use crate::config::ScoringMatrix;
@@ -27,13 +28,16 @@ impl XorShift {
     }
 }
 
+/// One scan call: (pairs, array_size, s_range) -> hits.
+type ScanCall<'a> = dyn FnMut(&mut [BlastOffsetPair], i32, &mut [i32; 3]) -> i32 + 'a;
+
 // The calls of the reference loop (aa_ungapped.c:500-516) for one subject: (offset pairs,
 // s_range) after each call of `scan` (pairs, array_size, s_range -> hits).
 fn calls(
     word_length: i32,
     seq_ranges: &[(i32, i32)],
     array_size: usize,
-    scan: &mut dyn FnMut(&mut [BlastOffsetPair], i32, &mut [i32; 3]) -> i32,
+    scan: &mut ScanCall<'_>,
 ) -> Vec<(Vec<(u32, u32)>, [i32; 3])> {
     let slack = X_SCAN_BF_SLACK.max(crate::algorithm::tblastx::x_scan_byte::X_SCAN_BYTE_SLACK);
     let mut pairs = vec![BlastOffsetPair::default(); array_size + slack];
@@ -80,9 +84,13 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
         let rank = x_compact(&mut compact);
         assert!(compact.backbone.len() < lookup.backbone.len());
         // LOSAT_X_TBXSCANBYTE: the scan on presence bytes, on any table that `fits`.
-        let presence = crate::algorithm::tblastx::x_scan_byte::x_table_presence(&lookup)
-            .filter(|_| x_tbx_scan_byte().on())
-            .map(|(bytes, _)| bytes);
+        let mode = match x_tbx_scan_byte() {
+            crate::algorithm::tblastx::x_scan_byte::XScanByte::Sparse => {
+                crate::algorithm::tblastx::x_scan_byte::XScanByte::On { avx2: false }
+            }
+            mode => mode,
+        };
+        let presence = crate::algorithm::tblastx::x_scan_byte::x_table_presence(mode, &lookup);
         let longest = lookup.longest_chain.max(1) as usize;
         // A translated frame in ncbistdaa: residues 1..=25 (X = 21, stop = 25 included),
         // sentinel 0 after the last one.
@@ -117,7 +125,7 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                     s_blast_aa_scan_subject(&lookup, &subject, ranges, p, a, r)
                 });
                 let got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                    x_scan_subject_bf(&lookup, &subject, ranges, p, a, r)
+                    x_scan_subject_bf(&lookup, &subject, ranges, p, a, r, XNoBase)
                 });
                 assert_eq!(
                     got, want,
@@ -125,7 +133,7 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                 );
                 if let Some(presence) = &presence {
                     let byte_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                        x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r)
+                        x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r, 0)
                     });
                     assert_eq!(
                         byte_got, want,
@@ -135,19 +143,54 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                 // The compacted table (`x_compact`), with the scan's dispatch and with the
                 // portable rank.
                 let compact_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                    x_scan_subject_compact(&compact, &rank, &subject, ranges, p, a, r)
+                    x_scan_subject_compact(&compact, &rank, &subject, ranges, p, a, r, 0)
                 });
                 assert_eq!(
                     compact_got, want,
                     "compact: case {case} ranges {ranges:?} array_size {array_size}"
                 );
                 let portable_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                    x_scan_subject_compact_in(&compact, &rank, &subject, ranges, p, a, r)
+                    x_scan_subject_compact_in(&compact, &rank, &subject, ranges, p, a, r, 0)
                 });
                 assert_eq!(
                     portable_got, want,
                     "portable rank: case {case} ranges {ranges:?} array_size {array_size}"
                 );
+                // Every form with a base: the pairs of the scan without one, each subject offset plus
+                // the base, and the same `s_range` after every call.
+                for base in [1u32, (1 << 29) - 1 - len as u32, rng.below(1 << 28) as u32] {
+                    let moved: Vec<_> = want
+                        .iter()
+                        .map(|(pairs, r)| {
+                            let pairs = pairs.iter().map(|&(q, s)| (q, s + base)).collect();
+                            (pairs, *r)
+                        })
+                        .collect();
+                    let check = |form: &str, scan: &mut ScanCall<'_>| {
+                        assert_eq!(
+                            calls(wl, ranges, array_size, scan),
+                            moved,
+                            "{form} base {base}: case {case} ranges {ranges:?} array {array_size}"
+                        );
+                    };
+                    check("reference", &mut |p, a, r| {
+                        x_scan_subject(false, &lookup, &subject, ranges, p, a, r, base)
+                    });
+                    check("branch-free", &mut |p, a, r| {
+                        x_scan_subject(true, &lookup, &subject, ranges, p, a, r, base)
+                    });
+                    if let Some(presence) = &presence {
+                        check("byte", &mut |p, a, r| {
+                            x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r, base)
+                        });
+                    }
+                    check("compact", &mut |p, a, r| {
+                        x_scan_subject_compact(&compact, &rank, &subject, ranges, p, a, r, base)
+                    });
+                    check("portable rank", &mut |p, a, r| {
+                        x_scan_subject_compact_in(&compact, &rank, &subject, ranges, p, a, r, base)
+                    });
+                }
                 compared += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
                 stops += want.len().saturating_sub(1);
                 range_stops += want.iter().filter(|(_, r)| r[0] > 0).count();
@@ -209,6 +252,7 @@ fn x_scan_compact_stops_on_a_range_past_the_subject() {
         &mut pairs,
         8,
         &mut range,
+        0,
     );
 }
 
@@ -236,5 +280,6 @@ fn x_scan_bf_refuses_a_compacted_table_in_debug_builds() {
         &mut pairs,
         8,
         &mut [0, 0, 7],
+        XNoBase,
     );
 }

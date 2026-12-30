@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "psort_z2",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "psort_z2",
+  "number-of-letters": 173,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-29T13:48:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49604,
+  "bytes-to-cache": 279,
+  "files": [
+    "psort_z2.pdb",
+    "psort_z2.phr",
+    "psort_z2.pin",
+    "psort_z2.pog",
+    "psort_z2.pos",
+    "psort_z2.pot",
+    "psort_z2.psq",
+    "psort_z2.ptf",
+    "psort_z2.pto"
+  ]
+}

@@ -98,16 +98,11 @@ fn in_place_stats(stderr: &str) -> Option<[u64; 3]> {
     )
 }
 
-/// `[X_STATS] PAIRPAR`: units. At one thread the cost rule sends the fixture pair to the reference
-/// frame loop (`units=0`), at four, eight and sixteen threads it runs its units.
-fn check_path(stderr: &str, threads: u32, what: &str) {
+/// `[X_STATS] PAIRPAR`: the search takes its units (`units>0`) at every thread count.
+fn check_path(stderr: &str, what: &str) {
     let [units] = counters(stderr, "[X_STATS] PAIRPAR ", ["units"])
         .unwrap_or_else(|| panic!("{what}: no [X_STATS] PAIRPAR line:\n{stderr}"));
-    if threads == 1 {
-        assert_eq!(units, 0, "{what}: the frame loop:\n{stderr}");
-    } else {
-        assert!(units > 0, "{what}: the unit path:\n{stderr}");
-    }
+    assert!(units > 0, "{what}: the unit path:\n{stderr}");
 }
 
 /// The checks every run shares: the stats line is there, the subject's two
@@ -117,7 +112,7 @@ fn check_path(stderr: &str, threads: u32, what: &str) {
 fn check_stats(stderr: &str, threads: u32, what: &str) -> (u64, u64) {
     let [linkings, groups, parallel_linkings, legacy_fallbacks] =
         stats(stderr).unwrap_or_else(|| panic!("{what}: no [X_STATS] LINKSLICES line:\n{stderr}"));
-    check_path(stderr, threads, what);
+    check_path(stderr, what);
     assert_eq!(linkings, 2, "{what}:\n{stderr}");
     assert!(groups >= linkings, "{what}:\n{stderr}");
     assert_eq!(legacy_fallbacks, 0, "{what}:\n{stderr}");
@@ -157,8 +152,8 @@ fn the_default_search_gives_ncbis_report_with_the_groups_linked_as_slices() {
 // The slices together with the other variables of the linking call: the literal port
 // (LOSAT_LINKING_LEGACY: its groups are linked on copies of the slices and written back, never
 // handed back to the cut) and the literal port beside the default kernel
-// (LOSAT_LINK_FAST_SHADOW). Threads 1, 4, 8 and 16 cover the reference frame loop and the unit
-// path. The report is NCBI's and the path ran in every run.
+// (LOSAT_LINK_FAST_SHADOW). Threads 1, 4, 8 and 16 run the unit path.
+// The report is NCBI's and the path ran in every run.
 #[test]
 fn the_path_with_the_other_linking_variables() {
     let expected = ncbi_report();

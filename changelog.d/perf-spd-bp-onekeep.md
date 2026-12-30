@@ -1,0 +1,1 @@
+- BLASTX on CPUs with AVX2 tests a word hit with one comparison fewer, as `blastp` does. On one thread, a search of a 0.66 Mb genome against the proteins of a 0.61 Mb one takes 1.0 % less time, and a `-word_size 2` search of a 20 kb query 0.5 %; short searches do not change measurably. The reports are the same and no more memory is used.

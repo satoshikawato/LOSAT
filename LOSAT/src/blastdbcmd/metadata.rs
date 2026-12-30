@@ -14,7 +14,7 @@ use crate::writedb::metadata::{
 };
 use crate::writedb::ofstream::OfStream;
 
-use super::{database_error, refusal, Diag};
+use super::{database_error, date_refusal, Diag};
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1206-1222
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1705-1747
@@ -23,11 +23,12 @@ use super::{database_error, refusal, Diag};
 // line BDC). A date `CTime` does not read ends NCBI with an exception that names its source files (exit status 255, probes J189,
 // J190 of line BDC), which LOSAT refuses. The JSON ends with the line feed of `NcbiEndl`
 // (`writedb::metadata::write_metadata`, probes T13, T14, S39, J180-J199).
-/// `-metadata` of the database `name` opened as `db`, its files named after
+/// `-metadata` of the database `name` opened as `db`, whose date is `date`, its files named after
 /// `-metadata_output_prefix`, to `out` (`-out`'s device, nothing written to it yet); the exit
 /// status.
 pub(super) fn metadata(
     db: &SeqDb,
+    date: &[u8],
     name: &[u8],
     args: &Args,
     path: &SearchPath,
@@ -46,15 +47,9 @@ pub(super) fn metadata(
             },
         )
         .collect();
-    let last_updated = match iso8601_date_time(db.date()) {
+    let last_updated = match iso8601_date_time(date) {
         Ok(text) => text,
-        Err(reason) => {
-            return diag.refuse(&refusal(&format!(
-                "{}: NCBI does not read the date of the database ({reason}) and ends with \
-                 an exception that names its source files (exit status 255)",
-                String::from_utf8_lossy(name)
-            )))
-        }
+        Err(reason) => return diag.refuse(&date_refusal(name, &reason)),
     };
     let is_protein = db.seqtype() == SeqType::Protein;
     let (volumes, alias_files) = match SeqDb::volume_and_alias_paths(name, db.seqtype(), path) {

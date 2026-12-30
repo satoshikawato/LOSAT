@@ -29,6 +29,7 @@ use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::blastinput::seq_range;
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
+use crate::core::blast_hits::has_seqalign;
 use crate::core::psi::{create_pssm_from_cdd, validate_cd_msa};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::seqdb::rps::CdProfileFiles;
@@ -628,6 +629,7 @@ impl DeltaRun {
         // variable came before.
         database.open_names_without_formatter(resolved.db_mask.is_some())?;
         database.read_at_formatter()?;
+        super::rps_hooks::take_scoring(&mut resolved, &database);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1518-1523
         if ethresh <= 0.0 {
             return Err(crate::algorithm::psiblast::pssm::blast_options_error(
@@ -1072,8 +1074,8 @@ impl DomainSide {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:151-165
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:335-376
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
-    /// The Seq-aligns of the domain search (one for each HSP, in the lists' order) as `CHit`s: the
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582 and 1630-1637
+    /// The Seq-aligns of the domain search (one for each HSP that has one, in the lists' order) as `CHit`s: the
     /// domain's OID and Seq-align id (`domain_profile`), the HSP's E-value as the Seq-align stores
     /// it, and its aligned runs (the gaps of either sequence are dropped), at the record's query
     /// positions: the list's searched positions plus `offset`, the start of a `-query_loc` range in
@@ -1095,7 +1097,12 @@ impl DomainSide {
                     entry.insert(domain_profile(seqdb, hsp_list.oid)?)
                 }
             };
-            for hsp in &hsp_list.hsps {
+            // One of score 0 gets no Seq-align; the id of its list is read above all the same.
+            for hsp in hsp_list
+                .hsps
+                .iter()
+                .filter(|hsp| has_seqalign(hsp.raw_score))
+            {
                 let mut aligned = Vec::new();
                 match hsp.gap_info.as_deref() {
                     None => aligned.push((

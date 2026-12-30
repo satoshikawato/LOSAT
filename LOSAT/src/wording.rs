@@ -848,17 +848,22 @@ pub(crate) fn quoted_ncbi_message(message: &[u8]) -> String {
 
 /// [`internal_names_text`] of bytes.
 pub fn internal_names_bytes(text: &[u8]) -> Cow<'_, [u8]> {
-    let starts = |at: usize| {
-        let bit = text[at] as usize * 256 + text[at + 1] as usize;
-        INTERNAL_NAME_STARTS[bit / 64] & (1 << (bit % 64)) != 0
+    // Whether the first bytes at `at` rule every rule out: an NCBI text of the table starts with
+    // one of its pairs of bytes, a serial getter with `C`, a quoted piece with `B` or `U`.
+    let plain = |at: usize| {
+        !matches!(text[at], b'B' | b'C' | b'U')
+            && text.get(at + 1).is_none_or(|&second| {
+                let bit = usize::from(text[at]) * 256 + usize::from(second);
+                INTERNAL_NAME_STARTS[bit / 64] & (1 << (bit % 64)) == 0
+            })
     };
-    if !(0..text.len().saturating_sub(1))
-        .any(|at| starts(at) || serial_getter(&text[at..]).is_some())
-    {
+    let plain_run = |from: usize| (from..text.len()).take_while(|&at| plain(at)).count();
+    let mut i = plain_run(0);
+    if i == text.len() {
         return Cow::Borrowed(text);
     }
     let mut out = Vec::with_capacity(text.len());
-    let mut i = 0;
+    out.extend_from_slice(&text[..i]);
     let mut changed = false;
     while i < text.len() {
         let rest = &text[i..];
@@ -874,8 +879,9 @@ pub fn internal_names_bytes(text: &[u8]) -> Cow<'_, [u8]> {
             i += ncbi;
             changed = true;
         } else {
-            out.push(rest[0]);
-            i += 1;
+            let run = 1 + plain_run(i + 1);
+            out.extend_from_slice(&rest[..run]);
+            i += run;
         }
     }
     if changed {

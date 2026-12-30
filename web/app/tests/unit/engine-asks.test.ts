@@ -73,6 +73,8 @@ function search(open: () => Promise<never>) {
   return new SearchDraft({
     engine: { ...dataControl(open), prepare: () => undefined },
     data,
+    runInput: (revisionIds) => data.buildRunInput(revisionIds),
+    digest: sha256Hex,
     enqueueAll: async (): Promise<EnqueueAllResult> => ({ ok: true, runIds: ['run'] }),
     fetcher: new FakeAccessionFetcher(),
     now: () => 0,

@@ -35,7 +35,7 @@ use super::{
 };
 use crate::algorithm::common::translated_chunks::ChunkLetters;
 use crate::algorithm::tblastx::blast_aascan::{
-    determine_scanning_offsets, x_pairs_at_chunk, ScanOrder,
+    determine_scanning_offsets, x_pairs_at_chunk, ScanOrder, XNoBase,
 };
 use crate::algorithm::tblastx::extension::OneHitAlone;
 use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
@@ -362,6 +362,7 @@ pub(super) fn scan_next_hits(
         offset_pairs,
         offset_array_size,
         scan_range,
+        XNoBase,
     );
     if let Some(t0) = t0 {
         scan_ns.fetch_add(t0.elapsed().as_nanos() as u64, AtomicOrdering::Relaxed);
@@ -654,7 +655,7 @@ pub(super) fn two_hit_one_hit<S: TbxScore>(
                 sc.sent_two_hit(
                     query_full,
                     in_batch,
-                    subject_full,
+                    subject_full.into(),
                     s_left_off as usize,
                     subject_offset as usize,
                     q_raw,
@@ -1474,6 +1475,7 @@ fn scan_chunk_one_hit<S: TbxScore, const WIDE: bool, const AROUND: bool>(
                 offset_pairs,
                 offset_array_size,
                 &mut scan_range,
+                XNoBase,
             );
             if hits == 0 && scan_range[1] == prev_scan_left {
                 // The guard of `scan_chunk_plain`.

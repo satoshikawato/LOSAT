@@ -32,9 +32,7 @@ use super::{
     write_pairwise_prologs, write_reports_without_queries, BlastpRanges, BlastpReports,
     BlastpSubjectSource, ShownLetters, ShownSubjects, SubjectSet,
 };
-use crate::algorithm::blastp::args::{
-    ArchiveShare, BlastpApp, BlastpCompositionMode, ResolvedBlastpArgs,
-};
+use crate::algorithm::blastp::args::{ArchiveShare, BlastpCompositionMode, ResolvedBlastpArgs};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::psiblast::pssm::{
     ncbistdaa_letters, query_pssm, seqalign_pssm_evalue, PssmAlignment, PssmAncillary,
@@ -42,8 +40,7 @@ use crate::algorithm::psiblast::pssm::{
 };
 use crate::algorithm::psiblast::pssm_save::AsnText;
 use crate::algorithm::psiblast::rounds::{
-    HandleIndex, InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles, RoundOutcome,
-    SetKey,
+    InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles, RoundOutcome, SetKey,
 };
 use crate::algorithm::pssm_search::PsiSearch;
 use crate::algorithm::tblastx::lookup::QueryContext;
@@ -870,6 +867,7 @@ fn round_reports<'r>(
             .as_ref()
             .map(|scopes| scopes.numbered_from(query)),
         all_searched_queries: Some(searched_queries),
+        x_run_queries: None,
         run_batches: Some(batches),
         scope_records: Some(scope_records),
         strategy_next: None,
@@ -882,6 +880,7 @@ fn round_reports<'r>(
         pass_made: false,
         batch_others: super::BatchOthers::default(),
         subject_encoding: None,
+        x_staged: false,
     }
 }
 
@@ -1900,6 +1899,7 @@ impl DomainCall<'_> {
                 .as_ref()
                 .map(|scopes| scopes.numbered_from(self.query)),
             all_searched_queries: Some(searched_queries),
+            x_run_queries: None,
             run_batches: Some(batches),
             scope_records: Some(super::ScopeRecords {
                 dropped: scope_records.dropped.filter(|_| !self.followed),
@@ -1927,6 +1927,7 @@ impl DomainCall<'_> {
             pass_made: false,
             batch_others: self.batch_others,
             subject_encoding: None,
+            x_staged: false,
         }
     }
 }
@@ -2478,6 +2479,9 @@ fn search_delta_batch(
     } else {
         Vec::new()
     };
+    // The loads of the batch's one prefetch in NCBI's cache of header records
+    // (`DeltaResult::title_loads`).
+    let title_loads = std::sync::Mutex::new(Vec::new());
     let phases = if one_round {
         [false, true]
     } else {
@@ -2643,6 +2647,7 @@ fn search_delta_batch(
                 // of its call's subject 0.
                 first_subject: at % results,
                 last: at == last,
+                title_loads: &title_loads,
             });
             let done = prefetch_call(
                 searched,
@@ -2671,6 +2676,15 @@ fn search_delta_batch(
                     )?)
                 }
             }
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-172
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
+        // `CDeltaBlast::Run` has made the Seq-aligns of every query of the batch before the
+        // application's one prefetch of them all: the loads follow all of the calls' reads.
+        if let Some(database) = subject_source.database() {
+            let loads = title_loads.lock().expect("the batch's loads");
+            crate::algorithm::common::database::unsure_title_loads(database.seqdb(), &loads);
         }
     }
     let first_searched = prefetched
@@ -4509,17 +4523,12 @@ fn engine_block(params: &KarlinParams) -> KarlinBlk {
 /// two-part description table (`psiblast_round::ReportRound`, `FoundBefore`); and where NCBI
 /// makes one the next round's PSSM, the Seq-aligns from which the call makes it after the round's
 /// reports (`PssmMaking::make`, `RoundOutcome::next`; an error of the engine is kept for after the
-/// round's report). Refuses keys of the inclusion sets that NCBI's handles can take for one
-/// (`HandleIndex`).
+/// round's report).
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:529-566
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_options.h:158
-// The Seq-id of a subject is its key (`rounds::SetKey`, `SubjectKeys`): a `-subject` record's
-// index (`lcl|Subject_N`), a database sequence's OID (`gnl|BL_ORD_ID|oid`; the hit lists name it
-// by its rank among the listed ones, `SubjectKeys` maps the rank to the OID), or its parsed Seq-align id. The PSSM's multiple
-// alignment counts its rows by the same keys and joins following Seq-aligns whose ids `Match`
-// (`pssm::input_msa`). Keys that differ but that NCBI's handles can take for one are refused
-// where NCBI compares them (`rounds::HandleIndex`): in the inclusion sets before the round's
-// report, a shown subject against the previous set before the outfmt 0 table (`FoundBefore`).
+// The Seq-id of a subject is its key (`rounds::SetKey`, `SubjectKeys`), compared as NCBI's
+// handles are, in the sets and in the count of the PSSM's rows; following Seq-aligns whose ids
+// `Match` share a row (`pssm::input_msa`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:483-509 (cited at
 // `core::psi::PsiScoreBlk::set_ungapped_statistical_params`: the round's PSI blocks)
 /// Whether the PSSM takes a Seq-align of the e-value `e_value` (`GetLowestEvalue` of its scores,
@@ -4542,7 +4551,6 @@ pub(super) fn round_outcome(
     keys: SubjectKeys<'_>,
     phi: Option<&super::phi_hooks::PhiCall>,
 ) -> Result<(Option<FoundBefore>, Option<NextPssm>)> {
-    let key = |s_idx: u32| keys.key(s_idx);
     // PHI-BLAST's round 1 (item PS8b): the round's outcome is its first occurrence's result.
     let hit_lists = super::phi_hooks::PhiCall::pssm_input(phi, hit_lists);
     let hsps: Vec<&crate::algorithm::blastp::hsp::BlastpHsp> = hit_lists
@@ -4558,42 +4566,32 @@ pub(super) fn round_outcome(
         .unwrap_or_default();
     let has_alignments = !hsps.is_empty();
     let previous = io.state.previously_found();
-    let set: InclusionSet = hsps
-        .iter()
-        .filter(|hsp| included(hsp.e_value, args.inclusion_ethresh))
-        .map(|hsp| key(hsp.s_idx))
-        .collect();
-    // The handles that NCBI compares: the set's keys with the previous set's (convergence,
-    // `CPsiBlastIterationState::HasConverged`), the PSSM's rows among themselves (below, where the
-    // round makes the next PSSM), and the shown subjects with the previous set in the two-part
-    // table (`FoundBefore::unsure`, refused where it shows them). The previous set is one that
-    // passed the rows' check: a round follows only one that made the next PSSM.
-    let earlier = HandleIndex::new(previous, args.app)?;
-    if let Some((other, key)) = set
-        .iter()
-        .find_map(|key| earlier.unsure(key).map(|other| (other, key)))
-    {
-        return Err(SetKey::refuse_pair(other, key, args.app));
-    }
-    let found_before = if previous.is_empty() {
-        None
-    } else {
-        let subjects = hsps
-            .iter()
-            .map(|hsp| hsp.s_idx as usize + 1)
-            .max()
-            .unwrap_or(0);
-        let mut found = vec![false; subjects];
-        let mut unsure = std::collections::BTreeMap::new();
-        for hsp in &hsps {
-            let subject = key(hsp.s_idx);
-            found[hsp.s_idx as usize] = previous.contains(&subject);
-            if let Some(other) = earlier.unsure(&subject) {
-                unsure.insert(hsp.s_idx, (other.clone(), subject));
-            }
+    // The previous set passed the rows' check: a round follows only one that made the next PSSM.
+    SetKey::check_handles(previous, args.app)?;
+    let mut set = InclusionSet::new();
+    let mut found = vec![
+        false;
+        match previous.is_empty() {
+            true => 0,
+            false => (hsps.iter().map(|hsp| hsp.s_idx as usize + 1).max()).unwrap_or(0),
         }
-        Some(FoundBefore { found, unsure })
-    };
+    ];
+    // A subject's HSPs follow each other: one key for them.
+    for of_subject in hsps.chunk_by(|a, b| a.s_idx == b.s_idx) {
+        let included = (of_subject.iter()).any(|hsp| included(hsp.e_value, args.inclusion_ethresh));
+        if !included && previous.is_empty() {
+            continue;
+        }
+        let s_idx = of_subject[0].s_idx;
+        let key = keys.key(s_idx);
+        if !previous.is_empty() {
+            found[s_idx as usize] = previous.contains(&key);
+        }
+        if included {
+            set.insert(key);
+        }
+    }
+    let found_before = (!previous.is_empty()).then_some(FoundBefore { found });
     // NCBI makes the next PSSM after `Advance` when another round follows (`itr`) or the last PSSM
     // is saved (`GetSaveLastPssm`), and after a round with alignments only.
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:466-580
@@ -4602,7 +4600,7 @@ pub(super) fn round_outcome(
     let goes_on = has_alignments && !io.extra_result && io.state.goes_after(&set);
     let makes_next = has_alignments && !io.extra_result && (goes_on || io.save_last);
     if makes_next {
-        HandleIndex::new(&set, args.app)?;
+        SetKey::check_handles(&set, args.app)?;
     }
     let ancillary = if makes_next || args.delta.is_some() {
         Some(round_ancillary(args, contexts, gapped)?)
@@ -4661,34 +4659,6 @@ pub(super) fn round_outcome(
 pub(super) struct FoundBefore {
     /// Whether each subject (by subject index) is in the previous round's set.
     pub(super) found: Vec<bool>,
-    /// The subjects whose keys a key of the previous set differs from but can be one handle with
-    /// (`HandleIndex::unsure`), with the two keys: refused where the table shows them
-    /// (`refuse_unsure_shown`).
-    pub(super) unsure: std::collections::BTreeMap<u32, (SetKey, SetKey)>,
-}
-
-impl FoundBefore {
-    /// LOSAT's refusal of a subject of `shown` (subject indices of the outfmt 0 report) that the
-    /// two-part table cannot place as NCBI does (`unsure`). `shown` is every reported subject, a
-    /// superset of the first `-num_descriptions` Seq-aligns that NCBI's `x_SplitSeqAlign` looks up
-    /// (blast_format.cpp:541-553); the checks of the shown titles refuse every such subject first
-    /// in the cases built so far (review 2 of line DBID pssmrows, L1), so this stays a backstop.
-    /// `app`: the run's program, which the refusal names.
-    pub(super) fn refuse_unsure_shown(
-        &self,
-        shown: impl IntoIterator<Item = usize>,
-        app: BlastpApp,
-    ) -> Result<()> {
-        for s_idx in shown {
-            if let Some((earlier, subject)) = u32::try_from(s_idx)
-                .ok()
-                .and_then(|s_idx| self.unsure.get(&s_idx))
-            {
-                return Err(SetKey::refuse_pair(earlier, subject, app));
-            }
-        }
-        Ok(())
-    }
 }
 
 /// The keys of the subjects of a search's hit lists (`rounds::SetKey`, by subject index; a
@@ -4701,6 +4671,9 @@ pub(super) struct SubjectKeys<'a> {
     pub(super) listed_ordinals: Option<(&'a [u32], crate::seqdb::OidMap<'a>)>,
     /// The parsed Seq-ids of a database's subjects by rank (empty without them).
     pub(super) parsed: &'a [Option<Arc<ParsedSubject>>],
+    /// The `-subject` records whose Seq-align ids `-parse_deflines` read (`id_records`; empty
+    /// without it).
+    pub(super) records: &'a [FastaRecord],
     /// What the PSSM reads by those Seq-align ids where it is not the subject's own letters
     /// (`ListedTitles::pssm_reads`; empty without parsed Seq-ids).
     pub(super) reads: &'a super::database::PssmReads,
@@ -4716,6 +4689,18 @@ pub(super) struct SubjectKeys<'a> {
     /// one in lower case, `BioseqLetters::LowerCasePssm`). The keys of the inclusion sets read
     /// none of it (`FoundReads::Keys`).
     pub(super) found: FoundReads<'a>,
+}
+
+/// The records of `shown` whose ids are the keys of a search of `-subject` records
+/// (`SubjectKeys::records`): all under `-parse_deflines`, none without it.
+pub(super) fn id_records<'a>(
+    args: &ResolvedBlastpArgs,
+    shown: ShownSubjects<'a>,
+) -> &'a [FastaRecord] {
+    match shown {
+        ShownSubjects::Records(records) if args.parse_deflines => records,
+        _ => &[],
+    }
 }
 
 /// What [`SubjectKeys::letters`] reads of the found queries ([`SubjectKeys::found`]).
@@ -4877,11 +4862,16 @@ impl<'a> SubjectKeys<'a> {
             out.push(s_idx, line);
         }
     }
+
+    /// The key of the subject `s_idx`: a `-subject` record's under `-parse_deflines` is that of the
+    /// id of its Seq-loc (`blast_engine::held_query_id`).
     pub(super) fn key(&self, s_idx: u32) -> SetKey {
         match self.listed_ordinals {
-            None => SetKey::Index(s_idx),
-            // Without parsed Seq-ids, the Seq-align id `gnl|BL_ORD_ID|<oid>`
-            // (`SetKey::ordinal_id`).
+            None => match self.records.get(s_idx as usize) {
+                Some(record) => SetKey::of_id(super::held_query_id(record).into_owned()),
+                None => SetKey::Index(s_idx),
+            },
+            // Without parsed Seq-ids, the Seq-align id `gnl|BL_ORD_ID|<oid>` (`SetKey::Index`).
             Some((ordinals, oids)) => SetKey::of_database(
                 (self.parsed.get(s_idx as usize))
                     .and_then(Option::as_deref)
@@ -5090,7 +5080,7 @@ impl PssmMaking<'_> {
         ),
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
-        let keys = self.keys(database, reads, None, FoundReads::of(args, found));
+        let keys = self.keys(args, database, reads, None, FoundReads::of(args, found));
         if let (Some(aligns), Some(request), None) = (&self.files, &args.psi_pssm, &files) {
             *files = Some(super::psiblast_pssms(
                 args,
@@ -5136,7 +5126,7 @@ impl PssmMaking<'_> {
         passes: &dyn Fn(usize) -> bool,
         texts: &[(usize, Vec<(u32, Vec<u8>)>)],
     ) -> Result<Vec<(usize, crate::algorithm::psiblast::pssm::PssmReadMessages)>> {
-        let keys = self.keys(database, reads, held, FoundReads::of(args, found));
+        let keys = self.keys(args, database, reads, held, FoundReads::of(args, found));
         let mut texts = texts.iter().peekable();
         let mut by_query = Vec::new();
         for (query, aligns) in
@@ -5163,6 +5153,7 @@ impl PssmMaking<'_> {
     /// (`SubjectKeys`), with the call's `database`.
     fn keys<'k>(
         &'k self,
+        args: &ResolvedBlastpArgs,
         database: Option<&'k super::database::BlastpDatabase>,
         reads: &'k super::database::PssmReads,
         held: Option<&'k super::database::PssmHeld>,
@@ -5174,6 +5165,7 @@ impl PssmMaking<'_> {
                 .zip(database)
                 .map(|(ordinals, database)| (ordinals, database.oid_map())),
             parsed: self.parsed,
+            records: id_records(args, self.shown_subjects),
             reads,
             held,
             found,
@@ -5234,7 +5226,13 @@ impl PssmMaking<'_> {
         ),
         formats: Vec<usize>,
     ) {
-        let keys = self.keys(database, reads, Some(held), FoundReads::of(args, found));
+        let keys = self.keys(
+            args,
+            database,
+            reads,
+            Some(held),
+            FoundReads::of(args, found),
+        );
         if let Some(made) = self.next_of(args, gapped, ranges, io, keys) {
             if let Some(outcome) = io.outcome.lock().expect("the round's outcome").as_mut() {
                 outcome

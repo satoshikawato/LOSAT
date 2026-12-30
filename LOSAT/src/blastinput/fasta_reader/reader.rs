@@ -732,10 +732,6 @@ impl<R: Read> FastaReader<R> {
                         self.config.role,
                         self.config.program,
                         self.config.program,
-                        // The library's reader, which does not know the formats yet, reads them as
-                        // the archive's does; its search refuses them for another format
-                        // (`api::input::check_subject_id_families`).
-                        self.config.writes_archive || !self.config.archive_known,
                     )
                 })
                 .flatten()
@@ -1081,7 +1077,7 @@ impl<R: Read> FastaReader<R> {
     #[cold]
     #[inline(never)]
     fn add_record_to_id_scope(&mut self) {
-        use crate::seqid::id_scope::{Collision, RecordMark};
+        use crate::seqid::id_scope::RecordMark;
         let (Some((scope, piece)), Some(believed)) = (&mut self.id_scope, &mut self.believed)
         else {
             return;
@@ -1096,10 +1092,10 @@ impl<R: Read> FastaReader<R> {
             )
         });
         let collision = scope.add_record(&believed.ids, mark, self.config.role);
-        let shared = match collision {
-            Collision::Shared(shared) => Some(shared),
-            Collision::None | Collision::Differs { .. } => None,
-        };
+        if self.believed_keys.weak_pair() {
+            scope.note_subject_pair();
+        }
+        let shared = collision.shared();
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {
             ids.shared = shared;

@@ -32,7 +32,7 @@
 //! AVX2 and POPCNT), the cell test its rule was timed with, or LOSAT_X_BXCROSS128's (the same
 //! batches in 128 bits: the WebAssembly build, and x86-64 with SSSE3, SSE4.1 and POPCNT but no AVX2);
 //! set to a value, it runs on any CPU. With a value the cell test is one of those where it runs,
-//! otherwise blastp's AVX2 batches on an x86-64 CPU with AVX2 and the per-hit loop elsewhere, as
+//! otherwise blastp's AVX2 batches on an x86-64 CPU with AVX2 and POPCNT and the per-hit loop elsewhere, as
 //! LOSAT_X_BPDIAG chooses;
 //! `LOSAT_X_BXDIAG=per-hit` and `LOSAT_X_BXDIAG=scalar` force the per-hit loop or the scalar batch
 //! (diagnostics; the tests use them). `LOSAT_X_BXDIAGSHADOW` (any value) also runs the reference on
@@ -94,10 +94,11 @@
 //! so `mask` is at least every query offset of the batch's lookup
 //! (`x_seed_fused::x_scan_cells_cross` asserts it per subject). A
 //! switch of the strict set (since 2026-10-23): on unless it is `0`. On, it is the cell test
-//! of every table the fused loop takes where the CPU has AVX2 and POPCNT, and in 128 bits
+//! of every table the fused loop takes where the CPU has AVX2 and POPCNT (a subject whose offsets
+//! reach 2^30 with the diagonal offset takes the per-hit loop), and in 128 bits
 //! (LOSAT_X_BXCROSS128, below) where it does not; `LOSAT_X_BXCROSS=0`, or a CPU without either,
 //! leaves the direct loop on every table (with a value of `LOSAT_X_BXDIAG` or
-//! `LOSAT_X_BXDIAGSHADOW`, blastp's AVX2 batches above, or the per-hit loop without AVX2).
+//! `LOSAT_X_BXDIAGSHADOW`, blastp's AVX2 batches above, or the per-hit loop without AVX2 and POPCNT).
 //! `LOSAT_X_BXDIAGMIN` still chooses the tables (above), and `LOSAT_X_BXDIAGSHADOW` compares it
 //! with the reference like the other cell tests. The batches run at 1,024 staged hits. The timing
 //! line names `mode=avx2-cross` (`mode=avx2-cross-defer` with
@@ -532,6 +533,7 @@ pub(crate) fn x_word_finder_diag<S: BxScoring>(
         window: diagonals.window,
         wide_offset: diagonals.wide_offset,
         x_db_masks: None,
+        x_gapped: None,
     };
     let reference = word_finder_any(
         scoring,

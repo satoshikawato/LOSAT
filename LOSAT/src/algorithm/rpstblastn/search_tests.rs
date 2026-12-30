@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::blastp::hsp::BlastpHspList;
+use crate::algorithm::blastx::parameters::score_block;
 use crate::common::GapEditOp;
 
 fn options(extra: &[&str]) -> ResolvedOptions {

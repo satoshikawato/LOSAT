@@ -7,8 +7,8 @@
 //! others to the reference's statements, with the same entries and the same calls of the
 //! extension (the module's argument), so the property under test is that the report does not
 //! depend on it. That reports equal NCBI's is the business of the BLASTP fixtures. The searches set
-//! `LOSAT_X_BPDIAG=0`, so that the fused loop tests the hits one after the other (the default where
-//! the CPU has no AVX2: aarch64, WebAssembly), besides the default. With `LOSAT_X_STATS` the
+//! `LOSAT_X_BPDIAG=0`, so that the fused loop tests the hits one after the other (the default on
+//! aarch64 and on x86-64 without SSSE3, SSE4.1 or POPCNT), besides the default. With `LOSAT_X_STATS` the
 //! `[X_STATS] BPHITBF subjects=` line counts the subjects the branch-free loop scanned (with the
 //! `xstats` feature, as in `cargo test --all-features`): all 150 of them at a two-hit window above
 //! the word size, none at a window equal to the word size, where the loop keeps its statements,
@@ -238,8 +238,8 @@ fn the_branch_free_test_gives_the_reports_of_the_loop_without_it() {
             let reference = blastp(&args, &[PER_HIT, OFF]);
             assert_eq!(reference.code, Some(0), "{what}: {}", reference.stderr);
             assert!(!reference.stdout.is_empty(), "{what}: no report");
-            // The per-hit loop with the test; the default (the AVX2 batch where the CPU has it, else
-            // the per-hit loop).
+            // The per-hit loop with the test; the default (the AVX2 or the 128-bit batches
+            // where the CPU has them, else the per-hit loop).
             for (arm, run, against) in [
                 ("on", blastp(&args, &[PER_HIT]), &reference),
                 ("named", blastp(&args, &[PER_HIT, ON]), &reference),

@@ -57,10 +57,11 @@ const SUBJECT = '>s1\nACGTACGTACGTAGCTAGCTAGCATCGATCGACTAGCTAGCATCGACTAGC\n';
 
 /**
  * Keeps the workers that the page starts, by their names ('losat-data', 'losat-engine'), so that a test can end one,
- * and counts those that the page ended itself (`endedWorkers`).
+ * and counts those that the page ended itself (`endedWorkers`). With `holdEnd`, the page does not see that the first
+ * Engine worker's search ended: for the page it goes on, however late the test acts (CI's Edge ended the search first).
  */
-async function keepWorkers(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+async function keepWorkers(page: Page, { holdEnd = false } = {}): Promise<void> {
+  await page.addInitScript((hold) => {
     const Native = window.Worker;
     const kept: Record<string, Worker[]> = {};
     const ended: Record<string, number> = {};
@@ -72,6 +73,12 @@ async function keepWorkers(page: Page): Promise<void> {
         super(url, options);
         this.kind = options?.name ?? '';
         (kept[this.kind] ??= []).push(this);
+        if (!hold || this.kind !== 'losat-engine' || kept[this.kind]!.length > 1) return;
+        // Set before the page's own listener: it runs first.
+        this.addEventListener('message', (event: MessageEvent<{ type?: string; phase?: string } | null>) => {
+          const { type, phase } = event.data ?? {};
+          if (type === 'done' || (type === 'phase' && phase === 'finalizing')) event.stopImmediatePropagation();
+        });
       }
       override terminate(): void {
         ended[this.kind] = (ended[this.kind] ?? 0) + 1;
@@ -79,7 +86,7 @@ async function keepWorkers(page: Page): Promise<void> {
         super.terminate();
       }
     };
-  });
+  }, holdEnd);
 }
 
 /**
@@ -817,7 +824,7 @@ async function startLongSearch(page: Page): Promise<void> {
 test('a search whose Data worker ended fails at once with what stopped, and its search ends', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   test.setTimeout(180_000);
-  await keepWorkers(page);
+  await keepWorkers(page, { holdEnd: true });
   await startLongSearch(page);
   const engines = await endedByPage(page, 'losat-engine');
   await endWorker(page, 'losat-data');
@@ -832,7 +839,7 @@ test('a search whose Data worker ended fails at once with what stopped, and its 
 test('a search whose Engine worker ended fails with what stopped, and the next search runs', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   test.setTimeout(180_000);
-  await keepWorkers(page);
+  await keepWorkers(page, { holdEnd: true });
   await watchKeepers(page);
   await startLongSearch(page);
   expect(await openKeeperLinks(page)).toBe(1);

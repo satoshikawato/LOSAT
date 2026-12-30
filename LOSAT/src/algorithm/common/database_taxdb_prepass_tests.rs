@@ -4359,8 +4359,8 @@ fn the_holder_writer_writes_a_holder_of_another_volume_than_losats_load_without_
     // gi|9001, whose lookup gives Y (ordinal 0, `pa`): LOSAT's prefetch loads Y's blob. NCBI's
     // places give H (ordinal 1, `pb`, whose line 1 holds gi|9001), in another volume. No
     // taxonomy database is found, so no load writes a text, and NCBI BLAST+ 2.17.0 writes H's
-    // record. The writer before review 1 refused it (`written && !same_texts`, a load of another
-    // sequence than the subject in another volume than the holder's).
+    // record. The writer before review 1 refused it: a load of another sequence than the subject,
+    // in another volume than the holder's.
     use crate::report::db_subject::HitLoads;
     let cwd = empty_cwd("holder_writer_f1");
     let search = SearchPath::new(&cwd, None, None);

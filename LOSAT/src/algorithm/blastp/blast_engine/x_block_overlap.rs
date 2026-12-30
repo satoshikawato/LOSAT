@@ -66,10 +66,10 @@ pub(super) struct XBlockRun<'r> {
 }
 
 /// The block loop's state that its calls change: the run's outputs (`writers`), the blocks' hit
-/// records and the values of their list (`records`, `list_values`, `x_hand_block_records`), the caller's
-/// observer and the HSPs of the blocks before (`hsps_before`, `XOffsetObserver`), the run's state
-/// at the start of the block whose call runs (`mark`, `BlastpDatabase::run_mark`), and the block
-/// whose call failed in a batch (`failed`, `x_search_block_again`).
+/// records and the values of their list (`records`, `list_values`, `x_hand_block_records`), the
+/// caller's observer and the HSPs of the blocks before (`hsps_before`, `XOffsetObserver`), the
+/// run's state at the start of the block whose call runs (`mark`, `BlastpDatabase::run_mark`), and
+/// the block whose call failed in a batch (`failed`, `x_search_block_again`).
 pub(super) struct XBlockState<'s, 'w, 'k, 'o> {
     pub(super) writers: &'s mut XBlockWriters<'w, 'k>,
     pub(super) records: &'s mut Option<Vec<PairwiseHit>>,

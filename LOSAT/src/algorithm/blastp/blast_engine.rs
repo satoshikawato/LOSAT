@@ -9636,10 +9636,9 @@ type XFailedBlock = (
 /// search can fail at an earlier batch of the block (`-use_sw_tback`'s order of failures), which is
 /// searched again in turn. The search again gives its hit records to the run's records of the
 /// blocks before (`records`, where the caller takes them; with the values of their list,
-/// `list_values`) and
-/// its HSPs to the caller's `observer` after the `hsps_before` of the blocks before, as each
-/// block's call does. The failed batch (`XBlockFailure`), whose messages and error the run writes
-/// next (`x_write_block_failure`).
+/// `list_values`) and its HSPs to the caller's `observer` after the `hsps_before` of the blocks
+/// before, as each block's call does. The failed batch (`XBlockFailure`), whose messages and error
+/// the run writes next (`x_write_block_failure`).
 #[allow(clippy::too_many_arguments)]
 fn x_search_block_again<'r>(
     (index, block, failure): XFailedBlock,

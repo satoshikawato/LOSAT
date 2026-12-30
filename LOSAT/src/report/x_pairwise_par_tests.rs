@@ -2282,7 +2282,7 @@ fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
         let group = QueryGroup::sorted(
             &indexed,
             &[],
-            (chain, chain),
+            chain,
             sort,
             (
                 false,
@@ -2302,16 +2302,13 @@ fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
-            (chain, chain),
+            chain,
             SortReread::BY_SUBJECTS,
             reading,
             false,
             None,
         );
-        assert_eq!(
-            model,
-            writer_reads(&rows, (chain, chain), reading, false, None)
-        );
+        assert_eq!(model, writer_reads(&rows, chain, reading, false, None));
         group
             .subject_order
             .iter()

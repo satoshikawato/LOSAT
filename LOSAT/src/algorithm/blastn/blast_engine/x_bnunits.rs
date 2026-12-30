@@ -1202,7 +1202,13 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
         let units = self.units;
         loop {
             let seen = units.seq();
-            if super::x_bnstream::run_pending_job() || !scan.is_open() || units.idle.claimable() {
+            if super::x_bnstream::run_pending_job() || units.idle.claimable() {
+                return;
+            }
+            if !scan.is_open() {
+                // (the job of an offer is there before its stage closes the chunk, `Late::join`, unless
+                // no strip is left)
+                super::x_bnstream::run_pending_job();
                 return;
             }
             // (goes back at the end of this turn unless it was taken up)

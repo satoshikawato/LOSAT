@@ -1876,7 +1876,11 @@ mod late {
             wait_for(|| units.idle().idle() == 0, "the claimant");
             let participant = |me: usize, _: bool, late: &dyn Fn(usize)| {
                 if me == 1 {
-                    assert_eq!(units.idle().idle(), 0, "nor in the stage it joined");
+                    assert_eq!(
+                        units.idle().idle(),
+                        0,
+                        "a claimant in the stage it joined is not idle"
+                    );
                     joined_ran.store(true, SeqCst);
                 }
                 loop {

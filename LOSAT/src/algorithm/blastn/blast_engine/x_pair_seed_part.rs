@@ -1492,11 +1492,12 @@ impl<'s, 'h, P: Fn(usize, &dyn Fn(usize)) + Sync> Late<'s, 'h, P> {
     pub(super) fn start<'scope>(&'scope self, scope: &rayon::Scope<'scope>, n: usize) {
         let jobs = self.helpers.keep(self.threads.min(n).saturating_sub(1));
         self.seats.store(jobs + 1, Ordering::Relaxed);
-        if jobs + 1 >= self.threads {
-            self.helpers.close();
-        }
         for h in 1..=jobs {
             self.spawn(scope, h);
+        }
+        if jobs + 1 >= self.threads {
+            // (after the jobs, as in `join`)
+            self.helpers.close();
         }
         // the threads asleep in `x_flow_wait` run these jobs
         if jobs > 0 {
@@ -1534,11 +1535,12 @@ impl<'s, 'h, P: Fn(usize, &dyn Fn(usize)) + Sync> Late<'s, 'h, P> {
                 break;
             }
             self.seats.store(h + 1, Ordering::Relaxed);
+            self.spawn(scope, h);
             if h + 1 >= self.threads {
-                // (the last seat: no claimant offers itself in vain)
+                // (the last seat: no claimant offers itself in vain. After the job, so that a
+                // claimant that sees the chunk closed finds the job its offer was taken for)
                 self.helpers.close();
             }
-            self.spawn(scope, h);
             joined += 1;
         }
         if joined > 0 {

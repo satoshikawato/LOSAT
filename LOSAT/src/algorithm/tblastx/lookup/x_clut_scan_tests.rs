@@ -155,7 +155,7 @@ fn listed<const W: usize>(
     let mut s_off = vec![u32::MAX; X_SCAN_ROOM];
     // SAFETY: the callers run it where the CPU has AVX2 and POPCNT (`avx2`); `digits` is the
     // table's.
-    let n = unsafe { x_list_avx2::<W>(table, digits, letters, b0, &mut index, &mut s_off) };
+    let n = unsafe { x_list::<W>(table, digits, letters, b0, &mut index, &mut s_off) };
     index[..n]
         .iter()
         .copied()

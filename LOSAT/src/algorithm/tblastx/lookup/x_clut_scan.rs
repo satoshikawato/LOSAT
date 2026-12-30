@@ -39,7 +39,10 @@
 use super::*;
 #[cfg(target_arch = "x86_64")]
 use crate::algorithm::tblastx::x_scan_byte::{X_LIST_STEP, X_MASK_POS};
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 use std::cell::RefCell;
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
@@ -78,7 +81,10 @@ pub(crate) fn x_clutblock_print_summary() {
 /// EXPERIMENT (LOSAT_X_CLUTBLOCK): whether the scans of the compressed tables of tblastn and blastx
 /// run by blocks (module text): a switch of the strict set, on unless it is `0`, on CPUs with AVX2
 /// and POPCNT only (off x86-64 nothing reads it: the callers run `scan_subject`).
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 fn x_block_scan_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| x_block_scan_cpu() && crate::utils::xswitch::on("LOSAT_X_CLUTBLOCK"))
@@ -91,14 +97,28 @@ fn x_block_scan_cpu() -> bool {
     std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
 }
 
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+fn x_block_scan_cpu() -> bool {
+    true
+}
+
 /// Word starts listed before their cells are copied.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 const X_SCAN_BLOCK: usize = 4096;
 /// The places of a list: a block's starts, then `X_STARTS_AHEAD` read only as cache hints (written
 /// 0); they also hold the eight entries a step stores at the list's end.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 const X_SCAN_ROOM: usize = X_SCAN_BLOCK + X_STARTS_AHEAD;
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 const _: () = assert!(X_STARTS_AHEAD >= 8 && X_HITS_AHEAD <= X_STARTS_AHEAD);
 // A row of `X_MASK_POS` has `X_LIST_STEP` bytes: the eight that one `_mm_loadl_epi64` of
 // `x_list_avx2` reads.
@@ -111,7 +131,10 @@ const _: () = assert!(X_LIST_STEP == 8);
 /// alphabet's size and word size of the last table checked, with their digits where they fit
 /// ([`x_scan_digits`]), so that a call on the same table compares 1 KiB instead of checking 256
 /// letters.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 struct XScanList {
     index: Vec<u32>,
     s_off: Vec<u32>,
@@ -121,7 +144,10 @@ struct XScanList {
     checked_digits: Option<[u8; 32]>,
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 impl XScanList {
     const fn new() -> Self {
         XScanList {
@@ -154,7 +180,10 @@ impl XScanList {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 thread_local! {
     // No NCBI counterpart: the scratch of the block lister of this thread (33 KiB).
     static X_SCAN_LIST: RefCell<XScanList> = const { RefCell::new(XScanList::new()) };
@@ -163,7 +192,10 @@ thread_local! {
 // No NCBI counterpart: the table's fields the listing reads.
 /// What the listing reads of a table: its scaled letters, presence bits and shift, the alphabet's
 /// size and its number of cell bounds.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 struct XScanTable<'a> {
     scaled: &'a [i32; 256],
     pv: &'a [u32],
@@ -172,7 +204,10 @@ struct XScanTable<'a> {
     starts: usize,
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 impl<'a> XScanTable<'a> {
     // No NCBI counterpart: reads the table's fields.
     fn new<H: XQueryOffset>(table: &'a XFlatCompressedLookup<H>) -> Self {
@@ -216,7 +251,10 @@ impl<'a> XScanTable<'a> {
 /// outside the alphabet, where the listing reads the letters as NCBI's scan does: the scaled
 /// letters of the codes below 32 are -1 or a digit below `A` times `A^(W - 1)`, and those of the
 /// codes from 32 are -1 (the listing marks those codes as outside the alphabet); else `None`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 fn x_scan_digits<const W: usize>(scaled: &[i32; 256], alphabet: u32) -> Option<[u8; 32]> {
     let a = i64::from(alphabet);
     let scale = a.pow(W as u32 - 1);
@@ -371,10 +409,202 @@ unsafe fn x_list_avx2<const W: usize>(
     listed
 }
 
+#[cfg(target_arch = "x86_64")]
+use x_list_avx2 as x_list;
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+use x_list_wasm as x_list;
+
+/// Probe (exp/spd-tbn-cwprobe): 1 = the list compacted by byte shuffles, 2 = written a start a step.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+const X_CW_ARM: u8 = match option_env!("LOSAT_CW_BUILD") {
+    Some(arm) => arm.as_bytes()[0] - b'0',
+    None => 1,
+};
+
+/// For each mask of four lanes, the bytes of its set lanes first.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+static X_LANES_FIRST: [[u8; 16]; 16] = {
+    let mut rows = [[0u8; 16]; 16];
+    let mut mask = 0;
+    while mask < 16 {
+        let (mut lane, mut n) = (0, 0);
+        while lane < 4 {
+            if mask >> lane & 1 == 1 {
+                let mut byte = 0;
+                while byte < 4 {
+                    rows[mask][4 * n + byte] = (4 * lane + byte) as u8;
+                    byte += 1;
+                }
+                n += 1;
+            }
+            lane += 1;
+        }
+        mask += 1;
+    }
+    rows
+};
+
+/// `x_list_avx2` with 128-bit lanes.
+///
+/// # Safety
+///
+/// `x_list_avx2`'s, but for the CPU.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+unsafe fn x_list_wasm<const W: usize>(
+    table: &XScanTable<'_>,
+    digits: &[u8; 32],
+    letters: &[u8],
+    b0: u32,
+    index: &mut [u32],
+    s_off: &mut [u32],
+) -> usize {
+    use std::arch::wasm32::*;
+    const { assert!(matches!(W, 5..=7)) };
+    let n = letters.len() + 1 - W;
+    assert!(n <= X_SCAN_BLOCK && index.len() >= n + 8 && s_off.len() >= n + 8);
+    let a = table.alphabet;
+    // SAFETY: two 16-byte halves of the 32 digits.
+    let (lo, hi) = unsafe {
+        (
+            v128_load(digits.as_ptr().cast()),
+            v128_load(digits.as_ptr().add(16).cast()),
+        )
+    };
+    let a1 = u16x8_splat(a as u16);
+    let a2 = u16x8_splat((a * a) as u16);
+    let a4 = u16x8_splat((a * a * a * a) as u16);
+    let top = u8x16_splat((a - 1) as u8);
+    let pv = table.pv.as_ptr();
+    let mut listed = 0usize;
+    let mut k = 0usize;
+    while k < n {
+        let input = if k + 16 <= letters.len() {
+            // SAFETY: 16 letters from k are in `letters`.
+            unsafe { v128_load(letters.as_ptr().add(k).cast()) }
+        } else {
+            let mut tail = [0u8; 16];
+            tail[..letters.len() - k].copy_from_slice(&letters[k..]);
+            // SAFETY: the copy has 16 bytes.
+            unsafe { v128_load(tail.as_ptr().cast()) }
+        };
+        // A code from 32 reads 0 in both halves; the compare marks it.
+        let mapped = v128_or(
+            u8x16_swizzle(lo, input),
+            u8x16_swizzle(hi, v128_xor(input, u8x16_splat(16))),
+        );
+        let bad = u32::from(u8x16_bitmask(v128_or(
+            mapped,
+            u8x16_gt(input, u8x16_splat(31)),
+        )));
+        let mut skip = bad;
+        for j in 1..W {
+            skip |= bad >> j;
+        }
+        let d = u8x16_min(mapped, top);
+        let next = u8x16_shuffle::<1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15>(d, d);
+        let pair0 = u16x8_add(
+            u16x8_extend_low_u8x16(d),
+            u16x8_mul(u16x8_extend_low_u8x16(next), a1),
+        );
+        let pair8 = u16x8_add(
+            u16x8_extend_high_u8x16(d),
+            u16x8_mul(u16x8_extend_high_u8x16(next), a1),
+        );
+        let pair2 = u16x8_shuffle::<2, 3, 4, 5, 6, 7, 8, 9>(pair0, pair8);
+        let four = u16x8_add(pair0, u16x8_mul(pair2, a2));
+        let high = if W == 5 {
+            u16x8_extend_low_u8x16(u32x4_shuffle::<1, 2, 3, 3>(d, d))
+        } else {
+            let pair4 = u16x8_shuffle::<4, 5, 6, 7, 8, 9, 10, 11>(pair0, pair8);
+            if W == 6 {
+                pair4
+            } else {
+                let seventh = u16x8_extend_low_u8x16(u16x8_shuffle::<3, 4, 5, 6, 7, 7, 7, 7>(d, d));
+                u16x8_add(pair4, u16x8_mul(seventh, a2))
+            }
+        };
+        let ix0 = u32x4_add(
+            u32x4_extend_low_u16x8(four),
+            u32x4_extmul_low_u16x8(high, a4),
+        );
+        let ix4 = u32x4_add(
+            u32x4_extend_high_u16x8(four),
+            u32x4_extmul_high_u16x8(high, a4),
+        );
+        let bit = |i: u32| -> u32 {
+            // SAFETY: every index is below A^W, whose presence words `pv` holds (covers).
+            let word = unsafe { *pv.add((i >> table.pv_bts) as usize) };
+            (word >> (i & PV_ARRAY_MASK as u32)) & 1
+        };
+        let each = [
+            u32x4_extract_lane::<0>(ix0),
+            u32x4_extract_lane::<1>(ix0),
+            u32x4_extract_lane::<2>(ix0),
+            u32x4_extract_lane::<3>(ix0),
+            u32x4_extract_lane::<0>(ix4),
+            u32x4_extract_lane::<1>(ix4),
+            u32x4_extract_lane::<2>(ix4),
+            u32x4_extract_lane::<3>(ix4),
+        ];
+        let live = if n - k >= 8 {
+            0xFF
+        } else {
+            (1u32 << (n - k)) - 1
+        };
+        let at = b0 + k as u32;
+        if X_CW_ARM == 1 {
+            let bits = bit(each[0])
+                | bit(each[1]) << 1
+                | bit(each[2]) << 2
+                | bit(each[3]) << 3
+                | bit(each[4]) << 4
+                | bit(each[5]) << 5
+                | bit(each[6]) << 6
+                | bit(each[7]) << 7;
+            let mask = bits & !skip & live;
+            let offsets = u32x4_add(u32x4_splat(at), u32x4(0, 1, 2, 3));
+            for (ix, off, m) in [
+                (ix0, offsets, mask & 15),
+                (ix4, u32x4_add(offsets, u32x4_splat(4)), mask >> 4),
+            ] {
+                // SAFETY: a row has 16 bytes; listed <= k + 4 <= n + 3, and the lists have n + 8
+                // places (asserted).
+                unsafe {
+                    let row = v128_load(X_LANES_FIRST[m as usize].as_ptr().cast());
+                    v128_store(
+                        index.as_mut_ptr().add(listed).cast(),
+                        u8x16_swizzle(ix, row),
+                    );
+                    v128_store(
+                        s_off.as_mut_ptr().add(listed).cast(),
+                        u8x16_swizzle(off, row),
+                    );
+                }
+                listed += m.count_ones() as usize;
+            }
+        } else {
+            let good = !skip & live;
+            for (j, i) in each.into_iter().enumerate() {
+                // SAFETY: listed <= k + j < n + 8 (asserted).
+                unsafe {
+                    *index.get_unchecked_mut(listed) = i;
+                    *s_off.get_unchecked_mut(listed) = at + j as u32;
+                }
+                listed += (bit(i) & (good >> j)) as usize;
+            }
+        }
+        k += 8;
+    }
+    listed
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:496-500
 /// The `len` letters of `subject` from `from`, read as 0 past its end (`scan_subject`'s padded
 /// word), in `padded` where they pass it.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 fn x_block_letters<'a>(
     subject: &'a [u8],
     from: usize,
@@ -406,7 +636,10 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
         array_size: i32,
         s_range: &mut [i32; 3],
     ) -> i32 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "wasm32", target_feature = "simd128")
+        ))]
         if x_block_scan_on() {
             // SAFETY: x_block_scan_on is true only where the CPU has AVX2 and POPCNT.
             let scanned = unsafe {
@@ -429,7 +662,10 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     /// # Safety
     ///
     /// The CPU has AVX2 and POPCNT.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    ))]
     unsafe fn x_scan_blocks(
         &self,
         subject: &[u8],
@@ -466,7 +702,10 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     /// # Safety
     ///
     /// The CPU has AVX2 and POPCNT.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    ))]
     #[inline(never)]
     unsafe fn x_scan_blocks_of<const W: usize>(
         &self,
@@ -500,7 +739,7 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                     // SAFETY: the CPU has AVX2 and POPCNT (the caller's), and `digits` is the
                     // table's (XScanList::digits: covers, x_scan_digits).
                     let listed =
-                        unsafe { x_list_avx2::<W>(&table, &digits, letters, first, index, s_off) };
+                        unsafe { x_list::<W>(&table, &digits, letters, first, index, s_off) };
                     index[listed..listed + X_STARTS_AHEAD].fill(0);
                     let starts = &self.starts;
                     for (window, &s) in index[..listed + X_STARTS_AHEAD]
@@ -536,6 +775,12 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     }
 }
 
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(all(
+    test,
+    any(
+        target_arch = "x86_64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )
+))]
 #[path = "x_clut_scan_tests.rs"]
 mod tests;

@@ -34,7 +34,8 @@
 //!   (`x_block_grid`), since `SeqDb::next_block` starts a block at the sequence asked for and
 //!   threads that ask for different sequences would cut different blocks. The search of a short
 //!   subject makes what it needs from the bytes of its block, without a store
-//!   (`XDbStream::with_block`): each thread keeps the last block it used, and a block that another
+//!   (`XDbStream::with_block`; not a TBLASTN subject whose units translate it, which is read
+//!   with `read_shared` after its length, `tblastn/x_db_stream.rs`): each thread keeps the last block it used, and a block that another
 //!   thread holds or reads is not read again. The threads that hand out the sequences one at a
 //!   time read each block about once, and the error of a failed read (the text of a damaged block
 //!   names the block's bytes) does not depend on the threads or their order. A thread that

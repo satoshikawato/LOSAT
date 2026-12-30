@@ -1471,7 +1471,7 @@ fn x_plans_the_side_does_not_keep_are_made_per_use_as_without_a_side() {
         assert!(!side.keeps(side.slot(0, 1, false).unwrap(), length));
         assert_eq!(first.aa_seq(0).is_empty(), lean, "{length} bases");
         assert_eq!(x_plan_fields_difference(&first, &scan(None, store)), None);
-        // The default limit keeps both: the plan has its residues and the next use reads it.
+        // The default limit keeps all three: the plan has its residues and the next use reads it.
         let side = XSubjectSide::new(1, 1, false);
         assert!(!x_lean_subject(Some((&side, 0)), length, 1, false));
         let (kept, read) = (scan(Some(&side), store), scan(Some(&side), store));

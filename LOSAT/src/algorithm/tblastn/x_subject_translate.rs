@@ -337,6 +337,10 @@ fn x_frame_capacity(length: usize) -> usize {
 /// heap where one block of all six does not, and are freed with their plan.
 const X_JOINED_BYTES: usize = 1536 << 10;
 
+/// The longest subject, in bases, whose residues fit `X_JOINED_BYTES`: the six frames of `length`
+/// bases, 5 or more, take `2 * length + 8` bytes (`XFrames::residue_bytes`).
+const X_JOINED_BASES: usize = (X_JOINED_BYTES - 8) / 2;
+
 thread_local! {
     /// The buffers this thread keeps between the subject plans it makes for one use.
     static X_KEPT_BUFFERS: std::cell::Cell<XPlanBuffers> =
@@ -744,19 +748,18 @@ fn x_units_on() -> bool {
 // No NCBI counterpart for the rule: NCBI translates the six frames of every subject into one
 // buffer (blast_engine.c:772-775). A thread keeps one buffer of up to `X_JOINED_BYTES` for the plans
 // it makes for one use, and a plan that fits is translated whole into it, both strands of a phase in
-// one pass. The frames of a longer plan are buffers made for it alone, by one thread before the units
-// of the subject start: their pages are faulted in and returned for each subject (30 sequences of
-// 1.5 to 3.1 Mb, 16 threads: two thirds of the peak memory and a sixth of the time), and on a genome
-// database they are six fresh frames of up to 83 MB per chromosome (human genome, one protein, 16
-// threads: 5.2 GiB at most, most of it the frames of the chromosomes searched at the same time). A
-// unit reads its chunk and nothing else.
+// one pass. A longer plan would have a buffer per frame, all six filled by one thread before the
+// units of the subject start and held until the last unit ends (one protein, `-db`, 16 threads: two
+// thirds of the peak memory on 30 sequences of 1.5 to 3.1 Mb; 5.2 GiB at most on the human genome,
+// most of it the frames of the chromosomes searched at the same time). A unit reads its chunk and
+// nothing else.
 /// EXPERIMENT (LOSAT_X_TBNUNITXLATE): whether the plan of a packed subject of `length` bases
 /// made for its use alone (a search that keeps no plan of it: no `XSubjectSide`, or one whose
 /// limit of kept plans refuses it, `XSubjectSide::keeps`) is made
 /// without residues (`x_packed_lean_plan`): with the switch, when its residues do not fit the one
-/// buffer a thread keeps (`X_JOINED_BYTES`: from 786,429 bases on).
+/// buffer a thread keeps (`X_JOINED_BASES`: from 786,429 bases on).
 pub(super) fn x_units_translate(length: usize) -> bool {
-    x_units_on() && XFrames::of(length).residue_bytes() > X_JOINED_BYTES
+    x_units_on() && length > X_JOINED_BASES
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812

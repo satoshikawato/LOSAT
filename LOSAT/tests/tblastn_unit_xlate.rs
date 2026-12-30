@@ -5,20 +5,20 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812
 //! NCBI translates the six frames of a subject and each unit reads its chunk of a frame. With the
 //! switch, the plan of a packed subject of 786,429 bases or more (its residues do not fit the
-//! 1.5 MiB buffer a thread keeps) made for its use alone (the search keeps no plan of it: fewer than four query batches, or a
-//! plan over the 256 MiB of kept plans, `XSubjectSide::keeps`) has
-//! no residues, and each unit translates those of its chunk (and
-//! a margin) into a buffer of its query batch, so the report does not depend on the switch. It is on
-//! by default and off with `LOSAT_X_TBNUNITXLATE=0`. This test compares the reports and reads
-//! the `[X_STATS] TBNUNITXLATE plans= units= residues= buffers= freed=` line.
+//! 1.5 MiB buffer a thread keeps) made for its use alone (the search keeps no plan of it: fewer
+//! than four query batches, or a plan over the 256 MiB of kept plans, `XSubjectSide::keeps`) has no
+//! residues, and each unit translates those of its chunk (and a margin) into a buffer of its query
+//! batch, so the report does not depend on the switch. It is on by default and off with
+//! `LOSAT_X_TBNUNITXLATE=0`. This test compares the reports and reads the
+//! `[X_STATS] TBNUNITXLATE plans= units= residues= buffers= freed=` line.
 //!
-//! The query is the first protein of `tests/fasta/PemoMJNVA.faa`; the subjects are eleven copies
-//! of `tests/fasta/MelaMJNV.fasta`, forward and reverse complement in turn (one long subject),
-//! three copies (a middle one, whose frames are shorter than 1 MiB each), and the genome once more
-//! (a short one, whose plan keeps its frames). A `-db` search of the
-//! same subjects (`losat makeblastdb`) reads the first two before their plans when it reads each
-//! database sequence where it is searched, and translates them in their units as the `-subject`
-//! search does.
+//! The query is the first protein of `tests/fasta/PemoMJNVA.faa`. The subjects are eleven copies of
+//! `tests/fasta/MelaMJNV.fasta`, forward and reverse complement in turn (one long subject), three
+//! copies (a middle one, whose frames are shorter than 1 MiB each), the first 100,000 bases of the
+//! genome (in a database, in one 256 KiB block with the middle one) and the genome once more (two
+//! short ones, whose plans keep their frames). A `-db` search of the same subjects (`losat
+//! makeblastdb`) reads the first two before their plans and translates them in their units, as the
+//! `-subject` search does.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -65,8 +65,14 @@ fn inputs() -> &'static (PathBuf, PathBuf, [usize; 2]) {
         let (long, middle) = (copies(11), copies(3));
         assert!(long.len() / 3 + 2 >= 1 << 20, "{} bases", long.len());
         assert!(genome.len() < 786_429 && (786_429..3_145_722).contains(&middle.len()));
+        assert!(middle.len() / 4 + 1 + 100_000 / 4 + 1 <= 256 << 10);
         let mut file = Vec::new();
-        for (name, bases) in [("long", &long), ("middle", &middle), ("genome", &genome)] {
+        for (name, bases) in [
+            ("long", &long[..]),
+            ("middle", &middle[..]),
+            ("part", &genome[..100_000]),
+            ("genome", &genome[..]),
+        ] {
             file.extend_from_slice(format!(">{name}\n").as_bytes());
             for line in bases.chunks(80) {
                 file.extend_from_slice(line);
@@ -185,7 +191,7 @@ const OFF: (&str, &str) = ("LOSAT_X_TBNUNITXLATE", "0");
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812 (above). The
 // default at one, four, eight and sixteen threads and `=0` at one and four give the same report.
 // By default the plans of the long and the middle subject have no residues and their six units each
-// (one chunk per frame) translate their frames, and the short subject's plan keeps its frames; with
+// (one chunk per frame) translate their frames, and the short subjects' plans keep their frames; with
 // `=0` no plan is made so.
 #[test]
 fn the_report_does_not_depend_on_where_the_units_read_their_residues() {

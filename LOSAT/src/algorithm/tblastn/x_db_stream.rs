@@ -30,7 +30,8 @@
 //!   holds no length per sequence. The chunks of the threads are cut once for each budget from
 //!   the index's lengths (`stage_d_pipeline::x_all_chunks`).
 //! - A sequence whose plan has no residues (LOSAT_X_TBNUNITXLATE: 786,429 bases or more,
-//!   in a search that keeps no plan of it) is read before its plan and held while its units
+//!   in a search that keeps no plan of it) is read before its plan, also one that shares a block
+//!   of the sequence file with shorter ones, and held while its units
 //!   translate it, as a packed subject of the copy is (`search_seed::x_lean_subject`,
 //!   `search_gapped::x_preliminary_protein_hsps_by_unit`).
 //! - While a stream is open (`x_frames_pooled`), the frames of 1 MiB or more of a dropped subject

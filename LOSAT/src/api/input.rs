@@ -184,7 +184,7 @@ fn read_source<R: std::io::Read>(
     })
 }
 
-/// The error of a reading of a search's inputs ([`read_search_inputs`]), as the program ends with
+/// The error of a reading of a search's inputs (`read_search_inputs`), as the program ends with
 /// it: `Error::Input` holds its text without the line end, which alone tells NCBI's message from
 /// LOSAT's own refusal after the lines of a run (`super::error::after_lines`).
 #[derive(Debug)]
@@ -735,7 +735,7 @@ pub fn read_search_inputs<I: InputBytes + ?Sized>(
     Ok(reading.records(query, subject))
 }
 
-/// The reading of [`read_search_inputs`] in its parts, for a caller that looks at the subject's
+/// The reading of `read_search_inputs` in its parts, for a caller that looks at the subject's
 /// before the query is read (LOSAT Web's `register_inputs`): the subject first.
 pub struct SearchReading<'c> {
     program: Program,
@@ -749,7 +749,7 @@ pub struct SearchReading<'c> {
 }
 
 impl<'c> SearchReading<'c> {
-    /// The arguments are those of [`read_search_inputs`].
+    /// The arguments are those of `read_search_inputs`.
     pub fn new(
         program: Program,
         command: &'c Commands,

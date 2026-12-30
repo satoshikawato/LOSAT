@@ -450,6 +450,7 @@ test('the scripts that only a press loads are kept with the others: "Getting sta
   await page.getByTestId('example-small-16s').click();
   await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
   await settled(page, 'subject');
+  await settled(page, 'query');
   await expect(page.getByTestId('subject-source-0-summary')).toContainText('6 records');
   await openParameters(page);
   await page.getByTestId('param-extra').fill('-html');

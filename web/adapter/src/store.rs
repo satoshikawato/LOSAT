@@ -411,8 +411,10 @@ pub fn register_inputs<'a>(
         let files = Some(crate::run::record_files(words));
         losat::web_adapter::SearchReading::new(program.api(), &command, files, data_loaders)
     };
-    let text =
-        |error: losat::web_adapter::InputError| String::from_utf8_lossy(&error.text()).into_owned();
+    let text = |error| {
+        let text = losat::web_adapter::subject_error_text(&error);
+        String::from_utf8_lossy(&text).into_owned()
+    };
     // The errors of the subjects and of the queries, each in the form of a run's error, with what
     // the run of an imported strategy writes before them.
     let subject_error = |error| crate::run::input_error(&command, false, error);

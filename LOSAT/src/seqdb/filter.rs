@@ -3061,9 +3061,9 @@ impl SeqDb {
     /// Calls `visit` with the length of every sequence in ordinal order as `scan_totals` reads it
     /// (NCBI's `GetSeqLengthApprox` for a nucleotide, from the index alone; 0 for a negative one),
     /// `SCAN_WINDOW` index entries at a time: the chunks of TBLASTN's `-db` search
-    /// (`XDbStream::x_approx_lengths`, `x_kept_cut`). An error of the index ends the visit; the
+    /// (`XDbStream::x_approx_lengths`, `x_kept_cut`), and BLASTN's rule for a database with one
+    /// dominant sequence (`x_few_subj.rs`). An error of the index ends the visit; the
     /// sequences before it were visited.
-    #[cfg(any(feature = "parallel", test))]
     pub fn x_approx_lengths(&self, mut visit: impl FnMut(u64)) -> Result<(), SeqDbError> {
         for (at, volume) in self.volumes.iter().enumerate() {
             let range = self.volume_ranges[at];

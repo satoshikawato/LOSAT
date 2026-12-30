@@ -57,6 +57,7 @@ use crate::seqdb::{
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::threading::SearchPool;
 
+use super::x_few_subj::SubjectLengths;
 use super::{BlastnSubjectRef, SubjectPacked};
 
 /// Bytes of the sequence file that one block of the preliminary stage holds at most
@@ -678,6 +679,8 @@ pub(crate) struct BlastnDatabase {
     /// rebuild of the whole sequence reads past (`traceback_listed`), for the reports' reads of
     /// them (`reported_subjects`); empty on an undamaged database.
     pub(super) overruns: Overruns,
+    /// EXPERIMENT (LOSAT_X_BNFEWSUBJ): `x_lengths`, read at the first batch that asks for it.
+    x_lengths: std::sync::OnceLock<Option<SubjectLengths>>,
 }
 
 /// The BLASTN database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened
@@ -706,8 +709,8 @@ impl SearchDatabase for BlastnDatabase {
     }
 
     /// `program` is the opening's; `written_batch` (the batch the loop writes next), `overruns`
-    /// (the subjects that the search traced past their ambiguity data, which its reports read) and
-    /// `mt_threads` (each search's `with_mt_mode`) are made again.
+    /// (the subjects that the search traced past their ambiguity data, which its reports read),
+    /// `mt_threads` (each search's `with_mt_mode`) and `x_lengths` are made again.
     fn begin_own_fields(&mut self) {
         let Self {
             db: _,
@@ -718,10 +721,12 @@ impl SearchDatabase for BlastnDatabase {
             written_batch,
             mt_threads,
             overruns,
+            x_lengths,
         } = self;
         *written_batch = Default::default();
         *mt_threads = 1;
         *overruns = Default::default();
+        *x_lengths = Default::default();
     }
 }
 
@@ -1116,6 +1121,7 @@ impl BlastnDatabase {
             program: app.name(),
             mt_threads: 1,
             overruns: Default::default(),
+            x_lengths: Default::default(),
         })
     }
 
@@ -1606,6 +1612,35 @@ impl BlastnDatabase {
     /// the schedules count; the statistics' number (`metadata`) can be another.
     pub(super) fn num_subjects(&self) -> usize {
         self.db.num_seqs() as usize
+    }
+
+    // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
+    /// EXPERIMENT (LOSAT_X_BNFEWSUBJ): what bounds `x_lengths` without a walk over the sequences:
+    /// the letters of the included ones (`SeqDb::included_length`) and the longest sequence of the
+    /// volumes' headers, which an id list can leave out. `None` where the index does not give them.
+    pub(super) fn x_length_bound(&self) -> Option<SubjectLengths> {
+        let letters = |length: u64| usize::try_from(length).unwrap_or(usize::MAX);
+        Some(SubjectLengths {
+            subjects: self.num_subjects(),
+            longest: letters(self.db.max_length().ok()?),
+            letters: letters(self.db.included_length().ok()?),
+        })
+    }
+
+    // No NCBI counterpart: as `x_length_bound`.
+    /// EXPERIMENT (LOSAT_X_BNFEWSUBJ): the lengths of the sequences the search includes, from the
+    /// index alone (`SeqDb::x_approx_lengths`, a few letters off), walked once per search. `None`
+    /// where the index does not give one: the search's own reads report the error.
+    pub(super) fn x_lengths(&self) -> Option<SubjectLengths> {
+        *self.x_lengths.get_or_init(|| {
+            let mut lengths = SubjectLengths::default();
+            self.db
+                .x_approx_lengths(|length| {
+                    lengths.add(usize::try_from(length).unwrap_or(usize::MAX));
+                })
+                .ok()?;
+            Some(lengths)
+        })
     }
 
     /// Whether NCBI's traceback sorts the results by e-value at its end

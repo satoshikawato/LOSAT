@@ -1085,9 +1085,12 @@ impl SubjectPasses<'_> {
                 Ok(hit_lists)
             }
             SubjectSource::Database(database) => {
-                let (parallel_pool, use_parallel) = (
+                // The listed sequences are tasks of the pool in every parallel search, also where the
+                // preliminary stage took the sequences one at a time (LOSAT_X_BNFEWSUBJ,
+                // `x_few_subj.rs`): the traceback reads no diagonal table and has no strips.
+                let (parallel_pool, parallel) = (
                     self.prelim_batch.parallel_pool,
-                    self.prelim_batch.use_parallel,
+                    self.prelim_batch.requested_parallel,
                 );
                 let new_scratch = || self.new_scratch();
                 let mut listed = listed_prelim_hits(prelim_lists);
@@ -1117,7 +1120,7 @@ impl SubjectPasses<'_> {
                     !UNGAPPED,
                     self.db_hard_mask,
                     parallel_pool,
-                    use_parallel,
+                    parallel,
                     &listed,
                     &new_scratch,
                     &|state: &mut SubjectState,

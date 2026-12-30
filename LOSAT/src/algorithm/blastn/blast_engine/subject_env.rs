@@ -395,6 +395,27 @@ struct SubjectSchedule {
     use_parallel: bool,
 }
 
+// No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
+/// LOSAT_X_BNFEWSUBJ's rule `serial` on the lengths of `subjects`: of a database first on what
+/// bounds them, and only where that passes on the lengths of the sequences the search includes.
+fn x_one_at_a_time(
+    subjects: SubjectSource<'_>,
+    serial: impl Fn(x_few_subj::SubjectLengths) -> bool,
+) -> bool {
+    match subjects {
+        SubjectSource::Prepared(prepared) => {
+            let letters = prepared.letters();
+            serial(x_few_subj::SubjectLengths::of(
+                (0..prepared.records.len()).map(|index| letters.len(index)),
+            ))
+        }
+        SubjectSource::Database(database) => {
+            database.x_length_bound().is_some_and(&serial)
+                && database.x_lengths().is_some_and(&serial)
+        }
+    }
+}
+
 /// The schedule of the batch's subjects on the search pool: LOSAT_X_BNFEWSUBJ's rule, its
 /// `x_reach!` record, and the stage record of the threads (`report_stage`).
 ///
@@ -417,13 +438,19 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
         debug_window,
     } = inputs;
     // EXPERIMENT (LOSAT_X_BNFEWSUBJ, x_few_subj.rs): whether the seed stage's strips would take a
-    // chunk (masked or not) of this `-subject` search that one subject's owner searches on this thread's
+    // chunk (masked or not) of this search that one subject's owner searches on this thread's
     // pool, and with it whether the search takes the shape of a one-subject search (`use_parallel`
     // false: the subjects one at a time). A batch split into query chunks has no lookup table
     // here (its traceback only), so it keeps its shape; each query chunk's call decides for itself.
-    // `-subject` only: a database (`-db`) keeps its shapes (plan v4 line D).
+    // Not a database searched with a MegaBLAST index, whose seeds take the place of the scan, nor
+    // one with `-db_hard_mask`, whose chunks are the ranges between the masks: the lengths of its
+    // sequences say nothing of them.
     let x_strips = x_few_subj::on()
-        && subjects.prepared().is_some()
+        && args.megablast_index_loaded.is_none()
+        && !args
+            .db_mask_resolved
+            .as_ref()
+            .is_some_and(|mask| mask.is_hard())
         && x_pair_seed::takes_owner_chunks(
             two_stage_lookup_ref,
             diag_container_query_length <= 8000,
@@ -438,15 +465,10 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
     );
     let x_serial_subjects = subjects_parallel
         && x_strips
-        && subjects.prepared().is_some_and(|prepared| {
-            let letters = prepared.letters();
-            x_few_subj::serial_subjects(
-                (0..prepared.records.len()).map(|index| letters.len(index)),
-                num_threads,
-                x_kind,
-            )
+        && x_one_at_a_time(subjects, |lengths| {
+            x_few_subj::serial_subjects(lengths, num_threads, x_kind)
         });
-    if x_few_subj::on() && subjects_parallel && subjects.prepared().is_some() {
+    if x_few_subj::on() && subjects_parallel {
         crate::utils::xreach::x_reach!("LOSAT_X_BNFEWSUBJ", x_serial_subjects);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188

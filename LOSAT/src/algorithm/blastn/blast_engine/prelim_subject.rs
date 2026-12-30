@@ -794,8 +794,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // and the pairs folded by this thread in the scan order; `continue` ends the
             // one-iteration strand loop. Otherwise `two_stage_scan::scan_two_stage_lookup`
             // runs. `x_pair_seed::wants` asks `run`'s tests of a contiguous table first, so a
-            // chunk that `run` would send back (every chunk of a database search) builds no
-            // inputs and makes no call.
+            // chunk that `run` would send back (every chunk of a database whose sequences the
+            // pool searches in parallel) builds no inputs and makes no call.
             if x_pair_seed::wants(
                 two_stage.disc().is_some(),
                 use_array_indexing,

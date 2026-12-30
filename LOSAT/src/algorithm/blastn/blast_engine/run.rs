@@ -115,7 +115,7 @@ use crate::utils::dust::MaskedInterval;
 #[path = "x_pair_seed.rs"]
 mod x_pair_seed;
 
-// EXPERIMENT (LOSAT_X_BNFEWSUBJ): a `-subject` search whose longest 5 Mb unit is a large part of
+// EXPERIMENT (LOSAT_X_BNFEWSUBJ): a search whose longest 5 Mb unit is a large part of
 // its letters searches its subjects, and a batch of chunks the same way its chunks, one at a time
 // on the whole pool, so that the seed stage scans each chunk in strips (`x_pair_seed`).
 #[path = "x_few_subj.rs"]

@@ -25,8 +25,9 @@ fn speedup_takes_the_largest_probed_thread_count_not_above_p() {
 // unless the test runs with LOSAT_X_BNFEWSUBJ=0).
 #[test]
 fn the_rule_follows_the_probe() {
-    let subjects =
-        |lengths: &[usize], threads, kind| serial_subjects(lengths.iter().copied(), threads, kind);
+    let subjects = |lengths: &[usize], threads, kind| {
+        serial_subjects(SubjectLengths::of(lengths.iter().copied()), threads, kind)
+    };
     let chunks =
         |lengths: &[usize], threads, kind| serial_chunks(lengths.iter().copied(), threads, kind);
     if !on() {
@@ -38,6 +39,14 @@ fn the_rule_follows_the_probe() {
         ));
         return;
     }
+    // The longest one in any place; a long one after many short ones.
+    assert!(subjects(&[1_000, 4_000_000], 2, Kind::Blastn));
+    assert!(subjects(&[4_000_000, 1_000], 2, Kind::Blastn));
+    assert!(subjects(&[5_000, 4_000_000, 100_000], 2, Kind::Blastn));
+    let mut last = vec![1_000; 1_000];
+    assert!(!subjects(&last, 16, Kind::Blastn));
+    last.push(4_000_000);
+    assert!(subjects(&last, 2, Kind::Blastn));
     // One subject, or one thread: never.
     assert!(!subjects(&[MG1655], 16, Kind::Disc));
     assert!(!chunks(&[MAX_DBSEQ_LEN], 16, Kind::Disc));

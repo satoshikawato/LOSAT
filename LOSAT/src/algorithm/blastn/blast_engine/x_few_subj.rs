@@ -1,37 +1,55 @@
-//! EXPERIMENT (LOSAT_X_BNFEWSUBJ, a strict-set switch): a `-subject` search whose longest 5 Mb
-//! work unit is a large part of its letters searches its subjects one at a time, and a subject's
-//! batch of chunks the same way its chunks one at a time, each on the whole pool with the subject
-//! scan in strips (`x_pair_seed.rs`, PAIRPAR, LOSAT_X_PAIRPARDISC and
+//! EXPERIMENT (LOSAT_X_BNFEWSUBJ, a strict-set switch): a search (`-subject` or `-db`) whose
+//! longest 5 Mb work unit is a large part of its letters searches its subjects one at a time, and a
+//! subject's batch of chunks the same way its chunks one at a time, each on the whole pool with the
+//! subject scan in strips (`x_pair_seed.rs`, PAIRPAR, LOSAT_X_PAIRPARDISC and
 //! LOSAT_X_PAIRPARDISCARR).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-484
 //!
 //! Without the switch, a search of two subjects or more at two threads or more searches each
-//! subject as one task of the pool (`use_parallel`, `search_subjects`), and a subject of two
+//! subject as one task of the pool (`use_parallel`: `search_subjects`, or the blocks of a
+//! database's sequences, `database::search_blocks`), and a subject of two
 //! chunks or more (`MAX_DBSEQ_LEN`) searches the chunks of each batch as tasks of the pool
 //! (`reuse_prelim_hits` false). The strips of the seed stage run only for a chunk that one
 //! subject's owner searches by itself (`one_subject_owner`), so neither shape has them: the Sakai
 //! genome against MG1655 and its 92 kb plasmid used two of 16 threads for MG1655's scan
 //! (dc-megablast 2.22 s against 0.53 s with MG1655 alone), and against EDL933 (5.53 Mb, two
-//! chunks) two threads too (line G `PROBE_1.md` #4).
+//! chunks) two threads too (line G `PROBE_1.md` #4). A worker of the pool does not know the
+//! one-thread diagonal hash either, so with dense hits its subject can be searched twice
+//! (`diag_spec.rs`): 4.7 Mb of 1 kb fragments against a database of a 1 kb and a 4 Mb sequence
+//! (`-task blastn`, 16 threads asked) took 290 G instructions, and against the 4 Mb sequence alone
+//! 134 G.
 //!
 //! With the switch on, a search whose strips would run (`x_pair_seed::takes_owner_chunks`, on a
 //! thread of the search pool) takes the shape of a one-subject search when the rule below says so
 //! (`serial_subjects`): the subjects in OID order on the calling thread (`use_parallel` false),
-//! each searched as a single `-subject` is (strips, LOSAT_X_QGROUPPAR, the speculative traceback).
+//! each searched as a single one is (strips, LOSAT_X_QGROUPPAR, the speculative traceback). The
+//! traceback of a database keeps the pool's tasks, one per listed sequence
+//! (`SubjectPasses::traceback_pass`): it reads no diagonal table and has no strips.
 //! And in that shape, or with one subject, a batch of chunks for which the rule says so
 //! (`serial_chunks`) searches its chunks in order with `reuse_prelim_hits`, the statements of the
 //! one-chunk batch and of the one-thread loop.
 //!
+//! The lengths of a database are those of the sequences that the search includes (an id list, a
+//! taxid list or an alias file can leave some out; `-dbsize` changes none), read from its index
+//! alone (`BlastnDatabase::x_lengths`), and only where its longest sequence and its letters pass the
+//! rule (`BlastnDatabase::x_length_bound`), so at most `MAX_DBSEQ_LEN` x Ŝ(p) letters are walked,
+//! once per search. An index that cannot be read leaves the tasks, whose reads give the error.
+//! Two database searches keep the pool's tasks whatever the lengths (`subject_env`): with a
+//! MegaBLAST database index, whose seeds take the place of the scan, and with `-db_hard_mask`,
+//! whose work units are the ranges between the masks, not the sequences.
+//!
 //! Why the reports do not change: both shapes are ones LOSAT already runs with the same bytes as
 //! one thread. The subjects one at a time on the calling thread are the one-thread loop: the
-//! subject loop of `search_subjects` is the same code for any number of subjects and threads, it
+//! subject loop of `search_subjects`, and of a database `database::search_blocks_of` without
+//! `parallel`, is the same code for any number of subjects and threads, it
 //! starts from one scratch (`new_state`) and searches the subjects in OID order, so every subject
 //! meets the scratch history it meets at one thread (the diagonal hash, kept across chunks with an
 //! advancing offset, included); only the stages inside a chunk use the pool, each with its own
 //! exactness argument. `sink` receives the subjects in OID order in both shapes (the
-//! parallel one hands them over in order: collected, or streamed with LOSAT_X_BNSTREAM). The
+//! parallel one hands them over in order: collected, or streamed with LOSAT_X_BNSTREAM or
+//! LOSAT_X_BNDBSTREAM). The
 //! chunks of a batch searched in order are the one-thread loop's statements (search with
 //! `reuse_prelim_hits`, merge, `-subject_besthit`, buffer back), and the parallel batch merges its
 //! chunks' lists in the same order. The parts that come on with the shape (strips, per-query
@@ -114,22 +132,40 @@ fn serial(longest: usize, letters: usize, threads: usize, kind: Kind) -> bool {
         > (letters as u64).saturating_mul(10)
 }
 
-// No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
-/// Whether a `-subject` search of subjects of these lengths on `threads` threads searches them one
-/// at a time on the whole pool (the caller has checked that the strips would run): two subjects or
-/// more, and `serial` with the longest unit = the longest subject up to `MAX_DBSEQ_LEN`.
-pub(super) fn serial_subjects(
-    lengths: impl Iterator<Item = usize>,
-    threads: usize,
-    kind: Kind,
-) -> bool {
-    let (mut subjects, mut longest, mut letters) = (0usize, 0usize, 0usize);
-    for length in lengths {
-        subjects += 1;
-        longest = longest.max(length.min(MAX_DBSEQ_LEN));
-        letters = letters.saturating_add(length);
+/// No NCBI counterpart: what the rule reads of the lengths of a search's subjects: how many there
+/// are, the longest one and all their letters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct SubjectLengths {
+    pub(super) subjects: usize,
+    pub(super) longest: usize,
+    pub(super) letters: usize,
+}
+
+impl SubjectLengths {
+    // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
+    /// One more subject, of `length` letters.
+    pub(super) fn add(&mut self, length: usize) {
+        self.subjects += 1;
+        self.longest = self.longest.max(length);
+        self.letters = self.letters.saturating_add(length);
     }
-    subjects >= 2 && serial(longest, letters, threads, kind)
+
+    // No NCBI counterpart: as `add`.
+    /// Of subjects of these lengths.
+    pub(super) fn of(lengths: impl Iterator<Item = usize>) -> Self {
+        let mut all = Self::default();
+        lengths.for_each(|length| all.add(length));
+        all
+    }
+}
+
+// No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
+/// Whether a search of subjects of these lengths (`-subject` or `-db`) on `threads` threads searches
+/// them one at a time on the whole pool (the caller has checked that the strips would run): two
+/// subjects or more, and `serial` with the longest unit = the longest subject up to `MAX_DBSEQ_LEN`.
+pub(super) fn serial_subjects(lengths: SubjectLengths, threads: usize, kind: Kind) -> bool {
+    let longest = lengths.longest.min(MAX_DBSEQ_LEN);
+    lengths.subjects >= 2 && serial(longest, lengths.letters, threads, kind)
 }
 
 // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.

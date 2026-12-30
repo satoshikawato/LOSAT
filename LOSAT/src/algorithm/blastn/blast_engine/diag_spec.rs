@@ -157,8 +157,10 @@
 //! stays recorded.
 //!
 //! Where it is used: the sequences of a database and the subjects of a subject set that the pool's
-//! workers search (`subject_passes.rs`, `OrdinalOwner`), and the chunk batches of a long subject
-//! (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
+//! workers search (`subject_passes.rs`, `OrdinalOwner`; not those of a search that takes its
+//! subjects one at a time on the whole pool, LOSAT_X_BNFEWSUBJ's rule for a dominant subject,
+//! `x_few_subj.rs`: they are searched on the one-thread table), and the chunk batches of a long
+//! subject (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
 //! batches' chunks over with its own (`append_spec_chunks`) when it did not take the history over
 //! (`take_over`). A second scan and a search again run on the thread that hands over, chunk after
 //! chunk. The one-hit strips folds (`x_pair_seed.rs`, `x_pair_seed_na.rs`, `x_pair_seed_part.rs`)

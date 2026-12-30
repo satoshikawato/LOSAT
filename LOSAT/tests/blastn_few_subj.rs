@@ -1,6 +1,6 @@
-//! A `-subject` search whose longest 5 Mb work unit is a large part of its letters, and a subject
-//! batch whose longest chunk is, searched one at a time on the whole pool (`LOSAT_X_BNFEWSUBJ`,
-//! `src/algorithm/blastn/blast_engine/x_few_subj.rs`), on whole searches.
+//! A search (`-subject` or `-db`) whose longest 5 Mb work unit is a large part of its letters, and
+//! a subject batch whose longest chunk is, searched one at a time on the whole pool
+//! (`LOSAT_X_BNFEWSUBJ`, `src/algorithm/blastn/blast_engine/x_few_subj.rs`), on whole searches.
 //!
 //! The switch is in the strict set (on unless it is `0`). It chooses between two LOSAT shapes of
 //! the search with the same result: the subjects (or the chunks of a batch) one at a time, each
@@ -19,12 +19,18 @@
 //! and 3,000 letters of it for the diagonal array. The subjects are LC738868 and LC738869 (two
 //! records), and one record of 5.2 Mb (LC738868, pseudo-random bases, LC738869, pseudo-random
 //! bases: two chunks of `MAX_DBSEQ_LEN`), written per call.
+//!
+//! The databases (`dominant_database`) hold one long sequence and three short ones, and are searched
+//! with the hit-dense queries of `tests/fixtures/diag_history/` too, on which a sequence searched
+//! by a worker of the pool makes other decisions than the one-thread table's and is searched again
+//! (`tests/blastn_diag_history.rs`): the searches without the switch take that path.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod temp_support;
-use temp_support::TempFile;
+use temp_support::{unique_dir, TempFile, TempPath};
 
 const OFF: (&str, &str) = ("LOSAT_X_BNFEWSUBJ", "0");
 const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
@@ -116,18 +122,34 @@ fn blastn_query(
     threads: u32,
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
+    let subjects = [OsStr::new("-subject"), subject.as_os_str()];
+    blastn_against(query, subjects, task_args, threads, switches)
+}
+
+/// The binary without the `LOSAT_*` variables of this test run.
+fn losat() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
             command.env_remove(name);
         }
     }
-    let output = command
+    command
+}
+
+/// `blastn_query` against `subjects`: `-subject` with its file, or `-db` with its name.
+fn blastn_against(
+    query: &Path,
+    subjects: [&OsStr; 2],
+    task_args: &[&str],
+    threads: u32,
+    switches: &[(&str, &str)],
+) -> (Vec<u8>, String) {
+    let output = losat()
         .arg("blastn")
         .arg("-query")
         .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .args(subjects)
         .args(task_args)
         .args(["-outfmt", "6"])
         .args(["-num_threads", &threads.to_string()])
@@ -436,4 +458,203 @@ fn query_chunks_take_the_shape_and_the_batch_keeps_its_traceback() {
     let (report, stderr) = blastn(&subject, &task_args, 4, &[split, OFF, TIMING]);
     assert!(report == expected, "the report differs with {OFF:?}");
     assert_eq!(strip_chunks(&stderr), 0, "{stderr}");
+}
+
+/// The hit-dense queries of `tests/fixtures/diag_history/` and 20 kb of LC738874: more than 8,000
+/// letters over both strands (the diagonal hash).
+fn dense_query(dir: &Path) -> PathBuf {
+    let dense = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/diag_history/query.fa");
+    let mut text = std::fs::read_to_string(dense).unwrap();
+    text.push_str(">piece\n");
+    text.push_str(&letters("LC738874.fasta")[..20_000]);
+    text.push('\n');
+    let path = dir.join("query.fa");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// Runs a program of the binary that makes a database or its index.
+fn make(command: &mut Command) {
+    let made = command.output().expect("run losat");
+    let stderr = String::from_utf8_lossy(&made.stderr);
+    assert!(made.status.success(), "{command:?}: {stderr}");
+}
+
+/// The database `name` in `dir` of `sequences` (their ids `s1`, `s2`, ...), each with the masks of
+/// 100-149 and 1000-1049 as number 11.
+fn make_database(dir: &Path, name: &str, sequences: &[String]) -> PathBuf {
+    let (mut fasta, mut masks) = (String::new(), Vec::new());
+    for (index, letters) in sequences.iter().enumerate() {
+        let id = format!("s{}", index + 1);
+        fasta.push_str(&format!(">{id}\n{letters}\n"));
+        let items = [100, 1000].map(|from| {
+            let to = from + 49;
+            format!("{{ from {from}, to {to}, id local str \"{id}\" }}")
+        });
+        masks.push(format!("packed-int {{ {} }}", items.join(", ")));
+    }
+    let (fasta_file, mask_file) = (
+        dir.join(format!("{name}.fa")),
+        dir.join(format!("{name}.asnt")),
+    );
+    std::fs::write(&fasta_file, fasta).unwrap();
+    let info = format!(
+        "Blast-db-mask-info ::= {{ algo-id 2, algo-program dust, algo-options \"few\", \
+         masks {{ masks {{ {} }}, more FALSE }} }}\n",
+        masks.join(", ")
+    );
+    std::fs::write(&mask_file, info).unwrap();
+    let db = dir.join(name);
+    make(
+        losat()
+            .args(["makeblastdb", "-dbtype", "nucl", "-parse_seqids", "-in"])
+            .arg(&fasta_file)
+            .arg("-mask_data")
+            .arg(&mask_file)
+            .arg("-out")
+            .arg(&db),
+    );
+    db
+}
+
+/// Four sequences: one of about 346 kb (LC738868 and a hit-dense one), of index `place`, among three
+/// hit-dense ones of 10 kb each.
+fn dominant_sequences(place: usize) -> Vec<String> {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/diag_history/db.fa");
+    let dense: Vec<String> = std::fs::read_to_string(fixture)
+        .unwrap()
+        .split('>')
+        .skip(1)
+        .map(|record| record.lines().skip(1).collect())
+        .collect();
+    let short = |at: usize| dense[0][at..at + 10_000].to_string();
+    let mut sequences = vec![short(0), short(10_000), short(20_000)];
+    sequences.insert(place, letters("LC738868.fasta") + &dense[1]);
+    sequences
+}
+
+/// A directory with the query file and the database `db` of `dominant_sequences(place)`.
+fn dominant_database(place: usize) -> (TempPath, PathBuf, PathBuf) {
+    let dir = unique_dir("losat-blastn-few-subj-db");
+    let query = dense_query(&dir);
+    let db = make_database(&dir, "db", &dominant_sequences(place));
+    (dir, query, db)
+}
+
+/// The searches of `db` with `args`: at each of `threads_and_chunks` the one-thread report and that
+/// many chunks taken by the strips; without the switch at the largest count the same report and no
+/// strips.
+fn check_database(query: &Path, db: &Path, args: &[&str], threads_and_chunks: &[(u32, u64)]) {
+    let subjects = [OsStr::new("-db"), db.as_os_str()];
+    let (expected, _) = blastn_against(query, subjects, args, 1, &[]);
+    assert!(!expected.is_empty(), "{args:?}: no hits");
+    for &(threads, chunks) in threads_and_chunks {
+        let (report, stderr) = blastn_against(query, subjects, args, threads, &[TIMING]);
+        assert!(
+            report == expected,
+            "{args:?} threads {threads}: the report differs from one thread's"
+        );
+        assert_eq!(strip_chunks(&stderr), chunks, "{args:?} threads {threads}");
+    }
+    let most = threads_and_chunks.iter().map(|&(t, _)| t).max().unwrap();
+    let (report, stderr) = blastn_against(query, subjects, args, most, &[OFF, TIMING]);
+    assert!(
+        report == expected,
+        "{args:?} threads {most}: the report differs with {OFF:?}"
+    );
+    assert_eq!(strip_chunks(&stderr), 0, "{args:?} threads {most} {OFF:?}");
+}
+
+// A database with one dominant sequence is searched one sequence at a time on the whole pool, from
+// two threads on, as a subject set is: the strips take every sequence's chunk.
+#[test]
+fn a_database_with_a_dominant_sequence_takes_the_shape() {
+    let (_dir, query, db) = dominant_database(1);
+    let every = [(2, 4), (4, 4), (16, 4)];
+    for args in [
+        &["-task", "megablast"][..],
+        &["-task", "blastn"],
+        &["-task", "dc-megablast"],
+        &["-task", "megablast", "-ungapped"],
+        &["-task", "blastn", "-ungapped"],
+        &["-task", "megablast", "-db_soft_mask", "11"],
+        &["-task", "blastn", "-db_soft_mask", "11"],
+    ] {
+        check_database(&query, &db, args, &every);
+    }
+}
+
+// The dominant sequence first or last.
+#[test]
+fn a_dominant_sequence_in_any_place_takes_the_shape() {
+    for place in [0, 3] {
+        let (_dir, query, db) = dominant_database(place);
+        check_database(&query, &db, &["-task", "megablast"], &[(2, 4), (4, 4)]);
+    }
+}
+
+// The sequences that count are those the search includes: without the dominant one (left out by an
+// id list, or by an alias file's OID range, where the volume's header still has its length) three
+// equal ones are left, which stay tasks of the pool at 4 threads (Ŝ(4) 2.9 for blastn).
+#[test]
+fn a_list_without_the_dominant_sequence_keeps_the_tasks() {
+    let (dir, query, db) = dominant_database(0);
+    let list = dir.join("list.txt");
+    std::fs::write(&list, "s1\n").unwrap();
+    let list = list.to_str().unwrap();
+    let excluded = ["-task", "blastn", "-negative_seqidlist", list];
+    check_database(&query, &db, &excluded, &[(4, 0)]);
+    let alias = "TITLE short\nDBLIST \"db\"\nFIRST_OID 2\nLAST_OID 4\n";
+    std::fs::write(dir.join("short.nal"), alias).unwrap();
+    let short = dir.join("short");
+    check_database(&query, &short, &["-task", "blastn"], &[(4, 0)]);
+    // A list that keeps it: the two sequences one at a time.
+    let kept = dir.join("kept.txt");
+    std::fs::write(&kept, "s1\ns3\n").unwrap();
+    let kept = ["-task", "blastn", "-seqidlist", kept.to_str().unwrap()];
+    check_database(&query, &db, &kept, &[(4, 2)]);
+}
+
+// With `-db_hard_mask` the chunks are the ranges between the masks, and with a MegaBLAST index the
+// index's seeds take the place of the scan (here of the dominant sequence's volume; the scan
+// searches the other volume): both keep the pool's tasks.
+#[test]
+fn a_hard_mask_and_an_index_keep_the_tasks() {
+    let (dir, query, db) = dominant_database(1);
+    let hard = ["-task", "megablast", "-db_hard_mask", "11"];
+    check_database(&query, &db, &hard, &[(4, 0)]);
+    make(
+        losat()
+            .args(["makembindex", "-iformat", "blastdb", "-input"])
+            .arg(&db),
+    );
+    make_database(&dir, "plain", &dominant_sequences(1)[2..]);
+    let alias = "TITLE both\nDBLIST \"db\" \"plain\"\n";
+    std::fs::write(dir.join("both.nal"), alias).unwrap();
+    let indexed = ["-task", "megablast", "-use_index", "true"];
+    check_database(&query, &dir.join("both"), &indexed, &[(4, 0)]);
+}
+
+// A database of the 5.2 Mb record (two chunks) and a short one: the sequences one at a time and the
+// long one's chunks one at a time, whose stored bytes are read chunk by chunk; the long record alone
+// takes its chunks the same way.
+#[test]
+fn a_long_database_sequence_takes_its_chunks_one_at_a_time() {
+    let dir = unique_dir("losat-blastn-few-subj-long-db");
+    let long: String = std::fs::read_to_string(long_subject())
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .collect();
+    let short = letters("LC738869.fasta")[..10_000].to_string();
+    let query = fasta("LC738874.fasta");
+    let alone = make_database(&dir, "alone", std::slice::from_ref(&long));
+    check_database(&query, &alone, &["-task", "megablast"], &[(2, 2), (4, 2)]);
+    let both = make_database(&dir, "both", &[short, long]);
+    for args in [
+        &["-task", "megablast"][..],
+        &["-task", "megablast", "-db_soft_mask", "11"],
+    ] {
+        check_database(&query, &both, args, &[(2, 3), (4, 3)]);
+    }
 }

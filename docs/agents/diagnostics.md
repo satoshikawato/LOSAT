@@ -1851,10 +1851,10 @@ Rebuilding less:
   rounds, medians) mlst x0.930-0.935, MOB-suite x0.931, SISTR x0.963, BlobToolKit x0.959, ABRicate's 9 DBs x0.972-1.010,
   geometric mean of 23 downstream-tool cases x0.983; the same max RSS (mlst `messy.fa` 49.9-50.4 MB in all three of dev,
   the new binary and its `=0`). Callgrind of mlst's search: the steps of the pairs 708 M -> 489 M instructions.
-- `LOSAT_X_BNFEWSUBJ=1` (BLASTN `-subject`, every task whose seed stage has strips (PAIRPAR,
+- `LOSAT_X_BNFEWSUBJ=1` (BLASTN `-subject` and `-db`, every task whose seed stage has strips (PAIRPAR,
   `LOSAT_X_PAIRPARDISC`, `LOSAT_X_PAIRPARDISCARR`), speed; in the strict set from the pull request that added it
   (perf/bn-few-subj, evidence at the end of this entry): on unless it is `0`;
-  acts only on a pool of 2+ threads) a `-subject` search whose longest work unit is a large part of its letters searches
+  acts only on a pool of 2+ threads) a search whose longest work unit is a large part of its letters searches
   its subjects one at a time on the whole pool, and a subject's batch of chunks the same way its chunks one at a time, so
   that the seed stage scans each chunk in strips (`blastn/blast_engine/x_few_subj.rs`, exactness argument in its
   header). Without it a search of two subjects or more searches each subject as one task of the pool, and a subject of
@@ -1863,8 +1863,11 @@ Rebuilding less:
   unit a subject up to 5 Mb (subjects) or a chunk with its overlap (a batch), S^(p) per kind of table at the largest of
   2 / 4 / 8 / 16 threads not above p: dc-megablast 1.7 / 2.5 / 3.2 / 3.4, blastn 1.7 / 2.9 / 4.1 / 4.7, any other
   task 1.5 / 2.0 / 2.5 / 2.7 (the lowest one-thread / new-shape wall the probe below measured, floored to tenths;
-  integers in tenths). The subjects keep their tasks with `-lcase_masking` (a masked chunk has no strips), and a
-  batch's chunks keep theirs when the subject has lowercase letters under it; never for `-db` (plan v4 line D). The
+  integers in tenths). A masked subject (`-lcase_masking`, `-db_soft_mask`) follows the same rule. A database counts the
+  sequences that the search includes, with lengths from its index; it keeps the pool's tasks with `-db_hard_mask` (its
+  work units are the ranges between the masks) and with a MegaBLAST index (its seeds take the place of the scan), and its
+  traceback stays a task of the pool per listed sequence. For a database the shape also spares the second search of a
+  sequence whose diagonal decisions the hand-over refuses (`diag_spec.rs`). The
   new shape is the one of a one-subject search (strips, `LOSAT_X_QGROUPPAR`, the speculative traceback), and the
   subjects reach `sink` in OID order in both shapes. It has no shadow of its own (it only chooses between
   two shapes with the same bytes). Memory: the shape holds one chunk's seed stage on

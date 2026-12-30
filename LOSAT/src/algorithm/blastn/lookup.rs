@@ -822,11 +822,12 @@ impl XPvView<'_> {
     /// The first half of `has_hits` for the cells `cells`: the place in the vector of each one's
     /// presence bit's element.
     #[inline(always)]
-    pub(crate) fn elements<const N: usize>(self, cells: &[u32; N], elements: &mut [u32; N]) {
-        let bts = self.bts as u32;
+    pub(crate) fn elements<const N: usize>(self, cells: &[u32; N]) -> [u32; N] {
+        let mut elements = [0u32; N];
         for (element, cell) in elements.iter_mut().zip(cells) {
-            *element = cell >> bts;
+            *element = cell >> self.bts as u32;
         }
+        elements
     }
 
     /// The second half of `has_hits` for a cell of the table: 1 when the presence bit is set. No

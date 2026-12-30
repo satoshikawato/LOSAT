@@ -27,7 +27,7 @@
 //!   for few of the seeds.
 
 use super::super::{Cut, Inputs, Resume, Seed, SeedOut, SeedRun, StripJob};
-use crate::algorithm::blastn::disc_lookup::{disc_scan_groups, DiscTemplateType, DISC_GROUPS};
+use crate::algorithm::blastn::disc_lookup::{disc_scan_groups, DISC_WORDS};
 use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
 use crate::algorithm::blastn::lookup::DiscTemplates;
 
@@ -334,40 +334,43 @@ fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     // template before it, and the word is no longer than the template, so it holds for every word)
     let end = job.end as i32;
     debug_assert!(job.start > job.end || job.end + word <= job.s_range);
-    let mut heads = [(0u32, 0u32, C::Head::default()); MASK + 1];
-    let range = [from.s as i32, end];
-    let (first, second) = (disc.template_type, disc.second_template_type);
+    // (made at the first block, as `words_in_blocks`' buffer is at the first word: a strip without a
+    // presence bit, as most subjects of a few letters are, fills none)
+    let mut heads = None;
     let mut on_block = |words: &[(u32, u32)]| {
-        block::<C, O, PIECE>(x, cells, words, &mut heads, s_range, &cut, out)
+        let heads = heads.get_or_insert_with(|| [(0u32, 0u32, C::Head::default()); MASK + 1]);
+        block::<C, O, PIECE>(x, cells, words, heads, s_range, &cut, out)
     };
-    if disc.two_templates {
-        words_in_blocks(
-            x,
-            [first, second],
-            disc.template_length,
-            range,
-            &mut on_block,
-        );
-    } else {
-        words_in_blocks(x, [first], disc.template_length, range, &mut on_block);
+    let range = [from.s as i32, end];
+    // One instance of the words' scan per template or pair of templates (the second is the next
+    // enumerated value, `DiscTemplateType::next`), chosen once per strip.
+    macro_rules! words {
+        ($($one:literal)*; $($two:literal)*) => {
+            match (disc.template_type as i32, disc.two_templates) {
+                $(($one, false) => words_in_blocks::<$one, 1>(x, disc, range, &mut on_block),)*
+                $(($two, true) => words_in_blocks::<$two, 2>(x, disc, range, &mut on_block),)*
+                (template, two) => unreachable!("a discontiguous table: {template} {two}"),
+            }
+        };
     }
+    words!(1 2 3 4 5 6 7 8 9 10 11 12; 1 3 5 7 9 11);
     cut.stop.get()
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418,1456-1469
 /// The words of the scan of `range` whose presence bit is set, in the scan's order, in blocks to
-/// `on_block`, until it returns `false`. `templates`: the table's one or two. One instance for every
-/// table and list: `on_block` is a `dyn` call once per block.
+/// `on_block`, until it returns `false`. `FIRST` and `T`: the table's template and how many it has
+/// (`disc_scan_groups`). One instance for every form of the table and every list: `on_block` is a
+/// `dyn` call once per block.
 ///
 /// The words come in groups, the four places (of each template) that end in one byte. One test asks
 /// whether any word of the group has its bit. If none has, which is nearly always so for a few short
 /// queries, the group costs one predicted branch, where NCBI's loop has one per word; else all its
 /// words are written and the bits move the buffer's end, so no branch depends on a single word.
 #[inline(never)]
-fn words_in_blocks<const T: usize>(
+fn words_in_blocks<const FIRST: i32, const T: usize>(
     x: &Inputs<'_>,
-    templates: [DiscTemplateType; T],
-    template_length: usize,
+    disc: &DiscTemplates,
     range: [i32; 2],
     on_block: &mut dyn FnMut(&[(u32, u32)]) -> bool,
 ) {
@@ -375,44 +378,41 @@ fn words_in_blocks<const T: usize>(
     if pv.is_empty() {
         return;
     }
-    let mut words = [(0u32, 0u32); MASK + 1];
-    let mut elements = [[[0u32; DISC_GROUPS]; 4]; T];
+    let mut words = None;
     let mut n = 0usize;
-    let mut go = true;
-    disc_scan_groups(
+    let template_length = disc.template_length as i32;
+    disc_scan_groups::<FIRST, T>(
         x.search_seq_packed,
-        templates,
-        template_length as i32,
+        template_length,
         range,
-        &mut |first, groups, cells| {
-            for (elements, cells) in elements.iter_mut().flatten().zip(cells.iter().flatten()) {
-                pv.elements(cells, elements);
-            }
-            for g in 0..groups.min(DISC_GROUPS) {
+        |first, cells| {
+            let elements = cells.each_ref().map(|cells| pv.elements(cells));
+            for g in 0..DISC_WORDS / 4 {
                 let mut hits = [[0u32; T]; 4];
                 let mut any = 0u32;
                 for (k, hits) in hits.iter_mut().enumerate() {
                     for (t, hit) in hits.iter_mut().enumerate() {
-                        *hit = pv.hit(elements[t][k][g], cells[t][k][g]);
+                        *hit = pv.hit(elements[t][4 * k + g], cells[t][4 * k + g]);
                         any |= *hit;
                     }
                 }
                 if any == 0 {
                     continue;
                 }
+                let words = words.get_or_insert_with(|| [(0u32, 0u32); MASK + 1]);
                 let s = first + 4 * g as i32;
-                // the first and the last group can hold places outside the range
+                // the first and the last step can hold places outside the range
                 let across = s < range[0] || s + 3 > range[1];
                 for (k, hits) in hits.iter().enumerate() {
                     let s = s + k as i32;
                     let inside = !across || (range[0] <= s && s <= range[1]);
                     for (t, &hit) in hits.iter().enumerate() {
-                        words[n & MASK] = (s as u32, cells[t][k][g] | (t as u32 * SECOND));
+                        words[n & MASK] = (s as u32, cells[t][4 * k + g] | (t as u32 * SECOND));
                         n += if inside { hit as usize } else { 0 };
                     }
                 }
                 if n >= BLOCK {
-                    go = on_block(&words[..n & MASK]);
+                    let go = on_block(&words[..n & MASK]);
                     n = 0;
                     if !go {
                         return false;
@@ -422,7 +422,7 @@ fn words_in_blocks<const T: usize>(
             true
         },
     );
-    if go && n != 0 {
+    if let (Some(words), true) = (&words, n != 0) {
         on_block(&words[..n & MASK]);
     }
 }

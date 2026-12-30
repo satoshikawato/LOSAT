@@ -40,6 +40,11 @@
 //! (`Ahead::x_work_until`, the loop of `work`) until the loop ends or there is something
 //! to claim. Neither form changes a value.
 //!
+//! What the owner does at the loop's end, while helpers finish their last value, depends on the
+//! entry: `with_helpers` (BLASTX) ends a rayon scope, whose wait may run any other job of the pool;
+//! `with_blocking_helpers` (both loops of BLASTN) blocks, so a loop inside a pool task starts no
+//! other task on top of itself.
+//!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046,4087-4088
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
 //! These are the two ordered loops of NCBI (`BLAST_GetGappedScore`, the preliminary
@@ -298,6 +303,19 @@ impl<R> Ahead<R> {
             .saturating_sub(self.cursor.0.load(Ordering::Acquire))
     }
 
+    // No NCBI counterpart (scheduling only).
+    /// Whether a helper has claimed an index: another thread of the pool had nothing else to do.
+    /// The owner claims only while a helper evaluates (`take_or`), so the first claim is a
+    /// helper's.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    #[inline(always)]
+    pub(crate) fn claimed(&self) -> bool {
+        self.cursor.0.load(Ordering::Relaxed) > 0
+    }
+
     // No NCBI counterpart: a helper takes the next offered index; which thread evaluates an
     // index does not change its value.
     pub(crate) fn claim(&self) -> Option<usize> {
@@ -522,6 +540,13 @@ impl<R> Drop for Finish<'_, R> {
 /// Runs `body` (the ordered loop) on this thread while one helper per scratch
 /// runs on the other threads of the pool this thread belongs to. Without a
 /// pool, or with `ahead == None`, this is just `body()`.
+#[cfg_attr(
+    all(not(feature = "parallel"), not(test)),
+    expect(
+        dead_code,
+        reason = "its caller is the parallel subject flow of BLASTX"
+    )
+)]
 pub(crate) fn with_helpers<R, S, T>(
     ahead: Option<&Ahead<R>>,
     scratches: impl IntoIterator<Item = S>,
@@ -566,6 +591,37 @@ where
         }
     }
     let _ = (ahead, scratches, compute);
+    body()
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4087-4088
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
+/// `body` is one of these loops, run in the NCBI order on the calling thread; the helpers only
+/// evaluate values ahead.
+/// `with_helpers` whose owner runs no pool job (`xitems::x_beside`): up to `helpers` helpers join
+/// one after the other as threads of the pool become idle, each with a scratch that it makes when
+/// it starts and drops when it ends; after `body` no helper starts any more and this thread blocks
+/// until the running ones have left. `body` makes no pool call.
+pub(crate) fn with_blocking_helpers<R: Send, S, T>(
+    ahead: Option<&Ahead<R>>,
+    helpers: usize,
+    new_scratch: &(impl Fn() -> S + Sync),
+    compute: &(impl Fn(usize, &mut S) -> R + Sync),
+    body: impl FnOnce() -> T,
+) -> T {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if let Some(ahead) = ahead {
+        let helper = |_: usize| ahead.work(&mut new_scratch(), compute);
+        return crate::utils::xitems::x_beside(helpers, &helper, || {
+            // Set when the loop is over, also when it unwinds: `x_beside` waits for the helpers.
+            let _finish = Finish(ahead);
+            body()
+        });
+    }
+    let _ = (ahead, helpers, new_scratch, compute);
     body()
 }
 

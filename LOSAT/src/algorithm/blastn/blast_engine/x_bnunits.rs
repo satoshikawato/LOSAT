@@ -93,7 +93,7 @@
 //! evaluates later ones of its own loop. The board keeps one scratch per thread of the pool
 //! (`ahead_scratch_max=` of the line above: the scratches a batch made) where a chunk's state
 //! filled `threads - 1` helper scratches. With `=0`, and at one thread, the helpers are as before
-//! (`utils::xahead::with_helpers`). The values evaluated ahead are the same function of the index,
+//! (`utils::xahead::with_blocking_helpers`). The values evaluated ahead are the same function of the index,
 //! and the owner takes them in the loop's order.
 
 use super::x_pair_seed::ScanLeft;
@@ -891,51 +891,50 @@ impl Drop for XUnits {
 /// (`utils::xahead_board::XAheadBoard::x_run_loop`): its helpers are threads idle in the batch's
 /// count (`XUnits::idle`) while no source has an item to claim (`XUnits::to_claim`), each stays on
 /// one loop until it ends or there is something to claim, with the board's scratches, one per
-/// thread of the pool at most, and `helpers` stays as it is; without it (`=0`, one thread) one
-/// helper per scratch of `helpers` (`utils::xahead::with_helpers`), which this fills to
-/// `threads - 1` scratches, as before the switch. `body` gets the offer, which it calls when it
-/// opened new indexes; without units the offer does nothing. Scheduling only: values evaluated
-/// ahead are the same function of the index.
+/// thread of the pool at most; without it (`=0`, one thread) `threads - 1` helpers at most, each with
+/// a scratch it makes when it starts (`utils::xahead::with_blocking_helpers`), as before the switch.
+/// `body` gets the offer, which it calls when it opened new indexes; without units the offer does
+/// nothing. Returns what `body` returns. Scheduling only: values evaluated ahead are the same
+/// function of the index.
 pub(super) fn x_ahead_loop<R: Send, T>(
     units: Option<&XUnits>,
     ahead: Option<&crate::utils::xahead::Ahead<R>>,
     threads: usize,
-    helpers: &mut Vec<(super::GapAlignScratch, super::GreedyAlignScratch)>,
     compute: &(impl Fn(usize, &mut super::XAheadScratch<'_>) -> R + Sync),
     body: impl FnOnce(&dyn Fn()) -> T,
 ) -> T {
+    let compute =
+        |index: usize, (gap, greedy): &mut (super::GapAlignScratch, super::GreedyAlignScratch)| {
+            compute(index, &mut super::XAheadScratch { gap, greedy })
+        };
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if let (Some(units), Some(ahead)) = (units, ahead) {
-        let unit_compute =
-            |index: usize, scratch: &mut (super::GapAlignScratch, super::GreedyAlignScratch)| {
-                let (gap, greedy) = scratch;
-                compute(index, &mut super::XAheadScratch { gap, greedy })
-            };
         return units.board.x_run_loop(
             ahead,
             &units.idle,
             &|| units.to_claim(),
             &|| units.x_new_scratch(),
-            &unit_compute,
+            &compute,
             body,
         );
     }
     let _ = units;
-    if ahead.is_some() {
-        while helpers.len() + 1 < threads {
-            helpers.push((
-                super::GapAlignScratch::new(),
-                super::GreedyAlignScratch::new(),
-            ));
-        }
-    }
-    let scratches = helpers
-        .iter_mut()
-        .map(|(gap, greedy)| super::XAheadScratch { gap, greedy });
-    crate::utils::xahead::with_helpers(ahead, scratches, compute, || body(&|| {}))
+    let new_scratch = || {
+        (
+            super::GapAlignScratch::new(),
+            super::GreedyAlignScratch::new(),
+        )
+    };
+    crate::utils::xahead::with_blocking_helpers(
+        ahead,
+        threads.saturating_sub(1),
+        &new_scratch,
+        &compute,
+        || body(&|| {}),
+    )
 }
 
 #[cfg(all(

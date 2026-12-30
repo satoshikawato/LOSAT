@@ -220,7 +220,7 @@ fn lists_of(states: &[PartState]) -> Vec<PartHits> {
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 fn the_merge_gives_the_partitions_pages_back_as_it_reads_them() {
-    use crate::utils::x_mapped::{x_page_resident, x_reserve_mapped};
+    use crate::utils::x_mapped::{x_page_held, x_reserve_mapped};
     let (n, strips) = (200_000usize, 64usize);
     let make = || -> Vec<PartHits> {
         (0..2)
@@ -239,8 +239,8 @@ fn the_merge_gives_the_partitions_pages_back_as_it_reads_them() {
     };
     let resident = |lists: &[PartHits], j: usize| {
         lists.iter().any(|list| {
-            x_page_resident(list.hits.as_ptr().wrapping_add(j) as usize)
-                || x_page_resident(list.keys.as_ptr().wrapping_add(j) as usize)
+            x_page_held(list.hits.as_ptr().wrapping_add(j) as usize)
+                || x_page_held(list.keys.as_ptr().wrapping_add(j) as usize)
         })
     };
     let lists = make();

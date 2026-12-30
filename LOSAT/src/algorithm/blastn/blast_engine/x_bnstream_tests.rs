@@ -1098,19 +1098,12 @@ fn units_a_look_ahead_helper_claims_the_item_when_the_window_moves() {
                 || !units.to_claim() && units.idle().idle() == 1,
                 "an idle thread and nothing to claim",
             );
-            x_ahead_loop(
-                Some(&units),
-                Some(&ahead),
-                3,
-                &mut Vec::new(),
-                &compute,
-                |offer| {
-                    // opens 0 and 1, then "not yet" at 2 of a loop of 6
-                    assert!(ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true)));
-                    offer();
-                    wait_for_two();
-                },
-            );
+            x_ahead_loop(Some(&units), Some(&ahead), 3, &compute, |offer| {
+                // opens 0 and 1, then "not yet" at 2 of a loop of 6
+                assert!(ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true)));
+                offer();
+                wait_for_two();
+            });
         }
         _ => two_started.store(true, Ordering::SeqCst),
     };

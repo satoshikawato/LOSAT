@@ -70,7 +70,7 @@ fn large_block_takes_its_own_region() {
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn a_region_left_returns_its_tail() {
-    use crate::utils::x_mapped::{x_page_resident, x_vm_flags_at};
+    use crate::utils::x_mapped::{x_page_held, x_vm_flags_at};
     if !X_MAPPED_ALLOCATOR || !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists()
     {
         return;
@@ -105,9 +105,9 @@ fn a_region_left_returns_its_tail() {
     assert!(x_vm_flags_at(tail).iter().any(|flag| flag == "nh"));
     let huge_end = end.next_multiple_of(2 << 20);
     for at in (tail..huge_end).step_by(page) {
-        assert!(!x_page_resident(at), "{at:#x}");
+        assert!(!x_page_held(at), "{at:#x}");
     }
-    assert!(x_page_resident(end - 1));
+    assert!(x_page_held(end - 1));
     assert!(
         !x_vm_flags_at(a.as_ptr().addr() + page)
             .iter()

@@ -7,7 +7,6 @@ import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
 import { Availability } from './application/availability';
 import { BlastFormatterDraft } from './application/blast-formatter-draft';
-import { Candidates } from './application/candidates';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
 import { CountsLoader } from './application/counts';
@@ -17,6 +16,7 @@ import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
 import { ReleaseUpdates } from './application/release';
 import { ResultsBrowser } from './application/results';
+import { SearchSettingsFiles } from './application/search-settings';
 import { SelfTest } from './application/self-test';
 import { isToolRun } from './application/run-kept';
 import { SequenceFiles } from './application/sequence-files';
@@ -24,6 +24,7 @@ import { SessionFiles } from './application/session-files';
 import { Store } from './application/store';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
+import { threadLimit } from './domain/settings-file';
 import type { Downloader } from './ports/download';
 import { BrowserAccessionFetcher } from './infra/browser/accession-fetcher';
 import { browserCountsChanges } from './infra/browser/counts-changes';
@@ -41,6 +42,8 @@ export interface App {
   readonly coordinator: Coordinator;
   /** The job being edited on the search screen. */
   readonly draft: SearchDraft;
+  /** "Save settings", "Load settings…" and "Edit Search": the draft's search conditions as a file, and those of a file or a run (S15B). */
+  readonly searchSettings: SearchSettingsFiles;
   /** The WindowMasker job being edited on the WindowMasker tab. */
   readonly toolDraft: ToolDraft;
   /** The dustmasker, segmasker or convert2blastmask job being edited on the Masking tab (WW4c). */
@@ -59,10 +62,8 @@ export interface App {
   readonly engineDownloads: Store<EngineDownloads>;
   /** What the results screen shows (application/results.ts). */
   readonly results: ResultsBrowser;
-  /** The FASTA files of HSPs: "Download" in the Descriptions and the Alignments, and the candidates' (application/sequence-files.ts). */
+  /** The FASTA files of the letters of hits: "Download" in the Descriptions and the Alignments (application/sequence-files.ts). */
   readonly sequenceFiles: SequenceFiles;
-  /** HSPs collected from the results of completed runs (application/candidates.ts). */
-  readonly candidates: Candidates;
   /** Wake lock, the warning before leaving, and the check after the page was hidden. */
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
@@ -140,6 +141,8 @@ export function createApp(options: AppOptions = {}): App {
     answers,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: new BrowserAccessionFetcher(),
     databaseMemory: browserDatabaseMemory(),
     now: () => performance.now(),
@@ -149,6 +152,13 @@ export function createApp(options: AppOptions = {}): App {
     store: data,
     draft,
     changes: browserCountsChanges(),
+  });
+  const searchSettings = new SearchSettingsFiles({
+    draft,
+    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
+    downloader,
+    maxThreads: () => threadLimit(navigator.hardwareConcurrency),
+    counts,
   });
   const subjectDatabase = new SubjectDatabase({
     draft,
@@ -225,22 +235,15 @@ export function createApp(options: AppOptions = {}): App {
       lettersTurn: (runId, until) => coordinator.lettersTurn(runId, until),
       data,
     },
-    data,
     downloader,
   });
-  const candidates = new Candidates({ runs: coordinator.state, files: sequenceFiles, now: () => Date.now() });
   const attention = new Attention({
     page: browserPage,
     runs: coordinator.state,
     draft: draft.state,
     tools,
-    candidates: candidates.state,
     probe: () => data.storageInfo(),
-    checkStored: async () => {
-      const check = await data.checkStoredResults();
-      candidates.resultsLost(check);
-      return check;
-    },
+    checkStored: () => data.checkStoredResults(),
     now: () => Date.now(),
   });
   // What the self-test runs loads when the user starts it, with the records and the table of the expected outputs.
@@ -271,6 +274,7 @@ export function createApp(options: AppOptions = {}): App {
   return {
     coordinator,
     draft,
+    searchSettings,
     toolDraft,
     maskingDraft,
     blastFormatterDraft,
@@ -281,7 +285,6 @@ export function createApp(options: AppOptions = {}): App {
     engineDownloads,
     results,
     sequenceFiles,
-    candidates,
     attention,
     availability,
     selfTest,

@@ -401,7 +401,7 @@ struct LocalBatchSetup {
 // Formatting consumes the same initial context lengths computed before search.
 #[cfg(test)]
 pub(super) fn run_local_for_report(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -429,7 +429,7 @@ pub(super) fn run_local_for_report(
 // The pool owns one search (or is the run's, `with_run_pool`); ordered subject results enter
 // the same Stage D stream.
 pub(super) fn run_local_for_report_threads(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -471,7 +471,7 @@ pub(super) fn run_local_for_report_threads(
 // batch, with its report data).
 /// `run_local_for_report_threads` on a pool that the caller keeps for all its query batches.
 pub(super) fn x_run_local_for_report_in_pool(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -709,7 +709,9 @@ fn x_own_pool_threads(threads: usize, pools: usize, index: usize) -> usize {
 /// them in the order of `ranges`. One search pool serves every
 /// batch instead of one pool per batch; with four or more batches the
 /// subject plans (translations, masks) are made once for the search and shared through the
-/// pool (a search of fewer batches keeps none, `XSubjectSide::KEEP_FROM_BATCHES`, and with
+/// pool (EXPERIMENT, LOSAT_X_TBNPAGES: kept in a ring of pages of consecutive subjects,
+/// `TranslationPages`, for the whole search only where every page has a cell; a search of fewer
+/// batches keeps none, `XSubjectSide::KEEP_FROM_BATCHES`, and with
 /// `LOSAT_X_TBNKEEPFEW` nor does one that searches its batches one after another and whose
 /// plans exceed what its threads have in flight, `XSubjectSide::kept_within_threads`,
 /// `x_searched_side_by_side`); with four or more batches, plans that would fit, and at least
@@ -717,7 +719,7 @@ fn x_own_pool_threads(threads: usize, pools: usize, index: usize) -> usize {
 /// first failing batch in the order of `ranges` gives the error, as in the reference loop.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_search_batches<'p>(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     ranges: Vec<std::ops::Range<usize>>,
     profile: impl Fn(std::ops::Range<usize>) -> LocalStageDProfile<'p> + Sync,
@@ -744,16 +746,18 @@ pub(super) fn x_search_batches<'p>(
     // is decided by the number of batches, whether or not the plans are kept.
     #[cfg(feature = "parallel")]
     let x_ssided_layout = ranges.len() >= super::search_seed::XSubjectSide::KEEP_FROM_BATCHES;
+    // Whether the plans hold no more than the threads could have in flight (four or more batches).
+    let x_in_flight = ranges.len() >= super::search_seed::XSubjectSide::KEEP_FROM_BATCHES && {
+        let (longest, _) = subjects.longest_and_total();
+        super::search_seed::XSubjectSide::kept_within_threads(
+            longest,
+            subjects.total_bases(),
+            threads,
+        )
+    };
     let x_keep = ranges.len() < super::search_seed::XSubjectSide::KEEP_FROM_BATCHES
         || !super::search_seed::XSubjectSide::keep_few()
-        || {
-            let (longest, _) = subjects.longest_and_total();
-            super::search_seed::XSubjectSide::kept_within_threads(
-                longest,
-                subjects.total_bases(),
-                threads,
-            )
-        }
+        || x_in_flight
         || x_searched_side_by_side(subjects, ranges.len(), threads);
     // The plans are dropped (the switch's own path) or kept as before.
     if ranges.len() >= super::search_seed::XSubjectSide::KEEP_FROM_BATCHES
@@ -761,10 +765,14 @@ pub(super) fn x_search_batches<'p>(
     {
         crate::utils::xreach::x_reach!("LOSAT_X_TBNKEEPFEW", !x_keep);
     }
-    let x_subject_side = super::search_seed::XSubjectSide::for_batches(
+    // The store (EXPERIMENT, LOSAT_X_TBNPAGES: a ring of pages; `=0` the store of the whole
+    // search) exactly where XSubjectSide::for_batches gives one.
+    let x_subject_side = super::search_seed::TranslationPages::for_batches(
         x_keep,
+        x_in_flight,
         ranges.len(),
         subjects.count(),
+        subjects.total_bases(),
         first.genetic_code,
         first.mask_lowercase,
     );
@@ -940,7 +948,7 @@ pub(super) fn x_search_batches<'p>(
 
 #[allow(dead_code)] // This internal path is compared before the public CLI is enabled.
 pub(super) fn run_local_mode2_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
 ) -> Result<Vec<KappaResultHitList>> {
@@ -960,7 +968,7 @@ pub(super) fn run_local_mode2_sum_stats(
 // resulting list via `Blast_HSPResultsInsertHSPList`.
 #[allow(dead_code)]
 pub(super) fn run_local_mode0_no_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
 ) -> Result<Vec<KappaResultHitList>> {
@@ -980,7 +988,7 @@ pub(super) fn run_local_mode0_no_sum_stats(
 // compositionBasedStats selects redo independently of hitParams->do_sum_stats.
 #[allow(dead_code)]
 pub(super) fn run_local_mode0_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
 ) -> Result<Vec<KappaResultHitList>> {
@@ -1000,7 +1008,7 @@ pub(super) fn run_local_mode0_sum_stats(
 // compositionBasedStats selects redo independently of hitParams->do_sum_stats.
 #[allow(dead_code)]
 pub(super) fn run_local_mode2_no_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
 ) -> Result<Vec<KappaResultHitList>> {
@@ -1020,7 +1028,7 @@ pub(super) fn run_local_mode2_no_sum_stats(
 // gapped extension and composition redo.
 #[allow(dead_code)]
 pub(super) fn run_local_mode2_sum_stats_with_scoring(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
     scoring: LocalStageDScoring,
@@ -1041,7 +1049,7 @@ pub(super) fn run_local_mode2_sum_stats_with_scoring(
 // the selected protein scoring options enter ordinary traceback and statistics.
 #[allow(dead_code)]
 pub(super) fn run_local_mode0_no_sum_stats_with_scoring(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
     scoring: LocalStageDScoring,
@@ -1060,7 +1068,7 @@ pub(super) fn run_local_mode0_no_sum_stats_with_scoring(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1481-1501:
 // Runs standard traceback via `Blast_TracebackFromHSPList` when composition adjustment is off.
 fn run_local_search(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: &[&[u8]],
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -1120,7 +1128,7 @@ struct SetUpOnly<'a> {
 /// meet their stops and the setup checks in the chunk loop's order (`SplitBatchSteps`) where a part
 /// of a record with its own letters has a valid context (line RG item X-short-bat, review 4 M1).
 pub(super) fn set_up_batch(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     records: &[BatchRecord],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
@@ -1181,7 +1189,7 @@ impl SetupEngineError {
     /// the end of the earlier record whose ids it repeats (`repeat`, by query of `queries`), the
     /// message of that read (NCBI BLAST+ 2.17.0, `um` rows of probe 5 of line RG-KB item 7d).
     pub(crate) fn unknown_matrix(
-        queries: &[Vec<u8>],
+        queries: &[&[u8]],
         (scopes, first): (Option<&crate::blastinput::query_batch::QueryScopes>, usize),
     ) -> Self {
         use crate::blastinput::query_batch::QueryScopes;
@@ -1271,7 +1279,7 @@ impl Drop for XSearchTimer {
 // batch's search (`run_local_search_with_redo`).
 #[allow(clippy::too_many_arguments)]
 fn run_local_search_with_pool(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -1315,7 +1323,7 @@ fn run_local_search_with_pool(
 /// The search of one query batch (`run_local_search_with_pool`) with the redo of a match `R`.
 #[allow(clippy::too_many_arguments)]
 fn run_local_search_with_redo<R: MatchRedo>(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
@@ -1574,7 +1582,6 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-161
     let prelim_size =
         preliminary_hitlist_size(profile.max_target_seqs, compo_adjust_mode, scoring.gapped);
-    let query_refs: Vec<_> = queries.iter().map(Vec::as_slice).collect();
     // An ungapped search's steps at the end of the preliminary search of each subject.
     let ungapped_steps = (!scoring.gapped).then(|| {
         UngappedSubjectSteps::new(
@@ -1590,7 +1597,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
     let preliminary_hitlists = match &split.chunks {
         None => run_preliminary_subjects(
             &PreliminaryInputs {
-                queries: &query_refs,
+                queries,
                 frames: &working_frames,
                 genetic_code: profile.genetic_code,
                 search,
@@ -1859,8 +1866,8 @@ fn run_local_search_with_redo<R: MatchRedo>(
     let log_k = gapped.k.glibc_ln();
     let scaled_by_context = vec![scaled; queries.len()];
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:411-427;
-    // core/blast_parameters.c:1245-1253: postredo link, when enabled, uses
-    // the updated zero small-gap cutoff; direct E-value uses raw subject length.
+    // core/blast_parameters.c:607-608,781-783: postredo link, when enabled, uses the zero small-gap
+    // cutoff of new parameters (calloc, not updated); direct E-value uses raw subject length.
     let mut post_link = link;
     if let Some(link) = post_link.as_mut() {
         link.cutoff_small_gap = 0;
@@ -2897,7 +2904,7 @@ impl BatchSplit {
     /// are the queries of an ungapped search (`gapped` false); the sizes are still read, as NCBI's
     /// query splitter reads them first.
     fn of(
-        queries: &[Vec<u8>],
+        queries: &[&[u8]],
         records: Option<&[BatchRecord]>,
         profile: &LocalStageDProfile<'_>,
         gapped: bool,
@@ -2906,7 +2913,7 @@ impl BatchSplit {
             crate::algorithm::blastp::protein_query_split::protein_query_split_sizes(20000)?;
         let lengths: Vec<usize> = match records {
             Some(records) => records.iter().map(|&(length, _)| length).collect(),
-            None => queries.iter().map(Vec::len).collect(),
+            None => queries.iter().map(|query| query.len()).collect(),
         };
         let chunks = splits_query_batches(gapped, profile.pssm.is_some(), false, false)
             .then(|| split_protein_batch(&lengths, sizes))
@@ -2983,7 +2990,7 @@ impl BatchSplit {
     /// parameters and query-set inputs).
     fn set_up_reads(
         &self,
-        queries: &[Vec<u8>],
+        queries: &[&[u8]],
         records: &[BatchRecord],
         batch_parameters: &LocalSubjectParameters,
         inputs: QuerySetInputs<'_>,
@@ -3010,12 +3017,12 @@ impl BatchSplit {
 /// reads them: with lower-case masking, the masks of its whole record restricted to the part
 /// (`protein_chunk_part_in_record`).
 fn chunk_part_letters(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     profile: &LocalStageDProfile<'_>,
     query: usize,
     part: &ChunkQuery,
 ) -> Vec<u8> {
-    let letters = &queries[query];
+    let letters = queries[query];
     if !profile.mask_lowercase {
         return letters[part.from..part.to].to_vec();
     }
@@ -3038,7 +3045,7 @@ fn chunk_part_letters(
 /// caller's refusal stands. The setups of the chunks take the batch's effective search spaces.
 #[allow(clippy::too_many_arguments)]
 fn split_batch_reads(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     records: &[BatchRecord],
     chunks: &[ProteinQueryChunk],
     sizes: SplitSizes,
@@ -3070,8 +3077,9 @@ fn split_batch_reads(
                     .map(|query| chunk_part_letters(queries, &inputs.profile, query, part))
             })
             .collect();
+        let part_refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
         Ok(!parts.is_empty()
-            && query_set_setup(&parts, inputs, Some(&batch_eff_searchsp), false, pool)?
+            && query_set_setup(&part_refs, inputs, Some(&batch_eff_searchsp), false, pool)?
                 .valid_contexts
                 .iter()
                 .any(|&valid| valid))
@@ -3095,7 +3103,7 @@ fn split_batch_reads(
 // them, and a read that fails ends the stage where NCBI meets it (`DatabaseReadReached`).
 #[allow(clippy::too_many_arguments)]
 fn split_preliminary_hitlists(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     chunks: &[ProteinQueryChunk],
     sizes: SplitSizes,
     batch_parameters: &LocalSubjectParameters,
@@ -3133,7 +3141,8 @@ fn split_preliminary_hitlists(
             .map(|part| chunk_part_letters(queries, &inputs.profile, part.query, part))
             .collect();
         // A chunk's setup is inside `search` (the common line marks only the batch's own).
-        let setup = query_set_setup(&parts, inputs, Some(&batch_eff_searchsp), false, pool)?;
+        let part_refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        let setup = query_set_setup(&part_refs, inputs, Some(&batch_eff_searchsp), false, pool)?;
         match steps.before_read(chunk, setup.valid_contexts.iter().any(|&valid| valid))? {
             ChunkStep::Read => {}
             ChunkStep::Skip => continue,
@@ -3148,7 +3157,6 @@ fn split_preliminary_hitlists(
             .map(|part| i32::try_from(part.len()))
             .collect::<std::result::Result<_, _>>()?;
         let cutoff_arrays = ContextCutoffArrays::of(&setup.parameters);
-        let part_refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
         let chunk_lists = run_preliminary_subjects(
             &PreliminaryInputs {
                 queries: &part_refs,
@@ -3328,7 +3336,7 @@ fn search_space_overflow(overflow: crate::stats::setup::SearchSpaceOverflow) -> 
 // effective search spaces that NCBI sets from the whole batch before it searches a query
 // chunk (`SplitQuery_SetEffectiveSearchSpace`).
 fn query_set_setup<'a>(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     inputs: QuerySetInputs<'a>,
     eff_searchsp_override: Option<&[i64]>,
     marked: bool,
@@ -3354,7 +3362,7 @@ fn query_set_setup<'a>(
     // Reuse the Stage C score-frequency calculation on the query bytes after
     // BlastSetUp_MaskQuery, which precedes BlastSetup_ScoreBlkInit at
     // pinned blast_setup.c:614-654.
-    let encode = |query: &Vec<u8>, timed: bool| {
+    let encode = |query: &[u8], timed: bool| {
         // Diagnostic (LOSAT_TIMING): with `timed`, the query's encoding and SEG go to the
         // common line (utils/xtiming.rs). No NCBI counterpart.
         let frame = if inputs.profile.soft_masking {
@@ -3874,13 +3882,23 @@ fn run_preliminary_subjects_into(
     // attached to the pool; `subjects` is its subject list.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
     // The subject plans (translations) attached to the pool by the owner of the search
-    // (`XSubjectSide`); a reuse of the translation NCBI makes for each subject.
-    let x_subject_side = pool.and_then(|pool| pool.x_ext::<super::search_seed::XSubjectSide>());
+    // (`XSubjectSide`, or EXPERIMENT, LOSAT_X_TBNPAGES, a ring of its pages); a reuse of the
+    // translation NCBI makes for each subject.
+    let x_pages = pool.and_then(|pool| pool.x_ext::<super::search_seed::TranslationPages>());
+    // LOSAT_X_TBNPAGES: the page this thread kept from the last subject of the batch goes when the
+    // batch's loop over its subjects ends (a thread of the flow drops its own at the end of its
+    // loop, `XOidFlow::work`).
+    let _x_leave_page = super::search_seed::XLeavePage;
     // No NCBI counterpart: x_oid is only the index of the subject among the shared subject plans;
     // it does not change any value NCBI computes.
     let subject_core = |x_oid: usize,
                         subject: XSearchSubject<'_>|
      -> Result<(Vec<(usize, GappedHsp)>, LinkedHspList)> {
+        // The store of this subject, pinned through its length, plan decision, translation and
+        // scan (LOSAT_X_TBNPAGES: a page another batch evicts meanwhile stays valid for this one;
+        // the page of the thread's previous subject while this one is on it).
+        let x_page = x_pages.and_then(|pages| pages.read(x_oid));
+        let x_subject_side = x_page.as_deref();
         // A `-db` sequence's length (the linking's and the E-values' subject length below, and
         // the plan's): the one an earlier batch gave its kept plan (`XSubjectSide::length`, not
         // read again), else read where the sequence is read (`XDbStream::length`: a short one's
@@ -4161,7 +4179,10 @@ fn run_preliminary_subjects_into(
                 let _close = super::x_oid_flow::XCloseOnDrop(flow);
                 reduce_subjects()
             });
-            // LOSAT_X_TBNLOOPFREE: the owner's loop has ended too.
+            // LOSAT_X_TBNLOOPFREE: the owner's loop has ended too (LOSAT_X_TBNPAGES: first the
+            // page it kept from its last subject, on this thread, as `XOidFlow::work` does, not at
+            // the end of the search's traceback).
+            super::search_seed::x_leave_page();
             super::x_oid_flow::x_loop_free();
             reduced
         })?,
@@ -4278,7 +4299,7 @@ struct UngappedSubjectSteps<'a> {
 
 impl<'a> UngappedSubjectSteps<'a> {
     fn new(
-        queries: &[Vec<u8>],
+        queries: &[&[u8]],
         query_lengths: &[i32],
         contexts: &[crate::algorithm::tblastx::lookup::QueryContext],
         profile: LocalStageDProfile<'a>,
@@ -4730,7 +4751,7 @@ fn x_batch_traced<'l>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:200-251,675-721,
 // 1644-1707,1763-1776; core/blast_hits.c:1811-1935,3243-3297:
 fn finish_local_mode0_no_sum_stats(
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     preliminary_lists: Vec<(usize, usize, LinkedHspList)>,
@@ -4819,7 +4840,7 @@ fn finish_local_mode0_no_sum_stats(
         // list), else the matrix's.
         let (traced, stat_length, fenced) = match profile.pssm {
             None => full_translation_traceback_with_matrix_and_events_with_mask_mode_owned(
-                &queries[context],
+                queries[context],
                 letters,
                 profile.genetic_code,
                 &input,
@@ -4838,7 +4859,7 @@ fn finish_local_mode0_no_sum_stats(
             )?,
             Some(psi) => super::search_gapped::x_pssm_traceback_owned(
                 &psi.pssm,
-                &queries[context],
+                queries[context],
                 letters,
                 profile.genetic_code,
                 &input,

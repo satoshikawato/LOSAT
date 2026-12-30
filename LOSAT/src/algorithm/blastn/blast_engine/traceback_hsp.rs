@@ -38,7 +38,10 @@ use crate::common::GapEditOp;
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use {crate::utils::threading::SearchPool, rayon::prelude::*};
+use {
+    crate::utils::{threading::SearchPool, xitems::x_each},
+    std::sync::Mutex,
+};
 
 /// Where the traceback of one HSP starts: `(trace_q_start, trace_s_start, start_shift,
 /// adjusted_s_len, trace_s_start_adj)`, the start offsets on the query (NCBI's `Int4` one in the
@@ -331,10 +334,12 @@ pub(super) struct SpeculativeBatch<'b, 's> {
 
 /// The speculative batch of the traceback loop at `prelim_index`: of the next `batch_size` HSPs,
 /// the ones the tree does not contain now get their traceback (`prepare_traceback` and the
-/// traceback call) on the threads of the pool, each slot on its own scratch, and the results go to
-/// `speculative_results` by their place in the batch, where the ordered loop takes them. The
-/// ordered loop still tests each HSP against the tree when it reaches it; an HSP left out here
-/// (contained now) that the tree no longer contains then is traced there.
+/// traceback call) on this thread and the idle threads of the pool (`xitems::x_each`: this thread
+/// runs no other job of the pool while it waits for them; a batch of one HSP runs here), each slot
+/// on its own scratch, and the results go to `speculative_results` by their place in the batch,
+/// where the ordered loop takes them. The ordered loop still tests each HSP against the tree when
+/// it reaches it; an HSP left out here (contained now) that the tree no longer contains then is
+/// traced there.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,403-405,503-507,509-512
 /// No NCBI counterpart: the batch itself, scheduling only (NCBI makes each traceback call in its
@@ -386,10 +391,17 @@ pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: Specula
     crate::utils::threading::report_stage("blastn", "dp_traceback", jobs.len(), jobs.len() > 1);
     speculative_results.clear();
     speculative_results.resize_with(batch_end - prelim_index, || None);
-    let pool = parallel_pool;
-    pool.install(|| {
-        speculative_scratch.par_iter_mut().enumerate().for_each(
-            |(slot, (scratch, x_greedy_scratch, results))| {
+    {
+        // The slots with a job; each is one item's, so its lock is always free.
+        let slots: Vec<_> = speculative_scratch
+            .iter_mut()
+            .take(num_threads.min(jobs.len()))
+            .map(Mutex::new)
+            .collect();
+        parallel_pool.install(|| {
+            x_each(slots.len(), &|slot| {
+                let mut slot_scratch = slots[slot].lock().unwrap_or_else(|e| e.into_inner());
+                let (scratch, x_greedy_scratch, results) = &mut **slot_scratch;
                 results.clear();
                 results.extend(
                     jobs.iter()
@@ -426,9 +438,9 @@ pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: Specula
                             Some((index, (prepared, XSpecTraceback::Dp(result))))
                         }),
                 );
-            },
-        )
-    });
+            });
+        });
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:583-612
     // One owner restores each result to its original batch index.
     for (_, _, results) in speculative_scratch.iter_mut() {

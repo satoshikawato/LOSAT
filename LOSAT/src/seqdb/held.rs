@@ -64,10 +64,10 @@
 //! header and column files (`Volume::seq`, `hdr`, `columns`: the files' bytes, opened at first
 //! use; a failed open is tried again, not kept), the ISAM and LMDB lookups and the masks' files
 //! (`lookup_files`, `lookup_isams`, `mask_algorithms`; the lookups' caches of one read are the
-//! reader's, not the database's). BLASTP's block checks of the titles (LOSAT_X_BPQBLOCK,
-//! `x_titles_allow_blocks` and its siblings) read the database again for each search and keep
-//! nothing; what their reads note (the UTF-8 posts, the title caches' models) is search state
-//! above. The answers of the reads at the formatter (`common::database::FormatterReads`: whether
+//! reader's, not the database's). BLASTP's blocks of queries (LOSAT_X_BPQBLOCK) hand the search
+//! state on from block to block within one search, and a return to a block's start or to the
+//! search's (`SeqDb::restore_reads`, `SeqDb::restart_run`) goes back to what this search began with,
+//! a later batch's too. The answers of the reads at the formatter (`common::database::FormatterReads`: whether
 //! the database has parsed Seq-ids, its statistics) are kept by the program's database type and are
 //! the same for every search; an error is not kept, so a later search meets it again.
 
@@ -88,7 +88,7 @@ pub(crate) struct SearchState {
     scope_utf8_held: bool,
     mt_stop_at_negative: bool,
     replaced_titles: bool,
-    unmodelled_prefetch: bool,
+    other_given: bool,
     formatter_keeps_scope: bool,
 }
 
@@ -147,17 +147,23 @@ impl SeqDb {
             scope_utf8_held,
             mt_stop_at_negative,
             replaced_titles,
+            other_given,
+            version_reads,
             title_caches,
-            unmodelled_prefetch,
             formatter_keeps_scope,
         } = self;
         // The models of NCBI's caches are made by a search's reads of a reported title
-        // (`SeqDb::note_replaced_title`) or its noted loads (`SeqDb::note_prefetch`) only, never
-        // by the opening.
+        // (`SeqDb::note_replaced_title`) or its batches' loads (`SeqDb::prefetch_blobs`) only, and
+        // the versions that the lookups compared are noted by its reported subjects
+        // (`SeqDb::note_version_reads`), never by the opening.
         debug_assert!(title_caches
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_none());
+        debug_assert!(version_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty());
         SearchState {
             oid_list_set_up: oid_list_set_up.bits(),
             failed_header_volumes: (volumes.iter().enumerate())
@@ -176,7 +182,7 @@ impl SeqDb {
             scope_utf8_held: scope_utf8_held.load(Relaxed),
             mt_stop_at_negative: *mt_stop_at_negative,
             replaced_titles: replaced_titles.load(Relaxed),
-            unmodelled_prefetch: unmodelled_prefetch.load(Relaxed),
+            other_given: other_given.load(Relaxed),
             formatter_keeps_scope: *formatter_keeps_scope,
         }
     }
@@ -207,7 +213,7 @@ impl SeqDb {
             scope_utf8_held,
             mt_stop_at_negative,
             replaced_titles,
-            unmodelled_prefetch,
+            other_given,
             formatter_keeps_scope,
         } = state;
         // What each search sets for itself.
@@ -240,8 +246,11 @@ impl SeqDb {
             .title_caches
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        self.unmodelled_prefetch
-            .store(*unmodelled_prefetch, Relaxed);
+        self.other_given.store(*other_given, Relaxed);
+        self.version_reads
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 }
 

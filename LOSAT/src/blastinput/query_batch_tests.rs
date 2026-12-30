@@ -156,6 +156,89 @@ fn the_scope_of_a_batch_holds_its_input_records() {
     assert!(scope.found(&local_keys("Query_1")).is_none());
 }
 
+// blast_format.cpp:2310-2313 (outfmt 5 keeps the scope of the batches before): the loads of a
+// batch ask the batch's queries and the run's grown index as they would ask one index of all of
+// them: a find by the id itself in either is sure, a weak find in one does not hide it, and the
+// display id may be a query of the other part.
+#[test]
+fn the_grown_scope_answers_as_one_index_of_its_batches() {
+    use super::{index_of_shown_records, GrownScope, QueryScopeSpan, QueryScopes, ScopeQueries};
+    use crate::seqid::relation::ReportedKeys;
+    let records = parsed_records(
+        b">pir||KCPIR7 x\nAC\n>qa x\nAC\n>gb|AAQ00001.1| x\nAC\n>qb x\nAC\n>sp|P0C001| x\nAC\n",
+    );
+    let id = |text: &str| {
+        let line = format!(">{text} x\nAC\n");
+        let record = parsed_records(line.as_bytes()).remove(0);
+        record.believed().expect("a believed id").ids[0].clone()
+    };
+    let texts = [
+        "pir||KCPIR7",
+        "pir|KCPIR7|",
+        "gb|AAQ00001.1|",
+        "gb|AAQ00001|",
+        "gb|AAQ00001.2|",
+        "qa",
+        "qb",
+        "qc",
+        "sp|P0C001|",
+        "gb|P0C001|",
+    ];
+    let mut keys = Vec::new();
+    for text in texts {
+        keys.push(ReportedKeys::of(&id(text), None));
+        for display in texts {
+            keys.push(ReportedKeys::of(&id(text), Some(&id(display))));
+        }
+    }
+    let grown = GrownScope::default();
+    let (mut sure, mut maybe) = (0, 0);
+    // The last call has fewer records than the one before.
+    for batch in [0..1, 1..2, 2..4, 4..5, 1..3] {
+        let one = ScopeQueries::of_batch(index_of_shown_records(&records[..batch.end]));
+        for parts in [
+            grown.of_batch(true, &records, batch.clone()),
+            ScopeQueries::of_batch(index_of_shown_records(&records[batch.clone()]))
+                .and(Some(&index_of_shown_records(&records[..batch.start]))),
+        ] {
+            for keys in &keys {
+                assert_eq!(parts.surely_find_each(keys), one.surely_find_each(keys));
+                assert_eq!(parts.may_find(keys), one.may_find(keys));
+                sure += usize::from(one.surely_find_each(keys));
+                maybe += usize::from(one.may_find(keys) && !one.surely_find_each(keys));
+            }
+        }
+        let alone = grown.of_batch(false, &records, batch.clone());
+        assert!(!alone.may_find(&keys[0]) || batch.start == 0);
+    }
+    assert!(sure > 0 && maybe > 0);
+    // Under `-parse_deflines` the run's scopes, which hold the later batches already, answer the
+    // same without another index: in outfmt 5 as the grown one, else as the batch's own.
+    let batches = [0..1, 1..2, 2..4, 4..5];
+    for (span, xml) in [(QueryScopeSpan::Run, true), (QueryScopeSpan::Batch, false)] {
+        let mut scopes = QueryScopes::new(span, "BLASTN");
+        for batch in &batches {
+            let skipped = vec![false; batch.len()];
+            scopes
+                .add_batch(&records[batch.clone()], &skipped, batch.start)
+                .unwrap();
+        }
+        for batch in &batches {
+            let held = ScopeQueries::of_scopes(Some(&scopes), batch.start, || unreachable!());
+            let one = GrownScope::default();
+            let one = one.of_batch(xml, &records, batch.clone());
+            for keys in &keys {
+                assert_eq!(held.surely_find_each(keys), one.surely_find_each(keys));
+                assert_eq!(held.may_find(keys), one.may_find(keys));
+            }
+        }
+    }
+    assert!(
+        ScopeQueries::of_scopes(None, 0, || grown.of_batch(true, &records, 0..1))
+            .may_find(&keys[0])
+    );
+}
+
 // seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a
 // database sequence `pir|KCPIR7|` finds the queries `pir||KCPIR7` and `gb||KCPIR7` weakly, not
 // `sp||KCPIR7` (a release); a batch's scope finds them (its keys, `ScopeKeySet`) as the scope of

@@ -207,6 +207,24 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
     state: &mut NaScanState<'_>,
     hook: H,
 ) -> H::Out {
+    let diagnostics = x.scan.diagnostics || x.scan.timing_enabled;
+    match (state.diag_hash.is_spec(), diagnostics) {
+        (false, false) => scan_na_lookup_of::<true, false, H>(x, state, hook),
+        (false, true) => scan_na_lookup_of::<true, true, H>(x, state, hook),
+        (true, false) => scan_na_lookup_of::<false, false, H>(x, state, hook),
+        (true, true) => scan_na_lookup_of::<false, true, H>(x, state, hook),
+    }
+}
+
+/// `scan_na_lookup`, with `HISTORY` on a table that has the one-thread history (every table at one
+/// thread): its hits do not ask for it (`diag_spec.rs`). `DIAGNOSTICS`: whether the run counts,
+/// traces or times what the scan does (the debug counters and window, LOSAT_TRACE_BLASTN_*,
+/// LOSAT_TIMING); without it no word and no hit reads or tests any of that.
+fn scan_na_lookup_of<const HISTORY: bool, const DIAGNOSTICS: bool, H: ScanHook>(
+    x: &NaScanInputs<'_>,
+    state: &mut NaScanState<'_>,
+    hook: H,
+) -> H::Out {
     let &NaScanInputs {
         scan,
         search_seq_packed,
@@ -247,6 +265,8 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
         x_lv_seeds,
         ..
     } = scan;
+    // No NCBI counterpart: whether the table is in the second scan of a sequence (`diag_spec.rs`).
+    let verify = !HISTORY && state.diag_hash.is_verify();
     let ungapped_hits = &mut *state.ungapped_hits;
     let hit_level_array = &mut *state.hit_level_array;
     let hit_len_array = &mut *state.hit_len_array;
@@ -277,6 +297,12 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
         mb_scan_kind,
         hook,
         |kmer_start, _s_range, current_kmer| {
+            // (In the callback, so that they are constants of the instance without `DIAGNOSTICS`.)
+            let debug_enabled = DIAGNOSTICS && debug_enabled;
+            let debug_window = if DIAGNOSTICS { debug_window } else { None };
+            let blastn_trace_enabled = DIAGNOSTICS && blastn_trace_enabled;
+            let timing_enabled = DIAGNOSTICS && timing_enabled;
+
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
             if debug_enabled {
                 *dbg_total_s_positions += 1;
@@ -412,6 +438,15 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
                         diag_hash.retrieve(diag as i32)
                     }
                     .unwrap_or((0, 0, false));
+                    // No NCBI counterpart: on a table searched without the one-thread history the
+                    // hit is noted for the check in ordinal order (`diag_spec.rs`; no test with
+                    // `HISTORY`).
+                    let level = diag_hash.decided::<HISTORY>(
+                        verify,
+                        diag as i32,
+                        (kmer_start + diag_offset as usize) as i32,
+                        level,
+                    );
                     (level, hit_saved)
                 } else {
                     (0, false)
@@ -505,7 +540,7 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
                             hit_len_array[diag_idx] = (s_end_pos - s_off_pos) as u8;
                         }
                     } else if !use_array_indexing {
-                        diag_hash.insert_plain(
+                        diag_hash.insert_of::<HISTORY>(
                             diag as i32,
                             s_end_pos as i32,
                             (s_end_pos - s_off_pos) as i32,
@@ -540,6 +575,9 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
                         timing
                             .ungapped_calls
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        // No NCBI counterpart: a search of the chunk again takes the count back
+                        // (`diag_spec.rs`).
+                        diag_hash.note_extended();
                     }
                     scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
                 }
@@ -613,7 +651,7 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
                         }
                     } else if !use_array_indexing {
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-                        diag_hash.insert_plain(
+                        diag_hash.insert_of::<HISTORY>(
                             diag as i32,
                             s_end_pos as i32,
                             if hit_ready {
@@ -676,7 +714,7 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
                     }
                 } else if !use_array_indexing {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-                    diag_hash.insert_plain(
+                    diag_hash.insert_of::<HISTORY>(
                         diag as i32,
                         ungapped_s_end_pos as i32,
                         0,
@@ -699,6 +737,9 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
             timing
                 .scan_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // No NCBI counterpart: a search of the chunk again takes the count back
+            // (`diag_spec.rs`).
+            diag_hash.note_scan();
         }
     }
     stop

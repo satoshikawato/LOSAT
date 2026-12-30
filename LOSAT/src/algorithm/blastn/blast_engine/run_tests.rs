@@ -2875,11 +2875,11 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
         whole.sort_by(score_compare_ungapped_hits);
 
         let mut grouped = hits.clone();
-        let (census, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+        let (census, order, _, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
             &mut grouped,
             &contexts,
-            true,
-            true,
+            prelim_hsp_list::PerQuery::FromStart,
+            None,
             &queries,
         );
         let census = census.expect("grouped by query");
@@ -2917,12 +2917,14 @@ fn the_pieces_of_the_gapped_loop_are_the_list_in_its_order() {
         let mut hits = x_sort_test_hits(n, &contexts, 23, true);
         let expected = x_sort_test_fields(&hits);
         let (mut seen, mut calls) = (Vec::new(), 0);
-        prelim_hsp_list::x_give_back_hits(&mut hits, 100, |taken, first| {
+        let rest = prelim_hsp_list::x_give_back_hits(&mut hits, 100, |taken, first| {
             assert_eq!(first, seen.len(), "{n} hits: the piece's place");
             assert!(taken.len() <= 100, "{n} hits: a piece of {}", taken.len());
             seen.extend(x_sort_test_fields(taken));
             calls += 1;
+            None
         });
+        assert_eq!(rest, None);
         assert!(seen == expected, "{n} hits: the order");
         assert_eq!(calls, n.div_ceil(100).max(1), "{n} hits: the pieces");
         if n > 100 {
@@ -2939,8 +2941,30 @@ fn the_pieces_of_the_gapped_loop_are_the_list_in_its_order() {
     let mut seen = Vec::new();
     prelim_hsp_list::x_give_back_hits(&mut hits, 7_001, |taken, _| {
         seen.extend(x_sort_test_fields(taken));
+        None
     });
     assert!(seen == expected, "a mapped list: the order");
+    // A stop at a hit (the first, one inside a piece, the last of a piece, the first of the next,
+    // the last of all): the hits before it were run, and the list holds the others in its order.
+    for stop in [0usize, 5_000, 7_000, 7_001, 30_000, 49_999] {
+        for mapped in [true, false] {
+            let mut hits = Vec::new();
+            if mapped {
+                crate::utils::x_mapped::x_reserve_mapped(&mut hits, list.len());
+            }
+            hits.extend_from_slice(&list);
+            let mut seen = Vec::new();
+            let rest = prelim_hsp_list::x_give_back_hits(&mut hits, 7_001, |taken, first| {
+                let at = stop.checked_sub(first).filter(|&at| at < taken.len());
+                seen.extend(x_sort_test_fields(&taken[..at.unwrap_or(taken.len())]));
+                at
+            });
+            let rest = rest.expect("a stop");
+            assert_eq!(seen.len(), stop);
+            seen.extend(x_sort_test_fields(&hits[rest..]));
+            assert!(seen == expected, "stopped at {stop}: the order");
+        }
+    }
 }
 
 // No NCBI counterpart (X_HITS_MAX, decision X-68-3): a list of initial hits stops at the bound
@@ -2992,11 +3016,11 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
         .map(|index| FastaRecord::new(format!("Query_{index}"), b"q", b"ACGT"))
         .collect();
     let mut grouped = hits[..999].to_vec();
-    let (census, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+    let (census, order, _, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         &mut grouped,
         &contexts,
-        true,
-        true,
+        prelim_hsp_list::PerQuery::FromStart,
+        None,
         &queries,
     );
     assert!(order.is_some(), "the plan runs the query tasks: {census:?}");
@@ -3199,14 +3223,136 @@ fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
     assert_eq!(read_as(all, first.len()), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
+// No NCBI counterpart (the cut of the subject's bytes): `SubjectChunk::packed_range` hands a chunk
+// the bytes from that of its first letter through that of the letter after its last, or to the
+// subject's stored end where that comes first: chunks at offsets 0 to 60 of every length 1 to 64
+// ending anywhere modulo 4, in subjects stored with NCBI's last byte (`length / 4 + 1` bytes) and
+// without it (`length.div_ceil(4)`).
+#[test]
+fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
+    let chunk = |offset: usize, length: usize| SubjectChunk {
+        offset,
+        length,
+        seq_ranges: SeqRanges::Inline {
+            range: (0, length as i32),
+        },
+        masked: false,
+        overlap: 0,
+    };
+    let mut checked = 0usize;
+    for subject_length in [124usize, 125, 126, 127, 128] {
+        for stored in [
+            subject_length / COMPRESSION_RATIO + 1,
+            subject_length.div_ceil(COMPRESSION_RATIO),
+        ] {
+            let full: Vec<u8> = (0..stored).map(|byte| byte as u8).collect();
+            for offset in (0..=60).step_by(COMPRESSION_RATIO) {
+                for length in 1..=64usize.min(subject_length - offset) {
+                    let end = offset + length;
+                    let chunk = chunk(offset, length);
+                    let (from, to) = chunk.packed_range(full.len());
+                    assert_eq!(
+                        from,
+                        offset / COMPRESSION_RATIO,
+                        "{offset}+{length} of {stored}"
+                    );
+                    // The byte of the letter after the chunk's last, where the subject has it.
+                    assert_eq!(
+                        to,
+                        (end / COMPRESSION_RATIO + 1).min(stored),
+                        "{offset}+{length} of {stored}"
+                    );
+                    // Every letter of the chunk is in the cut; when the chunk ends on a byte, so
+                    // is the next byte (the small-NA word's right read), unless the subject's
+                    // stored letters end there.
+                    assert!((end - 1) / COMPRESSION_RATIO < to);
+                    if end.is_multiple_of(COMPRESSION_RATIO) && end / COMPRESSION_RATIO < stored {
+                        assert_eq!(to, end / COMPRESSION_RATIO + 1);
+                    }
+                    // The last chunk of a subject stored with NCBI's last byte gets the whole tail.
+                    if end == subject_length && stored == subject_length / COMPRESSION_RATIO + 1 {
+                        assert_eq!(to, stored);
+                    }
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 3_000, "{checked}");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:298-308
+// No NCBI counterpart (the bytes that a chunk's readers hold): every range that
+// `SeqRanges::cut_soft_ranges` gives a chunk ends in the letters of `SubjectChunk::packed_range`,
+// with sorted soft ranges, which it cuts as NCBI does, and with the ranges of inverted stored masks,
+// which end past a chunk.
+#[test]
+fn a_chunk_s_cut_ranges_end_in_its_packed_letters() {
+    let length = 12_000_003usize;
+    let end = length as i32;
+    let sorted: Vec<(i32, i32)> = (0..end / 1000)
+        .map(|i| (i * 1000, i * 1000 + 900))
+        .collect();
+    let mut past = 0usize;
+    for ranges in [
+        vec![(0, end)],
+        sorted,
+        vec![(0, 6_000_001), (4_900_000, end)],
+        vec![
+            (10, 20),
+            (30, 11_000_000),
+            (4_999_999, 5_000_100),
+            (5_000_050, end),
+        ],
+        // The last chunk: a range that ends at the end of the last stored byte.
+        vec![(0, end + 1), (11_900_000, end)],
+    ] {
+        let mut split = SubjectSplitState::new(length, ranges);
+        let mut chunks = 0usize;
+        loop {
+            let chunk = match split.next_chunk(true, DBSEQ_CHUNK_OVERLAP) {
+                SubjectChunkStatus::Ok(chunk) => chunk,
+                SubjectChunkStatus::NoRange => continue,
+                SubjectChunkStatus::Done => break,
+            };
+            chunks += 1;
+            let mut scratch = Vec::new();
+            let (offset, chunk_length) = (chunk.offset as i32, chunk.length as i32);
+            let cut =
+                chunk
+                    .seq_ranges
+                    .as_slice(&split.soft_ranges, &mut scratch, offset, chunk_length);
+            let held = (chunk.packed_range(usize::MAX).1 * COMPRESSION_RATIO) as i32 - offset;
+            assert!(cut.iter().all(|&(_, right)| right <= held));
+            assert!(cut.last().is_some_and(|&(_, right)| right <= chunk_length));
+            let SeqRanges::SoftRangesSlice { start_idx, count } = chunk.seq_ranges else {
+                panic!("a masked chunk of a long subject has a slice of its ranges");
+            };
+            let stored = &split.soft_ranges[start_idx..start_idx + count];
+            for (&(_, cut), &(_, right)) in cut.iter().zip(&stored[..count - 1]) {
+                assert_eq!(cut, (right - offset).min(held));
+                past += usize::from(right - offset > held);
+            }
+            if chunk.offset + chunk.length == length {
+                let inner = &stored[..count - 1];
+                assert!(inner.iter().all(|&(_, right)| right - offset <= held));
+            }
+        }
+        assert!(chunks >= 3);
+    }
+    assert!(past >= 2, "{past} ranges past their chunk's bytes");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2876-2881
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:578-580
 // The chunk model of the past-end refusal (`blastinput::db_mask::first_past_scan` reads
 // `common::translated_chunks::soft_chunk_scan_ranges` for BLASTN too) gives `SubjectSplitState`'s
-// soft chunks: the same offsets, lengths, cut ranges and the overlaps that a merge reads, with
-// masks stored in order and out of order, chunks without a range (NCBI's
-// `SUBJECT_SPLIT_NO_RANGE`) and ranges whose `Int4` ends lie below 0 or past the sequence; and the
-// clamp of the soft ranges (`core::subject_split::clip_to_packed`,
+// soft chunks: the same offsets, lengths, cut ranges (but for a range before the chunk's last that
+// ends past it, which `SeqRanges::cut_soft_ranges` cuts to the chunk's bytes; no case here has one)
+// and the overlaps that a merge reads, with masks stored in order and out of order, chunks without
+// a range (NCBI's `SUBJECT_SPLIT_NO_RANGE`) and ranges whose `Int4` ends lie below 0 or past the
+// sequence; and the clamp of the soft ranges (`core::subject_split::clip_to_packed`,
 // `BlastnDatabase::seq_ranges_into`) leaves the chunks of a searched (not refused) sequence as
 // they are. The merge after the chunk at offset 0 reads no overlap (NCBI's merge into an empty
 // list keeps the chunk's list as it is), so the test compares 0 there: of a subject of one

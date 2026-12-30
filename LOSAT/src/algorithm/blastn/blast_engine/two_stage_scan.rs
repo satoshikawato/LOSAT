@@ -29,7 +29,7 @@
 //! This module is a child of `run` for the items it keeps private (the types `DiagHashTable`,
 //! `OffsetPair`, `SubjectChunk` and `UngappedHit`; `scan_subject_kmers_with_ranges`,
 //! `scan_subject_disc_words_with_ranges`, `select_mb_scan_kind`, `first_scan_range`,
-//! `packed_kmer_at_seed_mask`, `mask_lookup_index`, `x_mb_hit_prefetch`, `x_bn_pv_once`,
+//! `packed_kmer_at_seed_mask`, `mask_lookup_index`, `x_bn_pv_once`,
 //! `x_bn_scan_tile` and `OFFSET_ARRAY_SIZE`). Its function is the statements of
 //! the branch of `prelim_chunk_hits` that were there, in their order; the strips scans of PAIRPAR
 //! (`x_pair_seed.rs` `scan_strip`, `x_pair_seed_disc.rs` `scan_strip_disc`) walk the lookup hits
@@ -45,8 +45,8 @@ use super::x_bnunits::{x_scan_segments, ScanHook, ScanPoint, Split};
 use super::{
     first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask,
     scan_subject_disc_words_with_ranges, scan_subject_kmers_with_ranges, select_mb_scan_kind,
-    x_bn_pv_once, x_bn_scan_tile, x_dc_csr, x_mb_hit_prefetch, DiagHashTable, DiagStruct,
-    OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
+    x_bn_pv_once, x_bn_scan_tile, x_dc_csr, DiagHashTable, DiagStruct, OffsetPair, SmallNaWord,
+    SubjectChunk, UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::{TwoStageLookup, XHeadFifo};
 use std::mem::MaybeUninit;
@@ -54,11 +54,11 @@ use std::mem::MaybeUninit;
 /// What the scan of one subject chunk with a two-stage table reads: the batch's word finder
 /// (`ScanBatch`, or its copy per subject: the query block, the cutoffs, the scoring, word lengths,
 /// the scan step and window, the diagonal table's form and sizes, the diagnostics), its two-stage
-/// table, and the chunk's own values: the packed subject from the chunk's start, the chunk's
-/// length, ranges and whether the subject is masked, the chunk (its offset in the subject), the
-/// diagonal table's offset for this chunk, whether the hash's retrieve takes the level bound of
-/// LOSAT_X_DIAGLV, and the subject's index and trace id (the trace lines). Built once per chunk by
-/// `prelim_chunk_hits`, after PAIRPAR declines the chunk.
+/// table, and the chunk's own values: the chunk's packed letters (`SubjectChunk::packed_range`),
+/// the chunk's length, ranges and whether the subject is masked, the chunk (its offset in the
+/// subject), the diagonal table's offset for this chunk, whether the hash's retrieve takes the
+/// level bound of LOSAT_X_DIAGLV, and the subject's index and trace id (the trace lines). Built
+/// once per chunk by `prelim_chunk_hits`, after PAIRPAR declines the chunk.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1597-1602,1625-1634
 /// (`BlastNaWordFinder`, whose parameters are pointers to the search's shared structs and the
@@ -256,7 +256,6 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
     let mut offset_pairs_len = 0usize;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:451-497
-    let x_hit_prefetch = x_mb_hit_prefetch();
     // What the steps of the offset pairs of this chunk
     // (`pair_extend::extend_offset_pairs`) read besides the batch's word finder (`scan`, a
     // parameter of their own): the chunk's values, built once per chunk.
@@ -266,7 +265,6 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
         small_na_word: &small_na_word,
         subject_masked,
         search_seq_packed,
-        x_hit_prefetch,
         s_len,
         chunk,
         diag_offset,
@@ -658,7 +656,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
             // vector is not read: its bit is set for every non-empty cell, so the words it keeps
             // in front of the head's bits (a head of more than 4^11 cells) are the words of
             // non-empty cells either way.
-            Some(packed) if x_bn_scan_tile(true) => {
+            Some(packed) if x_bn_scan_tile(scan, true) => {
                 let head = packed;
                 let mut x_on_word_csr = x_on_word_csr!(head);
                 let mut words = 0usize;
@@ -687,12 +685,12 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
                     && packed.x_present(k as usize))
             }
             None => {
-                x_bn_scan_tile(false);
+                x_bn_scan_tile(scan, false);
                 x_scan_csr!(csr, |k| pv_view.has_hits(k))
             }
         }
     } else {
-        x_bn_scan_tile(false);
+        x_bn_scan_tile(scan, false);
         let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
         // A word whose chain is empty (the presence vector, which `for_each_hit` tests first)
         // adds no pair: tested here, inline in the scan, so such a word makes no call to
@@ -737,6 +735,9 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
             timing
                 .scan_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // No NCBI counterpart: a search of the chunk again takes the count back
+            // (`diag_spec.rs`).
+            pair_state.diag_hash.note_scan();
         }
     }
 

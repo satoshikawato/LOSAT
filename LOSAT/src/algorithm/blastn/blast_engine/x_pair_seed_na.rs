@@ -217,20 +217,21 @@ fn scope(
 /// `run`'s tests before its helpers (the switch, `scope` and a pool of two threads or more), so a
 /// chunk that `run` would send back at once costs neither the inputs nor the call. Such a chunk
 /// records the reference side of LOSAT_X_PAIRPARNA here (while the switch is on), as `run` recorded
-/// it.
+/// it, when the run records (`ScanBatch::x_reach_recording`: a test, no call).
 #[inline(always)]
 pub(in super::super) fn wants(
     use_array_indexing: bool,
     window_size: usize,
     scan_range: usize,
     diagnostics: bool,
+    x_reach_recording: bool,
 ) -> bool {
     if !on() {
         return false;
     }
     let wanted =
         scope(use_array_indexing, window_size, scan_range, diagnostics) && pool_threads().is_some();
-    if !wanted {
+    if !wanted && x_reach_recording {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", false);
     }
     wanted
@@ -754,6 +755,8 @@ pub(in super::super) fn run(
             }
         };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", true);
+    // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
+    debug_assert!(!diag_hash.is_spec());
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);

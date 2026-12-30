@@ -18,8 +18,8 @@ fn tests_dir() -> PathBuf {
 }
 
 /// A directory of the test's own with the files of the three volumes of `rps_mini3v`
-/// (`tests/db_search/rps/`), of `deltatest` (`tests/db_search/delta/`) and of an alias file over
-/// those four and `rps_cdd`, removed at the end.
+/// (`tests/db_search/rps/`), of `rps_cdd` and `rps_mini` (as those of version 5), of an alias file
+/// over the five, and of `deltatest` (`tests/db_search/delta/`), removed at the end.
 struct Databases(temp_support::TempPath);
 
 impl Databases {
@@ -36,9 +36,11 @@ impl Databases {
         let rps = tests_dir().join("db_search/rps");
         for entry in fs::read_dir(&rps).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
-            let plain = name
-                .strip_suffix(".gz")
-                .filter(|plain| plain.starts_with("rps_mini3v.") || plain.starts_with("rps_cdd."));
+            let plain = name.strip_suffix(".gz").filter(|plain| {
+                ["rps_mini3v.", "rps_cdd.", "rps_mini."]
+                    .iter()
+                    .any(|stem| plain.starts_with(stem))
+            });
             if let Some(plain) = plain {
                 let mut bytes = Vec::new();
                 flate2::read::GzDecoder::new(fs::File::open(rps.join(&name)).unwrap())
@@ -56,7 +58,7 @@ impl Databases {
         }
         fs::write(
             dir.join("five.pal"),
-            "TITLE five\nDBLIST rps_mini3v.00 rps_mini3v.01 rps_mini3v.02 rps_cdd deltatest\n",
+            "TITLE five\nDBLIST rps_mini3v.00 rps_mini3v.01 rps_mini3v.02 rps_cdd rps_mini\n",
         )
         .unwrap();
         Databases(temp_support::TempPath::new(dir))

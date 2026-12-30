@@ -41,6 +41,7 @@ import {
   type ProgramDescription,
   type RuntimeInfo,
   type StartResult,
+  type StrategyInputsResult,
   type ToolEngine,
   type ToolInputShare,
   type ToolRunOptions,
@@ -245,6 +246,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
 
   validate(argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult> {
     return this.options.control.validate(argv, registry, strategy);
+  }
+
+  strategyInputs(argv: readonly string[], strategy: StrategyFile): Promise<StrategyInputsResult> {
+    return this.options.control.strategyInputs(argv, strategy);
   }
 
   run(

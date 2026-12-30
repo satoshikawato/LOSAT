@@ -61,6 +61,7 @@ if (ENGINE_ASSETS === null) {
     describeTool: () => Promise.reject(new Error('this build has no engine')),
     start: () => Promise.reject(new Error('this build has no engine')),
     validate: () => Promise.reject(new Error('this build has no engine')),
+    strategyInputs: () => Promise.reject(new Error('this build has no engine')),
   };
 } else {
   const serial = ENGINE_ASSETS.serial;

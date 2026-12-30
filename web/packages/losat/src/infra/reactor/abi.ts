@@ -10,8 +10,9 @@
 import { recordIds, type FastaReader, type FoundSubject, type RecordColumns, type RecordIds, type RecordKeys, type ShownIds } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { isPrintedKind } from '../../domain/run-files.js';
+import type { ProgramId } from '../../domain/programs.js';
 import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
-import { FileReadError, type StartResult, type ToolValidation, type ValidationResult } from '../../ports/engine.js';
+import { FileReadError, type StartResult, type StrategyInputsResult, type ToolValidation, type ValidationResult } from '../../ports/engine.js';
 import type { Compression } from '../../ports/inflate.js';
 import type { InputSource } from '../../ports/input-check.js';
 import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
@@ -19,7 +20,7 @@ import type { ReaderStop, ScanResponse } from '../../ports/scan.js';
 import { PieceSource } from './input-source.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
-export const ABI_VERSION = 24;
+export const ABI_VERSION = 25;
 /**
  * Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end; the
  * records of register, register_inputs and scan_end go on stream 16.
@@ -62,6 +63,11 @@ export const LETTERS_STREAM = 14;
  * its field (input * 16 + column, u32 LE), then the next values of that field (`RecordFrames`).
  */
 export const RECORD_COLUMNS_STREAM = 16;
+/**
+ * Stream 17: the FASTA of a search strategy file (`losat_web2_strategy`, ABI v2 §5, version 25), each `emit` the role
+ * (u32 LE), then the next bytes of that input.
+ */
+export const STRATEGY_INPUTS_STREAM = 17;
 /** The fields of an input's columns on stream 16: input 0 (the input of scan_end or register, the query of register_inputs) and input 1 (the subject of register_inputs). */
 const FIELDS_OF_INPUT = 16;
 const SUBJECT_FIELDS = FIELDS_OF_INPUT;
@@ -141,6 +147,7 @@ export interface AbiExports {
   readonly losat_web2_describe: Export;
   readonly losat_web2_start: Export;
   readonly losat_web2_validate: Export;
+  readonly losat_web2_strategy: Export;
   readonly losat_web2_register: Export;
   readonly losat_web2_register_inputs: Export;
   readonly losat_web2_release: Export;
@@ -717,6 +724,41 @@ export class ReactorAbi {
       };
     }
     return { ok: true, dataLoaders: known!.data_loaders, parseDeflines: known!.parse_deflines ?? false };
+  }
+
+  /**
+   * What the search strategy file of an argv supplies to its run (ABI v2 §4 `losat_web2_strategy`), or the CLI's error of its
+   * import. Each frame of the sequences becomes a Blob as it comes, so that they are never whole in the memory of the worker.
+   */
+  strategyInputs(argv: readonly string[]): StrategyInputsResult {
+    const parts: [Blob[], Blob[]] = [[], []];
+    let unheld: { readonly cause: unknown } | undefined;
+    // An error thrown inside the engine's call would stop the instance.
+    const keep = (frame: Uint8Array) => {
+      try {
+        const role = new DataView(frame.buffer, frame.byteOffset, frame.length).getUint32(0, true);
+        parts[role === ROLE_QUERY ? 0 : 1].push(new Blob([frame.slice(4)]));
+      } catch (error) {
+        unheld ??= { cause: error };
+      }
+    };
+    const status = this.receiving(STRATEGY_INPUTS_STREAM, keep, () => this.call(this.exports.losat_web2_strategy, [encodeArgv(argv)]));
+    if (status < 0) return { ok: false, message: this.lastError() };
+    const json = this.response() as { program: ProgramId; query: boolean; subject: 'sequences' | 'database' | null; database: string | null };
+    if (unheld !== undefined) throw new EngineAllocationError('the browser could not hold the sequences of the search strategy', { cause: unheld.cause });
+    const [query, subject] = parts.map((blobs) => new Blob(blobs)) as [Blob, Blob];
+    if (json.query !== query.size > 0 || (json.subject === 'sequences') !== subject.size > 0 || (json.subject === 'database') !== (json.database !== null)) {
+      throw new EngineAnswerError("the engine's answer about the search strategy does not match its sequences");
+    }
+    return {
+      ok: true,
+      inputs: {
+        program: json.program,
+        ...(json.query ? { query } : {}),
+        ...(json.subject === 'sequences' ? { subject } : {}),
+        ...(json.database === null ? {} : { database: json.database }),
+      },
+    };
   }
 
   /**

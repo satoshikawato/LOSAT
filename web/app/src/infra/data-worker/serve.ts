@@ -61,6 +61,7 @@ export function serveDataWorker(endpoint: RpcEndpoint, parts: DataWorkerParts): 
     describeTool: (tool) => control.describeTool(tool),
     start: (argv) => control.start(argv),
     validate: (argv, registry, strategy) => control.validate(argv, registry, strategy),
+    strategyInputs: (argv, strategy) => control.strategyInputs(argv, strategy),
     lifeLock: () => lock,
   };
   const ready: Readonly<Record<DataWorkerNeed, Promise<unknown>>> = {

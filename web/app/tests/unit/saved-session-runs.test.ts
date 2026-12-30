@@ -37,7 +37,7 @@ async function open(file: Uint8Array): Promise<readonly SavedRun[]> {
     for (const event of reader.push(file.slice(at, at + 61))) {
       if (event.type === 'manifest') parts = new SessionParts(event.manifest);
       else if (event.type === 'data' && event.block.block.kind !== 'stream') parts!.take(event.block, event.bytes);
-      else if (event.type === 'inputs-end') await parts!.checkInputs(sha256Hex);
+      else if (event.type === 'inputs-end') parts!.checkInputs();
     }
   }
   reader.finish();

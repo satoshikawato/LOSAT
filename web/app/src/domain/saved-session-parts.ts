@@ -3,11 +3,12 @@
 // that it keeps, from the pieces of the file; the runs' outputs go to the Data worker instead.
 import type { RecordIds, RecordKeys } from 'losat/domain';
 import { SessionFileError, sharedBlocks, runBlocks, type PlacedBlock, type SessionManifest, type SessionTable } from './saved-session';
+import { Sha256 } from './sha256';
 
 const LF = 0x0a;
 
 export class SessionParts {
-  private readonly held = new Map<string, { readonly bytes: Uint8Array<ArrayBuffer>; written: number }>();
+  private readonly held = new Map<string, { readonly bytes: Uint8Array<ArrayBuffer>; written: number; readonly hash: Sha256 | undefined }>();
   private tables: readonly (RecordIds & Partial<RecordKeys>)[] = [];
 
   constructor(readonly manifest: SessionManifest) {}
@@ -16,8 +17,10 @@ export class SessionParts {
   take({ name, length, block }: PlacedBlock, bytes: Uint8Array): void {
     if (block.kind === 'stream') throw new Error(`block ${name} belongs to the Data worker`);
     let part = this.held.get(name);
-    if (part === undefined) this.held.set(name, (part = { bytes: allocated(length), written: 0 }));
+    if (part === undefined) this.held.set(name, (part = { bytes: allocated(length), written: 0, hash: block.kind === 'input' ? new Sha256() : undefined }));
     part.bytes.set(bytes, part.written);
+    // Piece by piece: `crypto.subtle` would copy the whole text once more.
+    part.hash?.update(bytes);
     part.written += bytes.length;
   }
 
@@ -25,10 +28,10 @@ export class SessionParts {
    * Once the file's inputs and record tables have come (`inputs-end`): makes the tables, and refuses the file where a text is
    * not the one of its SHA-256, or a table not one of as many records as the manifest gives.
    */
-  async checkInputs(digest: (bytes: Uint8Array) => Promise<string>): Promise<void> {
+  checkInputs(): void {
     for (const { name, block } of sharedBlocks(this.manifest)) {
       if (block.kind !== 'input') continue;
-      if ((await digest(this.bytes(name))) !== this.manifest.inputs[block.at - 1]!.sha256) {
+      if ((this.held.get(name)?.hash ?? new Sha256()).digest() !== this.manifest.inputs[block.at - 1]!.sha256) {
         throw new SessionFileError(`The session file is damaged: block "${name}" is not the input whose SHA-256 the manifest gives.`);
       }
     }

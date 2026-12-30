@@ -1,5 +1,5 @@
 // The bytes of a run input, as ranges of the sources that it joins (DataService.buildRunInput and checkInput): the line ends
-// between them, and the reads that the page waits for. The engine's check reads the same ranges synchronously (BlobSource).
+// between them, and the reads that the page waits for. The engine's check reads the same ranges (WorkerInputChecker).
 import type { BlobRange, BlobRanges } from 'losat';
 import { readRange } from './input-memory';
 

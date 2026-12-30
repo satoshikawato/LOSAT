@@ -171,7 +171,7 @@ describe('WorkerInputChecker', () => {
     expect(worker.posted[0]).toHaveProperty('module', MODULE);
     worker.answer({ type: 'started', lifeLock: 'life' });
     await settled();
-    expect(worker.posted.slice(1)).toEqual([{ type: 'check', reader: READER, ranges: columns, windowBytes: 4 }]);
+    expect(worker.posted.slice(1)).toEqual([{ type: 'check', reader: READER, ranges: columns, windowBytes: 4, shared: expect.any(SharedArrayBuffer) }]);
     expect([...locks.waiting.keys()]).toEqual(['life']);
     worker.answer({ type: 'checked', check: { ok: true, records: { count: 2 }, readerError: 'the reader stopped' }, grown: false });
     expect(await check).toEqual({ ok: true, records: { count: 2 }, readerError: 'the reader stopped' });
@@ -437,6 +437,105 @@ describe('WorkerInputChecker', () => {
     expect(error).toMatchObject({ message: 'LOSAT could not start its engine (Data cannot be cloned, out of memory.)' });
   });
 
+  describe('reads the input ahead for the worker', () => {
+    const TEXT = '>a\nACGT\n>b\nTTTT\n';
+    const text = () => new BlobSource(new BlobRanges([{ blob: new Blob([TEXT]), start: 0, end: TEXT.length }], 4));
+    /** The memory that the worker got with its last check. */
+    const sharedOf = (worker: FakeWorker) => (worker.posted.at(-1) as Extract<CheckCommand, { type: 'check' }>).shared!;
+    /** What the two windows hold, and their words: 1 once one is read, 2 where its read failed. */
+    const held = (shared: SharedArrayBuffer) => ({ windows: new TextDecoder().decode(new Uint8Array(shared).slice(64)), words: [...new Int32Array(shared, 0, 2)] });
+    const read = (shared: SharedArrayBuffer, windows: string) => vi.waitFor(() => expect(held(shared)).toEqual({ windows, words: [1, 1] }));
+
+    it('the first two windows with the check, and each that it asks for, until its verdict', async () => {
+      const { worker, checker } = await begun();
+      worker.accept();
+      const check = checker.check(READER, text());
+      const shared = sharedOf(worker);
+      await read(shared, TEXT.slice(0, 8));
+      worker.answer({ type: 'read', slot: 0, window: 8 });
+      await read(shared, TEXT.slice(8, 12) + TEXT.slice(4, 8));
+      worker.accept(2);
+      expect(await check).toEqual({ ok: true, records: { count: 2 } });
+      // One that comes late changes nothing.
+      worker.answer({ type: 'read', slot: 1, window: 12 });
+      await settled();
+      expect(held(shared).windows).toBe(TEXT.slice(8, 12) + TEXT.slice(4, 8));
+      // The next check has memory of its own.
+      checker.check(READER, text()).catch(() => undefined);
+      expect(sharedOf(worker)).not.toBe(shared);
+      await read(sharedOf(worker), TEXT.slice(0, 8));
+      expect(worker.terminated).toBe(0);
+    });
+
+    it('and fails with the error of its own read, at the byte where that began', async () => {
+      const { worker, checker } = await begun();
+      worker.accept();
+      const gone = new DOMException('The file was changed', 'NotReadableError');
+      const failing = { slice: () => ({ arrayBuffer: () => Promise.reject(gone) }) } as unknown as Blob;
+      const input = new BlobSource(new BlobRanges([{ blob: new Blob([TEXT]), start: 0, end: 6 }, { blob: failing, start: 0, end: 9 }], 4));
+      const check = rejection(checker.check(READER, input));
+      await vi.waitFor(() => expect(held(sharedOf(worker)).words).toEqual([1, 2]));
+      worker.answer({ type: 'failed', name: 'Error', message: 'the input could not be read', outOfMemory: false, unread: 4, readFailed: true });
+      expect(await check).toBe(gone);
+      expect(input).toMatchObject({ unread: 6, failed: true });
+      expect(worker.ended).toBe(true);
+    });
+
+    it('for another worker anew, when the first ended before it began, and no more for the first', async () => {
+      const { worker, checker, created, locks } = await begun();
+      worker.accept();
+      worker.begins = false;
+      const arrayBuffer = vi.fn(() => new Promise<ArrayBuffer>(() => undefined));
+      const check = checker.check(READER, new BlobSource(new BlobRanges([{ blob: { slice: () => ({ arrayBuffer }) } as unknown as Blob, start: 0, end: 9 }], 4)));
+      check.catch(() => undefined);
+      await settled();
+      expect(arrayBuffer).toHaveBeenCalledTimes(1);
+      const first = sharedOf(worker);
+      locks.waiting.get('life')!();
+      await settled();
+      created[1]!.start();
+      await settled();
+      expect(sharedOf(created[1]!)).not.toBe(first);
+      expect(arrayBuffer).toHaveBeenCalledTimes(2);
+      created[1]!.accept(3);
+      expect(await check).toEqual({ ok: true, records: { count: 3 } });
+    });
+
+    it.each(['abort', 'end', 'post'] as const)('and reads no more once the check has ended by itself: %s', async (how) => {
+      const stop = new AbortController();
+      const worker = new FakeWorker(how === 'post' ? new DOMException('no memory', 'DataCloneError') : undefined);
+      const { checker } = checkerOf([worker]);
+      let give: () => void = () => undefined;
+      const arrayBuffer = vi.fn(() => new Promise<ArrayBuffer>((resolve) => (give = () => resolve(new ArrayBuffer(4)))));
+      const check = checker.check(READER, new BlobSource(new BlobRanges([{ blob: { slice: () => ({ arrayBuffer }) } as unknown as Blob, start: 0, end: 9 }], 4)), stop.signal);
+      check.catch(() => undefined);
+      await settled();
+      worker.start();
+      await settled();
+      expect(arrayBuffer).toHaveBeenCalledTimes(how === 'post' ? 0 : 1);
+      if (how === 'abort') stop.abort(DROPPED);
+      if (how === 'end') checker.end();
+      give();
+      await settled();
+      expect(arrayBuffer).toHaveBeenCalledTimes(how === 'post' ? 0 : 1);
+      await rejection(check);
+    });
+
+    it('unless the page can share no memory: then the worker reads it', async () => {
+      const { worker, checker } = await begun();
+      worker.accept();
+      vi.stubGlobal('crossOriginIsolated', false);
+      const input = text();
+      const check = checker.check(READER, input);
+      vi.unstubAllGlobals();
+      expect(worker.posted.at(-1)).toEqual({ type: 'check', reader: READER, ranges: input.ranges.columns, windowBytes: 4 });
+      // The worker's own read failed: its error, as it came.
+      worker.answer({ type: 'failed', name: 'NotReadableError', message: 'gone', outOfMemory: false, unread: 4, readFailed: true });
+      expect(await rejection(check)).toMatchObject({ name: 'NotReadableError', message: 'gone' });
+      expect(input).toMatchObject({ unread: 4, failed: true });
+    });
+  });
+
   it('is unavailable when no worker can be made or the module does not load, without a worker; the next check goes on', async () => {
     const refused = new WorkerInputChecker(async () => MODULE, () => {
       throw new DOMException('refused', 'SecurityError');
@@ -592,7 +691,7 @@ describe('WorkerInputChecker', () => {
     lose(created[0]!, locks);
     expect(created[0]!.ended).toBe(true);
     await start(1);
-    expect(created[1]!.posted[1]).toEqual({ type: 'check', reader: READER, ranges: input.ranges.columns, windowBytes: 4 });
+    expect(created[1]!.posted[1]).toEqual({ type: 'check', reader: READER, ranges: input.ranges.columns, windowBytes: 4, shared: expect.any(SharedArrayBuffer) });
     created[1]!.accept(3);
     expect(await check).toEqual({ ok: true, records: { count: 3 } });
 

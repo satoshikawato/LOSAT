@@ -1,8 +1,9 @@
 // Where the engine reads the bytes of an input from while it registers it (InputSource, ports/input-check.ts): an array, the
-// pieces that a message moved to the Engine worker (a run's), or ranges of Blobs read when they are asked for (a check's).
+// pieces that a message moved to the Engine worker (a run's), or ranges of Blobs (a check's), which another thread reads ahead
+// where it can (read-ahead.ts) and else this one reads when they are asked for.
 import type { InputSource } from '../../ports/input-check.js';
 
-/** The most bytes of a Blob that a BlobSource reads at once, and holds: 16 MiB. */
+/** The most bytes of a Blob that a check reads at once: 16 MiB. A BlobSource holds one such window, a SharedSource two. */
 export const BLOB_WINDOW_BYTES = 16 * 1024 * 1024;
 
 /** Reads the bytes `start` to `end` of a Blob, synchronously (on a worker: `FileReaderSync`). */
@@ -44,7 +45,7 @@ function partAt(ends: Float64Array, offset: number): number {
 }
 
 /** Refuses a read that is not inside the input. */
-function checkRange(size: number, offset: number, length: number): void {
+export function checkRange(size: number, offset: number, length: number): void {
   if (!(offset >= 0 && offset + length <= size)) throw new RangeError(`the bytes ${offset} to ${offset + length} are not in an input of ${size} bytes`);
 }
 
@@ -130,7 +131,7 @@ export class BlobRanges {
   /** Where each range ends in the input. */
   private readonly inputEnds: Float64Array;
 
-  /** `windowBytes`: the most bytes of a Blob that a read of several ranges covers, and that a BlobSource holds. */
+  /** `windowBytes`: the most bytes of a Blob that a read of several ranges covers, and those of a window (BLOB_WINDOW_BYTES). */
   constructor(
     ranges: readonly BlobRange[] | RangeColumns,
     readonly windowBytes: number = BLOB_WINDOW_BYTES,
@@ -180,15 +181,21 @@ export class BlobRanges {
   }
 }
 
-/**
- * The bytes of BlobRanges, read synchronously. It holds the bytes it read last, at most a window of them, so that an input no
- * larger is read once, however often and in whatever windows the engine reads it.
- */
-export class BlobSource implements InputSource {
-  readonly size: number;
+/** The bytes of BlobRanges as the engine reads them: a BlobSource, or a SharedSource (read-ahead.ts). */
+export interface RangeSource extends InputSource {
   /** Where the read that failed began, if one did; else the end of the bytes read so far. */
-  unread = 0;
+  readonly unread: number;
   /** Whether a read of the Blobs failed, so that the error of `read` is the source's. */
+  readonly failed: boolean;
+}
+
+/**
+ * The bytes of BlobRanges, read synchronously by the thread that asks. It holds the bytes it read last, at most a window of
+ * them, so that an input no larger is read once, however often and in whatever windows the engine reads it.
+ */
+export class BlobSource implements RangeSource {
+  readonly size: number;
+  unread = 0;
   failed = false;
   private window: Uint8Array = new Uint8Array();
   /** Where `window` is in the input. */

@@ -299,6 +299,11 @@ console.log(verdict.ok ? verdict.records.count : verdict.message);
 checker.end();
 ```
 
+The thread that asks for the check reads the input in windows of 16 MiB into memory that it shares with the worker (32 MiB at
+most, and no more than the input), the next window while the engine works on the one before. Where the page is not cross-origin
+isolated, the worker reads the windows itself, one at a time. The verdict is the same, and a file that cannot be read rejects
+the check with the error of that read.
+
 It keeps one worker with its engine ready for the next check. `end()` ends every worker: the checks that still run or wait, and
 those asked for later, reject with an `UnavailableError`.
 

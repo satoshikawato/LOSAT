@@ -180,6 +180,46 @@ describe("a check's worker", () => {
     });
   });
 
+  it('reads the input from the memory that it shares with its caller, where it gets one, and asks that for the windows', async () => {
+    const HEADER_BYTES = 64;
+    const slot = 8;
+    const command = { ...commandOf(blobOf(TEXT, new Error('read by the worker')), TEXT.length), windowBytes: slot };
+    const read = new Uint8Array(TEXT.length);
+    /** The caller's side: it has each window in the memory by the time that the engine needs it, but the one from `gone` on. */
+    const callerOf = (gone = Infinity) => {
+      const shared = new SharedArrayBuffer(HEADER_BYTES + 2 * slot);
+      const fill = (at: number, window: number) => {
+        new Uint8Array(shared, HEADER_BYTES + at * slot, slot).set(new TextEncoder().encode(TEXT).subarray(window, window + slot));
+        new Int32Array(shared)[at] = window === gone ? 2 : 1;
+      };
+      fill(0, 0);
+      fill(1, slot);
+      const { postMessage } = scope;
+      scope.postMessage = function (message) {
+        if (message.type !== 'read') return postMessage.call(this, message);
+        log.push(`read ${message.window} into ${message.slot}`);
+        fill(message.slot, message.window);
+      };
+      return shared;
+    };
+    const { EngineAnswerError } = await import('../src/infra/reactor/abi.ts');
+    engine.instantiate = async () => ({
+      abi: {
+        register: (...args: unknown[]) => {
+          (args[4] as { read(offset: number, into: Uint8Array): void }).read(0, read);
+          throw new EngineAnswerError('after the read');
+        },
+        memoryBytes: () => 100,
+      },
+    });
+    await start();
+    log = [];
+    expect(await ask({ ...command, shared: callerOf() })).toMatchObject({ type: 'failed', message: 'after the read', unread: TEXT.length, readFailed: false });
+    expect(new TextDecoder().decode(read)).toBe(TEXT);
+    expect(log).toEqual(['begun', 'read 16 into 0', 'read 24 into 1', 'failed']);
+    expect(await ask({ ...command, shared: callerOf(16) })).toMatchObject({ type: 'failed', unread: 16, readFailed: true });
+  });
+
   it('takes ranges that it cannot hold for a read that failed', async () => {
     await start();
     const command = commandOf(blobOf(TEXT), TEXT.length);

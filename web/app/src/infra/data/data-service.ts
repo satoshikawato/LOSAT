@@ -453,11 +453,12 @@ export class DataService implements DataGateway {
   }
 
   /**
-   * The engine's check of the run input of the revisions: it reads the bytes from the sources itself while it registers them, a
-   * window at a time (BlobSource), so that neither the page nor the engine holds them whole. It runs in
-   * another worker (WorkerInputChecker), so this service answers its other calls meanwhile. What a check that fails had not
-   * read is read here, one window at a time, and it ends with the first error of those reads, else with its own: the words of
-   * a file that cannot be read any more are then those of the page's other reads (FileReaderSync's differ).
+   * The engine's check of the run input of the revisions. It runs in another worker (WorkerInputChecker), so this service answers
+   * its other calls meanwhile, and gets the bytes of the sources a window at a time, so that neither the page nor the engine
+   * holds them whole: this thread reads the windows ahead of the engine, or, where threads share no memory, the worker reads
+   * them itself (BlobSource). What a check that fails had not read is read here, one window at a time, and it ends with the
+   * first error of those reads, else with its own: the words of a file that cannot be read any more are then those of the page's
+   * other reads (the worker's FileReaderSync has others).
    *
    * Inputs larger than one window (`checkPieceBytes`) are checked one after another: the engine's memory of a check is about its
    * input, and two large inputs given together would fill both at the same time (line WPUB-BIGFA, 2026-12-26). A smaller input,

@@ -11,6 +11,7 @@ import { startInTurn, workerError, WorkerStartTimeout } from '../worker-start.js
 import { EngineAllocationError, EngineStoppedError } from './abi.js';
 import type { BlobSource, RangeColumns } from './input-source.js';
 import { engineNotStarted, openInstance } from './instance.js';
+import { ReadAhead } from './read-ahead.js';
 
 /** The verdict of a check (InputCheck) with the number of the records that the engine read, not their IDs. */
 export type SourceCheck =
@@ -29,14 +30,16 @@ export interface SourceChecker {
 export type CheckCommand =
   /** The first command: the compiled serial module, of which the worker makes its engine. */
   | { readonly type: 'open'; readonly module: WebAssembly.Module }
-  /** One check. The next one follows its verdict. */
-  | { readonly type: 'check'; readonly reader: FastaReader; readonly ranges: RangeColumns; readonly windowBytes: number };
+  /** One check. The next one follows its verdict. `shared`: where this thread reads the input ahead; without it the worker reads it. */
+  | { readonly type: 'check'; readonly reader: FastaReader; readonly ranges: RangeColumns; readonly windowBytes: number; readonly shared?: SharedArrayBuffer };
 
 export type CheckAnswer =
   /** The script runs. The worker holds the lock `lifeLock` until it ends (worker-life.ts); none where it could take none. */
   | { readonly type: 'started'; readonly lifeLock?: string }
   /** It begins the check that it was given. */
   | { readonly type: 'begun' }
+  /** Its engine needs the window of the input from `window` on, or will next: it is to be read into `slot` (ReadAhead.read). */
+  | { readonly type: 'read'; readonly slot: number; readonly window: number }
   /** The worker could not read a command (isUnread, or its `messageerror`). */
   | { readonly type: 'unread' }
   /** `grown`: the engine's memory is larger than at its start. It cannot shrink. */
@@ -230,7 +233,7 @@ export class WorkerInputChecker implements SourceChecker {
 interface CheckWorkerEvents {
   /** Its script runs. It can take a check. */
   readonly started: () => void;
-  readonly notStarted: (error: Error) => void;
+  readonly notStarted: (error: unknown) => void;
   /** Its check has a verdict. It can take the next one. */
   readonly free: () => void;
   /** It ended after its start: with the failure of its check, without a check, or before it began `check`, which goes on. */
@@ -250,6 +253,8 @@ class CheckWorker {
   private readonly worker: Worker;
   private running = false;
   private check: Check | undefined;
+  /** Reads the input of its check, where it can. */
+  private ahead: ReadAhead | undefined;
   /** Whether it has begun its check. */
   private begun = false;
   /** Aborted when the worker is ended here. */
@@ -276,21 +281,28 @@ class CheckWorker {
         case 'begun':
           this.begun = true;
           return;
+        case 'read':
+          return this.ahead?.read(answer.slot, answer.window);
         case 'unread':
           return unread();
         case 'checked': {
           this.grown = answer.grown;
           const { check } = this;
           this.check = undefined;
+          this.ahead?.end();
+          this.ahead = undefined;
           check?.resolve(answer.check);
           return events.free();
         }
-        case 'failed':
+        case 'failed': {
+          // The error of a read that this thread made is here.
+          const failure = answer.readFailed ? this.ahead?.failureOf(answer.unread) : undefined;
           if (this.check !== undefined) {
-            this.check.source.unread = answer.unread;
+            this.check.source.unread = failure?.at ?? answer.unread;
             this.check.source.failed = answer.readFailed;
           }
-          return this.fail(errorOf(answer));
+          return this.fail(failure === undefined ? errorOf(answer) : failure.error);
+        }
       }
     };
     this.worker.onerror = (event) => {
@@ -307,8 +319,11 @@ class CheckWorker {
     this.check = check;
     this.begun = false;
     check.worker = this;
-    const { columns, windowBytes } = check.source.ranges;
-    this.post({ type: 'check', reader: check.reader, ranges: columns, windowBytes });
+    const { ranges } = check.source;
+    const { columns, windowBytes } = ranges;
+    const ahead = (this.ahead = ReadAhead.of(ranges));
+    this.post({ type: 'check', reader: check.reader, ranges: columns, windowBytes, ...(ahead && { shared: ahead.shared }) });
+    ahead?.start();
   }
 
   private post(command: CheckCommand): void {
@@ -330,7 +345,7 @@ class CheckWorker {
   }
 
   /** Ends the worker because of `error`, which is the failure of its start or of its check, if it has one. */
-  fail(error: Error): void {
+  fail(error: unknown): void {
     this.end();
     if (!this.running) return this.events.notStarted(error);
     this.check?.reject(error);
@@ -339,6 +354,7 @@ class CheckWorker {
 
   end(): void {
     this.over.abort();
+    this.ahead?.end();
     this.worker.onmessage = null;
     this.worker.onerror = null;
     this.worker.onmessageerror = null;

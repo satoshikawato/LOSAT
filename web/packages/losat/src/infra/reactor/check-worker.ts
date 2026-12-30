@@ -1,12 +1,14 @@
-// The worker of the checks of inputs (worker-checker.ts), one after another on one engine: the engine reads an input from the
-// ranges of Blobs in one synchronous `register`, which keeps this thread and no other. Its caller ends it.
+// The worker of the checks of inputs (worker-checker.ts), one after another on one engine: the engine reads an input in one
+// synchronous `register`, which keeps this thread and no other, from the memory into which its caller reads ahead, or from the
+// ranges of Blobs. Its caller ends it.
 import { failureText } from '../../domain/failure.js';
 import { isUnread } from '../../domain/unread.js';
 import { holdLife, webLocks } from '../worker-life.js';
 import { isOutOfMemory, type ReactorAbi } from './abi.js';
 import { ReactorInputChecker } from './checker.js';
-import { BlobRanges, BlobSource } from './input-source.js';
+import { BlobRanges, BlobSource, type RangeSource } from './input-source.js';
 import { instantiateSerial, reopening } from './instance.js';
+import { SharedSource } from './read-ahead.js';
 import type { CheckAnswer, CheckCommand } from './worker-checker.js';
 
 const scope = self as unknown as {
@@ -44,11 +46,12 @@ const lifeLock = `losat-web:check-life:${crypto.randomUUID()}`;
 // keeps this thread, and the lock could not be taken during it.
 holdLife(webLocks(), lifeLock).then((held) => scope.postMessage({ type: 'started', ...(held ? { lifeLock } : {}) })).catch(thrown);
 
-async function answer({ reader, ranges, windowBytes }: Extract<CheckCommand, { type: 'check' }>): Promise<void> {
+async function answer({ reader, ranges, windowBytes, shared }: Extract<CheckCommand, { type: 'check' }>): Promise<void> {
   scope.postMessage({ type: 'begun' });
-  let source: BlobSource | undefined;
+  let source: RangeSource | undefined;
   try {
-    source = new BlobSource(new BlobRanges(ranges, windowBytes));
+    const blobs = new BlobRanges(ranges, windowBytes);
+    source = shared === undefined ? new BlobSource(blobs) : new SharedSource(blobs, shared, (slot, window) => scope.postMessage({ type: 'read', slot, window }));
     const checked = await new ReactorInputChecker(engine).check(reader, source);
     // The records end here: a caller of a check in a worker reads their number.
     const check = checked.ok ? { ...checked, records: { count: checked.records.count } } : checked;

@@ -42,7 +42,7 @@ export const RUN_1: SessionRun = {
   windowMasker: { name: 'w.obinary', size: 9, lastModified: 5, ends: SHA, origin: { kind: 'downloaded', taxid: 9606, url: 'https://ftp.ncbi.nlm.nih.gov/x', lastModified: '', sha256: SHA } },
   optionFiles: [{ flag: '-gilist', name: 'g', size: 1, sha256: SHA }],
   strategy: { name: 'st.asn', fileName: 'st.asn', size: 7, sha256: SHA },
-  conffile: { name: 'c.ini', fileName: 'ncbi.ini', size: 7, sha256: SHA },
+  conffile: { name: 'c.ini', fileName: 'ncbi.ini', size: 7, sha256: SHA, held: false },
   record: {
     runtimePath: 'threaded', threads: 4, engineBuild: 'e1', runtimeGeneration: 1, messages: 'diagnostics',
     memory: { linearBytesBefore: 1, linearBytesAfter: 2, instanceRuns: 1 }, subjectRetained: false,

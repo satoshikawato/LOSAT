@@ -11,7 +11,6 @@ import type { HspRecord, RunOutputSink, SubjectScores } from 'losat/ports';
 import type { Interval } from '../domain/coordinates';
 import { OVER_MAX_FASTA, type DatasetRevision, type RevisionSelection } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
-import type { HspRecordBounds } from '../domain/saved-hsp-records';
 import type { SessionBlocks, SessionStream } from '../domain/saved-session';
 import type { SubjectTable } from '../domain/subject-values';
 import { withUnit } from '../domain/units';
@@ -328,7 +327,7 @@ export interface SavedRunBlocks {
 /**
  * The stored streams of runs for session files (docs/web/session_file.md), named as the file's blocks are. A run is
  * saved with `savedStreams` and `readSavedStream`. The runs of a file are loaded all or none: `openSavedRuns`, then for
- * each run its blocks (`appendSavedRun`) and their check (`checkSavedRun`), and `takeSavedRuns` once every run has passed;
+ * each run its blocks (`appendSavedRun`), and `takeSavedRuns` once every run has passed;
  * until then no other method reads one, and `discardSavedRuns` drops them. A call that fails drops the blocks of its run.
  */
 export interface SavedRunStore {
@@ -349,14 +348,11 @@ export interface SavedRunStore {
    */
   appendSavedRun(runId: string, stream: SessionStream, bytes: Uint8Array): Promise<void>;
   /**
-   * After the last bytes of a run: checks that each of its blocks is whole, then its HSP records, one by one as the JSON
-   * of their lines, before anything makes typed arrays of them (domain/saved-hsp-records.ts). Resolves to why they are
-   * not records that the run can have, and the run is then dropped, or to undefined.
+   * Commits the loaded runs `runIds`, all in one step; rejects, and commits none, unless every block of each is whole. Only
+   * after `openSession` (domain/saved-session-open.ts) has returned, which checks what the blocks say.
    */
-  checkSavedRun(runId: string, bounds: HspRecordBounds): Promise<string | undefined>;
-  /** Commits the loaded runs `runIds`, all in one step; rejects, and commits none, unless every one has passed `checkSavedRun`. */
   takeSavedRuns(runIds: readonly string[]): Promise<void>;
-  /** Drops the runs of `runIds` that are still being loaded, those that passed the check too. Others are left alone. */
+  /** Drops the runs of `runIds` that are still being loaded. Others are left alone. */
   discardSavedRuns(runIds: readonly string[]): Promise<void>;
 }
 

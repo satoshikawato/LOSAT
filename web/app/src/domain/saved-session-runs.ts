@@ -1,11 +1,16 @@
 // The runs of a session as a manifest of a session file (`savedSession`), and the runs of a file as those of a session
 // (`loadedRuns`). The tables of fields below say of every field of a run whether the file has it: one that is added to a run
 // and not to them does not compile.
-import type { OutputFormat, RecordIds, RecordKeys } from 'losat/domain';
+import { failureName, failureText, type OutputFormat, type RecordIds, type RecordKeys } from 'losat/domain';
 import type { CountsSnapshot, DatabaseSnapshot, InputSnapshot, RunRecord, RunSnapshot } from './run';
 import {
+  checkManifest,
+  readerOf,
+  runBlocks,
   SESSION_FORMAT,
+  SESSION_READ_BYTES,
   SESSION_SCHEMA,
+  SessionFileError,
   type PlacedBlock,
   type SessionApp,
   type SessionBlocks,
@@ -17,6 +22,7 @@ import {
   type SessionTable,
   type SessionText,
 } from './saved-session';
+import { BlockChecks } from './saved-session-blocks';
 import type { SessionParts } from './saved-session-parts';
 
 /** A field that the file has as it is, has in another form, or does not have. */
@@ -38,7 +44,7 @@ export const SNAPSHOT_FIELDS = {
   filteringDb: 'another form',
   requestedThreads: 'as it is',
   windowMasker: 'another form', // COUNTS_FIELDS
-  conffile: 'as it is',
+  conffile: 'another form', // with its bytes, which the formats made of the run read
   strategy: 'as it is',
   dryRun: 'as it is',
   prints: 'as it is',
@@ -55,7 +61,7 @@ export const INPUT_FIELDS = {
   notHeld: 'another form',
   revisionIds: 'not in the file', // of the session that searched
   records: 'another form', // a table, once for all the runs
-  recordStarts: 'not in the file', // a scan of the text finds them (`DatasetStore.indexInput`), and it cannot be wrong
+  recordStarts: 'not in the file', // the scan of the text that `openSession` makes finds them
   recordEnds: 'not in the file',
   reader: 'as it is',
   assembled: 'as it is',
@@ -107,6 +113,13 @@ export const RECORD_FIELDS = {
   databaseListApplied: 'as it is',
 } as const satisfies Record<keyof RunRecord, FieldRule>;
 
+/** What the Data worker says of a run besides the lengths of its outputs (`ResultSetRef`), as `SessionResult`. */
+export const RESULT_FIELDS = {
+  hitCount: 'as it is',
+  failed: 'as it is',
+  archiveLost: 'as it is',
+} as const satisfies Record<keyof SessionResult, FieldRule>;
+
 type AsItIs<R extends Readonly<Record<string, FieldRule>>> = { [K in keyof R]: R[K] extends 'as it is' ? K : never }[keyof R];
 
 /** The fields of `value` that the file has as they are; one without a value is left out. */
@@ -121,6 +134,10 @@ export interface SavedRun {
   readonly result: SessionResult;
   /** Bytes of each of its stored outputs (`SavedRunStore.savedStreams`). */
   readonly blocks: SessionBlocks;
+  /** The bytes of its -conffile, where the session keeps them. */
+  readonly conffile?: Uint8Array;
+  /** How many outputs blast_formatter made of it in the session, which the file does not hold. */
+  readonly madeOutputs?: number;
 }
 
 /** A session as it is saved: its manifest, and the blocks that the page has. */
@@ -130,15 +147,62 @@ export interface SavedSession {
   readonly read: (block: PlacedBlock, start: number, end: number) => Uint8Array;
 }
 
-/** The runs as a session file. `sequences` says whether the file has the texts of the inputs, or only names them. */
-export function savedSession(runs: readonly SavedRun[], options: { readonly app: SessionApp; readonly savedAt: number; readonly sequences: boolean }): SavedSession {
+export interface SaveOptions {
+  readonly app: SessionApp;
+  readonly savedAt: number;
+  /** Whether the file has the texts of the inputs, or only names them. */
+  readonly sequences: boolean;
+}
+
+/** The runs to save: `session` of those that will open again (none: undefined), and each of the others with the reason. */
+export interface SessionToSave {
+  readonly session?: SavedSession;
+  readonly leftOut: readonly { readonly number: number; readonly message: string }[];
+}
+
+/**
+ * Asks of each run, before anything is written, what `openSession` will ask of the file: a run that would not open again is
+ * named and left out, and the others are saved. `stream` gives the bytes [start, end) of a stored output of a run.
+ */
+export async function sessionToSave(
+  runs: readonly SavedRun[],
+  options: SaveOptions,
+  stream: (run: SavedRun, block: PlacedBlock, start: number, end: number) => Promise<Uint8Array>,
+): Promise<SessionToSave> {
+  const kept: SavedRun[] = [];
+  const leftOut: { readonly number: number; readonly message: string }[] = [];
+  for (const run of runs) {
+    try {
+      const manifest = checkManifest(savedSession([run], options).manifest);
+      const checks = new BlockChecks(manifest);
+      // The other blocks are written from what the page holds: their checks find only damage done to the file.
+      for (const placed of runBlocks(manifest.runs[0]!, 1).filter(({ block }) => block.kind === 'stream')) {
+        for (let start = 0; start < placed.length; start += SESSION_READ_BYTES) {
+          checks.take(placed, await stream(run, placed, start, Math.min(placed.length, start + SESSION_READ_BYTES)));
+        }
+        checks.end(placed);
+      }
+      kept.push(run);
+    } catch (error) {
+      if (failureName(error) === 'AbortError') throw error;
+      const { number } = run.snapshot;
+      const problem = error instanceof SessionFileError ? error.problem.replace(/^runs\[0\]\./, 'its ') : failureText(error).message;
+      leftOut.push({ number, message: `Run ${number} cannot be saved in a session file: ${problem}` });
+    }
+  }
+  return { ...(kept.length === 0 ? {} : { session: savedSession(kept, options) }), leftOut };
+}
+
+/** The runs as a session file; `sessionToSave` checks them. */
+export function savedSession(runs: readonly SavedRun[], options: SaveOptions): SavedSession {
   const texts: { readonly text: SessionText; readonly bytes: Uint8Array }[] = [];
   const textAt = new Map<string, number>();
   const tables: { readonly table: SessionTable; readonly idBytes: Uint8Array; readonly lengths: Uint8Array | undefined }[] = [];
   const groups = new Map<string, number>();
 
   const textOf = ({ sha256, bytes, notHeld }: InputSnapshot): number => {
-    const held = options.sequences && notHeld === undefined;
+    // A text of no bytes, the subject of a -db run, has none to leave out.
+    const held = notHeld === undefined && (options.sequences || bytes.length === 0);
     const known = textAt.get(sha256);
     // The same input can be there with its text, and without it in a run of an earlier session file.
     if (known !== undefined && (texts[known - 1]!.text.held || !held)) return known;
@@ -171,7 +235,7 @@ export function savedSession(runs: readonly SavedRun[], options: { readonly app:
     schema: SESSION_SCHEMA,
     app: options.app,
     savedAt: options.savedAt,
-    runs: runs.map(({ snapshot, record, result, blocks }): SessionRun => {
+    runs: runs.map(({ snapshot, record, result, blocks, conffile, madeOutputs }): SessionRun => {
       const { database, filteringDb, windowMasker, group } = snapshot;
       const { shownIds, readRecords, runFiles = [], printed } = record;
       if (group !== undefined && !groups.has(group.groupId)) groups.set(group.groupId, groups.size + 1);
@@ -183,6 +247,7 @@ export function savedSession(runs: readonly SavedRun[], options: { readonly app:
         ...(database === undefined ? {} : { database: asItIs(database, DATABASE_FIELDS) as SessionDatabase }),
         ...(filteringDb === undefined ? {} : { filteringDb: asItIs(filteringDb, DATABASE_FIELDS) as SessionDatabase }),
         ...(windowMasker === undefined ? {} : { windowMasker: asItIs(windowMasker, COUNTS_FIELDS) }),
+        ...(snapshot.conffile === undefined ? {} : { conffile: { ...snapshot.conffile, held: conffile !== undefined } }),
         record: {
           ...asItIs(record, RECORD_FIELDS),
           ...(readRecords === undefined
@@ -195,10 +260,11 @@ export function savedSession(runs: readonly SavedRun[], options: { readonly app:
               }),
           ...(shownIds === undefined ? {} : { shownIds: { ...shownIds, query: tableOf(shownIds.query), subject: tableOf(shownIds.subject) } }),
         },
-        result,
+        result: asItIs(result, RESULT_FIELDS),
         blocks,
         files: runFiles.map(({ bytes, ...file }) => ({ ...file, size: bytes.length })),
         ...(printed === undefined ? {} : { printed: printed.length }),
+        ...(madeOutputs === undefined || madeOutputs === 0 ? {} : { madeOutputs }),
       };
     }),
     inputs: [],
@@ -212,6 +278,8 @@ export function savedSession(runs: readonly SavedRun[], options: { readonly app:
         return tables[block.at - 1]!.idBytes;
       case 'lengths':
         return tables[block.at - 1]!.lengths!;
+      case 'conffile':
+        return runs[block.run - 1]!.conffile!;
       case 'printed':
         return runs[block.run - 1]!.record.printed!;
       case 'file':
@@ -226,13 +294,20 @@ export function savedSession(runs: readonly SavedRun[], options: { readonly app:
   };
 }
 
-/** The runs of a session file, in its order; `newId` gives the IDs of the runs and of their groups. */
-export function loadedRuns(parts: SessionParts, newId: () => string): readonly SavedRun[] {
+/**
+ * The runs of a session file, in its order; `newId` gives the IDs of the runs and of their groups. A run keeps its number,
+ * unless the session has a run of that number already (`taken`): it then gets the next one after all of both.
+ */
+export function loadedRuns(parts: SessionParts, newId: () => string, taken: ReadonlySet<number> = new Set()): readonly SavedRun[] {
   const { inputs, runs } = parts.manifest;
   const groups = new Map<number, string>();
-  const inputOf = ({ text, records, ...kept }: SessionInput): InputSnapshot => {
+  let last = [...taken, ...runs.map(({ number }) => number)].reduce((most, number) => Math.max(most, number), 0);
+  const inputOf = (run: SessionRun, role: 'query' | 'subject'): InputSnapshot => {
+    const { text, records, ...kept } = run[role];
     const { sha256, size } = inputs[text - 1]!;
     const bytes = parts.text(text);
+    const reader = readerOf(run, role);
+    const places = reader === undefined ? undefined : parts.placesOf(text, reader);
     return Object.freeze({
       ...kept,
       bytes: bytes ?? new Uint8Array(),
@@ -240,17 +315,22 @@ export function loadedRuns(parts: SessionParts, newId: () => string): readonly S
       sha256,
       revisionIds: Object.freeze([]),
       records: parts.keys(records),
+      // Where the engine read other records than the input's own, the session looks for their places itself.
+      ...(places?.table === records ? { recordStarts: places.recordStarts, recordEnds: places.recordEnds } : {}),
     });
   };
-  return runs.map(({ query, subject, group, windowMasker, record, result, blocks, files, printed, ...kept }, k): SavedRun => {
+  return runs.map((run, k): SavedRun => {
+    const { query: _query, subject: _subject, group, windowMasker, conffile, record, result, blocks, files, printed, madeOutputs, ...kept } = run;
     if (group !== undefined && !groups.has(group.index)) groups.set(group.index, newId());
     const { readRecords, shownIds, ...recorded } = record;
     return Object.freeze({
       snapshot: Object.freeze({
         ...kept,
         runId: newId(),
-        query: inputOf(query),
-        subject: inputOf(subject),
+        number: taken.has(kept.number) ? ++last : kept.number,
+        query: inputOf(run, 'query'),
+        subject: inputOf(run, 'subject'),
+        ...(conffile === undefined ? {} : { conffile: withoutHeld(conffile) }),
         ...(group === undefined ? {} : { group: Object.freeze({ groupId: groups.get(group.index)!, position: group.position, size: group.size }) }),
         ...(windowMasker === undefined ? {} : { windowMasker: Object.freeze({ ...windowMasker, file: new Blob() }) }),
       }),
@@ -265,13 +345,41 @@ export function loadedRuns(parts: SessionParts, newId: () => string): readonly S
               }),
             }),
         ...(shownIds === undefined ? {} : { shownIds: Object.freeze({ ...shownIds, query: parts.ids(shownIds.query), subject: parts.ids(shownIds.subject) }) }),
-        ...(files.length === 0 ? {} : { runFiles: Object.freeze(files.map(({ name, option }, i) => Object.freeze({ name, ...(option === undefined ? {} : { option }), bytes: parts.ofRun(k + 1, 'file', i) }))) }),
-        ...(printed === undefined ? {} : { printed: parts.ofRun(k + 1, 'printed') }),
+        ...(files.length === 0 ? {} : { runFiles: Object.freeze(files.map(({ name, option }, i) => Object.freeze({ name, ...(option === undefined ? {} : { option }), bytes: parts.ofRun(k + 1, `file${i + 1}`)! }))) }),
+        ...(printed === undefined ? {} : { printed: parts.ofRun(k + 1, 'printed')! }),
       }),
       result,
       blocks,
+      ...(conffile?.held === true ? { conffile: parts.ofRun(k + 1, 'conffile')! } : {}),
+      ...(madeOutputs === undefined ? {} : { madeOutputs }),
     });
   });
+}
+
+const withoutHeld = ({ name, fileName, size, sha256 }: NonNullable<SessionRun['conffile']>) => Object.freeze({ name, fileName, size, sha256 });
+
+/** What a run of a session file is without, which its session had or could have: the page says it on saving and on opening. */
+export type NotInFile =
+  /** The sequences of an input: no letters beyond the alignments. */
+  | { readonly what: 'sequences'; readonly role: 'query' | 'subject'; readonly name: string; readonly size: number }
+  /** Its database: no other output formats, no letters of its sequences, and no titles beyond those in the outputs. */
+  | { readonly what: 'database'; readonly name: string }
+  /** The -conffile that the session no longer had. */
+  | { readonly what: 'conffile'; readonly name: string }
+  /** Outputs that blast_formatter had made of the run. */
+  | { readonly what: 'made-outputs'; readonly count: number };
+
+export function notInFile({ inputs }: Pick<SessionManifest, 'inputs'>, run: SessionRun): readonly NotInFile[] {
+  const { database, conffile, madeOutputs } = run;
+  return [
+    ...(['query', 'subject'] as const).flatMap((role): NotInFile[] => {
+      const { size, held } = inputs[run[role].text - 1]!;
+      return held ? [] : [{ what: 'sequences', role, name: run[role].name, size }];
+    }),
+    ...(database === undefined ? [] : [{ what: 'database' as const, name: database.name }]),
+    ...(conffile === undefined || conffile.held ? [] : [{ what: 'conffile' as const, name: conffile.name }]),
+    ...(madeOutputs === undefined ? [] : [{ what: 'made-outputs' as const, count: madeOutputs }]),
+  ];
 }
 
 /** What the Data worker says of a run that it stored (`ResultSetRef`), of a loaded one. */

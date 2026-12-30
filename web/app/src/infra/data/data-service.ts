@@ -53,7 +53,6 @@ import {
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
-import { HspRecordCheck, subjectScoresProblem, type HspRecordBounds } from '../../domain/saved-hsp-records';
 import { SESSION_STREAMS, storedBytesOf, type SessionBlocks, type SessionStream } from '../../domain/saved-session';
 import { subjectTable, type SubjectTable } from '../../domain/subject-values';
 import { withUnit } from '../../domain/units';
@@ -209,8 +208,6 @@ interface LoadingRun {
   written: number;
   /** Settles when the calls so far have ended: a later call, and the removal of the blocks, wait for it. */
   chain: Promise<unknown>;
-  /** The run has every block, and its HSP records passed the check. */
-  checked: boolean;
 }
 
 /** Lines of a block of JSON Lines that are not blank: the bytes [starts[i], ends[i]) of line i. */
@@ -887,7 +884,7 @@ export class DataService implements DataGateway {
   // --- the runs of session files (docs/web/session_file.md) ------------------------------
 
   async savedStreams(runId: string): Promise<SessionBlocks> {
-    // Every run has the five required ones (`openRun`, `openSavedRuns`).
+    // Every run has the six required ones (`openRun`, `openSavedRuns`).
     this.committed(runId, HITS_STREAM);
     const { lengths } = this.runs.get(runId) as CommittedRun;
     return Object.fromEntries(
@@ -927,7 +924,6 @@ export class DataService implements DataGateway {
         writer: undefined,
         written: 0,
         chain: Promise.resolve(),
-        checked: false,
       });
     }
   }
@@ -966,63 +962,19 @@ export class DataService implements DataGateway {
     run.next++;
   }
 
-  async checkSavedRun(runId: string, bounds: HspRecordBounds): Promise<string | undefined> {
-    const problem = await this.loadStep(runId, async (run) => {
-      for (let stream = run.streams[run.next]; stream !== undefined; stream = run.streams[run.next]) {
-        if (run.blocks[stream] !== 0) throw new Error(`block ${stream} of run ${runId} has ${run.written} of its ${run.blocks[stream]} bytes`);
-        await this.sealLoaded(run, stream);
-      }
-      const live = () => void this.loading(runId, run);
-      const check = new HspRecordCheck(bounds);
-      const found =
-        (await this.lineProblem(blockPath(run.token, HITS_STREAM), run.blocks.hits, 'HSP record', (record) => check.next(record), live)) ??
-        check.finish() ??
-        (await this.lineProblem(blockPath(run.token, SUBJECT_SCORES_STREAM), run.blocks.scores, 'subject line', (row, line) => subjectScoresProblem(row, line, bounds), live));
-      run.checked = found === undefined;
-      return found;
-    });
-    if (problem !== undefined) await this.discardSavedRuns([runId]).catch(() => undefined);
-    return problem;
-  }
-
-  /**
-   * Why the lines of a block of JSON Lines are not what `check` asks of each (its parsed JSON and its number, from 1), up to the
-   * first that is not, or undefined. The lines are read in ranges of `readChunkBytes`, a longer line alone. `live` throws once
-   * the run is dropped.
-   */
-  private async lineProblem(path: string, length: number, what: string, check: (value: unknown, line: number) => string | undefined, live: () => void): Promise<string | undefined> {
-    // A byte order mark is part of the line, as `parseHitLines` reads it on every line but the first.
-    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-    let problem: string | undefined;
-    let before = 0;
-    for await (const lines of this.lineRanges(path, length)) {
-      live();
-      const count = lines.starts.length;
-      for (let i = 0; i < count; i++) {
-        const bytes = lines.ends[i]! - lines.starts[i]!;
-        if (bytes > MOST_HIT_LINE_BYTES) return `${what} ${before + i + 1} has ${bytes} bytes, more than the ${MOST_HIT_LINE_BYTES} that LOSAT Web reads`;
-      }
-      await this.eachLine(path, lines, (k, bytes) => {
-        if (problem !== undefined) return;
-        let record: unknown;
-        try {
-          record = JSON.parse(decoder.decode(bytes)) as unknown;
-        } catch (error) {
-          problem = `${what} ${before + k + 1} is not JSON (${failureText(error).message})`;
-          return;
-        }
-        problem = check(record, before + k + 1);
-      });
-      if (problem !== undefined) return problem;
-      before += count;
-    }
-    return undefined;
-  }
-
   async takeSavedRuns(runIds: readonly string[]): Promise<void> {
+    for (const runId of runIds) {
+      await this.loadStep(runId, async (run) => {
+        for (let stream = run.streams[run.next]; stream !== undefined; stream = run.streams[run.next]) {
+          if (run.blocks[stream] !== 0) throw new Error(`block ${stream} of run ${runId} has ${run.written} of its ${run.blocks[stream]} bytes`);
+          await this.sealLoaded(run, stream);
+        }
+      });
+    }
+    // All in one step, after the last of them is whole.
     const taken = runIds.map((runId) => {
       const run = this.runs.get(runId);
-      if (run?.state !== 'loading' || !run.checked) throw new Error(`run ${runId} is not loaded`);
+      if (run?.state !== 'loading') throw new Error(`run ${runId} is not being loaded`);
       return [runId, run] as const;
     });
     for (const [runId, { token, blocks }] of taken) {

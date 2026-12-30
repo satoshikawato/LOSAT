@@ -1,92 +1,85 @@
-// What the page holds of a session file while it is read, as it holds it of the session's own runs: the texts of the inputs,
-// the record tables, the files that the runs made and the texts that they printed. Each is put together once, in the memory
-// that it keeps, from the pieces of the file; the runs' outputs go to the Data worker instead.
-import type { RecordIds, RecordKeys } from 'losat/domain';
-import { SessionFileError, sharedBlocks, runBlocks, type PlacedBlock, type SessionManifest, type SessionTable } from './saved-session';
-import { Sha256 } from './sha256';
+// What the page keeps of a session file while it is read, as it keeps it of the session's own runs: the texts of the inputs,
+// the record tables, the files that the runs made or named by -conffile, and the texts that they printed. Each is put
+// together once, in the memory that it keeps; the runs' outputs go to the Data worker instead.
+import type { FastaReader, RecordIds, RecordKeys } from 'losat/domain';
+import type { InputSnapshot } from './run';
+import { runBlocks, sharedBlocks, SessionFileError, type PlacedBlock, type SessionManifest } from './saved-session';
 
 const LF = 0x0a;
 
-export class SessionParts {
-  private readonly held = new Map<string, { readonly bytes: Uint8Array<ArrayBuffer>; written: number; readonly hash: Sha256 | undefined }>();
-  private tables: readonly (RecordIds & Partial<RecordKeys>)[] = [];
+/** Where the records of an input are in its text, as a scan of it finds them. */
+export type RecordPlaces = Pick<InputSnapshot, 'recordStarts' | 'recordEnds'>;
 
-  constructor(readonly manifest: SessionManifest) {}
+/** The blocks of a file that the page keeps, in the file's order. */
+const keptBlocks = (manifest: SessionManifest): readonly PlacedBlock[] =>
+  [...sharedBlocks(manifest), ...manifest.runs.flatMap((run, k) => runBlocks(run, k + 1))].filter(({ block }) => block.kind !== 'stream');
+
+/** The bytes of the page's memory that the file takes: its blocks, and for each table the ends of its IDs. */
+export const memoryOf = (manifest: SessionManifest): number =>
+  keptBlocks(manifest).reduce((sum, { length }) => sum + length, manifest.tables.reduce((sum, { records }) => sum + 8 * records, 0));
+
+export class SessionParts {
+  private readonly held = new Map<string, { readonly bytes: Uint8Array<ArrayBuffer>; written: number }>();
+  private readonly ends: readonly Float64Array<ArrayBuffer>[];
+  private readonly tables = new Map<number, RecordIds & Partial<RecordKeys>>();
+  private readonly places = new Map<string, RecordPlaces & { readonly table: number }>();
+
+  /** Asks the browser for all of the memory at once, before the first block, so that a file which it cannot hold costs nothing. */
+  constructor(readonly manifest: SessionManifest) {
+    try {
+      for (const { name, length } of keptBlocks(manifest)) this.held.set(name, { bytes: new Uint8Array(length), written: 0 });
+      this.ends = manifest.tables.map(({ records }) => new Float64Array(records));
+    } catch {
+      this.held.clear();
+      throw new SessionFileError(`The session file cannot be opened: the browser has no memory for the ${memoryOf(manifest)} bytes of its sequences and files.`);
+    }
+  }
 
   /** Takes the next bytes of a block that is not a stored stream; they are copied. */
-  take({ name, length, block }: PlacedBlock, bytes: Uint8Array): void {
-    if (block.kind === 'stream') throw new Error(`block ${name} belongs to the Data worker`);
-    let part = this.held.get(name);
-    if (part === undefined) this.held.set(name, (part = { bytes: allocated(length), written: 0, hash: block.kind === 'input' ? new Sha256() : undefined }));
+  take({ name }: PlacedBlock, bytes: Uint8Array): void {
+    const part = this.held.get(name);
+    if (part === undefined) throw new Error(`block ${name} belongs to the Data worker`);
     part.bytes.set(bytes, part.written);
-    // Piece by piece: `crypto.subtle` would copy the whole text once more.
-    part.hash?.update(bytes);
     part.written += bytes.length;
   }
 
-  /**
-   * Once the file's inputs and record tables have come (`inputs-end`): makes the tables, and refuses the file where a text is
-   * not the one of its SHA-256, or a table not one of as many records as the manifest gives.
-   */
-  checkInputs(): void {
-    for (const { name, block } of sharedBlocks(this.manifest)) {
-      if (block.kind !== 'input') continue;
-      if ((this.held.get(name)?.hash ?? new Sha256()).digest() !== this.manifest.inputs[block.at - 1]!.sha256) {
-        throw new SessionFileError(`The session file is damaged: block "${name}" is not the input whose SHA-256 the manifest gives.`);
-      }
-    }
-    this.tables = this.manifest.tables.map((table, k) => this.tableOf(table, `table${k + 1}`));
-  }
-
   /** The text of an input, by its position; undefined where the file only names it. */
-  text(at: number): Uint8Array | undefined {
-    return this.manifest.inputs[at - 1]!.held ? this.bytes(`input${at}`) : undefined;
+  text(at: number): Uint8Array<ArrayBuffer> | undefined {
+    return this.held.get(`input${at}`)?.bytes;
   }
 
-  ids(at: number): RecordIds {
-    return this.tables[at - 1]!;
+  /** The records of a table; once its blocks have ended. */
+  ids(at: number): RecordIds & Partial<RecordKeys> {
+    let table = this.tables.get(at);
+    if (table === undefined) {
+      const { records, lengths } = this.manifest.tables[at - 1]!;
+      const idBytes = this.held.get(`table${at}.ids`)!.bytes;
+      const idEnds = this.ends[at - 1]!;
+      for (let k = 0, end = idBytes.indexOf(LF); end >= 0; end = idBytes.indexOf(LF, end + 1)) idEnds[k++] = end;
+      const column = lengths ? { lengths: new Float64Array(this.held.get(`table${at}.lengths`)!.bytes.buffer) } : {};
+      this.tables.set(at, (table = Object.freeze({ count: records, idBytes, idEnds, ...column })));
+    }
+    return table;
   }
 
   keys(at: number): RecordKeys {
-    const { count, idBytes, idEnds, lengths } = this.tables[at - 1]!;
-    if (lengths === undefined) throw new Error(`table ${at} has no lengths`);
-    return Object.freeze({ count, idBytes, idEnds, lengths });
+    // `checkManifest`: what names a table of lengths has one.
+    return this.ids(at) as RecordKeys;
   }
 
-  /** The bytes of the block `kind` of the run at `position`, or of its file `file`. */
-  ofRun(position: number, kind: 'printed' | 'file', file = 0): Uint8Array {
-    const placed = runBlocks(this.manifest.runs[position - 1]!, position).find(({ block }) => block.kind === kind && (block.kind !== 'file' || block.file === file));
-    if (placed === undefined) throw new Error(`run ${position} has no such block`);
-    return this.bytes(placed.name);
+  /** The bytes of a block of the run at `position`: `printed`, `conffile` or `file<k>`; undefined where it has none. */
+  ofRun(position: number, name: string): Uint8Array<ArrayBuffer> | undefined {
+    return this.held.get(`run${position}.${name}`)?.bytes;
   }
 
-  private bytes(name: string): Uint8Array<ArrayBuffer> {
-    return this.held.get(name)?.bytes ?? new Uint8Array();
+  /** Keeps where the records of an input are, and the table that has them, for the same text and reader (`placesOf`). */
+  setPlaces(text: number, reader: FastaReader, places: RecordPlaces & { readonly table: number }): void {
+    this.places.set(placesKey(text, reader), places);
   }
 
-  private tableOf({ records, lengths }: SessionTable, name: string): RecordIds & Partial<RecordKeys> {
-    const wrong = (block: string, why: string): never => {
-      throw new SessionFileError(`The session file is damaged: block "${name}.${block}" ${why}.`);
-    };
-    const idBytes = this.bytes(`${name}.ids`);
-    const idEnds = new Float64Array(records);
-    let count = 0;
-    for (let at = idBytes.indexOf(LF); at >= 0; at = idBytes.indexOf(LF, at + 1)) idEnds[count++] = at;
-    // With fewer or more of them the last of `records` is not at the end (a Float64Array ignores a store past its own).
-    if (records > 0 && idEnds[records - 1] !== idBytes.length - 1) wrong('ids', `does not have the IDs of ${records} records`);
-    const table = { count: records, idBytes, idEnds };
-    if (!lengths) return Object.freeze(table);
-    const values = new Float64Array(this.bytes(`${name}.lengths`).buffer);
-    const bad = values.findIndex((length) => !Number.isSafeInteger(length) || length < 0);
-    if (bad >= 0) wrong('lengths', `gives record ${bad + 1} the length ${values[bad]}`);
-    return Object.freeze({ ...table, lengths: values });
+  placesOf(text: number, reader: FastaReader): (RecordPlaces & { readonly table: number }) | undefined {
+    return this.places.get(placesKey(text, reader));
   }
 }
 
-function allocated(length: number): Uint8Array<ArrayBuffer> {
-  try {
-    return new Uint8Array(length);
-  } catch {
-    throw new SessionFileError(`The session file cannot be opened: the browser has no memory for its sequences or files (${length} bytes in one block).`);
-  }
-}
+const placesKey = (text: number, { program, role, dataLoaders, parseDeflines }: FastaReader): string => [text, program, role, dataLoaders, parseDeflines].join(' ');

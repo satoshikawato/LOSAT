@@ -4,7 +4,6 @@ import { failureText } from 'losat/domain';
 import {
   checkManifest,
   MANIFEST_BLOCK,
-  quoted,
   runBlocks,
   SESSION_CONTAINER,
   SESSION_CONTAINER_VERSION,
@@ -16,6 +15,7 @@ import {
   type SessionLimits,
   type SessionManifest,
 } from './saved-session';
+import { shown } from './settings-file';
 
 const NOT_SESSION = 'This is not a LOSAT Web session file';
 const DAMAGED = 'The session file is damaged';
@@ -26,24 +26,19 @@ export type SessionEvent =
   | { readonly type: 'manifest'; readonly manifest: SessionManifest }
   /** Bytes of a block, in order: a view of the bytes given to `push`, valid until the next `push`. */
   | { readonly type: 'data'; readonly block: PlacedBlock; readonly bytes: Uint8Array }
-  /** The last block of the inputs and of the record tables ended: those of the runs come next. */
-  | { readonly type: 'inputs-end' }
-  /** The last block of the run at this position ended. */
-  | { readonly type: 'run-end'; readonly run: number }
-  | { readonly type: 'end' };
+  /** All bytes of a block came, also of one without any. */
+  | { readonly type: 'block-end'; readonly block: PlacedBlock };
 
 interface Expected {
   readonly name: string;
   /** The block as the manifest gives it, whose length its header must state; absent for the manifest itself. */
   readonly placed?: PlacedBlock;
-  /** What ends with this block. */
-  readonly ends?: SessionEvent;
 }
 
 const LF = 0x0a;
 
 /**
- * `push` each piece in order, then `finish`. Every refusal is a SessionFileError that says what is wrong and where; after
+ * `push` each piece in order, then `finish`, which alone says that the file is whole: no event does (`openSession`). Every refusal is a SessionFileError that says what is wrong and where; after
  * one, the reader takes nothing more. No more bytes are taken than the lengths that the manifest and the headers state, so
  * that a small gzip file cannot inflate past them.
  */
@@ -162,7 +157,7 @@ export class SessionFileReader {
       );
     }
     if (text !== `${SESSION_CONTAINER} ${SESSION_CONTAINER_VERSION}`) {
-      throw new SessionFileError(`${NOT_SESSION} (its first line is ${quoted(text)}, not "${SESSION_CONTAINER} ${SESSION_CONTAINER_VERSION}").`);
+      throw new SessionFileError(`${NOT_SESSION} (its first line is ${shown(text)}, not "${SESSION_CONTAINER} ${SESSION_CONTAINER_VERSION}").`);
     }
     this.state = 'header';
   }
@@ -173,11 +168,10 @@ export class SessionFileReader {
     if (text === SESSION_END) {
       if (wanted !== undefined) throw new SessionFileError(`${INCOMPLETE}: its end line comes after ${after}, where block "${wanted.name}" belongs.`);
       this.state = 'done';
-      events.push({ type: 'end' });
       return;
     }
     const header = /^([a-z0-9.]{1,32}) (0|[1-9]\d{0,15})$/.exec(text);
-    if (header === null) throw new SessionFileError(`${DAMAGED}: the line after ${after} is not a block header (${quoted(text)}).`);
+    if (header === null) throw new SessionFileError(`${DAMAGED}: the line after ${after} is not a block header (${shown(text)}).`);
     const [, name, digits] = header as unknown as [string, string, string];
     if (wanted === undefined) throw new SessionFileError(`${DAMAGED}: block "${name}" comes after ${after}, where its end line belongs.`);
     if (name !== wanted.name) throw new SessionFileError(`${DAMAGED}: block "${name}" comes after ${after}, where block "${wanted.name}" belongs.`);
@@ -200,13 +194,9 @@ export class SessionFileReader {
     this.state = 'header';
     if (expected.placed === undefined) {
       const manifest = checkManifest(parseJson(parts, expected.name), this.limits);
-      const expect = (blocks: readonly PlacedBlock[], ends: SessionEvent) =>
-        blocks.forEach((placed, i) => this.expected.push({ name: placed.name, placed, ...(i === blocks.length - 1 ? { ends } : {}) }));
-      // Every run names a record table and has its outputs, so that neither list is empty.
-      expect(sharedBlocks(manifest), { type: 'inputs-end' });
-      manifest.runs.forEach((run, k) => expect(runBlocks(run, k + 1), { type: 'run-end', run: k + 1 }));
+      for (const placed of [...sharedBlocks(manifest), ...manifest.runs.flatMap((run, k) => runBlocks(run, k + 1))]) this.expected.push({ name: placed.name, placed });
       events.push({ type: 'manifest', manifest });
-    } else if (expected.ends !== undefined) events.push(expected.ends);
+    } else events.push({ type: 'block-end', block: expected.placed });
   }
 }
 

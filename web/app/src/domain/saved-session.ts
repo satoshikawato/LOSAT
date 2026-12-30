@@ -1,20 +1,23 @@
 // Session files (design §12.2; the format: docs/web/session_file.md). A session file holds the completed searches of a
 // working session as the session itself holds them: what each searched (its RunSnapshot, with the text of its inputs unless
-// that was left out), what happened (its RunRecord), every output that the Data worker stores of it (its archive included, so
-// that a loaded run can still make other formats) and the files that it made, byte for byte. What a run only names, it only
-// names too: a database, a counts file, a registry file, a search strategy, a PSSM. It never holds the IDs of runs, revisions
+// that was left out), what happened (its RunRecord), every output that the Data worker stores of it (its archive included)
+// and the files that it made, byte for byte. What a run only names, it only names too: a database, a counts file, a search
+// strategy, a PSSM; `notInFile` (saved-session-runs.ts) says what an opened run lacks for it. It never holds the IDs of runs, revisions
 // or sources: references inside the file are positions in it, and an input or a record table that several runs share is in it
 // once.
 //
 // The container, before gzip: a first line naming it and its version, then blocks "<name> <length>\n" + <length bytes> +
 // "\n" in a fixed order (the manifest, the inputs, the record tables, the blocks of each run), then an end line. This module
-// has the types, the checks of a manifest (the same on saving and on loading, so that a saved file always loads) and the
-// writer; saved-session-reader.ts reads a container, saved-session-parts.ts gathers what the page holds of it,
-// saved-session-runs.ts turns runs into a manifest and back, and saved-hsp-records.ts checks the records of a loaded run.
+// has the types, the checks of a manifest and the writer; saved-session-blocks.ts checks the blocks, saved-session-reader.ts
+// reads a container, saved-session-parts.ts holds what the page keeps of it, saved-session-open.ts opens a file, and
+// saved-session-runs.ts turns runs into a manifest and back. Saving and opening ask the same two modules whether a run can be
+// in a file (`checkManifest`, `BlockChecks`): a rule is there only where a run that breaks it could not be shown, so that
+// what a session holds can be saved, and what is saved opens.
 import {
   isMessagePlace,
   isOutputPlace,
   isPrintedKind,
+  isRunFileOption,
   type CountsUse,
   type FastaReader,
   type OutputPlace,
@@ -22,10 +25,12 @@ import {
   type RunFileOption,
   type RunOutput,
 } from 'losat/domain';
-import type { CountsOrigin } from './counts';
+import { buildArgv } from './argv';
+import { isCountsMadeMeta, parseTaxid, type CountsOrigin } from './counts';
 import { MAX_FASTA_BYTES } from './dataset';
 import { PROGRAMS } from './programs';
 import type { DatabaseSnapshot, InputPart, NamedFileSnapshot, OptionFileSnapshot, QueryFileSnapshot, RunRecord, RunSnapshot } from './run';
+import { shown } from './settings-file';
 
 export const SESSION_CONTAINER = 'LOSAT-WEB-SESSION';
 export const SESSION_CONTAINER_VERSION = 1;
@@ -49,46 +54,23 @@ export type SessionBlocks = Readonly<Record<'out0' | 'out6' | 'out7' | 'hits' | 
 /** The block of each output of a run (`FailedOutput.output`). */
 const OUTPUT_STREAM: Readonly<Record<RunOutput, SessionStream>> = { 0: 'out0', 6: 'out6', 7: 'out7', 4: 'outcustom' };
 
-const MiB = 1024 * 1024;
-
-/** What a session file may hold; a file over any limit is refused, and a session over one is not saved. */
+/**
+ * What a session file may hold: what the browser or a search cannot have more of. How much an opened file takes of the page's
+ * memory is asked before its first block (`openSession`), since it depends on the browser.
+ */
 export interface SessionLimits {
-  /** Bytes of the manifest block. */
+  /** Bytes of the manifest block: the longest text that Chromium holds. */
   readonly manifestBytes: number;
-  /** Bytes of one input, and of the IDs of one record table: no search has more. */
+  /** Bytes of one input: no search has more. */
   readonly inputBytes: number;
-  /** Bytes of the files that the runs made and of the texts that they printed, together: the page holds them in memory. */
-  readonly pageBytes: number;
   /** Bytes of the first line, a block header line and the end line, without the line end. */
   readonly lineBytes: number;
-  readonly runs: number;
-  readonly argvWords: number;
-  readonly argvWordChars: number;
-  readonly titleChars: number;
-  /** Names of files, inputs and databases. */
-  readonly nameChars: number;
-  /** Record IDs in the manifest. */
-  readonly idChars: number;
-  /** The app's version and build, an engine build, a fallback reason, a URL. */
-  readonly textChars: number;
-  /** Parts of one input, files of a database or of options, files that a run made. */
-  readonly parts: number;
 }
 
-export const SESSION_LIMITS: SessionLimits = Object.freeze({
-  manifestBytes: 64 * MiB,
-  inputBytes: MAX_FASTA_BYTES,
-  pageBytes: 256 * MiB,
-  lineBytes: 64,
-  runs: 1000,
-  argvWords: 1000,
-  argvWordChars: 10_000,
-  titleChars: 10_000,
-  nameChars: 1000,
-  idChars: 10_000,
-  textChars: 10_000,
-  parts: 10_000,
-});
+/** The longest text that Chromium holds (2^29 - 24 characters). */
+export const MOST_TEXT = 536_870_888;
+
+export const SESSION_LIMITS: SessionLimits = Object.freeze({ manifestBytes: MOST_TEXT, inputBytes: MAX_FASTA_BYTES, lineBytes: 64 });
 
 /** The columns of the typed table of HSP records are of 32 bits (domain/hsp-table.ts), as are the engine's counts. */
 export const MOST_HSP_RECORDS = 0x7fff_ffff;
@@ -190,7 +172,8 @@ export interface SessionRun
   readonly filteringDb?: SessionDatabase;
   readonly windowMasker?: SessionCountsFile;
   readonly optionFiles?: readonly OptionFileSnapshot[];
-  readonly conffile?: NamedFileSnapshot;
+  /** `held`: the file has its bytes (block `conffile` of the run), as the session keeps them for the formats made of the run. */
+  readonly conffile?: NamedFileSnapshot & { readonly held: boolean };
   readonly strategy?: NamedFileSnapshot;
   readonly record: SessionRunRecord;
   readonly result: SessionResult;
@@ -199,6 +182,8 @@ export interface SessionRun
   readonly files: readonly SessionRunFile[];
   /** Bytes of the text that the run printed in place of a search (`RunRecord.printed`). */
   readonly printed?: number;
+  /** How many outputs blast_formatter had made of the run: they are not in the file. */
+  readonly madeOutputs?: number;
 }
 
 export interface SessionManifest {
@@ -217,6 +202,11 @@ export interface SessionManifest {
 /** A session file that is refused: the message says what is wrong and where (English, for the screen). */
 export class SessionFileError extends Error {
   override readonly name = 'SessionFileError';
+
+  /** `problem`: what is wrong without the words on the file, for a run that is not saved because of it. */
+  constructor(message: string, readonly problem: string = message) {
+    super(message);
+  }
 }
 
 // --- the checks ----------------------------------------------------------------------------------
@@ -225,7 +215,8 @@ const PROGRAM_IDS: readonly ProgramId[] = PROGRAMS.map((program) => program.id);
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A task becomes part of the names of files (`exportPrefix`): the words that the engine's tasks are made of. */
 const TASK = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-const RUN_FILE_OPTIONS: readonly RunFileOption[] = ['logfile', 'export_search_strategy', 'out_pssm', 'out_ascii_pssm'];
+/** The last time that a Date holds, in milliseconds since the epoch, and minus the first. */
+const LAST_TIME = 8.64e15;
 
 type Read<T> = (value: unknown, where: string) => T;
 
@@ -237,7 +228,7 @@ class Fields {
   ) {}
 
   fail(where: string, problem: string): never {
-    throw new SessionFileError(`The session file's ${this.block} is not valid: ${where} ${problem}.`);
+    throw new SessionFileError(`The session file's ${this.block} is not valid: ${where} ${problem}.`, `${where} ${problem}`);
   }
 
   /** A JSON object with the `required` fields, and no field outside `required` and `optional`. */
@@ -269,21 +260,22 @@ class Fields {
     return n;
   }
 
+  /** Milliseconds since the epoch; a file can be dated before it. */
+  readonly time: Read<number> = (value, where) => {
+    if (typeof value !== 'number' || !Number.isInteger(value) || Math.abs(value) > LAST_TIME) this.fail(where, 'is not a time in whole milliseconds');
+    return value;
+  };
+
   readonly positive: Read<number> = (value, where) => {
     const n = this.count(value, where);
     if (n === 0) this.fail(where, 'is 0, not 1 or more');
     return n;
   };
 
-  text(value: unknown, where: string, maxChars: number, allowEmpty = true): string {
-    if (typeof value !== 'string') this.fail(where, 'is not text');
-    if (value.length > maxChars) this.fail(where, `is longer than ${maxChars} characters`);
-    if (!allowEmpty && value.trim() === '') this.fail(where, 'is empty');
-    return value;
-  }
-
-  readonly words: Read<string> = (value, where) => this.text(value, where, this.limits.textChars);
-  readonly name: Read<string> = (value, where) => this.text(value, where, this.limits.nameChars, false);
+  readonly text: Read<string> = (value, where) => (typeof value === 'string' ? value : this.fail(where, 'is not text'));
+  readonly name: Read<string> = (value, where) => this.text(value, where) || this.fail(where, 'is empty');
+  /** A word of an argv, which the engine reads as one text with a NUL between two words. */
+  readonly word: Read<string> = (value, where) => (this.text(value, where).includes('\0') ? this.fail(where, 'has a NUL character') : (value as string));
 
   readonly sha256: Read<string> = (value, where) => {
     if (typeof value !== 'string' || !SHA256.test(value)) this.fail(where, 'is not a SHA-256 (64 lower-case hex digits)');
@@ -304,14 +296,9 @@ class Fields {
 
   readonly yes: Read<true> = (value, where) => (value === true ? value : this.fail(where, 'is not true'));
 
-  array(value: unknown, where: string, maxItems: number): readonly unknown[] {
+  list<T>(value: unknown, where: string, read: Read<T>): readonly T[] {
     if (!Array.isArray(value)) this.fail(where, 'is not a list');
-    if (value.length > maxItems) this.fail(where, `has more than ${maxItems} items`);
-    return value;
-  }
-
-  list<T>(value: unknown, where: string, maxItems: number, read: Read<T>): readonly T[] {
-    return this.array(value, where, maxItems).map((item, i) => read(item, `${where}[${i}]`));
+    return value.map((item: unknown, i) => read(item, `${where}[${i}]`));
   }
 
   oneOf<T>(value: unknown, where: string, choices: readonly T[]): T {
@@ -343,66 +330,75 @@ export function checkManifest(value: unknown, limits: SessionLimits = SESSION_LI
   if (schema !== SESSION_SCHEMA) f.fail('schema', `is ${schema}, not ${SESSION_SCHEMA}`);
   f.object(top, 'the manifest', ['format', 'schema', 'app', 'savedAt', 'inputs', 'tables', 'runs']);
   const app = f.object(top.app, 'app', ['version', 'build']);
-  const checkedApp = { version: f.words(app.version, 'app.version'), build: f.words(app.build, 'app.build') };
-  const savedAt = f.count(top.savedAt, 'savedAt');
-  const inputs = f.list(top.inputs, 'inputs', limits.runs * 2, (v, w): SessionText => {
+  const checkedApp = { version: f.text(app.version, 'app.version'), build: f.text(app.build, 'app.build') };
+  const savedAt = f.time(top.savedAt, 'savedAt');
+  const inputs = f.list(top.inputs, 'inputs', (v, w): SessionText => {
     const text = f.object(v, w, ['sha256', 'size', 'held']);
     return { sha256: f.sha256(text.sha256, `${w}.sha256`), size: f.atMost(text.size, `${w}.size`, limits.inputBytes), held: f.boolean(text.held, `${w}.held`) };
   });
   // An input has the table of its own records, and that of the engine's reading and of the shown IDs where they differ.
-  const tables = f.list(top.tables, 'tables', limits.runs * 6, (v, w): SessionTable => {
+  const tables = f.list(top.tables, 'tables', (v, w): SessionTable => {
     const table = f.object(v, w, ['records', 'ids', 'lengths']);
-    const ids = f.atMost(table.ids, `${w}.ids`, limits.inputBytes);
+    const ids = f.count(table.ids, `${w}.ids`);
     const records = f.count(table.records, `${w}.records`);
     if (records > ids || (records === 0 && ids > 0)) f.fail(`${w}.records`, `is ${records}, which ${ids} bytes of IDs cannot be`);
     return { records, ids, lengths: f.boolean(table.lengths, `${w}.lengths`) };
   });
-  const runs = f.array(top.runs, 'runs', limits.runs);
+  const runs = f.list(top.runs, 'runs', (run, w) => checkRun(f, run, w, inputs, tables));
   if (runs.length === 0) f.fail('runs', 'is empty: the file holds no runs');
-  const checkedRuns: SessionRun[] = [];
-  let pageBytes = 0;
-  let storedBytes = 0;
-  for (const [k, run] of runs.entries()) {
-    const checked = checkRun(f, run, `runs[${k}]`, inputs, tables);
-    pageBytes += checked.files.reduce((sum, file) => sum + file.size, checked.printed ?? 0);
-    if (pageBytes > limits.pageBytes) f.fail(`runs[${k}]`, `brings the files that the runs made to more than ${limits.pageBytes} bytes`);
-    storedBytes += storedBytesOf(checked);
-    if (!Number.isSafeInteger(storedBytes)) f.fail(`runs[${k}].blocks`, 'brings the outputs of the runs to 2^53 bytes or more');
-    checkedRuns.push(checked);
+  checkTogether(f, runs);
+  if (!Number.isSafeInteger(runs.reduce((sum, run) => sum + storedBytesOf(run), 0))) f.fail('runs', 'have outputs of 2^53 bytes or more');
+  return deepFreeze({ format: SESSION_FORMAT, schema: SESSION_SCHEMA, app: checkedApp, savedAt, inputs, tables, runs });
+}
+
+/** What runs of one session have among them: a number each, and in a group a place each. */
+function checkTogether(f: Fields, runs: readonly SessionRun[]): void {
+  const numbers = new Set<number>();
+  const groups = new Map<number, { readonly size: number; readonly places: Set<number> }>();
+  for (const [k, { number, group }] of runs.entries()) {
+    if (numbers.has(number)) f.fail(`runs[${k}].number`, `is ${number}, as that of an earlier run`);
+    numbers.add(number);
+    if (group === undefined) continue;
+    const of = groups.get(group.index) ?? { size: group.size, places: new Set() };
+    groups.set(group.index, of);
+    if (of.size !== group.size || of.places.has(group.position)) f.fail(`runs[${k}].group`, `is not one that the earlier runs of group ${group.index} leave`);
+    of.places.add(group.position);
   }
-  return deepFreeze({ format: SESSION_FORMAT, schema: SESSION_SCHEMA, app: checkedApp, savedAt, inputs, tables, runs: checkedRuns });
 }
 
 /** The bytes that a run's stored streams take, for the check of the free storage before a load. */
 export const storedBytesOf = (run: Pick<SessionRun, 'blocks'>): number => SESSION_STREAMS.reduce((sum, stream) => sum + (run.blocks[stream] ?? 0), 0);
 
 function checkRun(f: Fields, value: unknown, where: string, inputs: readonly SessionText[], tables: readonly SessionTable[]): SessionRun {
-  const { limits } = f;
   const run = f.object(
     value,
     where,
     ['number', 'program', 'argv', 'requestedThreads', 'queuedAt', 'query', 'subject', 'record', 'result', 'blocks', 'files'],
-    ['task', 'title', 'dryRun', 'prints', 'group', 'queryFile', 'database', 'filteringDb', 'windowMasker', 'optionFiles', 'conffile', 'strategy', 'printed'],
+    ['task', 'title', 'dryRun', 'prints', 'group', 'queryFile', 'database', 'filteringDb', 'windowMasker', 'optionFiles', 'conffile', 'strategy', 'printed', 'madeOutputs'],
   );
   const at = (key: string) => `${where}.${key}`;
   const program = f.oneOf(run.program, at('program'), PROGRAM_IDS);
-  const argv = f.list(run.argv, at('argv'), limits.argvWords, (word, i) => f.text(word, i, limits.argvWordChars));
-  const query = checkInput(f, run.query, at('query'), inputs, tables);
-  const subject = checkInput(f, run.subject, at('subject'), inputs, tables);
+  const argv = f.list(run.argv, at('argv'), f.word);
+  const query = checkInput(f, run.query, at('query'), 'query', inputs, tables);
+  const subject = checkInput(f, run.subject, at('subject'), 'subject', inputs, tables);
   const queryFile = f.optional(run, where, 'queryFile', (v, w): QueryFileSnapshot => {
     const file = checkOptionFile(f, v, w);
     return { ...file, flag: f.oneOf(file.flag, `${w}.flag`, ['-in_pssm', '-in_msa'] as const) };
   }).queryFile;
   const database = f.optional(run, where, 'database', (v, w) => checkDatabase(f, v, w)).database;
-  // A run is shown under the names of its argv. A run of a search strategy file may take an input from the file instead.
-  if (argv[0] !== program) f.fail(at('argv'), `does not begin with "${program}"`);
-  const named = (flag: string, name: string, what: string) => {
-    const k = argv.indexOf(flag);
-    if (k < 0 ? run.strategy === undefined && run.prints === undefined : argv[k + 1] !== name) f.fail(at('argv'), `does not give the ${what}'s name ${quoted(name)} after ${flag}`);
-  };
-  named(queryFile?.flag ?? '-query', queryFile?.name ?? query.name, 'query');
-  if (database === undefined) named('-subject', subject.name, 'subject');
-  else if (!argv.includes('-db') && run.strategy === undefined) f.fail(at('argv'), 'has no -db in a run of a database');
+  // The run's command, Edit Search and the names of its files read the first words of its argv by their places.
+  let layout: readonly string[] = [];
+  try {
+    layout = buildArgv({
+      program,
+      ...(queryFile === undefined ? { queryName: query.name } : { queryFile }),
+      ...(database === undefined ? { subjectName: subject.name } : { databaseName: database.name }),
+      parameters: [],
+    });
+  } catch {
+    f.fail(at('database.name'), 'is not a name that -db can carry');
+  }
+  layout.forEach((word, k) => argv[k] === word || f.fail(at(`argv[${k}]`), `is ${shown(argv[k])}, not ${shown(word)}, as the run's program and inputs give it`));
   const recordsOf = (input: SessionInput) => tables[input.records - 1]!.records;
   if (queryFile !== undefined && recordsOf(query) > 0) f.fail(at('query.records'), `is not empty in a run of ${queryFile.flag}`);
   if (database !== undefined && recordsOf(subject) > 0) f.fail(at('subject.records'), 'is not empty in a run of -db');
@@ -417,12 +413,12 @@ function checkRun(f: Fields, value: unknown, where: string, inputs: readonly Ses
     number: f.positive(run.number, at('number')),
     program,
     ...f.optional(run, where, 'task', (v, w) => (typeof v === 'string' && TASK.test(v) ? v : f.fail(w, 'is not the name of a task'))),
-    ...f.optional(run, where, 'title', (v, w) => f.text(v, w, limits.titleChars, false)),
+    ...f.optional(run, where, 'title', f.name),
     argv,
     requestedThreads: run.requestedThreads === 'auto' ? 'auto' : f.positive(run.requestedThreads, at('requestedThreads')),
     ...f.optional(run, where, 'dryRun', f.yes),
     ...prints,
-    queuedAt: f.count(run.queuedAt, at('queuedAt')),
+    queuedAt: f.time(run.queuedAt, at('queuedAt')),
     ...f.optional(run, where, 'group', (v, w) => checkGroup(f, v, w)),
     query,
     ...(queryFile === undefined ? {} : { queryFile }),
@@ -434,26 +430,30 @@ function checkRun(f: Fields, value: unknown, where: string, inputs: readonly Ses
       return {
         name: f.name(file.name, `${w}.name`),
         size: f.count(file.size, `${w}.size`),
-        lastModified: f.count(file.lastModified, `${w}.lastModified`),
+        lastModified: f.time(file.lastModified, `${w}.lastModified`),
         ends: f.sha256(file.ends, `${w}.ends`),
         ...f.optional(file, w, 'origin', (o, p) => checkCountsOrigin(f, o, p)),
       };
     }),
-    ...f.optional(run, where, 'optionFiles', (v, w) => f.list(v, w, limits.parts, (item, i) => checkOptionFile(f, item, i))),
-    ...f.optional(run, where, 'conffile', (v, w) => checkNamedFile(f, v, w)),
+    ...f.optional(run, where, 'optionFiles', (v, w) => f.list(v, w, (item, i) => checkOptionFile(f, item, i))),
+    ...f.optional(run, where, 'conffile', (v, w) => {
+      const { held, ...file } = f.object(v, w, ['name', 'fileName', 'size', 'sha256', 'held']);
+      return { ...checkNamedFile(f, file, w), held: f.boolean(held, `${w}.held`) };
+    }),
     ...f.optional(run, where, 'strategy', (v, w) => checkNamedFile(f, v, w)),
     record: checkRecord(f, run.record, at('record'), tables, recordsOf(subject)),
     result: checkResult(f, run.result, at('result'), checkedBlocks),
     blocks: checkedBlocks,
-    files: f.list(run.files, at('files'), limits.parts, (v, w): SessionRunFile => {
+    files: f.list(run.files, at('files'), (v, w): SessionRunFile => {
       const file = f.object(v, w, ['name', 'size'], ['option']);
       return {
         name: f.name(file.name, `${w}.name`),
-        ...f.optional(file, w, 'option', (o, p) => f.oneOf(o, p, RUN_FILE_OPTIONS)),
+        ...f.optional(file, w, 'option', (o, p) => (isRunFileOption(o) ? o : f.fail(p, 'is not an option that names a file of a run'))),
         size: f.count(file.size, `${w}.size`),
       };
     }),
     ...printed,
+    ...f.optional(run, where, 'madeOutputs', f.positive),
   };
 }
 
@@ -485,7 +485,7 @@ function checkResult(f: Fields, value: unknown, where: string, blocks: SessionBl
     f.fail(`${where}.hitCount`, `is ${hitCount}, more HSP records than the ${blocks.hits} bytes of block "hits" can hold`);
   }
   const seen = new Set<RunOutput>();
-  const failed = f.list(result.failed, `${where}.failed`, 4, (v, w) => {
+  const failed = f.list(result.failed, `${where}.failed`, (v, w) => {
     const item = f.object(v, w, ['output', 'error']);
     const output = f.oneOf<RunOutput>(item.output, `${w}.output`, [0, 4, 6, 7]);
     if (seen.has(output)) f.fail(`${w}.output`, `is ${output} a second time`);
@@ -516,53 +516,54 @@ function checkDatabase(f: Fields, value: unknown, where: string): SessionDatabas
   const db = f.object(value, where, ['name', 'kind', 'fileCount', 'totalBytes', 'files', 'taxdb', 'sqlite'], ['folder', 'blastdbEnv', 'filterFiles']);
   return {
     name: f.name(db.name, `${where}.name`),
-    ...f.optional(db, where, 'folder', f.words),
+    ...f.optional(db, where, 'folder', f.text),
     kind: f.oneOf(db.kind, `${where}.kind`, ['nucleotide', 'protein'] as const),
     fileCount: f.count(db.fileCount, `${where}.fileCount`),
     totalBytes: f.count(db.totalBytes, `${where}.totalBytes`),
-    files: f.list(db.files, `${where}.files`, f.limits.parts, (item, i) => {
+    files: f.list(db.files, `${where}.files`, (item, i) => {
       const file = f.object(item, i, ['name', 'size', 'lastModified']);
-      return { name: f.name(file.name, `${i}.name`), size: f.count(file.size, `${i}.size`), lastModified: f.count(file.lastModified, `${i}.lastModified`) };
+      return { name: f.name(file.name, `${i}.name`), size: f.count(file.size, `${i}.size`), lastModified: f.time(file.lastModified, `${i}.lastModified`) };
     }),
     taxdb: f.boolean(db.taxdb, `${where}.taxdb`),
     sqlite: f.boolean(db.sqlite, `${where}.sqlite`),
-    ...f.optional(db, where, 'blastdbEnv', f.words),
+    ...f.optional(db, where, 'blastdbEnv', f.text),
     ...f.optional(db, where, 'filterFiles', (v, w) =>
-      f.list(v, w, f.limits.parts, (item, i) => checkOptionFile(f, item, i)),
+      f.list(v, w, (item, i) => checkOptionFile(f, item, i)),
     ),
   };
 }
 
 function checkCountsOrigin(f: Fields, value: unknown, where: string): CountsOrigin {
-  const known = (origin: Record<string, unknown>) => f.optional(origin, where, 'sha256', f.sha256);
-  if ((value as { readonly kind?: unknown } | null)?.kind === 'made') {
-    const origin = f.object(value, where, ['kind', 'taxid', 'made'], ['sha256']);
+  const made = (value as { readonly kind?: unknown } | null)?.kind === 'made';
+  const origin = f.object(value, where, ['kind', 'taxid', ...(made ? ['made'] : ['url', 'lastModified'])], ['sha256']);
+  const taxid = Number.isInteger(origin.taxid) ? parseTaxid(String(origin.taxid)) : undefined;
+  if (taxid === undefined) f.fail(`${where}.taxid`, 'is not a taxonomy ID');
+  const known = f.optional(origin, where, 'sha256', f.sha256);
+  if (made) {
     const at = `${where}.made`;
-    const made = f.object(origin.made, at, ['run', 'argv', 'inputs', 'engineBuild', 'madeAt']);
-    return {
-      kind: 'made',
-      taxid: f.count(origin.taxid, `${where}.taxid`),
-      made: {
-        run: f.count(made.run, `${at}.run`),
-        argv: f.list(made.argv, `${at}.argv`, f.limits.argvWords, (word, i) => f.text(word, i, f.limits.argvWordChars)),
-        inputs: f.list(made.inputs, `${at}.inputs`, f.limits.parts, (v, w) => {
-          const input = f.object(v, w, ['name', 'size']);
-          return { name: f.name(input.name, `${w}.name`), size: f.count(input.size, `${w}.size`) };
-        }),
-        engineBuild: f.words(made.engineBuild, `${at}.engineBuild`),
-        madeAt: f.count(made.madeAt, `${at}.madeAt`),
-      },
-      ...known(origin),
-    };
+    const meta = f.object(origin.made, at, ['run', 'argv', 'inputs', 'engineBuild', 'madeAt']);
+    if (!isCountsMadeMeta(meta)) f.fail(at, 'does not say how the counts were made');
+    f.time(meta.madeAt, `${at}.madeAt`);
+    return { kind: 'made', taxid, made: { ...meta, inputs: meta.inputs.map(({ name, size }) => ({ name, size })) }, ...known };
   }
-  const origin = f.object(value, where, ['kind', 'taxid', 'url', 'lastModified'], ['sha256']);
   return {
     kind: f.oneOf(origin.kind, `${where}.kind`, ['downloaded'] as const),
-    taxid: f.count(origin.taxid, `${where}.taxid`),
-    url: f.words(origin.url, `${where}.url`),
-    lastModified: f.words(origin.lastModified, `${where}.lastModified`),
-    ...known(origin),
+    taxid,
+    url: webAddress(f, origin.url, `${where}.url`),
+    lastModified: f.text(origin.lastModified, `${where}.lastModified`),
+    ...known,
   };
+}
+
+/** Run details names the site of the address. */
+function webAddress(f: Fields, value: unknown, where: string): string {
+  const url = f.text(value, where);
+  try {
+    if (new URL(url).protocol === 'https:') return url;
+  } catch {
+    // Not an address.
+  }
+  return f.fail(where, 'is not an https address');
 }
 
 function checkRecord(f: Fields, value: unknown, where: string, tables: readonly SessionTable[], ownSubjects: number): SessionRunRecord {
@@ -595,7 +596,7 @@ function checkRecord(f: Fields, value: unknown, where: string, tables: readonly 
     const values = f.object(v, w, [], Object.keys((v ?? {}) as object));
     return Object.fromEntries(
       Object.entries(values).map(([key, one]) => {
-        if (!/^(0|[1-9]\d{0,9})$/.test(key) || Number(key) >= subjects) f.fail(w, `names subject record ${quoted(key)}, but the run has ${subjects}`);
+        if (!/^(0|[1-9]\d{0,9})$/.test(key) || Number(key) >= subjects) f.fail(w, `names subject record ${shown(key)}, but the run has ${subjects}`);
         return [key, read(one, `${w}.${key}`)];
       }),
     );
@@ -605,7 +606,7 @@ function checkRecord(f: Fields, value: unknown, where: string, tables: readonly 
     return {
       query: table(ids.query, `${w}.query`),
       subject: table(ids.subject, `${w}.subject`),
-      ...f.optional(ids, w, 'foundIds', bySubject((id, p) => f.text(id, p, f.limits.idChars))),
+      ...f.optional(ids, w, 'foundIds', bySubject(f.text)),
       ...f.optional(ids, w, 'subjectLengths', bySubject(f.count)),
     };
   });
@@ -614,8 +615,8 @@ function checkRecord(f: Fields, value: unknown, where: string, tables: readonly 
   return {
     ...f.optional(record, where, 'runtimePath', (v, w) => f.oneOf(v, w, ['threaded', 'serial', 'fake'] as const)),
     ...f.optional(record, where, 'threads', f.positive),
-    ...f.optional(record, where, 'fallbackReason', f.words),
-    ...f.optional(record, where, 'engineBuild', f.words),
+    ...f.optional(record, where, 'fallbackReason', f.text),
+    ...f.optional(record, where, 'engineBuild', f.text),
     ...f.optional(record, where, 'program', (v, w) => f.oneOf(v, w, PROGRAM_IDS)),
     ...f.optional(record, where, 'runtimeGeneration', f.count),
     ...object('memory', ['linearBytesBefore', 'linearBytesAfter', 'instanceRuns'], [], (m, w) => ({
@@ -639,13 +640,13 @@ function checkRecord(f: Fields, value: unknown, where: string, tables: readonly 
         ...f.optional(use, w, 'origin', (o, p) => checkCountsOrigin(f, o, p)),
       };
     }),
-    ...f.optional(record, where, 'startedAt', f.count),
+    ...f.optional(record, where, 'startedAt', f.time),
     ...object('phaseTimes', [], ['preparing', 'running', 'finalizing'], (times, w) => ({
-      ...f.optional(times, w, 'preparing', f.count),
-      ...f.optional(times, w, 'running', f.count),
-      ...f.optional(times, w, 'finalizing', f.count),
+      ...f.optional(times, w, 'preparing', f.time),
+      ...f.optional(times, w, 'running', f.time),
+      ...f.optional(times, w, 'finalizing', f.time),
     })),
-    ...f.optional(record, where, 'endedAt', f.count),
+    ...f.optional(record, where, 'endedAt', f.time),
     ...(readRecords === undefined ? {} : { readRecords }),
     ...f.optional(record, where, 'databaseListApplied', f.boolean),
   } as SessionRunRecord;
@@ -658,17 +659,17 @@ function keysTable(f: Fields, value: unknown, where: string, tables: readonly Se
   return at;
 }
 
-function checkInput(f: Fields, value: unknown, where: string, inputs: readonly SessionText[], tables: readonly SessionTable[]): SessionInput {
+function checkInput(f: Fields, value: unknown, where: string, inputRole: 'query' | 'subject', inputs: readonly SessionText[], tables: readonly SessionTable[]): SessionInput {
   const input = f.object(value, where, ['name', 'text', 'records'], ['plainName', 'reader', 'assembled', 'from']);
   const records = keysTable(f, input.records, `${where}.records`, tables);
   const from = f.optional(input, where, 'from', (v, w) =>
-    f.list(v, w, f.limits.parts, (item, i): InputPart => {
+    f.list(v, w, (item, i): InputPart => {
       const part = f.object(item, i, ['name', 'records', 'leftOut', 'leftOutCount']);
       const leftOutCount = f.count(part.leftOutCount, `${i}.leftOutCount`);
       return {
         name: f.name(part.name, `${i}.name`),
         records: f.count(part.records, `${i}.records`),
-        leftOut: f.list(part.leftOut, `${i}.leftOut`, Math.min(leftOutCount, f.limits.parts), (id, p) => f.text(id, p, f.limits.idChars)),
+        leftOut: f.list(part.leftOut, `${i}.leftOut`, f.text),
         leftOutCount,
       };
     }),
@@ -687,7 +688,7 @@ function checkInput(f: Fields, value: unknown, where: string, inputs: readonly S
       const reader = f.object(v, w, ['program', 'role', 'dataLoaders', 'parseDeflines']);
       return {
         program: f.oneOf(reader.program, `${w}.program`, PROGRAM_IDS),
-        role: f.oneOf(reader.role, `${w}.role`, ['query', 'subject'] as const),
+        role: f.oneOf(reader.role, `${w}.role`, [inputRole]),
         dataLoaders: f.boolean(reader.dataLoaders, `${w}.dataLoaders`),
         parseDeflines: f.boolean(reader.parseDeflines, `${w}.parseDeflines`),
       };
@@ -697,15 +698,19 @@ function checkInput(f: Fields, value: unknown, where: string, inputs: readonly S
   };
 }
 
-/**
- * How many records a run searched for `role`: those that the engine read, or the one query of a PSSM or an alignment; undefined
- * where the file does not say it: of a database, and of an input that a search strategy file gave.
- */
-export function searchedRecords({ tables }: SessionManifest, run: SessionRun, role: 'query' | 'subject'): number | undefined {
+/** The 1-based position of the table of the records that a run searched for `role`, as `runInputRecords` has them. */
+export const searchedTable = (run: SessionRun, role: 'query' | 'subject'): number => run.record.readRecords?.[role] ?? run[role].records;
+
+/** The reader by which the engine read an input: that of the program which searched, which a search strategy file can name. */
+export function readerOf(run: SessionRun, role: 'query' | 'subject'): FastaReader | undefined {
+  const { reader } = run[role];
+  return reader === undefined ? undefined : { ...reader, program: run.record.program ?? reader.program };
+}
+
+/** How many records a run searched for `role`: the one query of a PSSM or an alignment; undefined for a database, whose number the file does not say. */
+export function searchedRecords({ tables }: Pick<SessionManifest, 'tables'>, run: SessionRun, role: 'query' | 'subject'): number | undefined {
   if (role === 'query' && run.queryFile !== undefined) return 1;
-  if (role === 'subject' && run.database !== undefined) return undefined;
-  const { records } = tables[(run.record.readRecords?.[role] ?? run[role].records) - 1]!;
-  return records === 0 && run.strategy !== undefined ? undefined : records;
+  return role === 'subject' && run.database !== undefined ? undefined : tables[searchedTable(run, role) - 1]!.records;
 }
 
 function deepFreeze<T>(value: T): T {
@@ -716,8 +721,6 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-/** Text of the file in a message: quoted, its first 40 characters, controls escaped. */
-export const quoted = (text: string): string => JSON.stringify(text.length > 40 ? `${text.slice(0, 40)}…` : text);
 
 // --- the blocks, and the writer -------------------------------------------------------------------
 
@@ -725,7 +728,7 @@ export const quoted = (text: string): string => JSON.stringify(text.length > 40 
 export type SessionBlock =
   | { readonly kind: 'input' | 'ids' | 'lengths'; readonly at: number }
   | { readonly kind: 'stream'; readonly run: number; readonly stream: SessionStream }
-  | { readonly kind: 'printed'; readonly run: number }
+  | { readonly kind: 'conffile' | 'printed'; readonly run: number }
   | { readonly kind: 'file'; readonly run: number; readonly file: number };
 
 export interface PlacedBlock {
@@ -752,6 +755,7 @@ export function runBlocks(run: SessionRun, position: number): readonly PlacedBlo
       const length = run.blocks[stream];
       return length === undefined ? [] : [placed(stream, { kind: 'stream', run: position, stream }, length)];
     }),
+    ...(run.conffile?.held === true ? [placed('conffile', { kind: 'conffile', run: position }, run.conffile.size)] : []),
     ...(run.printed === undefined ? [] : [placed('printed', { kind: 'printed', run: position }, run.printed)]),
     ...run.files.map((file, k) => placed(`file${k + 1}`, { kind: 'file', run: position, file: k }, file.size)),
   ];
@@ -762,8 +766,8 @@ export const SESSION_READ_BYTES = 1024 * 1024;
 
 /**
  * The bytes of a session file before gzip, in pieces. `read` gives the bytes [start, end) of a block, at most
- * SESSION_READ_BYTES at once and in order, so that no block is held twice. The manifest passes the checks of a loaded file
- * first, so that nothing is written of a session that could not be loaded again.
+ * SESSION_READ_BYTES at once and in order, so that no block is held twice. The manifest is that of
+ * `sessionToSave`, whose runs passed the checks of the blocks.
  */
 export async function* writeSession(
   manifest: SessionManifest,
@@ -800,6 +804,3 @@ export function sessionFileName(time: number): string {
   const day = `${date.getFullYear()}${two(date.getMonth() + 1)}${two(date.getDate())}`;
   return `losat-session-${day}-${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}.losat-session.gz`;
 }
-
-/** Whether bytes begin as gzip data does (RFC 1952: 0x1f 0x8b). */
-export const isGzip = (head: Uint8Array): boolean => head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b;

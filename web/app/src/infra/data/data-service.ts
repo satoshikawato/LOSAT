@@ -53,7 +53,7 @@ import {
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
-import { SESSION_STREAMS, storedBytesOf, type SessionBlocks, type SessionStream } from '../../domain/saved-session';
+import { OUTPUT_BLOCKS, SESSION_STREAMS, storedBytesOf, type SessionBlocks, type SessionStream } from '../../domain/saved-session';
 import { subjectTable, type SubjectTable } from '../../domain/subject-values';
 import { withUnit } from '../../domain/units';
 import { InputTooLargeError, MEMORY_RESULTS_CAPACITY } from '../../ports/data';
@@ -132,13 +132,9 @@ interface FirstScan {
   readonly scanned: Settled<ScanResponse>;
 }
 
-/** Block names of a run, tmp/<session-token>/runs/<run-token>/<name> in OPFS; a session file names them so too. */
+/** Block names of a run, tmp/<session-token>/runs/<run-token>/<name> in OPFS: those of a session file (domain/saved-session.ts). */
 const BLOCK_NAMES: Readonly<Record<OutputStream, SessionStream>> = {
-  0: 'out0',
-  6: 'out6',
-  7: 'out7',
-  [CUSTOM_OUTPUT]: 'outcustom',
-  [ARCHIVE_STREAM]: 'arch',
+  ...OUTPUT_BLOCKS,
   [HITS_STREAM]: 'hits',
   [SUBJECT_SCORES_STREAM]: 'scores',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
@@ -147,8 +143,6 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, SessionStream>> = {
 const STREAM_OF = Object.fromEntries(
   Object.entries(BLOCK_NAMES).map(([stream, name]) => [name, Number(stream)]),
 ) as unknown as Readonly<Record<SessionStream, OutputStream>>;
-/** The longest line of the HSP records of a session file that is read: the longest text that Chromium's engine can hold (2^29 - 24 characters). */
-export const MOST_HIT_LINE_BYTES = 2 ** 29 - 24;
 /** The letters that `nextResidues` gives at a time, about: it gives what it has once it has this many. */
 const RESIDUES_PART = 1024 * 1024;
 /** The bytes of an input after which it gives the letters that it has, however few: a pass over a large input shows how far it is. */
@@ -156,7 +150,6 @@ const RESIDUES_PASS = 8 * 1024 * 1024;
 /** Why `nextResidues` gives nothing of a reading that has ended. */
 const READING_ENDED = 'this reading of records has ended';
 const LF = 0x0a;
-const CR = 0x0d;
 
 /** The bytes of each stream of a run: those of its outputs (`openRun`), the HSP records, the subjects' values and the diagnostics. */
 type Lengths = Partial<Record<OutputStream, number>>;
@@ -208,12 +201,6 @@ interface LoadingRun {
   written: number;
   /** Settles when the calls so far have ended: a later call, and the removal of the blocks, wait for it. */
   chain: Promise<unknown>;
-}
-
-/** Lines of a block of JSON Lines that are not blank: the bytes [starts[i], ends[i]) of line i. */
-interface BlockLines {
-  readonly starts: ArrayLike<number>;
-  readonly ends: ArrayLike<number>;
 }
 
 interface StagedToolFile {
@@ -814,48 +801,6 @@ export class DataService implements DataGateway {
 
   async readHits(runId: string): Promise<readonly HspRecord[]> {
     return parseHitLines(new TextDecoder().decode(await this.readStream(runId, HITS_STREAM)));
-  }
-
-  /** The lines of a block that are not blank, as `parseHitLines` reads them: those that end in each range of `readChunkBytes`, in order. */
-  private async *lineRanges(path: string, length: number): AsyncGenerator<BlockLines, void, void> {
-    let starts: number[] = [];
-    let ends: number[] = [];
-    let start = 0;
-    let open = false;
-    const close = (end: number) => {
-      if (open) {
-        starts.push(start);
-        ends.push(end);
-      }
-      open = false;
-      start = end + 1;
-    };
-    for (let offset = 0; offset < length; offset += this.chunkBytes) {
-      const bytes = await this.storage.store.read(path, offset, Math.min(this.chunkBytes, length - offset));
-      for (let i = 0; i < bytes.length; i++) {
-        const byte = bytes[i]!;
-        if (byte === LF) close(offset + i);
-        else if (byte !== 0x20 && byte !== 0x09 && byte !== CR) open = true;
-      }
-      if (starts.length > 0) {
-        yield { starts, ends };
-        starts = [];
-        ends = [];
-      }
-    }
-    close(length);
-    if (starts.length > 0) yield { starts, ends };
-  }
-
-  /** Gives `take` the bytes of each of the lines, in order, with reads of at most `readChunkBytes` (a longer line alone). */
-  private async eachLine(path: string, { starts, ends }: BlockLines, take: (k: number, bytes: Uint8Array) => void): Promise<void> {
-    for (let first = 0; first < starts.length; ) {
-      const start = starts[first]!;
-      let end = first + 1;
-      while (end < starts.length && ends[end]! - start <= this.chunkBytes) end++;
-      const bytes = await this.storage.store.read(path, start, ends[end - 1]! - start);
-      for (; first < end; first++) take(first, bytes.subarray(starts[first]! - start, ends[first]! - start));
-    }
   }
 
   async readHitTable(runId: string): Promise<HspTable> {

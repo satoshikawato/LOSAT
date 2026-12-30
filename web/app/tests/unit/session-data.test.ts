@@ -1,19 +1,18 @@
 // The runs of session files in the Data worker (ports/data.ts SavedRunStore, infra/data/data-service.ts; the format:
-// docs/web/session_file.md): a run's stored streams are read for a file, and the runs of a file are stored, checked and
-// committed all or none.
+// docs/web/session_file.md): a run's stored streams are read for a file, and the runs of a file, opened by `openSession`
+// (domain/saved-session-open.ts), are stored and committed all or none. What the blocks say is not read here.
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT } from 'losat/domain';
 import { DIAGNOSTICS_STREAM, HITS_STREAM, SUBJECT_SCORES_STREAM, type OutputStream } from 'losat/ports';
-import { hspRecordBounds, type HspRecordBounds } from '../../src/domain/saved-hsp-records';
-import { SESSION_STREAMS, writeSession, type SessionBlocks, type SessionManifest, type SessionRun, type SessionStream } from '../../src/domain/saved-session';
-import { SessionFileReader } from '../../src/domain/saved-session-reader';
+import { SESSION_STREAMS, writeSession, type PlacedBlock, type SessionBlocks, type SessionManifest, type SessionRun, type SessionStream } from '../../src/domain/saved-session';
+import { openSession } from '../../src/domain/saved-session-open';
 import { browserCompression } from '../../src/infra/browser/compression';
-import type { BlockStore, BlockWriter } from '../../src/infra/data/block-store';
-import { DataService, MOST_HIT_LINE_BYTES, type DataServiceDeps } from '../../src/infra/data/data-service';
+import type { BlockStore } from '../../src/infra/data/block-store';
+import { DataService, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { BLOCKS, bytesOf, hsp, lines, MANIFEST, readBlock, RUN_1, RUN_2 } from './saved-session-cases';
+import { BLOCKS, bytesOf, hsp, lines, MANIFEST, RUN_1, RUN_2 } from './saved-session-cases';
 import { NodeInflater } from './support/node-inflater';
 
 const STREAMS: Readonly<Record<SessionStream, OutputStream>> = {
@@ -59,28 +58,25 @@ async function search(data: DataService, runId: string, texts: Partial<Record<Se
 const textsOf = (run: SessionRun, position: number): Partial<Record<SessionStream, string>> =>
   Object.fromEntries(SESSION_STREAMS.flatMap((stream) => (run.blocks[stream] === undefined ? [] : [[stream, BLOCKS[`run${position}.${stream}`]!]])));
 
+/** The query of run 1 with the records of its table (q1 and q2, 100 letters each), which the scan of an opened file looks for. */
+const QUERY = bytesOf(['q1', 'q2'].map((id) => `>${id}\n${'ACGT'.repeat(25)}\n`).join(''));
+const SESSION: SessionManifest = { ...MANIFEST, inputs: [{ sha256: await sha256Hex(QUERY), size: QUERY.length, held: true }, ...MANIFEST.inputs.slice(1)] };
+const readBlock = ({ name }: PlacedBlock, start: number, end: number): Promise<Uint8Array> =>
+  Promise.resolve((name === 'input1' ? QUERY : bytesOf(BLOCKS[name]!)).subarray(start, end));
+
 /** Loads the runs of a session file as the application does: all of them, or none and the reason. */
 async function load(data: DataService, file: Blob, prefix = 'loaded'): Promise<readonly string[]> {
-  const reader = new SessionFileReader();
-  let manifest: SessionManifest | undefined;
   let runIds: readonly string[] = [];
   try {
-    for await (const piece of browserCompression.gunzip(file)) {
-      for (const event of reader.push(piece)) {
-        if (event.type === 'manifest') {
-          manifest = event.manifest;
-          const ids = manifest.runs.map((_, k) => `${prefix}-${k + 1}`);
-          await data.openSavedRuns(manifest.runs.map((run, k) => ({ runId: ids[k]!, blocks: run.blocks })));
-          runIds = ids;
-        } else if (event.type === 'data' && event.block.block.kind === 'stream') {
-          await data.appendSavedRun(runIds[event.block.block.run - 1]!, event.block.block.stream, event.bytes.slice());
-        } else if (event.type === 'run-end') {
-          const problem = await data.checkSavedRun(runIds[event.run - 1]!, hspRecordBounds(manifest!, manifest!.runs[event.run - 1]!));
-          if (problem !== undefined) throw new Error(`run ${event.run}: ${problem}`);
-        }
-      }
-    }
-    reader.finish();
+    await openSession(browserCompression.gunzip(file), {
+      begin: async ({ runs }) => {
+        const ids = runs.map((_, k) => `${prefix}-${k + 1}`);
+        await data.openSavedRuns(runs.map(({ blocks }, k) => ({ runId: ids[k]!, blocks })));
+        runIds = ids;
+      },
+      store: (run, stream, bytes) => data.appendSavedRun(runIds[run - 1]!, stream, bytes.slice()),
+      scan: (reader, text) => data.indexInput(reader, new Blob([text])),
+    });
     await data.takeSavedRuns(runIds);
     return runIds;
   } catch (error) {
@@ -94,10 +90,9 @@ async function fileOf(parts: AsyncIterable<Uint8Array>): Promise<Blob> {
   return new Blob(zipped as BlobPart[]);
 }
 
-/** A run of `hits` alone (its other streams are empty), and its bounds. */
+/** A run of `hits` alone: its other streams are empty. */
 const hitsOnly = (hits: string): SessionBlocks => ({ out0: 0, out6: 0, out7: 0, hits: bytesOf(hits).length, scores: 0, diagnostics: 0 });
 const record = (over: Readonly<Record<string, unknown>> = {}) => hsp({ out6: null, out0: null, ...over });
-const bounds = (count: number, over: Partial<HspRecordBounds> = {}): HspRecordBounds => ({ count, queries: 1, subjects: 1, out0: 0, out6: 0, ...over });
 const READS = (data: DataService, runId: string): readonly (() => Promise<unknown>)[] => [
   () => data.readOutput(runId, 0),
   () => data.readOutputRange(runId, 0, 0, 0),
@@ -141,13 +136,12 @@ describe('loading the runs of a session file', () => {
     await search(saving, 'two', textsOf(RUN_2, 2));
     const ids = ['one', 'two'];
     const file = await fileOf(
-      writeSession(MANIFEST, (block, start, end) =>
+      writeSession(SESSION, (block, start, end) =>
         block.block.kind === 'stream' ? saving.readSavedStream(ids[block.block.run - 1]!, block.block.stream, start, end) : readBlock(block, start, end),
       ),
     );
-    // Reads of 64 bytes, so that the lines of the HSP records lie across them.
     const store = new MemoryBlockStore();
-    const data = service(store, { readChunkBytes: 64 });
+    const data = service(store);
     await search(data, 'searched', textsOf(RUN_2, 2));
     const [one, two] = await load(data, file);
     for (const [saved, loaded] of [['one', one!], ['two', two!]] as const) {
@@ -178,7 +172,6 @@ describe('loading the runs of a session file', () => {
     const data = service();
     const hits = lines([record()]);
     await data.openSavedRuns([{ runId: 'r', blocks: hitsOnly(hits) }]);
-    await data.appendSavedRun('r', 'hits', bytesOf(hits));
     const out = async () => {
       await expectNoRun(data, 'r');
       await expect(data.commitRun('r')).rejects.toThrow('run r is not staged');
@@ -190,77 +183,23 @@ describe('loading the runs of a session file', () => {
       expect(await data.checkStoredResults()).toEqual({ removed: [], unreadable: [] });
     };
     await out();
-    await expect(data.takeSavedRuns(['r'])).rejects.toThrow('run r is not loaded');
-    expect(await data.checkSavedRun('r', bounds(1))).toBeUndefined();
+    await data.appendSavedRun('r', 'hits', bytesOf(hits));
     await out();
     await data.takeSavedRuns(['r']);
     expect(await data.readHits('r')).toHaveLength(1);
     // Once taken it is a run like the others: a later clean-up of the load leaves it alone.
     await data.discardSavedRuns(['r', 'unknown']);
     expect(await data.readHits('r')).toHaveLength(1);
-    await expect(data.takeSavedRuns(['r'])).rejects.toThrow('run r is not loaded');
+    await expect(data.takeSavedRuns(['r'])).rejects.toThrow('run r is not being loaded');
     await expect(data.appendSavedRun('r', 'out0', new Uint8Array(1))).rejects.toThrow('run r is not being loaded');
   });
-
-  // Line WPUB, W6 M1 of the side branch: the check read the table, whose columns of 32 bits had made 0 of 2^32.
-  it.each([
-    ['a subject that 32 bits would wrap to 0', { s_idx: 2 ** 32 }, 'HSP record 2 names subject record 4294967296, but the run has 1 subject records'],
-    ['a coordinate that is not a whole number', { q_start: 1.5 }, 'HSP record 2 has q_start 1.5, not a coordinate (a whole number of 1 or more)'],
-    ['a rank that 32 bits would wrap to another', { rank: 2 ** 32 }, 'HSP record 2 has rank 4294967296, but the run has 2 HSP records'],
-  ])('refuses %s, and keeps nothing of the run', async (_, over, message) => {
-    const store = new MemoryBlockStore();
-    const data = service(store);
-    const hits = lines([record(), record({ index: 1, rank: 1, ...over })]);
-    await data.openSavedRuns([{ runId: 'r', blocks: hitsOnly(hits) }]);
-    await data.appendSavedRun('r', 'hits', bytesOf(hits));
-    expect(await data.checkSavedRun('r', bounds(2))).toBe(message);
-    expect(store.usage()).toBe(0);
-    await expectNoRun(data, 'r');
-    await expect(data.takeSavedRuns(['r'])).rejects.toThrow('run r is not loaded');
-  });
-
-  it('names the first line that is not JSON, not UTF-8 or too many, and counts the lines that are missing', async () => {
-    const good = JSON.stringify(record());
-    const second = JSON.stringify(record({ index: 1, rank: 1 }));
-    const problem = async (hits: Uint8Array, count: number) => {
-      // Reads of 100 bytes: each line of a record lies across several.
-      const data = service(undefined, { readChunkBytes: 100 });
-      await data.openSavedRuns([{ runId: 'r', blocks: { ...hitsOnly(''), hits: hits.length } }]);
-      await data.appendSavedRun('r', 'hits', hits);
-      return data.checkSavedRun('r', bounds(count));
-    };
-    expect(await problem(bytesOf(`${good}\n\n \t\r\n${second}`), 2)).toBeUndefined();
-    expect(await problem(bytesOf(`${good}\nnot JSON\n{`), 3)).toMatch(/^HSP record 2 is not JSON \(.+\)$/);
-    expect(await problem(bytesOf(`${good}\n\uFEFF${second}\n`), 2)).toMatch(/^HSP record 2 is not JSON \(.+\)$/);
-    expect(await problem(new Uint8Array([...bytesOf(`${good}\n"`), 0xff, 0x22]), 2)).toMatch(/^HSP record 2 is not JSON \(.+\)$/);
-    expect(await problem(bytesOf(`${good}\n${second}\n`), 1)).toBe('there are more HSP records than the 1 that the manifest gives');
-    expect(await problem(bytesOf(`${good}\n`), 2)).toBe('there are 1 HSP records, but the manifest gives 2');
-  });
-
-  it('refuses a line of HSP records that is too long to be read as text, without reading it at once', async () => {
-    const length = MOST_HIT_LINE_BYTES + 1;
-    const letters = new Uint8Array(8 * MiB).fill(0x78);
-    let longest = 0;
-    const writer = { append: () => undefined, seal: () => Promise.resolve(0) } as unknown as BlockWriter;
-    const store = {
-      backend: 'opfs',
-      create: () => Promise.resolve(writer),
-      read: (_: string, __: number, bytes: number) => ((longest = Math.max(longest, bytes)), Promise.resolve(letters.subarray(0, bytes))),
-      removeAll: () => Promise.resolve(),
-    } as unknown as BlockStore;
-    const data = service(store);
-    await data.openSavedRuns([{ runId: 'r', blocks: { ...hitsOnly(''), hits: length } }]);
-    for (let sent = 0; sent < length; sent += letters.length) await data.appendSavedRun('r', 'hits', letters.subarray(0, length - sent));
-    expect(await data.checkSavedRun('r', bounds(1))).toBe(`HSP record 1 has ${length} bytes, more than the ${MOST_HIT_LINE_BYTES} that LOSAT Web reads`);
-    expect(longest).toBe(8 * MiB);
-  }, 60_000);
 
   it('loads none of the runs of a file when the last of three fails', async () => {
     const store = new MemoryBlockStore();
     const data = service(store);
     await search(data, 'searched', textsOf(RUN_2, 2));
     const before = store.usage();
-    const three: SessionManifest = { ...MANIFEST, runs: [RUN_1, RUN_2, { ...RUN_2, number: 6 }] };
+    const three: SessionManifest = { ...SESSION, runs: [RUN_1, RUN_2, { ...RUN_2, number: 6 }] };
     const file = (third: string) =>
       fileOf(
         writeSession(three, (block, start, end) => {
@@ -271,7 +210,7 @@ describe('loading the runs of a session file', () => {
       );
     // The same length, with an HSP of a query that the run does not have.
     const hits = BLOCKS['run2.hits']!;
-    await expect(load(data, await file(hits.replace(/"q_idx":0(?=[^\n]*\n$)/, '"q_idx":1')))).rejects.toThrow('run 3: HSP record 2 names query record 1');
+    await expect(load(data, await file(hits.replace(/"q_idx":0(?=[^\n]*\n$)/, '"q_idx":1')))).rejects.toThrow('block "run3.hits" has a HSP record 2 that has q_idx 1');
     for (const id of ['loaded-1', 'loaded-2', 'loaded-3']) await expectNoRun(data, id);
     expect(store.usage()).toBe(before);
     // A file that is cut short in its last run leaves none of them either.
@@ -284,17 +223,18 @@ describe('loading the runs of a session file', () => {
     expect(await data.readHits('searched')).toHaveLength(2);
   });
 
-  it('commits none of the runs when one of them has not passed the check', async () => {
-    const data = service();
+  it('commits none of the runs when one of them is not whole', async () => {
+    const store = new MemoryBlockStore();
+    const data = service(store);
     const hits = lines([record()]);
     await data.openSavedRuns(['a', 'b'].map((runId) => ({ runId, blocks: hitsOnly(hits) })));
-    for (const runId of ['a', 'b']) await data.appendSavedRun(runId, 'hits', bytesOf(hits));
-    expect(await data.checkSavedRun('a', bounds(1))).toBeUndefined();
-    await expect(data.takeSavedRuns(['a', 'b'])).rejects.toThrow('run b is not loaded');
+    await data.appendSavedRun('a', 'hits', bytesOf(hits));
+    await data.appendSavedRun('b', 'hits', bytesOf(hits).subarray(1));
+    await expect(data.takeSavedRuns(['a', 'b'])).rejects.toThrow(`block hits of run b has ${hits.length - 1} of its ${hits.length} bytes`);
     await expectNoRun(data, 'a');
-    expect(await data.checkSavedRun('b', bounds(1))).toBeUndefined();
-    await data.takeSavedRuns(['a', 'b']);
-    expect(await data.readHits('a')).toHaveLength(1);
+    // The run that is whole can still be taken alone, or is dropped with the others.
+    await data.discardSavedRuns(['a', 'b']);
+    expect(store.usage()).toBe(0);
   });
 
   it.each<[string, readonly (readonly [SessionStream, string])[], string]>([
@@ -312,7 +252,7 @@ describe('loading the runs of a session file', () => {
     await expect(calls.at(-1)!()).rejects.toThrow(message);
     expect(store.usage()).toBe(0);
     await expect(data.appendSavedRun('r', 'out0', bytesOf('a'))).rejects.toThrow('run r is not being loaded');
-    await expect(data.checkSavedRun('r', bounds(0))).rejects.toThrow('run r is not being loaded');
+    await expect(data.takeSavedRuns(['r'])).rejects.toThrow('run r is not being loaded');
   });
 
   it.each<[string, readonly (readonly [SessionStream, string])[], string]>([
@@ -323,7 +263,7 @@ describe('loading the runs of a session file', () => {
     const data = service(store);
     await data.openSavedRuns([{ runId: 'r', blocks: { out0: 3, out6: 0, out7: 0, hits: 0, scores: 0, diagnostics: 2 } }]);
     for (const [stream, text] of sent) await data.appendSavedRun('r', stream, bytesOf(text));
-    await expect(data.checkSavedRun('r', bounds(0))).rejects.toThrow(message);
+    await expect(data.takeSavedRuns(['r'])).rejects.toThrow(message);
     expect(store.usage()).toBe(0);
     await expectNoRun(data, 'r');
   });
@@ -382,7 +322,7 @@ describe('loading the runs of a session file', () => {
     const run = (runId: string) => ({ runId, blocks: hitsOnly('') });
     for (const runId of ['searched', 'tool', 'new']) {
       await expect(data.openSavedRuns([run('new'), run(runId)])).rejects.toThrow(`run ${runId} already exists`);
-      await expect(data.checkSavedRun('new', bounds(0))).rejects.toThrow('run new is not being loaded');
+      await expect(data.takeSavedRuns(['new'])).rejects.toThrow('run new is not being loaded');
     }
     await data.openSavedRuns([run('new')]);
     await expect(data.openToolRun('new')).rejects.toThrow('run new already exists');
@@ -406,7 +346,6 @@ describe('loading the runs of a session file', () => {
       for (const [stream, bytes] of [['out0', bytesOf('x')], ['hits', bytesOf(hits)], ['diagnostics', bytesOf('y')]] as const) {
         await data.appendSavedRun(runId, stream, bytes);
       }
-      expect(await data.checkSavedRun(runId, bounds(1))).toBeUndefined();
     }
     await data.takeSavedRuns(runIds);
     expect([open, most]).toEqual([0, 1]);

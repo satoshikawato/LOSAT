@@ -14,6 +14,8 @@
 // in a file (`checkManifest`, `BlockChecks`): a rule is there only where a run that breaks it could not be shown, so that
 // what a session holds can be saved, and what is saved opens.
 import {
+  ARCHIVE_STREAM,
+  CUSTOM_OUTPUT,
   isMessagePlace,
   isOutputPlace,
   isPrintedKind,
@@ -24,6 +26,7 @@ import {
   type ProgramId,
   type RunFileOption,
   type RunOutput,
+  type StoredOutput,
 } from 'losat/domain';
 import { buildArgv } from './argv';
 import { isCountsMadeMeta, parseTaxid, type CountsOrigin } from './counts';
@@ -51,8 +54,8 @@ export type SessionStream = (typeof SESSION_STREAMS)[number];
 const REQUIRED_STREAMS: readonly SessionStream[] = ['out0', 'out6', 'out7', 'hits', 'scores', 'diagnostics'];
 const OPTIONAL_STREAMS: readonly SessionStream[] = ['outcustom', 'arch'];
 export type SessionBlocks = Readonly<Record<'out0' | 'out6' | 'out7' | 'hits' | 'scores' | 'diagnostics', number> & Partial<Record<'outcustom' | 'arch', number>>>;
-/** The block of each output of a run (`FailedOutput.output`). */
-const OUTPUT_STREAM: Readonly<Record<RunOutput, SessionStream>> = { 0: 'out0', 6: 'out6', 7: 'out7', 4: 'outcustom' };
+/** The block of each output that a run stores as a file; the Data worker names its own blocks so too. */
+export const OUTPUT_BLOCKS = Object.freeze({ 0: 'out0', 6: 'out6', 7: 'out7', [CUSTOM_OUTPUT]: 'outcustom', [ARCHIVE_STREAM]: 'arch' } as const satisfies Record<StoredOutput, SessionStream>);
 
 /**
  * What a session file may hold: what the browser or a search cannot have more of. How much an opened file takes of the page's
@@ -120,7 +123,7 @@ export interface SessionInput {
 }
 
 /** A database of a run: DatabaseSnapshot without the number of the run that made it, which the file does not hold. */
-export type SessionDatabase = Omit<DatabaseSnapshot, 'madeBy'>;
+export type SessionDatabase = Omit<DatabaseSnapshot, 'madeBy' | 'notHeld'>;
 
 /** The counts file of a run: CountsSnapshot without the file. */
 export interface SessionCountsFile {
@@ -490,7 +493,7 @@ function checkResult(f: Fields, value: unknown, where: string, blocks: SessionBl
     const output = f.oneOf<RunOutput>(item.output, `${w}.output`, [0, 4, 6, 7]);
     if (seen.has(output)) f.fail(`${w}.output`, `is ${output} a second time`);
     seen.add(output);
-    if (blocks[OUTPUT_STREAM[output]] !== 0) f.fail(`${w}.output`, `is ${output}, but the run has no empty block "${OUTPUT_STREAM[output]}"`);
+    if (blocks[OUTPUT_BLOCKS[output]] !== 0) f.fail(`${w}.output`, `is ${output}, but the run has no empty block "${OUTPUT_BLOCKS[output]}"`);
     return { output, error: f.place(item.error, `${w}.error`) };
   });
   const lost = f.optional(result, where, 'archiveLost', (v, w): NonNullable<SessionResult['archiveLost']> => {

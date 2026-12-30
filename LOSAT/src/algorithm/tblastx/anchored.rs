@@ -259,7 +259,7 @@ pub(crate) fn refuse_pairwise_reports(
             crate::algorithm::common::database::pairwise_unshown_ranks(
                 described(q_idx)?,
                 |_| false,
-                |_| None,
+                |_| None::<&crate::report::db_subject::ParsedSubject>,
                 (false, false),
                 oid_of,
                 program,

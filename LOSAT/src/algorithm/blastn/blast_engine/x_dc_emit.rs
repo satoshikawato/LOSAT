@@ -41,6 +41,13 @@ pub(super) const BLOCK: usize = 64;
 const MASK: usize = 2 * BLOCK - 1;
 const _: () = assert!(BLOCK.is_power_of_two() && BLOCK >= 8);
 
+/// A buffer of a strip, made where the strip first needs it. Out of line: once per strip at most.
+#[cold]
+#[inline(never)]
+fn buffer<T: Copy + Default>() -> [T; MASK + 1] {
+    [T::default(); MASK + 1]
+}
+
 /// The second template's mark in a word's cell (a cell is below 4^12).
 const SECOND: u32 = 1 << 31;
 
@@ -338,7 +345,7 @@ fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     // presence bit, as most subjects of a few letters are, fills none)
     let mut heads = None;
     let mut on_block = |words: &[(u32, u32)]| {
-        let heads = heads.get_or_insert_with(|| [(0u32, 0u32, C::Head::default()); MASK + 1]);
+        let heads = heads.get_or_insert_with(buffer);
         block::<C, O, PIECE>(x, cells, words, heads, s_range, &cut, out)
     };
     let range = [from.s as i32, end];
@@ -378,7 +385,7 @@ fn words_in_blocks<const FIRST: i32, const T: usize>(
     if pv.is_empty() {
         return;
     }
-    let mut words = None;
+    let mut words: Option<[(u32, u32); MASK + 1]> = None;
     let mut n = 0usize;
     let template_length = disc.template_length as i32;
     disc_scan_groups::<FIRST, T>(
@@ -399,7 +406,7 @@ fn words_in_blocks<const FIRST: i32, const T: usize>(
                 if any == 0 {
                     continue;
                 }
-                let words = words.get_or_insert_with(|| [(0u32, 0u32); MASK + 1]);
+                let words = words.get_or_insert_with(buffer);
                 let s = first + 4 * g as i32;
                 // the first and the last step can hold places outside the range
                 let across = s < range[0] || s + 3 > range[1];

@@ -151,6 +151,7 @@ test('every text box and file picker of the Search tab', async ({ page, net }) =
     'param-window_masker_db-file',
     'param-window_masker_db-taxid',
     'param-filtering_db-files-input',
+    'settings-file',
     'param-max_target_seqs-other',
     'param-out_pssm',
   ]) {

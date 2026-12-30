@@ -71,6 +71,12 @@
 //! - An E-value is a value of the whole search, not of the pair: the same pair has another
 //!   E-value among other subjects. [`QueryStats`] holds what fixed it, and `-dbsize` or
 //!   `-searchsp` fix it across searches.
+//! - The search messages of each query (a query of no letters or of `N` only, an `O` replaced by
+//!   `X`) are [`Outcome::query_messages`] and [`Batch::query_messages`], one value per message
+//!   ([`QueryMessage`]), in the words of the query's warning in the diagnostics. A query that was
+//!   not searched has no statistics ([`Outcome::query_stats`]); its message
+//!   ([`Outcome::messages_of`]), where NCBI has one, says why. One searched without a hit has
+//!   statistics, and may have a message too.
 //! - A search writes nothing to the process's standard output or error and never ends the
 //!   process; the command line's warnings come back as `Outcome::diagnostics`, its errors as
 //!   [`Error`], whose message is made from the command line's text for the same failure by the
@@ -195,8 +201,8 @@
 //! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
 //!   [`run_batches`], [`run_batches_written`]
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
-//!   [`QueryStats`], [`QueryRounds`], [`Strand`], [`QueryHits`], [`SubjectHits`], [`TableRow`],
-//!   [`TableRowText`]
+//!   [`QueryStats`], [`QueryRounds`], [`QueryMessage`], [`MessageSeverity`], [`Strand`],
+//!   [`QueryHits`], [`SubjectHits`], [`TableRow`], [`TableRowText`]
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
 //!   [`run_blast_formatter`]
@@ -226,6 +232,7 @@ pub(crate) mod tools;
 mod view;
 
 pub use crate::record::FastaRecord;
+pub use crate::report::query_warnings::MessageSeverity;
 pub use crate::report::subject_scores::{TableRow, TableRowText};
 pub use batches::{run_batches, run_batches_written, Batch, Batches};
 pub(crate) use describe::parameters as described_parameters;
@@ -240,8 +247,8 @@ pub use packed::PackedRecords;
 pub use program::Program;
 pub(crate) use run::{report_counts_of, search_database, search_groups};
 pub use run::{
-    run, run_collect, run_collect_written, run_to_file, Failed, HspRecord, Outcome, QueryRounds,
-    QueryStats, Report, Strand,
+    run, run_collect, run_collect_written, run_to_file, Failed, HspRecord, Outcome, QueryMessage,
+    QueryRounds, QueryStats, Report, Strand,
 };
 pub use search::{validate, Search, API_OWNED};
 pub use strategy::Strategy;

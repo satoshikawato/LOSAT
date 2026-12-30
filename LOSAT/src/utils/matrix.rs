@@ -701,8 +701,7 @@ pub fn protein_defscore(matrix: ScoringMatrix) -> i32 {
 }
 
 /// The score of two NCBIstdaa letters in a standard matrix (`sbp->matrix->data[q][s]`), BLOSUM62's
-/// from its direct table: BLASTP's extensions and counts, and the positives of a PSSM search's
-/// alignments (`pssm_search::traceback0::final_hsp`).
+/// from its direct table: BLASTP's extensions and counts (a PSSM search's: `aligned_counts`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3409-3438
 #[inline(always)]
@@ -711,6 +710,36 @@ pub fn standard_score(matrix: ScoringMatrix, query_residue: u8, subject_residue:
         blosum62_score_ncbistdaa_direct(query_residue, subject_residue)
     } else {
         protein_score(matrix, query_residue, subject_residue)
+    }
+}
+
+/// The identities and the positives (identities or scores above 0 in `matrix`) of two rows of
+/// NCBIstdaa letters aligned without a gap: a PSSM search's alignments. The matrix is chosen once
+/// per call, not at each pair.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:796-833
+pub(crate) fn aligned_counts(
+    matrix: ScoringMatrix,
+    query: &[u8],
+    subject: &[u8],
+) -> (usize, usize) {
+    #[inline(always)]
+    fn counts(query: &[u8], subject: &[u8], score: impl Fn(u8, u8) -> i32) -> (usize, usize) {
+        let (mut identities, mut positives) = (0, 0);
+        for (&q, &s) in query.iter().zip(subject) {
+            if q == s {
+                identities += 1;
+                positives += 1;
+            } else if score(q, s) > 0 {
+                positives += 1;
+            }
+        }
+        (identities, positives)
+    }
+    if matrix == ScoringMatrix::Blosum62 {
+        counts(query, subject, blosum62_score_ncbistdaa_direct)
+    } else {
+        counts(query, subject, |q, s| protein_score(matrix, q, s))
     }
 }
 

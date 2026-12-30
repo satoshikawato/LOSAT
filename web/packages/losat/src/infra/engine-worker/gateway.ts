@@ -24,7 +24,7 @@
 import type { CountsFile } from '../../domain/counts.js';
 import { toError } from '../../domain/failure.js';
 import { isUnread } from '../../domain/unread.js';
-import type { DirectoryFile, RegistryFile } from '../../domain/run-files.js';
+import type { DirectoryFile, RegistryFile, StrategyFile } from '../../domain/run-files.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
 import {
   InputMismatchError,
@@ -243,8 +243,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     return this.options.control.start(argv);
   }
 
-  validate(argv: readonly string[], registry?: RegistryFile): Promise<ValidationResult> {
-    return this.options.control.validate(argv, registry);
+  validate(argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult> {
+    return this.options.control.validate(argv, registry, strategy);
   }
 
   run(
@@ -500,6 +500,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
       ...(request.windowMasker === undefined ? {} : { windowMasker: workerCounts(request.windowMasker) }),
       ...(request.conffile === undefined ? {} : { conffile: request.conffile }),
+      ...(request.strategy === undefined ? {} : { strategy: request.strategy }),
     };
     const moved = [command.query, command.subject].flatMap((input) => (input?.pieces ?? []).map((piece) => piece.buffer as ArrayBuffer));
     generation.worker.postMessage(command, moved);

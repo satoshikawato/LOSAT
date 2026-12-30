@@ -733,6 +733,30 @@ pub(crate) fn hit_list_to_seqalign_order(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582
+/// Whether a subject's HSP list has a Seq-align (`core::blast_hits::has_seqalign`).
+pub(crate) fn list_has_seqalign(hsp_list: &BlastpHspList) -> bool {
+    hsp_list.hsps.iter().any(|hsp| has_seqalign(hsp.raw_score))
+}
+
+/// [`hit_list_to_seqalign_order`] of one volume's list, before the merge of the volumes
+/// (`rps_search::volumes::merge_volume`): a subject whose HSPs all have score 0 stays, in its
+/// place, for NCBI reads its id there (its title's posts, its reader error), and leaves with the
+/// merged list's Seq-aligns.
+pub(crate) fn hit_list_to_seqalign_reads(hit_list: &mut BlastpHitList) {
+    hit_list.hsplist_array.truncate(hit_list.hsplist_count);
+    for hsp_list in &mut hit_list.hsplist_array {
+        sort_hsplist_by_evalue(hsp_list);
+        if list_has_seqalign(hsp_list) {
+            hsp_list.hsps.retain(|hsp| has_seqalign(hsp.raw_score));
+        }
+    }
+    hit_list
+        .hsplist_array
+        .retain(|hsp_list| !hsp_list.hsps.is_empty());
+    hit_list.hsplist_count = hit_list.hsplist_array.len();
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
 /// A final list's E-values and bit scores as the Seq-aligns that NCBI makes of it carry them
 /// (`seqalign_scores`): every E-value below 1e-180 (a negative one too) is 0, a NaN one stays as

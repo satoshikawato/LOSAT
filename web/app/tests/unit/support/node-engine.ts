@@ -66,11 +66,11 @@ export class NodeEngine implements EngineGateway {
 
   describe: EngineGateway['describe'] = (program) => this.control.describe(program);
   start: EngineGateway['start'] = (argv) => this.control.start(argv);
-  validate: EngineGateway['validate'] = (argv, registry) => this.control.validate(argv, registry);
+  validate: EngineGateway['validate'] = (argv, registry, strategy) => this.control.validate(argv, registry, strategy);
 
   describeTool: ToolControl['describeTool'] = (tool) => this.control.describeTool(tool);
 
-  async run({ runId, argv, query, subject, files, blastdb, conffile }: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void) {
+  async run({ runId, argv, query, subject, files, blastdb, conffile, strategy }: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void) {
     const program = argv[0]!;
     // As the gateway gives them to the Engine worker.
     const input = (role: 'query' | 'subject', given: EngineInput | undefined) => (given === undefined ? {} : { [role]: workerInput(program, given) });
@@ -82,6 +82,7 @@ export class NodeEngine implements EngineGateway {
         ...(files === undefined ? {} : { files: await held(files) }),
         ...(blastdb === undefined ? {} : { blastdb }),
         ...(conffile === undefined ? {} : { conffile }),
+        ...(strategy === undefined ? {} : { strategy }),
       },
       output,
       onPhase,
@@ -143,7 +144,6 @@ export function engineSession(bytes: Uint8Array) {
   const files = new SequenceFiles({
     runs: coordinator.state,
     residues: { run: find, lettersTurn: (...args) => coordinator.lettersTurn(...args), data },
-    data,
     downloader: memoryDownloader((file) => saved.push(file)),
   });
 
@@ -169,7 +169,7 @@ export function engineSession(bytes: Uint8Array) {
     await results.open(runId);
     if (results.state.get().phase !== 'ready') throw new Error(`run ${runId} did not open: ${results.state.get().message}`);
     const hits = await data.readHits(runId);
-    return results.candidateSources(hits.map((hsp) => ({ runId, qIdx: hsp.q_idx, round: hsp.round ?? 0, rank: hsp.rank })));
+    return results.hitSources(hits.map((hsp) => ({ runId, qIdx: hsp.q_idx, round: hsp.round ?? 0, rank: hsp.rank })));
   }
 
   return { engine, data, coordinator, files, saved, search, sources };

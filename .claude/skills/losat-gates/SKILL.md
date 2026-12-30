@@ -101,8 +101,9 @@ A PR runs `ci.yml` (`rust` 10-12 min: lint, the test build in two parts, the uni
 6 min and the rest in about 4, then six cargo-nextest shards of 3-5 min; `fast output regressions`
 9-13 min with all programs; runs of 2026-11-13 after #1088, 15-18 min before #1082, #1083 and #1088)
 and, when a changed path matches the `pattern` of the `changes` job of `web.yml` (`web/**`, the engine's
-sources and build inputs among them), the jobs of `web.yml` (12-14 min: reactors and native, then V-ABI
-quick, one process per reactor, and seven browser-engine shards, beside the FakeEngine application's
+sources and build inputs among them), the jobs of `web.yml` (42 min, the median of 35 runs of 2026-12-29/30 with seven
+browser-engine shards: reactors and native, then V-ABI
+quick, one process per reactor, and ten browser-engine shards, beside the FakeEngine application's
 tests in three browser jobs; 17 min p50 of 69 runs of 2026-11-12/13 before V-ABI's two processes,
 #1075). A push to a branch without a PR starts none. Nightly runs `--all-cases` and the WASI
 matrix (median 120 min). Do not rerun locally what CI runs for the same commit.

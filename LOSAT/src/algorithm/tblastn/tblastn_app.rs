@@ -2501,7 +2501,7 @@ fn tblastn_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(resolved.query_range)
-            .with_subject_ids(args.id_scope.as_deref())
+            .with_subject_ids(args.id_scope.as_ref())
             .with_batch_starts(
                 has_database
                     && crate::blastinput::query_batch::outfmts_have_both_spans(

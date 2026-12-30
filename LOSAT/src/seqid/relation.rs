@@ -1021,9 +1021,12 @@ pub(crate) struct ScopeIndex {
     /// 0 none, bit 1 none on a Swiss-Prot id, bits 2 and 3 the two of `SWISSPROT_RELEASES`, bit 4
     /// another.
     name_releases: u8,
-    /// Each key that a Bioseq has after another, with that Bioseq, in the order added (`held` keeps
-    /// the first alone): empty where no two Bioseqs have a key, as in an ordinary query file.
+    /// With `keeps_later`, each key that a Bioseq has after another, with that Bioseq, in the order
+    /// added (`held` keeps the first alone).
     later: Vec<(u64, usize)>,
+    /// Whether `later` is kept: for the readers that ask the holders of a key one by one
+    /// ([`Self::key_sharers`], [`QueryFinds::later_holders`]).
+    keeps_later: bool,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -1114,6 +1117,14 @@ impl OwnHeld {
 }
 
 impl ScopeIndex {
+    /// An index that keeps the Bioseqs that have a key after another ([`Self::key_sharers`]).
+    pub(crate) fn keeping_later() -> Self {
+        Self {
+            keeps_later: true,
+            ..Self::default()
+        }
+    }
+
     /// What the key `key` holds, if any Bioseq has it.
     fn get(&self, key: u64) -> Option<Held> {
         match self.sorted.binary_search(&key) {
@@ -1146,16 +1157,16 @@ impl ScopeIndex {
             let before = self.held_at(at);
             self.held[at * width..][..width]
                 .copy_from_slice(&joined(before).to_le_bytes()[..width]);
-            if before >> 1 != item {
+            if self.keeps_later && before >> 1 != item {
                 self.later.push((key, item as usize));
             }
             return;
         }
-        let later = &mut self.later;
+        let (later, keeps_later) = (&mut self.later, self.keeps_later);
         self.open
             .entry(key)
             .and_modify(|before| {
-                if *before >> 1 != item {
+                if keeps_later && *before >> 1 != item {
                     later.push((key, item as usize));
                 }
                 *before = joined(*before);
@@ -1314,7 +1325,8 @@ impl ScopeIndex {
 
     /// The Bioseqs that have a key alike, own or weak, each with the first that has the key, and
     /// those that have an accession without a version, each with the first that has a version of
-    /// it, whose keys differ. `ids`: the ids of the Bioseqs added, each with its number.
+    /// it, whose keys differ. `ids`: the ids of the Bioseqs added, each with its number. Of an index
+    /// made by [`Self::keeping_later`].
     pub(crate) fn key_sharers<'i>(
         &self,
         ids: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
@@ -1550,7 +1562,7 @@ impl ScopeIndex {
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
-        let later = other.later.iter();
+        let later = other.later.iter().filter(|_| self.keeps_later);
         self.later
             .extend(later.map(|&(key, item)| (key, item + offset)));
         // `entries` has no order.
@@ -2741,7 +2753,8 @@ impl QueryFinds<'_> {
     }
 
     /// Each key that a query has after another one, with that query, in the order added: the holders
-    /// of a key besides [`Self::first_holder`]'s (none of the keys alone, which number no query).
+    /// of a key besides [`Self::first_holder`]'s, where the index keeps them
+    /// ([`QueryIndex::keep_later_holders`]).
     pub(crate) fn later_holders(&self) -> &[(u64, usize)] {
         match self {
             QueryFinds::Keys(_) => &[],
@@ -2911,6 +2924,26 @@ impl QueryIndex {
     pub(crate) fn add_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) {
         self.shown.add_keys(item, own, id);
         self.len = self.len.max(item + 1);
+    }
+
+    /// Keeps, of the queries added from now on, those that have a key after another one
+    /// ([`QueryFinds::later_holders`]); how many are kept so far.
+    pub(crate) fn keep_later_holders(&mut self) -> usize {
+        self.shown.keeps_later = true;
+        self.shown.later.len()
+    }
+
+    /// Drops of the later holders kept after the first `kept` those of a key that `asked` does not ask.
+    pub(crate) fn retain_later_holders(&mut self, kept: usize, asked: impl Fn(u64) -> bool) {
+        let later = &mut self.shown.later;
+        let mut end = kept;
+        for at in kept..later.len() {
+            if asked(later[at].0) {
+                later.swap(end, at);
+                end += 1;
+            }
+        }
+        later.truncate(end);
     }
 
     /// The keys of these queries alone ([`ScopeKeySet`]), for a scope that takes no more queries

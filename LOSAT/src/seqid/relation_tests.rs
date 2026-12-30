@@ -1023,7 +1023,7 @@ fn an_index_tells_the_later_holders_of_a_key() {
         let of_key = index.later.iter().filter(|&&(of, _)| of == key(text));
         of_key.map(|&(_, item)| item).collect()
     };
-    let mut index = ScopeIndex::default();
+    let mut index = ScopeIndex::keeping_later();
     for (item, text) in ["lcl|a", "lcl|b", "lcl|A"].into_iter().enumerate() {
         index.add(item, &id(text));
         index.add(item, &id(text));
@@ -1034,19 +1034,33 @@ fn an_index_tells_the_later_holders_of_a_key() {
     index.add(3, &id("lcl|b"));
     index.add(4, &id("lcl|c"));
     assert_eq!(later(&index, "lcl|b"), [3]);
-    let mut all = ScopeIndex::default();
+    let mut all = ScopeIndex::keeping_later();
     all.add(0, &id("lcl|c"));
     all.extend(&index, 10);
     assert_eq!(later(&all, "lcl|c"), [14]);
     assert_eq!(later(&all, "lcl|b"), [13]);
     assert_eq!(all.first_holder(key("lcl|b")), Some(11));
     // Another index's keys come in no order, their Bioseqs in the order added.
-    let mut other = ScopeIndex::default();
+    let mut other = ScopeIndex::keeping_later();
     (0..40).for_each(|item| other.add(item, &id(&format!("lcl|q{item}"))));
     let mut both = other.clone();
     both.extend(&other, 40);
     let items: Vec<usize> = both.later.iter().map(|&(_, item)| item).collect();
     assert_eq!(items, (40..80).collect::<Vec<_>>());
+    // An index that no reader asks for them keeps none; a query index those of the keys asked.
+    let mut none = ScopeIndex::default();
+    none.extend(&both, 0);
+    none.add(80, &id("lcl|q0"));
+    assert!(none.later.is_empty());
+    let mut queries = QueryIndex::default();
+    let texts = ["lcl|a", "lcl|b", "lcl|a", "lcl|b", "lcl|b"];
+    for (item, text) in texts.into_iter().enumerate() {
+        let kept = queries.keep_later_holders();
+        queries.add(item, &id(text));
+        queries.retain_later_holders(kept, |of| of == key("lcl|b"));
+    }
+    let kept = QueryFinds::Index(&queries).later_holders().to_vec();
+    assert_eq!(kept, [3, 4].map(|item| (key("lcl|b"), item)));
 }
 
 // Line RG-XT item qloc-ownid, P4: a scope that reads on adds the handles of the Bioseqs read since

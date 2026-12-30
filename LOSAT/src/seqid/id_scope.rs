@@ -320,6 +320,13 @@ impl IdScope {
         !self.lock().roles[1].own.is_empty()
     }
 
+    /// Whether a lookup of a subject record of this scope asks the key `key` of a query
+    /// (`relation::ReportedKeys`): an own key that a subject has too, or a weak one of a subject's id.
+    pub(crate) fn subjects_ask(&self, key: u64) -> bool {
+        let subjects = &self.lock().roles[1];
+        subjects.own.contains_key(&key) || subjects.weak.contains(&key)
+    }
+
     /// Notes that two subjects read are of one weak family (`believed::duplicate_id`).
     pub(crate) fn note_subject_pair(&self) {
         self.lock().subject_pair = true;

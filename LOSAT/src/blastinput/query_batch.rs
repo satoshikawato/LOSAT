@@ -808,6 +808,17 @@ pub(crate) fn index_of_shown<'r>(
     index
 }
 
+/// [`index_of_shown`] that keeps the later holders of a key, for the resolution of a test's finds.
+#[cfg(test)]
+pub(crate) fn index_for_finds<'r>(
+    records: impl IntoIterator<Item = (&'r str, Option<&'r BelievedIds>)>,
+) -> crate::seqid::relation::QueryIndex {
+    let mut index = crate::seqid::relation::QueryIndex::default();
+    index.keep_later_holders();
+    add_shown(&mut index, 0, records);
+    index
+}
+
 /// Adds the queries `records` to `index` as [`index_of_shown`] makes them, the first of them
 /// numbered `first` (not below the number of the next query of `index`): generated local ids
 /// where the first of `records` has no believed ids.
@@ -2489,6 +2500,10 @@ pub(crate) struct QueryScopes {
     /// range (`with_query_range`), and in a `-subject` search that finds a record as a query, or in BLASTX
     /// may find one (`with_subject_ids`); `None` in every other run.
     shown: Option<std::sync::Arc<ShownIds>>,
+    /// The ids of the readers of a `-subject` search (`with_subject_ids`): of the queries that have a key
+    /// after another one the scope keeps those that a lookup of a subject record asks
+    /// (`QueryHolders`); none in every other search.
+    subject_ids: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// The first record of the first batch with a query that met one of a batch before in a read whose
     /// caller could not give that one: from it on, `shown` reads the queries that repeat an earlier one as
     /// the search adds their batches (`add_records`, `add_deferred`).
@@ -2538,9 +2553,9 @@ fn batch_of(batches: &[(usize, usize)], item: usize) -> usize {
 
 /// The queries of a run that hold a key by which one of its `-subject` records is looked up, for the
 /// resolutions of its finds (`SubjectFinds::resolve`), which ask for the queries that a find is of.
-/// The run's scope tells of a key the first query that holds it and, in the order added, the later
-/// ones of every key (`QueryFinds::first_holder`, `QueryFinds::later_holders`: none in an ordinary
-/// run), so no query's ids are read for it. Kept from resolution to resolution
+/// The run's scope tells of such a key the first query that holds it and, in the order added, the later
+/// ones (`QueryFinds::first_holder`, `QueryFinds::later_holders`; `QueryScopes::subject_ids`), so no
+/// query's ids are read for it. Kept from resolution to resolution
 /// (`QueryScopes::holders`), so that each later holder is read here once, not at every batch after it
 /// for every record found, and each find passes a query that is not its first (`first_of`) once.
 #[derive(Debug, Default)]
@@ -3796,6 +3811,7 @@ impl QueryScopes {
             repeats: Vec::new(),
             holders: Default::default(),
             shown: None,
+            subject_ids: None,
             deferred: None,
             #[cfg(test)]
             read: Vec::new(),
@@ -3931,11 +3947,12 @@ impl QueryScopes {
     /// notes them under a range (`with_query_range`).
     pub(crate) fn with_subject_ids(
         mut self,
-        scope: Option<&crate::seqid::id_scope::IdScope>,
+        scope: Option<&std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) -> Self {
         let Some(scope) = scope.filter(|scope| scope.has_subjects()) else {
             return self;
         };
+        self.subject_ids = Some(scope.clone());
         if scope.differs() || self.program == "BLASTX" {
             self.shown.get_or_insert_default();
         } else {
@@ -4356,6 +4373,8 @@ impl QueryScopes {
             // Whether an earlier id of the scope may be one of the record's in another form.
             let mut other_form = false;
             if let Some(believed) = believed {
+                let asks = self.subject_ids.as_deref();
+                let asks = asks.map(|ids| (ids, scope.index.keep_later_holders()));
                 // No key to take back in a run whose range has skipped no record so far.
                 let notes = !(is_searched && self.only_skipped.is_empty())
                     && self.reading.query_range.is_some();
@@ -4394,6 +4413,9 @@ impl QueryScopes {
                         }
                     }
                 };
+                if let Some((ids, kept)) = asks {
+                    (scope.index).retain_later_holders(kept, |key| ids.subjects_ask(key));
+                }
             }
             if is_searched {
                 let id = believed.map(|believed| &believed.best);

@@ -2887,7 +2887,7 @@ fn a_run_notes_its_ids_where_a_find_may_ask_for_them() {
     let range = Some(SequenceRange { from: 0, to: 1 });
     let scopes = || QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
     let of_subjects = |program, range, subjects: &[u8], query: &[u8]| {
-        let ids = IdScope::new();
+        let ids = std::sync::Arc::new(IdScope::new());
         for (fasta, role) in [(subjects, "subject"), (query, "query")] {
             for record in parsed_records(fasta) {
                 ids.add_record(&record.believed().unwrap().ids, None, role);
@@ -4197,7 +4197,7 @@ fn run_of_formats(
     }
     let input = parsed_records(fasta.as_bytes());
     let subjects = parsed_records(subject.as_bytes());
-    let scope = IdScope::new();
+    let scope = std::sync::Arc::new(IdScope::new());
     let protein_subject = program != crate::blastinput::app::Program::Tblastn;
     for (records, role, protein) in [
         (&subjects, "subject", protein_subject),
@@ -4406,7 +4406,7 @@ fn the_first_added_of_several_is_found_batch_by_batch() {
     let asked = std::cell::RefCell::new(Vec::new());
     let mut several = 0;
     for end in 1..=queries.len() {
-        let index = super::index_of_shown(queries[..end].iter().map(|query| ("", Some(query))));
+        let index = super::index_for_finds(queries[..end].iter().map(|query| ("", Some(query))));
         let finds = QueryFinds::Index(&index);
         let of_item = |item: usize| {
             asked.borrow_mut().push(item);
@@ -4449,7 +4449,7 @@ fn a_query_that_is_gone_is_not_the_first_added() {
     let queries = believed_all("gb|KCW91004.1| gb|KCW91004.1|NAMEA lcl|a gb|KCW91004.1|NAMEA");
     let record = believed_all("gb|KCW91004.1|").remove(0);
     let subject = crate::report::db_subject::ParsedSubject::of_record(&record, b"record");
-    let index = super::index_of_shown(queries.iter().map(|query| ("", Some(query))));
+    let index = super::index_for_finds(queries.iter().map(|query| ("", Some(query))));
     let finds = QueryFinds::Index(&index);
     let taken = |holders: &mut QueryHolders, end: usize, first: usize| {
         holders.read_to(end, finds);

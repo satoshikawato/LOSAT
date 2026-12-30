@@ -9971,7 +9971,7 @@ fn blastn_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(query_range)
-            .with_subject_ids(args.id_scope.as_deref())
+            .with_subject_ids(args.id_scope.as_ref())
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
             // Beside outfmt 5, the other formats of a database search keep one batch's scope;

@@ -1134,7 +1134,7 @@ pub(super) fn load_names(
 pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
     /// The Bioseqs whose keys tell the size of the index.
     const SAMPLE: usize = 8;
-    let mut index = ScopeIndex::default();
+    let mut index = ScopeIndex::keeping_later();
     for (at, &bioseq) in subjects.iter().enumerate() {
         let mut ids = bioseq.ids();
         let Some(first) = ids.next() else {

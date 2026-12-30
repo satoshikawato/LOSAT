@@ -463,7 +463,7 @@ fn run_inner(
             scopes
                 .named(program.refusal)
                 .with_query_range(query_range)
-                .with_subject_ids(id_scope.as_deref())
+                .with_subject_ids(id_scope.as_ref())
                 .with_strand(strand)
         })
     };

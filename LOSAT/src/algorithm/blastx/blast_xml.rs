@@ -1251,7 +1251,7 @@ pub(super) fn prescan_queries(
             holds_back,
             checks_titles,
             query_scopes,
-            ids.as_deref()
+            ids.as_ref()
                 .zip(subject_records)
                 .map(move |(ids, records)| (ids, records, scan_refusals)),
         )?;
@@ -1268,7 +1268,7 @@ pub(super) fn prescan_queries(
 /// judges them (the command line's one format, which fails the run; a library call's formats,
 /// held apart from the call's, `query_bioseq::HeldRefusals`).
 pub(super) type SubjectScan<'a> = Option<(
-    &'a crate::seqid::id_scope::IdScope,
+    &'a std::sync::Arc<crate::seqid::id_scope::IdScope>,
     &'a super::native::SubjectRecords<'a>,
     &'a mut dyn crate::report::query_bioseq::FormatRefusals,
 )>;

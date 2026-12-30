@@ -8144,7 +8144,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     };
     // A record found as a query: the run notes its queries' ids (`ShownIds`), of which none is shown
     // another way here.
-    let noted = crate::seqid::id_scope::IdScope::new();
+    let noted = std::sync::Arc::new(crate::seqid::id_scope::IdScope::new());
     noted.add_record(subject("gi|91008|lcl|kcd8").bioseq_ids(), None, "subject");
     noted.add_record(&believed("lcl|kcd8").ids, None, "query");
     let mut scopes =
@@ -9056,7 +9056,7 @@ fn one_batch_run<'s, 'r>(
 /// (`QueryScopes::with_subject_ids`).
 fn noting_scopes(program: &'static str) -> crate::blastinput::query_batch::QueryScopes {
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
-    let subjects = crate::seqid::id_scope::IdScope::new();
+    let subjects = std::sync::Arc::new(crate::seqid::id_scope::IdScope::new());
     let ids = subject("gi|91011|gb|KCW91004|");
     subjects.add_record(ids.bioseq_ids(), None, "subject");
     subjects.add_record(&believed("gb|KCW91004.1|").ids, None, "query");
@@ -9276,12 +9276,13 @@ fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
     };
     // Of each find: the query that it names; with SAM's letters, both of the batch's.
     for (writer, letters) in [(FoundWriter::Table(None), 0), (sam, 2)] {
-        let scope = IdScope::new();
+        let scope = std::sync::Arc::new(IdScope::new());
         for sequence in &sequences {
             scope.add_record(sequence.bioseq_ids(), mark(b"TTTT"), "subject");
         }
         let writers = blastn_writers(writer);
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        let scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        let mut scopes = scopes.with_subject_ids(Some(&scope));
         let asked = std::cell::Cell::new(0);
         let record = |h: usize| {
             asked.set(asked.get() + 1);
@@ -10164,7 +10165,7 @@ fn resolve_subject_finds_in(
         }
     }
     let record = records(&queries);
-    let index = crate::blastinput::query_batch::index_of_shown(
+    let index = crate::blastinput::query_batch::index_for_finds(
         queries.iter().map(|(query, ..)| ("", Some(query))),
     );
     let reported = ParsedSubject::of_record(&subject_record, b"subject");
@@ -10569,7 +10570,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         (believed("lcl|kco1"), &b"second"[..], 3),
     ];
     let record = records(&queries);
-    let index = crate::blastinput::query_batch::index_of_shown(
+    let index = crate::blastinput::query_batch::index_for_finds(
         queries.iter().map(|(query, ..)| ("", Some(query))),
     );
     let writers = FoundWriters {
@@ -10776,7 +10777,7 @@ mod pairs_with_an_untitled_record {
     use super::*;
     use crate::blastinput::app::Program;
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    use crate::blastinput::query_batch::{index_of_shown_records, RunReads, SubjectFinds};
+    use crate::blastinput::query_batch::{index_for_finds, RunReads, SubjectFinds};
     use crate::seqid::id_scope::IdScope;
 
     const TITLED_PAIR: &str = ">gb|LOCUSV| a\nMKV\n>gb|LOCUSV.1| b\nMKW\n";
@@ -10818,7 +10819,9 @@ mod pairs_with_an_untitled_record {
         let (scope, subjects, queries) = read_records(subjects, queries);
         SubjectFinds::resolve(
             &scope,
-            crate::seqid::relation::QueryFinds::Index(&index_of_shown_records(&queries)),
+            crate::seqid::relation::QueryFinds::Index(&index_for_finds(
+                (queries.iter()).map(|query| (query.local_id.as_str(), query.believed())),
+            )),
             (queries.len()..queries.len(), RunReads::default()),
             (0..).zip(&subjects),
             &|item| queries.get(item).map(QueryRecordRef::of),
@@ -11001,7 +11004,8 @@ mod pairs_with_an_untitled_record {
             (">gb|LOCUSV.2| t\nMKL\n>gb|LOCUSV.3|\nMKL\n", Some(1)),
         ] {
             let (scope, subjects, queries) = read_records(TITLED_PAIR, queries);
-            let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+            let scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+            let mut scopes = scopes.with_subject_ids(Some(&scope));
             for (at, query) in queries.iter().enumerate() {
                 let query = std::slice::from_ref(query);
                 scopes.add_batch(query, &[false], at).unwrap();

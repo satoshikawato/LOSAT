@@ -7953,7 +7953,7 @@ fn blastp_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
-            .with_subject_ids(args.id_scope.as_deref())
+            .with_subject_ids(args.id_scope.as_ref())
             .with_dropped_queries(drops_queries)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())

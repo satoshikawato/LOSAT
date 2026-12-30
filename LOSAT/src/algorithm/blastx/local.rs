@@ -191,7 +191,7 @@ fn search_records(
         .map(|(formats, program)| {
             super::native::SubjectRecords::new(&subjects, formats, program, args.show_gis)
         });
-    let subject_finds = args.id_scope.as_deref().zip(subject_records.as_ref());
+    let subject_finds = args.id_scope.as_ref().zip(subject_records.as_ref());
     // The read before the search judges the finds as the search's take does, each format as its
     // command line alone, without changing the call's refusals (`query_bioseq::HeldRefusals`):
     // it only decides where the read ends, and the take decides for the call.
@@ -384,7 +384,7 @@ struct RunReports<'a> {
 /// RG-XT item X7-6) the read before the search and the loop resolve, as the command line's
 /// (`native::SubjectRecords::resolve`); none in an ordinary run.
 type SubjectFinding<'a> = Option<(
-    &'a crate::seqid::id_scope::IdScope,
+    &'a std::sync::Arc<crate::seqid::id_scope::IdScope>,
     &'a super::native::SubjectRecords<'a>,
 )>;
 
@@ -948,7 +948,7 @@ fn write_run(
     )
     .with_earlier_records(read_records_again(query_records, lowercase, around), around)
     .with_subject_finds(
-        subject_finds.map(|(ids, _)| ids),
+        subject_finds.map(|(ids, _)| &**ids),
         subject_finds.map(|(_, records)| records),
         &refusals,
     );

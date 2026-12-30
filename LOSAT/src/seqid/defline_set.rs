@@ -580,10 +580,10 @@ pub(crate) fn held_by_own_lines(
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67, 163-184
 /// Whether `id` has the form that NCBI's databases give an id of its alternative, in which two ids
 /// that `compare` finds the same have one [`scope_keys`] key: an accession with a version, a PIR
-/// or PRF name alone, a general tag whose number is not below 0, a PDB chain as `SetChainIdentifiers` sets it (`chain` where `chain-id` is
-/// one character) without a date, which is also the Seq-id of its handle
-/// (`mask_handle::pdb_handle_seq_id`). No local id has it, which the label of an id of another
-/// alternative can match ([`local_form`]).
+/// or PRF name alone, a general tag whose number is not below 0, a PDB chain as
+/// `SetChainIdentifiers` sets it (`chain` where `chain-id` is one character) without a date, which
+/// is also the Seq-id of its handle (`mask_handle::pdb_handle_seq_id`). No local id has it, which
+/// the label of an id of another alternative can match ([`local_form`]).
 fn usual_form(id: &ParsedSeqId) -> bool {
     match id {
         ParsedSeqId::Local(_) => false,

@@ -3435,6 +3435,16 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a subject Bioseq whose title LOSAT's makeblastdb does not make either (it refuses that Bioseq as an entry of its own, or ends there)",
     },
+    // Line RG-F3, part of #2021: a hit named by the application number of a patent whose number one
+    // -subject Bioseq has, two ids: NCBI BLAST+ asks its servers for the id (here that fails).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "scope_unheld_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "failed to send request: NULL (in GetRecords(pat|US|7a|1))",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
     // Line RG-F3, part of #2021: a -subject Bioseq named by a giim id ends NCBI's search setup.
     RefusedRow {
         program: "blast_formatter",

@@ -1,0 +1,232 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "q0"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q0 title query 0"
+                  }
+                }
+              },
+              title "title query 0"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 103,
+              seq-data ncbieaa "QISFVKKHFSRQLEERLGLNEVQAPILSRVGDGTQDNLSGAEKAVQ
+VKVKWLPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYDHMKALRPDEDRLSPLHSVY"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            patent {
+              seqid 1,
+              cit {
+                country "US",
+                id number "7a"
+              }
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s0 title subject 0"
+                }
+              }
+            },
+            title "title subject 0"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 140,
+            seq-data ncbieaa "FSRQLEERLNLIEVNAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ
+FEVVHSFAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWERVMGDGERQFSTLKSTVEAIWAGI
+KATFAAVSEEFGLA"
+          }
+        },
+        {
+          id {
+            patent {
+              seqid 1,
+              cit {
+                country "US",
+                id app-number "7a"
+              }
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s1 title subject 1"
+                }
+              }
+            },
+            title "title subject 1"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 223,
+            seq-data ncbieaa "KQRQISFVKSHFSRQREERLGLIDVQAPILSRVGDGTQDNLSGAEKAV
+QVKVKALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDYWDWERVMGDGERQFSTL
+KSTVEAIWAGIKATEGAVYEEGGSGGSSFVKSHWSRQLEERLGLIEVQAPILSRVCDGTQDNLSGAEKAVQVKVKALR
+DAQFEVVHSLAKWKRQTLG"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -3 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 76836
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 460
+          },
+          {
+            id str "blast_score",
+            value int 460
+          },
+          {
+            id str "e_value",
+            value real { 100742736966652, 10, -78 }
+          },
+          {
+            id str "bit_score",
+            value real { 181800037202027, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 89
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 91
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 927330097087379, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "q0",
+            patent {
+              seqid 1,
+              cit {
+                country "US",
+                id app-number "7a"
+              }
+            }
+          },
+          starts {
+            8,
+            0
+          },
+          lens {
+            95
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 316702362976829, 10, -15 },
+        k { 133197945431892, 10, -15 },
+        h { 39230393353637, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 76836",
+      "Effective search space used: 76836",
+      "Length adjustment: 27"
+    }
+  }
+}

@@ -1304,8 +1304,8 @@ impl ScopeIndex {
     /// The Bioseqs, in order, that have an id with an accession or a name of one of `ids`, whatever
     /// its alternative, version and release and whichever of the two it is there, or another id by
     /// which a data source finds one of `ids`: a superset, of an index made by
-    /// [`Self::noting_pairs`], its pairs sorted. `None` where the keys do not tell, for a PDB id that another one can
-    /// match under another own key ([`pdb_kind_bits`]).
+    /// [`Self::noting_pairs`], its pairs sorted. `None` where the keys do not tell, for a PDB id
+    /// that another one can match under another own key ([`pdb_kind_bits`]).
     pub(crate) fn sharers<'i>(
         &self,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,

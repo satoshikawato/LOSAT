@@ -2588,9 +2588,7 @@ pub(super) fn print_object(
                 &query_masks,
                 (view, rows),
                 &codes,
-                formatting
-                    .show_gis
-                    .then(|| RowGis::of(pq, (table, display))),
+                RowGis::of(pq, (table, display), formatting.show_gis),
                 of_query(&unread_rows, q).map_or(&[][..], |ends| ends.ends.as_slice()),
             ))
         } else {
@@ -6465,9 +6463,12 @@ struct AnchoredSubjectCache<'r> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4545-4572
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:214-245
 /// The Seq-ids by which the merged view under `-show_gis` first reached the Bioseqs of a query's
 /// section: a row shows its own id where that is a GI (`CAlnVec::GetSeqId`), else the first GI of
-/// its Bioseq (`fill_seqid`).
+/// its Bioseq (`fill_seqid`). NCBI merges the Seq-aligns of each frame of a translated query
+/// apart, but no two of them reach a Bioseq by two GIs: those of one block have one query id
+/// (another opens a block), and a subject Bioseq in two hits is refused (`refuse_bioseq_in_hits`).
 struct RowGis<'a> {
     /// The query row's.
     query: Option<&'a ParsedSeqId>,
@@ -6476,17 +6477,23 @@ struct RowGis<'a> {
 }
 
 impl<'a> RowGis<'a> {
-    /// Those of `pq`'s section: `table` and `display` as in [`HitReads::of`].
+    /// Those of `pq`'s section, under `-show_gis` alone: `table` and `display` as in
+    /// [`HitReads::of`].
     fn of(
         pq: &PlannedQuery<'a>,
         ((sort, tblastx, _), (num_alignments, ..)): (
             (ReportSort, bool, usize),
             (usize, PairwiseView, bool),
         ),
-    ) -> Self {
+        show_gis: bool,
+    ) -> Option<Self> {
+        if !show_gis {
+            return None;
+        }
         let order = shown_aligns(pq, &HitOrder::of(pq, (sort, tblastx)), num_alignments);
         let query = order.iter().find_map(|&i| {
-            // A Seq-align's query row comes before its subject row, which can be the query's Bioseq.
+            // A Seq-align's query row comes before its subject row, which can be the query's
+            // Bioseq.
             let row = match pq.hsp_queries.get(i).copied().unwrap_or(SeqKey::Query) {
                 SeqKey::Query => 0,
                 _ if pq.self_runs.get(pq.subject_of(i) as usize) == Some(&true) => 1,
@@ -6494,10 +6501,10 @@ impl<'a> RowGis<'a> {
             };
             pq.aligns[i].seq_id(row).ok()
         });
-        RowGis {
+        Some(RowGis {
             query,
             runs: merged_row_ids(pq, (&order, tblastx)),
-        }
+        })
     }
 }
 
@@ -6895,14 +6902,15 @@ impl QueryArchiveSequences<'_, '_> {
         debug_assert_eq!(q_idx, if self.rebased { 0 } else { self.query_idx });
     }
 
-    /// Writes the GI of the row's own Seq-id, `id` of the rows' (`RowGis`), where the row shows it;
-    /// whether it does.
-    fn wrote_own_gi(
-        &self,
-        id: impl Fn(&RowGis<'_>) -> Option<&ParsedSeqId>,
-        out: &mut Vec<u8>,
-    ) -> bool {
-        let gi = (self.row_gis.as_ref()).and_then(|rows| id(rows)?.gi().filter(|&gi| gi > 0));
+    /// Writes the GI of the own Seq-id of the rows of `key` under `-show_gis`, where they show it
+    /// (`RowGis`); whether they do.
+    fn wrote_own_gi(&self, key: SeqKey, out: &mut Vec<u8>) -> bool {
+        let id = (self.row_gis.as_ref()).and_then(|rows| match key {
+            SeqKey::Query => rows.query,
+            SeqKey::Subject(run) => *rows.runs.get(run as usize)?,
+            SeqKey::Row(at) => self.row_ids.get(&(at as usize)).copied(),
+        });
+        let gi = id.and_then(ParsedSeqId::gi).filter(|&gi| gi > 0);
         if let Some(gi) = gi {
             out.extend_from_slice(gi.to_string().as_bytes());
         }
@@ -6993,8 +7001,10 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     fn row_label(&self, row: u32, out: &mut Vec<u8>) {
-        let id = |_: &RowGis<'_>| self.row_ids.get(&(row as usize)).copied();
-        if let (false, Some((_, label))) = (self.wrote_own_gi(id, out), self.row(row)) {
+        if self.wrote_own_gi(SeqKey::Row(row), out) {
+            return;
+        }
+        if let Some((_, label)) = self.row(row) {
             out.extend_from_slice(label);
         }
     }
@@ -7064,13 +7074,13 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
         self.check_query(q_idx);
-        if !self.wrote_own_gi(|rows| rows.query, out) {
+        if !self.wrote_own_gi(SeqKey::Query, out) {
             out.extend_from_slice(&self.query().1);
         }
     }
 
     fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
-        if self.wrote_own_gi(|rows| *rows.runs.get(s_idx as usize)?, out) {
+        if self.wrote_own_gi(SeqKey::Subject(s_idx), out) {
             return;
         }
         let show_gis = self.row_gis.is_some();

@@ -1,0 +1,69 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 363 total letters
+
+
+
+Query= title query 0
+
+Length=103
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+US7a_1 title subject 1                                                181     1e-64
+
+
+>US7a_1 title subject 1
+Length=223
+
+ Score = 181 bits (460),  Expect = 1e-64, Method: Compositional matrix adjust.
+ Identities = 12/95 (13%), Positives = 21/95 (22%), Gaps = 0/95 (0%)
+
+Query  9    FSRQLEERLGLNEVQAPILSRVGDGTQDNLSGAEKAVQVKVKWLPDAQFEVVHSLAKWKR  68
+              RQ+         Q      + D     LS      Q  +     A    V +L   + 
+Sbjct  1    KQRQISFVKSHFSRQREERLGLIDVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQF  60
+
+Query  69   QTLGQHDFSAGEGLYDHMKALRPDEDRLSPLHSVY  103
+            + +        + L  H  +               
+Sbjct  61   EVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPD  95
+
+
+
+Lambda      K        H
+   0.317    0.133    0.392 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 76836
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 363
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

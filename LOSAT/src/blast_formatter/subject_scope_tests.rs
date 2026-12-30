@@ -199,7 +199,7 @@ fn no_id_finds_a_bioseq_that_ids_meet_leaves_out() {
             let name_alone = id.textseq().is_some_and(|text| text.accession.is_none());
             let met = ids_meet(&subjects, &index, || name_alone, |_| true).unwrap_or_default();
             // NCBI's scope finds an id's own handle and those that its tree matches.
-            let handle = |id| {
+            let handle = |id: &ParsedSeqId| {
                 crate::seqid::mask_handle::mask_handle_key(id)
                     .ok()
                     .flatten()

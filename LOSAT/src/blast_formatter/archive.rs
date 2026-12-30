@@ -1907,11 +1907,11 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
 /// and the title are those of the first added Bioseq that holds it (`AddedHandles::first_holder`;
 /// itself where no two share an id, [`handles_repeat`]). A best id that is a `giim` id, by which
-/// NCBI's scope finds no Bioseq, is refused: NCBI ends the run (`Cannot resolve gim|5: unknown`). A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence
-/// contains no data` (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the
-/// found one's first title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or
-/// JSON document has the one formatter of its first object, and sets up no subject of the objects
-/// after it.
+/// NCBI's scope finds no Bioseq, is refused: NCBI ends the run (`Cannot resolve gim|5: unknown`).
+/// A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no
+/// data` (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the found one's
+/// first title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or JSON document
+/// has the one formatter of its first object, and sets up no subject of the objects after it.
 /// The first exception (rethrown at the setup with its message, `NCBI_RETHROW_SAME`: at line 793 a
 /// `CBlastException`, at 797 any other) is the report of the chain (`ReportAll`) in a
 /// `CBlastException` `eSeqSrcInit`, NCBI's engine error (exit status 3), in every output format,

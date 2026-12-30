@@ -4,7 +4,7 @@
 ))]
 use super::super::{
     build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,
-    diag_hash_insert_window, scan_subject_kmers_with_ranges,
+    diag_hash_insert_window, scan_subject_kmers_with_ranges, DIAGHASH_NUM_BUCKETS,
 };
 #[cfg(all(
     feature = "parallel",
@@ -783,6 +783,17 @@ pub(super) fn range_layouts(seed: u64, s_len: usize) -> [(Vec<(i32, i32)>, bool)
     ]
 }
 
+/// The scan ranges of a subject of `s_len` letters whose second half is stored before the first
+/// (masked): the scan steps back below runs of hits that ended (`diag_spec.rs`, item 5).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn halves_out_of_order(s_len: usize) -> (Vec<(i32, i32)>, bool) {
+    let half = (s_len / 2) as i32;
+    (vec![(half, s_len as i32), (0, half - 100)], true)
+}
+
 /// The walk's scan ranges by ordinal (`scan_subject_kmers_with_offsets` from
 /// `first_scan_range`): each one's first grid point and the last point a word may start at.
 #[cfg(all(
@@ -970,7 +981,9 @@ fn a_stage_takes_no_more_helpers_than_it_has_strips_to_share() {
 // pairs up to the stop folded serially, as `seed_stage_on_strips_equals_one_scan` shows the
 // reference kernel folds them), leaves the table (every cell), its level bounds and the hits
 // (element by element, in order) of the reference scan of the whole chunk, and counts the seeds
-// after the point. Points: every check of a walk in segments of 64 grid points (sampled when
+// after the point. On a table searched without the one-thread history (`begin_spec`), where a stage
+// brings no chain back, the chunk's end hands over the words and counts it hands over after the
+// reference scan. Points: every check of a walk in segments of 64 grid points (sampled when
 // there are many: the first two, the last and nine at random) and of one in segments of 16,384
 // (a stop before a range); unmasked and masked subjects, ranges out of order (their walk steps
 // back); tables with chains (lookup width 12) and with CSR heads (LOSAT_X_BNCSR, widths 8-11),
@@ -989,11 +1002,17 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
     let mut rng = Lcg(0xB4_0715_5EED);
     let mut tables = [0usize; 2];
     let mut stops = 0usize;
+    let mut buckets = [0usize; 4];
     let configs: [(usize, usize); 6] = [(28, 12), (11, 11), (16, 11), (12, 10), (16, 8), (24, 12)];
     for (case, &(word_length, lut_word_length)) in configs.iter().enumerate() {
         let scan_step = word_length - lut_word_length + 1;
         let q_len = 3000 + rng.below(3000) as usize;
-        let query = random_dna(&mut rng, q_len);
+        let mut query = random_dna(&mut rng, q_len);
+        // (copies 512 letters apart: their diagonals on one place of the subject share a bucket)
+        let motif = random_dna(&mut rng, 60);
+        for at in (100..q_len - 60).step_by(DIAGHASH_NUM_BUCKETS) {
+            query[at..at + 60].copy_from_slice(&motif);
+        }
         let minus = reverse_complement(&query);
         // (the last packed byte holds two letters past the subject's `s_len`, and the query's
         // letters 500 to 599 end there)
@@ -1046,10 +1065,17 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         past.retain(|&(_, right)| (right as usize) < left);
         past.push((left as i32, packed_end as i32));
         layouts.push((past, true));
-        for (li, (seq_ranges, masked)) in layouts.iter().enumerate() {
+        layouts.push(halves_out_of_order(s_len));
+        for ((li, (seq_ranges, masked)), history) in layouts
+            .iter()
+            .enumerate()
+            .flat_map(|layout| [(layout, true), (layout, false)])
+        {
             let masked = *masked;
             let levels = (case + li) % 2 == 1;
             let diag_offset = 37 + rng.below(1000) as isize;
+            // (without the history the extensions are counted, which only LOSAT_TIMING does)
+            let timing = (!history).then(BlastnTiming::new);
             let x = Inputs {
                 two_stage: &lookup,
                 search_seq_packed: &packed,
@@ -1076,7 +1102,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 diagnostics: false,
                 helpers: None,
                 ranges_can_step_back: false,
-                timing: None,
+                timing: timing.as_ref(),
                 from: ScanPoint::START,
             };
             let new_hash = || {
@@ -1085,16 +1111,32 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 if levels {
                     h.x_lv_start();
                 }
+                if !history {
+                    h.begin_spec();
+                }
                 h
+            };
+            // the table, or without the history what the chunk's end hands over
+            let left = |hash: &DiagHashTable| {
+                if history {
+                    Ok(hash_state(hash))
+                } else {
+                    Err(copy_hash(hash).test_end_chunk(s_len))
+                }
             };
             let kind = select_mb_scan_kind(lut_word_length, scan_step, masked);
             let fold_serial = |seeds: &[Seed], hash: &mut DiagHashTable, hits: &mut Vec<_>| {
-                fold::<false, true>(
+                let fold = if history {
+                    fold::<false, true>
+                } else {
+                    fold::<false, false>
+                };
+                fold(
                     &x,
                     seeds,
                     hash,
                     hits,
-                    None,
+                    x.timing,
                     &mut 0,
                     &mut FoldCounts::default(),
                     &mut part::PartOut::default(),
@@ -1144,9 +1186,16 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 "case {case} layout {li}: {} hits",
                 reference_hits.len()
             );
+            // (the folds count no scan; a chunk has one, which `run` counts)
+            reference.note_scan();
+            if !history {
+                for (all, of_chunk) in buckets.iter_mut().zip(reference.test_buckets()) {
+                    *all += of_chunk;
+                }
+            }
             let want = (
                 reference_hits.iter().map(key).collect::<Vec<_>>(),
-                hash_state(&reference),
+                left(&reference),
                 reference.max_level.clone(),
             );
             let walk = walk_ranges(seq_ranges, s_len, word_length, lut_word_length, masked);
@@ -1189,7 +1238,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                     let xp = Inputs { from: p, ..x };
                     let rest = (seeds.len() - prefix.len()) as u64;
                     let at = format!(
-                        "case {case} word {word_length}/{lut_word_length} layout {li} levels {levels} seg {seg} check {j} from {p:?}"
+                        "case {case} word {word_length}/{lut_word_length} layout {li} history {history} levels {levels} seg {seg} check {j} from {p:?}"
                     );
                     let check = |hash: &DiagHashTable, hits: &[UngappedHit], what: &str| {
                         assert_eq!(
@@ -1197,7 +1246,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                             want.0,
                             "{at} {what}: hits"
                         );
-                        assert_eq!(hash_state(hash), want.1, "{at} {what}: table");
+                        assert_eq!(left(hash), want.1, "{at} {what}: table");
                         assert_eq!(hash.max_level, want.2, "{at} {what}: level bounds");
                     };
                     for threads in [2usize, 4] {
@@ -1249,8 +1298,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                 threads,
                                 &mut hash,
                                 &mut hits,
-                                None,
-                                false,
+                                x.timing,
+                                x.timing.is_some(),
                                 (parts > 0).then_some(part::FoldPart {
                                     scratch: &mut scratch,
                                     parts,
@@ -1264,6 +1313,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                             "threads {threads} parts {parts} lists {lists} pieces {pieces}"
                         );
                         assert_eq!(stats.counts.seeds, rest, "{at} {what}: seeds");
+                        hash.note_scan();
                         check(&hash, &hits, &what);
                     }
                 }
@@ -1275,4 +1325,9 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         "chains / CSR heads {tables:?}"
     );
     assert!(stops > 100, "{stops} stops");
+    // (cells that share a bucket, runs that ended, reaches, and a scan that steps back below a run)
+    assert!(
+        buckets.iter().all(|&n| n > 0),
+        "without the history: {buckets:?} buckets"
+    );
 }

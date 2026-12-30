@@ -229,7 +229,7 @@ impl ScanPoint {
 /// walked in segments of `seg()` grid points, and `split(left)` is asked before every segment, the
 /// first one included, with what the walk has left from there (`ScanLeft`); `true` stops the walk
 /// before that segment, and `out` turns where it stopped (`None`: it walked to the end) into what
-/// the kernel returns.
+/// the kernel returns, of which `stopped` tells whether it stopped.
 pub(super) trait ScanHook {
     const SPLITS: bool;
     type Out;
@@ -237,6 +237,7 @@ pub(super) trait ScanHook {
     fn from(&self) -> ScanPoint;
     fn split(&mut self, left: ScanLeft) -> bool;
     fn out(stop: Option<ScanPoint>) -> Self::Out;
+    fn stopped(out: &Self::Out) -> bool;
 }
 
 /// The hook of every caller: the reference walk, no segments, nothing returned.
@@ -257,6 +258,10 @@ impl ScanHook for () {
     }
     #[inline(always)]
     fn out(_stop: Option<ScanPoint>) -> Self::Out {}
+    #[inline(always)]
+    fn stopped(_out: &Self::Out) -> bool {
+        false
+    }
 }
 
 /// The walk of a chunk's scan ranges (from the scan range `scan_range`, `first_scan_range`'s) with
@@ -425,6 +430,9 @@ impl ScanHook for Split<'_, '_> {
     fn out(stop: Option<ScanPoint>) -> Self::Out {
         stop
     }
+    fn stopped(out: &Self::Out) -> bool {
+        out.is_some()
+    }
 }
 
 /// The tests' split of the chunks of one subject (by its id, `test_splits`): the stage takes no
@@ -533,6 +541,9 @@ impl ScanHook for SplitAt {
     }
     fn out(stop: Option<ScanPoint>) -> Self::Out {
         stop
+    }
+    fn stopped(out: &Self::Out) -> bool {
+        out.is_some()
     }
 }
 

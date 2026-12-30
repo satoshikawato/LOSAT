@@ -1890,6 +1890,10 @@ impl PartHits {
     }
 
     /// The keys, before any of them is given back.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     fn all_keys(&self) -> &[u64] {
         // SAFETY: `of` had `n` elements in the list, which nothing has pushed to since.
         unsafe { std::slice::from_raw_parts(self.keys.as_ptr(), self.n) }

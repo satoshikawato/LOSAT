@@ -759,8 +759,7 @@ pub(super) enum HandOver {
     /// worker's block (`DiagHashTable::hand_over_kept`): it is not handed over yet.
     Later,
     /// One chunk of `len` letters searched without the history that passes with any lengths and
-    /// added nothing to the counters but `scans` scans (0 or 1; 2 where a seed stage in strips took
-    /// the rest of the chunk's scan).
+    /// added nothing to the counters but `scans` scans (0 or 1).
     Quiet {
         len: u32,
         #[cfg_attr(
@@ -1352,12 +1351,56 @@ impl DiagHashTable {
     }
 
     /// Tests: `x_begin_part`, with the counts so far.
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) fn test_copy_spec(&mut self, from: &DiagHashTable) {
         self.x_begin_part(from);
         if let (Some(spec), Some(from)) = (self.spec.as_deref_mut(), from.spec.as_deref()) {
             spec.counts = from.counts;
         }
+    }
+
+    /// Tests: of the chunk so far, on a table searched without the history, the buckets with two
+    /// cells or more, and of these the ones with a closed run, with a reach a length can pass, and
+    /// with the one no length passes.
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn test_buckets(&self) -> [usize; 4] {
+        let spec = self.spec.as_deref().expect("a table without the history");
+        let mut found = [0; 4];
+        for (bucket, b) in spec.buckets.iter().enumerate() {
+            if spec.several[bucket / 64] >> (bucket % 64) & 1 != 0 {
+                found[0] += 1;
+                found[1] += usize::from(b.run_made > 0);
+                found[2] += usize::from(b.reach > 0 && b.reach < u32::MAX);
+                found[3] += usize::from(b.reach == u32::MAX);
+            }
+        }
+        found
+    }
+
+    /// Tests: the end of a chunk of `subject_len` letters on a table searched without the history,
+    /// and what it hands over: its words, its ungapped extensions and its scans.
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn test_end_chunk(&mut self, subject_len: usize) -> (Vec<u32>, u64, u64) {
+        self.end_spec_chunk(subject_len);
+        let spec = self
+            .spec
+            .as_deref_mut()
+            .expect("a table without the history");
+        assert_eq!((spec.several, spec.closed_level), ([0; LANES], i32::MIN));
+        let found = std::mem::take(&mut spec.found);
+        (found.words, found.counts.extended, found.counts.scans)
     }
 
     /// The end of a chunk that never reads the table and is never searched again (one that a

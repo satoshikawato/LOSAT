@@ -732,12 +732,14 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
             timing
                 .scan_ns
                 .fetch_add(scan_ns, std::sync::atomic::Ordering::Relaxed);
-            timing
-                .scan_calls
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            // No NCBI counterpart: a search of the chunk again takes the count back
-            // (`diag_spec.rs`).
-            pair_state.diag_hash.note_scan();
+            // No NCBI counterpart: a scan that stopped is counted by the stage that takes the rest
+            // of the chunk, and a search of the chunk again takes the count back (`diag_spec.rs`).
+            if !H::stopped(&stop) {
+                timing
+                    .scan_calls
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                pair_state.diag_hash.note_scan();
+            }
         }
     }
 

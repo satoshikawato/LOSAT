@@ -58,17 +58,18 @@ pub(crate) struct Written {
     pub(crate) query_messages: Vec<api::QueryMessage>,
 }
 
-/// An API error and what its call wrote before it (`Written`).
+/// An API error and what its call wrote before it (`Written`, boxed: a `Result` of a call that
+/// succeeds is not larger for it).
 pub(crate) struct Failure {
     pub(crate) error: api::Error,
-    pub(crate) written: Written,
+    pub(crate) written: Box<Written>,
 }
 
 impl From<api::Error> for Failure {
     fn from(error: api::Error) -> Self {
         Failure {
             error,
-            written: Written::default(),
+            written: Box::default(),
         }
     }
 }
@@ -84,12 +85,12 @@ impl From<api::Failed> for Failure {
             .collect();
         Failure {
             error: failed.error,
-            written: Written {
+            written: Box::new(Written {
                 diagnostics: failed.diagnostics,
                 output: Vec::new(),
                 reports,
                 query_messages: failed.query_messages,
-            },
+            }),
         }
     }
 }

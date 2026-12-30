@@ -226,10 +226,10 @@ impl Session {
             }),
             Err(error) => Err(exception(Failure {
                 error,
-                written: Written {
+                written: Box::new(Written {
                     diagnostics,
                     ..Written::default()
-                },
+                }),
             })),
         }
     }

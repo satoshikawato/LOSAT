@@ -358,10 +358,10 @@ pub fn outcome<'py>(
             // Nothing written: each requested report is empty, as the engine's are for an error
             // before its search.
             let reports = formats.into_iter().map(|outfmt| (outfmt, Vec::new()));
-            let written = Written {
+            let written = Box::new(Written {
                 reports: reports.collect(),
                 ..Written::default()
-            };
+            });
             return Err(exception(Failure { error, written }));
         }
     };
@@ -432,10 +432,10 @@ pub fn report_file<'py>(
     let mut diagnostics = Vec::new();
     let ran = py.detach(|| read()?.run_to_file(outfmt, &path, &mut diagnostics));
     if let Err(error) = ran {
-        let written = Written {
+        let written = Box::new(Written {
             diagnostics,
             ..Written::default()
-        };
+        });
         return Err(exception(Failure { error, written }));
     }
     Ok(PyBytes::new(py, &diagnostics))
@@ -462,11 +462,11 @@ fn run_tool<'py>(
         tool(&words, &mut &*input, &mut output, &mut diagnostics)
     });
     if let Err(error) = ran {
-        let written = Written {
+        let written = Box::new(Written {
             diagnostics,
             output,
             ..Written::default()
-        };
+        });
         return Err(exception(Failure { error, written }));
     }
     Ok((PyBytes::new(py, &output), PyBytes::new(py, &diagnostics)))
@@ -644,11 +644,11 @@ fn next_batch(running: &mut Running) -> Option<Result<api::Batch, Failure>> {
     running.with_dependent_mut(|_, batches| {
         let batch = batches.next()?;
         Some(batch.map_err(|error| {
-            let written = Written {
+            let written = Box::new(Written {
                 diagnostics: batches.failed_diagnostics().to_vec(),
                 query_messages: batches.failed_query_messages().to_vec(),
                 ..Written::default()
-            };
+            });
             Failure { error, written }
         }))
     })

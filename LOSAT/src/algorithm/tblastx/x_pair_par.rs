@@ -107,8 +107,9 @@
 //! LOSAT_X_TBXFEWGROUPS, one context per group for one query). A group is one unit: inside it the diagonals of its contexts
 //! share unit cells exactly as reference cells without aliasing, and items 1-4 apply to its
 //! boundaries. The groups depend on the inputs and, with LOSAT_X_TBXFEWGROUPS, on the units the pool
-//! can use (`x_groups_wanted`, `group_starts`), which changes no output: a group boundary only decides
-//! where the concatenation above is cut; with one thread they run in order on the calling thread.
+//! can use and the batch's letters (`x_groups_wanted`, `x_groups_for_letters`, `group_starts`),
+//! which changes no output: a group boundary only decides where the concatenation above is cut;
+//! with one thread they run in order on the calling thread.
 //!
 //! `LOSAT_X_TBXBAND` (in the strict set: on unless `LOSAT_X_TBXBAND` is `0`)
 //! : `decide` does not apply `guard` (item 3) to a batch whose longest subject
@@ -359,12 +360,23 @@ fn x_groups_wanted(
         .clamp(1, X_MAX_GROUPS)
 }
 
-/// No NCBI counterpart: LOSAT_X_TBXFEWGROUPS takes fewer groups up to this many letters of a batch
-/// (a nucleotide query of about 65 kb). Measured (workstation, one thread, 2026-10-31): 60 kb x 1 Mb
-/// x0.94; 40 x 40 phages of 43 kb x0.81; 50 kb x 4.6 Mb x0.87; 50 cDNAs x 1 Mb x0.77. Above it the
-/// group's diagonal table outgrows the cache: 100-300 kb queries x1.03-1.05 in one or three groups,
-/// x1.05-1.11 for 291 kb x 590 kb (BLOSUM45), so those batches keep their six groups.
-const X_FEW_GROUPS_LETTERS: usize = 1 << 17;
+/// No NCBI counterpart: the letters of a batch that one group holds, and the letters after them
+/// that each further group is for (`x_groups_for_letters`). A group more costs one scan of every
+/// subject frame and saves cache misses of the diagonal tables, which are as wide as their group:
+/// the first is the same for every query, the second grows with it. Measured with 1 to 6 groups on
+/// queries of 28-130 kb (workstation, one and eight threads, 2026-12-30): one group is the fastest
+/// up to 35 kb, two at 40-50 kb, three at 60-80 kb, six from 100-120 kb on; every first line of
+/// 70,000-76,000 letters with a step of 25,000-30,000 stays within the noise of the best.
+const X_ONE_GROUP_LETTERS: usize = 75_000;
+const X_NEXT_GROUP_LETTERS: usize = 28_000;
+
+/// No NCBI counterpart: the groups that keep the diagonal tables of a batch of `letters` small
+/// enough (scheduling only).
+fn x_groups_for_letters(letters: usize) -> usize {
+    1 + letters
+        .saturating_sub(X_ONE_GROUP_LETTERS)
+        .div_ceil(X_NEXT_GROUP_LETTERS)
+}
 
 // No NCBI counterpart: a LOSAT variable that chooses, per batch, between two LOSAT paths with the
 // same result (the unit path and the reference frame loop, module doc item 3); NCBI has one path.
@@ -2239,15 +2251,10 @@ impl<M: TbxScore> XPairPar<M> {
             XDecision::Units => {}
         }
         // The unit path runs for the batch (`Units`), or a gate or a guard leaves it with the
-        // reference loop. LOSAT_X_SEEDCOMPACT, LOSAT_X_TBXKMERGE and LOSAT_X_TBXCTXTABLE act in
-        // every unit of the path (class `always`: nothing to record); LOSAT_X_STATS shows them.
+        // reference loop. LOSAT_X_SEEDCOMPACT, LOSAT_X_TBXKMERGE, LOSAT_X_TBXCTXTABLE and
+        // LOSAT_X_TBXFEWGROUPS act in every batch of the path (class `always`: nothing to record); LOSAT_X_STATS shows them.
         let units = decision == XDecision::Units;
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", units);
-        if units {
-            if let Some(few) = x_takes_few_groups(b.contexts, wanted) {
-                crate::utils::xreach::x_reach!("LOSAT_X_TBXFEWGROUPS", few);
-            }
-        }
         if !units {
             x_tbx_hitbf::x_reach_not_taken();
         }
@@ -3705,31 +3712,21 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
     }
 }
 
-// No NCBI counterpart: LOSAT_X_TBXFEWGROUPS's decision for a batch (scheduling only; module doc).
-/// Whether a batch that `wanted` would cut less than `X_MAX_GROUPS` does extends over at most
-/// `X_FEW_GROUPS_LETTERS` letters; None where `wanted` changes nothing.
-fn x_takes_few_groups(contexts: &[QueryContext], wanted: usize) -> Option<bool> {
-    let n = contexts.len();
-    if wanted >= X_MAX_GROUPS || n <= wanted {
-        return None;
-    }
-    let letters =
-        contexts[n - 1].frame_base + contexts[n - 1].aa_len as i32 - contexts[0].frame_base;
-    Some(letters as usize <= X_FEW_GROUPS_LETTERS)
-}
-
 // No NCBI counterpart: how the contexts are grouped into units (scheduling only; module doc).
-/// The first context of each group: one group per context up to `X_MAX_GROUPS` contexts, else
-/// `X_MAX_GROUPS` contiguous groups balanced by length; `wanted` groups in place of `X_MAX_GROUPS`
-/// for a batch that extends over at most `X_FEW_GROUPS_LETTERS` letters (LOSAT_X_TBXFEWGROUPS,
-/// `x_groups_wanted`).
+/// The first context of each group: as many groups as the batch's letters ask for
+/// (`x_groups_for_letters`), at least the `wanted` of the pool (`x_groups_wanted`) and at most
+/// `X_MAX_GROUPS`, contiguous and balanced by length; one group per context where there are no more
+/// contexts than groups.
 fn group_starts(contexts: &[QueryContext], wanted: usize) -> Vec<usize> {
     let n = contexts.len();
-    let max_groups = if x_takes_few_groups(contexts, wanted) == Some(true) {
-        wanted
-    } else {
-        X_MAX_GROUPS
+    let letters = match contexts {
+        [] => 0,
+        [first, .., last] => last.frame_base + last.aa_len as i32 - first.frame_base,
+        [one] => one.aa_len as i32,
     };
+    let max_groups = x_groups_for_letters(letters as usize)
+        .max(wanted)
+        .min(X_MAX_GROUPS);
     if n <= max_groups {
         return (0..n).collect();
     }

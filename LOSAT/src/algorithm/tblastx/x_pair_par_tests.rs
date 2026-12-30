@@ -1773,7 +1773,7 @@ fn decide_checks_the_gates_and_the_guard() {
 }
 
 // No NCBI counterpart: LOSAT_X_TBXFEWGROUPS's groups: two units per thread on the longest
-// subject's share of the bases, at most six groups, and only up to the letters' line.
+// subject's share of the bases, more where the batch's letters ask for them, at most six groups.
 #[test]
 fn a_batch_takes_the_groups_the_pool_needs() {
     let subjects = |lengths: &[usize]| -> Vec<FastaRecord> {
@@ -1815,8 +1815,27 @@ fn a_batch_takes_the_groups_the_pool_needs() {
         group_starts(&contexts, X_MAX_GROUPS),
         vec![0, 1, 2, 3, 4, 5]
     );
-    assert_eq!(x_takes_few_groups(&contexts, 3), Some(true));
-    assert_eq!(x_takes_few_groups(&contexts, X_MAX_GROUPS), None);
+    // The letters' groups: one up to the first line, then one more for each step begun.
+    let line = X_ONE_GROUP_LETTERS;
+    let step = X_NEXT_GROUP_LETTERS;
+    for (letters, groups) in [
+        (0, 1),
+        (line, 1),
+        (line + 1, 2),
+        (line + step, 2),
+        (line + step + 1, 3),
+        (line + 4 * step, 5),
+        (line + 4 * step + 1, 6),
+    ] {
+        assert_eq!(x_groups_for_letters(letters), groups, "{letters} letters");
+    }
+    // Six contexts of a batch a little over the line: two groups, or the pool's where it wants more.
+    let frames: Vec<QueryFrame> = (0..6)
+        .map(|k| frame(1 + k, &random_residues(&mut rng, line / 6 + 10, &alphabet)))
+        .collect();
+    let (_, contexts) = lookup_for(&frames);
+    assert_eq!(group_starts(&contexts, 1), vec![0, 3]);
+    assert_eq!(group_starts(&contexts, 3), vec![0, 2, 4]);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-266

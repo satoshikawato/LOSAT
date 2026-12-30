@@ -1,12 +1,13 @@
-//! TBLASTX's unit path with the groups of contexts the pool needs (`LOSAT_X_TBXFEWGROUPS`,
-//! `src/algorithm/tblastx/x_pair_par.rs`, `x_groups_wanted`, `group_starts`) on whole searches.
+//! TBLASTX's unit path with the groups of contexts that the pool and the batch's letters ask for
+//! (`LOSAT_X_TBXFEWGROUPS`, `src/algorithm/tblastx/x_pair_par.rs`, `x_groups_wanted`,
+//! `x_groups_for_letters`, `group_starts`) on whole searches.
 //!
 //! No NCBI counterpart: the groups are how LOSAT schedules a batch's contexts, and NCBI scans them
 //! as one concatenated query. The switch is in the strict set (on unless it is `0`), so the
-//! property under test is that the report does not depend on it: at one thread with one group
-//! (at most 2^17 letters in the batch), at one thread with the six groups (a longer batch), at four
-//! threads with two groups. That reports equal NCBI's is the business of the TBLASTX fixtures.
-//! `LOSAT_X_REACH` shows which side each run took.
+//! property under test is that the report does not depend on it: with one group, with two (at four
+//! threads, or for a longer batch), with six (a batch of 70 kb asks for four). That reports equal
+//! NCBI's is the business of the TBLASTX fixtures. The `PAIRLUT` line of `LOSAT_X_STATS` gives the
+//! groups each run built.
 //!
 //! The query is cut from AP027131, the subject from the related AP027133 (genetic code 4 for
 //! both).
@@ -18,7 +19,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 mod temp_support;
 use temp_support::TempPath;
 
-const SWITCH: &str = "LOSAT_X_TBXFEWGROUPS";
 const OFF: (&str, &str) = ("LOSAT_X_TBXFEWGROUPS", "0");
 
 fn fixture(name: &str) -> PathBuf {
@@ -76,25 +76,22 @@ impl Drop for Inputs {
     }
 }
 
-/// The sides of `SWITCH` that a run with `LOSAT_X_REACH=dir` recorded: (new, ref).
-fn reached(dir: &Path) -> (bool, bool) {
-    let (mut new, mut reference) = (false, false);
-    for file in std::fs::read_dir(dir).expect("the reach directory") {
-        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
-        for row in text.lines().skip(1) {
-            let f: Vec<&str> = row.split('\t').collect();
-            if f[0] == SWITCH {
-                new |= f[1] == "1";
-                reference |= f[2] == "1";
-            }
-        }
-    }
-    (new, reference)
+/// The context groups that the search built: the `[X_STATS] PAIRLUT` line of `stderr`.
+fn groups_built(stderr: &str) -> usize {
+    let line = stderr
+        .lines()
+        .find(|line| line.starts_with("[X_STATS] PAIRLUT "))
+        .unwrap_or_else(|| panic!("no PAIRLUT line: {stderr}"));
+    line.split_whitespace()
+        .find_map(|field| field.strip_prefix("groups="))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no group count: {line}"))
 }
 
-/// `tblastx` of the inputs at `threads` with `env`: the report, the sides of `SWITCH` recorded and
-/// the worker log, which goes with the result: the caller drops it after its assertions, and it is
-/// kept when the test panics. `LOSAT_BLASTX_WORKER_LOG` names a file of its own: a binary built
+/// `tblastx` of the inputs at `threads` with `env`: the report, the context groups built
+/// (from a second run with `LOSAT_X_STATS`, whose units run with a probe and must give the same
+/// report) and the worker logs, which go with the result: the caller drops them after its assertions, and
+/// they are kept when the test panics. `LOSAT_BLASTX_WORKER_LOG` names a file of its own: a binary built
 /// with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file
 /// name as soon as a search has more than one thread, and it selects nothing.
 fn tblastx(
@@ -102,9 +99,24 @@ fn tblastx(
     threads: u32,
     env: &[(&str, &str)],
     args: &[&str],
-) -> (Vec<u8>, (bool, bool), TempPath) {
-    let dir = TempPath::keep_on_failure(temp_path("reach"));
-    std::fs::create_dir_all(&dir).unwrap();
+) -> (Vec<u8>, usize, [TempPath; 2]) {
+    let (report, _, log) = run(inputs, threads, env, args);
+    let stats: Vec<_> = [env, &[("LOSAT_X_STATS", "1")]].concat();
+    let (probed, stderr, stats_log) = run(inputs, threads, &stats, args);
+    assert_eq!(
+        probed, report,
+        "{env:?} threads {threads}: with LOSAT_X_STATS"
+    );
+    (report, groups_built(&stderr), [log, stats_log])
+}
+
+/// One run of `tblastx`: standard output, standard error and the worker log.
+fn run(
+    inputs: &Inputs,
+    threads: u32,
+    env: &[(&str, &str)],
+    args: &[&str],
+) -> (Vec<u8>, String, TempPath) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -120,7 +132,6 @@ fn tblastx(
     let log = TempPath::keep_on_failure(temp_path("worker.log"));
     let output = command
         .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .env("LOSAT_X_REACH", &dir)
         .envs(env.iter().copied())
         .arg("tblastx")
         .arg("-query")
@@ -132,50 +143,44 @@ fn tblastx(
         .args(args)
         .output()
         .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
         output.status.success(),
         "{env:?} threads {threads}: {stderr}"
     );
-    let sides = reached(&dir);
-    (output.stdout, sides, log)
+    (output.stdout, stderr, log)
 }
 
-/// A batch of 12 kb takes fewer groups at one and four threads, with the report of `=0`; with
+/// A batch of 12 kb takes one group at one thread and two at four, with the report of `=0`; with
 /// another matrix too (its tables and walks are per group).
 #[test]
 fn one_group_gives_the_report_of_the_six() {
     let inputs = Inputs::new(12_000, 12_000);
     for args in [&[][..], &["-matrix", "BLOSUM45"][..]] {
-        let (expected, sides, _log) = tblastx(&inputs, 1, &[OFF], args);
+        let (expected, groups, _log) = tblastx(&inputs, 1, &[OFF], args);
         assert!(!expected.is_empty(), "no hits");
-        assert_eq!(sides, (false, false), "=0 records nothing");
-        let (report, sides, _log) = tblastx(&inputs, 1, &[], args);
-        assert_eq!(report, expected, "{args:?}: one group");
-        assert_eq!(
-            sides,
-            (true, false),
-            "{args:?}: the side that one thread took"
-        );
-        let (report, sides, _log) = tblastx(&inputs, 4, &[], args);
-        assert_eq!(report, expected, "{args:?}: four threads");
-        assert_eq!(
-            sides,
-            (true, false),
-            "{args:?}: the side that four threads took"
-        );
+        assert_eq!(groups, 6, "{args:?}: =0 takes six groups");
+        for (threads, wanted) in [(1, 1), (4, 2)] {
+            let (report, groups, _log) = tblastx(&inputs, threads, &[], args);
+            assert_eq!(report, expected, "{args:?}: {threads} threads");
+            assert_eq!(groups, wanted, "{args:?}: {threads} threads");
+        }
     }
 }
 
-/// A batch above 2^17 letters (a query of 70 kb) keeps its groups at one thread.
+/// Longer batches take more groups at one thread: two for a query of 40 kb (80,000 letters), four
+/// for 70 kb (140,000).
 #[test]
-fn a_longer_batch_keeps_its_groups() {
-    let inputs = Inputs::new(70_000, 6_000);
-    let (expected, _, _log) = tblastx(&inputs, 1, &[OFF], &[]);
-    assert!(!expected.is_empty(), "no hits");
-    let (report, sides, _log) = tblastx(&inputs, 1, &[], &[]);
-    assert_eq!(report, expected);
-    assert_eq!(sides, (false, true), "the side that a long batch took");
+fn a_longer_batch_takes_more_groups() {
+    for (query_bases, wanted) in [(40_000, 2), (70_000, 4)] {
+        let inputs = Inputs::new(query_bases, 6_000);
+        let (expected, groups, _log) = tblastx(&inputs, 1, &[OFF], &[]);
+        assert!(!expected.is_empty(), "no hits");
+        assert_eq!(groups, 6, "=0 takes six groups");
+        let (report, groups, _log) = tblastx(&inputs, 1, &[], &[]);
+        assert_eq!(report, expected, "{query_bases} bases");
+        assert_eq!(groups, wanted, "{query_bases} bases");
+    }
 }
 
 /// Records of the first `total` bases of `name`, `pieces` of equal length, as FASTA text.
@@ -196,12 +201,12 @@ fn queries_against_subjects_give_the_same_report() {
     let inputs = Inputs::new(12_000, 6_000);
     std::fs::write(&inputs.query, pieces_of("AP027131.fasta", 12_000, 4)).unwrap();
     std::fs::write(&inputs.subject, pieces_of("AP027133.fasta", 12_000, 8)).unwrap();
-    let (expected, sides, _log) = tblastx(&inputs, 4, &[OFF], &[]);
+    let (expected, groups, _log) = tblastx(&inputs, 4, &[OFF], &[]);
     assert!(!expected.is_empty(), "no hits");
-    assert_eq!(sides, (false, false), "=0 records nothing");
-    let (report, sides, _log) = tblastx(&inputs, 4, &[], &[]);
+    assert_eq!(groups, 6, "=0 takes six groups");
+    let (report, groups, _log) = tblastx(&inputs, 4, &[], &[]);
     assert_eq!(report, expected, "four threads");
-    assert_eq!(sides, (true, false), "one group for the subjects");
+    assert_eq!(groups, 1, "one group for the subjects");
     let (report, _, _log) = tblastx(&inputs, 1, &[], &[]);
     assert_eq!(report, expected, "one thread");
     let mut mixed = bases("AP027133.fasta", 12_000);

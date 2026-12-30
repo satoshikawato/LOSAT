@@ -667,7 +667,9 @@ impl<M: TbxScore> XPairPar<M> {
                     // SAFETY: hits <= offset_array_size, and with `PF` the X_PREFETCH_AHEAD
                     // entries after them are in offset_pairs too (sized above); every cell is
                     // below width <= scratch.diag.len() as below; `fits` holds (the caller's
-                    // rule); every candidate's cell is a cell of this unit's table.
+                    // rule); every candidate's cell is a cell of this unit's table; with
+                    // `SENT`, `x_unit_sent` is asserted above, `h` has `x_unit_keys`' keys and
+                    // the hits are this scan's.
                     unsafe {
                         x_tbx_hitbf::x_hits_bf::<_, PF, STEP>(
                             diag_ptr,
@@ -730,7 +732,8 @@ impl<M: TbxScore> XPairPar<M> {
                     if B {
                         // SAFETY: the slice's entries lie between the group's q_min and q_max
                         // and subject_offset - bias < s_len, so diag_coord < width <=
-                        // scratch.diag.len(); every candidate's cell is such a cell.
+                        // scratch.diag.len(); every candidate's cell is such a cell; `SENT`: as
+                        // at the branch-free loop's call above.
                         unsafe {
                             x_tbx_extbatch::x_hit_batched::<S, _, SENT>(
                                 diag_ptr,
@@ -758,7 +761,9 @@ impl<M: TbxScore> XPairPar<M> {
             }
         }
         if B && b.pending() > 0 {
-            // SAFETY: the candidates' cells are cells of this unit's table.
+            // SAFETY: the candidates' cells are cells of this unit's table; with `SENT`,
+            // `x_unit_sent` is asserted above, `h` has `x_unit_keys`' keys and the candidates are
+            // hits of this scan.
             unsafe {
                 x_tbx_extbatch::flush::<S, _, SENT>(
                     &mut b,

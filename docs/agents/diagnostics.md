@@ -8243,12 +8243,17 @@ Scheduling (each value computed by one thread with the original function; order 
   MelaMJNV x PemoMJNVA 8 threads x0.889 (6/6), x0.977 (4/6); serial reactor x0.846 (6/6), x0.957 (6/6);
   every report identical. (The method's noise: the same unchanged code read x0.92-1.02.)
 - `LOSAT_X_TBXFEWGROUPS=1` (TBLASTX, speed and memory; in the strict set from the pull request that added it,
-  2026-10-31; `=0` turns it off) the unit path takes as few context groups as the pool can use: each group
-  scans every subject frame and has its own tables, and the groups serve only parallelism. A batch wants enough
-  groups for two units per thread on the longest subject's share of the bases (`x_groups_wanted`: one at up
-  to 3 threads, three at 8 threads on one subject, one with subjects enough), and takes them where it extends over at most
-  2^17 letters (`X_FEW_GROUPS_LETTERS`); a longer batch keeps its six groups (its diagonal tables would outgrow the
-  cache: 100-300 kb queries x1.03-1.05 in one or three groups). A group boundary only decides where the concatenated query is cut, so reports do
+  2026-10-31; `=0` turns it off: six groups) the unit path takes as few context groups as the pool can use and the
+  caches allow: each group scans every subject frame and has its own tables, whose diagonal table is as wide as the
+  group. A batch takes the larger of two numbers, at most six: the groups for two units per thread on the longest
+  subject's share of the bases (`x_groups_wanted`: one at up to 3 threads, three at 8 threads on one subject, one
+  with subjects enough) and the groups its letters ask for (`x_groups_for_letters`: one up to 75,000 letters, a
+  query of 37 kb, then one more for each further 28,000 begun). Until the fold into this one form a batch took the
+  pool's number up to 2^17 letters and six groups above. Measured 2026-12-30 with the number forced to 1 to 6 (one
+  binary, dev 119fd49167, 7 rounds, medians of the per-round ratios of the cycles, dev against itself
+  0.995-1.002, reports identical): 28-130 kb queries, 35 rows at one thread and 10 at eight, x0.957-1.003 with this
+  formula (38-90 kb x0.957-1.001; more scans, so x1.017-1.045 of the instructions at 38-60 kb and one thread, and
+  fewer cache misses). A group boundary only decides where the concatenated query is cut, so reports do
   not change. A group build's blocks of 64 KiB or more took the capacity glibc maps (`x_group_capacity`, until pull
   request #2039; since then a batch's group tables are carved from its regions, `utils/x_regions.rs`): batches are
   built on the pool's threads, and those blocks held the arenas' high water.

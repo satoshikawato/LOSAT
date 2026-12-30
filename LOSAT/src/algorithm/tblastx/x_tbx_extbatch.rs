@@ -685,7 +685,8 @@ impl<M: TbxScore> XPairPar<M> {
             // outcomes taken without a branch (x_tbx_hitbf.rs).
             if BF {
                 // SAFETY: as in `scan_unit_hits`; every candidate's cell is a cell of this
-                // unit's table.
+                // unit's table; with `SENT`, `x_unit_sent` is asserted above, `h` has
+                // `x_unit_keys`' keys and the hits are this scan's.
                 unsafe {
                     x_tbx_hitbf::x_hits_bf::<C, PF, STEP>(
                         diag_ptr,
@@ -730,7 +731,8 @@ impl<M: TbxScore> XPairPar<M> {
                 let diag_coord = cells.cell(query_offset, subject_offset);
                 debug_assert!(diag_coord < width, "unit diagonal outside its table");
                 // SAFETY: diag_coord < width <= scratch.diag.len() (as in `scan_unit`), and
-                // every candidate's cell is such a cell of this unit.
+                // every candidate's cell is such a cell of this unit; `SENT`: as at the
+                // branch-free loop's call above.
                 unsafe {
                     x_hit_batched::<S, _, SENT>(
                         diag_ptr,
@@ -745,7 +747,9 @@ impl<M: TbxScore> XPairPar<M> {
             }
         }
         if b.n > 0 {
-            // SAFETY: the candidates' cells are cells of this unit's table.
+            // SAFETY: the candidates' cells are cells of this unit's table; with `SENT`,
+            // `x_unit_sent` is asserted above, `h` has `x_unit_keys`' keys and the candidates are
+            // hits of this scan.
             unsafe { flush::<S, _, SENT>(&mut b, scratch.diag.as_mut_ptr(), &h, init_hsps) };
         }
         (b.cands, b.early)

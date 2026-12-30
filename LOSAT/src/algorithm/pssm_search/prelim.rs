@@ -19,12 +19,17 @@ use super::gapalign::{
 use super::rows::PssmRows;
 use super::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
 use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
+use crate::algorithm::blastp::blast_engine::x_soft_subject::{
+    x_for_each_hit, x_scan_two_hit_ranges,
+};
+use crate::algorithm::blastp::blast_engine::BlastpRuntimeLookup;
 use crate::algorithm::blastp::extension::BlastpUngappedData;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::{
     link_hsp_list, reap_hsplist_by_evalue, update_best_evalue, BlastpHspList,
 };
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::common::diag_entry::{DiagRing, DiagTable};
 use crate::algorithm::tblastx::blast_aascan::{
     s_blast_aa_scan_subject_one_range, BlastOffsetPair as OffsetPair,
 };
@@ -75,6 +80,10 @@ pub(crate) struct PssmPrelim<'a, R: PssmRows> {
     /// `-subject_besthit`: the subject's list is filtered after its sort by score.
     pub(crate) subject_besthit: bool,
 }
+
+/// The scan ranges of a `-subject` with lower-case letters under `-lcase_masking`, and the search's
+/// lookup table as blastp's scan over ranges reads it (its table is `PssmPrelim::lookup`).
+pub(crate) type SoftScan<'a> = (&'a BlastpRuntimeLookup, &'a [(i32, i32)]);
 
 /// The memory of one subject's preliminary search, kept from subject to subject as NCBI keeps
 /// its `BlastInitHitList`, offset pairs, interval tree and `BlastGapAlignStruct`.
@@ -221,7 +230,8 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
     /// `aa_len` of them), or `None` when it has none. `diag_array`, `diag_mask` and
     /// `diag_offset` are the diagonal table of the subjects searched before it, which the caller
     /// moves on after the subject (`BlastExtendWordExit`); `offset_pairs` is the scan's buffer
-    /// (`GetOffsetArraySize` pairs) of the one-hit search. `Err` where the subject's gapped
+    /// (`GetOffsetArraySize` pairs) of the one-hit search and of a scan over `scan_ranges` (`None`:
+    /// every word of the subject is scanned). `Err` where the subject's gapped
     /// stage meets a start that NCBI's search does not finish (`gapped_score`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn search_subject(
@@ -234,6 +244,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         s_idx: u32,
         aa_seq: &[u8],
         aa_len: usize,
+        scan_ranges: Option<SoftScan<'_>>,
     ) -> Result<Option<BlastpHspList<XPrelimHsp>>, WindowPastPssm> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:112-127
         let subject_sequence = &aa_seq[1..];
@@ -254,6 +265,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
             subject_sequence,
             subject_raw,
             aa_len,
+            scan_ranges,
         );
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:497,500
         if init_hsps.is_empty() {
@@ -339,6 +351,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         subject_sequence: &[u8],
         subject_raw: &[u8],
         aa_len: usize,
+        scan_ranges: Option<SoftScan<'_>>,
     ) {
         let rows = self.rows;
         let word_size = self.word_size;
@@ -381,6 +394,25 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
                     diag_entry.set_last_hit(subject_offset + diag_offset);
                 }
             };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-509
+            if let Some((lookup, ranges)) = scan_ranges {
+                x_scan_two_hit_ranges(
+                    lookup,
+                    subject_sequence,
+                    aa_len,
+                    ranges,
+                    offset_pairs,
+                    &mut DiagRing {
+                        entries: diag_array,
+                        mask: diag_mask,
+                    },
+                    diag_offset,
+                    self.window,
+                    word_size,
+                    candidate,
+                );
+                return;
+            }
             crate::algorithm::blastp::x_seed_fused::x_scan_two_hit(
                 self.lookup,
                 subject_sequence,
@@ -395,6 +427,44 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
             return;
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:681-802
+        let mut ring = DiagRing {
+            entries: diag_array,
+            mask: diag_mask,
+        };
+        let mut one_hit = |pair: OffsetPair| {
+            let query_offset = pair.q_off as i32;
+            let subject_offset = pair.s_off as i32;
+            let diag_entry = ring.one_hit_entry(query_offset, subject_offset);
+            let diff = subject_offset - (diag_entry.last_hit() - diag_offset);
+            if diff < 0 {
+                return;
+            }
+            let hit = pssm_extend_one_hit(
+                rows,
+                subject_raw,
+                subject_offset,
+                query_offset,
+                x_dropoff,
+                word_size,
+            );
+            if hit.ungapped_data.score >= cutoff {
+                save_init_hsp(init_hsps, hit.ungapped_data, query_offset, subject_offset);
+            }
+            diag_entry.set_last_hit(hit.s_last_off - (word_size - 1) + diag_offset);
+        };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:762-769
+        if let Some((lookup, ranges)) = scan_ranges {
+            x_for_each_hit(
+                lookup,
+                subject_sequence,
+                aa_len,
+                ranges,
+                offset_pairs,
+                false,
+                &mut |pair, _| one_hit(pair),
+            );
+            return;
+        }
         let array_size = offset_pairs.len() as i32;
         let mut scan_range = [0i32, 0, aa_len as i32 - word_size];
         while scan_range[1] <= scan_range[2] {
@@ -405,28 +475,9 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
                 array_size,
                 &mut scan_range,
             );
-            for pair in &offset_pairs[..hits as usize] {
-                let query_offset = pair.q_off as i32;
-                let subject_offset = pair.s_off as i32;
-                let diag_coord = ((subject_offset - query_offset) & diag_mask) as usize;
-                let diag_entry = &mut diag_array[diag_coord];
-                let diff = subject_offset - (diag_entry.last_hit() - diag_offset);
-                if diff < 0 {
-                    continue;
-                }
-                let hit = pssm_extend_one_hit(
-                    rows,
-                    subject_raw,
-                    subject_offset,
-                    query_offset,
-                    x_dropoff,
-                    word_size,
-                );
-                if hit.ungapped_data.score >= cutoff {
-                    save_init_hsp(init_hsps, hit.ungapped_data, query_offset, subject_offset);
-                }
-                diag_entry.set_last_hit(hit.s_last_off - (word_size - 1) + diag_offset);
-            }
+            offset_pairs[..hits as usize]
+                .iter()
+                .for_each(|&pair| one_hit(pair));
         }
     }
 

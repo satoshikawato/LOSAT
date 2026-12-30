@@ -212,6 +212,9 @@ pub(super) struct PssmPrelimRun<'a> {
     pub(super) diag_array_size: i32,
     pub(super) total_query_span: i32,
     pub(super) prelim_hitlist_size: usize,
+    /// The scan ranges of `-lcase_masking`'s subjects (`call_setup::scan_shape`), which blastp's
+    /// kernel reads too.
+    pub(super) soft_subjects: Option<&'a [Vec<(i32, i32)>]>,
 }
 
 /// What the statistics of one subject read in a PSSM search (`BLAST_OneSubjectUpdateParameters`,
@@ -482,6 +485,14 @@ pub(super) fn pssm_prelim(
                 &subject_prelim
             }
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:812-829
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-509
+        // The scan ranges are the subject's own, with a PSSM as with the matrix.
+        let scan_ranges = run
+            .soft_subjects
+            .and_then(|all| all.get(s_idx))
+            .filter(|ranges| !ranges.is_empty())
+            .map(|ranges| (lookup, ranges.as_slice()));
         let list = PSSM_SCRATCH.with(|own| {
             prelim.search_subject(
                 &mut own.borrow_mut(),
@@ -492,6 +503,7 @@ pub(super) fn pssm_prelim(
                 s_idx as u32,
                 subject.aa_seq,
                 subject.aa_len,
+                scan_ranges,
             )
         });
         if scratch.diag_offset >= i32::MAX / 4 {

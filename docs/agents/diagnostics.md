@@ -5330,7 +5330,9 @@ Scheduling (each value computed by one thread with the original function; order 
   Tests: `x_dc_emit_tests.rs` compares the block scan's seeds, in order, and a piece's stops with those of `=0`'s scan
   on chains and on CSR tables, for every template, one and both, words of 11 and 12 letters, masked queries and
   subjects, a query exactly as long as the template, strips of 0 to 200 words around one and two blocks, pieces of 1 to
-  1,000 seeds, and scan ranges that end past the subject's letters; `LOSAT/tests/blastn_dc_emit_hoist.rs` compares
+  1,000 seeds, strips that start and end at each place of a byte (inside one group too), a group's only word at each
+  place, and scan ranges that end past the subject's letters; `disc_lookup_tests.rs` compares the groups with the
+  scan's words for every template; `LOSAT/tests/blastn_dc_emit_hoist.rs` compares
   whole reports and `strips=` with `=0`'s on a CSR table and on chains of one and two templates at 1 and 4 threads.
   Evidence (2026-12-28 and 2026-12-29, workstation; every output equal between the arms, and NCBI's in the first two
   sets). 16 threads, node 1, medians of 5 rounds, the seed stage with the word-by-word scan against the blocks (NCBI
@@ -5341,7 +5343,15 @@ Scheduling (each value computed by one thread with the original function; order 
   the subject tasks of `LOSAT_X_BNDCONE` against dev `7109218365`, instructions, two rounds: tandem arrays of 3 Mb at 8
   threads x0.70 and x0.79, of 12 Mb x0.70, the 4,000 cDNAs at 4 threads x0.41, a synthetic `-db` of many sequences at
   4 threads x0.41.
-  The form before it, for the CSR alone (one loop per run of a word and per form of the context index):
+  The runs above are of the form that wrote every word to the buffer, with no test per group. It was slower than dev for
+  a few short queries, where nearly no word has its presence bit and the branch it removed was predicted. The groups
+  against that form and dev `17229522c7` (2026-12-30, one core of node 1, 1 thread, medians of 4 rounds, outputs equal),
+  D. melanogaster cDNAs against the zebrafish genome, cycles and instructions against dev (that form's in brackets):
+  1 cDNA x0.80 and x0.75 (x1.18, x1.22), 3 x0.80 and x0.75 (x1.11, x1.21), 10 x0.79 and x0.74 (x1.01, x1.16), 30 x0.76
+  and x0.71 (x0.78, x1.04), 1 with both templates x0.55 and x0.50 (x1.10, x1.10). At 16 threads, cycles against that
+  form, medians of 3 rounds: the 100 cDNAs x0.95, with both templates x0.84, the 2,000 mouse cDNAs x0.98, the 4,000
+  zebrafish cDNAs x0.99, the zebrafish cDNAs x1.00.
+  The form before both, for the CSR alone (one loop per run of a word and per form of the context index):
   Evidence (2026-11-26, workstation node 1, 16 cores, memory bound to the node; dev `f4a7370af` including
   `LOSAT_X_DCFOLDREG`, its merge default ON, and `=0` in one lease, rotated, matched binary/output path lengths,
   medians; reports byte-identical across all arms and rounds): dc-megablast of 31,168 D. melanogaster cDNAs

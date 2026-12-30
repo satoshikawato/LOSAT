@@ -5,9 +5,9 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596
 //! The vector loop and the word loop give the frames of `x_generate_frames` (the unit test
 //! `x_packed_frames_read_from_the_bytes_are_the_frames_of_the_codes`), so the report does not
-//! depend on the switch. It is on by default and off with `LOSAT_X_TBNXLATESIMD=0`;
-//! it acts on packed subjects (`LOSAT_X_TBNSTORE`, here `-subject`) and only where the CPU has
-//! AVX2. Where the AVX2 loop does not run, `LOSAT_X_TBNXLATE128` reads 16 codons at a time with
+//! depend on the switch. It is on by default and off, with either vector loop, with
+//! `LOSAT_X_TBNXLATESIMD=0`; it acts on packed subjects (`LOSAT_X_TBNSTORE`, here `-subject`).
+//! Where the AVX2 loop does not run, `LOSAT_X_TBNXLATE128` reads 16 codons at a time with
 //! a 128-bit loop (wasm32 simd128, x86-64 SSSE3 and SSE4.1; on aarch64 64 at a time; `=2` takes it
 //! in place of AVX2, as the last test does). These tests compare the reports and read the
 //! `[X_STATS] TBNXLATESIMD codons_vector= codons_scalar=` line (`LOSAT_X_STATS=1`), which counts the codons of either

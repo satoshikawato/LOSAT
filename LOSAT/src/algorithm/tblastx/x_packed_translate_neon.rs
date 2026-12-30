@@ -37,7 +37,8 @@ unsafe fn groups<const PLUS: bool, const MINUS: bool>(
     }
     // SAFETY (the block): step `s` reads `packed[phase + 48 * s ..+ 48]` and the 64-byte tables and
     // writes `plus[j ..+ 64]` and `minus[codons - j - 64 ..+ 64]` for `j = phase + 64 * s` (`j + 64
-    // <= codons`, their length). NEON is a baseline feature of the target.
+    // <= codons`, their length). The codons `0..phase` are written after a step, so `phase < codons`,
+    // at `plus[j]` and `minus[codons - 1 - j]`. NEON is a baseline feature of the target.
     unsafe {
         let forward = vld1q_u8_x4(tables.forward.as_ptr());
         let reverse = vld1q_u8_x4(tables.reverse.as_ptr());

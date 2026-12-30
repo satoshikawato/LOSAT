@@ -66,6 +66,8 @@ not-a-site	BatchQueries::with_records	a builder attaching batch records for foun
 not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	ScopeIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	QueryIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
+not-a-site	QueryScope::add_own	a builder: it adds a counted record's ids to the reader's scope of BatchCount, as QueryScope::add does; asks nothing	feature/rg-xt-pp-names-core
+not-a-site	QueryScopes::end_reading	a builder's end: it frees the handles and the letters of the run's scope once every batch is added; asks nothing	feature/rg-xt-pp-names-core
 not-a-site	ScopeIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	ScopeIndex::insert	a builder of an index; std's name	-

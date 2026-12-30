@@ -12,7 +12,7 @@
 //!   the first row whose id matches its own and whose range meets it
 //!   (`report::query_anchored::fill_row_loc_list`, `fill_loc_list`).
 //! - The scope's finding: [`loaded_find`], [`ScopeIndex`] and the keys they index
-//!   ([`weak_keys`], [`kind_keys`], [`version_keys`], [`name_held_keys`], [`match_form`]; with
+//!   ([`weak_keys`], [`kind_keys`], [`version_keys`], [`name_held_keys`]; with
 //!   `defline_set::scope_keys`, an id's own key): the Bioseq that NCBI's scope finds for an id, by
 //!   the id itself or weakly.
 //!
@@ -897,33 +897,6 @@ pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
     version_keys(id).map(|(own_kind, other_kind)| if own { own_kind } else { other_kind })
 }
 
-// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
-// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67
-/// The bit of the form of a Seq-id among the Seq-ids that `CSeq_id::Match` takes for one though
-/// `defline_set::scope_keys` tells them apart (0 for any other Seq-id): for a text Seq-id with an
-/// accession, its accession with or without a version (`MATCH_FORMS_ACCESSION`); for a PDB Seq-id,
-/// its molecule with or without a `chain` and a `chain_id` (`MATCH_FORMS_PDB`). Two Seq-ids that
-/// `defline_set::compare` finds the same (`Sic::Yes`) with different `scope_keys` share the
-/// accession (`version_keys`) or the molecule and differ in the form: ids of one form match only
-/// where they are equal there (one accession with one version, one molecule with the same chains).
-pub(crate) fn match_form(id: &ParsedSeqId) -> u8 {
-    match id {
-        ParsedSeqId::Pdb(pdb) => {
-            1 << (2 + u8::from(pdb.chain.is_some()) + 2 * u8::from(pdb.chain_id.is_some()))
-        }
-        _ => id
-            .textseq()
-            .filter(|text| text.accession.is_some())
-            .map_or(0, |text| 1 << u8::from(text.version.is_some())),
-    }
-}
-
-/// The forms of `match_form` of a text Seq-id's accession.
-pub(crate) const MATCH_FORMS_ACCESSION: u8 = 0b11;
-
-/// The forms of `match_form` of a PDB Seq-id.
-pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
-
 /// What [`ScopeIndex`] finds for an id: one Bioseq (its number), or several, alike (NCBI takes
 /// the better weak match, `IsBetter`, else the later handle, or throws its conflict of TSEs:
 /// `blast_formatter`'s loaded database sequences and `-subject` Bioseqs take NCBI's choice among
@@ -1320,6 +1293,14 @@ impl ScopeIndex {
             return false;
         }
         name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|&key| self.holds(key)))
+    }
+
+    /// Whether a Bioseq in the scope has the accession of `id` with the other kind of version (with
+    /// or without one), whatever its name and type.
+    fn holds_other_version(&self, id: &ParsedSeqId) -> bool {
+        let other = (id.textseq()).map_or(0, |text| 1 << u8::from(text.version.is_none()));
+        self.version_kinds & other != 0
+            && version_key(id, false).is_some_and(|other| self.holds(other))
     }
 
     /// The first Bioseq with the own key `key` (`defline_set::scope_keys`), by which NCBI's reader
@@ -2827,6 +2808,12 @@ impl QueryIndex {
         self.shown.holds_other_name_kind(id)
     }
 
+    /// Whether a query has the accession of `id` with the other kind of version
+    /// ([`ScopeIndex::holds_other_version`]).
+    pub(crate) fn holds_other_version(&self, id: &ParsedSeqId) -> bool {
+        self.shown.holds_other_version(id)
+    }
+
     /// The first query with the own key `key` ([`ScopeIndex::first_holder`]).
     pub(crate) fn first_holder(&self, key: u64) -> Option<usize> {
         self.shown.first_holder(key)
@@ -3064,29 +3051,27 @@ impl QueryHandles {
     }
 
     /// Adds the id `id` of the record `record` (not below one added before), whose own keys `own`
-    /// the record `earlier` has first ([`QueryIndex::add_keys`]). Whether no earlier record has its
-    /// handle, though `earlier` has its own key.
+    /// the record `earlier` has first ([`QueryIndex::add_keys`]).
     pub(crate) fn add(
         &mut self,
         record: usize,
         id: &ParsedSeqId,
         own: &[u64],
         earlier: Option<usize>,
-    ) -> bool {
+    ) {
         let (Some(&own), Some(mark)) = (own.first(), handle_mark(id)) else {
-            return false;
+            return;
         };
         if let Some(holder) = earlier {
-            let other = self.first_marked(own, mark, holder).is_none();
-            if other {
+            if self.first_marked(own, mark, holder).is_none() {
                 self.others.insert((own, Some(mark)), record);
             }
-            return other;
+            return;
         }
         if self.kept == Some(record) {
             self.others.insert((own, None), record);
             self.others.insert((own, Some(mark)), record);
-            return false;
+            return;
         }
         self.kept = Some(record);
         let common = *self.common.get_or_insert(mark);
@@ -3099,7 +3084,6 @@ impl QueryHandles {
             self.marks.resize(record, common);
             self.marks.push(mark);
         }
-        false
     }
 }
 

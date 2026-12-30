@@ -2132,6 +2132,11 @@ Rebuilding less:
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
   sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures met a
   fence and were traced again, whole at that time), all equal to NCBI 2.17.0's bytes; the shadow found no difference.
+  `check_losat` searches `-subject` only, so it decodes nothing in ranges: a gate of the second trace needs `-db`
+  searches with `traced again` above 0. That of the second ranges (2026-12-30): 144 `-db` searches in the four tasks at 1
+  and 4 threads, with one and seven queries, on a database that NCBI fetches in parts and on one that it does not, at the
+  default minimum and pad, with `LOSAT_X_BNTBRANGEMIN=0`, and with `LOSAT_X_BNTBRANGEPAD=16` too; every sequence of the
+  last was traced again, none whole, all equal to NCBI 2.17.0's bytes.
   Measured on the workstation (v4-B session 14, `results/b16b/`; every output equal to NCBI 2.17.0's, the same with
   and without the switch). 1,500 D. melanogaster 2L cDNAs x the D. melanogaster genome `-db` (62 of its sequences of
   1 Mi bases or more traced by blastn, 1,236.6 M bases, 79.9 M of them in ranges; dc-megablast 10, 216.7 M, 5.0 M; no

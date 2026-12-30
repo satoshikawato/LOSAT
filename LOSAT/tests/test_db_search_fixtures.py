@@ -76,7 +76,7 @@ class NoCoreDumpTests(unittest.TestCase):
 @unittest.skipUnless(os.name == "posix", "the device rows run on Linux")
 class LimitedRunRecordTests(unittest.TestCase):
     """The size limit of an `fsize=N` run holds for every file of the process: the switch record is off, and the
-    worker probe of an `--all-features` binary, which panics without its variable, writes to the null device."""
+    worker probe of an `--all-features` binary writes to the null device, so that no failed write adds a line."""
 
     def test_a_limited_run_writes_its_worker_log_to_the_null_device(self):
         shell = 'echo "$LOSAT_BLASTX_WORKER_LOG|${LOSAT_X_REACH-unset}"'

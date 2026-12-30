@@ -353,7 +353,7 @@ NCBI_ENV = ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "OLD_FSC", "BL2SEQ
 # The caller's LOSAT_* variables that every `clean_env` of the harnesses keeps: each names where LOSAT
 # writes a record, and changes no output. LOSAT_X_REACH (LOSAT/src/utils/xreach.rs): a directory, for the switch paths.
 # LOSAT_BLASTX_WORKER_LOG (LOSAT/src/utils/threading.rs, `probe_write`): a file, for the worker probe of a binary built
-# with `--all-features`, which panics (exit status 101) in a search that uses the probe where the variable is not set.
+# with `--all-features`, which is silent without the variable.
 RECORD_ENV = ("LOSAT_X_REACH", "LOSAT_BLASTX_WORKER_LOG")
 TIMEOUT = 600
 # The limit of one run under the command of `freeze --valgrind` (memcheck runs NCBI many times slower): the
@@ -1587,7 +1587,7 @@ def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
         limit = int(size) + growth
         # The limit holds for every file of the process: LOSAT_X_REACH's record (clean_env) would be cut too, and
         # LOSAT would say so on standard error, so a limited run records no switch paths. The worker
-        # probe's log goes to the null device, which has no limit: the probe panics without its variable.
+        # probe's log goes to the null device, which has no limit: a failed write of it adds a line on standard error.
         env = {k: os.devnull if k == "LOSAT_BLASTX_WORKER_LOG" else v
                for k, v in env.items() if k != "LOSAT_X_REACH"}
 

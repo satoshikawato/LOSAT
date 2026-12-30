@@ -2804,7 +2804,7 @@ pub(crate) fn repeat_counted_input(
 /// before its query too, which may repeat each other. NCBI BLAST+ 2.17.0 searches a query read
 /// within its earlier record's letters, and crashes (SIGSEGV) where one reads past their end
 /// (probe 4 of line RG-KB item 7d); with `-phi_pattern` it ends there with exit 3, or, where the
-/// earlier record has no letters, reports hits without the query's letters. That batch stays
+/// earlier record has no letters, searches the next query in the same batch. That batch stays
 /// refused.
 /// DELTABLAST goes on to its PSSM engine, which fails a batch at its first query read past its
 /// earlier record's end (`read_deltablast_query_batches`).

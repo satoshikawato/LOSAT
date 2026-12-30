@@ -5100,7 +5100,8 @@ for the stems `bp` (blastp), `bn` (blastn), `bx` (blastx), `tn` (tblastn), `tx` 
 - `gi_bp.faa`: `gi|125|gb|AAB00003.1|`, then `gb|AAB00003.1|` with more letters and other long titles: the message is of
   `AAB00003`, with the first 25 letters of that id and the earlier title (`db.w14.bp.gi.15`).
 - `none_bp.faa`: `>q1 a` and `>Q1 b`, both without letters, `>q2 c`: `Query= q1 a` with length 0 twice, then q2 with its
-  hits (`db.w14.bp.none.0`; `db.w14.ph.none.0`, psiblast with `-phi_pattern`, whose batch holds all three).
+  hits (`db.w14.bp.none.0`). psiblast with `-phi_pattern` takes all three in one batch and writes one report, of `q1 a`
+  with length 0 and the hit of q2 (`db.w14.ph.none.0`).
 - `past_bp.faa`: `>q1 a` of 80 letters, `>Q1 b` of 30, `>q2 c`; `-query_loc 31-60` starts one letter past the end of the
   second, which has no letters then (`db.w14.bp.past.0`).
 - `later_bp.faa`: the query without letters is in a later batch than `q1` (`-subject`, `BATCH_SIZE=60`,

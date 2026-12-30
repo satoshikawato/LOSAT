@@ -1344,9 +1344,13 @@ fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
 // "reviewed"), `tr||NAMEA` ("unreviewed") and `gb||NAMEA` (no release) are three handles (probe of
 // line RG-X item X7-1w, relations R4nrel and R4ngb: NCBI BLAST+ 2.17.0 writes the database
 // sequence's own record for each).
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2743-2766, 3074-3146
+// A patent's `number` and `app-number` are two handles that do not match, as are the two forms of a
+// general tag below 0 (`id -5` and `str "-5"`; probes `pt1`, `pt3`, `gn5`, `gn6`), so these ids are
+// their handles too.
 /// Adds to `keys` the keys of `id` as NCBI's scope finds a sequence by it: two ids that the scope
-/// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart, and
-/// a name alone keeps its alternative, version and release.
+/// finds as one share a key. Other than `match_keys`, a version, a PDB chain and a patent's kind of
+/// number tell ids apart, and a name alone keeps its alternative, version and release.
 pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
     scope_keys_with(id, |key| keys.push(key));
 }
@@ -1360,8 +1364,17 @@ pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
         parts.hash(&mut hasher);
         emit(hasher.finish());
     };
-    if let ParsedSeqId::Pdb(_) = id {
-        crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"pdb", handle]));
+    let by_handle = match id {
+        ParsedSeqId::Pdb(_) => Some(b"pdb".as_slice()),
+        ParsedSeqId::Patent(_) => Some(b"patent".as_slice()),
+        ParsedSeqId::General(Dbtag {
+            tag: ObjectId::Id(number),
+            ..
+        }) if *number < 0 => Some(b"general".as_slice()),
+        _ => None,
+    };
+    if let Some(kind) = by_handle {
+        crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[kind, handle]));
     } else if let Some(text) = id.textseq() {
         let version = text.version.map(i32::to_le_bytes);
         let version: &[u8] = version.as_ref().map_or(&[], |bytes| bytes);

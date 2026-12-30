@@ -87,12 +87,6 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
     // The chains of one PDB molecule are apart.
     assert!(!meet(&[CHAIN_A, CHAIN_B, REF]));
     assert!(meet(&[CHAIN_A, CHAIN_B, CHAIN_B]));
-    // A release date makes another handle, but not another match.
-    assert!(meet(&[
-        CHAIN_A,
-        REF,
-        "pdb { mol \"1ABC\", chain 65, rel str \"y\" }"
-    ]));
     // NCBI has one handle for a molecule in either case.
     assert!(meet(&[CHAIN_A, CHAIN_B, "pdb { mol \"1abc\", chain 65 }"]));
     // Equal Bioseqs are one.
@@ -112,7 +106,7 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
 }
 
 /// Ids of every kind of key, several of them alike in one part.
-const ANY_IDS: [&str; 27] = [
+const ANY_IDS: [&str; 30] = [
     "genbank { accession \"AB000001\" }",
     GB_1,
     NAMED,
@@ -140,6 +134,9 @@ const ANY_IDS: [&str; 27] = [
     CHAIN_B,
     "pdb { mol \"1abc\", chain 65 }",
     "pdb { mol \"1ABC\", chain-id \"A\" }",
+    "patent { seqid 1, cit { country \"us\", id app-number \"7\", doc-type \"A1\" } }",
+    "general { db \"DB\", tag id -5 }",
+    "general { db \"DB\", tag str \"-5\" }",
 ];
 
 // Line RG-F3 item WKF-L3: whatever keys the index has for the Bioseqs, those that one id can find
@@ -319,7 +316,7 @@ fn lookups_find_the_same_in_a_scope_of_the_members() {
         state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         (state >> 16) as usize % end
     };
-    let (mut fewer, mut several) = (0, 0);
+    let (mut fewer, mut several, mut differ) = (0, 0, Vec::new());
     for _ in 0..3000 {
         let mut texts = |count: usize, most: usize| -> Vec<String> {
             let mut one = || {
@@ -331,8 +328,8 @@ fn lookups_find_the_same_in_a_scope_of_the_members() {
         let (held, asked) = (texts(6, 2), texts(3, 1));
         let of =
             |texts: &[String]| bioseq_set(&texts.iter().map(String::as_str).collect::<Vec<_>>());
-        let (held, asked) = (of(&held), of(&asked));
-        let (subjects, asked) = (bioseqs(&held), bioseqs(&asked));
+        let (set, asked) = (of(&held), of(&asked));
+        let (subjects, asked) = (bioseqs(&set), bioseqs(&asked));
         let asked: Vec<&ParsedSeqId> = asked.iter().flat_map(|bioseq| bioseq.ids()).collect();
         let index = scope_index(&subjects);
         let reached = reached_subjects(&[], (&subjects, &index), asked.iter().copied());
@@ -373,8 +370,15 @@ fn lookups_find_the_same_in_a_scope_of_the_members() {
         };
         let of_all = finds(all(&subjects));
         several += usize::from(of_all.0.contains(&Some(Some(Finds::Several))));
-        assert_eq!(finds(met), of_all, "{asked:?}");
+        let of_met = finds(met.clone());
+        if of_met != of_all {
+            differ.push(format!(
+                "{asked:?}\n  of {held:?}\n  met {met:?}: {of_met:?}\n  all: {of_all:?}"
+            ));
+        }
     }
+    let shown = differ[..differ.len().min(12)].join("\n");
+    assert!(differ.is_empty(), "{}:\n{shown}", differ.len());
     assert!(fewer > 300 && several > 10, "{fewer} {several}");
 }
 
@@ -435,16 +439,38 @@ fn a_pick_that_no_row_shows_is_any_holder() {
 }
 
 // Review 7 of #2507 (NCBI BLAST+ 2.17.0, 2026-12-30): `number` and `app-number` of one patent are two
-// handles that do not match, but one key of the report's index, whose find is then no find.
+// handles that do not match, nor do the forms of a general tag below 0; those of 5 do.
 #[test]
-fn a_bioseq_of_the_scope_is_none_of_the_others() {
-    let set = bioseq_set(&[GB_1, REF, GB_2]);
-    let subjects = bioseqs(&set);
-    let scope = SubjectScope::new(&subjects, vec![0, 2], true, None);
-    assert_eq!(scope.of_others(Some(Finds::One(2))), None);
-    assert_eq!(scope.of_others(Some(Finds::One(1))), Some(Finds::One(1)));
-    assert_eq!(scope.of_others(Some(Finds::Several)), Some(Finds::Several));
-    assert_eq!(scope.of_others(None), None);
+fn a_patent_number_does_not_find_the_application_number() {
+    let general = |tag: &str| format!("general {{ db \"DB\", tag {tag} }}");
+    let [five, five_text, below, below_text] =
+        ["id 5", "str \"5\"", "id -5", "str \"-5\""].map(general);
+    for (held, asked, found) in [
+        (ANY_IDS[21], ANY_IDS[22], None),
+        (ANY_IDS[22], ANY_IDS[21], None),
+        (ANY_IDS[22], ANY_IDS[22], Some(Finds::One(1))),
+        (&below, &below_text, None),
+        (&below_text, &below, None),
+        (&five, &five_text, Some(Finds::One(1))),
+        (&five_text, &five, Some(Finds::One(1))),
+    ] {
+        let set = bioseq_set(&[REF, held, asked]);
+        let [other, held, asked] = bioseqs(&set)[..] else {
+            panic!("three Bioseqs");
+        };
+        let (subjects, asked) = ([other, held], asked.ids().next().expect("an id"));
+        let index = scope_index(&subjects);
+        assert_eq!(
+            found_alone(&index, &subjects, asked, NameBlockers::Unknown),
+            found
+        );
+        let scope = SubjectScope::new(&subjects, vec![0, 1], true, None);
+        assert_eq!(scope.finds(&subjects, asked), found);
+        assert_eq!(
+            scope.matches(asked, held.ids().next().expect("an id")),
+            found.is_some()
+        );
+    }
 }
 
 // Archive `p1b` of review 2 of #2507 (NCBI BLAST+ 2.17.0, 2026-12-29): the prefetch's pick among

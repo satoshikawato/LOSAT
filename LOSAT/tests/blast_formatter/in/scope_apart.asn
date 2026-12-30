@@ -521,7 +521,6 @@ SGAEKAVQVKVK"
     }
   }
 }
-
 Blast4-archive ::= {
   request {
     ident "2.17.0+",

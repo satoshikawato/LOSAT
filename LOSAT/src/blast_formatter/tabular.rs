@@ -1755,9 +1755,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
-        scope.finds(self.subjects, id).or_else(|| {
-            scope.of_others(found_alone(&self.subject_ids, self.subjects, id, blockers))
-        })
+        (scope.finds(self.subjects, id))
+            .or_else(|| found_alone(&self.subject_ids, self.subjects, id, blockers))
     }
 
     /// The Bioseq that a title of `-outfmt 0` to `4` bound the Seq-id `id` to before any lookup of

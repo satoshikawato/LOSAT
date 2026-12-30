@@ -22,7 +22,7 @@ use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{iter_set, ListReads, ReadAlign};
 use crate::report::tabular::{TabularField, TabularSpec};
 use crate::report::tabular_seqalign::{query_coverage_catches, reads_letters, row_scores};
-use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
+use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::id_scope::Finds;
 use crate::seqid::mask_handle::{
     accession_packs, handle_tree, mask_info_key, pdb_stored, pdb_str_key, textseq_packs,
@@ -30,7 +30,8 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::PdbSeqId;
 use crate::seqid::relation::{
-    weak_match_holds_with, AddedHandles, NameBlockers, RecordPlaces, ScopeIndex,
+    other_form_holds, weak_match_holds_with, AddedHandles, NameBlockers, OwnKeys, RecordPlaces,
+    ScopeIndex,
 };
 use crate::seqid::ParsedSeqId;
 use crate::writedb::asn_defline::TitleAsks;
@@ -43,7 +44,8 @@ use crate::writedb::asn_defline::TitleAsks;
 /// do not tell (`ScopeIndex::names_of_several_releases`). Any other lookup finds the one Bioseq
 /// that it can match, whatever was found before. `index` is the report's index of these Bioseqs,
 /// which knows the few that have a key alike: each with the first that has it, so that two others
-/// of a key are both here by their pairs with that one. `reaches`: whether a lookup of the object
+/// of a key are both here by their pairs with that one. It does not know two PDB ids that NCBI keeps
+/// apart and matches, which [`pdb_keys_mix`] refuses before. `reaches`: whether a lookup of the object
 /// can find a Bioseq ([`reached_subjects`]), and so those that share an id with it.
 pub(super) fn ids_meet(
     subjects: &[Bioseq<'_>],
@@ -188,7 +190,7 @@ fn meeting_keys(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
             parts.for_each(|part| emit(key(0, part.to_ascii_uppercase())));
         }
         (None, ParsedSeqId::Pdb(pdb)) => emit(key(1, pdb_tree_key(pdb))),
-        _ => match_keys_hashed::<FxHasher>(id, emit),
+        _ => OwnKeys::of(id).keys().iter().for_each(|&key| emit(key)),
     }
 }
 
@@ -210,7 +212,8 @@ enum Shared {
     Id,
 }
 
-/// What the ids of the Bioseqs `one` and `other` have alike, by the keys of `CSeq_id::Match`.
+/// What the ids of the Bioseqs `one` and `other` have alike, by which one id finds both in NCBI's
+/// scope.
 fn shared(one: Bioseq<'_>, other: Bioseq<'_>) -> Option<Shared> {
     let same = |a: &Option<Vec<u8>>, b: &Option<Vec<u8>>| match (a, b) {
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
@@ -222,13 +225,8 @@ fn shared(one: Bioseq<'_>, other: Bioseq<'_>) -> Option<Shared> {
         (None, None) => {
             let alike = match (a, b) {
                 (ParsedSeqId::Pdb(a), ParsedSeqId::Pdb(b)) => pdb_tree_key(a) == pdb_tree_key(b),
-                _ => {
-                    let mut keys = Vec::new();
-                    match_keys_hashed::<FxHasher>(a, |key| keys.push(key));
-                    let mut alike = false;
-                    match_keys_hashed::<FxHasher>(b, |key| alike |= keys.contains(&key));
-                    alike
-                }
+                // The keys of the report's index.
+                _ => OwnKeys::of(a).keys() == OwnKeys::of(b).keys(),
             };
             alike.then_some(Shared::Id)
         }
@@ -723,8 +721,9 @@ impl SubjectScope {
         })
     }
 
-    /// Whether `id` finds a Bioseq by its id `held`: `CSeq_id::Match` is wider for a PDB id (a
-    /// `chain` matches any `chain-id`) and for a text one (a version matches none).
+    /// Whether `id` finds a Bioseq by its id `held`, one handle with it or one that it matches:
+    /// `CSeq_id::Match` is wider for a PDB id (a `chain` matches any `chain-id`), for a text one (a
+    /// version matches none) and for a general tag below 0.
     fn matches(&self, id: &ParsedSeqId, held: &ParsedSeqId) -> bool {
         FoundKey::of(id).is_some_and(|key| FoundKey::of(held) == Some(key))
             || match (id, held) {
@@ -732,7 +731,7 @@ impl SubjectScope {
                     pdb_tree_key(id) == pdb_tree_key(held)
                 }
                 _ if id.textseq().is_some() => weak_match_holds_with(id, held, self.blockers()),
-                _ => compare(id, held) == Sic::Yes,
+                _ => other_form_holds(id, held),
             }
     }
 
@@ -761,15 +760,6 @@ impl SubjectScope {
         } else {
             Some(Finds::Several)
         }
-    }
-
-    /// What `found`, the find of an id that finds none of the scope's Bioseqs, is of the others: the
-    /// report's index takes some ids for one that are two handles (`app-number` and `number` of a
-    /// patent), so it can give a Bioseq of the scope.
-    pub(super) fn of_others(&self, found: Option<Finds>) -> Option<Finds> {
-        found.filter(
-            |found| !matches!(found, Finds::One(at) if self.members.binary_search(at).is_ok()),
-        )
     }
 
     /// Whether `id` can find `bioseq`.
@@ -830,7 +820,7 @@ impl SubjectScope {
                     Read::Handle => self.finds_unbound(request.subjects, id),
                     Read::Prefetch | Read::Length(_) => self.finds_in(request.subjects, id, false),
                 }
-                .or_else(|| self.of_others((request.others_answer)(id, self.blockers())))?,
+                .or_else(|| (request.others_answer)(id, self.blockers()))?,
             )
         };
         if kept {

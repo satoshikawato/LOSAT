@@ -1463,13 +1463,12 @@ impl ScopeIndex {
     /// keeps the first added (`GetBestTSEs`, `IsBetter`), with no conflict. The own key of an id is
     /// its handle (`defline_set::scope_keys`) but for an id whose key also holds the ids of other
     /// handles: a text id with an accession (the accession with its version: with a name or
-    /// without, another release, `gb|` and `emb|` of an accession that does not pack), a local or
-    /// general tag of a number (`id 123` and `str "123"`) and a patent (its `number` and its
-    /// `app-number`). There one Bioseq of the key, with no other that a text id's weak keys find,
-    /// is the one NCBI finds by the handle or weakly, but for a patent, a general tag below 0 or a
-    /// tag string of a number outside int, whose forms NCBI does not link (`other_form`); `Several`
-    /// there and where the keys hold more, which [`AddedHandles::finds`] tells apart by the
-    /// Bioseqs' ids (the one that holds the id's own handle, or none).
+    /// without, another release, `gb|` and `emb|` of an accession that does not pack), and a local
+    /// or general tag of a number that has two forms (`id 123` and `str "123"`, [`other_form`]).
+    /// There one Bioseq of the key, with no other that a text id's weak keys find, is the one NCBI
+    /// finds by the handle or weakly; `Several` where the keys hold more, which
+    /// [`AddedHandles::finds`] tells apart by the Bioseqs' ids (the one that holds the id's own
+    /// handle, or none).
     /// The weak finds take the trees that `blockers`, the handles' unpacked accessions at the
     /// lookup, leave open (`weak_keys_with`).
     fn finds_first_added_own(
@@ -1486,10 +1485,7 @@ impl ScopeIndex {
             return self.found_weakly(id, blockers);
         };
         let merged = match id {
-            ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
-                object_id_number(tag).is_some()
-            }
-            ParsedSeqId::Patent(_) => true,
+            ParsedSeqId::Local(_) | ParsedSeqId::General(_) => other_form(id).is_some(),
             _ => id.textseq().is_some_and(|text| text.accession.is_some()),
         };
         if !merged {
@@ -1497,16 +1493,8 @@ impl ScopeIndex {
         }
         // `finds` by the own key: `Several` where the key holds more than `first`.
         match own.found() {
-            Some(Finds::One(_)) if id.textseq().is_none() => {
-                // One Bioseq of the key is the one NCBI finds only where `FindMatch` links the
-                // two forms (a local tag, a general tag of a number not below 0, each within
-                // int); else (a patent, a general tag below 0, a tag string of a number outside
-                // int) only one that holds the id's own handle is found.
-                Some(match other_form(id) {
-                    Some(_) => Finds::One(first),
-                    None => Finds::Several,
-                })
-            }
+            // `FindMatch` links the two forms.
+            Some(Finds::One(_)) if id.textseq().is_none() => Some(Finds::One(first)),
             Some(Finds::One(_)) => Some(match self.found_weakly(id, blockers) {
                 None => Finds::One(first),
                 Some(Finds::One(other)) if other == first => Finds::One(first),
@@ -1620,6 +1608,14 @@ fn with_other_form_handle<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Op
         ObjectTagRef::Id(number)
     };
     Some(with_object_handle_key(id, db, other, f))
+}
+
+/// Whether the handle of `held` is the one that NCBI's `FindMatch` adds to that of the local or
+/// general id `id` ([`other_form`]).
+pub(crate) fn other_form_holds(id: &ParsedSeqId, held: &ParsedSeqId) -> bool {
+    with_other_form_handle(id, |other| {
+        with_handle_key(held, |handle| handle == other) == Some(true)
+    }) == Some(true)
 }
 
 /// Whether the handle of `id` (`mask_handle_key`) is `handle`: the confirm of a handle key

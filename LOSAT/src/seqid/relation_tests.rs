@@ -570,10 +570,10 @@ fn a_handle_that_a_sure_one_is_better_than_never_ends_the_walk() {
 
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
 // `lc4`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 5 and 6, two runs equal): the own key of a local or
-// general tag of a number holds both its forms (`id 123`, `str "123"`), and a patent's its `number`
-// and its `app-number`, which are two handles to NCBI's scope: it finds the first Bioseq of the
-// id's own handle, else of a local or general tag's other form (`FindMatch`), else (a patent, a
-// general tag below 0) none.
+// general tag of a number holds both its forms (`id 123`, `str "123"`), which are two handles to
+// NCBI's scope, as are a patent's `number` and `app-number`: it finds the first Bioseq of the id's
+// own handle, else of a local or general tag's other form (`FindMatch`), else (a patent, a general
+// tag below 0) none.
 #[test]
 fn finds_first_added_tells_the_forms_of_a_tag_and_a_patent_apart() {
     let local = |tag: ObjectId| ParsedSeqId::Local(tag);
@@ -742,10 +742,7 @@ fn the_own_keys_looked_up_once_give_the_old_forms_answers() {
             return old_finds(index, sought);
         };
         let merged = match sought {
-            ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
-                object_id_number(tag).is_some()
-            }
-            ParsedSeqId::Patent(_) => true,
+            ParsedSeqId::Local(_) | ParsedSeqId::General(_) => other_form(sought).is_some(),
             _ => sought
                 .textseq()
                 .is_some_and(|text| text.accession.is_some()),
@@ -754,10 +751,7 @@ fn the_own_keys_looked_up_once_give_the_old_forms_answers() {
             return Some(Finds::One(first));
         }
         match old_finds(index, sought) {
-            Some(Finds::One(_)) if sought.textseq().is_none() => Some(match other_form(sought) {
-                Some(_) => Finds::One(first),
-                None => Finds::Several,
-            }),
+            Some(Finds::One(_)) if sought.textseq().is_none() => Some(Finds::One(first)),
             Some(Finds::One(_)) => {
                 let mut weak = Vec::new();
                 weak_keys(sought, &mut weak);

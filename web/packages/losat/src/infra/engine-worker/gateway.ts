@@ -54,6 +54,7 @@ import type { RunOutputSink } from '../../ports/run-output.js';
 import { engineBuildName, type EngineAssets } from '../reactor/assets.js';
 import type { EngineControl, ToolControl } from '../reactor/control.js';
 import { watchLife, webLocks, type LifeLocks } from '../worker-life.js';
+import { limitStart } from '../worker-start.js';
 import { inputPieces } from './input-pieces.js';
 import { InstanceUse } from './instance-use.js';
 import { loadInWorker } from './module-loader.js';
@@ -152,6 +153,8 @@ interface Generation {
    * start" while the worker said so only once it held its lock (line WQA's sweep, D2; its review, M1, 2026-11-19).
    */
   started: boolean;
+  /** Ends the limit of the worker's start (limitStart): called when the worker started or the generation ends. */
+  readonly inTime: () => void;
 }
 
 interface ActiveRun {
@@ -644,6 +647,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       life: new AbortController(),
       ended: false,
       started: false,
+      // A request for the script that gets no answer gives no error event.
+      inTime: limitStart(() => this.fail(generation, new UnavailableError(ENGINE_NOT_STARTED))),
     };
     const unread = () => this.fail(generation, new Error('The browser could not pass a message from the part of LOSAT that runs searches, which can happen when memory runs out'));
     worker.onmessage = (event: MessageEvent<EngineEvent | null>) => (isUnread(event.data) ? unread() : this.receive(generation, event.data));
@@ -703,6 +708,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     if (generation !== this.current) return;
     if (event.type === 'started') {
       generation.started = true;
+      generation.inTime();
       this.loadAhead();
       return;
     }
@@ -859,6 +865,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   private end(generation: Generation, how: RuntimeEnd): void {
     if (generation.ended) return;
     generation.ended = true;
+    generation.inTime();
     // The Gateway ends this worker itself: the release of its lock is no news.
     generation.life.abort();
     generation.worker.onmessage = null;

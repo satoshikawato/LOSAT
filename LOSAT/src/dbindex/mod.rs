@@ -124,7 +124,7 @@ pub(crate) const MAX_STRIDE: u64 = 1 << 15;
 /// The index volume `<dir>/<name>.00.idx` of the FASTA text `fasta`, made with `options` by
 /// LOSAT's writer (the tests of `volume` and `search`), and its directory, removed when the
 /// test drops it.
-#[cfg(test)]
+#[cfg(any(test, losat_fuzz))]
 pub(crate) fn test_volume(
     name: &str,
     fasta: &str,
@@ -156,7 +156,7 @@ pub(crate) fn test_volume(
 }
 
 /// Letters `A`, `C`, `G`, `T` from a fixed generator (the tests' sequences).
-#[cfg(test)]
+#[cfg(any(test, losat_fuzz))]
 pub(crate) fn test_letters(len: usize, seed: u64) -> String {
     let mut state = seed | 1;
     (0..len)
@@ -168,3 +168,8 @@ pub(crate) fn test_letters(len: usize, seed: u64) -> String {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod damaged_tests;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;

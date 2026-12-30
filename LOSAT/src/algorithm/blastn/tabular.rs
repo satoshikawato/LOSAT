@@ -13,8 +13,8 @@
 //! identities again (`report::tabular::TabularWriter::row`). BLASTN's formatter reads no other
 //! sequence data (`SetNoFetch` of true) and has no scoring matrix: positives are identities.
 
+use std::borrow::Cow;
 use std::io::Write;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
@@ -42,8 +42,8 @@ pub(crate) struct BlastnTabular<'a> {
     pub query_records: super::pairwise::QueryRecords<'a>,
     /// By query: the shown id (the default outfmt 6 query id), the title (outfmt 7's
     /// `# Query:` line) and the searched length.
-    pub query_ids: &'a [Arc<[u8]>],
-    pub query_titles: &'a [Arc<[u8]>],
+    pub query_ids: &'a [&'a [u8]],
+    pub query_titles: &'a [Cow<'a, [u8]>],
     pub searched_lengths: &'a [usize],
     /// The length of the `-query_loc` range as given (NCBI's `m_QueryRange`), `None` without it.
     pub range_length: Option<usize>,

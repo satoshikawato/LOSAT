@@ -216,13 +216,13 @@ test.describe('long words stay inside the page', () => {
       await expect(page.getByTestId('alignments-summary')).toContainText(id.slice(0, 30));
       await expectFits(page, '[data-testid="alignments-summary"]', `Alignments summary, ID of ${length}`);
       await expectFits(page, '[data-testid="section-alignments"] [data-testid="hsp-table"] h3', `HSP list heading, ID of ${length}`);
-      // The record's ends cut the flanks of its one hit, which is as long as the record.
+      // The first of its hits is as long as the record, whose ends cut its flanks.
       await page.getByTestId('alignments-download').click();
       const saved = page.waitForEvent('download');
       await page.getByTestId('alignments-download-flanking').click();
       await saved;
       await page.getByTestId('fasta-shorter').locator('summary').click();
-      await expect(page.getByTestId('fasta-clipped')).toContainText(id.slice(0, 30));
+      await expect(page.getByTestId('fasta-clipped').first()).toContainText(id.slice(0, 30));
       await expectFits(page, '[data-testid="fasta-shorter"], [data-testid="fasta-clipped"]', `the sequences shorter than asked, ID of ${length}`);
       await showDotPlot(page);
       const caption = '.plot-caption:has([data-testid="dotplot-title"])';

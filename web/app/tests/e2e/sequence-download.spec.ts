@@ -325,9 +325,10 @@ async function expectDatabaseFiles(
   file = await downloaded(page, 'subject-download', 'flanking', { left: String(flanks.left), right: String(flanks.right) });
   expect(file.name).toMatch(new RegExp(String.raw`${prefix}\.flanking\.fa$`));
   expect(file.text, `${db} flanking`).toBe(flanking.map((piece) => piece.text).join(''));
-  expect(cut, `${db}: a hit near an end of its sequence`).toBeGreaterThan(0);
+  // Each database but nucl_titles has a hit so near an end of its sequence that the end cuts a flank.
+  expect(cut > 0, `${db}: ${cut} hits near an end of their sequence`).toBe(db !== 'nucl_titles');
   await expect(page.getByTestId('fasta-shorter').locator('summary')).toHaveText(
-    `${cut} of ${hits.length} sequences shorter than asked, as the subject ends there`,
+    cut > 0 ? [`${cut} of ${hits.length} sequences shorter than asked, as the subject ends there`] : [],
   );
 
   // The band of the second subject (of BLASTN, its hit on the minus strand): its record and its interval alone.
@@ -926,7 +927,7 @@ test.describe('engine build', () => {
     }
   });
 
-  test("the band's Previous, Next and Download stay where they are when its list opens and while an item is pressed; a press of each item saves its file; the items are whole, on one line", async ({
+  test("the band's Previous, Next and Download stay where they are when its list opens and while an item is pressed; a press of each item saves its file; the items are whole, each on one line where the window is wide enough", async ({
     page,
   }) => {
     await sixteenSRun(page);
@@ -957,8 +958,8 @@ test.describe('engine build', () => {
       );
       expect(Math.abs(download!.y - next!.y), `Download on the row of Next ${when}`).toBeLessThanOrEqual(1);
     };
-    // 1280 px: the row beside "Subject N of M" has room to spare; 440 px: it is nearest to going under the words (at
-    // 420 px it does, closed); 390 px: the buttons are under the words.
+    // 1280 px: the row beside "Subject N of M" has room to spare; 440 px: it has little; 390 px: the buttons are under
+    // the words, and the last item, which is wider than the list there, takes two lines.
     for (const width of [1280, 440, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await page.getByTestId('alignments-download').scrollIntoViewIfNeeded();
@@ -973,16 +974,16 @@ test.describe('engine build', () => {
         await expect(menu).toBeVisible();
         await expectAt(closed, `with the list open at ${width} px`);
         await expectWithNext(`with the list open at ${width} px`);
-        // Each item's words whole and on one line (its text's line boxes), none past its box.
+        // The lines of each item's words (their boxes' tops), none past its box.
         const items = await menu.getByRole('button').evaluateAll((list) =>
           list.map((el) => {
             const text = document.createRange();
             text.selectNodeContents(el);
-            return { label: el.textContent, lines: text.getClientRects().length, inside: el.scrollWidth <= el.clientWidth };
+            return { label: el.textContent, lines: new Set([...text.getClientRects()].map((box) => Math.round(box.top))).size, inside: el.scrollWidth <= el.clientWidth };
           }),
         );
         expect(items.map(({ label, ...rest }) => ({ label: label?.trim(), ...rest })), `the items at ${width} px`).toEqual(
-          ITEMS.map((label) => ({ label, lines: 1, inside: true })),
+          ITEMS.map((label, i) => ({ label, lines: width === 390 && i === 2 ? 2 : 1, inside: true })),
         );
         await page.getByTestId(`alignments-download-${item}`).scrollIntoViewIfNeeded();
         const target = (await page.getByTestId(`alignments-download-${item}`).boundingBox())!;
@@ -1092,8 +1093,9 @@ test.describe('FakeEngine build', fakeEngineOnly("the FakeEngine's hits lie at k
     ]);
     await expect(band.getByTestId('fasta-shorter').locator('summary')).toHaveText('1 of 1 sequence shorter than asked, as the subject ends there');
     await waitStatus(page, 2, 'completed');
-    const words = await told(page);
-    expect(words.filter((text) => text.startsWith('Waiting for') || text.startsWith('Reading the seq'))).toEqual(['Waiting for run 2', 'Reading the sequences…']);
+    // Texts of one moment are told as one ("Run 2 completed. Reading the sequences…").
+    const words = (await told(page)).join(' ');
+    expect(words.match(/Waiting for run \d+|Reading the sequences…/g)).toEqual(['Waiting for run 2', 'Reading the sequences…']);
   });
 });
 

@@ -2128,13 +2128,19 @@ label.inline {
   color: var(--accent-hover);
 }
 
-/* The file with flanks (FastaDownload): the lengths under its button, in line with its words. */
+/* The file with flanks (FastaDownload): the lengths under its button, in line with its words. A box holds 7 digits, so
+   that both boxes and the unit are on one line in a window of 390 px. */
 .flank-boxes {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
   padding: 0 12px 6px;
+}
+
+.flank-boxes input {
+  box-sizing: border-box;
+  width: calc(7ch + 18px);
 }
 
 .download-flanks .error {
@@ -2610,27 +2616,21 @@ label.inline {
   gap: 6px 12px;
 }
 
-/* Previous, Next and "Download" on their row, and under it the open list of "Download" (FastaDownload `listIn`), as wide
-   as the row: the list is not in the row and gives the box no width of its own (contain), so the buttons stay where they
-   are when it opens and while one of its items is pressed. In the row, as before, the list widened the box by its own
-   width (a row that wraps is as wide as all its items and their gaps on one line; even a contained list added its gap
-   and borders), and again while an item was pressed (press-hold.ts keeps the pressed item at least as wide as it is):
-   the buttons, at the right of the band, went left by as much (240 px at 1280 px) and under "Subject N of M" where the
-   line had no room for the wider box. */
+/* Previous, Next and "Download" on their row. */
 .alignments-buttons {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.alignments-button-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.alignments-buttons > .download-list {
-  contain: inline-size;
+/* The open list of "Download" (FastaDownload `listIn`) has a line of the band to itself, as its margin and its width are
+   the band's width together: the buttons stay where they are when it opens and while one of its items is pressed
+   (press-hold.ts keeps the pressed item at least as wide as it is). It is under the buttons at the band's right, wide
+   enough for each item on one line, and as wide as the band where that is narrower. */
+.alignments-nav > .download-list {
+  box-sizing: border-box;
+  flex-basis: min(100%, 22em);
+  margin-left: max(0px, 100% - 22em);
 }
 
 pre.subject-heading {

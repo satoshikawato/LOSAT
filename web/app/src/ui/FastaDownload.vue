@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // NCBI's "Download" of hit sequences as FASTA: above the Descriptions for the marked subjects (SubjectTable) and in the
 // band of the shown subject in the Alignments (AlignmentsView). Its button opens the list of NCBI's files (FASTA_FILES)
-// and of the one with flanks (FLANKING_FILE), whose lengths stand beside it, and the file chosen is asked of fasta-files.ts, for every HSP of those subjects in the shown query and round (or in one
-// pattern occurrence of a PHI-BLAST round, whose table asks for its own). The parent shows the file's state
-// (FastaFileStatus, at the same `place`).
+// and of the one with flanks (FLANKING_FILE), whose lengths stand beside it, and the file chosen is asked of
+// fasta-files.ts, for every HSP of those subjects in the shown query and round (or in one pattern occurrence of a
+// PHI-BLAST round, whose table asks for its own). The parent shows the file's state (FastaFileStatus, at the same
+// `place`).
 import { computed, ref, useId, watch } from 'vue';
 import type { ResultsBrowser, ResultsState } from '../application/results';
 import type { ExtractionRegion } from '../domain/extraction';
@@ -26,9 +27,9 @@ const props = defineProps<{
   /** The button's test ID; the list's and its items' follow it. */
   testid: string;
   /**
-   * Where the open list goes, after what is there: AlignmentsView's box of its buttons, so that the list is under their
-   * row and not part of it (that row's width is its buttons', and the list takes it); none (undefined or null, as the
-   * box's template ref is before the box is in the page and after it left): the list follows the button.
+   * Where the open list goes, after what is there: AlignmentsView's band, so that the list is under the row of the
+   * buttons and not part of it; none (undefined or null, as the band's template ref is before the band is in the page and
+   * after it left): the list follows the button.
    */
   listIn?: HTMLElement | null | undefined;
 }>();
@@ -106,7 +107,6 @@ function choose(name: string, region: ExtractionRegion): void {
               <input
                 type="text"
                 inputmode="numeric"
-                size="7"
                 :value="texts[side.key]"
                 v-bind="flankMark(side.key)"
                 :data-testid="`${testid}-flank-${side.key}`"

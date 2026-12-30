@@ -1,5 +1,5 @@
 // The card of an input (SourceCard.vue): what it says of the records that runs take.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SequenceKind } from 'losat/domain';
 import type { DraftSource } from '../../src/application/draft';
 import { recordTableOf, type DatasetRecord } from '../../src/domain/dataset';
@@ -30,13 +30,6 @@ async function card(program: 'blastn' | 'blastp', kinds: readonly SequenceKind[]
 }
 
 describe('SourceCard', () => {
-  beforeEach(() => {
-    vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) });
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('sums the letters of the included records only', async () => {
     const kinds = ['nucleotide', 'nucleotide', 'nucleotide'] as const;
     expect(await card('blastn', kinds, [])).toContain('111 nt');

@@ -1222,3 +1222,91 @@ fn a_read_past_the_earlier_record_is_placed_about_identitys_reset_as_ncbi_sorts_
     assert_eq!(of(Some(SearchedWithInvalid), true), [read, reset, empty]);
     assert_eq!(of(None, true), [read, empty]);
 }
+
+// No NCBI counterpart: `replaced_o_message` first tests all letters for an O at once; its answer is
+// that of the list of the places alone, for every length around a vector's and every byte.
+#[test]
+fn the_o_message_is_that_of_the_places_of_the_o_letters() {
+    let of_places = |sequence: &[u8]| {
+        let positions: Vec<usize> = (0..sequence.len())
+            .filter(|&place| matches!(sequence[place], b'O' | b'o'))
+            .collect();
+        let list = residue_positions(&positions)?;
+        Some(format!(
+            "One or more O characters replaced by X for alignment score calculations at positions {list}"
+        ))
+    };
+    for length in 0..=70 {
+        let plain = vec![b'M'; length];
+        assert_eq!(replaced_o_message(&plain), None, "{length} letters");
+        for letter in [b'O', b'o'] {
+            for place in 0..length {
+                let mut one = plain.clone();
+                one[place] = letter;
+                let message = replaced_o_message(&one);
+                assert!(message.is_some(), "{length} letters, O at {place}");
+                assert_eq!(message, of_places(&one));
+            }
+            let mut ends = plain.clone();
+            if let [first, .., last] = &mut ends[..] {
+                (*first, *last) = (letter, letter);
+            }
+            assert_eq!(replaced_o_message(&ends), of_places(&ends), "{length}");
+            let all = vec![letter; length];
+            assert_eq!(replaced_o_message(&all), of_places(&all), "{length}");
+        }
+    }
+    for byte in 0..=u8::MAX {
+        assert_eq!(
+            replaced_o_message(&[byte]).is_some(),
+            matches!(byte, b'O' | b'o'),
+            "byte {byte}"
+        );
+    }
+}
+
+/// `KeptMessages`: a query's messages are replaced, or removed by none; those of the queries that
+/// are not reported are dropped; the observer gets each query's, an empty list for a query without
+/// messages, in the order and the words of the warning.
+#[test]
+fn the_kept_messages_are_handed_over_by_query() {
+    #[derive(Default)]
+    struct Told(Vec<(usize, Vec<String>)>);
+    impl crate::api::local_blast::FormatObserver for Told {
+        fn hsp_begin(&mut self, _: usize, _: usize) {}
+        fn hsp_end(&mut self, _: usize, _: usize) {}
+        fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
+            let texts = messages.into_iter().map(|message| message.text).collect();
+            self.0.push((q_idx, texts));
+        }
+    }
+    let texts = |texts: &[&str]| -> Vec<String> { texts.iter().map(|&t| t.to_owned()).collect() };
+    let mut kept = KeptMessages::default();
+    kept.set(0, texts(&[]));
+    kept.set(1, texts(&["b", "a", "b"]));
+    kept.set(4, texts(&["c"]));
+    kept.set(7, texts(&["d"]));
+    kept.set(9, texts(&["e"]));
+    // Again, for queries that repeat an earlier record's id: other messages, none, a first one.
+    kept.set(4, texts(&["f"]));
+    kept.set(7, texts(&[]));
+    kept.set(2, texts(&[EMPTY_DATABASE_MESSAGE, "g"]));
+    kept.set(3, texts(&[]));
+    assert_eq!(kept.get(1), texts(&["b", "a", "b"]));
+    assert_eq!(kept.get(4), texts(&["f"]));
+    assert!(kept.get(0).is_empty() && kept.get(7).is_empty() && kept.get(12).is_empty());
+    kept.truncate(9);
+    let mut told = Told::default();
+    kept.hand_over(6, &mut told);
+    let expected = [
+        (0, texts(&[])),
+        (1, texts(&["a", "b"])),
+        (2, texts(&["g", EMPTY_DATABASE_MESSAGE])),
+        (3, texts(&[])),
+        (4, texts(&["f"])),
+        (5, texts(&[])),
+    ];
+    assert_eq!(told.0, expected);
+    kept.truncate(4);
+    assert!(kept.get(4).is_empty() && !kept.get(2).is_empty());
+}

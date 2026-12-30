@@ -71,7 +71,7 @@
 //!    changes a value.
 //! 5. The final sorts and the replay then get the same list: `link_in_place` passes the result to
 //!    the `len <= 1` return and `replay_in_place`, as the reference body passes its list to its
-//!    own. The list's capacity differs from the reference's (`shrink_to_fit` here, an exact
+//!    own. The list's capacity differs from the reference's (`x_fit_list` here, an exact
 //!    `with_capacity` there); nothing reads a capacity.
 //!
 //! The kernels of different groups touch disjoint records and their own scratch, so the order in
@@ -446,8 +446,8 @@ fn link_groups_as(
     use_legacy: bool,
     fast_shadow: bool,
 ) -> (Vec<UngappedHit>, usize) {
-    // The list may arrive with spare capacity (it was grown by `extend`); give it back first, so
-    // the slices below and the replay at the end work on a list of exactly its length.
+    // The list may arrive with spare capacity (it was grown by `extend`): a short list gives it
+    // back here, a long one gets the capacity that keeps it mapped.
     x_fit_list(&mut hits);
     let total_hits = hits.len(); // Total HSP count (NCBI `hsp_list->hspcnt`)
     let starts = group_starts(&hits);

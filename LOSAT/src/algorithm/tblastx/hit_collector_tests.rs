@@ -229,6 +229,46 @@ fn filters_apply_as_in_final_hit_order() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1374-1381
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1437-1455
+// Lists of thousands of HSPs (the batch's vector is then a mapped one) against the standard
+// library's stable sorts, which the other tests' reference does not use: two queries' HSPs
+// interleaved, with many ties of score and e-value. `-max_hsps` cuts after the score sort.
+#[test]
+fn long_lists_have_the_order_of_stable_sorts() {
+    const N: usize = 12_000;
+    let hsps: Vec<TblastxHsp> = (0..N)
+        .map(|i| {
+            let mixed = i * 7919 % N;
+            let (score, e_value) = (50 + (mixed % 40) as i32, 1e-9 * (mixed % 7) as f64);
+            hsp((i % 2) as u32, 0, score, e_value, mixed % 90)
+        })
+        .collect();
+    for max_hsps in [0, 5_500] {
+        let mut want = Vec::new();
+        for q_idx in [0, 1] {
+            let mut list: Vec<TblastxHsp> = hsps
+                .iter()
+                .filter(|hsp| hsp.hit.q_idx == q_idx)
+                .cloned()
+                .collect();
+            list.sort_by(|a, b| crate::common::score_compare_hsps(&a.hit, &b.hit));
+            if max_hsps > 0 {
+                list.truncate(max_hsps);
+            }
+            list.sort_by(|a, b| crate::common::evalue_compare_hsps(&a.hit, &b.hit));
+            want.extend(list);
+        }
+        let mut collector =
+            HitCollector::with_options(500, 0, max_hsps, 0.0, Vec::new(), THRESHOLD);
+        collector.push(0, hsps.clone());
+        assert!(
+            key(&collector.finish()) == key(&want),
+            "-max_hsps {max_hsps}"
+        );
+    }
+}
+
 // `-culling_limit`: the batch's HSPs are culled at its end (`culled_hit_order`).
 #[test]
 fn culling_limit_culls_the_batch_at_its_end() {

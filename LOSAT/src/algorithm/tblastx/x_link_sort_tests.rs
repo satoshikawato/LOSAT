@@ -185,19 +185,15 @@ fn the_index_order_is_todays_at_any_number_of_threads() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:485-486
-// (S) of the module doc does not need the indices to start as `0..n`: the same equality from
-// a shuffled index vector, where the stable order is "comparator, then position in the
-// vector".
+// The indices need only ascend, not be `0..n`: the same equality from the indices of some of the
+// records.
 #[test]
-fn the_index_order_is_todays_from_any_starting_order() {
+fn the_index_order_is_todays_from_any_ascending_indices() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     for (name, compare) in COMPARATORS {
         for n in [50usize, 2500, 12_000] {
             let hits = random_hits(&mut rng, n, 6);
-            let mut start: Vec<usize> = (0..n).collect();
-            for index in (1..n).rev() {
-                start.swap(index, rng.below(index as u64 + 1) as usize);
-            }
+            let start: Vec<usize> = (0..n).filter(|_| rng.below(3) > 0).collect();
             let mut today = start.clone();
             sort_today(&mut today, &hits, compare);
             on_and_off_pools(|where_, _| {

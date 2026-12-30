@@ -35,8 +35,9 @@
 //! the sequence x_0 .. x_{n-1}. A sorted output never has x_j before x_i when x_i compares `Less`
 //! than x_j, and a stable sort keeps x_i before x_j when the two are `Equal` and i < j. So in the
 //! output x_i is before x_j exactly when x_i compares `Less` than x_j, or `Equal` with i < j. That
-//! fixes the relative order of every pair, hence the whole sequence. The two sorts used here are
-//! documented as stable:
+//! fixes the relative order of every pair, hence the whole sequence. `sort_ascending` takes the
+//! index as the last key, which makes that order the only sorted one, so its unstable sort gives
+//! it. The other sort used here and the reference of the tests are documented as stable:
 //!
 //! - `slice::sort_by` (Rust 1.92, alloc/src/slice.rs:136-144): "Sorts the slice in ascending
 //!   order with a comparison function, preserving initial order of equal elements. This sort is
@@ -143,7 +144,7 @@
 //! sorts are of about 34,400 indices, `sort` 0.004 s both ways, so the threshold is not clearly
 //! wrong; AP027131 x AP027133 (338,859 HSPs) `sort` 0.085 to 0.039 s, `final_sorts` 0.067 to
 //! 0.009 s, `reap` 0.073 to 0.045 s; at one thread `final_sorts` 0.060 to 0.035 s (one sort
-//! instead of two; the other sorts are today's statements there). What is left of `sort` and
+//! instead of two; the other sorts were today's statements there). What is left of `sort` and
 //! `reap` includes the move of the records, which stays on one thread.
 //!
 //! # Counters
@@ -254,7 +255,7 @@ fn pool_allowed(site: Site) -> bool {
 }
 
 // EXPERIMENT (LOSAT_X_TBXBOARD): a stable sort of `indices` by `compare` on the search's board
-// (tblastx/x_work_board.rs): equal chunks sorted by the stable `sort_by`, then rounds of two-way
+// (tblastx/x_work_board.rs): equal chunks sorted by `sort_ascending`, then rounds of two-way
 // merges that take the left element unless the right one is smaller. No NCBI counterpart: a stable
 // sort's result is the one order in which equal elements keep their input order, so this gives
 // `sort_today`'s order (and `par_sort_by`'s), element for element, however the chunks are cut and
@@ -289,7 +290,8 @@ fn x_board_sort<C>(
             // and `run_groups` returns after every index has run.
             let chunk =
                 unsafe { std::slice::from_raw_parts_mut((base as *mut usize).add(a), b - a) };
-            chunk.sort_by(|&lhs, &rhs| compare(&records[lhs], &records[rhs]));
+            // In place: a chunk of ascending indices ascends.
+            sort_ascending(chunk, records, compare);
         };
         board.run_groups(runs.len(), &sort_chunk);
     }
@@ -376,7 +378,8 @@ where
 // The same stable sort of the same indices with the same comparator: rayon's stable parallel sort
 // when the call may use the pool and the list is long, `sort_ascending` otherwise. For a total
 // preorder both return the one stable order (module doc, (S) and item 2).
-/// The index order of `sort_today`; `true` when the sort ran on the pool.
+/// The index order of `sort_today` for `indices`, which must ascend; `true` when the sort ran on
+/// the pool.
 fn sort_stable<C>(
     indices: &mut [usize],
     records: &[UngappedHit],
@@ -387,6 +390,7 @@ fn sort_stable<C>(
 where
     C: Fn(&UngappedHit, &UngappedHit) -> Ordering + Sync,
 {
+    debug_assert!(indices.is_sorted());
     // EXPERIMENT (LOSAT_X_TBXBOARD): a sort inside a board item stays on its thread.
     if crate::algorithm::tblastx::x_work_board::in_item() {
         sort_ascending(indices, records, compare);
@@ -426,7 +430,8 @@ where
 // pointer, it was an indirect call per comparison, which on wasm32 (LOSAT Web) is a `call_indirect`
 // around which V8 saves and reloads the sort's registers: the stable sort took 1.9-2.0 times the
 // cycles of the native one.
-/// Sorts `indices` into the order of today's `sort_by` with `compare` over `records`.
+/// Sorts `indices`, which must ascend, into the order of today's `sort_by` with `compare` over
+/// `records`.
 pub(super) fn sort_indices<C>(
     indices: &mut [usize],
     records: &[UngappedHit],
@@ -442,7 +447,7 @@ pub(super) fn sort_indices<C>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:990-994
 // The two final sorts of `x_hsp_inplace::replay_in_place_counted`: one stable sort with
 // `s_FwdCompareHSPsTransl`, ties by `s_RevCompareHSPsTransl` (module doc, item 1).
-/// Sorts `order` into the order of today's two final sorts over `records`.
+/// Sorts `order`, which must ascend, into the order of today's two final sorts over `records`.
 pub(super) fn final_sort(order: &mut [usize], records: &[UngappedHit], site: Site) {
     final_sort_as(
         order,

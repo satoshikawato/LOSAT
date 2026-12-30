@@ -36,7 +36,7 @@ use std::collections::BTreeMap;
 use crate::algorithm::blastn::hsp::{HitList, HitListEntry};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::blast_hits::trim_by_max_hsps;
-use crate::utils::x_mapped::{x_mapped_capacity, x_mapped_from};
+use crate::utils::x_mapped::x_mapped_capacity;
 use crate::utils::x_order::x_sort_stable_by_order;
 
 use crate::core::hspfilter_besthit::BestHitParams;
@@ -122,13 +122,17 @@ impl QueryLists {
     /// where NCBI does not sort them (`HitList::put_in_traceback_order`: a database length of 0 or
     /// of 2^63 or more; the preliminary list's heap order is not the traceback's).
     pub(super) fn finish(self, filters: &HitFilters<'_>, sorts_results: bool) -> Vec<TblastxHsp> {
-        // The most HSPs that the lists give: the vector is made once.
+        // The most HSPs that the lists give (`-max_hsps` cuts each below): the vector is made once.
+        let list_most = match filters.max_hsps {
+            0 => usize::MAX,
+            max_hsps => max_hsps,
+        };
         let most = self
             .lists
             .iter()
             .flatten()
             .flat_map(|hit_list| &hit_list.hsplist_array)
-            .map(|list| list.hsps.len())
+            .map(|list| list.hsps.len().min(list_most))
             .sum();
         let mut ordered = Vec::with_capacity(x_mapped_capacity(most, size_of::<TblastxHsp>()));
         let hitlist_size = self.hitlist_size;
@@ -354,7 +358,11 @@ impl HitCollector {
                 while let Some(q_idx) = hits.as_slice().first().map(|hsp| hsp.hit.q_idx) {
                     let same = |hsp: &&TblastxHsp| hsp.hit.q_idx == q_idx;
                     let count = hits.as_slice().iter().take_while(same).count();
-                    let list = x_mapped_from(hits.by_ref().take(count));
+                    // At its exact size, not `x_mapped_capacity`: up to `-max_target_seqs` such
+                    // lists per query live until the batch ends, and 32 MiB of address space for
+                    // each could pass a process's limit.
+                    let mut list = Vec::with_capacity(count);
+                    list.extend(hits.by_ref().take(count));
                     let Some(list) = subject_list(q_idx, list, &filters) else {
                         continue;
                     };

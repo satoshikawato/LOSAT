@@ -28,8 +28,7 @@
 //!    a comparator that reads only the two records, taken from an untouched copy of the list.
 //!    This path sorts the same initial indices (`x_link_sort::sort_indices`, which returns the
 //!    same order as that `sort_by`) and reads the records from the list itself, which is not
-//!    written during the sort: the same records at the same indices, so the same comparison
-//!    results in the same sequence and the same index order. The reference then wrote
+//!    written during the sort: the same records at the same indices, so the same index order. The reference then wrote
 //!    `hits[dst] = original[indices[dst]]`; `apply_permutation_in_place` produces exactly that
 //!    arrangement by walking each cycle of the permutation with swaps (after the walk of a cycle
 //!    every position `dst` of it holds the record that was at `indices[dst]`, and the cycle's
@@ -407,7 +406,7 @@ fn replay_in_place_counted(
     // Is every sorted index replayed exactly once?
     let mut is_permutation = replayed_indices.len() == n;
     if is_permutation {
-        let mut seen = vec![false; n];
+        let mut seen = x_mapped_from(std::iter::repeat_n(false, n));
         for &index in &replayed_indices {
             if std::mem::replace(&mut seen[index], true) {
                 is_permutation = false;

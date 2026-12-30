@@ -1,5 +1,6 @@
 //! No NCBI counterpart: a stable sort that moves no element into a scratch copy, and the in-place
 //! permutation it applies (also the one of TBLASTX's in-place linking, `tblastx/x_hsp_inplace.rs`).
+//! BLASTN's HSP lists and TBLASTX's hit lists (`tblastx/hit_collector.rs`) are sorted by it.
 
 use std::cmp::Ordering;
 

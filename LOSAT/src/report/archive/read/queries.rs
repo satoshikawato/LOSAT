@@ -1306,7 +1306,7 @@ fn far_pointer() -> RenderError {
 
 /// `Seq-inst.repr` values.
 const REPR_NOT_SET: i64 = 0;
-const REPR_VIRTUAL: i64 = 1;
+pub(super) const REPR_VIRTUAL: i64 = 1;
 const REPR_SEG: i64 = 3;
 const REPR_MAP: i64 = 7;
 

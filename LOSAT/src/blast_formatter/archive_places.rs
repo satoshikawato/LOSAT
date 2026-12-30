@@ -6,7 +6,6 @@
 use rustc_hash::FxHashMap;
 
 use super::refusals::ARCHIVE_FORMATS;
-use super::subject_scope::dates_mix;
 use super::tabular::refused_in;
 use crate::report::archive::read::request::Bioseq;
 use crate::seqid::mask_handle::{handle_tree, mask_handle_key};
@@ -14,18 +13,21 @@ use crate::seqid::relation::{finds_name, AddedHandles, Finds, NameBlockers};
 use crate::seqid::ParsedSeqId;
 
 /// What LOSAT refuses where NCBI's choice of a Bioseq follows memory addresses.
-const UNEQUAL_COPIES: &str = "-subject sequences that are not equal and share a Seq-id, or have \
-     Seq-ids that match, in a later search of the archive";
+const UNEQUAL_COPIES: &str =
+    "-subject sequences that are not equal and have one Seq-id, in a later search of the archive";
 
 /// What LOSAT refuses where NCBI's scope finds a Bioseq only by an id made before its own, else
 /// ends the run.
 const GIIMPORT_ID: &str = "a sequence whose shown Seq-id is a Giimport-id, or that has two \
      Seq-ids of one kind beside one";
 
-/// What LOSAT refuses where NCBI's match of two PDB ids leaves out the release date that only one of
-/// them has (`dates_mix`), which the handles here keep.
-const DATED_CHAIN: &str =
-    "a PDB chain that several sequences of the request hold, one with a release date";
+/// What LOSAT refuses where NCBI's match of PDB ids decides (`SharedIds::pdb_ids_differ`).
+const PDB_IDS: &str =
+    "a PDB chain that several sequences of the request hold in Seq-ids that are not equal";
+
+/// What LOSAT refuses where NCBI's scope lacks a query Bioseq (`HasRawSequenceData`).
+const NO_DATA: &str =
+    "a query without sequence data whose Seq-id another sequence of the request can have";
 
 /// What LOSAT refuses where the walk of the matching handles ends at two Bioseqs.
 const SEVERAL_FOUND: &str = "a Seq-id that matches the Seq-ids of several sequences of the request";
@@ -55,24 +57,40 @@ impl SharedIds {
         shared.then_some(SharedIds { keys })
     }
 
-    /// Whether two of the Bioseqs from the place `from` on (the `-subject` ones) that have a key
-    /// alike are not equal.
-    fn unequal_from(&self, bioseqs: &[Bioseq<'_>], from: usize) -> bool {
-        let alike = self.keys.chunk_by(|a, b| a.0 == b.0);
-        alike.into_iter().any(|group| {
-            let first = group.partition_point(|&(_, at)| at < from);
-            let mut rest = group[first..].iter().map(|&(_, at)| bioseqs[at]);
-            let Some(one) = rest.next() else {
-                return false;
-            };
-            rest.any(|other| other.value().value != one.value().value)
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3466-3481, 3552-3572
+    /// Whether several of the Bioseqs hold PDB ids of one molecule and chain (`alike_key`) that are
+    /// not one handle: with another release date, or a `chain` beside another `chain-id`. NCBI's
+    /// scope finds the Bioseq of one by the other, which the handles here do not.
+    fn pdb_ids_differ(&self, bioseqs: &[Bioseq<'_>]) -> bool {
+        let mut alike = self.keys.chunk_by(|a, b| a.0 == b.0);
+        alike.any(|group| {
+            let ids = group.iter().flat_map(|&(key, at)| {
+                bioseqs[at].ids().filter(move |id| {
+                    let mut own = None;
+                    super::archive::alike_key(id, |key| own = Some(key));
+                    matches!(id, ParsedSeqId::Pdb(_)) && own == Some(key)
+                })
+            });
+            let mut handles = ids.filter_map(|id| mask_handle_key(id).ok().flatten());
+            let first = handles.next().filter(|_| group.len() > 1);
+            first.is_some_and(|first| handles.any(|handle| handle != first))
+        })
+    }
+
+    /// Whether a query Bioseq (those before the place `split`) without sequence data shares a key
+    /// with another Bioseq: NCBI does not add the run's first such query to its scope.
+    fn holds_query_without_data(&self, bioseqs: &[Bioseq<'_>], split: usize) -> bool {
+        let mut alike = self.keys.chunk_by(|a, b| a.0 == b.0);
+        alike.any(|group| {
+            let mut ats = group.iter().map(|&(_, at)| at);
+            group.len() > 1 && ats.any(|at| at < split && !bioseqs[at].has_raw_data())
         })
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1088
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2156
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939, 1243-1252
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:301-333, 2117-2156
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939, 1048-1071
 /// The scope's lookups of the places, in NCBI's order. A lookup asks the query Bioseqs, then the
 /// `-subject` Bioseqs (a lower priority), of these first those found before (`x_GetSeqMatch`), then
 /// all of them; the scope keeps what it found for the handle. The query Bioseqs, which are added to
@@ -128,6 +146,20 @@ pub(super) struct Found<'a> {
     pub(super) subjects: Vec<Bioseq<'a>>,
 }
 
+/// Whether two of `bioseqs` that hold one handle are not equal.
+fn unequal_copies(bioseqs: &[Bioseq<'_>]) -> bool {
+    let mut holders: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    bioseqs.iter().enumerate().any(|(at, bioseq)| {
+        let mut handles = bioseq
+            .ids()
+            .filter_map(|id| mask_handle_key(id).ok().flatten());
+        handles.any(|handle| {
+            let first = *holders.entry(handle).or_insert(at);
+            first != at && bioseqs[first].value().value != bioseq.value().value
+        })
+    })
+}
+
 /// Whether two ids of `bioseq` are of one handle tree beside a `giim` id: NCBI ends the run where
 /// the two are one handle, which `add_bioseq` leaves unchecked with a `giim` id.
 fn giim_beside_ids_alike(bioseq: Bioseq<'_>) -> bool {
@@ -146,7 +178,7 @@ fn giim_beside_ids_alike(bioseq: Bioseq<'_>) -> bool {
 /// id (`x_QueryBioseqToSSeqLoc`), each subject's by its best id (`FindBestChoice` by `BestRank`).
 /// With query locations (`queries` empty) their ids `located` are looked up first. In a search
 /// after the archive's `first` NCBI adds unequal `-subject` copies of an id in the order of their
-/// addresses: refused (`SharedIds::unequal_from`). Of unequal copies in the first one the first
+/// addresses: refused (`unequal_copies`). Of unequal copies in the first one the first
 /// added is written (`PD-LOSAT-NCBI-DEFECTS`, the Owner's Q-2182-HEAP=A: NCBI writes a later one
 /// where it lies lower in memory).
 pub(super) fn found_in_places<'a>(
@@ -159,14 +191,17 @@ pub(super) fn found_in_places<'a>(
     let split = queries.len();
     let mut bioseqs = queries;
     bioseqs.extend(subjects);
-    if !first && shared.unequal_from(&bioseqs, split) {
+    if !first && unequal_copies(&bioseqs[split..]) {
         return Err(refused_in(ARCHIVE_FORMATS, UNEQUAL_COPIES));
     }
     if bioseqs.iter().any(|&bioseq| giim_beside_ids_alike(bioseq)) {
         return Err(refused_in(ARCHIVE_FORMATS, GIIMPORT_ID));
     }
-    if dates_mix(bioseqs.iter().copied()) {
-        return Err(refused_in(ARCHIVE_FORMATS, DATED_CHAIN));
+    if shared.holds_query_without_data(&bioseqs, split) {
+        return Err(refused_in(ARCHIVE_FORMATS, NO_DATA));
+    }
+    if shared.pdb_ids_differ(&bioseqs) {
+        return Err(refused_in(ARCHIVE_FORMATS, PDB_IDS));
     }
     let ids_of = |at: usize| bioseqs[at].ids();
     let handles = |places: std::ops::Range<usize>| {

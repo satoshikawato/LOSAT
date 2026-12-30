@@ -61,3 +61,30 @@ fn unequal_copies_are_refused_in_a_later_search() {
     let (status, out, _) = archive_of(&[equal.as_str(), &equal].concat());
     assert!((status, out) == (0, [one.as_str(), &one].concat()));
 }
+
+/// PDB ids of one molecule and chain that are not one id are refused where two Bioseqs hold them
+/// (NCBI's scope finds the Bioseq of one by the other), and written where the ids are equal.
+#[test]
+fn pdb_ids_of_one_chain_that_differ_are_refused() {
+    let (head, bioseq, tail) = parts();
+    let id = &bioseq[bioseq.find("genbank").unwrap()..];
+    let id = &id[..id.find('}').unwrap() + 1];
+    let run = |first: &str, second: &str| {
+        let of = |pdb: &str| bioseq.replace(id, &format!("pdb {{ mol \"1ABC\", {pdb} }}"));
+        let second = of(second);
+        archive_of(&[head, &of(first), second.strip_suffix(",\n").unwrap(), tail].concat())
+    };
+    for differ in ["chain 65, rel str \"y\"", "chain 66, chain-id \"A\""] {
+        for (first, second) in [("chain 65", differ), (differ, "chain 65")] {
+            let (status, _, err) = run(first, second);
+            assert!(
+                status == 1 && err.contains(super::PDB_IDS),
+                "{first}, {second}: {err}"
+            );
+        }
+        let (status, _, err) = run(differ, "chain 67");
+        assert_eq!((status, err.as_str()), (0, ""), "{differ}");
+    }
+    let (status, _, err) = run("chain 65", "chain-id \"A\"");
+    assert_eq!((status, err.as_str()), (0, ""));
+}

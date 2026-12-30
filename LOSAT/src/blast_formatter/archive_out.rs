@@ -361,8 +361,7 @@ fn build_program_options(
 /// archive's database name, `opened` the database that the run opened for it (the scope's loader
 /// of the queries given as locations, `tabular::located_queries`, with the run's taxonomy record
 /// `taxdb`; `believe` is `-parse_deflines`). `shared` are the ids that several Bioseqs of the
-/// request may have (`None` with a database, or where none is shared), and `first_object` whether
-/// `search` is the archive's first search (`archive_places::found_in_places`).
+/// request may have (`None` where none is shared, `archive_places::found_in_places`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_archive(
     search: &Search,
@@ -375,7 +374,6 @@ pub(super) fn write_archive(
     believe: bool,
     psi_step: Result<u32, ()>,
     shared: Option<&SharedIds>,
-    first_object: bool,
     output: &mut Output<'_>,
     buf: &mut Vec<u8>,
     diag: &mut Diag,
@@ -425,7 +423,6 @@ pub(super) fn write_archive(
         &located,
         handle_service,
         shared,
-        first_object,
     )?;
     // The texts of the queries' loads (`GetBioseqSet`), before the archive is written.
     post_line(output, diag, &endpoints.load_texts);
@@ -538,7 +535,6 @@ fn build_request_endpoints<'a>(
     located: &tabular::ScopeInputs<'_>,
     default_service: &'static str,
     shared: Option<&SharedIds>,
-    first_object: bool,
 ) -> anyhow::Result<Endpoints<'a>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:408-420
     if let Some(pssm) = results_pssm(search, is_psiblast) {
@@ -565,13 +561,14 @@ fn build_request_endpoints<'a>(
         Some(_) => Vec::new(),
         None => search.request.subject.bioseqs(),
     };
+    let first = located.loaders.first_object();
     let (queries, required, load_texts) = match &search.request.queries {
         Queries::SeqLocList(_) => {
             let mut bioseqs = Vec::new();
             if let Some(shared) = shared {
                 let locs = search.request.queries.seq_locs();
                 let ids: Vec<&ParsedSeqId> = locs.map(location_id).collect();
-                let found = found_in_places(shared, Vec::new(), subjects, &ids, first_object)?;
+                let found = found_in_places(shared, Vec::new(), subjects, &ids, first)?;
                 (bioseqs, subjects) = (found.located, found.subjects);
             }
             located_endpoint(search, located, &bioseqs)?
@@ -585,7 +582,7 @@ fn build_request_endpoints<'a>(
             let any_local = ids.iter().any(|id| is_local_id(id));
             let bioseqs = match shared {
                 Some(shared) => {
-                    let found = found_in_places(shared, bioseqs, subjects, &[], first_object)?;
+                    let found = found_in_places(shared, bioseqs, subjects, &[], first)?;
                     subjects = found.subjects;
                     found.queries
                 }

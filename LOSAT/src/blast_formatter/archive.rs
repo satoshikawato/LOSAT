@@ -120,7 +120,6 @@ pub(crate) fn format_archive(
         opened: None,
         formatter_options: None,
         psi_step: Ok(0),
-        object_printed: false,
         taxdb: TaxdbRun::unprefixed(),
         loaders: super::tabular::LoaderRun::default(),
         subject_index: std::cell::Cell::new(0),
@@ -466,8 +465,6 @@ struct Run<'r, 'o> {
     /// object of the `psi` service read (`m_FormatOpts`; 0 without one), `Err` for a value that
     /// is no integer.
     psi_step: Result<u32, ()>,
-    /// Whether an object before was printed (`print`).
-    object_printed: bool,
     /// The run's record of the taxonomy database (`tabular::ObjectInputs::taxdb`).
     taxdb: TaxdbRun,
     /// What the objects before left in NCBI's database loaders (`tabular::ObjectInputs::loaders`).
@@ -1210,12 +1207,11 @@ impl<'r, 'o> Run<'r, 'o> {
         };
         // The format 11 asks the scope for each Bioseq of the request, its queries too.
         let archive_format = formatting.choice.number == output_format::ARCHIVE_FORMAT;
-        let shared = if archive_format && database.is_none() {
+        let shared = if archive_format {
             SharedIds::of(&request.queries.bioseqs(), &request.subject.bioseqs())
         } else {
             None
         };
-        let first_object = !std::mem::replace(&mut self.object_printed, true);
         let database = match database {
             Some((outcome, warnings)) => {
                 warnings.write(&mut self.output, diag);
@@ -1276,7 +1272,6 @@ impl<'r, 'o> Run<'r, 'o> {
                 self.options.parse_deflines,
                 self.psi_step,
                 shared.as_ref(),
-                first_object,
                 &mut self.output,
                 &mut self.buf,
                 diag,

@@ -1555,23 +1555,47 @@ pub(crate) fn has_handle(id: &ParsedSeqId, handle: &[u8]) -> bool {
     with_handle_key(id, |own| own == handle) == Some(true)
 }
 
-/// The keys of the accession and the name of the text id `text` in upper case, one class each,
-/// under which [`AddedHandles`] keeps the Bioseqs that an id of that accession or name can match
-/// weakly (`x_FindMatchByAcc`, `x_FindMatchByName`; a `pir` or `prf` accession alone matches a
-/// name of its text, `eOnlyName`, so the two share one class).
-fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
-    [&text.accession, &text.name]
-        .into_iter()
-        .flatten()
-        .map(|part| {
-            let mut hasher = DefaultHasher::new();
-            hasher.write(b"weak class");
-            hasher.write_usize(part.len());
-            for &letter in part {
-                hasher.write_u8(letter.to_ascii_uppercase());
-            }
-            hasher.finish()
-        })
+/// The key of the text ids that a weak match by `part`, an accession or a name in upper case,
+/// takes: with `version`, those of that version alone; `name_alone`, those without an accession.
+fn class_key(part: &[u8], version: Option<i32>, name_alone: bool) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(b"weak class");
+    hasher.write_usize(part.len());
+    for &letter in part {
+        hasher.write_u8(letter.to_ascii_uppercase());
+    }
+    (version, name_alone).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The classes that hold the text id `held` in [`AddedHandles`]: those of its accession, of its
+/// accession and version, of its name, and of its name where it has no accession.
+fn class_keys(held: &TextseqId) -> impl Iterator<Item = u64> + '_ {
+    let accession = held.accession.as_deref();
+    let name = held.name.as_deref();
+    [
+        accession.map(|part| class_key(part, None, false)),
+        (accession.zip(held.version)).map(|(part, version)| class_key(part, Some(version), false)),
+        name.map(|part| class_key(part, None, false)),
+        (name.filter(|_| accession.is_none())).map(|part| class_key(part, None, true)),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// The classes of the ids that the text id `id` can match weakly ([`weak_match_with`]): its
+/// accession, of its version where it has one (`x_FindMatchByAcc`); its name, where it has an
+/// accession only of the ids without one (`x_FindMatchByName`); and the ids that have the
+/// accession as their name alone (`eOnlyName`, for a `pir` or `prf` accession alone).
+fn sought_class_keys(id: &TextseqId) -> impl Iterator<Item = u64> + '_ {
+    let accession = id.accession.as_deref();
+    [
+        accession.map(|part| class_key(part, id.version, false)),
+        (id.name.as_deref()).map(|part| class_key(part, None, accession.is_some())),
+        accession.map(|part| class_key(part, None, true)),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1468
@@ -1927,7 +1951,7 @@ impl AddedHandles {
         let Some(text) = id.textseq() else {
             return with_other_form_handle(id, holder)?.map(Finds::One);
         };
-        let mut items: Vec<usize> = class_keys(text)
+        let mut items: Vec<usize> = sought_class_keys(text)
             .filter_map(|key| self.classes.get(&key))
             .flatten()
             .copied()

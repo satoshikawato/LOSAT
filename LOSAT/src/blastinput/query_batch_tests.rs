@@ -2812,6 +2812,7 @@ fn a_later_query_of_an_id_shows_as_the_first_of_its_batch() {
         ("run", "a b | b c b a b a", &[(4, 2), (6, 2), (7, 5)]),
         // Skipped by the range (`-`): it is no result, so the number of one is that among the others.
         ("run", "-a b -c a d a", &[(3, 1)]),
+        ("run", "-x b c b", &[(2, 0)]),
         ("run", "b -a | -a c a d a", &[(4, 2)]),
         // Another form of an id.
         ("run", "x gb||N emb||N gb||N", &[(2, 1), (3, 1)]),

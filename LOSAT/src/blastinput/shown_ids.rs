@@ -186,11 +186,11 @@ impl NamedIds {
 // (`m_Variant`, the letter case, which `operator==` does not compare and `GetSeqId` gives back)
 /// An id of a name or a patent as [`NamedIds`] lists it: 40 bits of its handle's hash, and in 21 what NCBI
 /// shows of it in the spelling of the first id of its handle that its scope read, exactly: which letters of
-/// a name, or of a patent's country and number, are lower-case ([`Self::spelling`]). So two ids of one handle
-/// that are spelled apart never compare alike, whatever the hash: no find is written on a hash taken for
-/// equality. Two handles of one hash may be refused as one. A handle keeps the type (`gb`, `emb`, `dbj`)
-/// and the release of a name, and gives back the letter case of an accession, a local or general id and a
-/// PDB id (NCBI BLAST+ 2.17.0, 2026-12-28).
+/// a name, or of a patent's country and number, are lower-case, and a patent's document type
+/// ([`Self::spelling`]). So two ids of one handle that are spelled apart never compare alike, whatever the
+/// hash: no find is written on a hash taken for equality. Two handles of one hash may be refused as one. A
+/// handle keeps the type (`gb`, `emb`, `dbj`) and the release of a name, and gives back the letter case of an
+/// accession, a local or general id and a PDB id (NCBI BLAST+ 2.17.0, 2026-12-28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct NamedId(u64);
 
@@ -205,8 +205,8 @@ impl NamedId {
     const HANDLE: u32 = 40;
     /// The first number of the spellings that the bits do not hold ([`LongSpellings`]).
     const LONG: u32 = 1 << 20;
-    /// A spelling past the last number of those, of more than 64 letters, or beside a patent's document
-    /// type: LOSAT does not tell whether two of a handle are spelled alike.
+    /// A spelling past the last number of those: LOSAT does not tell whether two of a handle are spelled
+    /// alike.
     const UNTOLD: u32 = (1 << (64 - Self::HANDLE - Self::FLAGS)) - 1;
 
     /// `id` with `flags`, of the scope's key `key`, which holds all of a handle but the type, the name and the
@@ -231,7 +231,8 @@ impl NamedId {
     }
 
     /// Which letters of the name of `id`, or of a patent's country and number, are lower-case, a bit each
-    /// from the first; of more than 20 letters the number of that spelling in `long`.
+    /// from the first; of more than 20 letters, or with a patent's document type, the number of that
+    /// spelling in `long`.
     fn spelling(id: &ParsedSeqId, long: &mut LongSpellings) -> u32 {
         let (first, second, doc_type): (&[u8], &[u8], _) = match id {
             ParsedSeqId::Patent(patent) => {
@@ -244,20 +245,26 @@ impl NamedId {
                 (name.unwrap_or_default(), &[], &None)
             }
         };
-        let letters = first.iter().chain(second);
-        let count = letters.clone().count();
-        if count > 64 || doc_type.is_some() {
-            return Self::UNTOLD;
+        let is_long = first.len() + second.len() > 20 || doc_type.is_some();
+        let (mut number, mut bits) = (0, 0);
+        for (at, letter) in first.iter().chain(second).enumerate() {
+            if at > 0 && at % 64 == 0 {
+                number = long.number(number, bits);
+                bits = 0;
+            }
+            bits |= u64::from(letter.is_ascii_lowercase()) << (at % 64);
         }
-        let lower = letters.map(|letter| u64::from(letter.is_ascii_lowercase()));
-        let lower = (lower.enumerate()).fold(0, |bits, (at, lower)| bits | lower << at);
-        let next = Self::LONG + long.len() as u32;
-        match (count > 20).then(|| long.get(&lower)) {
-            None => lower as u32,
-            Some(Some(&number)) => number,
-            Some(None) if next == Self::UNTOLD => next,
-            Some(None) => *long.entry(lower).or_insert(next),
+        if !is_long {
+            return bits as u32;
         }
+        number = long.number(number, bits);
+        if let Some(doc_type) = doc_type {
+            number = long.number(number, doc_type.len() as u64);
+            for &letter in doc_type {
+                number = long.number(number, u64::from(letter));
+            }
+        }
+        number
     }
 
     fn handle(self) -> u64 {
@@ -273,9 +280,24 @@ impl NamedId {
     }
 }
 
-/// By the letters that are lower-case, a bit each, the number of each spelling that a [`NamedId`]'s bits do
-/// not hold, from [`NamedId::LONG`] on in the order read: names of one form share one.
-type LongSpellings = FxHashMap<u64, u32>;
+/// The numbers of the spellings that a [`NamedId`]'s bits do not hold, from [`NamedId::LONG`] on in the order
+/// read. A spelling is numbered in steps, so exactly at any length: by the number so far (0 at the first) and
+/// which of the next 64 letters are lower-case, a bit each. Names of one form share one number.
+#[derive(Debug, Default)]
+struct LongSpellings(FxHashMap<(u32, u64), u32>);
+
+impl LongSpellings {
+    /// The number of the spelling that `before` numbers and `next` goes on.
+    fn number(&mut self, before: u32, next: u64) -> u32 {
+        let new = NamedId::LONG + self.0.len() as u32;
+        match self.0.get(&(before, next)) {
+            _ if before == NamedId::UNTOLD => before,
+            Some(&number) => number,
+            None if new == NamedId::UNTOLD => new,
+            None => *self.0.entry((before, next)).or_insert(new),
+        }
+    }
+}
 
 /// A set of keys in 64 KiB, made with its first key: it holds every key inserted, and may hold
 /// others.

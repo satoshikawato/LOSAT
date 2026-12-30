@@ -321,8 +321,7 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
 
 // Line RG-XT item qloc-ownid, review RVQR S4: two spellings of one handle are never taken for one, also where
 // another handle has its hash (made here), in any order, nor is one spelling for two: of a name of more than
-// 20 letters too, whose spelling the 21 bits number. One of more than 64, or of a patent with a document type,
-// is not told where it comes twice.
+// 20 letters too, at any length, and of a patent with a document type, whose spelling the 21 bits number.
 #[test]
 fn two_spellings_of_a_name_are_told_whatever_the_hash() {
     let named = |id: &str, flags: u64, long: &mut LongSpellings| {
@@ -347,9 +346,11 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
     };
     let long = "gb||abcdefghijklmnopqrstu";
     let last = "gb||abcdefghijklmnopqrstU";
-    let of_letters = |count: usize| format!("gb||{}", "a".repeat(count));
-    let (longest, past) = (of_letters(64), of_letters(65));
-    let longest_other = format!("{}A", of_letters(63));
+    // The letter `other` of `count` is a capital.
+    let of_letters = |count: usize, other: usize| -> String {
+        let letter = |at| if at == other { 'A' } else { 'a' };
+        "gb||".chars().chain((1..=count).map(letter)).collect()
+    };
     let (lower, typed) = (NamedId::LOWER, NamedId::LINES);
     let after = NamedId::LOWER | NamedId::AFTER_UPPER;
     for (ids, wanted) in [
@@ -378,15 +379,25 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
         (&[("pat|US|5|1", 0), ("pat|US|5|1", 0)], false),
         (&[(long, lower), (long, lower)], false),
         (&[(long, lower), (last, lower)], true),
-        (&[(&longest, lower), (&longest, lower)], false),
-        (&[(&longest, lower), (&longest_other, lower)], true),
-        (&[(&past, lower)], false),
-        (&[(&past, lower), (&past, lower)], true),
-        (&[("pat|US|5|1", typed)], false),
-        (&[("pat|US|5|1", typed), ("pat|US|5|1", typed)], true),
+        (&[("pat|US|5|1", typed), ("pat|US|5|1", typed)], false),
+        (&[("pat|US|5|1", typed), ("pat|us|5|1", typed)], true),
         (&[("pat|US|5|1", typed), ("pat|US|5|1", 0)], true),
     ] {
         assert_eq!(misread(ids), wanted, "{ids:?}");
+    }
+    // Longer than one step of the numbers (64 letters), a letter of each step or none a capital.
+    for count in [64, 65, 128, 129, 200] {
+        let others = [0, 1, 64, 65, 128, 129, 200].into_iter();
+        let others: Vec<usize> = others.filter(|&other| other <= count).collect();
+        for (&first, &second) in others
+            .iter()
+            .flat_map(|a| others.iter().map(move |b| (a, b)))
+        {
+            let [a, b] = [first, second].map(|other| of_letters(count, other));
+            let context = format!("{count} letters, capital {first} and {second}");
+            let apart = misread(&[(&a, lower), (&b, lower)]);
+            assert_eq!(apart, first != second, "{context}");
+        }
     }
     // Every two spellings of a name of at most 20 letters differ in the bits, and longer names of one form
     // share a number.

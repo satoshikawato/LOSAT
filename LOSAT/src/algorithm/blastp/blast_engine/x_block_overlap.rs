@@ -31,13 +31,13 @@ use super::{
     BlastpRanges, BlastpReports, BlastpSubjectSource, CallRequests, PairwiseHit, RedoneCall,
     ResolvedBlastpArgs, XBlockFailed, XBlockWriters, XFailedBlock,
 };
+use crate::algorithm::blastp::x_query_blocks::XListValues;
 use crate::api::local_blast::{FormatObserver, FormatOutput, FormatRefusal, HitsSink, HspIndex};
 use crate::api::local_blast::{LaterPosts, OutputSink, ReportOutputs};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range;
 use crate::report::archive::SearchedContext0;
-use crate::report::subject_scores::SubjectScores;
 use crate::utils::threading::SearchPool;
 
 /// The values of the block search that every block's call reads (`search_after_formatter`'s
@@ -66,14 +66,14 @@ pub(super) struct XBlockRun<'r> {
 }
 
 /// The block loop's state that its calls change: the run's outputs (`writers`), the blocks' hit
-/// records and their subjects' values (`records`, `scores`, `x_hand_block_records`), the caller's
+/// records and the values of their list (`records`, `list_values`, `x_hand_block_records`), the caller's
 /// observer and the HSPs of the blocks before (`hsps_before`, `XOffsetObserver`), the run's state
 /// at the start of the block whose call runs (`mark`, `BlastpDatabase::run_mark`), and the block
 /// whose call failed in a batch (`failed`, `x_search_block_again`).
 pub(super) struct XBlockState<'s, 'w, 'k, 'o> {
     pub(super) writers: &'s mut XBlockWriters<'w, 'k>,
     pub(super) records: &'s mut Option<Vec<PairwiseHit>>,
-    pub(super) scores: &'s mut Option<Vec<SubjectScores>>,
+    pub(super) list_values: &'s mut XListValues,
     pub(super) observer: &'s mut Option<&'o mut (dyn FormatObserver + Send)>,
     pub(super) hsps_before: &'s mut HspIndex,
     pub(super) mark: &'s mut Option<database::RunMark>,
@@ -113,7 +113,7 @@ pub(super) fn x_block_step<'r>(
     let on_run = (
         &mut *state.writers,
         &mut *state.observer,
-        &mut *state.scores,
+        &mut *state.list_values,
         *state.hsps_before,
     );
     let (tail_result, found, head, searched) =
@@ -166,7 +166,7 @@ pub(super) fn x_last_tail<'r>(
     let on_run = (
         &mut *state.writers,
         &mut *state.observer,
-        &mut *state.scores,
+        &mut *state.list_values,
         *state.hsps_before,
     );
     let (result, found) = x_tail_run(run, on_run, tail, false);
@@ -229,11 +229,11 @@ fn x_with_block_call<'r, R>(
 }
 
 /// The run's outputs of a block's call (`XBlockWriters::call`), the caller's observer
-/// after the HSPs of the blocks before (`XOffsetObserver`) with the subjects' values.
+/// after the HSPs of the blocks before (`XOffsetObserver`) with the values of the hit list.
 type XOnRun<'a, 'w, 'k, 'o> = (
     &'a mut XBlockWriters<'w, 'k>,
     &'a mut Option<&'o mut (dyn FormatObserver + Send)>,
-    &'a mut Option<Vec<SubjectScores>>,
+    &'a mut XListValues,
     HspIndex,
 );
 
@@ -241,7 +241,7 @@ type XOnRun<'a, 'w, 'k, 'o> = (
 /// `first_query`: its result, and the hit records that the call handed over.
 fn x_on_run_outputs<R>(
     run: &XBlockRun<'_>,
-    (writers, observer, scores, hsps_before): XOnRun<'_, '_, '_, '_>,
+    (writers, observer, list_values, hsps_before): XOnRun<'_, '_, '_, '_>,
     first_query: usize,
     work: impl FnOnce(&mut ReportOutputs<'_>) -> R,
 ) -> (R, Vec<std::sync::Arc<Vec<PairwiseHit>>>) {
@@ -252,7 +252,7 @@ fn x_on_run_outputs<R>(
             inner,
             base: hsps_before,
             first_query,
-            subject_scores: scores.as_mut(),
+            list_values,
         }
     });
     let mut outputs = writers.call(
@@ -280,7 +280,7 @@ fn x_head_on_run<'r>(
     let on_run = (
         &mut *state.writers,
         &mut *state.observer,
-        &mut *state.scores,
+        &mut *state.list_values,
         *state.hsps_before,
     );
     let (head, searched) = x_with_block_call(run, (index, &block, is_last), false, |call| {

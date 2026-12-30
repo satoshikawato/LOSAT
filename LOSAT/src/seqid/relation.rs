@@ -3064,29 +3064,27 @@ impl QueryHandles {
     }
 
     /// Adds the id `id` of the record `record` (not below one added before), whose own keys `own`
-    /// the record `earlier` has first ([`QueryIndex::add_keys`]). Whether no earlier record has its
-    /// handle, though `earlier` has its own key.
+    /// the record `earlier` has first ([`QueryIndex::add_keys`]).
     pub(crate) fn add(
         &mut self,
         record: usize,
         id: &ParsedSeqId,
         own: &[u64],
         earlier: Option<usize>,
-    ) -> bool {
+    ) {
         let (Some(&own), Some(mark)) = (own.first(), handle_mark(id)) else {
-            return false;
+            return;
         };
         if let Some(holder) = earlier {
-            let other = self.first_marked(own, mark, holder).is_none();
-            if other {
+            if self.first_marked(own, mark, holder).is_none() {
                 self.others.insert((own, Some(mark)), record);
             }
-            return other;
+            return;
         }
         if self.kept == Some(record) {
             self.others.insert((own, None), record);
             self.others.insert((own, Some(mark)), record);
-            return false;
+            return;
         }
         self.kept = Some(record);
         let common = *self.common.get_or_insert(mark);
@@ -3099,7 +3097,6 @@ impl QueryHandles {
             self.marks.resize(record, common);
             self.marks.push(mark);
         }
-        false
     }
 }
 

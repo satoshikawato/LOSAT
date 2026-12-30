@@ -4,9 +4,9 @@
   <BlastOutput_program>blastp</BlastOutput_program>
   <BlastOutput_version>BLASTP 2.17.0+</BlastOutput_version>
   <BlastOutput_reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</BlastOutput_reference>
-  <BlastOutput_db>tests/db_search/kb12c/kcp</BlastOutput_db>
-  <BlastOutput_query-ID>KCW91010.1</BlastOutput_query-ID>
-  <BlastOutput_query-def>ppn nameoff 1</BlastOutput_query-def>
+  <BlastOutput_db></BlastOutput_db>
+  <BlastOutput_query-ID>KCW99999.1</BlastOutput_query-ID>
+  <BlastOutput_query-def>ppn names 1</BlastOutput_query-def>
   <BlastOutput_query-len>320</BlastOutput_query-len>
   <BlastOutput_param>
     <Parameters>
@@ -20,22 +20,22 @@
 <BlastOutput_iterations>
 <Iteration>
   <Iteration_iter-num>1</Iteration_iter-num>
-  <Iteration_query-ID>KCW91010.1</Iteration_query-ID>
-  <Iteration_query-def>ppn nameoff 1</Iteration_query-def>
+  <Iteration_query-ID>KCW99999.1</Iteration_query-ID>
+  <Iteration_query-def>ppn names 1</Iteration_query-def>
   <Iteration_query-len>320</Iteration_query-len>
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
-  <Hit_id>kcb9</Hit_id>
-  <Hit_def>kc12c ctl_rev better</Hit_def>
-  <Hit_accession>kcb9</Hit_accession>
+  <Hit_id>s_kcb9</Hit_id>
+  <Hit_def>unnamed protein product</Hit_def>
+  <Hit_accession>s_kcb9</Hit_accession>
   <Hit_len>200</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>424.091</Hsp_bit-score>
       <Hsp_score>1089</Hsp_score>
-      <Hsp_evalue>1.61125e-155</Hsp_evalue>
+      <Hsp_evalue>1.61125e-156</Hsp_evalue>
       <Hsp_query-from>1</Hsp_query-from>
       <Hsp_query-to>200</Hsp_query-to>
       <Hsp_hit-from>1</Hsp_hit-from>
@@ -54,16 +54,16 @@
 </Hit>
 <Hit>
   <Hit_num>2</Hit_num>
-  <Hit_id>gb|KCW91010.1|</Hit_id>
-  <Hit_def>ppn nameoff 2</Hit_def>
-  <Hit_accession>KCW91010</Hit_accession>
-  <Hit_len>160</Hit_len>
+  <Hit_id>s_kcw</Hit_id>
+  <Hit_def>unnamed protein product</Hit_def>
+  <Hit_accession>s_kcw</Hit_accession>
+  <Hit_len>120</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>252.677</Hsp_bit-score>
       <Hsp_score>644</Hsp_score>
-      <Hsp_evalue>4.7886e-89</Hsp_evalue>
+      <Hsp_evalue>4.7886e-90</Hsp_evalue>
       <Hsp_query-from>201</Hsp_query-from>
       <Hsp_query-to>320</Hsp_query-to>
       <Hsp_hit-from>1</Hsp_hit-from>
@@ -83,10 +83,10 @@
 </Iteration_hits>
   <Iteration_stat>
     <Statistics>
-      <Statistics_db-num>20</Statistics_db-num>
-      <Statistics_db-len>3200</Statistics_db-len>
-      <Statistics_hsp-len>42</Statistics_hsp-len>
-      <Statistics_eff-space>656080</Statistics_eff-space>
+      <Statistics_db-num>0</Statistics_db-num>
+      <Statistics_db-len>0</Statistics_db-len>
+      <Statistics_hsp-len>27</Statistics_hsp-len>
+      <Statistics_eff-space>77938</Statistics_eff-space>
       <Statistics_kappa>0.041</Statistics_kappa>
       <Statistics_lambda>0.267</Statistics_lambda>
       <Statistics_entropy>0.14</Statistics_entropy>
@@ -95,22 +95,22 @@
 </Iteration>
 <Iteration>
   <Iteration_iter-num>2</Iteration_iter-num>
-  <Iteration_query-ID>KCW91010.1</Iteration_query-ID>
-  <Iteration_query-def>ppn nameoff 1</Iteration_query-def>
-  <Iteration_query-len>320</Iteration_query-len>
+  <Iteration_query-ID>KCW99999.1</Iteration_query-ID>
+  <Iteration_query-def>ppn names 2</Iteration_query-def>
+  <Iteration_query-len>160</Iteration_query-len>
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
-  <Hit_id>gb|KCW91010.1|</Hit_id>
-  <Hit_def>ppn nameoff 2</Hit_def>
-  <Hit_accession>KCW91010</Hit_accession>
-  <Hit_len>160</Hit_len>
+  <Hit_id>s_kcw</Hit_id>
+  <Hit_def>unnamed protein product</Hit_def>
+  <Hit_accession>s_kcw</Hit_accession>
+  <Hit_len>120</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>254.603</Hsp_bit-score>
       <Hsp_score>649</Hsp_score>
-      <Hsp_evalue>2.31757e-92</Hsp_evalue>
+      <Hsp_evalue>2.31757e-93</Hsp_evalue>
       <Hsp_query-from>1</Hsp_query-from>
       <Hsp_query-to>120</Hsp_query-to>
       <Hsp_hit-from>1</Hsp_hit-from>
@@ -130,10 +130,10 @@
 </Iteration_hits>
   <Iteration_stat>
     <Statistics>
-      <Statistics_db-num>20</Statistics_db-num>
-      <Statistics_db-len>3200</Statistics_db-len>
-      <Statistics_hsp-len>37</Statistics_hsp-len>
-      <Statistics_eff-space>302580</Statistics_eff-space>
+      <Statistics_db-num>0</Statistics_db-num>
+      <Statistics_db-len>0</Statistics_db-len>
+      <Statistics_hsp-len>22</Statistics_hsp-len>
+      <Statistics_eff-space>38088</Statistics_eff-space>
       <Statistics_kappa>0.041</Statistics_kappa>
       <Statistics_lambda>0.267</Statistics_lambda>
       <Statistics_entropy>0.14</Statistics_entropy>

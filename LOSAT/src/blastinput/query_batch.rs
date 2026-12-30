@@ -427,7 +427,8 @@ impl BatchCount {
     /// `query_range`: `-query_loc`, whose records past their end it skips), cut into the batches
     /// of the sizes `sizes` (the program's, read only here), reads a record whose ids meet those
     /// of a record of an earlier batch (`Meets::Repeat` of that record; `Meets::Other`, which finds
-    /// no one record, in any batch after the first): from that record on, outfmt 5, whose scope NCBI's formatter keeps for the run, reads the queries otherwise than
+    /// no one record, in any batch after the first): from that record on, outfmt 5, whose scope
+    /// NCBI's formatter keeps for the run, reads the queries otherwise than
     /// a format whose scope holds one batch (the repeat in the earlier record's letters, the
     /// batches cut by those letters), so a call of both reads them apart
     /// (`api::local_blast::ReportOutputs::search_spans_apart`). Up to that record both read alike,
@@ -572,8 +573,6 @@ struct ScopeAdder<'s> {
     ids: &'s [crate::seqid::ParsedSeqId],
     /// Whether the record is one of its own (`Meets::New`), whatever earlier record has an id of it.
     own: bool,
-    /// Whether an earlier record has the own key of an id added, not its handle.
-    other_handle: bool,
 }
 
 impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
@@ -606,7 +605,7 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
     fn add_id(&mut self, id: &crate::seqid::ParsedSeqId, scope_keys: &[u64]) {
         *self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
         let earlier = self.index.add_keys(self.record, scope_keys, id);
-        self.other_handle |= self.handles.add(self.record, id, scope_keys, earlier);
+        self.handles.add(self.record, id, scope_keys, earlier);
     }
 }
 
@@ -661,7 +660,6 @@ impl QueryScope {
             record: record.0,
             ids,
             own,
-            other_handle: false,
         };
         if let Some(refusal) = crate::blastinput::fasta_reader::believed::duplicate_id(
             ids, &mut adder, "query", program, name,
@@ -669,7 +667,7 @@ impl QueryScope {
             return Err(refusal);
         }
         // `duplicate_id` keeps the version's kind of two BLASTN queries only.
-        let mut other_form = adder.other_handle;
+        let mut other_form = false;
         for id in ids {
             other_form |= self.add_version_form(id);
         }
@@ -690,13 +688,12 @@ impl QueryScope {
     }
 
     /// Adds the id `id` of the record `record`, whose `scope_keys` are `keys`. Whether an earlier id
-    /// of the scope may be `id` in another form (`add_version_form`) or has its own key with another
-    /// handle.
+    /// of the scope may be `id` in another form (`add_version_form`).
     fn add_id(&mut self, id: &crate::seqid::ParsedSeqId, keys: &[u64], record: usize) -> bool {
         self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
         let earlier = self.index.add_keys(record, keys, id);
-        let other_handle = self.handles.add(record, id, keys, earlier);
-        self.add_version_form(id) || other_handle
+        self.handles.add(record, id, keys, earlier);
+        self.add_version_form(id)
     }
 
     /// Adds the ids `ids` of a record by their own keys alone (`BatchCount::of_letters`); `keys`:
@@ -1114,8 +1111,8 @@ pub(crate) fn index_of_bioseq_ids(
 /// repeats (`Meets::Repeat`'s earlier record), ascending and distinct: the records that a later
 /// batch's repeat reads (`RepeatQuery::first_input`), which an input that cannot be read again
 /// keeps (`earlier_records::Keep::Listed`). Empty in a run without repeated ids. Uses one hash map
-/// over the handles of the records' ids (`defline_set::scope_keys`, `relation::handle_mark`): records that LOSAT refuses
-/// (`believed::duplicate_id`) or that share only a key with an earlier record may be listed
+/// over the handles of the records' ids (`defline_set::scope_keys`, `relation::handle_mark`):
+/// records that LOSAT refuses (`believed::duplicate_id`) or that share only a key with an earlier record may be listed
 /// (never missed), and a record never lists itself.
 pub(crate) fn repeated_earlier_ids<'a>(
     believed: impl IntoIterator<
@@ -2304,7 +2301,10 @@ impl RepeatQuery {
 /// are all an earlier record's (`Meets::Repeat`) may still be of another Seq-id
 /// (`>emb|A1.1|ref|NP_1.1|` then `>ref|NP_1.1|`, review F2 of line RG-KB item 7), and two records
 /// that the scope tells apart may match (`ref|NP_1.1|` and `ref|NP_1|`, `pdb|1ABC|A` and
-/// `pdb|1ABC|`; line RG-KB item 7c).
+/// `pdb|1ABC|`; line RG-KB item 7c). Two of one accession and version under other names or types
+/// (`gb|X.1|A` and `gb|X.1|B`) do not match here, though NCBI's `Match` does not tell them apart and
+/// so heads the later one's result with the earlier one's id, title and length: each heads its own
+/// (`PD-LOSAT-NCBI-DEFECTS #2558`).
 ///
 /// - The label: NCBI shows the result of a query with the id, title and length of the first query
 ///   of the result's batch whose Seq-id matches the result's (`labels`: where that is an earlier
@@ -2394,15 +2394,20 @@ impl HeldIds {
         false
     }
 
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
     /// Whether two searched queries' Seq-ids (`None`: no ids of its own) match as NCBI's
-    /// formatter compares them (`CSeq_id::Match`, `seqid::defline_set::compare` gives `Sic::Yes`):
-    /// the one test of the labels, the joins and `rounds_joins`.
+    /// formatter compares them (`CSeq_id::Match`, `seqid::defline_set::compare` gives `Sic::Yes`),
+    /// but for two of one own key and other handles (`HeldIds`): the one test of the labels, the
+    /// joins and `rounds_joins`.
     fn matches(
         a: Option<&crate::seqid::ParsedSeqId>,
         b: Option<&crate::seqid::ParsedSeqId>,
     ) -> bool {
+        use crate::seqid::relation::{handle_mark, OwnKeys};
         a.zip(b).is_some_and(|(a, b)| {
             crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
+                && (OwnKeys::of(a).keys() != OwnKeys::of(b).keys()
+                    || handle_mark(a) == handle_mark(b))
         })
     }
 
@@ -3512,7 +3517,8 @@ impl QueryScopes {
     /// repeat of one earlier record is no refusal (decision KB-B52-R1). The refusal
     /// holds how it reads each (`ScopeRefusal`, `SetUpRead`), where every searched repeat of the
     /// batch is one that LOSAT can follow there: no searched record meets the scope otherwise
-    /// (`Meets::Other`, whose record NCBI finds by its best choice of the ids), and in BLASTN no repeat is longer than its earlier record (NCBI's set-up
+    /// (`Meets::Other`, whose record NCBI finds by its best choice of the ids), and in BLASTN no
+    /// repeat is longer than its earlier record (NCBI's set-up
     /// of blastn reads the repeat's interval past the earlier record's letters and stops there:
     /// `BLAST engine error: ... CSeqVector_CI: cannot locate segment`, `r5/probe`; the other
     /// programs set such a batch up as the others where another context is valid,

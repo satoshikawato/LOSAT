@@ -1471,7 +1471,8 @@ fn csr_on_pool(
     x_offsets: Vec<u32>,
     x_qs: Option<Vec<u32>>,
 ) -> super::x_dc_csr::Csr {
-    use super::x_dc_csr::{assemble, barrier_broadcast, prefetch, sum_cells};
+    use super::x_dc_csr::{assemble, barrier_broadcast, sum_cells};
+    use crate::utils::x_hint::prefetch;
     let chunk = chunk.max(1);
     let (block_shift, mut owner) = plan(cells, pv_array_bts, parts);
     debug_assert!(
@@ -1855,7 +1856,8 @@ fn csr_on_pool_steps(
     x_qs: Option<Vec<u32>>,
     qs_ahead: bool,
 ) -> super::x_dc_csr::Csr {
-    use super::x_dc_csr::{assemble, barrier_broadcast, prefetch, sum_cells, QS_AHEAD};
+    use super::x_dc_csr::{assemble, barrier_broadcast, sum_cells, QS_AHEAD};
+    use crate::utils::x_hint::prefetch;
     let chunk = chunk.max(1);
     let (block_shift, mut owner) = plan(cells, pv_array_bts, parts);
     debug_assert!(

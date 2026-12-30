@@ -4,8 +4,8 @@
 //! The switch is a value switch of the strict set (`src/utils/xswitch.rs`): on unless it is `0`;
 //! its number is the smallest largest-unit table, in KiB, of a subject whose units scan with the
 //! hint (built-in 1,536; `2` takes every table). It acts on targets with a prefetch
-//! instruction (x86-64 and aarch64). A prefetch has no architectural effect, so the report, and the counts the probes of `LOSAT_TIMING` and
-//! `LOSAT_X_STATS` take, do not depend on it.
+//! instruction (x86-64 and aarch64). A prefetch has no architectural effect, so the report, and
+//! the counts the probes of `LOSAT_TIMING` and `LOSAT_X_STATS` take, do not depend on it.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-511
 //! NCBI's loop over a batch's hits issues no hint; the switch only adds one, so the property under

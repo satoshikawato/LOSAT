@@ -37,6 +37,7 @@
 //! other subjects run `scan_unit`, whose machine code does not change. Only targets with
 //! a prefetch instruction (`X_HINT`; elsewhere the path would only add work). The probes of
 //! LOSAT_TIMING / LOSAT_X_STATS run `scan_unit` (this path has none).
+
 use super::*;
 
 /// The candidates of a batch; a pending mark keeps the slot number, below this, in the cell's

@@ -1990,7 +1990,8 @@ fn csr_on_pool(
     chunk: usize,
     x_offsets: Vec<u32>,
 ) -> super::x_dc_csr::Csr {
-    use super::x_dc_csr::{assemble, barrier_broadcast, prefetch, sum_cells};
+    use super::x_dc_csr::{assemble, barrier_broadcast, sum_cells};
+    use crate::utils::x_hint::prefetch;
     let chunk = chunk.max(1);
     let (block_shift, mut owner) = plan(cells, pv_array_bts, parts);
     debug_assert!(

@@ -77,8 +77,6 @@ use super::{build_unmasked_ranges, x_range_words, DiscWords, PvArrayType, PV_ARR
 #[cfg(test)]
 use super::{disc_longest_chain, fill_disc_mb_tables, DiscTables};
 use crate::algorithm::blastn::disc_lookup::compute_discontiguous_index;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::utils::x_hint::prefetch;
 use std::collections::HashMap;
 use std::mem::MaybeUninit;
 #[cfg(all(
@@ -733,7 +731,7 @@ fn each_word(words: &DiscWords<'_>, mut f: impl FnMut(usize, u32)) {
 #[inline(always)]
 pub(crate) fn x_ahead<T: Copy>(s: &[T], i: usize) {
     #[cfg(not(target_arch = "wasm32"))]
-    prefetch(s.as_ptr().wrapping_add(i));
+    crate::utils::x_hint::prefetch(s.as_ptr().wrapping_add(i));
     #[cfg(target_arch = "wasm32")]
     if let Some(e) = s.get(i) {
         // SAFETY: `e` refers to an element of `s`.

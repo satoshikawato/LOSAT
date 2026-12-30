@@ -954,7 +954,7 @@ impl<const PT: bool, const LEAN: bool, const MEMO: bool, const TRACK: bool> Fold
         s_off: i32,
         window_size: i32,
     ) {
-        part::insert_t::<PT, LEAN, MEMO, TRACK>(
+        part::insert_t::<PT, LEAN, MEMO, TRACK, true>(
             self.hash,
             out,
             key,
@@ -1300,7 +1300,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const MEMO: bool, const TRAC
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:897,939-941
         if !hit_ready {
-            part::insert_t::<PT, LEAN, MEMO, TRACK>(
+            part::insert_t::<PT, LEAN, MEMO, TRACK, true>(
                 diag_hash,
                 out,
                 x_key,
@@ -1367,7 +1367,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const MEMO: bool, const TRAC
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:923-932,939-941
         if !(off_found || ungapped_score >= cutoff_score) {
             hit_ready = false;
-            part::insert_t::<PT, LEAN, MEMO, TRACK>(
+            part::insert_t::<PT, LEAN, MEMO, TRACK, true>(
                 diag_hash,
                 out,
                 x_key,
@@ -1395,7 +1395,7 @@ fn fold_two_hit_t<const PT: bool, const LEAN: bool, const MEMO: bool, const TRAC
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-        part::insert_t::<PT, LEAN, MEMO, TRACK>(
+        part::insert_t::<PT, LEAN, MEMO, TRACK, true>(
             diag_hash,
             out,
             x_key,

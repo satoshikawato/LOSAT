@@ -876,9 +876,10 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // subject and the idle threads it finds at the chunk's start (`x_helpers`); with none
             // the reference scan below takes the chunk with the split hook, and the stage the rest
             // from where a thread came (`run` again, from that point). With `=0` or at one thread,
-            // the gate before the switch (`x_stage_wanted`).
+            // the gate before the switch (`x_stage_wanted`). The second scan of a sequence, which
+            // looks at few hits, asks for no stage (`diag_spec.rs`).
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
-            let x_wanted = !diag_hash.is_spec()
+            let x_wanted = !diag_hash.is_verify()
                 && x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
                     x_pair_seed::wants(
                         two_stage.disc().is_some(),
@@ -1042,7 +1043,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // (LOSAT_X_BNUNITS): the helpers, the gate and the split as for a two-stage table
             // above.
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
-            let x_wanted = !diag_hash.is_spec()
+            let x_wanted = !diag_hash.is_verify()
                 && x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
                     x_pair_seed::wants_na(
                         use_array_indexing,

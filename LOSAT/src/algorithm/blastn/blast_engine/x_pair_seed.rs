@@ -1188,9 +1188,11 @@ struct FoldCounts {
 /// (`out.strip`, `pos[k]`) of every pushed hit and of every insert that appends a cell, the
 /// buckets the inserts change, and the time of the ungapped extensions (instead of the shared
 /// LOSAT_TIMING counters); without it `out` and `pos` are not read.
+/// `HISTORY`: the table has the one-thread history (`is_spec` is false), asked once per stage; without
+/// it the fold keeps what the check in ordinal order needs (`diag_spec.rs`).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn fold<const PT: bool>(
+fn fold<const PT: bool, const HISTORY: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     diag_hash: &mut DiagHashTable,
@@ -1201,7 +1203,7 @@ fn fold<const PT: bool>(
     out: &mut part::PartOut,
     pos: &[u32],
 ) {
-    fold_t::<PT, true>(
+    fold_t::<PT, true, HISTORY>(
         x,
         seeds,
         diag_hash,
@@ -1218,7 +1220,7 @@ fn fold<const PT: bool>(
 /// record the buckets they change (`part::insert_t`; the merge then writes back every bucket of
 /// the partition).
 #[allow(clippy::too_many_arguments)]
-fn fold_t<const PT: bool, const TRACK: bool>(
+fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     diag_hash: &mut DiagHashTable,
@@ -1275,6 +1277,9 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         };
         let s_off_pos = s_ext_start + diag_offset as usize;
         let s_off_pos_i32 = s_off_pos as i32;
+        // No NCBI counterpart: on a table searched without the one-thread history the rejected hit
+        // is noted for the check in ordinal order (`diag_spec.rs`; no test with `HISTORY`).
+        let last_hit = diag_hash.decided::<HISTORY>(false, diag as i32, s_off_pos_i32, last_hit);
 
         // Hit within explored area should be rejected
         if s_off_pos_i32 < last_hit {
@@ -1332,7 +1337,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
         // (`hit_ready` is still 1 in one-hit mode; the reference keeps this test.)
         if !hit_ready {
-            part::insert_t::<PT, false, false, TRACK>(
+            part::insert_t::<PT, false, false, TRACK, HISTORY>(
                 diag_hash,
                 out,
                 x_key,
@@ -1392,6 +1397,11 @@ fn fold_t<const PT: bool, const TRACK: bool>(
                     .ungapped_calls
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
+            if !HISTORY {
+                // No NCBI counterpart: a search of the chunk again takes the count back
+                // (`diag_spec.rs`).
+                diag_hash.note_extended();
+            }
             *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
         }
         let ungapped_se = ungapped.s_start + ungapped.length;
@@ -1404,7 +1414,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         if !(off_found || ungapped_score >= cutoff_score) {
             hit_ready = false;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK>(
+            part::insert_t::<PT, false, false, TRACK, HISTORY>(
                 diag_hash,
                 out,
                 x_key,
@@ -1432,7 +1442,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-        part::insert_t::<PT, false, false, TRACK>(
+        part::insert_t::<PT, false, false, TRACK, HISTORY>(
             diag_hash,
             out,
             x_key,
@@ -1830,6 +1840,28 @@ fn seed_stage_of(
     fold_part: Option<part::FoldPart<'_>>,
     lists: bool,
 ) -> StageStats {
+    // No NCBI counterpart: whether the table has the one-thread history (`diag_spec.rs`), asked once
+    // per stage: with it no seed asks.
+    let stage = if hash.is_spec() {
+        seed_stage_in::<false>
+    } else {
+        seed_stage_in::<true>
+    };
+    stage(x, threads, hash, hits, timing, timed, fold_part, lists)
+}
+
+/// `seed_stage_of`, with `HISTORY` on a table that has the one-thread history (`fold_t`).
+#[allow(clippy::too_many_arguments)]
+fn seed_stage_in<const HISTORY: bool>(
+    x: &Inputs<'_>,
+    threads: usize,
+    hash: &mut DiagHashTable,
+    hits: &mut Vec<UngappedHit>,
+    timing: Option<&BlastnTiming>,
+    timed: bool,
+    fold_part: Option<part::FoldPart<'_>>,
+    lists: bool,
+) -> StageStats {
     // The partitioned fold holds the seeds of the strips within its look-ahead of the slowest
     // partition: `PART_AHEAD_PER_THREAD` of `PART_STRIPS_PER_THREAD` strips per thread, 1/32 of a
     // chunk's seeds (as `disc`), where 2 of 8 per thread held a quarter (blastn of the Sakai
@@ -1873,7 +1905,7 @@ fn seed_stage_of(
                     scan_pause_ns,
                     ..
                 } = st;
-                fold_t::<true, false>(
+                fold_t::<true, false, HISTORY>(
                     x,
                     seeds,
                     hash,
@@ -1910,7 +1942,7 @@ fn seed_stage_of(
                 scan_pause_ns,
                 ..
             } = st;
-            fold::<true>(
+            fold::<true, HISTORY>(
                 x,
                 seeds,
                 hash,
@@ -1956,7 +1988,7 @@ fn seed_stage_of(
         &produce,
         |_, seeds| {
             let t0 = timed.then(std::time::Instant::now);
-            fold::<false>(
+            fold::<false, HISTORY>(
                 x,
                 seeds,
                 hash,
@@ -1985,7 +2017,7 @@ fn seed_stage_of(
 ))]
 #[cfg(test)]
 fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
-    DiagHashTable {
+    let mut copy = DiagHashTable {
         num_buckets: h.num_buckets,
         occupancy: h.occupancy,
         capacity: h.capacity,
@@ -2000,7 +2032,9 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         x_last_fresh: h.x_last_fresh,
         spec: None,
         handed_over: None,
-    }
+    };
+    copy.test_copy_spec(h);
+    copy
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
@@ -2040,8 +2074,8 @@ pub(super) fn run(
         return false;
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", true);
-    // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
-    debug_assert!(!diag_hash.is_spec());
+    // No NCBI counterpart: the second scan of a sequence asks for no stage (`diag_spec.rs`).
+    debug_assert!(!diag_hash.is_verify());
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);
@@ -2072,6 +2106,8 @@ pub(super) fn run(
         let scan_ns = elapsed_ns.saturating_sub(stats.scan_pause_ns);
         timing.scan_ns.fetch_add(scan_ns, Ordering::Relaxed);
         timing.scan_calls.fetch_add(1, Ordering::Relaxed);
+        // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
+        diag_hash.note_scan();
     }
     X_CHUNKS.fetch_add(1, Ordering::Relaxed);
     X_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);

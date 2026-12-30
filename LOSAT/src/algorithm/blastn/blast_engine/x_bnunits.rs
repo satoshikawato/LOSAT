@@ -32,7 +32,8 @@
 //! left (the partitioned folds copy the table and append after the hits there; on the maps of
 //! LOSAT_X_DCLATEST a disc stage takes over the table's live cells, `x_dc_latest.rs` (viii)). So
 //! the reference walk stopped at a point, then a stage from it, leaves the table and hits of the
-//! stage from `START`, which is the reference's (the strips' exactness).
+//! stage from `START`, which is the reference's (the strips' exactness). (On a one-hit table searched
+//! without the one-thread history: the hits and what the chunk hands over, `diag_spec.rs`.)
 //!
 //! The switch (`on`, a strict-set switch). On a pool of two threads or more every chunk asks for
 //! its stage (`prelim_subject::x_stage_wanted`), one in a stage's scope for helpers, claimants of

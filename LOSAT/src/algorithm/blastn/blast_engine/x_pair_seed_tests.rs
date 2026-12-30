@@ -535,7 +535,7 @@ fn seed_stage_on_strips_equals_one_scan() {
         let mut serial_hits = Vec::new();
         let mut counts = FoldCounts::default();
         let mut pause = 0u64;
-        fold::<false>(
+        fold::<false, true>(
             &x,
             &seeds,
             &mut serial_hash,
@@ -592,7 +592,7 @@ fn seed_stage_on_strips_equals_one_scan() {
         let mut lv_hash = new_lv_hash();
         let mut lv_hits = Vec::new();
         let before = super::super::x_diag_lv::test_skips();
-        fold::<false>(
+        fold::<false, true>(
             &x,
             &seeds,
             &mut lv_hash,
@@ -656,7 +656,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             for (chunk, xc) in [&x, &x2].into_iter().enumerate() {
                 expected_hash.offset = xc.diag_offset as i32;
                 let mut hits = Vec::new();
-                fold::<false>(
+                fold::<false, true>(
                     xc,
                     &seeds,
                     &mut expected_hash,
@@ -1089,7 +1089,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
             };
             let kind = select_mb_scan_kind(lut_word_length, scan_step, masked);
             let fold_serial = |seeds: &[Seed], hash: &mut DiagHashTable, hits: &mut Vec<_>| {
-                fold::<false>(
+                fold::<false, true>(
                     &x,
                     seeds,
                     hash,

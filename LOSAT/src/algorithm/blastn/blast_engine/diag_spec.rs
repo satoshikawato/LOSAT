@@ -161,11 +161,21 @@
 //! (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
 //! batches' chunks over with its own (`append_spec_chunks`) when it did not take the history over
 //! (`take_over`). A second scan and a search again run on the thread that hands over, chunk after
-//! chunk. The one-hit strips folds (`x_pair_seed.rs`, `x_pair_seed_na.rs`, `x_pair_seed_part.rs`)
-//! never see a table without the history: they run only for a subject's owner outside the pool's
-//! tasks (`one_subject_owner`), whose table has it. A window below 0 has its own table
-//! (`neg_window.rs`) and is always searched on one thread (`run.rs` `search`), so that table has
-//! the one-thread history.
+//! chunk. A window below 0 has its own table (`neg_window.rs`) and is always searched on one thread
+//! (`run.rs` `search`), so that table has the one-thread history.
+//!
+//! The one-hit seed stages in strips (`x_pair_seed.rs`, `x_pair_seed_na.rs`; LOSAT_X_BNUNITS) take
+//! such a chunk too, from its start or from where its scan stopped. Their folds take the steps of
+//! the scan's (`decided`, `insert_plain`), so a stage that one thread folds changes the table as the
+//! scan does. A stage split by bucket (`x_pair_seed_part.rs`) gives each partition the table and its
+//! state at the stage's start (`x_begin_part`), and a partition folds the hits of its buckets in the
+//! order of the scan. By item 1 a bucket's chain, its bit in `Spec::several` and its `SpecBucket`
+//! are then those of the scan. `Spec::closed_level` only spares a rejected hit the look at its
+//! bucket: the largest one of the partition's own buckets does that too, as the bucket's own level
+//! decides. The end of the stage puts the partitions' bits and buckets together, takes the largest
+//! `closed_level` and adds the counts (`x_end_part`), so the chunk hands over the scan's words. The
+//! chains do not come back: a stage is the last of its chunk's scan, and the chunk's end, which is
+//! the next to use the table, only empties them. The second scan runs no stage: it looks at few hits.
 //!
 //! Two-hit tables (a window above 0: dc-megablast, and any contiguous word with `-window_size`)
 //! do not use this when the scan ranges of the chunk ascend: which stale cell an insert writes then
@@ -749,7 +759,8 @@ pub(super) enum HandOver {
     /// worker's block (`DiagHashTable::hand_over_kept`): it is not handed over yet.
     Later,
     /// One chunk of `len` letters searched without the history that passes with any lengths and
-    /// added nothing to the counters but `scans` scans (0 or 1).
+    /// added nothing to the counters but `scans` scans (0 or 1; 2 where a seed stage in strips took
+    /// the rest of the chunk's scan).
     Quiet {
         len: u32,
         #[cfg_attr(
@@ -1295,6 +1306,57 @@ impl DiagHashTable {
     pub(super) fn append_spec_chunks(&mut self, found: HandOver) {
         if let Some(spec) = self.spec.as_deref_mut() {
             spec.found.append(found);
+        }
+    }
+
+    /// A partition's table at the start of a one-hit seed stage in strips on `stage`, whose cells it
+    /// has: the state of a table searched without the history too, with no counts of its own; none
+    /// where `stage` has the history (module doc, "Where it is used").
+    pub(super) fn x_begin_part(&mut self, stage: &DiagHashTable) {
+        let Some(from) = stage.spec.as_deref() else {
+            self.spec = None;
+            return;
+        };
+        debug_assert!(from.verify.is_none(), "a seed stage in the second scan");
+        let spec = self.spec.get_or_insert_with(|| Box::new(Spec::new()));
+        spec.several = from.several;
+        if from.several != [0; LANES] {
+            spec.buckets.copy_from_slice(&from.buckets);
+        }
+        spec.closed_level = from.closed_level;
+        spec.counts = ChunkCounts::default();
+    }
+
+    /// The end of a one-hit seed stage in strips on a table searched without the history: takes
+    /// over what the partition `part` (`x_begin_part`) keeps for the check of its buckets (`owns`).
+    /// The chains stay those of the stage's start, for the chunk's end to empty: no insert may
+    /// follow.
+    pub(super) fn x_end_part(&mut self, part: &DiagHashTable, owns: impl Fn(usize) -> bool) {
+        let (Some(spec), Some(found)) = (self.spec.as_deref_mut(), part.spec.as_deref()) else {
+            debug_assert!(false, "a partition or its stage has the history");
+            return;
+        };
+        for (lane, &several) in found.several.iter().enumerate() {
+            let mut left = several;
+            while left != 0 {
+                let bucket = lane * u64::BITS as usize + left.trailing_zeros() as usize;
+                if owns(bucket) {
+                    spec.several[lane] |= left & left.wrapping_neg();
+                    spec.buckets[bucket] = found.buckets[bucket];
+                }
+                left &= left - 1;
+            }
+        }
+        spec.closed_level = spec.closed_level.max(found.closed_level);
+        spec.counts += found.counts;
+    }
+
+    /// Tests: `x_begin_part`, with the counts so far.
+    #[cfg(test)]
+    pub(super) fn test_copy_spec(&mut self, from: &DiagHashTable) {
+        self.x_begin_part(from);
+        if let (Some(spec), Some(from)) = (self.spec.as_deref_mut(), from.spec.as_deref()) {
+            spec.counts = from.counts;
         }
     }
 

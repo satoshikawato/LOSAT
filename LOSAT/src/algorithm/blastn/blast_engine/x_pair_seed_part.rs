@@ -91,6 +91,11 @@
 //!   one, so the hits in key order are the reference's list element for element.
 //! - No floating-point value is computed in the fold, so no order of floating-point
 //!   operations changes.
+//! - A one-hit table searched without the one-thread history (`diag_spec.rs`, "Where it is used")
+//!   keeps, beside the chains, a state per bucket for the check in ordinal order. The folds without
+//!   `HISTORY` keep it in the partition's table, by the steps of the reference scan, and the merge
+//!   takes the state of each partition's buckets instead of the chains, which nothing reads again:
+//!   no cell needs its number, so the appends are not recorded.
 
 use super::super::{DiagHashCell, DiagHashTable, UngappedHit, DIAGHASH_NUM_BUCKETS};
 use super::latest::DiagLatest;
@@ -252,7 +257,7 @@ pub(super) fn insert<const PT: bool, const LEAN: bool, const MEMO: bool>(
     s_off: i32,
     window_size: i32,
 ) {
-    insert_t::<PT, LEAN, MEMO, true>(
+    insert_t::<PT, LEAN, MEMO, true, true>(
         hash,
         out,
         key,
@@ -266,10 +271,18 @@ pub(super) fn insert<const PT: bool, const LEAN: bool, const MEMO: bool>(
 }
 
 /// `insert`; EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS): without `TRACK` a partition's
-/// insert does not record the diagonal's bucket (`PartOut::all_dirty`).
+/// insert does not record the diagonal's bucket (`PartOut::all_dirty`). Without `HISTORY` the table
+/// is a one-hit one searched without the one-thread history (`diag_spec.rs`): the insert keeps the
+/// bucket's state, and a partition records nothing (`merge`).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) fn insert_t<const PT: bool, const LEAN: bool, const MEMO: bool, const TRACK: bool>(
+pub(super) fn insert_t<
+    const PT: bool,
+    const LEAN: bool,
+    const MEMO: bool,
+    const TRACK: bool,
+    const HISTORY: bool,
+>(
     hash: &mut DiagHashTable,
     out: &mut PartOut,
     key: u64,
@@ -280,6 +293,12 @@ pub(super) fn insert_t<const PT: bool, const LEAN: bool, const MEMO: bool, const
     s_off: i32,
     window_size: i32,
 ) {
+    if !HISTORY {
+        debug_assert!(!LEAN && !MEMO, "a two-hit fold without the history");
+        debug_assert!(hash.is_spec());
+        hash.insert_plain(diag, level, hit_len, hit_saved, s_off, window_size);
+        return;
+    }
     if PT {
         // a stage whose folds do not record their buckets merges every bucket
         debug_assert!(
@@ -1719,6 +1738,8 @@ fn run_participants(
 
 /// No NCBI counterpart: every partition's table made a copy of the stage's table, and its
 /// per-stage fields reset (at the start of every stage; only the allocations are reused).
+/// On a one-hit table searched without the one-thread history the copies have its state too
+/// (`DiagHashTable::x_begin_part`).
 /// EXPERIMENT (LOSAT_X_DCLATEST): with `latest` the partitions fold into their maps instead, which
 /// start the stage (`DiagLatest::begin`; from a later point of the chunk with the live cells of
 /// their buckets, `take_over_live`), and the tables are not copied.
@@ -1755,6 +1776,7 @@ fn rebuild(
         t.window = hash.window;
         t.max_level.clone_from(&hash.max_level);
         t.x_last.clone_from(&hash.x_last);
+        t.x_begin_part(hash);
         #[cfg(debug_assertions)]
         {
             t.x_last_fresh = hash.x_last_fresh;
@@ -2074,7 +2096,9 @@ fn fill_hits(hits: &mut Vec<UngappedHit>, states: &[PartState]) {
 /// `PartOut::all_dirty`) written into `hash` with those numbers (each cell at its
 /// number, its link and the bucket's head mapped; the partition tables themselves are left as
 /// they are); the capacity of the reference's doublings. EXPERIMENT (LOSAT_X_DCLATEST): in a
-/// stage whose partitions folded into their maps (`PartOut::latest`) the hits only.
+/// stage whose partitions folded into their maps (`PartOut::latest`) the hits only. On a one-hit table
+/// searched without the one-thread history (`diag_spec.rs`) the hits, the state of the buckets and
+/// their level bounds, no chain: the chunk's end empties them.
 fn merge(
     hash: &mut DiagHashTable,
     hits: &mut Vec<UngappedHit>,
@@ -2116,6 +2140,17 @@ fn merge(
     debug_assert!(states.iter().all(|st| st.out.latest == latest));
     if latest {
         debug_assert!(states.iter().all(|st| st.out.appends.is_empty()));
+        return;
+    }
+    if hash.is_spec() {
+        debug_assert!(states.iter().all(|st| st.out.appends.is_empty()));
+        for (p, st) in states.iter().enumerate() {
+            hash.x_end_part(&st.hash, |bucket| bucket % parts == p);
+            let bounds = hash.max_level.iter_mut().zip(&st.hash.max_level);
+            for (bound, &of_part) in bounds.skip(p).step_by(parts) {
+                *bound = of_part;
+            }
+        }
         return;
     }
 

@@ -668,7 +668,7 @@ fn partitioned_in(
             window: i32,
         ) {
             if lists {
-                insert_t::<true, false, true, false>(
+                insert_t::<true, false, true, false, true>(
                     hash, out, key, diag, level, hit_len, hit_saved, s_off, window,
                 );
             } else {

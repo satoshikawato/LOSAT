@@ -1064,8 +1064,8 @@ impl DiagHashTable {
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
-    /// `insert_history` on any table: a seed loop calls it on one searched without the one-thread
-    /// history (`diag_spec.rs`).
+    /// `insert_history` on any table: a seed loop or a one-hit strips fold calls it on one searched
+    /// without the one-thread history (`diag_spec.rs`).
     #[inline(never)]
     pub(super) fn insert_plain(
         &mut self,

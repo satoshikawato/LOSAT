@@ -330,10 +330,10 @@ fn scan_strip_na_from<O: SeedOut, const PIECE: bool>(
 /// With `PT` (LOSAT_X_PAIRPARFOLD) the seeds are one partition's seeds of one strip,
 /// `diag_hash` and `ungapped_hits` are the partition's, and `out` gets the key buckets the
 /// inserts change, and the time of the ungapped extensions (instead of the shared LOSAT_TIMING
-/// counters); without it `out` and `pos` are not read.
+/// counters); without it `out` and `pos` are not read. `HISTORY`: as the parent's `fold`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn fold_na<const PT: bool>(
+fn fold_na<const PT: bool, const HISTORY: bool>(
     x: &NaInputs<'_>,
     seeds: &[Seed],
     diag_hash: &mut DiagHashTable,
@@ -344,7 +344,7 @@ fn fold_na<const PT: bool>(
     out: &mut part::PartOut,
     pos: &[u32],
 ) {
-    fold_na_t::<PT, true>(
+    fold_na_t::<PT, true, HISTORY>(
         x,
         seeds,
         diag_hash,
@@ -361,7 +361,7 @@ fn fold_na<const PT: bool>(
 /// not record the buckets they change (`part::insert_t`; the merge then writes back every
 /// bucket of the partition).
 #[allow(clippy::too_many_arguments)]
-fn fold_na_t<const PT: bool, const TRACK: bool>(
+fn fold_na_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
     x: &NaInputs<'_>,
     seeds: &[Seed],
     diag_hash: &mut DiagHashTable,
@@ -418,6 +418,9 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:656-672
         let s_off_pos = kmer_start + diag_offset as usize;
         let s_off_pos_i32 = s_off_pos as i32;
+        // No NCBI counterpart: on a table searched without the one-thread history the rejected hit
+        // is noted for the check in ordinal order (`diag_spec.rs`; no test with `HISTORY`).
+        let last_hit = diag_hash.decided::<HISTORY>(false, diag as i32, s_off_pos_i32, last_hit);
 
         // Hit within explored area should be rejected
         if s_off_pos_i32 < last_hit {
@@ -439,7 +442,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         // failed extension (below), without the walk.
         if exact_ungapped && x.seed_rejected(q_off0, kmer_start, context_idx, cutoff_score) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK>(
+            part::insert_t::<PT, false, false, TRACK, HISTORY>(
                 diag_hash,
                 out,
                 x_key,
@@ -475,6 +478,11 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
                 timing.ungapped_ns.fetch_add(elapsed_ns, Ordering::Relaxed);
                 timing.ungapped_calls.fetch_add(1, Ordering::Relaxed);
             }
+            if !HISTORY {
+                // No NCBI counterpart: a search of the chunk again takes the count back
+                // (`diag_spec.rs`).
+                diag_hash.note_extended();
+            }
             *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
         }
         let ungapped_se = ungapped.s_start + ungapped.length;
@@ -487,7 +495,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         if !(off_found || ungapped_score >= cutoff_score) {
             let hit_ready = false;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK>(
+            part::insert_t::<PT, false, false, TRACK, HISTORY>(
                 diag_hash,
                 out,
                 x_key,
@@ -518,7 +526,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-        part::insert_t::<PT, false, false, TRACK>(
+        part::insert_t::<PT, false, false, TRACK, HISTORY>(
             diag_hash,
             out,
             x_key,
@@ -577,6 +585,38 @@ fn seed_stage_of(
     fold_part: Option<part::FoldPart<'_>>,
     lists: bool,
 ) -> StageStats {
+    // No NCBI counterpart: as in the parent's `seed_stage_of`.
+    let stage = if hash.is_spec() {
+        seed_stage_in::<false>
+    } else {
+        seed_stage_in::<true>
+    };
+    stage(
+        x,
+        threads,
+        target_strips,
+        hash,
+        hits,
+        timing,
+        timed,
+        fold_part,
+        lists,
+    )
+}
+
+/// `seed_stage_of`, with `HISTORY` on a table that has the one-thread history (`fold_na_t`).
+#[allow(clippy::too_many_arguments)]
+fn seed_stage_in<const HISTORY: bool>(
+    x: &NaInputs<'_>,
+    threads: usize,
+    target_strips: usize,
+    hash: &mut DiagHashTable,
+    hits: &mut Vec<UngappedHit>,
+    timing: Option<&BlastnTiming>,
+    timed: bool,
+    fold_part: Option<part::FoldPart<'_>>,
+    lists: bool,
+) -> StageStats {
     let jobs = plan_strips(
         x.subject_seq_ranges,
         x.s_len,
@@ -610,7 +650,7 @@ fn seed_stage_of(
                     scan_pause_ns,
                     ..
                 } = st;
-                fold_na_t::<true, false>(
+                fold_na_t::<true, false, HISTORY>(
                     x,
                     seeds,
                     hash,
@@ -647,7 +687,7 @@ fn seed_stage_of(
                 scan_pause_ns,
                 ..
             } = st;
-            fold_na::<true>(
+            fold_na::<true, HISTORY>(
                 x,
                 seeds,
                 hash,
@@ -693,7 +733,7 @@ fn seed_stage_of(
         &produce,
         |_, seeds| {
             let t0 = timed.then(std::time::Instant::now);
-            fold_na::<false>(
+            fold_na::<false, HISTORY>(
                 x,
                 seeds,
                 hash,
@@ -755,8 +795,8 @@ pub(in super::super) fn run(
             }
         };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", true);
-    // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
-    debug_assert!(!diag_hash.is_spec());
+    // No NCBI counterpart: the second scan of a sequence asks for no stage (`diag_spec.rs`).
+    debug_assert!(!diag_hash.is_verify());
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);
@@ -788,6 +828,8 @@ pub(in super::super) fn run(
         let scan_ns = elapsed_ns.saturating_sub(stats.scan_pause_ns);
         timing.scan_ns.fetch_add(scan_ns, Ordering::Relaxed);
         timing.scan_calls.fetch_add(1, Ordering::Relaxed);
+        // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
+        diag_hash.note_scan();
     }
     X_CHUNKS.fetch_add(1, Ordering::Relaxed);
     X_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);

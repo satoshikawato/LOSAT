@@ -1271,8 +1271,8 @@ impl ReportedSubjects {
                 written: (shown_records.get(&oid)).map_or(own, |holder| holder.record.as_ref()),
             })
         };
-        // The empty handles that the reports join in a hit, of the lists that the formatter's cut keeps
-        // (`BatchResults::cut_lists`), in the search's order and in the sorts'.
+        // The empty handles that the reports join in a hit, of the lists that the formatter's cut
+        // keeps (`BatchResults::cut_lists`), in the search's order and in the sorts'.
         if reports && joined.any() && !parsed.is_empty() {
             // The number of the query's report in `loads`, which counts the queries of all the
             // batches (`report_lists`).

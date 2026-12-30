@@ -782,6 +782,7 @@ pub(super) fn search_database_alone(
     crate::api::search_database(
         command,
         query,
+        None,
         query_end,
         crate::blastinput::ncbi_environment::ApplicationSettings::default(),
         &mut HeldDatabases::default(),
@@ -877,15 +878,26 @@ fn parsed_command(argv: &[String]) -> crate::cli::Commands {
 /// search strategy file as BLASTP's arguments (as LOSAT Web and the command line make them), and its
 /// file of `-export_search_strategy` made where `files` (as LOSAT Web makes it, on the disk,
 /// with the first format's number `outfmt`), else written by no one (a run alone's, which writes it
-/// nowhere).
-fn call_command(argv: &[String], outfmt: Option<i32>, files: bool) -> crate::cli::Commands {
+/// nowhere): the null device's of LOSAT Web's run, so that the file's name is not read. LOSAT Web's
+/// run reads a name as Linux does, where a Windows path is a file of the working directory, which
+/// it refuses though the call's own file, made on the disk, is not refused.
+pub(super) fn call_command(
+    argv: &[String],
+    outfmt: Option<i32>,
+    files: bool,
+) -> crate::cli::Commands {
+    use crate::report::archive::strategy::open_strategy_file_in;
+    use crate::report::run_files::RunFiles;
     let mut command = parsed_command(argv);
-    let run_files = match files {
-        true => crate::report::run_files::RunFiles::Disk,
-        false => crate::report::run_files::RunFiles::unkept(),
-    };
-    let strategy =
-        crate::web_adapter::open_strategy_file(&command, &run_files).expect("the strategy file");
+    let strategy = match files {
+        true => crate::web_adapter::open_strategy_file(&command, &RunFiles::Disk),
+        false => {
+            let nowhere = crate::web_adapter::export_search_strategy_of(&command)
+                .map(|_| Path::new("/dev/null"));
+            open_strategy_file_in(&RunFiles::unkept(), nowhere, "run alone", &[])
+        }
+    }
+    .expect("the strategy file");
     if let Some(file) = strategy {
         if let crate::cli::Commands::Psiblast(args) = command {
             command = crate::cli::Commands::Blastp(args.into_blastp_args().expect("psiblast args"));
@@ -1170,7 +1182,7 @@ fn search_records(
     if let Some(databases) = databases {
         let settings = crate::blastinput::ncbi_environment::ApplicationSettings::default();
         return crate::api::search_database(
-            command, query, query_end, settings, databases, outputs,
+            command, query, None, query_end, settings, databases, outputs,
         );
     }
     match command {

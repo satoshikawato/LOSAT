@@ -247,10 +247,18 @@ fn check_walks<const W: usize, S: TbxScore>(
     assert!(t.x_sentinels_stop());
     let (qb, qb_range) = with_sentinels(q);
     let (sb, sb_range) = with_sentinels(s);
-    // SAFETY: both buffers are [0, residues.., 0] and short; `t` stops at a sentinel.
-    let sent = unsafe { two_hit_sent_in::<W>(t, &qb[qb_range], &sb[sb_range], sl, sr, qr, d) }
-        .expect("the sentinel walks handle the call");
-    assert_eq!(sent, expect, "sent W={W} sl={sl} sr={sr} qr={qr} d={d}");
+    let (qf, sf) = (&qb[qb_range], &sb[sb_range]);
+    for base in SENT_BASES {
+        let (frame, sl, sr) = based(sf, base, sl, sr);
+        // SAFETY: both buffers are [0, residues.., 0] and short; `t` stops at a sentinel.
+        let sent = unsafe { two_hit_sent_in::<W>(t, qf, frame, sl, sr, qr, d) }
+            .expect("the sentinel walks handle the call");
+        let expect = x_two_hit_from(base, expect);
+        assert_eq!(
+            sent, expect,
+            "sent W={W} base={base} sl={sl} sr={sr} qr={qr} d={d}"
+        );
+    }
     expect
 }
 
@@ -405,13 +413,19 @@ fn matrix_walks_equal_the_reference<const W: usize>(matrix: ScoringMatrix, rng: 
         );
         let (qb, qb_range) = with_sentinels(q);
         let (sb, sb_range) = with_sentinels(s);
-        // SAFETY: both buffers are [0, residues.., 0] and short; `x_sent_walks` holds.
         let (qf, sf) = (&qb[qb_range], &sb[sb_range]);
-        let sent = unsafe { sc.sent_two_hit(qf, InBatch::ALONE, sf, sl, sr, qr, d) };
-        assert_eq!(sent, expect, "sent {what}");
-        // SAFETY: as above, and the words have `W` letters (the unit path's walks).
-        let sent = unsafe { sc.sent_two_hit_of::<W>(qf, InBatch::ALONE, sf, sl, sr, qr, d) };
-        assert_eq!(sent, expect, "sent_two_hit_of {what}");
+        for base in SENT_BASES {
+            let (frame, sl, sr) = based(sf, base, sl, sr);
+            let expect = x_two_hit_from(base, expect);
+            // SAFETY: both buffers are [0, residues.., 0] and short; `x_sent_walks` holds.
+            let sent = unsafe { sc.sent_two_hit(qf, InBatch::ALONE, frame, sl, sr, qr, d) };
+            assert_eq!(sent, expect, "sent base={base} {what}");
+            // SAFETY: as above, and the words have `W` letters (the unit path's walks).
+            let sent = unsafe {
+                sc.sent_two_hit_of::<W>(t.x_keys(), qf, InBatch::ALONE, frame, sl, sr, qr, d)
+            };
+            assert_eq!(sent, expect, "sent_two_hit_of base={base} {what}");
+        }
     };
     let ties = [(1u8, 2u8), (4, 5), (19, 25), (5, 31), (27, 29)];
     let compared = walk_rounds::<W>(rng, 60, &ties, &mut check);
@@ -433,8 +447,12 @@ fn matrix_walks_equal_the_reference<const W: usize>(matrix: ScoringMatrix, rng: 
     ] {
         assert!(two_hit_in_word::<W>(t, q, q, 10, sr, qr, d).is_none());
         assert!(sc.table_two_hit(q, q, 10, sr, qr, d).is_none());
-        // SAFETY: the buffer is [0, residues.., 0].
-        assert!(unsafe { two_hit_sent_in::<W>(t, q_full, q_full, 10, sr, qr, d) }.is_none());
+        for base in SENT_BASES {
+            let (frame, sl, sr) = based(q_full, base, 10, sr);
+            // SAFETY: the buffer is [0, residues.., 0].
+            let sent = unsafe { two_hit_sent_in::<W>(t, q_full, frame, sl, sr, qr, d) };
+            assert!(sent.is_none(), "{matrix:?} W={W} base={base}");
+        }
     }
     for (sr, qr, d) in [(20, 20, 0), (20, 20, 128), (50 - W, 50 - W, 16)] {
         let expect = extend_hit_two_hit_reference(sc, q, InBatch::ALONE, q, 10, sr, qr, d, false);
@@ -450,16 +468,19 @@ fn matrix_walks_equal_the_reference<const W: usize>(matrix: ScoringMatrix, rng: 
             false,
         );
         assert_eq!(with, expect, "{matrix:?} W={W} sr={sr} qr={qr} d={d}");
-        // SAFETY: the buffer is [0, residues.., 0]; `x_sent_walks` holds.
-        let sent = unsafe { sc.sent_two_hit(q_full, InBatch::ALONE, q_full, 10, sr, qr, d) };
-        assert_eq!(sent, expect, "sent {matrix:?} W={W} sr={sr} qr={qr} d={d}");
-        // SAFETY: as above, and the words have `W` letters.
-        let sent =
-            unsafe { sc.sent_two_hit_of::<W>(q_full, InBatch::ALONE, q_full, 10, sr, qr, d) };
-        assert_eq!(
-            sent, expect,
-            "sent_two_hit_of {matrix:?} W={W} sr={sr} qr={qr} d={d}"
-        );
+        for base in SENT_BASES {
+            let (frame, sl, sr) = based(q_full, base, 10, sr);
+            let expect = x_two_hit_from(base, expect);
+            let what = format!("{matrix:?} W={W} base={base} sr={sr} qr={qr} d={d}");
+            // SAFETY: the buffer is [0, residues.., 0]; `x_sent_walks` holds.
+            let sent = unsafe { sc.sent_two_hit(q_full, InBatch::ALONE, frame, sl, sr, qr, d) };
+            assert_eq!(sent, expect, "sent {what}");
+            // SAFETY: as above, and the words have `W` letters.
+            let sent = unsafe {
+                sc.sent_two_hit_of::<W>(t.x_keys(), q_full, InBatch::ALONE, frame, sl, sr, qr, d)
+            };
+            assert_eq!(sent, expect, "sent_two_hit_of {what}");
+        }
     }
 }
 
@@ -579,16 +600,35 @@ fn with_sentinels(seq: &[u8]) -> (Vec<u8>, std::ops::Range<usize>) {
     (v, r)
 }
 
+/// The numbers that the subject offsets carry in the tests of the sentinel walks (`XSentFrame`):
+/// none, one letter, and more than any frame's length (a unit's offsets stay below 2^29).
+const SENT_BASES: [usize; 3] = [0, 1, (1 << 28) + 7];
+
+/// A call's subject buffer and subject offsets with `base` added; a first hit's wrapped offset
+/// (`usize::MAX` and below) stays past every word.
+fn based(full: &[u8], base: usize, sl: usize, sr: usize) -> (XSentFrame<'_>, usize, usize) {
+    (
+        XSentFrame { full, base },
+        sl.saturating_add(base),
+        sr + base,
+    )
+}
+
 /// One call of the sentinel walks against the reference; they must handle it.
 fn check_sent(q: &[u8], s: &[u8], sl: usize, sr: usize, qr: usize, d: i32) {
     let (qb, qr_range) = with_sentinels(q);
     let (sb, sr_range) = with_sentinels(s);
     let expect =
         extend_hit_two_hit_reference(Blosum62Score, q, InBatch::ALONE, s, sl, sr, qr, d, false);
-    // SAFETY: both buffers are [0, residues.., 0] and short.
-    let got = unsafe { two_hit_sent(&qb[qr_range], &sb[sr_range], sl, sr, qr, d) }
-        .expect("the sentinel walks handle the call");
-    assert_eq!(got, expect, "sl={sl} sr={sr} qr={qr} d={d}");
+    let (qf, sf) = (&qb[qr_range], &sb[sr_range]);
+    for base in SENT_BASES {
+        let (frame, sl, sr) = based(sf, base, sl, sr);
+        // SAFETY: both buffers are [0, residues.., 0] and short.
+        let got = unsafe { two_hit_sent(qf, frame, sl, sr, qr, d) }
+            .expect("the sentinel walks handle the call");
+        let expect = x_two_hit_from(base, expect);
+        assert_eq!(got, expect, "base={base} sl={sl} sr={sr} qr={qr} d={d}");
+    }
 }
 
 fn check_sent_pair(q: &[u8], s: &[u8], rng: &mut Rng, calls: usize, dmax: i32) -> u64 {
@@ -725,12 +765,13 @@ fn sentinel_walks_refuse_what_the_table_cannot_do() {
     let (qb, qr) = with_sentinels(&[5u8; 50]);
     let (sb, sr) = with_sentinels(&[5u8; 50]);
     let (q, s) = (&qb[qr.clone()], &sb[sr.clone()]);
-    // SAFETY: both buffers are [0, residues.., 0].
-    unsafe {
-        assert!(two_hit_sent(q, s, 10, 20, 20, 0).is_none());
-        assert!(two_hit_sent(q, s, 10, 20, 20, 128).is_none());
-        assert!(two_hit_sent(q, s, 10, 20, 48, 16).is_none());
-        assert!(two_hit_sent(q, s, 10, 48, 20, 16).is_none());
+    for base in SENT_BASES {
+        for (srr, qrr, d) in [(20, 20, 0), (20, 20, 128), (20, 48, 16), (48, 20, 16)] {
+            let (frame, sl, srr) = based(s, base, 10, srr);
+            // SAFETY: both buffers are [0, residues.., 0].
+            let got = unsafe { two_hit_sent(q, frame, sl, srr, qrr, d) };
+            assert!(got.is_none(), "base={base} sr={srr} qr={qrr} d={d}");
+        }
     }
     check_sent(&[5u8; 50], &[5u8; 50], 10, 20, 20, 127);
     check_sent(&[5u8; 50], &[5u8; 50], 10, 47, 47, 16);
@@ -748,11 +789,16 @@ fn sentinel_walks_refuse_what_the_table_cannot_do() {
             d,
             false,
         );
-        // SAFETY: both buffers are [0, residues.., 0].
-        let got = unsafe {
-            super::super::two_hit::extend_hit_two_hit_sent(q, InBatch::ALONE, s, sl, srr, qrr, d)
-        };
-        assert_eq!(got, expect, "sl={sl} sr={srr} qr={qrr} d={d}");
+        for base in SENT_BASES {
+            let (frame, sl, srr) = based(s, base, sl, srr);
+            let alone = InBatch::ALONE;
+            // SAFETY: both buffers are [0, residues.., 0].
+            let got = unsafe {
+                super::super::two_hit::extend_hit_two_hit_sent(q, alone, frame, sl, srr, qrr, d)
+            };
+            let expect = x_two_hit_from(base, expect);
+            assert_eq!(got, expect, "base={base} sl={sl} sr={srr} qr={qrr} d={d}");
+        }
     }
 }
 

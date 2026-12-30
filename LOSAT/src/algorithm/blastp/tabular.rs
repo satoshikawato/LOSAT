@@ -253,11 +253,12 @@ impl<'a> SubjectValues<'a> {
     /// The values of the database sequence `subject` whose load throws with `exception`
     /// (`common::tabular::SubjectValues::thrown`): its rows print none of its own values, and
     /// NCBI reads none of its ids, titles or taxonomy; `length` is the length that NCBI reads
-    /// after the `catch` (`CaughtLengthRead::thrown`), which the rows that print it show.
+    /// after the `catch` (`CaughtLengthRead::thrown`), which the rows that print it show; where
+    /// `bioseq_only`, only the build of its Bioseq throws (`FailedValues::thrown`).
     fn thrown(
         subject: &ParsedSubject,
         exception: &'a crate::ncbi_exception::NcbiException,
-        length: usize,
+        (length, bioseq_only): (usize, bool),
     ) -> Self {
         SubjectValues {
             id: Cow::Borrowed(&[]),
@@ -268,7 +269,7 @@ impl<'a> SubjectValues<'a> {
             titles: None,
             length,
             taxonomy: Cow::Owned(TabularTaxonomy::default()),
-            failed: Some(FailedValues::thrown(subject, exception)),
+            failed: Some(FailedValues::thrown(subject, exception, bioseq_only)),
         }
     }
 }
@@ -678,19 +679,38 @@ impl<'a> TabularSubjects<'a> {
                 // call has no holder in a report that LOSAT writes
                 // (`HitLoads::writes_shown_records_in`), though NCBI's scope, where it holds the
                 // holder already, asks no loader and writes the holder's row.
-                if let (Some(exception), Some(subject)) = (
-                    loads.thrown_in(q_idx, s_idx),
-                    parsed.get(s_idx).and_then(Option::as_deref),
-                ) {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
+                // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+                // Also a deltablast domain section's subject whose `-db` load throws
+                // (`HitLoads::section_thrown`; `section`), asked by the subject alone: a section
+                // is one query's, and only a subject that no query of its scope finds is noted
+                // (`ListedTitles::section_shown`). It is the `catch` of `GetBioseqHandle` alike,
+                // where only `-db`'s build of the Bioseq throws and `sequence::GetLength`
+                // reads what the domain loader's lookup gives for the id, the record itself
+                // (`ListedTitles::throw_caught`: `ParsedSubject::found` is `None`), so that a row
+                // of `slen` alone writes the record's own length and goes on.
+                let thrown = match loads.thrown_in(q_idx, s_idx) {
+                    Some(exception) => Some((exception, false)),
+                    None => (loads.section_thrown(s_idx)).map(|exception| (exception, true)),
+                };
+                if let (Some((exception, section)), Some(subject)) =
+                    (thrown, parsed.get(s_idx).and_then(Option::as_deref))
+                {
                     // Only a row that reads nothing else of the subject prints its length
                     // (`TabularSpec::light_length`; the others print 0, the `catch`'s), so the
                     // domain database is asked for those rows alone.
-                    let slen = if light.alone {
-                        caught.thrown(subject, length(s_idx), program)?
-                    } else {
-                        0
+                    let slen = match (light.alone, section) {
+                        (false, _) => 0,
+                        (true, true) => length(s_idx),
+                        (true, false) => caught.thrown(subject, length(s_idx), program)?,
                     };
-                    return Ok(SubjectValues::thrown(subject, exception, slen));
+                    let bioseq_only = section || subject.throw_keeps_length();
+                    return Ok(SubjectValues::thrown(
+                        subject,
+                        exception,
+                        (slen, bioseq_only),
+                    ));
                 }
                 let ordinal = ordinals.get(s_idx).copied().unwrap_or_default();
                 // What the scope of the report's batch holds of the subject by its Seq-align id,

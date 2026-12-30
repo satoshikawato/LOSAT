@@ -116,8 +116,7 @@ impl PdbSeqId {
 
 /// A Seq-id of every alternative of the CHOICE, owned: the ids that a definition line of a
 /// BLAST database built with `-parse_seqids` holds (`seqid::defline_set::BlastDefline::ids`).
-/// Ordered by its alternatives and members (`Ord`) for the sets that hold equal ids once
-/// (psiblast's inclusion sets, `algorithm::psiblast::rounds::SetKey`).
+/// Ordered by its alternatives and members (`Ord`) for the sets that hold equal ids once.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ParsedSeqId {
     Local(ObjectId),

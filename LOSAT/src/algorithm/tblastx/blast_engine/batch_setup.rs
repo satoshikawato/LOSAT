@@ -18,7 +18,7 @@
 use super::{
     diagnostics_enabled, generate_frames, lookup_protein_params_ungapped, trace_hsp_target,
     x_drop_raw_score, x_pair_par, x_query_frames, DiagnosticCounters, GeneticCode, KarlinParams,
-    QueryContext, QueryFrame, SegMasker, Subjects, TblastxArgs, TbxScore,
+    OwnedFrame, QueryContext, QueryFrame, SegMasker, Subjects, TblastxArgs, TbxScore,
 };
 use crate::algorithm::blastn::args::QueryStrand;
 use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
@@ -200,7 +200,7 @@ pub(super) fn query_frames(
     // Diagnostic (LOSAT_TIMING): the queries' six-frame translation for the common line
     // (utils/xtiming.rs). No NCBI counterpart.
     let t_translate = crate::utils::xtiming::clock();
-    let mut query_frames: Vec<Vec<QueryFrame>> = queries_raw
+    let mut query_frames: Vec<Vec<OwnedFrame>> = queries_raw
         .iter()
         .map(|r| generate_frames(r.seq(), query_code))
         .collect();
@@ -255,6 +255,10 @@ pub(super) fn query_frames(
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Seg, t_seg);
     }
 
+    let query_frames = query_frames
+        .into_iter()
+        .map(|frames| frames.into_iter().map(QueryFrame::from).collect())
+        .collect();
     let t_read_queries = t_phase_read_queries.elapsed();
     Ok(QueryFrames {
         query_frames,

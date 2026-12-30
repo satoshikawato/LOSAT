@@ -1,0 +1,449 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 734,
+          strand both,
+          id swissprot {
+            name "NAMEY",
+            release "reviewed"
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            prf {
+              name "NAMEX"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">prf||NAMEX s0 kinase domain family 7, kinase
+ domain family 7, kinase domain family 7, kinase domain family 7, "
+                }
+              }
+            },
+            title "s0 kinase domain family 7, kinase domain family 7, kinase
+ domain family 7, kinase domain family 7,"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 786,
+            seq-data ncbi2na '7D2AED26DB068C54C821276026D75245ABD44528C916F485
+26E16B7486AB214B6D7AD689191B6E1AE16D2127C51631514A0B0915DB5F26324674616E26D4AD
+6AC18849275E22E460BA379A69281A25216075D21124976B25F8EB2548C9751AC87D2148BDE19D
+16D153446754B547AD46C448B92688486B5DB5A1922494C6AEC48574524882DB9E152ADE19F51F
+25222E451760489B5A4897D17D179125F7494484AFB5EAC5B914462128DA25E45D8D215219DB52
+786220B887D18088DE19E7C98EC26B7D30'H
+          }
+        },
+        {
+          id {
+            swissprot {
+              name "NAMEY",
+              release "reviewed"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp||NAMEY q0 "
+                }
+              }
+            },
+            title "q0"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 735,
+            seq-data ncbi2na '382167C4D9C149B48DDFDB82DD1F776D27A289B7AB78D8AE
+4A758D7B76EE061AC54A105EDEB9E20A7B92B82B829DE5A19D2F62BAE4777A70BA09B4857AB491
+87DDE7AE2ADEC4544E0A779B5A13A16DEDD6791DEEC6E852EA1EA26EE3AB86B89B4BDDC5782DC5
+BA29CDEA7ACD0A71629E7BB78A2F6B7A75BD796852351F6E4774A279EDDBC5685E8670AB6E26E7
+3670A17AB9EEF5EBAB36BAC27B786B45B461B9B9D6871861EB7156DE27AB467ADE06B84D7AEE81
+5AE7A284'H
+          }
+        },
+        {
+          id {
+            pdb {
+              mol "1ABC",
+              chain 65,
+              chain-id "A"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">pdb|1ABC|A s2 kinase domain family 7, "
+                }
+              }
+            },
+            title "s2 kinase domain family 7,"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 555,
+            seq-data ncbi2na '1857C9B52B6BB0621249D788B916AE8DEB5A4A068948581D
+74844925DAC97E314926325D46B21F4AB224786505B454D17DF52D51D251B1122E49A2121ADB2D
+6864897D3BABB1215D8C9220B6E7854AB7867D47C9489B9145E81E26D6928DF45F45E4497DD245
+212BED7AB16D1511884A368979176348548675D49E18882E21F46022378679F263749AD174'H
+          }
+        },
+        {
+          id {
+            gi 4,
+            genbank {
+              name "NAMEY",
+              accession "AB12"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gi|4|gb|AB12|NAMEY s3 kinase domain family 7,
+ kinase domain family 7, kinase domain family 7, kinase domain family 7, "
+                }
+              }
+            },
+            title "s3 kinase domain family 7, kinase domain family 7, kinase
+ domain family 7, kinase domain family 7,"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 402,
+            seq-data ncbi2na '7D2AE381E19D16D153446754B537AD46C448B92688486B48
+B5A19225F4EEAEC4857458E482DB9E152ADEB9F51F25222E451760789B5A4897D17D179125F749
+1484AFB5EAC5B454462128DA25E45D8D215219D7527861ADB887D18088DA19E1498EC2517D30'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 0 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 1599952
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 612
+          },
+          {
+            id str "blast_score",
+            value int 612
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 11312698814645, 10, -10 }
+          },
+          {
+            id str "num_ident",
+            value int 694
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "NAMEY",
+              release "reviewed"
+            },
+            prf {
+              name "NAMEX"
+            }
+          },
+          starts {
+            0,
+            51
+          },
+          lens {
+            735
+          },
+          strands {
+            minus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 477
+          },
+          {
+            id str "blast_score",
+            value int 477
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 881972178398883, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 509
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 719285714285714, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "NAMEY",
+              release "reviewed"
+            },
+            ddbj {
+              name "NAMEY"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            525
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 445
+          },
+          {
+            id str "blast_score",
+            value int 445
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 822879389524071, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 515
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 753299319727891, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            swissprot {
+              name "NAMEY",
+              release "reviewed"
+            },
+            pdb {
+              mol "1ABC",
+              chain 65,
+              chain-id "A"
+            }
+          },
+          starts {
+            5,
+            0
+          },
+          lens {
+            550
+          },
+          strands {
+            minus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 321
+          },
+          {
+            id str "blast_score",
+            value int 321
+          },
+          {
+            id str "e_value",
+            value real { 265428810553428, 10, -187 }
+          },
+          {
+            id str "bit_score",
+            value real { 593894832634175, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 371
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 53969387755102, 10, -12 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 9,
+          ids {
+            swissprot {
+              name "NAMEY",
+              release "reviewed"
+            },
+            gi 4
+          },
+          starts {
+            393,
+            0,
+            392,
+            -1,
+            390,
+            9,
+            -1,
+            11,
+            264,
+            12,
+            263,
+            -1,
+            259,
+            138,
+            -1,
+            142,
+            9,
+            143
+          },
+          lens {
+            9,
+            1,
+            2,
+            1,
+            126,
+            1,
+            4,
+            1,
+            250
+          },
+          strands {
+            minus,
+            plus,
+            minus,
+            plus,
+            minus,
+            plus,
+            minus,
+            plus,
+            minus,
+            plus,
+            minus,
+            plus,
+            minus,
+            plus,
+            minus,
+            plus,
+            minus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 1599952",
+      "Effective search space used: 1599952",
+      "Length adjustment: 13"
+    }
+  }
+}

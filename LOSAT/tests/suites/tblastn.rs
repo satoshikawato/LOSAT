@@ -14,6 +14,8 @@ mod t_db_hard_overlap;
 mod tblastn_batch_refusal;
 #[path = "../tblastn_batch_rule.rs"]
 mod tblastn_batch_rule;
+#[path = "../tblastn_c5_pages.rs"]
+mod tblastn_c5_pages;
 #[path = "../tblastn_culling.rs"]
 mod tblastn_culling;
 #[path = "../tblastn_db_search.rs"]

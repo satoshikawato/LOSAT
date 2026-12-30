@@ -142,7 +142,7 @@ fn call_marks(
 ) -> (Vec<bool>, Result<(), (String, Option<usize>)>) {
     let queries = match crate::api::run::check_inputs(search, inputs, &[number]) {
         Ok(queries) => queries,
-        Err((refusal, _)) => return (Vec::new(), Err((refusal.to_string(), None))),
+        Err(refusal) => return (Vec::new(), Err((refusal.to_string(), None))),
     };
     let searched = queries.of(inputs);
     let marks = searched
@@ -258,37 +258,43 @@ fn two_readings_refuse_what_one_reading_refuses() {
     }
 }
 
-// The command line reads the subjects before the queries: with records of two readings, the
-// refusal of the subjects for the search's format (two records of one weak id family, of the
-// reader of a format other than the archive) comes before the refusal of a query that the subjects
-// find as a record with other contents. LOSAT's command line with these records and
-// `-parse_deflines -outfmt 6`: exit status 1 and the refusal of the subjects.
+// The search reads every subject record, whatever its format: with records of two readings, three
+// subject records of one weak id family (`x7s7/s_v3.fa`) and one whose first word had a range are
+// no refusal, and a search of the tables or of the archive ends its query records at the query
+// that the subjects find as a record with other contents, with the text `read_inputs` refuses it
+// with (`call_refusal`: no query before it; line RG-XT item lib-refusal-order-fmt). NCBI BLAST+
+// 2.17.0 runs both (`-parse_deflines`, `-outfmt 6` and `11`).
 #[test]
-fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
-    use crate::blastinput::app::output_format::TABULAR;
+fn a_query_that_the_subjects_find_ends_a_search_of_a_weak_family_and_a_ranged_id() {
+    use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TABULAR};
     let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
-    let subject = std::fs::read(concat!(
+    let mut subject = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/db_search/x7s7/s_v3.fa"
     ))
     .unwrap();
+    subject.extend_from_slice(b">rs:3-20 r\nMKVLAAGIVGLLLAAQPALAWWKKRR\n");
     let query: &[u8] = b">gb|LOCUSV.1| other\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
     let (queries, _) = read_inputs(&search, query, b"").unwrap();
     let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
-    let (error, of_subjects) =
-        crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
-            .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "two subject records have the accession of gb|LOCUSV| with and without a version under \
-         -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by \
-         LOSAT's BLASTP"
-    );
-    assert!(of_subjects, "a refusal of the subject records");
+    let inputs = Inputs::new(&queries, &subjects);
+    let refusal = "a query and a subject record have the Seq-id gb|LOCUSV.1| under \
+                   -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not \
+                   supported by LOSAT's BLASTP";
+    let one = read_inputs(&search, query, &subject)
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(one.to_string(), refusal);
+    for number in [TABULAR, ARCHIVE_FORMAT] {
+        assert_eq!(
+            call_refusal(&search, inputs, number),
+            Err((refusal.to_string(), Some(0))),
+            "outfmt {number}"
+        );
+    }
 }
 
-// The call's own refusal, which no run of the command line meets (`Error::Argv`, the flag `false`:
-// `run::refusal_end` writes no line of an imported strategy's run before it): records read
+// The call's own refusal, which no run of the command line meets (`Error::Argv`): records read
 // without their ids (`read_fasta`) for a search with `-parse_deflines`.
 #[test]
 fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
@@ -296,15 +302,13 @@ fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
     let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
     let query = read_fasta(Program::Blastp, Role::Query, PROTEIN).unwrap();
     let subject = read_fasta(Program::Blastp, Role::Subject, PROTEIN).unwrap();
-    let (error, of_subjects) =
-        crate::api::run::check_inputs(&search, Inputs::new(&query, &subject), &[TABULAR])
-            .unwrap_err();
+    let error = crate::api::run::check_inputs(&search, Inputs::new(&query, &subject), &[TABULAR])
+        .unwrap_err();
     assert!(matches!(error, Error::Argv(_)), "{error:?}");
     assert_eq!(
         error.to_string(),
         "-parse_deflines needs the records of read_inputs, which reads the ids"
     );
-    assert!(!of_subjects, "the call's own refusal");
 }
 
 // Line RG-XT item X7-6e: a query with a `>?` gap and a subject of its defline whose letters hold
@@ -491,9 +495,8 @@ fn two_readings_mark_what_one_reading_marks() {
             .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
             .collect()
     };
-    let check = |inputs: Inputs<'_>, number: i32| {
-        crate::api::run::check_inputs(&search, inputs, &[number]).map_err(|(refusal, _)| refusal)
-    };
+    let check =
+        |inputs: Inputs<'_>, number: i32| crate::api::run::check_inputs(&search, inputs, &[number]);
     let cases: [(&[u8], &[u8], &[bool]); 5] = [
         (own, own, &[true]),
         (&own_first, own, &[true, false]),
@@ -756,7 +759,7 @@ fn records_read_with_other_options_are_refused_by_name() {
     // `Error::Argv`, which no run of the command line meets.
     assert!(matches!(
         crate::api::run::check_inputs(&tblastx, records.inputs(), &[TABULAR]),
-        Err((Error::Argv(_), false))
+        Err(Error::Argv(_))
     ));
     // Records without the options: as before (taken; the search's precondition).
     assert_eq!(

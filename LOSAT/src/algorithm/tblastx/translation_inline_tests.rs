@@ -356,7 +356,7 @@ fn windows_run_on_the_pool_threads() {
     let code = GeneticCode::from_id(1);
     let expected = generate_frames(&seq, &code);
     let windows = (seq.len() - 2).div_ceil(32);
-    let same = |got: &[QueryFrame]| {
+    let same = |got: &[OwnedFrame]| {
         assert_eq!(got.len(), expected.len());
         for (g, e) in got.iter().zip(&expected) {
             assert_eq!(
@@ -442,10 +442,10 @@ fn windows_of_the_subjects_of_a_loop_run_on_its_threads() {
     let seqs = [32 * 6 + 5, 32 * 9 + 1].map(|len| letters_with_runs(&mut state, len));
     let code = GeneticCode::from_id(1);
     let workers: [Signal<BTreeSet<usize>>; 2] = Default::default();
-    let made: [OnceLock<Vec<QueryFrame>>; 2] = Default::default();
+    let made: [OnceLock<Vec<OwnedFrame>>; 2] = Default::default();
     crate::utils::threading::with_search_pool(3, "tblastx", |pool| {
         let board = XBoard::default();
-        let batch = board.batch(seqs.len());
+        let batch = board.batch(seqs.len(), pool.threads());
         let next = AtomicUsize::new(0);
         pool.install(|| {
             rayon::broadcast(|_| {

@@ -599,7 +599,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
 }
 
 // RG-KB 9(b) review (PR #1637 small finding 3): in pairwise mode, a later subject's
-// `StoredTitle::check_shown_source` refusal must stay in the deferred `refused` slot so it
+// `StoredTitle::check_shown_source` refusal must stay deferred (here in `BatchTitles::held`) so it
 // neither overtakes an earlier `check_reported_title` refusal nor overtakes a later damaged
 // header record's `ErrorAfterBatchReports`.
 #[test]
@@ -680,6 +680,20 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
             (true, shared::TitleReads::Reports),
             Default::default(),
         )
+        // The first refusal held for the walk of the reports (`for_batch`), of a subject that a
+        // load reads.
+        .and_then(|titles| {
+            let shown = shared::ParsedShown {
+                pairwise: true,
+                titles: shared::TitleReads::Reports,
+                ..Default::default()
+            };
+            for (ordinal, title) in &titles.held {
+                let read = || shared::RankReads::Loaded;
+                title.check_reported(&database.db, *ordinal, (shown, read), database.program)?;
+            }
+            Ok(titles)
+        })
     };
     // Multi-volume specs sort volumes by path, so locate bare_v4 (length 20) vs tc_dmg_p
     // (lengths 60, 60, 80: OID +0 has a 0xE9 title byte, OID +1 has a damaged header).

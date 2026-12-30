@@ -272,6 +272,35 @@ fn reading() -> ReportReading<'static, 'static> {
     }
 }
 
+// PR #2201, review r21 F1: a subject whose HSPs all have score 0 is read and not listed for the
+// batch's prefetch, unless a later query of the batch has a Seq-align of it.
+#[test]
+fn a_subject_with_score_0_alone_is_read_and_not_prefetched() {
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastn-db-score0-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("x16_ntaxid", None, &cwd);
+    let mut hitlists = vec![
+        hitlist(&[(1, 0), (0, 40)]),
+        hitlist(&[(0, 40)]),
+        hitlist(&[(1, 0)]),
+    ];
+    for expected in [&[0][..], &[0, 1]] {
+        let mut titles = DatabaseTitles::new();
+        let mut subjects = shared::BatchSubjects::default();
+        let into = (&mut titles, &mut subjects);
+        read_titles(&database, &hitlists, 0, Default::default(), into).unwrap();
+        assert_eq!(titles.len(), 2);
+        assert_eq!(subjects.listed(), expected);
+        hitlists.push(hitlist(&[(1, 30)]));
+    }
+    drop(database);
+    std::fs::remove_dir_all(&cwd).unwrap();
+}
+
 // Reports that read no letters get the lengths of the reported sequences and no store; the
 // others get both, by rank.
 #[test]
@@ -288,7 +317,14 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
     let of = |letters: bool| {
         let mut hitlists = vec![hitlist(&[(1, 50), (0, 40)])];
         let mut titles = DatabaseTitles::new();
-        read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            &database,
+            &hitlists,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         reported_subjects(
             &database,
             &titles,
@@ -347,7 +383,14 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
         let mut hitlists: Vec<KappaResultHitList> =
             queries.iter().map(|&lists| hitlist(lists)).collect();
         let mut titles = DatabaseTitles::new();
-        read_titles(database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            database,
+            &hitlists,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         let reported = reported_subjects(
             database,
             &titles,
@@ -680,7 +723,14 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
     let report = |span: (i32, i32), letters: bool, outfmt: Option<&str>| {
         let mut hitlists = vec![hitlist_at(&[(0, 50, span)])];
         let mut titles = DatabaseTitles::new();
-        read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            &database,
+            &hitlists,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         let mut bytes = Vec::new();
         let formats: Vec<_> = match outfmt {
             Some(outfmt) => vec![crate::api::local_blast::FormatOutput {
@@ -761,7 +811,14 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
         hitlist(&[(0, 30)]),
     ];
     let mut titles = DatabaseTitles::new();
-    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    read_titles(
+        &database,
+        &hitlists,
+        0,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+    )
+    .unwrap();
     let batches = [0..1, 1..2, 2..3];
     let letters = (SubjectLetters::Stream(&stream), reading());
     let cut = (&hitlists[..], &batches[..], Some(1..2), false);
@@ -848,6 +905,8 @@ fn the_run_prefetch_answers_at_its_own_limit() {
         assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");
         assert_eq!(seq_aligns.off(0), !int_max, "{limit:?}");
         assert_eq!(seq_aligns.off(usize::MAX), !int_max, "{limit:?}");
+        // The walk of the reports' loads takes the prefetch of the format that reads the subjects.
+        assert_eq!(seq_aligns.loads_run(3), limit.is_none() || int_max);
     }
     // The record of the batches before a batch's prefetch walks them at the run's limit too
     // (`RunPrefetch::loaded_before`; review 6, R6-N1): a batch of 3 Seq-aligns (of no query
@@ -878,7 +937,8 @@ fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
         utf8: shared::CallUtf8::default(),
         titled: std::sync::Mutex::new(titled),
         failed_titled: std::sync::Mutex::new(Some((4, Err(anyhow::anyhow!("failed batch 4"))))),
-        title_prefetch: false,
+        prefetch: RunPrefetch::at(&[], Some(2)),
+        gapped: true,
         title_loads: Default::default(),
     };
     let posts = || {
@@ -926,7 +986,8 @@ fn the_failed_batchs_title_posts_are_its_own_and_its_refusal_comes_where_the_run
         utf8: shared::CallUtf8::default(),
         titled: std::sync::Mutex::new(titled),
         failed_titled: std::sync::Mutex::new(None),
-        title_prefetch: false,
+        prefetch: RunPrefetch::at(&[], Some(0)),
+        gapped: true,
         title_loads: Default::default(),
     };
     let posts = || {

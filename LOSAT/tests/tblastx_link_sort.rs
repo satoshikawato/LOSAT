@@ -94,21 +94,11 @@ fn stats(stderr: &str) -> Option<[u64; 5]> {
     )
 }
 
-/// `[X_STATS] PAIRPAR`: units, fallback_cost. At one thread the default search takes the reference
-/// frame loop (the cost rule: `units=0 fallback_cost=1`), at four, eight and sixteen threads its
-/// units (`units>0`).
-fn check_path(stderr: &str, threads: u32, what: &str) {
-    let [units, fallback_cost] = counters(stderr, "[X_STATS] PAIRPAR ", ["units", "fallback_cost"])
+/// `[X_STATS] PAIRPAR`: the search takes its units (`units>0`) at every thread count.
+fn check_path(stderr: &str, what: &str) {
+    let [units] = counters(stderr, "[X_STATS] PAIRPAR ", ["units"])
         .unwrap_or_else(|| panic!("{what}: no [X_STATS] PAIRPAR line:\n{stderr}"));
-    if threads == 1 {
-        assert_eq!(
-            (units, fallback_cost),
-            (0, 1),
-            "{what}: the frame loop:\n{stderr}"
-        );
-    } else {
-        assert!(units > 0, "{what}: the unit path:\n{stderr}");
-    }
+    assert!(units > 0, "{what}: the unit path:\n{stderr}");
 }
 
 /// The checks every run shares: the stats line is there, index sorts ran,
@@ -130,16 +120,15 @@ fn check_stats(stderr: &str, what: &str) -> (u64, u64) {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:990-994
 // The default search: the report is NCBI's and the subject's two linking calls each sort their
-// output order once. One thread runs the reference frame loop, four, eight and sixteen threads the
-// unit path (the `[X_STATS] PAIRPAR` line tells which). The counters also count the index sorts of
-// the seed stage's merge: with `LOSAT_X_TBXKMERGE=0` the unit path (every thread count above one)
-// makes the sorts of the reference frame loop (one thread) and the counts are equal; with that
-// switch on (the default) its merge replaces some of them, so no run above one thread makes more
-// than the run at one thread.
+// output order once. Every thread count runs the unit path (the `[X_STATS] PAIRPAR` line shows it).
+// The counters also count the index sorts of the seed stage's merge: with `LOSAT_X_TBXKMERGE=0`
+// the counts do not depend on the threads; with that switch on (the default) every run makes fewer
+// than a run without it.
 #[test]
 fn the_default_search_gives_ncbis_report_with_one_final_sort_per_linking_call() {
     let expected = ncbi_report();
-    for merge in [&[][..], &[("LOSAT_X_TBXKMERGE", "0")][..]] {
+    let mut full_sorts = None;
+    for merge in [&[("LOSAT_X_TBXKMERGE", "0")][..], &[][..]] {
         let mut seen = Vec::new();
         for threads in THREADS {
             let what = format!("{merge:?} threads {threads}");
@@ -147,21 +136,21 @@ fn the_default_search_gives_ncbis_report_with_one_final_sort_per_linking_call() 
             switches.extend_from_slice(merge);
             let (report, stderr) = tblastx(threads, &switches);
             assert_eq!(report, expected, "{what}");
-            check_path(&stderr, threads, &what);
+            check_path(&stderr, &what);
             seen.push(check_stats(&stderr, &what));
         }
-        if merge.is_empty() {
+        if let Some((full_sorts, full_indices)) = full_sorts {
             assert!(
-                seen[1..]
-                    .iter()
-                    .all(|&(sorts, indices)| sorts <= seen[0].0 && indices <= seen[0].1),
-                "the merge adds no sort: {seen:?}"
+                seen.iter()
+                    .all(|&(sorts, indices)| sorts < full_sorts && indices < full_indices),
+                "the merge saves some of {full_sorts} sorts of {full_indices} indices: {seen:?}"
             );
         } else {
             assert!(
                 seen.iter().all(|counts| *counts == seen[0]),
                 "the sorts do not depend on the threads: {seen:?}"
             );
+            full_sorts = Some(seen[0]);
         }
     }
 }

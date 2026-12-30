@@ -82,7 +82,11 @@ so the prefetch of `qn0`'s batch loads the dual record without the query that ho
 (exit 2), while with `qz` the query's report writes the dual record's `Hit` as the catch of its load (rows
 `db.fqb.o3.*`). `q_pdb1ab1_x.faa` is the query `pdb|1AB1|A` of `pdbdualx`'s X letters: read with `-parse_deflines`, X's
 `Hit` is tied to the query, and its load throws as the lookup of `pdb|1AB1|A` gives the dual record, so its catch writes
-the dual record's length (rows `db.fqb.o3.ps.qx.*`).
+the dual record's length (rows `db.fqb.o3.ps.qx.*`). `q_dn_pdb1ab1.faa` (line PS, PS-FQB-O3-L) is `qdn`, the letters of
+`pdbdualdomn`'s dual record `dom notkept`, followed by `q_pdb1ab1.faa`'s query, and `q_pdb1ab1_dn.faa` the same two
+queries the other way round: with `pdbdualdomn` as the domain database, `qdn`'s domain section shows that record
+(rows `db.fqb.o3l.dl.domn.*`). `q_dn.faa` is `qdn` alone: no query holds that record's Seq-align id, so with the
+prefetch off NCBI writes its domain section `Hit` as the catch of its `-db` load (rows `db.fqb.o3l.dl.domn.dn.*`).
 `q_pdb1ab1_gbn0.faa` (line PS, PS-FQB-O3) is `q_pdb1ab1_n0.faa` with `qn0` named `gb|AB600001.1|`, the Seq-align id of
 `-db` `Hit`s of the first query: with DELTABLAST's rounds and `-show_domain_hits` (`pdbdualdom`), the second query's
 domain section makes the first query's held report before its round 1's prefetch stops the run (exit 2), and the scope
@@ -117,6 +121,28 @@ letters that hit no query (`alt_letters`, seed DUALDOMOK_SEED), more than the qu
 as makeprofiledb writes it (no rewrite), so the domain lookup of `pdb|1AB1|A` gives it and its load does not throw:
 with `-show_domain_hits` NCBI's scope takes it for `pdbdual`'s dual record, whose own load throws (rows
 `db.fqb.o3.dl.domok.*`).
+
+`pdbdualdomh` (line PS, PS-FQB-O3-L) is `pdbdualdomn` with `dom after` replaced by a record of letters that hit no other
+record (`alt_letters`, seed DUALDOMH_SEED) and two definition lines: `gb|AB600003.1| dom holder`, then `pdb|1AB1|A dom
+second`, the Seq-align id of `dom notkept`. It is made with the one definition line `dom holder` of the Seq-ids
+`gb|AB600003.1|` and `pdb|1AC1|A`, whose pdb Seq-id is then moved into a line of its own as 1AB1 (`with_second_line`),
+and its keys of 1AC1 rewritten to 1AB1 (`patch_holder_keys`). The domain lookup of `pdb|1AB1|A` still gives `dom notkept`,
+but a load of this record registers the id in NCBI's domain loader, which then gives this record for it.
+`q_domh_dn.faa` is the query `qh1` of this record's letters, then `qdn`: with the prefetch off, the first query's
+domain section loads this record and NCBI writes it as the domain `Hit` of the second query; `q_dn.faa` loads it after
+its domain section (rows `db.fqb.o3l.dl.domh.*`).
+
+Two more holders of the id (line PS, PS-FQB-O3-L; rows `db.fqb.o3l.dl.mh.*`, `db.fqb.o3l.dl.domh.*` and
+`db.fqb.o3l.dl.domkh.*`). `pdbdualmh` (-db) is `pdbdual` with `after` replaced by a record of the letters of
+`pdbdualdomh`'s third record and two definition lines, `gb|AB600009.1| main holder` and `pdb|1AB1|A main second`, made as
+that one: -db's own data loader, once it has loaded this record (the query `qh1` of `q_domh_dn.faa`), gives it for the
+id. `pdbdomkh` (-rpsdb) is `pdbdualdomh` with its dual record's Seq-ids (titled `dom kept throws`) as `pdbdualdom`'s, so
+that the domain loader keeps that record for the id and its build throws. `q_dnhdual.faa` is the query `qc`: the letters
+of `dom notkept`, the first HOLDER_PART letters of `pdbdualdomh`'s third record, then `pdbdual`'s dual record's (with
+`pdbdualy` as -db: the domain section's catch, the load of the holder, then -db's `Hit` of the id); `q_hdual.faa` is the
+query `qh` of the last two parts, without the domain `Hit` of `dom notkept`. `q_n_own.faa` holds `qn`, the letters of
+`pdbdualnorm`'s record of `pdb|1AB1|A`, then that record itself (its id, title and letters) as a query (rows
+`db.fqb.o3l.dl.own.*`).
 
 `pdbdualnorm` (line PS, PS-FQB-O3) is `pdbdual` with its dual record replaced by a normal record of the same letters (220)
 whose one Seq-id is `pdb|1AB1|A` as makeblastdb writes it: its load does not throw. With `pdbdualdomn` as the domain
@@ -187,10 +213,9 @@ rows `db.fqb.o3.dl.u8.*`).
 rows `db.fqb.o3.dl.v5.*`).
 
 Python 3 standard library only; makeblastdb, blastdbcmd, psiblast and makeprofiledb are NCBI's (the comparison oracle
-builds the inputs, under the caller's `flock` on the oracle lock; makeprofiledb writes the build date into the
-index files, so a rebuild of `pdbdualdom`, `pdbdualdoms`, `pdbdualdomn` and `pdbdualdomok` differs from the files in their
-dates alone, and so does one of `pdbv5ids` and `pdbv5noids`; `pdbdualu` and `pdbdualdomnu` are copied from the files
-that are there).
+builds the inputs, under the caller's `flock` on the oracle lock; makeblastdb and makeprofiledb write the build
+date into the index file, and makeblastdb into the `.pjs` file too, so a rebuild differs from the files in their dates
+alone; `pdbdualu` and `pdbdualdomnu` are copied from the files that are there).
 """
 import os
 import random
@@ -349,9 +374,37 @@ TAGDUALX = [(None, None, [])] * 3 + [DUAL[1], DUALX[2], DUAL[0]]
 # keeps a Bioseq.
 DUALNORM = [DUAL[0], ("pdb|1AB1|A normal", 1, []), DUAL[2], DUAL[3]]
 
+# The records of `pdbdualmh` (line PS, PS-FQB-O3-L): DUAL with its third record replaced by one of `pdbdualdomh`'s third
+# record's letters ("MH"), whose pdb Seq-id `patch` moves into a second definition line of the title DUALMH_SECOND.
+DUALMH = DUAL[:2] + [("gb|AB600009.1|pdb|1AC1|A main holder", "MH", []), DUAL[3]]
+DUALMH_SECOND = "main second"
+
+# The -db databases of the description line's title (line PS, PS-FQB-O3-L; one record each, none rewritten): name ->
+# (FASTA line, letters: "DN", the query `qdn`'s and TITLES_TAIL more of `alt_letters` with TITLES_SEED; "OWN",
+# TITLES_OWN letters of `alt_letters` with TITLES_OWN_SEED, which hit no other record; "LESS", the query without its last
+# TITLES_LESS letters and as many of `alt_letters` with TITLES_LESS_SEED, a lower score than "DN").
+TITLES = {
+    "pdbtitles": ("pdb|1AB1|A loaded\x01gb|AB800001.1| second\x01gb|AB700001.1| third", "DN"),
+    "pdbtitlea": ("gb|AB700001.1| own", "OWN"),
+    "pdbtitlek": ("gb|AB700001.1||pdb|1AB1|A loaded", "DN"),
+    "pdbtitleg": ("gi|78|gb|AB600003.1| mine", "DN"),
+    "pdbtitlem": ("gi|78|gb|AB700001.1| mine", "LESS"),
+    "pdbtitlen": ("gi|77|gb|AB800001.1| sfirst\x01gi|78|gb|AB600003.1| sholder", "DN"),
+}
+TITLES_TAIL, TITLES_SEED = 12, 4343
+TITLES_OWN, TITLES_OWN_SEED = 207, 4444
+TITLES_LESS, TITLES_LESS_SEED = 40, 4545
+# The -db database `pdbtitlev` (line PS, PS-FQB-O3-L; review r13 of #2266), as makeblastdb writes it: a filler, `own`
+# (the query `qdn`'s letters and TITLEV_TAIL), and a sequence of two definition
+# lines whose second holds `gb|AB700001.3|`. FAR and the filler are the first TITLEV_FAR and the next TITLEV_FILLER
+# letters that one generator of the standard library seeded with TITLEV_FAR_SEED draws, and hit no query.
+TITLEV_TAIL = "C" * 12
+TITLEV_FAR, TITLEV_FILLER, TITLEV_FAR_SEED = 207, 180, 9
+TITLEV_SECOND = "pdb|1AB1|A loaded\x01gb|AB700001.3| second"
+
 # The databases whose records are rewritten by `with_pdbs` (their rows' shapes; none for `pdbdualnorm`).
 DUAL_DATABASES = ("pdbdual", "pdbndual", "pdbdualx", "pdbndualx", "pdbtagdual", "pdbntagdual", "pdbtagdualx",
-                  "pdbntagdualx", "pdbdual2x", "pdbdualy", "pdbdualnorm")
+                  "pdbntagdualx", "pdbdual2x", "pdbdualy", "pdbdualnorm", "pdbdualmh")
 
 # The databases: name -> whether each record has the gb Seq-id before the pdb one.
 DATABASES = {
@@ -380,6 +433,17 @@ DATABASES = {
     "pdbdualdoms": False,
     "pdbdualdomn": False,
     "pdbdualdomok": False,
+    "pdbdualdomh": False,
+    "pdbdualmh": False,
+    "pdbdomkh": False,
+    "pdbdualdomt": False,
+    "pdbtitles": False,
+    "pdbtitlea": False,
+    "pdbtitlek": False,
+    "pdbtitleg": False,
+    "pdbtitlem": False,
+    "pdbtitlen": False,
+    "pdbtitlev": False,
     "pdbdualu": False,
     "pdbdualdomnu": False,
     "pdbv5ids": False,
@@ -426,7 +490,23 @@ DUALDOMOK_LETTERS = 240
 DUALDOMOK_SEED = 778
 DUALDOMOK_RECORD = ("dom ok", 'pdb { mol "1AB1", chain 65, chain-id "A" }')
 DUALDOMOK = [("x", None, [])]
-DUALDOM_DATABASES = ("pdbdualdom", "pdbdualdoms", "pdbdualdomn", "pdbdualdomok")
+# `pdbdualdomh`'s third record (title, its Seq-ids before `patch`), the seed of its letters and the title of its second
+# definition line.
+DUALDOMH_HOLDER = ("dom holder", 'genbank { accession "AB600003", version 1 }, '
+                                 'pdb { mol "1AC1", chain 65, chain-id "A" }')
+DUALDOMH_SEED = 777
+DUALDOMH_SECOND = "dom second"
+# `pdbdualdomt`'s one record: DUALDOMOK_RECORD with a second pdb Seq-id, which `patch` moves into a line of its own.
+DUALDOMT_RECORD = ("dom ok", 'pdb { mol "1AB1", chain 65, chain-id "A" }, pdb { mol "1AC1", chain 65, chain-id "A" }')
+# `pdbdomkh`'s dual record: `pdbdualdomn`'s letters with this title and DUALDOM's Seq-ids.
+DOMKH_TITLE = "dom kept throws"
+# The letters of `pdbdualdomh`'s third record in `q_dnhdual.faa` and `q_hdual.faa`.
+HOLDER_PART = 120
+DUALDOM_DATABASES = ("pdbdualdom", "pdbdualdoms", "pdbdualdomn", "pdbdualdomok", "pdbdualdomh", "pdbdomkh",
+                    "pdbdualdomt")
+# The databases whose third record holds `pdb|1AB1|A` in a second definition line (`with_second_line`): its title.
+# (`pdbdualdomt`'s one record holds `pdb|1AC1|A` in such a line, DUALDOMH_SECOND too.)
+SECOND_LINES = {"pdbdualdomh": DUALDOMH_SECOND, "pdbdomkh": DUALDOMH_SECOND, "pdbdualmh": DUALMH_SECOND}
 # NCBISTDAA's letters by code, the rows of a PSSM column.
 NCBISTDAA = "-ABCDEFGHIKLMNPQRSTVWXYZU*OJ"
 
@@ -570,6 +650,21 @@ def with_pdbs(record, shapes):
     return record
 
 
+def with_second_line(record, title, mol):
+    """`record` (a `Blast-def-line-set` of one line of two Seq-ids, a genbank or pdb one, then a pdb one) with its last
+    Seq-id, of the molecule `mol`, in a second definition line of the title `title`."""
+    pdb = record.rindex(b"\xae\x80\x30\x80")
+    gb = min(at for at in (record.find(b"\xa4\x80\x30\x80"), record.find(b"\xae\x80\x30\x80")) if at >= 0)
+    end = tlv_end(record, pdb)
+    assert tlv_end(record, gb) == pdb and record[:4] == b"\x30\x80\x30\x80", record.hex()
+    old = record.index(b"\xa0\x80")
+    own = record[pdb:end]
+    at = own.index(b"\xa0\x80")
+    own = own[:at] + ctx(0, visible(mol)) + own[tlv_end(own, at):]
+    second = record[2:old] + ctx(0, visible(title)) + record[tlv_end(record, old):gb] + own + record[end:-2]
+    return record[:pdb] + record[end:-2] + second + record[-2:]
+
+
 def alt_letters(n=220, seed=12345):
     """Letters unrelated to `pdup.faa` (a linear congruential walk over the 20 amino acids from `seed`), which hit
     no other record of `pdbdual`."""
@@ -586,14 +681,16 @@ def patch(base, db, nucl=False):
     record of two for `pdbnthrow`, of DUAL for `pdbdual` and `pdbndual`, of DUALX for `pdbdualx` and
     `pdbndualx`, of TAGDUAL for `pdbtagdual` and `pdbntagdual`, of TAGDUALX for `pdbtagdualx` and
     `pdbntagdualx`, of DUAL2X for `pdbdual2x`, of DUALY for `pdbdualy`, of DUAL for `pdbdualdom` and `pdbdualdoms`, of DUALDOMN for
-    `pdbdualdomn`, of DUALDOMOK for `pdbdualdomok`, of DUALNORM for `pdbdualnorm`) and the header offsets of its index file."""
+    `pdbdualdomn` and `pdbdualdomh`, of DUALDOMOK for `pdbdualdomok` and `pdbdualdomt`, of DUALNORM for `pdbdualnorm`, of DUALMH for
+    `pdbdualmh`, of DUAL for `pdbdomkh`) and the header offsets of its index file."""
     rows = {"pdbnorm": NORMALIZED, "pdbnself": NORMALIZED, "pdbnnorm": NORMALIZED, "pdbnnself": NORMALIZED,
             "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
             "pdbnthrow": [None, None], "pdbdual": DUAL, "pdbndual": DUAL, "pdbdualx": DUALX,
             "pdbndualx": DUALX, "pdbtagdual": TAGDUAL, "pdbntagdual": TAGDUAL,
             "pdbtagdualx": TAGDUALX, "pdbntagdualx": TAGDUALX, "pdbdual2x": DUAL2X,
             "pdbdualy": DUALY, "pdbdualnorm": DUALNORM, "pdbdualdom": DUAL, "pdbdualdoms": DUAL,
-            "pdbdualdomn": DUALDOMN, "pdbdualdomok": DUALDOMOK}.get(db, CHAINS)
+            "pdbdualdomn": DUALDOMN, "pdbdualdomok": DUALDOMOK, "pdbdualdomt": DUALDOMOK, "pdbdualdomh": DUALDOMN,
+            "pdbdualmh": DUALMH, "pdbdomkh": DUAL}.get(db, CHAINS)
     idx_ext, hdr_ext = ("nin", "nhr") if nucl else ("pin", "phr")
     index = bytearray(open(f"{base}.{idx_ext}", "rb").read())
     version, = struct.unpack(">I", index[0:4])
@@ -616,6 +713,10 @@ def patch(base, db, nucl=False):
         records = [records[0], with_first_pdb(records[1], "1AB1", 321)]
     elif db in DUAL_DATABASES + DUALDOM_DATABASES:
         records = [with_pdbs(record, shapes) for record, (_, _, shapes) in zip(records, rows)]
+        if db in SECOND_LINES:
+            records[2] = with_second_line(records[2], SECOND_LINES[db], "1AB1")
+        if db == "pdbdualdomt":
+            records[0] = with_second_line(records[0], DUALDOMH_SECOND, "1AC1")
     else:
         records = [with_chain(record, chain) for record, (_, _, chain) in zip(records, rows)]
     offsets = [0]
@@ -669,6 +770,16 @@ def patch_keys(base, db, nucl=False):
             key = key[:-1] + low
         out.append(key + b"\x02" + oid)
     open(f"{base}.{sd_ext}", "wb").write(b"\n".join(out) + b"\n")
+
+
+def patch_holder_keys(base):
+    """Rewrites the keys of the third record (of SECOND_LINES) of 1AC1 to 1AB1 in the sequence index `base.psd`, and sorts its
+    lines again (its first key, `.psi`'s, stays)."""
+    lines = open(f"{base}.psd", "rb").read().split(b"\n")
+    assert lines[-1] == b"", lines[-1]
+    keys = sorted(line.replace(b"1ac1", b"1ab1") for line in lines[:-1])
+    assert keys[0] == lines[0], keys[0]
+    open(f"{base}.psd", "wb").write(b"\n".join(keys) + b"\n")
 
 
 # `q_tagdual.faa`'s queries after `qd` (qa hits the record with the text tag, qb the accessions).
@@ -727,12 +838,30 @@ def main(ncbi_bin, names):
         f.write(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n" + seq + "\n")
         f.write(">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n")
     pdb_query = ">pdb|1AB1|A query title\n" + seq + "\n"
+    qdn = ">qdn the letters of pdbdualdomn's dual record\n" + alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED) + "\n"
     for name, other in (("n0", ">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n"),
-                        ("z", ">qz a query of no hit\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n")):
+                        ("z", ">qz a query of no hit\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n"),
+                        ("dn", qdn)):
         for query_file, records in ((f"q_pdb1ab1_{name}.faa", pdb_query + other),
                                     (f"q_{name}_pdb1ab1.faa", other + pdb_query)):
             with open(os.path.join(HERE, query_file), "w") as f:
                 f.write(records)
+    with open(os.path.join(HERE, "q_dn.faa"), "w") as f:
+        f.write(qdn)
+    titles_own = alt_letters(TITLES_OWN, TITLES_OWN_SEED)
+    with open(os.path.join(HERE, "q_dn_own.faa"), "w") as f:
+        f.write(qdn + ">gb|AB700001.1| the letters of pdbtitlea's record\n" + titles_own + "\n")
+    with open(os.path.join(HERE, "q_domh_dn.faa"), "w") as f:
+        f.write(">qh1 the letters of pdbdualdomh's holder record\n" + alt_letters(seed=DUALDOMH_SEED) + "\n" + qdn)
+    held = alt_letters(seed=DUALDOMH_SEED)[:HOLDER_PART] + record_letters(seq, 1)
+    with open(os.path.join(HERE, "q_dnhdual.faa"), "w") as f:
+        f.write(">qc the letters of dom notkept, 120 of the holder's, the dual record's\n"
+                + alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED) + held + "\n")
+    with open(os.path.join(HERE, "q_hdual.faa"), "w") as f:
+        f.write(">qh 120 of the holder's letters, then the dual record's\n" + held + "\n")
+    with open(os.path.join(HERE, "q_n_own.faa"), "w") as f:
+        f.write(">qn the normal record's letters\n" + record_letters(seq, 1) + "\n"
+                + f">{DUALNORM[1][0]}\n" + record_letters(seq, 1) + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1_gbn0.faa"), "w") as f:
         f.write(pdb_query + ">gb|AB600001.1| the letters of pdbnorm's first record, named by a -db Hit of the first"
                 " query\n" + record_letters(seq, 0) + "\n")
@@ -788,6 +917,28 @@ def main(ncbi_bin, names):
         if db in UTF8_TITLES:
             copy_with_utf8_title(db)
             continue
+        if db in TITLES:
+            line, kind = TITLES[db]
+            hit = alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED)
+            near = hit + alt_letters(TITLES_TAIL, TITLES_SEED)
+            less = hit[:-TITLES_LESS] + alt_letters(TITLES_LESS, TITLES_LESS_SEED)
+            with open(fasta, "w") as f:
+                f.write(f">{line}\n" + {"DN": near, "OWN": titles_own, "LESS": less}[kind] + "\n")
+            subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "prot", "-parse_seqids",
+                            "-blastdb_version", "4", "-title", db, "-out", os.path.join(HERE, db)],
+                           check=True, env=env, stdout=subprocess.DEVNULL)
+            continue
+        if db == "pdbtitlev":
+            rng = random.Random(TITLEV_FAR_SEED)
+            far, filler = ("".join(rng.choice("ACDEFGHIKLMNPQRSTVWY") for _ in range(n))
+                           for n in (TITLEV_FAR, TITLEV_FILLER))
+            own = alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED) + TITLEV_TAIL
+            with open(fasta, "w") as f:
+                f.write(f">gb|AB610001.1| filler\n{filler}\n>gb|AB700001| own\n{own}\n>{TITLEV_SECOND}\n{far}\n")
+            subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "prot", "-parse_seqids",
+                            "-blastdb_version", "4", "-title", db, "-out", os.path.join(HERE, db)],
+                           check=True, env=env, stdout=subprocess.DEVNULL)
+            continue
         if db in V5_DATABASES:
             with open(fasta, "w") as f:
                 for line, k in V5_DATABASES[db]:
@@ -802,19 +953,27 @@ def main(ncbi_bin, names):
             if db == "pdbdualdoms":
                 title, letters_k, ids = records[1]
                 records[1] = (title, letters_k[:DUALDOM_SHORT], ids)
-            if db == "pdbdualdomn":
+            if db in ("pdbdualdomn", "pdbdualdomh"):
                 title, ids = DUALDOMN_DUAL
                 records[1] = (title, alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED), ids)
-            if db == "pdbdualdomok":
-                title, ids = DUALDOMOK_RECORD
+            if db == "pdbdomkh":
+                records[1] = (DOMKH_TITLE, alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED), records[1][2])
+            if db in ("pdbdualdomok", "pdbdualdomt"):
+                title, ids = DUALDOMOK_RECORD if db == "pdbdualdomok" else DUALDOMT_RECORD
                 records = [(title, alt_letters(DUALDOMOK_LETTERS, DUALDOMOK_SEED), ids)]
+            if db in SECOND_LINES:
+                title, ids = DUALDOMH_HOLDER
+                records[2] = (title, alt_letters(seed=DUALDOMH_SEED), ids)
             make_dualdom(ncbi_bin, work, env, db, records)
+            if db in SECOND_LINES:
+                patch_holder_keys(os.path.join(HERE, db))
             continue
         if db in DUAL_DATABASES:
             nucl = db in ("pdbndual", "pdbndualx", "pdbntagdual", "pdbntagdualx")
             rows, other = {"pdbdualx": (DUALX, alt_x), "pdbndualx": (DUALX, alt_x), "pdbdual2x": (DUAL2X, alt_x),
-                           "pdbdualy": (DUALY, alt_x), "pdbdualnorm": (DUALNORM, alt)}.get(db, (DUAL, alt))
-            records = [(line, record_letters(seq, k) if isinstance(k, int) else {None: other, "X2": alt_x2}[k])
+                           "pdbdualy": (DUALY, alt_x), "pdbdualnorm": (DUALNORM, alt),
+                           "pdbdualmh": (DUALMH, alt)}.get(db, (DUAL, alt))
+            records = [(line, record_letters(seq, k) if isinstance(k, int) else {None: other, "X2": alt_x2, "MH": alt_letters(seed=DUALDOMH_SEED)}[k])
                        for line, k, _ in rows]
             if db in ("pdbtagdual", "pdbntagdual"):
                 records = tags + [(line, record_letters(seq, k)) for line, k, _ in TAGDUAL[3:]]
@@ -829,6 +988,8 @@ def main(ncbi_bin, names):
                             "nucl" if nucl else "prot", "-parse_seqids", "-blastdb_version", "4", "-title", db,
                             "-out", base], check=True, env=env, stdout=subprocess.DEVNULL)
             patch(base, db, nucl=nucl)
+            if db in SECOND_LINES:
+                patch_holder_keys(base)
             continue
         if db in NUCL_NORM_DATABASES:
             with open(fasta, "w") as f:

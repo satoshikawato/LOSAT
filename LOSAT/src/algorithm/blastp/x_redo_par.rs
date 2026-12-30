@@ -955,10 +955,7 @@ impl<'a> XExpandAhead<'a> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2336
 /// The query workspace of the one-thread loop for query `q_idx`.
-fn x_query_workspace<'a, P>(
-    search: &XRedoParSearch<'a, P>,
-    q_idx: usize,
-) -> BlastpKappaQueryWorkspace<'a> {
+fn x_query_workspace<P>(search: &XRedoParSearch<'_, P>, q_idx: usize) -> BlastpKappaQueryWorkspace {
     let ctx = &search.contexts[q_idx];
     build_query_workspace(
         &ctx.aa_seq,

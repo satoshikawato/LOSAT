@@ -315,7 +315,7 @@ fn x_search_core(
             db.set_up_search_oid_list();
         }
         let x_t = super::x_timing::lap();
-        // LOSAT_X_BXKAONCE (in the strict set: on unless `=0`), taking the blocks: `score_block`'s
+        // LOSAT_X_BXKAONCE (in the strict set: on unless `=0`), taking the blocks: `score_block_for`'s
         // raw blocks, before the lengths, kept for the one chunk of a batch that is not split (the
         // chunk loop below; a split batch's chunks compute their own). No NCBI counterpart.
         let x_raw_params = ka_once_on().then(|| full_params.clone());
@@ -394,6 +394,8 @@ fn x_search_core(
             // their tables on the threads the cap leaves each (x_bx_mem.rs).
             let x_parts =
                 x_bx_mem::build_parts(pool, options, x_cap.is_some(), subjects.len(), false, None);
+            // The capped tasks' scratches of the gapped stage, for all the query's chunks.
+            let x_spare = x_bx_mem::XGappedSpare::default();
             let mut x_next = 0;
             while x_next < chunks.len() {
                 let x_wave = x_cap.map(|(k, _)| x_bx_mem::chunk_wave(pool, k));
@@ -414,7 +416,7 @@ fn x_search_core(
                                 &spaces,
                                 numbers,
                                 x_containment,
-                                x_cap.map(|(_, per_task)| per_task),
+                                x_cap.map(|(_, per_task)| (per_task, &x_spare)),
                                 x_parts,
                             )
                         })
@@ -847,8 +849,9 @@ fn x_subject_waves(
 // subject loop. The code is the same; it returns the results instead of writing them to the sink.
 /// Everything the chunk loop computes before it talks to the sink, for one chunk; `None` when no
 /// context of the chunk has valid Karlin parameters (the loop then skips the chunk). `x_par`: the
-/// chunk's subjects as tasks of that many subjects on the pool (`LOSAT_X_BXUNITCAP`'s waves);
-/// `x_parts`: the parts of its lookup table's build (`LOSAT_X_BXBUILDPAR`).
+/// chunk's subjects as tasks of that many subjects on the pool (`LOSAT_X_BXUNITCAP`'s waves), with
+/// the scratches the tasks hand on; `x_parts`: the parts of its lookup table's build
+/// (`LOSAT_X_BXBUILDPAR`).
 #[cfg(feature = "parallel")]
 #[allow(clippy::type_complexity)]
 fn x_compute_chunk(
@@ -858,7 +861,7 @@ fn x_compute_chunk(
     fixed_spaces: &[i64],
     numbers: super::parameters::SubjectNumbers,
     x_containment: bool,
-    x_par: Option<usize>,
+    x_par: Option<(usize, &x_bx_mem::XGappedSpare)>,
     x_parts: usize,
 ) -> Result<Option<(Vec<ContextParameters>, Vec<(usize, SubjectComputation)>)>> {
     let batch = &chunk.prepared;
@@ -1366,6 +1369,7 @@ fn subject_hits_with<S: super::seed::BxScoring>(
         subject_length,
         &initial,
         xdrop,
+        &mut diagonals.x_gapped,
         x_containment,
         containment,
     )? {
@@ -1380,7 +1384,8 @@ fn subject_hits_with<S: super::seed::BxScoring>(
 /// sentinel after them, `subject_length` its length (NCBI's `subject->length`, the chunk's
 /// `Int4`), and the gapped or ungapped HSPs, before (`raw`) and after the purge of the HSPs with
 /// common endpoints and the sort by score (`purged`); `None` where NCBI's insertion of an HSP into
-/// the interval tree never ends (`preliminary::gapped_observed`).
+/// the interval tree never ends (`preliminary::gapped_observed`). `kept` is the worker's scratch of
+/// the gapped stage (`preliminary::XGapped`).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn hits_of_initial<S: super::seed::BxScoring>(
@@ -1392,6 +1397,7 @@ fn hits_of_initial<S: super::seed::BxScoring>(
     subject_length: i32,
     initial: &[super::seed::InitHsp],
     xdrop: i32,
+    kept: &mut Option<Box<super::preliminary::XGapped>>,
     x_containment: bool,
     containment: &mut Vec<(PreliminaryHsp, bool)>,
 ) -> Result<Option<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)>> {
@@ -1413,6 +1419,7 @@ fn hits_of_initial<S: super::seed::BxScoring>(
                 subject_length,
                 initial,
                 xdrop,
+                kept,
                 &mut observe,
             )?
         } else {
@@ -1425,6 +1432,7 @@ fn hits_of_initial<S: super::seed::BxScoring>(
                 subject_length,
                 initial,
                 xdrop,
+                kept,
                 &mut observe,
             )?
         };
@@ -1459,6 +1467,7 @@ fn one_word_hits(
     length: i32,
     initial: &[super::seed::InitHsp],
     xdrop: i32,
+    kept: &mut Option<Box<super::preliminary::XGapped>>,
     x_containment: bool,
     containment: &mut Vec<(PreliminaryHsp, bool)>,
 ) -> Result<Option<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)>> {
@@ -1472,6 +1481,7 @@ fn one_word_hits(
             length,
             initial,
             xdrop,
+            kept,
             x_containment,
             containment,
         )
@@ -1485,6 +1495,7 @@ fn one_word_hits(
             length,
             initial,
             xdrop,
+            kept,
             x_containment,
             containment,
         )

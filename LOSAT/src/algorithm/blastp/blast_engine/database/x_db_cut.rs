@@ -202,7 +202,7 @@ pub(super) fn x_search_blocks_cut<S, K, P>(
     new_scratch: &S,
     process_subject: &K,
     sink: &mut P,
-) -> Result<()>
+) -> Result<super::ScanEnd>
 where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,

@@ -25,6 +25,7 @@ pub(crate) enum RpsVolumeError {
     /// (`RpsVolumeFault::NoMatrix`).
     ScoreBlock(ScoreBlockErrors),
 }
+use super::score_check::{CheckedProfiles, ScoreCheck};
 use super::scoring::{RpsScoring, ScoreBlockErrors};
 use crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX;
 use crate::blastinput::ncbi_environment::MatrixSearch;
@@ -1010,6 +1011,8 @@ pub(crate) struct ProfileLetters<'a> {
     first_oid: u32,
     /// The volume's letters, and whether one of them is 28 or more (`profile::has_wide`).
     block: std::sync::OnceLock<(crate::seqdb::SequenceBlock, bool)>,
+    /// The profiles whose scores the run has checked (`RpsVolumeSetup::checked`).
+    checked: Option<&'a CheckedProfiles>,
 }
 
 impl<'a> ProfileLetters<'a> {
@@ -1020,6 +1023,16 @@ impl<'a> ProfileLetters<'a> {
             volume,
             first_oid,
             block: std::sync::OnceLock::new(),
+            checked: setup.checked.get(&recorded_volume_path(volume.base())),
+        }
+    }
+
+    /// The check of the scores of the volume's profiles, whose files are `files`.
+    pub(crate) fn score_check(&self, files: &RpsVolumeFiles) -> ScoreCheck<'a> {
+        ScoreCheck {
+            checked: self.checked,
+            alphabet: files.alphabet,
+            program: self.setup.program,
         }
     }
 
@@ -1081,8 +1094,9 @@ pub(crate) struct RpsVolumeSetup {
     /// The volumes (`recorded_volume_path`) whose files `check` or `open` has checked: `open`
     /// opens them again as `reopen` does (series PR, item PS13a: deltablast's domain search opens
     /// the volume for each query batch, with this set-up kept from search to search,
-    /// `engine::RpsRunState`).
-    checked: std::collections::BTreeSet<Vec<u8>>,
+    /// `engine::RpsRunState`). Each with the profiles whose scores a search has checked since
+    /// (`ScoreCheck`).
+    checked: std::collections::BTreeMap<Vec<u8>, CheckedProfiles>,
     /// Where NCBI looks for the file of a matrix name that its tables do not have.
     matrix_search: MatrixSearch,
     /// The scoring that the run searches with (`with_scoring`; BLOSUM62 11/1 without it):
@@ -1116,7 +1130,7 @@ impl RpsVolumeSetup {
             first_costs: None,
             regrouped: std::collections::BTreeSet::new(),
             opens: SearchOpens::EachVolume,
-            checked: std::collections::BTreeSet::new(),
+            checked: std::collections::BTreeMap::new(),
             matrix_search: MatrixSearch::default(),
             scoring: ProteinScoringSpec::default(),
         }
@@ -1176,7 +1190,7 @@ impl RpsVolumeSetup {
         buffered_loo_check: bool,
     ) -> Result<std::result::Result<RpsVolumeFiles, RpsVolumeError>> {
         let path = recorded_volume_path(volume.base());
-        if self.checked.contains(&path) {
+        if self.checked.contains_key(&path) {
             return self.reopen(volume, cbs);
         }
         let files = match self.files_in_pool(volume, cbs, true, pool, buffered_loo_check)? {
@@ -1184,7 +1198,8 @@ impl RpsVolumeSetup {
             Err(error) => return Ok(Err(error)),
         };
         self.check_files(volume, &files)?;
-        self.checked.insert(path);
+        self.checked
+            .insert(path, CheckedProfiles::new(files.offsets().len() - 1));
         Ok(Ok(files))
     }
 
@@ -1213,17 +1228,19 @@ impl RpsVolumeSetup {
             Err(error) => return Ok(Err(error)),
         };
         self.check_files(volume, &files)?;
-        self.checked.insert(recorded_volume_path(volume.base()));
+        self.checked.insert(
+            recorded_volume_path(volume.base()),
+            CheckedProfiles::new(files.offsets().len() - 1),
+        );
         Ok(Ok(()))
     }
 
     /// The files of `volume` as NCBI's set-up of a batch's search opens them (its RPS files, the
     /// score block of the `.aux`'s matrix and gap costs), with LOSAT's checks of what that set-up
     /// reads (`check_scale`: NCBI's set-up may fail there, in ways LOSAT does not
-    /// follow) and not those of what its search runs (`check_files`' profile score bounds, whose
-    /// overflow is in the search, and the costs of other volumes): a batch whose search does not
-    /// come (deltablast's batch whose PSSM engine fails, `rps_hooks::rps_set_up`). `Ok(Err)` is
-    /// NCBI's own error of the files, `Err` LOSAT's refusal.
+    /// follow) and not those of what its search runs (`check_files`: the costs of other volumes): a
+    /// batch whose search does not come (deltablast's batch whose PSSM engine fails,
+    /// `rps_hooks::rps_set_up`). `Ok(Err)` is NCBI's own error of the files, `Err` LOSAT's refusal.
     pub(crate) fn set_up(
         &self,
         volume: &Volume,
@@ -1269,13 +1286,9 @@ impl RpsVolumeSetup {
         pool: Option<&crate::utils::threading::SearchPool<'_>>,
         buffered_loo_check: bool,
     ) -> Result<std::result::Result<RpsVolumeFiles, RpsVolumeError>> {
-        let num_seqs = volume.num_oids();
-        let lengths = (0..num_seqs)
-            .map(|oid| volume.protein_length(oid))
-            .collect::<std::result::Result<Vec<u32>, _>>()
-            .map_err(|error| {
-                crate::algorithm::common::database::database_error(error, self.program)
-            })?;
+        let lengths = volume.protein_lengths().map_err(|error| {
+            crate::algorithm::common::database::database_error(error, self.program)
+        })?;
         let (named, freq_named) = match &self.opens {
             SearchOpens::Database(name) => (VolumeNamed::AsRecorded, FreqNamed::Database(name)),
             SearchOpens::EachVolume => (VolumeNamed::FoundAgain, FreqNamed::Volume),
@@ -1348,22 +1361,6 @@ impl RpsVolumeSetup {
             bail!(
                 "a profile database whose .aux is not a regular file with the matrix name and the gap costs in its first {} bytes is not supported by LOSAT's {}",
                 crate::seqdb::rps::AUX_HEAD_BYTES,
-                self.program
-            );
-        }
-        // The scores of an alignment of a profile add up to at most the sum of its rows' best
-        // scores; above `INT4_MAX` NCBI's 32-bit scores overflow (undefined behavior). The
-        // file is read through a small buffer, not the mapping.
-        let bounds = files.profile_score_bounds(volume.base()).ok_or_else(|| {
-            anyhow::anyhow!(
-                "a profile database whose .rps file cannot be read is not supported by LOSAT's {}",
-                self.program
-            )
-        })?;
-        if let Some(profile) = bounds.iter().position(|&bound| bound > i64::from(i32::MAX)) {
-            bail!(
-                "a profile database whose profile {profile} can score {} (above 2147483647, where NCBI BLAST+'s 32-bit scores overflow) is not supported by LOSAT's {}",
-                bounds[profile],
                 self.program
             );
         }

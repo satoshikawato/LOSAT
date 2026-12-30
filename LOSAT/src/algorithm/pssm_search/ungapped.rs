@@ -377,4 +377,4 @@ pub(crate) fn pssm_extend_one_hit_outside<R: PssmRows>(
 
 #[cfg(test)]
 #[path = "ungapped_tests.rs"]
-mod tests;
+pub(crate) mod tests;

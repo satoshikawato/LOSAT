@@ -863,6 +863,7 @@ impl RpsRun<'_> {
                 })
                 .collect()
         });
+        let scores = letters.score_check(files);
         // The preliminary stage of one context of a query (NCBI's frame loop: each context
         // scanned as a subject with its own cutoffs).
         let prelim_of = |q_idx: usize, context: usize| -> RpsPrelim<'_> {
@@ -884,6 +885,7 @@ impl RpsRun<'_> {
                 },
                 rows,
                 offsets,
+                scores,
                 concat_length,
                 gap_open,
                 gap_extend,

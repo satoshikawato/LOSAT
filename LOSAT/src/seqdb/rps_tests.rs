@@ -550,17 +550,6 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
 }
 
 #[test]
-fn the_score_bound_of_a_profile_sums_its_rows_positive_maxima() {
-    let dir = scratch("bounds");
-    let base = write_volume(&dir, 28, AUX);
-    let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-    // Row r holds r * 100 + c: the maximum of a row is r * 100 + 27. Profile 0 has rows
-    // 0..=3 (the last is its sentinel row), profile 1 rows 4..=6.
-    let bounds = files.profile_score_bounds(&base).unwrap();
-    assert_eq!(bounds, vec![27 + 127 + 227 + 327, 427 + 527 + 627]);
-}
-
-#[test]
 fn a_missing_or_bad_freq_file_is_ncbis_error_and_an_empty_or_short_one_is_refused() {
     let dir = scratch("freqerr");
     let base = write_volume(&dir, 28, AUX);

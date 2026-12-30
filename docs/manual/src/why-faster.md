@@ -226,7 +226,7 @@ On GRCh38, peak memory was 1,021 MiB for BLAST+ and 192 MiB for LOSAT, or 19% (1
 
 Yes, every change on this page could be made in BLAST+ as well. C and C++, the languages of BLAST+, can express each of them. The program was also designed so that parts of it can be replaced. The [BLAST+ paper](https://doi.org/10.1186/1471-2105-10-421) notes that another design can take the place of the lookup table, and that a new module can supply the database sequences without changing the BLAST algorithm code.
 
-Others have made NCBI's own program faster with the same results: [GPU-BLAST](https://doi.org/10.1093/bioinformatics/btq644) for protein searches and [G-BLASTN](https://doi.org/10.1093/bioinformatics/btu047) for nucleotide searches. Neither is part of BLAST+. Both move part of the work to a graphics processor, while LOSAT uses only the processor.
+Others have used NCBI's BLAST code to build separate tools that give the same results faster: [GPU-BLAST](https://doi.org/10.1093/bioinformatics/btq644) for protein searches and [G-BLASTN](https://doi.org/10.1093/bioinformatics/btu047) for nucleotide searches. Both move part of the work to a graphics processor, while LOSAT uses only the CPU.
 
 ## How we know
 

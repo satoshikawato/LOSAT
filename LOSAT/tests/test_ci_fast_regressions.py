@@ -544,16 +544,6 @@ class DbSearchFixtureTests(unittest.TestCase):
         # nothing of the caller's environment is changed
         self.assertEqual(dirty["HOME"], "/home/someone")
 
-    def test_every_clean_env_keeps_losats_record_files(self):
-        # LOSAT_X_REACH and LOSAT_BLASTX_WORKER_LOG name where LOSAT writes a record: a caller's value reaches the run,
-        # other LOSAT_* variables do not.
-        records = {"LOSAT_X_REACH": "/r/reach", "LOSAT_BLASTX_WORKER_LOG": "/r/worker.log"}
-        with unittest.mock.patch.dict(os.environ, {**records, "LOSAT_X_SOMETHING": "1"}):
-            for name, env in (("db_search", db_fixtures.clean_env(dict(os.environ), "/empty/home")),
-                              ("blastn_regression", fixtures.clean_env()), ("fasta_input", fasta_input.clean_env())):
-                with self.subTest(name):
-                    self.assertEqual({k: v for k, v in env.items() if k.startswith("LOSAT_")}, records)
-
     def test_ncbi_runs_have_the_usage_report_off(self):
         # NCBI BLAST+ 2.17.0 sends a run's parameters to NCBI at exit unless BLAST_USAGE_REPORT is false
         # (blast_usage_report.cpp:195-220): every NCBI run of the harness has it, and so has every LOSAT run

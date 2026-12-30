@@ -45,7 +45,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from db_search_fixtures import RECORD_ENV  # noqa: E402
 import losat_wording  # noqa: E402  (LOSAT's words in NCBI's frozen bytes)
 
 ENGINE = Path(__file__).resolve().parents[1]
@@ -938,9 +937,9 @@ def sha256(data: bytes) -> str:
 
 
 def clean_env(case_env: str = "") -> dict[str, str]:
-    # RECORD_ENV is kept: LOSAT's records, which change no output.
+    # LOSAT_X_REACH is kept (LOSAT/src/utils/xreach.rs): it records the switch paths and changes no output.
     env = {key: value for key, value in os.environ.items()
-           if key in RECORD_ENV
+           if key == "LOSAT_X_REACH"
            or (key not in REPORT_ENV and not key.startswith(("LOSAT_", "RAYON_")))}
     for item in shlex.split(case_env):
         key, _, value = item.partition("=")

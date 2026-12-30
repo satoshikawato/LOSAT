@@ -13,9 +13,10 @@ fn note(shown: &ShownIds, ids: &str, read: ReadAs) {
     let query = query(ids);
     let own: Vec<OwnKeys> = query.ids.iter().map(OwnKeys::of).collect();
     let keys: Vec<u64> = own.iter().flat_map(OwnKeys::keys).copied().collect();
+    let item = shown.listed();
     let mut notes = shown.of_queries();
     notes.note_spellings(&query, read.repeats, &keys);
-    notes.note(&query, read, &keys);
+    notes.note(item, &query, read, &keys);
 }
 
 /// Whether a run with a find is refused beside the queries `queries` (ids, in the order read; after
@@ -31,7 +32,6 @@ fn refused(sequences: &str, queries: &str) -> bool {
         let read = ReadAs {
             contents: 0,
             searched: !text.starts_with('-'),
-            met: text.starts_with('='),
             repeats: text.starts_with('='),
         };
         note(&shown, id, read);
@@ -113,7 +113,6 @@ fn a_record_noted_after_the_queries_shows_in_the_letters_of_the_first() {
                 let read = ReadAs {
                     contents: 1,
                     searched: true,
-                    met: repeats,
                     repeats,
                 };
                 note(&shown, text.trim_start_matches('='), read);
@@ -135,7 +134,6 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     let read = ReadAs {
         contents: 0,
         searched: true,
-        met: false,
         repeats: false,
     };
     let shown = ShownIds::default();
@@ -175,7 +173,6 @@ fn a_find_that_the_archive_does_not_write_does_not_refuse_it() {
             let read = ReadAs {
                 contents: 0,
                 searched: true,
-                met: repeats,
                 repeats,
             };
             note(&shown, id, read);
@@ -193,7 +190,6 @@ fn an_id_that_a_batch_shows_otherwise_is_refused_at_a_later_batchs_find() {
             let read = ReadAs {
                 contents: 0,
                 searched: true,
-                met: repeats,
                 repeats,
             };
             note(&shown, id, read);
@@ -216,11 +212,9 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
     let read = ReadAs {
         contents: 0,
         searched: true,
-        met: false,
         repeats: false,
     };
     let repeat = ReadAs {
-        met: true,
         repeats: true,
         ..read
     };
@@ -283,7 +277,6 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
     let read = ReadAs {
         contents: 0,
         searched: true,
-        met: false,
         repeats: false,
     };
     // `q`: a query of a scope of its own, `s`: a sequence.
@@ -327,8 +320,9 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
 }
 
 // Line RG-XT item qloc-ownid, review RVQR S4: two spellings of one handle are never taken for one, also where
-// another handle has its hash (made here), in any order, nor is one spelling for two: of a long name and of a
-// patent with a document type too, whose spelling the 21 bits number.
+// another handle has its hash (made here), in any order, nor is one spelling for two: of a name of more than
+// 20 letters too, whose spelling the 21 bits number. One of more than 64, or of a patent with a document type,
+// is not told where it comes twice.
 #[test]
 fn two_spellings_of_a_name_are_told_whatever_the_hash() {
     let named = |id: &str, flags: u64, long: &mut LongSpellings| {
@@ -353,6 +347,9 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
     };
     let long = "gb||abcdefghijklmnopqrstu";
     let last = "gb||abcdefghijklmnopqrstU";
+    let of_letters = |count: usize| format!("gb||{}", "a".repeat(count));
+    let (longest, past) = (of_letters(64), of_letters(65));
+    let longest_other = format!("{}A", of_letters(63));
     let (lower, typed) = (NamedId::LOWER, NamedId::LINES);
     let after = NamedId::LOWER | NamedId::AFTER_UPPER;
     for (ids, wanted) in [
@@ -381,7 +378,12 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
         (&[("pat|US|5|1", 0), ("pat|US|5|1", 0)], false),
         (&[(long, lower), (long, lower)], false),
         (&[(long, lower), (last, lower)], true),
-        (&[("pat|US|5|1", typed), ("pat|US|5|1", typed)], false),
+        (&[(&longest, lower), (&longest, lower)], false),
+        (&[(&longest, lower), (&longest_other, lower)], true),
+        (&[(&past, lower)], false),
+        (&[(&past, lower), (&past, lower)], true),
+        (&[("pat|US|5|1", typed)], false),
+        (&[("pat|US|5|1", typed), ("pat|US|5|1", typed)], true),
         (&[("pat|US|5|1", typed), ("pat|US|5|1", 0)], true),
     ] {
         assert_eq!(misread(ids), wanted, "{ids:?}");

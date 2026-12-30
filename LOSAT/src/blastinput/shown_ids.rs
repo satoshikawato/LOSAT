@@ -75,19 +75,19 @@ struct Noted {
     misread_lines: bool,
     /// Whether the `-subject` records are noted.
     records: bool,
-    /// Whether a query of the scope has an id of an earlier one.
-    met: bool,
-    /// The queries' ids that `queries` does not hold yet: read where a report wrote a find, or at the
-    /// end of a scope in which a query met another. Of a scope those queries alone are listed that have an
-    /// id of an earlier one, after the first with it (`query_batch::QueryScopes::add_records`).
-    unread: Vec<QueryId>,
-    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query listed of the
-    /// scope with it: [`QueryId::written`], and the query as LOSAT shows a later one that repeats it.
+    /// By the scope's key of an id (`seqid::defline_set::scope_keys`), of the first query of the scope with
+    /// it: the hash of the id and of the query's best one, as they are written, and the query as LOSAT
+    /// shows a later one that repeats it. Of a scope those queries alone are read that have an id of an
+    /// earlier one, after the first with it, which each batch is given again
+    /// (`query_batch::MetQueries::list`): it is kept for a batch.
     queries: FxHashMap<u64, (u64, ShownQuery)>,
-    /// By [`QueryId::handle`], the first query listed of the scope with it, as which NCBI shows a later one
-    /// (every query of a handle but the first of its key has an id of an earlier one).
+    /// By the key of an id's handle, by which NCBI finds the query, the first query of the scope with it, as
+    /// which NCBI shows a later one: where that is the first of the scope's key too, for the batch, else
+    /// (another handle of one accession and version, or name) for the scope.
     handles: FxHashMap<u64, ShownQuery>,
-    /// The number of queries noted.
+    other_handles: FxHashMap<u64, ShownQuery>,
+    /// The number of queries read.
+    #[cfg(test)]
     count: usize,
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966, 1161-1185
     /// The type (`ParsedSeqId::alternative`) first read of the packed accessions of one tree, prefix,
@@ -205,8 +205,8 @@ impl NamedId {
     const HANDLE: u32 = 40;
     /// The first number of the spellings that the bits do not hold ([`LongSpellings`]).
     const LONG: u32 = 1 << 20;
-    /// A spelling past the last number of those: LOSAT does not tell whether two of a handle are spelled
-    /// alike.
+    /// A spelling past the last number of those, of more than 64 letters, or beside a patent's document
+    /// type: LOSAT does not tell whether two of a handle are spelled alike.
     const UNTOLD: u32 = (1 << (64 - Self::HANDLE - Self::FLAGS)) - 1;
 
     /// `id` with `flags`, of the scope's key `key`, which holds all of a handle but the type, the name and the
@@ -231,8 +231,7 @@ impl NamedId {
     }
 
     /// Which letters of the name of `id`, or of a patent's country and number, are lower-case, a bit each
-    /// from the first; of more than 20, or beside a patent's document type, the number of that spelling in
-    /// `long`.
+    /// from the first; of more than 20 letters the number of that spelling in `long`.
     fn spelling(id: &ParsedSeqId, long: &mut LongSpellings) -> u32 {
         let (first, second, doc_type): (&[u8], &[u8], _) = match id {
             ParsedSeqId::Patent(patent) => {
@@ -246,17 +245,19 @@ impl NamedId {
             }
         };
         let letters = first.iter().chain(second);
-        let lower = letters.clone().map(u8::is_ascii_lowercase);
-        if letters.count() > 20 || doc_type.is_some() {
-            let next = Self::LONG + long.len() as u32;
-            let spelling = (lower.collect(), doc_type.clone());
-            return match long.get(&spelling) {
-                Some(&number) => number,
-                None if next == Self::UNTOLD => next,
-                None => *long.entry(spelling).or_insert(next),
-            };
+        let count = letters.clone().count();
+        if count > 64 || doc_type.is_some() {
+            return Self::UNTOLD;
         }
-        (lower.enumerate()).fold(0, |bits, (at, lower)| bits | u32::from(lower) << at)
+        let lower = letters.map(|letter| u64::from(letter.is_ascii_lowercase()));
+        let lower = (lower.enumerate()).fold(0, |bits, (at, lower)| bits | lower << at);
+        let next = Self::LONG + long.len() as u32;
+        match (count > 20).then(|| long.get(&lower)) {
+            None => lower as u32,
+            Some(Some(&number)) => number,
+            Some(None) if next == Self::UNTOLD => next,
+            Some(None) => *long.entry(lower).or_insert(next),
+        }
     }
 
     fn handle(self) -> u64 {
@@ -272,9 +273,9 @@ impl NamedId {
     }
 }
 
-/// By the letters that are lower-case and a patent's document type, the number of each spelling that a
-/// [`NamedId`]'s bits do not hold, from [`NamedId::LONG`] on in the order read: names of one form share one.
-type LongSpellings = FxHashMap<(Vec<bool>, Option<Vec<u8>>), u32>;
+/// By the letters that are lower-case, a bit each, the number of each spelling that a [`NamedId`]'s bits do
+/// not hold, from [`NamedId::LONG`] on in the order read: names of one form share one.
+type LongSpellings = FxHashMap<u64, u32>;
 
 /// A set of keys in 64 KiB, made with its first key: it holds every key inserted, and may hold
 /// others.
@@ -312,22 +313,7 @@ fn may_be_first(id: &ParsedSeqId) -> bool {
         .is_none_or(|text| text.name.as_ref().is_some_and(lower))
 }
 
-/// An id of a query that the scope holds.
-#[derive(Clone, Copy, Debug)]
-struct QueryId {
-    /// The scope's key of the id.
-    key: u64,
-    /// The hash of the id and of the query's best one, as they are written.
-    written: u64,
-    /// The keys of the id's handle and of the best one's, by which NCBI finds the query; 0: it has none.
-    handle: u64,
-    best_handle: u64,
-    query: ShownQuery,
-    searched: bool,
-    repeats: bool,
-}
-
-/// A query as the description lines show it: its number among those noted, and [`ReadAs::contents`].
+/// A query as the description lines show it: its number in the scope, and [`ReadAs::contents`].
 #[derive(Clone, Copy, Debug)]
 struct ShownQuery {
     number: usize,
@@ -342,32 +328,6 @@ impl ShownQuery {
 }
 
 impl Noted {
-    /// Reads the ids of `unread`: whether one of a searched query has the key of an earlier query's
-    /// that is written another way, or is one of a repeat that the earlier query does not have.
-    fn read_ids(&mut self) {
-        use std::collections::hash_map::Entry;
-        let (mut any, mut any_unlike) = (false, false);
-        for id in self.unread.drain(..) {
-            if id.handle != 0 {
-                self.handles.entry(id.handle).or_insert(id.query);
-            }
-            let (misread, unlike) = match self.queries.entry(id.key) {
-                Entry::Vacant(place) => {
-                    place.insert((id.written, id.query));
-                    (id.repeats, true)
-                }
-                Entry::Occupied(first) => {
-                    let &(written, first) = first.get();
-                    let shown = self.handles.get(&id.best_handle).unwrap_or(&id.query);
-                    (written != id.written, !shown.is_as(first))
-                }
-            };
-            any |= id.searched && misread;
-            any_unlike |= id.searched && misread && unlike;
-        }
-        self.note_misread(any, any_unlike);
-    }
-
     /// Reads the names and patents noted ([`NamedIds::read`]).
     fn read_names(&mut self) {
         let (any, lines) = self.named.read();
@@ -440,8 +400,7 @@ pub(crate) struct ReadAs {
     pub(crate) contents: u64,
     /// Whether a report shows it: not a record that the range skips.
     pub(crate) searched: bool,
-    /// Whether it has an id of an earlier query of its scope, and whether it repeats that one.
-    pub(crate) met: bool,
+    /// Whether it repeats an earlier query of its scope.
     pub(crate) repeats: bool,
 }
 
@@ -465,52 +424,74 @@ impl QueryNotes<'_> {
         self.0.note_misread(true, true);
     }
 
-    /// Notes the ids of a query record that NCBI's reader adds to its scope, in the order read. An id of
-    /// a repeat that the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`) is shown another
-    /// way. `keys`: the scope's keys of its ids, in their order.
-    pub(crate) fn note(&mut self, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
+    /// Reads the ids of a query record that NCBI's reader adds to its scope with the number `item`, in the
+    /// order read: whether one of a searched query has the key of an earlier query's that is written another
+    /// way, or is one of a repeat that the earlier query does not have (`gi|7|gb|X.1|` after `gb|X.1|`),
+    /// which is shown another way. `keys`: the scope's keys of its ids, in their order.
+    pub(crate) fn note(&mut self, item: usize, query: &BelievedIds, read: ReadAs, keys: &[u64]) {
+        use std::collections::hash_map::Entry;
         let noted = &mut *self.0;
-        noted.met |= read.met;
+        #[cfg(test)]
+        {
+            noted.count += 1;
+        }
         let written = FxBuildHasher.hash_one(&query.best);
-        let handle_of = |id: &ParsedSeqId| exact_handle_key(id).unwrap_or(0);
-        let best_handle = handle_of(&query.best);
-        let number = noted.count;
-        noted.count += 1;
-        let read_as = |id: &ParsedSeqId, key: u64, written: u64| QueryId {
-            key,
-            written,
-            handle: handle_of(id),
-            best_handle,
-            query: ShownQuery {
-                number,
-                contents: read.contents,
-            },
-            searched: read.searched,
-            repeats: read.repeats,
+        let best_handle = exact_handle_key(&query.best);
+        let itself = ShownQuery {
+            number: item,
+            contents: read.contents,
         };
-        if let ([id], &[key]) = (query.ids.as_slice(), keys) {
-            noted.unread.push(read_as(id, key, written));
-        } else {
-            // Not every id has a key.
-            let each = keys.len() == query.ids.len();
-            for (at, id) in query.ids.iter().enumerate() {
-                let key = match each {
-                    true => Some(keys[at]),
-                    false => OwnKeys::of(id).keys().first().copied(),
-                };
-                let is_best = query.ids.len() == 1 || *id == query.best;
-                let written = match is_best {
-                    true => written,
-                    false => FxBuildHasher.hash_one((written, id)),
-                };
-                noted
-                    .unread
-                    .extend(key.map(|key| read_as(id, key, written)));
+        // Not every id has a key.
+        let each = keys.len() == query.ids.len();
+        for (at, id) in query.ids.iter().enumerate() {
+            let key = match each {
+                true => Some(keys[at]),
+                false => OwnKeys::of(id).keys().first().copied(),
+            };
+            let Some(key) = key else {
+                continue;
+            };
+            let written = match query.ids.len() == 1 || *id == query.best {
+                true => written,
+                false => FxBuildHasher.hash_one((written, id)),
+            };
+            let first = noted.queries.entry(key);
+            if let Some(handle) = exact_handle_key(id) {
+                match &first {
+                    Entry::Vacant(_) => {
+                        noted.handles.entry(handle).or_insert(itself);
+                    }
+                    Entry::Occupied(_) if noted.handles.contains_key(&handle) => {}
+                    Entry::Occupied(_) => {
+                        noted.other_handles.entry(handle).or_insert(itself);
+                    }
+                }
             }
+            let (misread, unlike) = match first {
+                Entry::Vacant(place) => {
+                    place.insert((written, itself));
+                    (read.repeats, true)
+                }
+                Entry::Occupied(first) => {
+                    let &(first_written, first) = first.get();
+                    let shown = best_handle
+                        .and_then(|handle| {
+                            (noted.handles.get(&handle))
+                                .or_else(|| noted.other_handles.get(&handle))
+                        })
+                        .unwrap_or(&itself);
+                    (first_written != written, !shown.is_as(first))
+                }
+            };
+            noted.note_misread(read.searched && misread, unlike);
         }
-        if noted.found || noted.found_lines {
-            noted.read_ids();
-        }
+    }
+
+    /// Ends the batch of the queries read: the first ones of the scope's keys are given again with a later
+    /// batch that meets them.
+    pub(crate) fn end_batch(&mut self) {
+        self.0.queries = FxHashMap::default();
+        self.0.handles = FxHashMap::default();
     }
 }
 
@@ -526,13 +507,9 @@ impl ShownIds {
 
     /// The scope of the queries noted ends (`query_batch::QueryScopeSpan::Batch`).
     pub(crate) fn end_scope(&self) {
-        let mut noted = self.noted();
-        if std::mem::take(&mut noted.met) {
-            noted.read_ids();
-        }
-        noted.unread.clear();
-        noted.queries.clear();
-        noted.handles.clear();
+        let mut notes = self.of_queries();
+        notes.end_batch();
+        notes.0.other_handles.clear();
     }
 
     /// Whether the caller gives the ids of the run's `-subject` records now ([`Self::note_record`]):
@@ -572,7 +549,6 @@ impl ShownIds {
                 noted.found_archive |= of != RefusedFormats::ButArchive;
             }
         }
-        noted.read_ids();
         noted.read_names();
         noted.refused(true)
     }
@@ -588,7 +564,7 @@ impl ShownIds {
         self.noted().note_misread(true, false);
     }
 
-    /// The number of queries whose ids are listed.
+    /// The number of queries whose ids were read.
     #[cfg(test)]
     pub(crate) fn listed(&self) -> usize {
         self.noted().count

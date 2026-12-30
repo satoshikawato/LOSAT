@@ -3,11 +3,14 @@
 //! score, since its `Int4` sum wraps (NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2868-2874,3014).
 //! One letter less gives the hit, which NCBI's megablast loses from a score of 2^30 on.
 
-use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Output};
 
+mod run_local_support;
 mod temp_support;
+
+use losat::api::Program;
+use run_local_support::Files;
 
 fn losat(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_losat"))
@@ -17,26 +20,40 @@ fn losat(dir: &Path, args: &[&str]) -> Output {
         .expect("losat runs")
 }
 
-/// A FASTA file and a database of one sequence of `letters` letters.
-fn write_inputs(dir: &Path, name: &str, letters: usize) {
+/// `letters` letters without a period.
+fn sequence(letters: usize) -> Vec<u8> {
     let mut state = 1u32;
-    let mut text = format!(">{name}\n");
-    for at in 1..=letters {
+    let mut next = || {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        text.push(char::from(b"ACGT"[(state >> 30) as usize]));
-        if at % 80 == 0 {
-            text.push('\n');
+        b"ACGT"[(state >> 30) as usize]
+    };
+    (0..letters).map(|_| next()).collect()
+}
+
+fn write_fasta(path: &Path, records: &[(&str, &[u8])]) {
+    let mut text = Vec::new();
+    for (name, letters) in records {
+        text.extend_from_slice(format!(">{name}\n").as_bytes());
+        for line in letters.chunks(80) {
+            text.extend_from_slice(line);
+            text.push(b'\n');
         }
     }
-    writeln!(text).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A FASTA file and a database of one sequence of `letters` letters.
+fn write_inputs(dir: &Path, name: &str, letters: usize) {
     let file = format!("{name}.fa");
-    std::fs::write(dir.join(&file), text).unwrap();
+    write_fasta(&dir.join(&file), &[(name, &sequence(letters))]);
     let made = losat(
         dir,
         &["makeblastdb", "-in", &file, "-dbtype", "nucl", "-out", name],
     );
     assert!(made.status.success(), "{made:?}");
 }
+
+const ERROR: &str = "LOSAT engine error: The score of an alignment is 2147483647 or more";
 
 /// The greedy extension with gap costs of 0, megablast's default.
 const GREEDY_ZERO: &[&str] = &["-task megablast"];
@@ -87,13 +104,62 @@ fn a_score_past_the_limit_ends_the_search_with_an_error() {
                         } else {
                             assert_eq!(output.status.code(), Some(3), "{what}");
                             assert_eq!(stdout, "", "{what}");
-                            let error = "LOSAT engine error: The score of an alignment is \
-                                         2147483647 or more";
-                            assert!(stderr.contains(error), "{what}");
+                            assert!(stderr.contains(ERROR), "{what}");
                         }
                     }
                 }
             }
         }
     }
+}
+
+/// The scoring of `OTHERS`, for a search whose query is not its subject.
+const SCORING: &str =
+    "-reward 32766 -penalty -32766 -gapopen 98298 -gapextend 65532 -evalue 1e-20 \
+                       -dust no -strand plus";
+
+/// Two runs of 40,000 matches around 30 mismatches: the preliminary X-drop (30 bits) ends an
+/// extension between them, the final one (100 bits) does not, so only the traceback passes the limit.
+#[test]
+fn a_score_that_only_the_traceback_takes_past_the_limit_is_an_error() {
+    let dir = temp_support::unique_dir("blastn_score_limit_traceback");
+    let query = sequence(80_000);
+    let mut subject = query.clone();
+    for letter in &mut subject[40_000..40_030] {
+        *letter = if *letter == b'A' { b'C' } else { b'A' };
+    }
+    write_fasta(&dir.path().join("q.fa"), &[("q", &query)]);
+    write_fasta(&dir.path().join("s.fa"), &[("s", &subject)]);
+    let run = |more: &str| {
+        let line =
+            format!("blastn -task blastn -query q.fa -subject s.fa {SCORING} -outfmt 6 {more}");
+        losat(dir.path(), &line.split_whitespace().collect::<Vec<_>>())
+    };
+    let output = run("");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains(ERROR), "{stderr}");
+    // With the preliminary X-drop the two runs stay two hits, each below the limit.
+    let output = run("-xdrop_gap_final 30");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout.iter().filter(|&&b| b == b'\n').count(), 2);
+}
+
+/// The library gives the error too, and the thread pool runs the next search.
+#[test]
+fn the_library_returns_the_error() {
+    let dir = temp_support::unique_dir("blastn_score_limit_library");
+    let options: Vec<&str> = SCORING.split_whitespace().collect();
+    let run = |letters: usize| {
+        let path = dir.path().join(format!("{letters}.fa"));
+        write_fasta(&path, &[("s", &sequence(letters))]);
+        let mut options = options.clone();
+        options.extend(["-task", "blastn", "-num_threads", "4"]);
+        Files::new(Program::Blastn, &path, &path).try_collect(&["6 qend score"], &options)
+    };
+    let Err(error) = run(65_541) else {
+        panic!("a score past the limit")
+    };
+    assert!(error.to_string().contains(ERROR), "{error}");
+    run(65_540).expect("a score below the limit");
 }

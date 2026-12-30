@@ -57,6 +57,7 @@ for (const role of ['query', 'subject'] as const satisfies readonly Role[]) {
 
 for (const name of ['s.fa', 's.fa.gz']) {
   test(`${name}: a subject file that changed on the disk after a search is not searched again, nor made a database of`, async ({ page }, info) => {
+    test.skip(name.endsWith('.gz') && !BUILD_HAS_ENGINE, 'the FakeEngine inflates no file');
     const bytes = (text: string) => (name.endsWith('.gz') ? gzipSync(text) : text);
     await openSearch(page);
     await paste(page, 'query', QUERY);
@@ -66,6 +67,7 @@ for (const name of ['s.fa', 's.fa.gz']) {
       await settled(page, 'subject');
       await submit(page);
       await waitStatus(page, run + 1, 'completed');
+      await page.getByTestId('tab-search').click();
       write(info, name, bytes(text), (seconds += 10));
       await submit(page);
       await expect(message(page), edit).toHaveText(`Subject FASTA: ${CHANGED(name)}`);
@@ -136,7 +138,7 @@ test('"Make database" makes no database of a file that changes while its run wai
   await page.getByTestId('subject-files').setInputFiles(write(info, 'subject.fa', QUERY, 0));
   await settled(page, 'subject');
   await page.getByTestId('subject-source-0-make-db-button').click();
-  await expect(page.getByTestId('subject-source-0-make-db-status')).toHaveAttribute('data-make-db', 'queued', { timeout: 60_000 });
+  await expect(page.getByTestId('subject-source-0-make-db-status')).toHaveAttribute('data-make-db', 'waiting', { timeout: 60_000 });
   write(info, 'subject.fa', EDITS['the same names, lengths and size'], 10);
   await release(page);
   await waitStatus(page, 2, 'failed');

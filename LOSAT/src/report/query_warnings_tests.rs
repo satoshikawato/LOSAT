@@ -1310,3 +1310,21 @@ fn the_kept_messages_are_handed_over_by_query() {
     kept.truncate(4);
     assert!(kept.get(4).is_empty() && !kept.get(2).is_empty());
 }
+
+// No NCBI counterpart: LOSAT's own naming of the reported subjects by rank.
+#[test]
+fn reads_by_rank_names_the_reported_subjects_and_makes_no_list_without_a_read() {
+    let ordinals = [3, 5];
+    assert!(reads_by_rank(&[], &ordinals).is_empty());
+    assert!(reads_by_rank(&[vec![], vec![]], &ordinals).is_empty());
+    // Subject 4 is not reported: its read is left out.
+    let reads = [
+        vec![],
+        vec![
+            SubjectRead::of_text(5, b"five"),
+            SubjectRead::of_text(4, b"four"),
+        ],
+    ];
+    let by_rank = reads_by_rank(&reads, &ordinals);
+    assert_eq!(by_rank, [vec![], vec![SubjectRead::of_text(1, b"five")]]);
+}

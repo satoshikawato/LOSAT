@@ -7434,7 +7434,9 @@ fn blastp_xml_failing_query(
 ///   before round 1's prefetch (`deltablast_app.cpp:404-416`), so the arrival of the first
 ///   section makes the `-db` report that the batch before held, and writes the texts of its
 ///   loads, before that prefetch's texts; LOSAT's walk loads them there (`HeldCarry::made_first`)
-///   but writes their texts at the arrival of the batch's round 1, after the prefetch's. Elsewhere
+///   but writes their texts at the arrival of the batch's round 1, after the prefetch's. The one
+///   warning of a short `taxdb.btd` is no such text (`TaxdbRun::loads_write_texts`): with it the
+///   run is written, and may lack the warning where NCBI posts it at one of these loads. Elsewhere
 ///   every
 ///   call takes the held report's `Hit`s of its database and hands its own on (psiblast's
 ///   rounds, deltablast's results of round 1, its later rounds and its domain sections:

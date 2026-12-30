@@ -382,6 +382,12 @@ pub fn x_tb_range_print_summary() {
     database::x_tb_range_print_summary();
 }
 
+/// LOSAT_X_STATS: the summary line of the second scans of `diag_spec.rs`, which `main` prints at exit.
+/// No NCBI counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_diag_spec_print_summary() {
+    diag_spec::print_summary();
+}
+
 /// EXPERIMENT (LOSAT_X_BNSORTINPLACE, LOSAT_X_STATS): the summary line `main` prints at exit. No
 /// NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_bn_sort_print_summary() {
@@ -1065,12 +1071,12 @@ impl DiagHashTable {
     }
 
     /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch), on a table
-    /// that has the one-thread history (`is_spec` is false): the reference folds
-    /// (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup` for the
-    /// other tables; `insert_of`), which never read the memo (it lives in the strips stages of
-    /// dc-megablast only, made again at a stage's start after such a fold: `x_diag_lv.rs`), the
-    /// one-hit strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips
-    /// fold of dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
+    /// that has the one-thread history (`is_spec` is false): the reference fold of a two-stage table
+    /// (`pair_extend::extend_offset_pairs`; `insert_of`), which never reads the memo (it lives in the
+    /// strips stages of dc-megablast only, made again at a stage's start after such a fold:
+    /// `x_diag_lv.rs`), the one-hit strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs`
+    /// `fold_na`), and the strips fold of dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a
+    /// table without the memo.
     #[inline(never)]
     fn insert_history(
         &mut self,
@@ -1106,7 +1112,8 @@ impl DiagHashTable {
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
     /// The body of `insert_memo` (`MEMO`), `insert_plain` and `insert_history`, inlined into its
     /// caller; the strips fold of dc-megablast inlines it with LOSAT_X_FOLDLEAN
-    /// (`x_pair_seed_disc.rs` `fold_two_hit`).
+    /// (`x_pair_seed_disc.rs` `fold_two_hit`), and the reference fold of the tables that are not
+    /// two-stage always (`na_scan::word_hits`).
     /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
     /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
     #[inline(always)]

@@ -41,6 +41,20 @@ fn random_dna(rng: &mut Lcg, len: usize) -> Vec<u8> {
 ))]
 type HashState = (Vec<u32>, Vec<(i32, i32, bool, i32, u32)>, u32, u32, i32);
 
+/// The strips of a stage: each scan range is one on one thread (`run_ranges_alone`), and is cut
+/// into more on two threads or more.
+fn assert_strips(x: &Inputs<'_>, disc: &DiscTemplates, threads: usize, strips: usize, at: &str) {
+    let t = disc.template_length;
+    let (ranges, masked) = (x.subject_seq_ranges, x.subject_masked);
+    // (a target of one strip cuts no range)
+    let whole = plan_strips(ranges, x.s_len, t, t, 1, masked, 1).len();
+    if threads == 1 {
+        assert_eq!(strips, whole, "{at}: one thread");
+    } else {
+        assert!(strips > whole, "{at} threads {threads}: {strips} strips");
+    }
+}
+
 /// `seed_stage_of` in the instance of `lean` (LOSAT_X_FOLDLEAN) and of the table's memo
 /// (LOSAT_X_DIAGLV2), with LOSAT_X_DCSEEDLEAN's stage or not (`lists`), whatever the
 /// environment says (`seed_stage` reads the switches), after the memo is made again where
@@ -427,7 +441,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                             stats.strips,
                         )
                     });
-                    assert!(strips > 1, "case {case_no} threads {threads}");
+                    assert_strips(&x, disc, threads, strips, &format!("case {case_no}"));
                     assert_eq!(
                         stats_seeds,
                         seeds.len() as u64,
@@ -856,7 +870,7 @@ fn disc_two_hit_array_stage_on_strips_equals_one_scan() {
                             stats.strips,
                         )
                     });
-                    assert!(strips > 1, "case {case_no} threads {threads}");
+                    assert_strips(&x, disc, threads, strips, &format!("case {case_no}"));
                     assert_eq!(
                         stats_seeds,
                         seeds.len() as u64,

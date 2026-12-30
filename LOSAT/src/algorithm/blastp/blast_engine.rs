@@ -6564,7 +6564,8 @@ fn check_shown_in_pairwise(
 /// The subjects of a search as it searches them (each cut to its `-subject_loc` interval)
 /// and where each lies in its record.
 struct SubjectSet<'a> {
-    /// Their names; those that the command line read hold no letters (`read_cli_subjects`).
+    /// Their names; those that the command line read hold no searched letters
+    /// (`coded_subjects::read_coded_subjects`).
     records: std::borrow::Cow<'a, [FastaRecord]>,
     /// Their letters, as every part of the search reads them (`SubjectSet::subjects`).
     coded: CodedOnce,
@@ -13849,7 +13850,7 @@ struct SearchedCall<'a> {
     query_titles: Vec<Arc<[u8]>>,
     query_lengths: Vec<usize>,
     query_frames: std::borrow::Cow<'a, [Vec<QueryFrame>]>,
-    subject_set: std::borrow::Cow<'a, [EncodedProtein]>,
+    subject_set: &'a [EncodedProtein],
     x_meta: Option<&'a x_subject_meta::XSubjectMeta>,
     subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
     gapped_params: KarlinParams,
@@ -14286,11 +14287,10 @@ fn search_head<'a>(
 
     let subject_encoding_start = blastp_timing_start(timing_enabled);
     let call_setup::BlastpCallSubjects {
-        subjects: subject_set_held,
+        subjects,
         x_meta,
         subject_titles,
     } = call_setup::call_subjects(&call_in)?;
-    let subjects: &[EncodedProtein] = &subject_set_held;
     if let Some(timing) = timing.as_ref() {
         BlastpTiming::record_duration(&timing.subject_encoding_ns, subject_encoding_start);
     }
@@ -14738,7 +14738,7 @@ fn search_head<'a>(
         None => None,
     };
     // The subject set of a `-subject` search, which the reports read after the redo.
-    let subject_set: &[EncodedProtein] = subjects;
+    let subject_set = subjects;
     let subjects = match (listed_subjects.as_ref(), database) {
         // `-db_hard_mask`: the redo and the traceback read the subjects with `X` over their masks.
         (Some(listed), Some(database)) => listed.redo_subjects(
@@ -14969,7 +14969,7 @@ fn search_head<'a>(
             query_titles,
             query_lengths,
             query_frames: query_frames_held,
-            subject_set: subject_set_held,
+            subject_set,
             x_meta,
             subject_titles,
             gapped_params,
@@ -15383,7 +15383,7 @@ fn prefetch_call<'a>(
     } = searched;
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
-        None => &subject_set,
+        None => subject_set,
     };
     let mut listed_titles = match (titles, listed_subjects.as_ref(), database) {
         (Some(held), Some(listed), Some(database)) => Some(held.listed(listed, database)),
@@ -16471,7 +16471,7 @@ fn report_call(
     let query_frames: &[Vec<QueryFrame>] = &query_frames;
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
-        None => &subject_set,
+        None => subject_set,
     };
     // The listed titles of each record set after the first (`SetWrites`): the call's, with the
     // set's places.

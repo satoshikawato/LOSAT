@@ -721,17 +721,7 @@ fn subject_results(
     debug_assert!(searched.phi_call.is_none() && searched.listed_subjects.is_none());
     debug_assert!(searched.titles.is_none() && searched.rps_units.is_none());
     let mut first = searched;
-    let mut subject_sets: Vec<std::borrow::Cow<'_, [super::EncodedProtein]>> =
-        match std::mem::take(&mut first.subject_set) {
-            std::borrow::Cow::Owned(set) => set
-                .into_iter()
-                .map(|subject| std::borrow::Cow::Owned(vec![subject]))
-                .collect(),
-            std::borrow::Cow::Borrowed(set) => set
-                .iter()
-                .map(|subject| std::borrow::Cow::Owned(vec![subject.clone()]))
-                .collect(),
-        };
+    let subject_set = first.subject_set;
     let mut subject_titles: Vec<std::borrow::Cow<'_, [Arc<[u8]>]>> = (0..results)
         .map(|subject| {
             std::borrow::Cow::Owned(
@@ -790,7 +780,7 @@ fn subject_results(
             query_titles: first.query_titles.clone(),
             query_lengths: first.query_lengths.clone(),
             query_frames: first.query_frames.clone(),
-            subject_set: subject_sets.pop().expect("a subject's set"),
+            subject_set: &subject_set[subject..=subject],
             x_meta: None,
             subject_titles: subject_titles.pop().expect("a subject's titles"),
             gapped_params: first.gapped_params,
@@ -818,10 +808,10 @@ fn subject_results(
             t_search: first.t_search,
             final_traceback_start: first.final_traceback_start,
         });
-        debug_assert_eq!(subject_sets.len(), subject);
+        debug_assert_eq!(hit_lists.len(), subject);
     }
     first.args.subject_finds = finds_of(0);
-    first.subject_set = subject_sets.pop().expect("the first subject's set");
+    first.subject_set = &subject_set[..1];
     first.subject_titles = subject_titles.pop().expect("the first subject's titles");
     first.hit_lists = hit_lists.pop().expect("the first subject's hit lists");
     calls.push(first);

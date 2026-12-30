@@ -169,7 +169,8 @@ LOSAT_X_NEWTONEXACT_PROF
   `search_sum` adds those intervals up, and `outside_search = since_start - search` is the run's fixed cost.
   The other fields add up the intervals the program's driver marks (on several threads at once their wall
   times add up): reading the FASTA query and subject files, encoding, translating the query (BLASTX,
-  TBLASTX), the query's SEG (DUST for BLASTN), building the lookup tables, writing the reports. Work done
+  TBLASTX), the query's SEG (DUST for BLASTN), building the lookup tables, writing the reports. The command
+  line codes a `-subject` set of blastp, psiblast and deltablast as it reads it: that is in `read_fasta`. Work done
   inside the search on its threads (per-subject translation, the lookup tables of BLASTX's parallel chunks and
   of TBLASTN's subject side) is in `search`; BLASTX's `read_fasta` is the `input` of its `blastx_run` line
   (`loop - search - render`), and BLASTN's streamed reports (`LOSAT_X_RPTSTREAM`) are in `search` too.
@@ -3571,8 +3572,8 @@ Rebuilding less:
   `LOSAT_X_BPFFILL=0`, the count of the query batches' words that closes the blocks of the compressed table
   runs on the pool before the first block (groups of consecutive batches, one counter per group; when it fails
   nothing has been written and the search of all queries runs; with `LOSAT_X_BPCLUT` and `LOSAT_X_BPFFILL` on,
-  each block's build closes it, so no count runs before); the subjects are
-  encoded once for all blocks (attached to the pool, `x_query_blocks::XBlockSubjects`); and with the
+  each block's build closes it, so no count runs before); the subject
+  set is coded once for all blocks (`blastinput/coded_subjects.rs`); and with the
   compressed table and more than one thread, the contexts' Karlin blocks of each block are computed on the
   pool's threads (`tblastx/lookup/backbone.rs` `x_prepare_blosum62_lookup_query_in_pool`: each context's
   block reads only its own letters, `x_context_karlin`).

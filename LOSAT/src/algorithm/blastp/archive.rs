@@ -144,20 +144,19 @@ pub(crate) fn handle_for(
     ))
 }
 
-/// The `-subject` records as the Bioseqs of the requests: their coded letters, or the whole record's
-/// where a `-subject_loc` cut keeps them beside it.
+/// The `-subject` records as the Bioseqs of the requests: with the letters that the record holds (a
+/// library caller's, or the whole record's beside a `-subject_loc` cut), else with its coded ones.
 fn subject_bioseqs(subjects: FastaSubjects<'_>) -> Vec<BioseqInput<'_>> {
     (subjects.records().iter().enumerate())
         .map(|(index, record)| {
             let bioseq = record.bioseq(true);
-            let cut =
-                (record.source.as_ref()).is_some_and(|source| source.uncut_letters().is_some());
+            // The length first: asking it codes no set, and a record without letters has no code.
+            let coded = (bioseq.letters.len() == 0 && subjects.length(index) > 0)
+                .then(|| subjects.letters(index))
+                .flatten();
             BioseqInput {
                 seq_loc: None,
-                letters: match subjects.letters(index).filter(|_| !cut) {
-                    Some(letters) => BioseqLetters::Coded(letters),
-                    None => bioseq.letters,
-                },
+                letters: coded.map_or(bioseq.letters, BioseqLetters::Coded),
                 ..bioseq
             }
         })

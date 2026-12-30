@@ -271,7 +271,8 @@ impl CodedOnce {
 /// The protein subjects of `source`, read as `fasta_reader::read_subjects` reads them: each record
 /// is cut to `range` (`-subject_loc`) and its letters are coded as soon as it has been read. The
 /// records keep their names and no letters (`FastaSubjects` gives them), so the letters of the set
-/// are never held beside their codes. With `keep_case` (`-lcase_masking`) the codes keep the
+/// are not held beside their codes; only a cut record whose reports need the whole one keeps it in
+/// its source (`FastaRecord::cut_in_place`). With `keep_case` (`-lcase_masking`) the codes keep the
 /// lower-case runs. The records' placements are empty without a range.
 pub(crate) fn read_coded_subjects<R: std::io::Read>(
     source: &mut FastaInputSource<R>,

@@ -255,7 +255,7 @@ pub(super) fn query_frames_of<'a>(
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/api/setup_factory.hpp:337-338
 pub(super) struct BlastpCallSubjects<'a> {
-    pub(super) subjects: Cow<'a, [EncodedProtein]>,
+    pub(super) subjects: &'a [EncodedProtein],
     pub(super) x_meta: Option<&'a XSubjectMeta>,
     pub(super) subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
 }
@@ -297,7 +297,7 @@ pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallS
         ),
     };
     Ok(BlastpCallSubjects {
-        subjects: Cow::Borrowed(subjects),
+        subjects,
         x_meta,
         subject_titles,
     })

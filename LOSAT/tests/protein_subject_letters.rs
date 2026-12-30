@@ -20,7 +20,8 @@ use temp_support::{unique_dir, worker_log_if_unset, TempPath};
 
 const ROWS: &str = "6 length nident positive gaps qstart qend sstart send evalue bitscore slen \
                     qseq sseq btop";
-/// Every `-outfmt` of blastp but 13 and 14 (`side_files`).
+/// Every `-outfmt` of blastp but 13 and 14 (`outfmt_13_and_14_write_the_files_of_the_library`) and
+/// 18, which reads no letters.
 const FORMATS: [&str; 17] = [
     "0",
     "1",
@@ -403,13 +404,23 @@ fn deltablast_reads_the_coded_letters_in_its_rounds_its_pssm_and_its_archive() {
         "-outfmt",
         PLACES,
     ];
-    let rows = run(&[&round[..], &["-save_pssm_after_last_round"]].concat());
+    let two_rounds = || {
+        let rows = run(&[&round[..], &["-save_pssm_after_last_round"]].concat());
+        let pssm = std::fs::read(dir.join("d.pssm")).expect("the PSSM");
+        (rows, pssm)
+    };
+    let (rows, pssm) = two_rounds();
     assert!(rows_show_the_records(&rows, &records) >= 2);
-    assert!(!std::fs::read(dir.join("d.pssm"))
-        .expect("the PSSM")
-        .is_empty());
+    // Other letters at a few places of an aligned subject make another PSSM.
+    let mut changed = records.clone();
+    changed[0].1[100..106].fill(b'W');
+    std::fs::write(dir.join("s.faa"), fasta(&changed)).expect("the changed subjects");
+    let (rows, other_pssm) = two_rounds();
+    assert!(rows_show_the_records(&rows, &changed) >= 2);
+    assert!(pssm != other_pssm, "the PSSM does not read the subjects");
+    std::fs::write(dir.join("s.faa"), fasta(&records)).expect("the subjects");
     let cut = run(&["-subject_loc", "2-300", "-lcase_masking", "-outfmt", PLACES]);
-    assert!(!cut.is_empty());
+    assert!(rows_show_the_records(&cut, &records) >= 2);
     // The archive's Bioseqs give the formatter the letters.
     run(&["-outfmt", "11", "-out", "d.asn"]);
     let direct = run(&["-outfmt", "6 sstart send slen sseq"]);

@@ -6876,8 +6876,8 @@ pub(super) fn shown_record_titles(
 /// (`ShownSubjects`): a database's listed subjects' (`listed_shown`, the listed titles' `shown`,
 /// and the titles of its records `record_titles`, from `shown_record_titles`; with
 /// LOSAT_X_BPLISTEDLEAN their titles by rank and their stored residues, `subjects`), or else the
-/// subject set's (`set_records`, `set_titles`: the call's `subject_records` and `subject_titles`
-/// before the returned ones shadow them).
+/// subject set's (`subject_source`, `set_titles`: the call's `subject_titles` before the returned
+/// ones shadow them).
 ///
 /// No NCBI counterpart: how LOSAT's reports reach the subjects' letters and titles; NCBI's
 /// formatter reads them from its scope.

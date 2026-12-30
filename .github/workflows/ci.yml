@@ -642,10 +642,10 @@ jobs:
           name: public-api
           path: ${{ runner.temp }}/public_api.txt
 
-  # No NCBI counterpart. A report, not a gate, until the crate is first published: semver breaks of
-  # `losat::api` against the pull request's base commit (cargo-semver-checks; same nightly as
-  # `public-api`, rustdoc JSON format 57) go to the job summary and a warning. After the first
-  # publication the baseline becomes the published version (docs/losat_library_surface_plan.md §14).
+  # No NCBI counterpart. A report, not a gate: semver breaks of `losat::api` against the pull request's
+  # base commit (cargo-semver-checks; same nightly as `public-api`, rustdoc JSON format 57) go to the
+  # job summary and a warning. The baseline comes from git: no pull request fetches or
+  # builds the crate published on crates.io (Owner, 2026-12-30). Each fetch counts as a download there.
   semver-checks:
     name: semver checks (report)
     needs: [scope]
@@ -654,6 +654,9 @@ jobs:
     timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: nightly-2026-05-24
+      # The tool resolves the dependencies without a lock file: prefer versions whose rust-version this
+      # nightly meets.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch the base commit
@@ -687,7 +690,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ]; then
-            echo "::warning title=semver checks::cargo semver-checks exited with $status: see the job summary (a report until the first publication)"
+            echo "::warning title=semver checks::cargo semver-checks exited with $status: see the job summary (a report: it does not fail the pull request)"
           fi
 
   # CodeQL of the workflows of a pull request that changes .github/ (Owner 2026-11-19 「C」): 31 of the

@@ -624,6 +624,42 @@ fn an_xml_report_gets_the_pssm_before_its_end() {
     );
 }
 
+/// The `Iteration`s of an XML report, each without its number, and what follows the last.
+#[cfg(target_os = "linux")]
+fn iterations(report: &str) -> (Vec<&str>, &str) {
+    let (rest, end) = report.rsplit_once("</Iteration>\n").unwrap();
+    let texts = rest.split("</Iteration>\n");
+    let texts = texts.map(|text| text.split_once("</Iteration_iter-num>\n").unwrap().1);
+    (texts.collect(), end)
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2513: the second query has 1,025 letters and the first has
+// reported it. NCBI 2.17.0 ends after its first round with `BLAST engine error: Cannot get sequence
+// data`, exit status 3; LOSAT writes both rounds, as NCBI does with the two queries in the other
+// order (row db.xmllong.ps.1025.ab.5).
+#[cfg(target_os = "linux")]
+#[test]
+fn an_xml_report_goes_on_where_ncbi_cannot_read_a_long_query() {
+    let (_base, _files, home) = scratch("long_query");
+    let other_order = String::from_utf8(ncbi_out("db.xmllong.ps.1025.ab.5")).unwrap();
+    let (ncbi, ncbi_end) = iterations(&other_order);
+    for threads in ["1", "4"] {
+        let output = losat_psiblast(&home)
+            .args(["-db", "tests/db_search/psi_xml_long/p1025"])
+            .args(["-query", "tests/db_search/psi_xml_long/p1025_ba.faa"])
+            .args(["-parse_deflines", "-num_iterations", "2"])
+            .args(["-outfmt", "5", "-num_threads", threads])
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(output.status.code(), Some(0), "{threads}");
+        assert!(output.stderr.is_empty(), "{threads}");
+        let report = String::from_utf8(output.stdout).unwrap();
+        let (own, end) = iterations(&report);
+        assert_eq!(own, [ncbi[2], ncbi[3], ncbi[0], ncbi[1]], "{threads}");
+        assert_eq!(end, ncbi_end, "{threads}");
+    }
+}
+
 // NCBI 2.17.0: in iterative XML2 and JSON (-outfmt 13..16), CBlastFormat holds each query's
 // report until the next query or PrintEpilog (blast_format.cpp:2204-2235, 2363-2395), while
 // SavePssmToFile runs at the end of each query's rounds (psiblast_app.cpp:319-321, 562), before

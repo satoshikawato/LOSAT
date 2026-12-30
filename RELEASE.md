@@ -282,8 +282,11 @@ is still that of the tag `v<version>`.
 2. crates.io, last: workflow `Publish crate` (`.github/workflows/publish-crate.yml`). With `publish`
    off it packages the crate, holds it to the 10 MiB limit, compares it byte for byte with the GitHub
    release's `losat-<version>.crate` and runs `cargo publish --dry-run`; with `publish` on it then
-   uploads with the token of the environment `crates-io`. A version on crates.io can be yanked but
-   never deleted.
+   uploads by Trusted Publishing from the environment `crates-io`: no token is stored. This needs one
+   entry in the crate's settings on crates.io ("Trusted Publishing", "Add", GitHub), made once:
+   repository owner `satoshikawato`, repository name `LOSAT`, workflow filename `publish-crate.yml`,
+   environment `crates-io`. Without it the upload job fails before the upload; add the entry and
+   run the failed job again. A version on crates.io can be yanked but never deleted.
 
 Both environments have the maintainer as required reviewer; the upload job waits for that approval.
 

@@ -29,7 +29,7 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.2.0 | 0.2.0 | 24 |
+| 0.3.0 | 0.3.0 | 24 |
 
 The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later commit can keep the same
 package and engine version and speak the ABI version of the row above; it refuses modules of any other.

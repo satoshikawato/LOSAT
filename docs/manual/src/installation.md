@@ -16,7 +16,7 @@ Not published on Homebrew, Docker Hub, or npm.
 
 ## System requirements
 
-Requirements of the v0.2.1 downloads (for the WASI modules, see [Platforms and WebAssembly](platforms.md#wasi-losatwasm)):
+Requirements of the v0.3.0 downloads (for the WASI modules, see [Platforms and WebAssembly](platforms.md#wasi-losatwasm)):
 
 | Download | Requirements |
 |:---|:---|

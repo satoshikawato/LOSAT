@@ -4889,7 +4889,8 @@ fn batch_matrix_error(
                 args,
                 &query_records[batch.clone()],
                 &GeneticCode::from_id(args.query_gencode),
-                &crate::utils::threading::SearchPool::x_serial(),
+                // (making the frames has no look at a stop)
+                &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
             )?
             .query_frames;
             Ok(frames

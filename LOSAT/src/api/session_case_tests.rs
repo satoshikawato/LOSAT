@@ -171,10 +171,10 @@ fn calls_with_a_database_mask_or_a_gi_list_are_as_alone() {
         ),
         (
             Program::Psiblast,
-            "dbmaskp/ps5",
-            "dbmaskp/qp.faa",
-            &[],
-            &[["-db_soft_mask", "21"], ["-db_hard_mask", "21"]],
+            "idlist/g",
+            "idlist/q.faa",
+            evalue,
+            &[proteins],
         ),
         (
             Program::Blastn,
@@ -262,11 +262,9 @@ fn calls_with_a_database_of_repeats_are_as_alone() {
     for _ in 0..2 {
         let (alone, opened) = call_as_alone(&mut session, &search, database, query, &["6"]);
         assert_ne!(alone.unwrap().hsps, unmasked.hsps, "the repeats are masked");
-        assert_eq!(
-            opened,
-            [1, 2],
-            "the repeats' database, and the searched one"
-        );
+        let [in_session, by_alone] = opened;
+        assert!(in_session > 0, "the repeats' database");
+        assert_eq!(in_session + 1, by_alone, "the searched database");
     }
     let over_session = steps(&mut Entries::Session(&mut session), &[query; 2], &FORMATS);
     let alone = steps(

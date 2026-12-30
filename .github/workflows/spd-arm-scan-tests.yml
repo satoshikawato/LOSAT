@@ -1,0 +1,31 @@
+name: SPD-ARM scan tests
+on:
+  push:
+    branches: ['bench/spd-arm-scan2-tests']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - '--lib -- tblastx::x_scan_byte::tests tblastx::x_scan_bf::tests x_seed_scan x_scan_bf_tests'
+          - '--test tblastn -- scan'
+          - '--test blastx -- scan_byte'
+          - '--test common -- scan_byte_copy_hold'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 054335dc22219dd57c6d89e6b6263f7d74c21ce5
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - run: |
+          set -o pipefail
+          (cd LOSAT && cargo test --locked ${{ matrix.what }}) 2>&1 | tee t.log
+          grep -E 'test result: ok[.] [1-9]' t.log

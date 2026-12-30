@@ -127,16 +127,8 @@ pub(super) fn requested_reports(
                 return Ok(BlastpReport::Xml);
             }
             if blastp_is_archive(format.outfmt) {
-                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418
-                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1472
-                // With `-num_iterations` other than 1, deltablast formats `-show_domain_hits`
-                // through `PrintOneResultSet` even for `-outfmt 11`, where `eArchiveFormat`
-                // falls through to pairwise formatting (without prolog or epilog).
-                if args
-                    .domain_formatter
-                    .as_deref()
-                    .is_some_and(|formatter| !formatter.skip_archive)
-                {
+                // (Without prolog or epilog.)
+                if args.section_in_archive() {
                     return Ok(BlastpReport::Pairwise(
                         crate::report::pairwise::PairwiseView::Pairwise,
                     ));

@@ -103,13 +103,22 @@ pub(crate) struct DomainFormatter {
     /// written, resets them in the options that the formatter reads
     /// (`in_pssm::position_based_mode`).
     pub(crate) cbs: i32,
-    /// `true` when `-num_iterations 1`: NCBI writes only the archive for `-outfmt 11` and skips
-    /// domain results. `false` when `-num_iterations != 1`: NCBI calls `PrintOneResultSet` on
-    /// domain results even for `-outfmt 11`, falling through to pairwise format.
-    pub(crate) skip_archive: bool,
+    /// Whether the section is a pairwise report in the run's BLAST archive
+    /// ([`section_in_archive`]).
+    pub(crate) in_archive: bool,
     /// The lines of the domain database of deltablast's scope not written at its open
     /// (`DeltaRun::shown_scope_cerr`).
     scope_cerr: Arc<ScopeLines>,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,409-418
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1472
+/// Whether a domain section of `-show_domain_hits` is a pairwise report in the BLAST archive of a
+/// run with `-outfmt` `outfmt`: NCBI gives the domain results of a run of rounds (not of
+/// `one_round`) to `PrintOneResultSet` for every format, and that function knows no archive and
+/// goes on to the pairwise report. The one place that decides it.
+pub(crate) fn section_in_archive(outfmt: impl AsRef<[u8]>, one_round: bool) -> bool {
+    !one_round && super::blastp_is_archive(outfmt)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
@@ -440,9 +449,8 @@ impl DeltaRun {
 
     /// `-show_domain_hits`: the domain sections' calls of a batch whose domain search gave
     /// `domains` (`DomainReports`), for deltablast's arguments `args`, its `-db` (`database`),
-    /// and whether the run is one round (`one_round`: `-outfmt 11` skips domain sections in one
-    /// round and formats them as pairwise when rounds follow); `None` without the option (or a
-    /// batch without a searched query).
+    /// and whether the run is one round (`one_round`, [`section_in_archive`]); `None` without the
+    /// option (or a batch without a searched query).
     pub(super) fn domain_reports(
         &self,
         args: &ResolvedBlastpArgs,
@@ -464,10 +472,13 @@ impl DeltaRun {
         report.is_html = args.is_html;
         report.out = args.out.clone();
         report.outfmt = args.outfmt.clone();
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:492-496
+        // The run's archive saves what its handler posts of the section, as of any report.
+        report.archive = args.archive.clone();
         report.max_target_seqs = args.max_target_seqs;
         report.num_descriptions = args.num_descriptions;
         report.num_alignments = args.num_alignments;
-        report.line_length = args.line_length;
+        report.formatting = args.formatting;
         report.sort = args.sort;
         report.num_threads = args.num_threads;
         report.first_query_ordinal = args.first_query_ordinal;
@@ -495,7 +506,10 @@ impl DeltaRun {
             cbs: i32::from(
                 args.comp_based_stats.mode != BlastpCompositionMode::NoCompositionBasedStats,
             ),
-            skip_archive: one_round,
+            in_archive: section_in_archive(
+                crate::utils::os_bytes::os_str_bytes(&args.outfmt),
+                one_round,
+            ),
             scope_cerr: Arc::clone(&self.shown_scope_cerr),
         }));
         Some(DomainReports { side, args: report })

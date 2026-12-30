@@ -728,8 +728,9 @@ pub struct ResolvedBlastpArgs {
     /// -max_target_seqs value, -num_descriptions and -num_alignments, or 500 and 250.
     pub num_descriptions: usize,
     pub num_alignments: usize,
-    /// The width of the pairwise alignment rows (`m_LineLength`): `-line_length`, or 60.
-    pub line_length: usize,
+    /// The formatting handler's options as given, of which each format's report takes its own
+    /// (`FormattingArgs::of_format`): the width of the rows of a pairwise report.
+    pub formatting: crate::blastinput::report_counts::FormattingArgs,
     /// `-sorthits` and `-sorthsps` of the pairwise report (`FormattingArgs::report_sort`):
     /// blastp's; none for psiblast and rpsblast, which read them and sort nothing.
     pub sort: crate::report::hit_sort::ReportSort,
@@ -1038,6 +1039,14 @@ impl ResolvedBlastpArgs {
         } else {
             self.app
         }
+    }
+
+    /// Whether the call is a domain section of `-show_domain_hits` that is a pairwise report in the
+    /// run's BLAST archive (`blast_engine::section_in_archive`).
+    pub(crate) fn section_in_archive(&self) -> bool {
+        self.domain_formatter
+            .as_deref()
+            .is_some_and(|formatter| formatter.in_archive)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -1478,17 +1487,18 @@ impl BlastpArgs {
             crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
         });
         let request_kind = self.app.request_kind();
-        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1589
-        // With `-show_domain_hits` and `-num_iterations` other than 1, `-outfmt 11` falls through
-        // to pairwise formatting for the domain section, so `-html` builds HTML links.
+        // The domain section of an archive is a pairwise report, so `-html` builds HTML links.
         let domain_pairwise_html = self.delta.as_ref().is_some_and(|d| d.show_domain_hits)
             && self
                 .psiblast_pssm
                 .as_ref()
                 .and_then(|p| p.rounds)
-                .is_some_and(|rounds| rounds != 1)
-            && choice.number == crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+                .is_some_and(|rounds| {
+                    super::blast_engine::section_in_archive(
+                        crate::utils::os_bytes::os_str_bytes(&self.outfmt),
+                        rounds == 1,
+                    )
+                });
         let html_formats: &[i32] = if domain_pairwise_html {
             &[
                 choice.number,
@@ -1793,9 +1803,7 @@ impl BlastpArgs {
             max_target_seqs: counts.hitlist_size,
             num_descriptions: counts.num_descriptions,
             num_alignments: counts.num_alignments,
-            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2939-2941
-            // (Read for the output formats up to 4, the others warn, `warnings_with`.)
-            line_length: self.formatting.line_length(),
+            formatting: self.formatting,
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:246-248
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:502
             // (rpsblast_app.cpp:187 sets the line length only, as psiblast_app.cpp does.)

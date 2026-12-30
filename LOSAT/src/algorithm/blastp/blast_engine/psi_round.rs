@@ -2382,15 +2382,14 @@ fn search_delta_batch(
         answers.next_batch(!one_round, keeps_scope, last_report, joined);
         // Whether NCBI's run of each format of the call alone, its other searches' too, goes on
         // after a domain section `Hit` whose `-db` load throws (`ListedTitles::section_shown`):
-        // each format's own answer, not the call's of them together. With rounds NCBI writes the
-        // sections of `-outfmt 11` as pairwise reports, which read their subjects
-        // (`DomainFormatter::skip_archive`).
+        // each format's own answer, not the call's of them together. A pairwise report in an
+        // archive reads its subjects (`section_in_archive`).
         answers.catch_sections(
             (outputs.formats.iter())
                 .map(|format| format.outfmt)
                 .chain(outputs.other_outfmts.iter().map(|outfmt| outfmt.as_bytes()))
                 .map(|outfmt| {
-                    let pairwise = !one_round && super::blastp_is_archive(outfmt);
+                    let pairwise = super::section_in_archive(outfmt, one_round);
                     let outfmt = if pairwise { b"0".as_slice() } else { outfmt };
                     crate::report::db_subject::FormatThrow::of_outfmt(
                         outfmt,
@@ -2406,8 +2405,8 @@ fn search_delta_batch(
             && (outputs.formats.iter())
                 .any(|format| crate::report::db_subject::FormatThrow::describes(format.outfmt));
         let archive = args.num_descriptions > 0
-            && !one_round
-            && (outputs.formats.iter()).any(|format| super::blastp_is_archive(format.outfmt));
+            && (outputs.formats.iter())
+                .any(|format| super::section_in_archive(format.outfmt, one_round));
         answers.note_describes(mains || archive, mains);
     }
     let scope_next = scope_side

@@ -130,7 +130,7 @@ mod phi_hooks;
 mod rps_hooks;
 // deltablast's domain search and conserved-domain PSSM (series PR, item PS13a).
 mod delta_hooks;
-pub(crate) use delta_hooks::{DeltaRun, DomainFormatter};
+pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter};
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
@@ -10803,9 +10803,9 @@ fn write_reports_without_queries(
                     ancillary: None,
                 };
                 // (A report without queries writes no alignment and no table: the line length
-                // and the sorts are those of the run, `ResolvedBlastpArgs`.)
+                // and the sorts are those of outfmt 0, `ResolvedBlastpArgs`.)
                 let config = PairwiseConfig {
-                    line_length: args.line_length,
+                    line_length: args.formatting.line_length(),
                     show_frame: false,
                     program: args.report_program().to_string(),
                     protein_matrix: args.scoring.matrix,
@@ -17027,7 +17027,11 @@ fn report_call(
         title_posts,
         std::mem::take(&mut prefetched.posts),
         prefetched.archive_prefetches,
-        |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
+        // (Every post of a domain section in an archive is the archive's, whose run alone it is.)
+        |query| match args.section_in_archive() {
+            true => usize::MAX,
+            false => reports.reader_warnings.get(query).map_or(0, Vec::len),
+        },
         // The query's result warnings where its lines hold them: the kept text
         // (`report_prep::query_warning_lines`).
         |query| match (results_written, kept.as_deref()) {
@@ -17087,7 +17091,7 @@ fn report_call(
         // deltablast's round 1 writes one archive for the whole query batch in
         // `psi_round::search_delta_batch`, not one per query or subject call
         // (`report_write::delta_batch_archive`); with one round, `-show_domain_hits` skips domain
-        // results for `-outfmt 11` (`skip_archive`).
+        // results for `-outfmt 11` (`section_in_archive`).
         if outfmt == BlastpReport::Archive
             && (args.domain_formatter.is_some()
                 || report_write::delta_batch_archive(&args, reports))
@@ -17113,7 +17117,10 @@ fn report_call(
         // that the first format writes and a run of the archive alone writes too, which the
         // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = args.archive.as_ref() {
-            handle.set_format(format_index, outfmt == BlastpReport::Archive);
+            handle.set_format(
+                format_index,
+                outfmt == BlastpReport::Archive || args.section_in_archive(),
+            );
         }
         let mut probe = observer
             .as_deref_mut()

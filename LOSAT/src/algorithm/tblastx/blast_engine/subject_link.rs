@@ -29,7 +29,7 @@ use super::{
     link_one_hit_with_int4_ends, reevaluate_ungapped_hsp_list, sort_ungapped_hits_by_score_int4,
     sort_ungapped_hits_by_score_ncbi, stage_dump, trace_hsp_target, trace_ungapped_hit_if_match,
     ungapped_hits_is_sorted_by_score_ncbi, AtomicOrdering, AtomicU64, DiagStruct,
-    DiagnosticCounters, Instant, KarlinParams, LinkCall, LinkingParams, QueryContext, QueryFrame,
+    DiagnosticCounters, Instant, KarlinParams, LinkCall, LinkingParams, OwnedFrame, QueryContext,
     TbxScore, UngappedHit, XStage, BLAST_GAP_DECAY_RATE,
 };
 use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
@@ -114,7 +114,7 @@ pub(super) fn end_subject_seed_stage(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1098-1101 (in
 /// `BLAST_GetAllTranslations`, :1045).
-pub(super) fn subject_frame_bases(s_frames_listed: &[QueryFrame]) -> Vec<i32> {
+pub(super) fn subject_frame_bases(s_frames_listed: &[OwnedFrame]) -> Vec<i32> {
     // Build NCBI-style subject frame base offsets for sum-statistics linking.
     // In NCBI, HSP coords live in a concatenated translation buffer with sentinels.
     // LOSAT uses per-frame sequences; for linking we emulate absolute offsets by
@@ -428,7 +428,7 @@ pub(super) fn drop_unread_int4_inverted(window: i32, hits: &mut Vec<UngappedHit>
 pub(super) fn reevaluate_subject_hits<S: TbxScore>(
     sc: S,
     prelinked_ungapped_hits: Vec<UngappedHit>,
-    (s_frames, s_frames_report): (&[QueryFrame], &[QueryFrame]),
+    (s_frames, s_frames_report): (&[OwnedFrame], &[OwnedFrame]),
     stage: &SubjectStageArgs<'_>,
     collect_hsp_saving_stats: bool,
     stats_hsp_filtered_by_reeval: &mut usize,

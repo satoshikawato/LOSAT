@@ -2,6 +2,7 @@ use super::constants::MAX_DIRECT_LOOKUP_WORD_SIZE;
 use super::disc_lookup::{
     compute_discontiguous_index, get_disc_template_type, DiscTemplateType, DiscWordType,
 };
+use super::x_subject_store::PackedRecords;
 use crate::blastinput::fasta_reader::InputRecord;
 use crate::core::blast_encoding::{
     encode_iupac_to_blastna, encode_subject_ncbi2na_packed, COMPRESSION_RATIO,
@@ -251,7 +252,7 @@ fn packed_kmer_at(packed: &[u8], start: usize, k: usize) -> u64 {
 /// Compute database word counts for lookup filtering (limit_lookup).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1122-1177
-pub fn build_db_word_counts<R: InputRecord>(
+pub(crate) fn build_db_word_counts<R: InputRecord>(
     queries_blastna: &[&[u8]],
     query_masks: &[Vec<MaskedInterval>],
     subjects: &[R],
@@ -259,7 +260,7 @@ pub fn build_db_word_counts<R: InputRecord>(
     full_word_size: usize,
     max_word_count: u8,
     approx_table_entries: usize,
-    subjects_packed: Option<&[Vec<u8>]>,
+    subjects_packed: Option<&PackedRecords>,
 ) -> Vec<u8> {
     if lut_word_length == 0 {
         return Vec::new();
@@ -305,10 +306,8 @@ pub fn build_db_word_counts<R: InputRecord>(
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
         if let Some(packed_cache) = subjects_packed {
-            if let Some(packed) = packed_cache.get(subject_idx) {
-                scan_subject(seq.len(), packed.as_slice());
-                continue;
-            }
+            scan_subject(seq.len(), packed_cache.get(subject_idx));
+            continue;
         }
 
         let packed = encode_subject_ncbi2na_packed(seq);
@@ -618,10 +617,9 @@ struct MbLookupTable {
     pv_array_bts: usize,
     longest_chain: usize,
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's keep that takes `hashtable` back when the
-    /// table is dropped, with the number of its first elements that may hold values (`Keep::take`;
-    /// `x_mb_lut_keep.rs`; a kept `hashtable` can be longer than the table, whose cells are its
-    /// first ones); `None` frees it, as NCBI's `BlastMBLookupTableDestruct`.
-    x_keep: Option<(std::sync::Arc<x_mb_lut_keep::Keep>, usize)>,
+    /// table is dropped (`x_mb_lut_keep.rs`); `None` frees it, as NCBI's
+    /// `BlastMBLookupTableDestruct`.
+    x_keep: Option<std::sync::Arc<x_mb_lut_keep::Keep>>,
     /// EXPERIMENT (LOSAT_X_BNCSR): the chains of a contiguous table as CSR (`x_bn_csr.rs`); then
     /// `hashtable` and `next_pos` are empty and `x_keep` is `None`.
     x_csr: Option<x_dc_csr::Csr>,
@@ -635,12 +633,12 @@ struct MbLookupTable {
 // LOSAT_X_MB24 the words of the 3-byte heads).
 impl Drop for MbLookupTable {
     fn drop(&mut self) {
-        if let Some((keep, dirty)) = self.x_keep.take() {
+        if let Some(keep) = self.x_keep.take() {
             let table = match self.x_narrow.as_mut() {
                 Some(narrow) => narrow.take_heads(),
                 None => std::mem::take(&mut self.hashtable),
             };
-            keep.give_back(table, dirty);
+            keep.give_back(table);
         }
     }
 }
@@ -1580,6 +1578,7 @@ fn build_mb_lookup(
     approx_table_entries: usize,
     ascending_cells: bool,
     x_keep: Option<&std::sync::Arc<x_mb_lut_keep::Keep>>,
+    x_kept_later: bool,
     x_scan_letters: Option<u64>,
 ) -> MbLookupTable {
     debug_assert_eq!(queries_blastna.len(), query_offsets.len());
@@ -1644,16 +1643,14 @@ fn build_mb_lookup(
         (None, x_keep)
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, with every cell 0 (`x_resident`:
-    // its pages are mapped; the table is its first `table_size` cells, `hashtable[..table_size]`
-    // below); a fresh zeroed table, as before, when nothing is kept (the loop's first build), when
-    // the kept one has fewer cells (freed first: the keep's growth) or without a keep
-    // (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words` words
-    // (`hashtable[..x_table_words]`).
-    let (mut hashtable, x_resident, x_dirty) = match x_keep {
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, cut to this build's words, each 0
+    // (`x_resident`: its pages are mapped); a fresh zeroed table, as before, when nothing is kept (the
+    // loop's first build), when the kept one has less room (freed first: the keep's growth) or
+    // without a keep (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the words hold 3-byte cells.
+    let (mut hashtable, x_resident) = match x_keep {
         Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
-        None if x_csr_layout => (Vec::new(), false, 0),
-        None => (vec![0u32; x_table_words], false, x_table_words),
+        None if x_csr_layout => (Vec::new(), false),
+        None => (vec![0u32; x_table_words], false),
     };
     let mut next_pos = if x_csr_layout {
         Vec::new()
@@ -1691,20 +1688,7 @@ fn build_mb_lookup(
     };
     let mut x_filled = x_mb_lookup_par::FillStats::default();
     if x_csr_layout {
-        let (mut x_offsets, mut x_length, x_dirty) =
-            x_csr_keep.map_or((Vec::new(), 0, 0), |keep| keep.take_buffer(table_size + 2));
-        // EXPERIMENT (LOSAT_X_BNCSRPACK): a packed head writes one element per non-empty cell, so
-        // the buffer a fresh build gives back to the keep is the zeroed table `Keep::take` makes for
-        // a chains build (two elements more), of which the build wrote its first elements: a later
-        // chains build of the loop takes it (zeroing what was written) as it takes an unpacked
-        // CSR's offsets.
-        if x_csr_keep.is_some()
-            && x_offsets.capacity() == 0
-            && x_bn_csr::x_will_pack(x_words.ascending_cells)
-        {
-            x_offsets = vec![0u32; table_size + 2];
-            x_length = table_size + 2;
-        }
+        let x_offsets = x_csr_keep.map_or_else(Vec::new, |keep| keep.take_buffer(table_size + 2));
         let (csr, on_pool) = x_bn_csr::build(
             &x_words,
             table_size,
@@ -1714,11 +1698,23 @@ fn build_mb_lookup(
             x_offsets,
         );
         x_csr = Some(match x_csr_keep {
-            Some(keep) => csr.x_kept(keep, (x_length, x_dirty)),
+            Some(keep) => csr.x_kept(keep),
             None => csr,
         });
         x_csr_on_pool = on_pool;
     } else if let Some(x_parts) = x_on_pool {
+        // What the keep does with the table (`x_mb_lookup_once::Kept`), which decides the
+        // read-once fill's prefault round (LOSAT_X_MBLUTPREFAULT): none on the kept table, no
+        // advice on a fresh one that the keep may give a later build of the loop (`x_kept_later`).
+        // Made here, not beside the table, because the serial fill does not read it: made there, it
+        // cost this function 2 instructions per query at one thread.
+        let x_kept = if x_resident {
+            x_mb_lookup_once::Kept::Resident
+        } else if x_kept_later && x_keep.is_some() {
+            x_mb_lookup_once::Kept::Later
+        } else {
+            x_mb_lookup_once::Kept::No
+        };
         x_filled = x_mb_lookup_par::fill(
             x_parts,
             &x_words,
@@ -1727,7 +1723,7 @@ fn build_mb_lookup(
                 max: max_db_word_count,
             }),
             x_mb_lookup_par::Tables {
-                hashtable: &mut hashtable[..x_table_words],
+                hashtable: &mut hashtable,
                 next_pos: &mut next_pos,
                 pv_array: &mut pv_array,
                 pv_array_bts,
@@ -1735,11 +1731,11 @@ fn build_mb_lookup(
                 x_h24,
             },
             true,
-            x_resident,
+            x_kept,
         );
     } else {
         let x_tables = &mut XMbTables {
-            hashtable: &mut hashtable[..x_table_words],
+            hashtable: &mut hashtable,
             next_pos: &mut next_pos,
             pv_array: &mut pv_array,
             pv_array_bts,
@@ -1838,7 +1834,7 @@ fn build_mb_lookup(
         pv_array,
         pv_array_bts,
         longest_chain,
-        x_keep: x_keep.map(|keep| (keep.clone(), x_dirty)),
+        x_keep: x_keep.cloned(),
         x_csr,
         x_narrow,
     }
@@ -1870,13 +1866,16 @@ pub(crate) fn build_two_stage_lookup(
         approx_table_entries,
         ascending_cells,
         None,
+        false,
         None,
     )
 }
 
 /// `build_two_stage_lookup` with the batch loop's keep of LOSAT_X_MBLUTKEEP (`x_keep`: the
-/// table is built on the kept one when it has the size, and goes back to it when dropped) and the
-/// letters the search scans (`x_scan_letters`, LOSAT_X_MBCSR's size rule).
+/// table is built on the kept one when it has the size, and goes back to it when dropped), whether
+/// a later build of the loop may take the table from it (`x_kept_later`: a fresh table then
+/// gets no advice in the prefault round, `x_mb_lookup_once::Kept::Later`) and the letters the
+/// search scans (`x_scan_letters`, LOSAT_X_MBCSR's size rule).
 pub(crate) fn build_two_stage_lookup_kept(
     queries_blastna: &[&[u8]],
     query_offsets: &[i32],
@@ -1888,6 +1887,7 @@ pub(crate) fn build_two_stage_lookup_kept(
     approx_table_entries: usize,
     ascending_cells: bool,
     x_keep: Option<&std::sync::Arc<x_mb_lut_keep::Keep>>,
+    x_kept_later: bool,
     x_scan_letters: Option<u64>,
 ) -> TwoStageLookup {
     let debug_mode = crate::utils::xdiag::var("BLEMIR_DEBUG").is_ok();
@@ -1911,6 +1911,7 @@ pub(crate) fn build_two_stage_lookup_kept(
         approx_table_entries,
         ascending_cells,
         x_keep,
+        x_kept_later,
         x_scan_letters,
     );
 
@@ -2128,8 +2129,7 @@ pub(crate) fn build_disc_mb_lookup_kept(
         let mut helper_array = vec![0u32; hashsize / K_COMPRESSION_FACTOR];
         let mut pv_array = vec![0u32; pv_size];
         x_clock.fill();
-        let (x_offsets, x_length, x_dirty) =
-            x_keep.map_or((Vec::new(), 0, 0), |keep| keep.take_buffer(hashsize + 1));
+        let x_offsets = x_keep.map_or_else(Vec::new, |keep| keep.take_buffer(hashsize + 1));
         // EXPERIMENT (LOSAT_X_CSRQSKEEP): and the kept `qs`, which the build takes where it has
         // room for its own (`x_mb_lut_keep::qs_buffer`). No NCBI counterpart (memory only).
         let x_qs = x_keep.and_then(|keep| keep.take_qs());
@@ -2165,7 +2165,7 @@ pub(crate) fn build_disc_mb_lookup_kept(
             }
         };
         let csr = match x_keep {
-            Some(keep) => csr.x_kept_with_qs(keep, (x_length, x_dirty)),
+            Some(keep) => csr.x_kept_with_qs(keep),
             None => csr,
         };
         x_clock.chain();
@@ -2199,13 +2199,9 @@ pub(crate) fn build_disc_mb_lookup_kept(
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): a one-template table's heads from the batch loop's keep (its
     // first `hashsize` cells, every one 0; `Keep::take`), given back when the table drops.
     let x_keep = x_keep.filter(|_| !two_templates);
-    let (mut hashtable, x_dirty) = match x_keep {
-        Some(keep) => {
-            let (mut table, _, dirty) = keep.take(hashsize, x_disc_lookup_par::parts().is_some());
-            table.truncate(hashsize);
-            (table, dirty)
-        }
-        None => (vec![0u32; hashsize], hashsize),
+    let mut hashtable = match x_keep {
+        Some(keep) => keep.take(hashsize, x_disc_lookup_par::parts().is_some()).0,
+        None => vec![0u32; hashsize],
     };
     let mut next_pos = vec![0u32; query_length + 1];
     let mut helper_array = vec![0u32; hashsize / K_COMPRESSION_FACTOR];
@@ -2256,7 +2252,7 @@ pub(crate) fn build_disc_mb_lookup_kept(
             pv_array,
             pv_array_bts,
             longest_chain: total_longest_chain,
-            x_keep: x_keep.map(|keep| (std::sync::Arc::clone(keep), x_dirty)),
+            x_keep: x_keep.cloned(),
             x_csr: None,
             x_narrow: None,
         },

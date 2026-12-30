@@ -155,12 +155,16 @@ describe.skipIf(REACTORS === undefined)('a run of -db through the host', () => {
       const before = reader.bytes();
       reader.byFile.clear();
       let outfmt6: Uint8Array[] = [];
-      abi.run(argv, query.handle, 0, (stream, bytes) => {
+      const response = abi.run(argv, query.handle, 0, (stream, bytes) => {
         if (stream === 6) outfmt6.push(bytes.slice());
         else if (stream === DISCARD_STREAM) outfmt6 = [];
       });
       abi.release(query.handle);
       expect(Buffer.concat(outfmt6).equals(frozenInLosatWords(row.id)), row.id).toBe(true);
+      // The run ends with whether its list restricted the database (ABI v2 §9 *database*): the -seqidlist of
+      // db.sl.bp.bsl.6 did; -taxids without taxonomy4blast.sqlite3 (db.tf.bp.nosql.6) restricts nothing, as NCBI's
+      // search of the whole database; the other rows have no list.
+      expect(response, row.id).toEqual({ found: [], databaseListApplied: row.id === 'db.sl.bp.bsl.6' });
       // Only what the search reads: the database's own files (`<db>.*`) and the filter's list, by range, never
       // another file of the folder (2.8 MB in all). A file may be read more than once in a run (its index at each
       // open of the database, its sequences by the search and again by the traceback and the report), as the CLI

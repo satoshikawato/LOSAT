@@ -57,14 +57,9 @@ impl<'a> SeqMap<'a> {
         self.protein
     }
 
-    /// The coding that `CAlnVec`'s vector of the Bioseq reads its letters in: ncbieaa for a
-    /// protein, else IUPACna (`SeqVector::target`).
-    fn vector_coding(&self) -> u32 {
-        if self.protein {
-            NCBIEAA
-        } else {
-            IUPACNA
-        }
+    /// The map's segments, in order.
+    pub(super) fn pieces(&self) -> &[Piece<'a>] {
+        &self.pieces
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
@@ -74,7 +69,7 @@ impl<'a> SeqMap<'a> {
     /// `SeqVector::fill_cache`), such as the protein letters of psiblast's PSSM query of the
     /// molecule `other` (a Bioseq that is not a protein, read in IUPACna). A gap's letters read.
     pub(crate) fn reads_no_letter(&self) -> bool {
-        let target = self.vector_coding();
+        let target = if self.protein { NCBIEAA } else { IUPACNA };
         self.first_invalid.is_none()
             && self.starts.last().is_some_and(|&end| end > 0)
             && self.pieces.iter().all(|piece| match *piece {
@@ -439,7 +434,7 @@ impl<'m, 'a> SeqVector<'m, 'a> {
             map,
             size: map.length()?,
             minus,
-            target: map.vector_coding(),
+            target: if map.protein { NCBIEAA } else { IUPACNA },
             iter: None,
         })
     }
@@ -869,6 +864,12 @@ impl<'m, 'a> RowVector<'m, 'a> {
         } else {
             vector.get_seq_data(seq_from, seq_to.wrapping_add(1))
         }
+    }
+
+    /// `m_Size` of the row's vector (the map's length when the first read made it), which bounds
+    /// what a read gives (`row_letters::seq_string_range`); `None` before the first read.
+    pub(crate) fn size(&self) -> Option<u32> {
+        self.vector.as_ref().map(|vector| vector.size)
     }
 }
 

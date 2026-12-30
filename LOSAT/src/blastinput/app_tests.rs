@@ -643,6 +643,49 @@ fn html_links_names_registry_posts_and_refusals_by_application() {
     }
 }
 
+/// deltablast's walk of `-db` that a failed call made before it failed (`made_first_walk`) stays
+/// with its failure through the steps that add to it after (`after_reads`, `after_prefetch`); a
+/// call that made none leaves the failure as it is, and an error of another kind takes none (line
+/// PS: the domain sections that NCBI formats before a round's prefetch fails make their report
+/// with it).
+#[test]
+fn a_failure_keeps_the_walk_that_its_call_made() {
+    use crate::algorithm::blastp::MadeFirstWalk;
+    let walk = || {
+        Some(MadeFirstWalk {
+            made: vec![crate::report::db_subject::HeldMade {
+                at: 0,
+                hits: Vec::new(),
+                answers: Vec::new(),
+                thrown: None,
+                exception: None,
+                made_first: true,
+            }],
+            records: Vec::new(),
+        })
+    };
+    let stop = || anyhow::Error::new(ErrorAfterBatchReports::of_batch(2, anyhow::anyhow!("stop")));
+    let failure = ErrorAfterBatchReports::with_made_first_walk(stop(), walk());
+    let failure = ErrorAfterBatchReports::after_reads(failure, None);
+    let failure = ErrorAfterBatchReports::after_prefetch(failure, &mut Vec::new())
+        .downcast::<ErrorAfterBatchReports>()
+        .unwrap();
+    assert_eq!(failure.query, Some(2));
+    assert_eq!(failure.error.to_string(), "stop");
+    assert_eq!(
+        failure.made_first_walk.map(|walk| walk.made),
+        walk().map(|walk| walk.made)
+    );
+    let none = ErrorAfterBatchReports::with_made_first_walk(stop(), None)
+        .downcast::<ErrorAfterBatchReports>()
+        .unwrap();
+    assert!(none.made_first_walk.is_none());
+    assert_eq!(none.query, Some(2));
+    let other = ErrorAfterBatchReports::with_made_first_walk(anyhow::anyhow!("other"), walk());
+    assert!(!other.is::<ErrorAfterBatchReports>());
+    assert_eq!(other.to_string(), "other");
+}
+
 /// A batch's failure after its prefetch takes that batch's prefetch posts (by its first query) and
 /// leaves the others; a failure of no named batch, or another error, takes none (line RG item
 /// X7-1r).

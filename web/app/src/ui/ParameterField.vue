@@ -6,7 +6,8 @@
 // NCBI's form shows its values. A field whose value is written to the argv differs from the
 // default, and is marked as NCBI marks it (yellow and "♦"), with words for screen readers.
 import { computed, nextTick, ref, watchEffect } from 'vue';
-import { parseTaxid } from '../domain/counts';
+import { WINDOW_MASKER_FLAG } from 'losat/domain';
+import { countsTaxid, parseTaxid } from '../domain/counts';
 import { geneticCodeLabel } from '../domain/genetic-codes';
 import { effectiveValue, fieldChoices, normalizeBooleanDefault, writtenValue } from '../domain/parameters';
 import type { ParameterField } from '../domain/programs';
@@ -78,6 +79,8 @@ const countsBy = computed(() => (taxidField.value === undefined || value.value =
 const taxidBlockers = computed(() => (props.field.kind === 'file' && taxidField.value !== undefined ? (props.model.windowMaskerTaxidBlockers ?? []) : []));
 const taxidBlockedByDb = computed(() => taxidBlockers.value.length > 0);
 const taxidConflict = computed(() => taxidBlockedByDb.value && fileOn.value && countsBy.value === 'taxid');
+/** The taxonomy ID whose counts the row shows. */
+const lineTaxid = computed(() => (props.field.kind === 'file' ? countsTaxid(value.value, taxidValue.value) : undefined));
 /** The option that the row writes: -window_masker_taxid while the counts are named by a taxonomy ID. */
 const shownFlag = computed(() => (taxidField.value !== undefined && countsBy.value === 'taxid' ? taxidField.value.flag : props.field.flag));
 /** The file chosen for the option, which the run reads under the option's value. */
@@ -393,8 +396,9 @@ function onList(next: string): void {
                 {{ field.file?.label }}: {{ chosenFile.name }} ({{ formatBytes(chosenFile.size) }})
               </span>
               <span v-else class="file-missing" role="status" :data-testid="`${id}-missing`">{{ field.file?.missing }}</span>
+              <!-- The Tools make WindowMasker counts, and no other file of an option. -->
               <button
-                v-if="model.onMakeCounts"
+                v-if="model.onMakeCounts && field.flag === WINDOW_MASKER_FLAG"
                 type="button"
                 class="link"
                 :data-testid="`${id}-make-counts`"
@@ -515,6 +519,8 @@ function onList(next: string): void {
             >
               <option v-if="!defaultChosen" value="">{{ defaultLabel }}</option>
               <option v-for="choice in choices" :key="choice" :value="choice">{{ choiceLabel(choice) }}</option>
+              <!-- Another spelling that BLAST+ reads (`-comp_based_stats T`), as a settings file can give it. -->
+              <option v-if="text !== '' && !choices.includes(text)" :value="text">{{ text }}</option>
             </select>
           </span>
           <!-- The engine's help waits behind "?" (stop-describing-ui: the control shows, the help waits). -->
@@ -545,7 +551,7 @@ function onList(next: string): void {
           Taxonomy ID (<code>-window_masker_taxid</code>) is unavailable while <template v-for="(flag, i) in taxidBlockers" :key="flag"><template v-if="i > 0">, </template><code>{{ flag }}</code></template> {{ taxidBlockers.length > 1 ? 'are' : 'is' }} set in Database masking and filters.
         </p>
         <!-- The line that downloads the counts of the taxonomy ID, under the row's controls (WW2). -->
-        <CountsLine v-if="field.kind === 'file' && fileOn && countsBy === 'taxid' && taxid !== undefined && model.counts && !taxidConflict" :counts="model.counts" :taxid="taxid" :focus-id="`${id}-taxid`" />
+        <CountsLine v-if="lineTaxid !== undefined && model.counts && !taxidConflict" :counts="model.counts" :taxid="lineTaxid" :focus-id="`${id}-taxid`" />
         <!-- Shared local BLAST database picker for BLASTN `-filtering_db` (RG-D4 W2). -->
         <DatabasePicker
           v-if="field.kind === 'database' && dbOn && model.filteringDb !== undefined"

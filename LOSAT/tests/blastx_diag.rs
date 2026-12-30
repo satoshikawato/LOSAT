@@ -12,8 +12,8 @@
 //! batches cut across the cells' borders on every fused table; the timing line then ends with
 //! `cross_splits=` (the windows of eight staged hits with a repeated entry, which the AVX2 batches
 //! test in parts and the 128-bit ones hit by hit); `0`
-//! leaves the direct loop on every table when `LOSAT_X_BXDIAG` is not set, and the masked AVX2
-//! batch (`mode=avx2-defer-masked`) when it has a value.
+//! leaves the direct loop on every table when `LOSAT_X_BXDIAG` is not set, and
+//! `LOSAT_X_BPDEFER`'s AVX2 batches (`mode=avx2-defer`) when it has a value.
 //! `LOSAT_X_BXCROSSDEFER` (strict set) defers those batches' candidate calls (`mode=avx2-cross-defer`);
 //! `0` calls them at once (`mode=avx2-cross`).
 //! `LOSAT_X_BXCROSS128` (strict set) runs those batches in 128-bit vectors where the AVX2 ones do
@@ -243,7 +243,7 @@ fn the_fused_seed_loop_gives_the_reports_of_the_reference() {
         // LOSAT_X_BXDIAGMIN=0 makes every batch take the fused loop; the built-in value and one
         // above every table's hits per cell (no batch fused) give the same report. An empty value
         // is the default (the switch on, with LOSAT_X_BXCROSS's cell test only, where the CPU has
-        // POPCNT). LOSAT_X_BXCROSS=0 gives the masked AVX2 batch with a value (with the default it
+        // POPCNT). LOSAT_X_BXCROSS=0 gives blastp's AVX2 batches with a value (with the default it
         // is the direct loop, the reference's own path: the other test checks that no fused subject
         // runs).
         for (value, min, cross) in [
@@ -280,10 +280,10 @@ fn the_shadow_compares_every_subject_and_the_timing_line_names_the_cell_test() {
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
-    // The shadow compares every table: with LOSAT_X_BXCROSS=0 the masked AVX2 batch (the default
+    // The shadow compares every table: with LOSAT_X_BXCROSS=0 blastp's AVX2 batches (the default
     // takes LOSAT_X_BXCROSS's cell test).
-    // (an empty LOSAT_X_BXDIAG is not set: the shadow alone, with LOSAT_X_BXCROSS=0, also runs the
-    // masked batch).
+    // (an empty LOSAT_X_BXDIAG is not set: the shadow alone, with LOSAT_X_BXCROSS=0, also runs
+    // blastp's batches).
     for (value, cross) in [
         ("1", ""),
         ("1", "0"),
@@ -322,7 +322,7 @@ fn the_shadow_compares_every_subject_and_the_timing_line_names_the_cell_test() {
             "per-hit" => "per-hit",
             "scalar" => "scalar",
             _ if cross != "0" => cross_mode(""),
-            _ => masked_mode(),
+            _ => blastp_mode(),
         };
         assert_eq!(mode, expected, "{what}: {line}");
         if mode != "per-hit" {
@@ -375,7 +375,7 @@ fn the_batches_with_few_hits_per_cell_take_the_other_loop() {
     let (least, most) = range.split_once('-').unwrap();
     let (least, most): (u64, u64) = (least.parse().unwrap(), most.parse().unwrap());
     assert!(0 < least && least <= most, "{all}");
-    let avx2 = masked_mode() != "per-hit";
+    let avx2 = blastp_mode() != "per-hit";
     // The most hits per cell as the minimum (the cutoff is `>=`): the tables with fewer take the
     // direct loop and the others the fused one, in one search.
     assert!(
@@ -417,8 +417,8 @@ fn the_batches_with_few_hits_per_cell_take_the_other_loop() {
     }
     // LOSAT_X_BXCROSS=0, with LOSAT_X_BXDIAG not set and set: not set, no subject goes through the
     // fused loop (the timing line is not printed, as the switch is off) and the report is the
-    // reference's; set, the fused loop takes the masked AVX2 batch where the CPU has AVX2 (the
-    // per-hit test elsewhere).
+    // reference's; set, the fused loop takes blastp's AVX2 batches where the CPU has AVX2 and
+    // POPCNT (the per-hit test elsewhere).
     for named in [false, true] {
         let diag = if named { "1" } else { "" };
         let what = format!("LOSAT_X_BXCROSS=0 LOSAT_X_BXDIAG={diag:?}");
@@ -436,7 +436,7 @@ fn the_batches_with_few_hits_per_cell_take_the_other_loop() {
         match (named, diag_line(&run)) {
             (true, Some(line)) => {
                 let mode = if avx2 {
-                    "mode=avx2-defer-masked "
+                    "mode=avx2-defer "
                 } else {
                     "mode=per-hit "
                 };
@@ -451,8 +451,8 @@ fn the_batches_with_few_hits_per_cell_take_the_other_loop() {
 
 /// The cell test this machine runs with LOSAT_X_BXCROSS (the default): the AVX2 batches where the
 /// CPU has AVX2 and POPCNT, with LOSAT_X_BXCROSSDEFER=`defer` (`0`: the calls at once); otherwise
-/// LOSAT_X_BXCROSS128's 128-bit batches where it has SSSE3, SSE4.1 and POPCNT; otherwise the masked
-/// AVX2 batch where it has AVX2 and `LOSAT_X_BXDIAG` has a value; the per-hit loop elsewhere.
+/// LOSAT_X_BXCROSS128's 128-bit batches where it has SSSE3, SSE4.1 and POPCNT; the per-hit
+/// loop elsewhere.
 fn cross_mode(defer: &str) -> &'static str {
     #[cfg(target_arch = "x86_64")]
     {
@@ -469,9 +469,6 @@ fn cross_mode(defer: &str) -> &'static str {
             && std::arch::is_x86_feature_detected!("sse4.1")
         {
             return CROSS128;
-        }
-        if std::arch::is_x86_feature_detected!("avx2") {
-            return "avx2-defer-masked";
         }
     }
     let _ = defer;
@@ -516,12 +513,13 @@ fn has_cross128() -> bool {
     }
 }
 
-/// The cell test this machine runs with LOSAT_X_BXCROSS=0 and a value of `LOSAT_X_BXDIAG`: the
-/// masked AVX2 batch, the per-hit loop without AVX2.
-fn masked_mode() -> &'static str {
+/// The cell test this machine runs with LOSAT_X_BXCROSS=0 and a value of `LOSAT_X_BXDIAG`: blastp's
+/// AVX2 batches (LOSAT_X_BPDEFER's), the per-hit loop without AVX2 and POPCNT.
+fn blastp_mode() -> &'static str {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
-        return "avx2-defer-masked";
+    if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("popcnt")
+    {
+        return "avx2-defer";
     }
     "per-hit"
 }
@@ -683,8 +681,8 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
 }
 
 // EXPERIMENT (LOSAT_X_BXCROSS): the shadow compares the batches across the cells' borders with the
-// reference for every subject, and `0` (white space around it ignored) leaves the masked AVX2
-// batch with a value of `LOSAT_X_BXDIAG`; an empty value is the default.
+// reference for every subject, and `0` (white space around it ignored) leaves blastp's AVX2
+// batches with a value of `LOSAT_X_BXDIAG`; an empty value is the default.
 #[test]
 fn the_shadow_compares_the_cross_cell_batches_and_zero_turns_them_off() {
     let inputs = Inputs::new();
@@ -719,7 +717,7 @@ fn the_shadow_compares_the_cross_cell_batches_and_zero_turns_them_off() {
             "{line}"
         );
     }
-    // Off: the masked AVX2 batch (on every table with LOSAT_X_BXDIAGMIN=0).
+    // Off: blastp's AVX2 batches (on every table with LOSAT_X_BXDIAGMIN=0).
     for env in [
         &[("LOSAT_X_BXCROSS", "0")][..],
         &[("LOSAT_X_BXCROSS", " 0 ")][..],
@@ -737,7 +735,7 @@ fn the_shadow_compares_the_cross_cell_batches_and_zero_turns_them_off() {
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
         assert!(
-            line.contains(&format!("mode={} ", masked_mode())),
+            line.contains(&format!("mode={} ", blastp_mode())),
             "{what}: {line}"
         );
         assert!(!line.contains("cross_splits="), "{what}: {line}");

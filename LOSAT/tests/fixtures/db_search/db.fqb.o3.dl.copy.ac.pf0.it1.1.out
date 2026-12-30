@@ -1,0 +1,139 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+
+
+Conserved Domain Database: pdbdualdomn
+           4 sequences; 860 total letters
+
+Database: pdbcopya; pdbcopyc
+           3 sequences; 765 total letters
+
+Results from domain search
+
+
+Query= qn0 the letters of pdbnorm's first record
+
+Length=220
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB600003.1 dom after                                                  437     4e-163
+AB600001.1 dom first                                                  437     4e-163
+
+
+
+Query_1     1    MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWH  60
+AB600003.1  1    ..........A...................Y.............................  60
+AB600001.1  1    ............................................................  60
+
+Query_1     61   TLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYC  120
+AB600003.1  61   ............................................................  120
+AB600001.1  61   ............................................................  120
+
+Query_1     121  HWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSM  180
+AB600003.1  121  ............................................................  180
+AB600001.1  121  ............................................................  180
+
+Query_1     181  CHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM  220
+AB600003.1  181  ........................................  220
+AB600001.1  181  ........................................  220
+
+
+Lambda      K        H        a         alpha
+   0.327    0.139    0.529    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 139104
+
+
+Query= qn0 the letters of pdbnorm's first record
+
+Length=220
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB600003.1 dom after                                                  323     2e-117
+AB609998.1 between                                                    323     2e-117
+AB600003.1 dom after                                                  323     2e-117
+
+
+
+Query_1     1    MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWH  60
+AB600003.1  151  KCIREVYFLPHTSYAPWDVQRFFFK.DSSMC.M.AMEWMPDMVDDLRKNKQQNGHDCRFV  210
+AB600003.1  151  KCIREVYFLPHTSYAPWDVQRFFFK.DSSMC.M.AMEWMPDMVDDLRKNKQQNGHDCRFV  210
+AB609998.1  151  ............................................................  210
+
+Query_1     61   TLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYC  120
+AB600003.1  1                                                      MNQDKEFGQD  10
+AB600003.1  1                                                      MNQDKEFGQD  10
+AB600003.1  211  FRALT.EVPM-----------------------------------                 255
+AB600003.1  211  FRALT.EVPM-----------------------------------                 255
+AB609998.1  1                                                      ..........  10
+AB609998.1  211  .............................................                 255
+
+Query_1     121  HWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSM  180
+AB600003.1  11   AYVPTEFFDNGDCRSWSFHGYHTY.TL.GWIYECMPHEKRKEWAFLNAWHTLTY.TGHRS  70
+AB600003.1  11   AYVPTEFFDNGDCRSWSFHGYHTY.TL.GWIYECMPHEKRKEWAFLNAWHTLTY.TGHRS  70
+AB609998.1  11   ............................................................  70
+
+Query_1     181  CHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM  220
+AB600003.1  71   HCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPS.RQ.IANF  110
+AB600003.1  71   HCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPS.RQ.IANF  110
+AB609998.1  71   ........................................  110
+
+
+Lambda      K        H        a         alpha
+   0.319    0.256     1.82    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0784    0.140     1.90     42.6     43.6 
+
+Effective search space used: 128250
+
+
+Conserved Domain  Database: pdbdualdomn
+    Posted date:  Dec 22, 2026  4:49 PM
+  Number of letters in database: 860
+  Number of sequences in database:  4
+
+  Database: pdbcopya
+    Posted date:  Dec 28, 2026  1:36 PM
+  Number of letters in database: 510
+  Number of sequences in database:  2
+
+  Database: pdbcopyc
+    Posted date:  Dec 28, 2026  1:37 PM
+  Number of letters in database: 255
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

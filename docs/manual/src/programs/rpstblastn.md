@@ -21,7 +21,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | --- | --- | --- |
 | `-query FILE`, `-query_loc START-STOP` | `-`, whole | Nucleotide FASTA query and subrange |
 | `-strand STRAND`, `-query_gencode N` | `both`, `1` | Translated strand(s) (`both`, `plus`, `minus`) and genetic code |
-| `-comp_based_stats MODE` | `1` | `0`/`F`/`f`/`D`/`d` off (`D`/`d` run as `0`); `1`/`T`/`t` per-frame adjustment; `2`/`3` run as `1` with larger preliminary cutoff. Needs `.freq` (missing file gives NCBI's error naming it) |
+| `-comp_based_stats MODE` | `1` | `0`/`F`/`f`/`D`/`d` off (`D`/`d` run as `0`); `1`/`T`/`t` per-frame adjustment; `2`/`3` run as `1` with larger preliminary cutoff. Needs `.freq` (a missing or unreadable file gives NCBI's error) |
 | `-use_sw_tback` | off | Smith-Waterman traceback on profile matches (with `-comp_based_stats` `1`–`3`) |
 | `-seg yes\|no\|"W L H"`, `-lcase_masking` | `no`, off | SEG filter on translated query; mask lower-case bases |
 
@@ -37,7 +37,7 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` as in [rpsblast](rpsblast.md#output)
 
 ## What LOSAT refuses
 
-Not yet supported: `rpstblastn` in the library API, `pylosat` and LOSAT Web (command line only). Refuses `-query_gencode 32`, `-ungapped` without composition-based statistics (with composition-based statistics: NCBI's error), `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, profile databases refused by [rpsblast](rpsblast.md#what-losat-refuses), and `-subject` (NCBI argument error, exit 1). Missing `.aux`, `.loo`, or `.rps` files and an `.aux` file without a matrix name (empty, or its first word begins with a NUL byte) return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpstblastn).
+Not yet supported: `rpstblastn` in the library API, `pylosat` and LOSAT Web (command line only). Refuses `-query_gencode 32`, `-ungapped` without composition-based statistics (with composition-based statistics: NCBI's error), `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, profile databases refused by [rpsblast](rpsblast.md#what-losat-refuses), and `-subject` (NCBI argument error, exit 1). Missing or unreadable `.aux`, `.loo`, or `.rps` files and an `.aux` file without a matrix name (empty, or its first word begins with a NUL byte) return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpstblastn).
 
 ## Examples
 

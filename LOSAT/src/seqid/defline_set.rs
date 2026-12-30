@@ -120,6 +120,18 @@ impl BlastDefline {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4767-4777
+/// Whether the definition line `defline` is the one that the Seq-align id `aln_id` names for the
+/// description line (`CAlignFormatUtil::GetDisplayIds`): it holds that id, or a `general` id of
+/// the same database.
+pub(crate) fn line_names(defline: &BlastDefline, aln_id: &ParsedSeqId) -> bool {
+    defline.ids.iter().any(|id| {
+        compare(id, aln_id) == Sic::Yes
+            || matches!((id, aln_id),
+                (ParsedSeqId::General(a), ParsedSeqId::General(b)) if a.db == b.db)
+    })
+}
+
 impl DeflineSet {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:956-1019
     /// The title of the Bioseq: the first definition line's title, then ` >` with the FASTA
@@ -177,14 +189,8 @@ impl DeflineSet {
     /// Seq-align id): the first that holds it (`s_SeqDB_SeqIdIn`, or a local id of its content
     /// label). Its ids and title are the Bioseq's (tabular `sseqid`, `sacc`, ...). `None` when
     /// no definition line holds it (NCBI throws).
-    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2898-2916
-    // `TruncateSpaces_Unsafe` (`eTrunc_Both`) is `ncbi_str::truncate_spaces`; `SetStrOrId` gives
-    // an integer tag for a label that reads as one, which `compare` treats as the same tag.
     pub fn bioseq_defline(&self, target: &ParsedSeqId) -> Option<usize> {
-        let mut label = Vec::new();
-        content(target, true, &mut label);
-        let acc = crate::ncbi_str::truncate_spaces(&label);
-        let local = ParsedSeqId::Local(ObjectId::Str(acc.to_vec()));
+        let local = local_form(target);
         self.deflines
             .iter()
             .position(|defline| seqid_in(&defline.ids, target) || seqid_in(&defline.ids, &local))
@@ -236,14 +242,17 @@ impl DeflineSet {
     /// `aln_id` or a `general` id of the same database, else the last one. `None` for a set
     /// without definition lines.
     pub fn display_defline(&self, aln_id: &ParsedSeqId) -> Option<DisplayDefline> {
+        self.display_defline_by(|defline| line_names(defline, aln_id))
+    }
+
+    /// `display_defline` of the line that `named` finds: of a Seq-align with a "use this seqid"
+    /// list, the first that the list names (`report::use_this_seq::shows`).
+    pub(crate) fn display_defline_by(
+        &self,
+        named: impl Fn(&BlastDefline) -> bool,
+    ) -> Option<DisplayDefline> {
         let last = self.deflines.len().checked_sub(1)?;
-        let found = self.deflines.iter().position(|defline| {
-            defline.ids.iter().any(|id| {
-                compare(id, aln_id) == Sic::Yes
-                    || matches!((id, aln_id),
-                        (ParsedSeqId::General(a), ParsedSeqId::General(b)) if a.db == b.db)
-            })
-        });
+        let found = self.deflines.iter().position(named);
         let index = found.unwrap_or(last);
         let taxid = self.deflines[..=index]
             .iter()
@@ -385,18 +394,20 @@ fn title_word_replaces(id: &ParsedSeqId, fasta_form: &mut Vec<u8>) -> bool {
 // `[BLAST] LONG_SEQID` registry value, false by default.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2262-2267, 2308-2345
 // A Bioseq without Blast-def-lines (`bdl.empty()`: a `-subject` record, or a query that the
-// scope finds in a subject's place) is written by its own branch, from the `WorstRank`-best id
-// of its Seq-ids and their first GI (filled by `x_FillAlnDispParams` from the Bioseq handle,
-// showalign.cpp:2262-2267), whose test is
+// scope finds in a subject's place, that holds no binary definition lines) is written by its
+// own branch, from the `WorstRank`-best id of its Seq-ids and their first GI (filled by
+// `x_FillAlnDispParams` from the Bioseq handle, showalign.cpp:2262-2267), whose test is
 // `!((A) || B)`: it leaves out an id whose FASTA form holds `gnl|BL_ORD_ID` or `lcl|Subject_`,
 // where the database branch's `!(A) || B` (showalign.cpp:2421-2422) writes a `lcl|Subject_`
 // label.
 /// The id that an outfmt 0 alignment block prints for `defline` (after `>` or ` `, before
 /// ` <title>`; `CDisplaySeqalign::x_PrintDefLine`): `gi|N|` and the FASTA form with
 /// `-show_gis` and a GI, else the bare id (a local id as its label). `record`: `defline` is the
-/// one line of a sequence without definition lines (`ParsedSubject::of_record`), whose id NCBI
-/// leaves out where it holds `gnl|BL_ORD_ID` or `lcl|Subject_` (a database sequence's only
-/// where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`); `gi|N|` stays.
+/// one line of a Bioseq without Blast-def-lines (`ParsedSubject::heading_of_bioseq`: a request
+/// Bioseq that holds no binary definition lines), whose id NCBI leaves out where it holds
+/// `gnl|BL_ORD_ID` or `lcl|Subject_` (a database sequence's, or a request Bioseq's that holds
+/// binary definition lines, only where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`);
+/// `gi|N|` stays.
 pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, record: bool, out: &mut Vec<u8>) {
     let Some(id) = defline.display_id() else {
         return;
@@ -466,6 +477,131 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
         .any(|window| window == needle)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1343
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2898-2916
+// `TruncateSpaces_Unsafe` (`eTrunc_Both`) is `ncbi_str::truncate_spaces`; `SetStrOrId` gives
+// an integer tag for a label that reads as one, which `compare` treats as the same tag.
+/// The local id of the content label of `target`, by which `GetBioseq` takes a definition line
+/// for the target's as well (`DeflineSet::bioseq_defline`).
+fn local_form(target: &ParsedSeqId) -> ParsedSeqId {
+    let mut label = Vec::new();
+    content(target, true, &mut label);
+    let acc = crate::ncbi_str::truncate_spaces(&label);
+    ParsedSeqId::Local(ObjectId::Str(acc.to_vec()))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+/// [`DeflineSet::bioseq_defline`] of the definition lines `deflines` for many targets (every id
+/// of a sequence that the data loader registers): the same line as its scan gives, found by the
+/// ids' keys ([`MatchIndex`]), so a sequence of many lines is not scanned for each of its ids.
+pub(crate) struct BioseqLines<'a> {
+    deflines: &'a [BlastDefline],
+    /// The lines under the keys of their ids; none for a single line.
+    index: Option<MatchIndex>,
+    /// Whether a line holds a local id, the only ids that a [`local_form`] matches.
+    local: bool,
+}
+
+impl<'a> BioseqLines<'a> {
+    pub(crate) fn new(deflines: &'a [BlastDefline]) -> Self {
+        let index = (deflines.len() > 1).then(|| {
+            let mut index = MatchIndex::with_capacity(deflines.len());
+            for (line, defline) in deflines.iter().enumerate() {
+                for id in &defline.ids {
+                    index.add(id, line);
+                }
+            }
+            index
+        });
+        let local = deflines
+            .iter()
+            .flat_map(|defline| &defline.ids)
+            .any(|id| matches!(id, ParsedSeqId::Local(_)));
+        BioseqLines {
+            deflines,
+            index,
+            local,
+        }
+    }
+
+    /// The first line that holds `id` itself (`s_SeqDB_SeqIdIn`).
+    fn holding(&self, id: &ParsedSeqId) -> Option<usize> {
+        let holds = |line: usize| seqid_in(&self.deflines[line].ids, id);
+        match &self.index {
+            Some(index) => index.first(id, holds),
+            None => (0..self.deflines.len()).find(|&line| holds(line)),
+        }
+    }
+
+    /// [`DeflineSet::bioseq_defline`] of `target`.
+    pub(crate) fn of(&self, target: &ParsedSeqId) -> Option<usize> {
+        let own = self.holding(target);
+        if own == Some(0) || !self.local {
+            return own;
+        }
+        let local = self.holding(&local_form(target));
+        [own, local].into_iter().flatten().min()
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1031-1052
+/// Whether each Seq-id of the definition lines `deflines` is held by its own line alone, so that
+/// [`BioseqLines::of`] of it is that line and needs no index: no line has two ids that `compare`
+/// may compare (the first of them answers for both, `seqid_in`), every id has its usual form
+/// ([`usual_form`]), and no two have one [`scope_keys`] key (`keys`: those of all the ids; asked
+/// only where the rest holds). It holds for nearly every sequence of a database; where it does
+/// not, a line may still hold its ids alone.
+pub(crate) fn held_by_own_lines(
+    deflines: &[BlastDefline],
+    mut keys: impl Iterator<Item = u64>,
+) -> bool {
+    for defline in deflines {
+        let mut classes = 0u32;
+        for id in &defline.ids {
+            // Bit 0: the ids compared across alternatives (the alternative 0, a local id, has no
+            // usual form).
+            let class = match compared_across(id) {
+                true => 1,
+                false => 1 << id.alternative(),
+            };
+            if classes & class != 0 || !usual_form(id) {
+                return false;
+            }
+            classes |= class;
+        }
+    }
+    let mut seen = rustc_hash::FxHashSet::default();
+    deflines.len() < 2 || keys.all(|key| seen.insert(key))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67, 163-184
+/// Whether `id` has the form that NCBI's databases give an id of its alternative, in which two ids
+/// that `compare` finds the same have one [`scope_keys`] key: an accession with a version, a PIR
+/// or PRF name alone, a PDB chain as `SetChainIdentifiers` sets it (`chain` where `chain-id` is
+/// one character) without a date, which is also the Seq-id of its handle
+/// (`mask_handle::pdb_handle_seq_id`). No local id has it, which the label of an id of another
+/// alternative can match ([`local_form`]).
+fn usual_form(id: &ParsedSeqId) -> bool {
+    match id {
+        ParsedSeqId::Local(_) => false,
+        ParsedSeqId::Pdb(pdb) => {
+            let chain = match pdb.chain_id.as_deref() {
+                Some(&[chain]) if chain.is_ascii() => Some(i32::from(chain)),
+                Some([_]) | None => return false,
+                Some(_) => None,
+            };
+            pdb.chain == chain && pdb.rel.is_none()
+        }
+        ParsedSeqId::Pir(text) | ParsedSeqId::Prf(text) => {
+            text.accession.is_none() && text.version.is_none() && text.release.is_none()
+        }
+        _ => id
+            .textseq()
+            .is_none_or(|text| text.accession.is_some() && text.version.is_some()),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1031-1052
@@ -1255,10 +1391,8 @@ pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3467-3481 (the PDB tree's key;
 // `CSeq_id_PDB_Info::Normalize` upper-cases the molecule after its first letter and sets
 // `chain_id` from `chain`, then the tree compares the normalized ids, `Equals`)
-// No NCBI counterpart: LOSAT's sets of `CSeq_id_Handle` (psiblast's inclusion sets and the rows
-// of its PSSM, `algorithm::psiblast::rounds::SetKey`) take two ids for one where they are equal
-// (`ParsedSeqId`'s `Eq`, which the handle of each id follows, but for a `giim` id, which those
-// sets refuse) and refuse two other ids that share this key, where the handles can be one or two.
+// No NCBI counterpart: a coarser key than the handle's own (`seqid::mask_handle::mask_handle_key`),
+// which `blast_formatter::tabular` takes for local ids (a number and the string of its digits as one).
 /// Adds to `out` the key of `id` that every id which NCBI's `CSeq_id_Handle` takes for the same
 /// sequence shares: a text Seq-id's accession and name in upper case, its version and release,
 /// with GenBank, EMBL and DDBJ as one alternative (their tree; an accession that packs is one

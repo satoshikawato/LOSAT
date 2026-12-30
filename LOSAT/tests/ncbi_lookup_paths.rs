@@ -223,6 +223,22 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
                 "{program} {at}: {stderr}"
             );
             check_library(&with_query, &dir, &envs, &output, program);
+            // A first batch without a query (blank lines on the pipe) fails before its set-up, where
+            // NCBI reads the file: NCBI's error, after the prolog (objmgr_query_data.cpp:375-380).
+            let no_batch = run_in(Path::new(BIN), &empty, &dir, &envs, b"\n\n\n");
+            assert_eq!(
+                (
+                    no_batch.status.code(),
+                    String::from_utf8_lossy(&no_batch.stderr).as_ref(),
+                    String::from_utf8_lossy(&no_batch.stdout)
+                ),
+                (
+                    Some(3),
+                    "LOSAT engine error: Empty sequence list\n",
+                    String::from_utf8_lossy(&output.stdout)
+                ),
+                "{program} {at}: blank lines"
+            );
             let output = run_in(Path::new(BIN), &with_db, &dir, &envs, b"");
             assert!(
                 String::from_utf8_lossy(&output.stderr)

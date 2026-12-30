@@ -10,7 +10,7 @@ use std::io::{BufRead, Read, Write};
 use super::asn_source::AsnFormat;
 use super::build_db::{endl, stop_at_closed_pipe, BuildDatabase};
 use super::data_size::uint8_to_string_data_size;
-use super::format_guess::appears_fasta;
+use super::format_guess::{appears_fasta, guess_fasta};
 use super::mask_data::process::{process_mask_data, MaskDataOptions};
 use super::metadata::{db_files_metadata, metadata_user_path, write_metadata_file, DbMetadata};
 use super::ofstream::{end_at_closed_pipe, ended_at_closed_pipe, StreamBuf};
@@ -20,11 +20,12 @@ use super::taxid_set::{TaxIdMapError, TaxIdSet};
 use super::time::LocalTime;
 use super::writer::{DbVersion, Indices};
 use super::WriteDbError;
-use crate::blastinput::compressed::{compression_of_name, Compression};
+use crate::blastinput::compressed::{compression_of_name, Compression, NCBI_CHUNK};
 use crate::blastinput::ncbi_environment::{ApplicationSettings, DiagTarget, PathRules, TextPlace};
 use crate::ncbi_str::string_to_uint8_data_size_bytes;
 use crate::report::ostream::{ends_like_sigpipe, StreamEnd};
 use crate::report::run_files::{LogOutput, OpenFiles, OpenedFile, ToolLog, Unopened};
+use crate::seqdb::alias::is_split_name;
 use crate::seqdb::date::iso8601_date_time_exception;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
 use std::cell::RefCell;
@@ -610,25 +611,41 @@ fn warn_to(err: &mut dyn Write) -> impl FnMut(&[u8]) + '_ {
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1037-1050
 struct CompressedInput<'a> {
+    /// The inflated bytes that `appears_fasta` read, given before those of `inflater`.
+    ahead: std::io::Cursor<Vec<u8>>,
     inflater: Box<dyn Read + 'a>,
-    /// Set by `ReadWatch` when a read of the file itself failed.
-    file_failed: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The most bytes that a read asks `inflater` for: makeblastdb's room during `appears_fasta`.
+    room: usize,
+    file: std::rc::Rc<FileReads>,
     fault: Option<String>,
+}
+
+/// What `CompressedInput` shares with the reader of its file (`ReadWatch`).
+struct FileReads {
+    /// A read of the file itself failed.
+    failed: std::cell::Cell<bool>,
+    /// A read of the file found its end.
+    ended: std::cell::Cell<bool>,
+    /// The most bytes of a read of the file: makeblastdb's 16 KiB during `appears_fasta`.
+    piece: std::cell::Cell<usize>,
 }
 
 /// A reader that remembers whether a read of its own failed.
 struct ReadWatch<R: Read> {
     inner: R,
-    failed: std::rc::Rc<std::cell::Cell<bool>>,
+    file: std::rc::Rc<FileReads>,
 }
 
 impl<R: Read> Read for ReadWatch<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let result = self.inner.read(buf);
-        if let Err(error) = &result {
-            if error.kind() != std::io::ErrorKind::Interrupted {
-                self.failed.set(true);
+        let len = buf.len().min(self.file.piece.get());
+        let result = self.inner.read(&mut buf[..len]);
+        match &result {
+            Ok(0) if len > 0 => self.file.ended.set(true),
+            Err(error) if error.kind() != std::io::ErrorKind::Interrupted => {
+                self.file.failed.set(true);
             }
+            _ => {}
         }
         result
     }
@@ -636,30 +653,65 @@ impl<R: Read> Read for ReadWatch<R> {
 
 impl<'a> CompressedInput<'a> {
     fn new(input: impl Read + 'a, compression: Compression) -> Self {
-        let file_failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let file = std::rc::Rc::new(FileReads {
+            failed: std::cell::Cell::new(false),
+            ended: std::cell::Cell::new(false),
+            piece: std::cell::Cell::new(usize::MAX),
+        });
         let watch = ReadWatch {
             inner: input,
-            failed: std::rc::Rc::clone(&file_failed),
+            file: std::rc::Rc::clone(&file),
         };
         Self {
+            ahead: std::io::Cursor::default(),
             inflater: compression.decoder(watch),
-            file_failed,
+            room: usize::MAX,
+            file,
             fault: None,
         }
+    }
+
+    /// The file `path`; `None` where it does not open.
+    fn open(path: &std::path::Path, compression: Compression) -> Option<Self> {
+        let file = std::fs::File::open(path).ok()?;
+        Some(Self::new(file, compression))
+    }
+
+    /// `format_guess::appears_fasta` on the inflated bytes, which `read` then gives from the first
+    /// one on: the build decodes nothing twice. A `.gz` or `.bz2` file is read in makeblastdb's
+    /// calls: 16 KiB of the file, room for 16 KiB of output, 1 byte less after the first output. A
+    /// call that fails throws out of `istream::read`, whose `gcount()` is then 0 whatever the calls
+    /// before it gave: not FASTA. (The zstd decoder does not make libzstd's calls: a `.zst` file is
+    /// judged by the bytes before the fault.)
+    ///
+    /// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441, 566-605
+    /// NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:650-657
+    fn appears_fasta(&mut self, compression: Compression) -> bool {
+        self.room = NCBI_CHUNK as usize;
+        self.file.piece.set(NCBI_CHUNK as usize);
+        let calls = std::io::BufReader::with_capacity(NCBI_CHUNK as usize, &mut *self);
+        let (fasta, mut ahead, calls) = guess_fasta(calls);
+        ahead.extend_from_slice(calls.buffer());
+        self.ahead = std::io::Cursor::new(ahead);
+        self.room = usize::MAX;
+        self.file.piece.set(usize::MAX);
+        // The build meets a fault again where its reading comes to it.
+        self.file.failed.set(false);
+        let failed = self.fault.take().is_some();
+        fasta && !(failed && compression != Compression::Zstd)
     }
 
     /// The fault of the compressed data that ended the reading, if the file itself read without
     /// error.
     fn fault(&self) -> Option<&str> {
-        if self.file_failed.get() {
+        if self.file.failed.get() {
             return None;
         }
         self.fault.as_deref()
     }
-}
 
-impl Read for CompressedInput<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+    /// A read of `inflater`, whose first fault is kept.
+    fn inflate(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let result = self.inflater.read(buf);
         if let Err(error) = &result {
             if error.kind() != std::io::ErrorKind::Interrupted && self.fault.is_none() {
@@ -670,9 +722,35 @@ impl Read for CompressedInput<'_> {
     }
 }
 
+impl Read for CompressedInput<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let ahead = self.ahead.read(buf)?;
+        if ahead > 0 {
+            return Ok(ahead);
+        }
+        let room = buf.len().min(self.room);
+        let mut given = self.inflate(&mut buf[..room])?;
+        if self.room <= NCBI_CHUNK as usize && given > 0 {
+            // At the end of the file one read of makeblastdb's stream goes on while bytes come and
+            // its buffer has room: a fault after them (a `.gz` file cut short whose last member is
+            // under 4 KiB) is met by the same read.
+            // NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:265-309
+            while given < room && self.file.ended.get() {
+                match self.inflate(&mut buf[given..room]) {
+                    Ok(more) if more > 0 => given += more,
+                    _ => break,
+                }
+            }
+            self.room = NCBI_CHUNK as usize - 1;
+        }
+        Ok(given)
+    }
+}
+
 /// The sentence of a `-in` name ending in `.gz`, `.bz2` or `.zst` whose bytes are not that
-/// format, or are cut short (line GZ, DECISIONS 5; for `.gz`: where makeblastdb's decompressor
-/// fails, `compressed::GzipMembers`): exit status 1, the files of the build removed.
+/// format, or are cut short where makeblastdb's decompressor fails (`.gz`,
+/// `compressed::GzipMembers`; line GZ, DECISIONS 5): exit status 1, the files of the build
+/// removed.
 fn compressed_fault_error(name: &[u8], compression: Compression, fault: &str) -> MakedbError {
     unsupported(format!(
         "-in: {}",
@@ -688,16 +766,20 @@ fn compressed_fault_error(name: &[u8], compression: Compression, fault: &str) ->
 // (`CDirEntry::Reset`, `PathRules::reset`), so `Exists` and `GetLength` look at
 // `in.fa` for `in.fa/`, while the test of the format opens the name as written:
 // a name that does not open is "NOT FASTA", and the build adds nothing from it
-// (makeblastdb 2.17.0, probe of 2026-11-28, line NP WW4f). The test of the format
-// opens the file again, so the build reads it from its start. `ERR_POST` ends the
+// (makeblastdb 2.17.0, probe of 2026-11-28, line NP WW4f). makeblastdb's test opens
+// the file for itself, so its build reads it from its start. `ERR_POST` ends the
 // message with a line feed.
 /// `x_VerifyInputFilesType` for FASTA and ASN.1 inputs (`check_fasta` is true only for FASTA).
+/// Returns the first file where it is compressed and was looked at: the build reads it next, on
+/// from what the test inflated. The files after it are opened again, so that no more than one
+/// decoder is held for the build however many files `-in` names.
 fn verify_input_files(
     names: &[&[u8]],
     check_fasta: bool,
     err: &mut dyn Write,
-) -> Result<(), MakedbError> {
-    for &seq_file in names {
+) -> Result<Option<CompressedInput<'static>>, MakedbError> {
+    let mut first = None;
+    for (index, &seq_file) in names.iter().enumerate() {
         let path = crate::utils::os_bytes::path_of_bytes(seq_file);
         let entry = crate::utils::os_bytes::path_of_bytes(PathRules::HOST.reset(seq_file));
         match std::fs::metadata(&entry) {
@@ -719,11 +801,19 @@ fn verify_input_files(
         // A compressed name is guessed on its inflated bytes, as `x_VerifyInputFilesType` guesses
         // on its `CDecompressIStream` (makeblastdb.cpp:815-830); a fault of the compressed data
         // reads as "not FASTA".
-        let looks_like_fasta =
-            std::fs::File::open(&path).is_ok_and(|file| match compression_of_name(&path) {
-                Some(compression) => appears_fasta(CompressedInput::new(file, compression)),
-                None => appears_fasta(file),
-            });
+        let looks_like_fasta = match compression_of_name(&path) {
+            Some(compression) => {
+                let mut input = CompressedInput::open(&path, compression);
+                let fasta = input
+                    .as_mut()
+                    .is_some_and(|input| input.appears_fasta(compression));
+                if index == 0 {
+                    first = input;
+                }
+                fasta
+            }
+            None => std::fs::File::open(&path).is_ok_and(appears_fasta),
+        };
         if !looks_like_fasta {
             let _ = err.write_all(
                 &[
@@ -736,7 +826,7 @@ fn verify_input_files(
             );
         }
     }
-    Ok(())
+    Ok(first)
 }
 
 /// The reader of `-input_type`'s ASN.1 formats; `None` for the others.
@@ -1146,9 +1236,12 @@ fn copy_input_databases(
     // that the removal kept are absent, as NCBI's removal leaves them
     // (`BuildDatabase::kept_files`, PD-LOSAT-NCBI-DEFECTS exception #2199-2): an input whose
     // volumes NCBI's removal unlinked as the working directory's volumes of the old database is
-    // not found, as NCBI's check and open do not find it.
-    let search =
-        SearchPath::from_environment(registry_blastdb).without_files(db.kept_files().clone());
+    // not found, as NCBI's check and open do not find it. Of an output name that NCBI's look-up
+    // splits its removal finds no volume, so none is absent here.
+    let mut search = SearchPath::from_environment(registry_blastdb);
+    if !is_split_name(db.output_dbname()) {
+        search = search.without_files(db.kept_files().clone());
+    }
     for &name in names {
         let mut lines = Vec::new();
         let opened = SeqDb::open_in_cerr(name, seqtype, &search, &mut lines);
@@ -1267,7 +1360,7 @@ fn add_input_and_close(
             Some(true) => {}
         }
     } else {
-        verify_input_files(names, true, err)?;
+        let mut first = verify_input_files(names, true, err)?;
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1030-1054
         // Each file goes to its own `AddFasta` (`x_AddSequenceData` ->
         // `x_AddFasta`): its own FASTA reader (line numbers and local ids start
@@ -1282,22 +1375,29 @@ fn add_input_and_close(
             // too). A deterministic NCBI result, reproduced.
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1398-1408
             let path = crate::utils::os_bytes::path_of_bytes(name);
-            let Ok(mut file) = std::fs::File::open(&path) else {
-                continue;
-            };
             // A compressed name is inflated while it is read (`CompressedInput`); a fault of
             // its data is reported by name, after the build removed its files as for any
             // failed input.
             match compression_of_name(&path) {
                 Some(compression) => {
-                    let mut input = CompressedInput::new(file, compression);
+                    let input = first
+                        .take()
+                        .or_else(|| CompressedInput::open(&path, compression));
+                    let Some(mut input) = input else {
+                        continue;
+                    };
                     let result = add_fasta(db, &mut input, err);
                     if let Some(fault) = input.fault() {
                         return Err(compressed_fault_error(name, compression, fault));
                     }
                     result?
                 }
-                None => add_fasta(db, &mut file, err)?,
+                None => {
+                    let Ok(mut file) = std::fs::File::open(&path) else {
+                        continue;
+                    };
+                    add_fasta(db, &mut file, err)?
+                }
             }
         }
     }
@@ -1436,8 +1536,21 @@ fn add_asn_and_close(
 // build. Apart from that the resolution follows NCBI's rules, the volume of the
 // same name in the current directory included, except one that the removal
 // before the build kept where NCBI's removal unlinks it (PD-LOSAT-NCBI-DEFECTS
-// exception #2199-2: NCBI's open does not find it, nor does this one). For the
-// same reason the `dbname` of the metadata is the file name of the one path.
+// exception #2199-2: NCBI's open does not find it, nor does this one), and,
+// in a working directory NCBI cannot read (4095 bytes or more) with a `.` on
+// the search path (`BLASTDB` or the registry), the open of a name without a
+// folder (`-out db`): NCBI finds it through that `.`, looks for its volume as
+// `/db.pin` and ends with exit status 2, while LOSAT opens it where the search
+// path found it (exception #2199, Q-DELDB-LONG2=A, Q-DELDB-LONGCFG=A and
+// Q-DELDB-LONG4=A). Where
+// the search path there finds a database of the name in another folder (a
+// second one of `BLASTDB`, or one that the removal left) and the working
+// directory holds a volume of one of its names, LOSAT ends as NCBI does, with
+// "File (/db.pin) not found." and exit status 2 (`Resolver::local_volume`).
+// Where it holds none (one of the two databases has one volume, the other
+// several), both programs open the other folder's database and write a metadata
+// file that describes it. As the path is one name, the `dbname` of the metadata
+// is its file name.
 /// The end of `x_BuildDatabase` after a successful build: resolves the new
 /// database and writes its metadata file.
 fn open_new_database(
@@ -1461,9 +1574,10 @@ fn open_new_database(
     // `run_makeblastdb` and LOSAT Web through `api::tools::makeblastdb_call`). The path is made
     // only where the answer depends on it (`SearchPath::find_db`): the name is not rooted, the
     // working directory is not read, or the database is not there.
-    let search = || SearchPath::from_environment(registry_blastdb);
-    // The files that the removal of the old database kept are absent, as NCBI's removal leaves
-    // them (`BuildDatabase::kept_files`).
+    // The files that the removal of the old database kept are absent, as NCBI's run finds them
+    // (`BuildDatabase::kept_files`), also where the path is searched for the name.
+    let search =
+        || SearchPath::from_environment(registry_blastdb).without_files(db.kept_files().clone());
     let located = match SeqDb::locate_one_name_metadata(
         new_db,
         output_dbname,
@@ -1495,7 +1609,7 @@ fn open_new_database(
     // 255), after the files of the build were written.
     let last_updated = match &located.date {
         Ok(date) => iso8601_date_time_exception(date),
-        Err(error) => Err((*error.exception).clone()),
+        Err(exception) => Err(exception.clone()),
     }
     .map_err(|exception| MakedbError::Build(WriteDbError::Exception(exception)))?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1660-1667

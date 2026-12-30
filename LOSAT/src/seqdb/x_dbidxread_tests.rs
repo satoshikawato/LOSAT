@@ -176,6 +176,25 @@ fn volume_pairs() -> Vec<(String, Volume, Volume)> {
         .collect()
 }
 
+/// `Volume::open`, which every search opens its volumes with, reads the offset arrays from the open
+/// file: the switch has no rule of its own, so only `LOSAT_X_DBIDXREAD=0` in the environment of
+/// the tests turns it off (and skips this test).
+#[test]
+fn open_leaves_the_arrays_in_the_file() {
+    if std::env::var("LOSAT_X_DBIDXREAD").is_ok_and(|value| value.trim() == "0") {
+        return;
+    }
+    assert_eq!(x_dbidxread(), XDbIdxRead::On);
+    let mut opened = 0;
+    for (path, seqtype) in index_files() {
+        if let Ok(volume) = Volume::open(&path.with_extension(""), seqtype) {
+            assert!(!volume.index().holds_offsets(), "{}", path.display());
+            opened += 1;
+        }
+    }
+    assert!(opened >= 10, "{opened} volumes opened");
+}
+
 #[test]
 fn blocks_end_where_the_held_arrays_end_them() {
     for (name, held, read) in volume_pairs() {

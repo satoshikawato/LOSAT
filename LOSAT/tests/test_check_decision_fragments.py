@@ -272,6 +272,26 @@ class FragmentTests(unittest.TestCase):
         code, text = self.check()  # without a base the name is not compared
         self.assertEqual(code, 0, text)
 
+    def test_a_fragment_that_a_merge_of_main_brings_passes(self) -> None:
+        base = self.tree.commit()
+        name = "docs/decisions/OWNER_DECISIONS.d/1959.md"
+        self.tree.write(name, TABLE)
+        main_tip = self.tree.commit()
+        code, text = self.check("--base", base, "--pr", "1960", "--main", main_tip)
+        self.assertEqual(code, 0, text)
+        # Without --main, with other content than on `main`, or not on `main` at all.
+        code, text = self.check("--base", base, "--pr", "1960")
+        self.assertEqual(code, 1, text)
+        self.tree.edit(name, "the first", "the first, changed")
+        code, text = self.check("--base", base, "--pr", "1960", "--main", main_tip)
+        self.assertEqual(code, 1, text)
+        self.assertIn("this pull request adds the fragment 1959.md", text)
+        code, text = self.check("--base", base, "--pr", "1960", "--main", base)
+        self.assertEqual(code, 1, text)
+        code, text = self.check("--base", base, "--pr", "1960", "--main", "0" * 40)
+        self.assertEqual(code, 1, text)
+        self.assertIn("::error::--main " + "0" * 40 + ": no such commit", text)
+
     def test_a_new_version_entry_in_a_main_file_fails(self) -> None:
         base = self.tree.commit()
         self.tree.edit("docs/product_decisions/PD-EXAMPLE.md",
@@ -469,7 +489,7 @@ class FragmentTests(unittest.TestCase):
         self.assertIn("::error::--base " + "0" * 40 + ": no such commit", text)
 
     def test_base_and_pr_go_together(self) -> None:
-        for args in (("--base", "HEAD"), ("--pr", "1960"), ("--base", "HEAD", "--pr", "0")):
+        for args in (("--base", "HEAD"), ("--pr", "1960"), ("--main", "HEAD"), ("--base", "HEAD", "--pr", "0")):
             with self.subTest(args=args):
                 with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
                     run(self.tree.root, *args)

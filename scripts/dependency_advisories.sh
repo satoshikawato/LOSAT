@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Known advisories in every dependency lock of the repository: the three Cargo lock files (RustSec,
+# Known advisories in every dependency lock of the repository: the four Cargo lock files (RustSec,
 # cargo deny with deny.toml), the npm lock files of web/ and web/deploy (every dependency, the development ones too)
 # and the pinned Python test tools (python/tests/requirements.txt with what they pull in; pylosat
 # itself has no Python dependency). No NCBI counterpart.
@@ -15,7 +15,7 @@
 set -uo pipefail
 
 status=0
-for manifest in LOSAT/Cargo.toml web/adapter/Cargo.toml python/Cargo.toml; do
+for manifest in LOSAT/Cargo.toml web/adapter/Cargo.toml python/Cargo.toml LOSAT/fuzz/Cargo.toml; do
   echo "::group::cargo deny check advisories ($manifest)"
   cargo deny --manifest-path "$manifest" --config deny.toml check advisories || status=1
   echo "::endgroup::"

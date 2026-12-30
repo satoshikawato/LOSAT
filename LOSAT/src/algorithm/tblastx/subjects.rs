@@ -3,18 +3,23 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Result;
 
 use crate::algorithm::common::database::AmbiguityFetch;
 use crate::algorithm::common::x_db_stream::{XDbStream, XSequence};
-use crate::algorithm::tblastx::translation::{x_generate_frames_in_windows, QueryFrame};
+use crate::algorithm::tblastx::translation::{
+    x_each_on_pool, x_frame_par, x_frames_on_pool, x_generate_frames_in_windows, x_stored_frames,
+    x_subject_frames, OwnedFrame, XWindowLetters, X_FRAME_WINDOW,
+};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::seqdb::SequenceBlock;
 use crate::sequence::packed_subject::{PackedNucleotide, PackedRef};
 use crate::utils::genetic_code::GeneticCode;
+use crate::utils::random_gen::NcbiRandom;
+use crate::utils::threading::SearchPool;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1403-1405
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2650-2653
@@ -141,8 +146,9 @@ impl<'a> Subjects<'a> {
     // (`x_generate_frames_in_windows`) without the subject's letters, its bases or their reverse
     // complement in a buffer of the subject's length: a record's ambiguous letters are resolved
     // window by window in letter order from one `CRandom` seeded with the record's length, which
-    // draws what `preliminary_subject_bases` draws; a stored sequence gives the bases of its
-    // 2-bit codes (`bases_into`).
+    // draws what `preliminary_subject_bases` draws (`x_record_frames`); a stored sequence is
+    // translated from its 2-bit codes (`x_stored_frames`). The windows run on the threads of `pool`,
+    // the run's search pool (`x_subject_frames`).
     /// The number of bases of subject `oid`, the frames its preliminary stage translates, whether
     /// they are the frames of its letters as well (true when it has no ambiguous base), and what
     /// the search keeps for the frames of its letters (`x_letter_frames`); none (no frame made)
@@ -154,40 +160,20 @@ impl<'a> Subjects<'a> {
         oid: usize,
         table: &GeneticCode,
         shortest: usize,
+        pool: &SearchPool<'_>,
     ) -> Result<Option<XPreliminary>> {
         match self {
             Self::Fasta(records) if records[oid].seq().len() < shortest => Ok(None),
             Self::Stored(stores) if stores[oid].len() < shortest => Ok(None),
             Self::Fasta(records) => {
                 let letters = records[oid].seq();
-                let unambiguous = is_unambiguous(letters);
-                let by_table = x_resolve_by_table();
-                // A record of A, C, G and T only copies its letters with either side.
-                if by_table {
-                    crate::utils::xreach::x_reach!("LOSAT_X_TBXRESOLVE", !unambiguous);
-                }
-                if unambiguous {
-                    let frames = x_generate_frames_in_windows(
-                        letters.len(),
-                        &mut |from, out| out.copy_from_slice(&letters[from..from + out.len()]),
-                        table,
-                    );
-                    return Ok(Some((letters.len(), frames, true, None)));
-                }
-                Ok(Some((
-                    letters.len(),
-                    x_resolved_record_frames(letters, table, by_table),
-                    false,
-                    None,
-                )))
+                let (frames, of_letters) =
+                    x_record_frames(letters, table, x_resolve_by_table(), pool);
+                Ok(Some((letters.len(), frames, of_letters, None)))
             }
             Self::Stored(stores) => {
                 let store = &stores[oid];
-                let frames = x_generate_frames_in_windows(
-                    store.len(),
-                    &mut |from, out| store.bases_into(from, out),
-                    table,
-                );
+                let frames = x_stored_frames(store.view(), table, pool);
                 Ok(Some((
                     store.len(),
                     frames,
@@ -214,11 +200,7 @@ impl<'a> Subjects<'a> {
                 // fetched for the re-evaluation, which meets the error (`x_letter_frames`).
                 let unread = stream.ambiguity_unread(oid);
                 let (frames, of_letters) = sequence.with_view(|view| {
-                    let frames = x_generate_frames_in_windows(
-                        view.len(),
-                        &mut |from, out| view.bases_into(from, out),
-                        table,
-                    );
+                    let frames = x_stored_frames(view, table, pool);
                     (frames, !hard && !unread && view.ambiguity_runs().is_empty())
                 });
                 Ok(Some((
@@ -235,7 +217,8 @@ impl<'a> Subjects<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2650-2653
     // The frames of the letters `with_search_bases` gives (`s_frames`), made in windows: a
     // record's letters, or a stored sequence's letters of its codes (`letters_to`, the
-    // upper-case letters of `ascii_into`; the translation reads both cases alike).
+    // upper-case letters of `ascii_into`; the translation reads both cases alike), on the threads
+    // of `pool` (`x_subject_frames`).
     /// The frames of the letters of subject `oid` (the ungapped re-evaluation's); `kept` is what
     /// `x_preliminary_frames` kept of it. A read of a `-db` stream that fails is an `XReadError`,
     /// also the re-evaluation's fetch of ambiguity data that cannot be read
@@ -245,21 +228,24 @@ impl<'a> Subjects<'a> {
         oid: usize,
         table: &GeneticCode,
         kept: XKept,
-    ) -> Result<Vec<QueryFrame>> {
+        pool: &SearchPool<'_>,
+    ) -> Result<Vec<OwnedFrame>> {
         let of_view = |view: PackedRef<'_>| {
-            x_generate_frames_in_windows(
+            x_subject_frames(
                 view.len(),
-                &mut |from, out| view.letters_to(from, out),
+                &|from, out| view.letters_to(from, out),
                 table,
+                pool,
             )
         };
         Ok(match self {
             Self::Fasta(records) => {
                 let letters = records[oid].seq();
-                x_generate_frames_in_windows(
+                x_subject_frames(
                     letters.len(),
-                    &mut |from, out| out.copy_from_slice(&letters[from..from + out.len()]),
+                    &|from, out| x_copy_letters(letters, from, out),
                     table,
+                    pool,
                 )
             }
             Self::Stored(stores) => of_view(stores[oid].view()),
@@ -290,7 +276,7 @@ impl<'a> Subjects<'a> {
 /// What `Subjects::x_preliminary_frames` makes of a subject long enough to be searched: its
 /// number of bases, its preliminary frames, whether they are the frames of its letters, and what
 /// the search keeps for those (`XKept`).
-pub(crate) type XPreliminary = (usize, Vec<QueryFrame>, bool, XKept);
+pub(crate) type XPreliminary = (usize, Vec<OwnedFrame>, bool, XKept);
 
 /// What the search of a `-db` subject keeps from its preliminary frames to the frames of its
 /// letters (`Subjects::x_letter_frames`): the block that holds a short sequence with ambiguous
@@ -376,6 +362,33 @@ pub(crate) fn x_tbx_store() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXSTORE"))
 }
 
+// No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
+/// Records resolved with the table (`[0]`) and letter by letter (`[1]`, `=0`), once a query batch.
+static X_RESOLVED: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Counts a record resolved with the table or letter by letter, where the line below is printed.
+fn x_count_resolved(by_table: bool) {
+    if crate::utils::xstats::on() {
+        X_RESOLVED[usize::from(!by_table)].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The `[X_STATS] TBXRESOLVE table= letters=` line (printed by `main` at exit) with
+/// `LOSAT_X_STATS`, when TBLASTX resolved any record from its letters.
+// No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
+pub(crate) fn x_resolve_print_summary() {
+    if !crate::utils::xstats::on() {
+        return;
+    }
+    let [table, letters] = X_RESOLVED
+        .each_ref()
+        .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    if table + letters > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] TBXRESOLVE table={table} letters={letters}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:424-425,441-450
 // NCBI draws from `CRandom` only for an ncbi4na value that `ctable` does not map (not 1, 2, 4 or
 // 8). EXPERIMENT (LOSAT_X_TBXRESOLVE): the bytes whose value `ncbi4na_of` gives is one of those
@@ -398,38 +411,255 @@ const ONE_BASE: [u8; 256] = {
     table
 };
 
-/// The frames of the bases the preliminary stage translates for a record with a letter other than
-/// A, C, G and T (`Subjects::x_preliminary_frames`), the letters resolved window by window from one
-/// `CRandom` of the record's length; `by_table` is LOSAT_X_TBXRESOLVE.
-fn x_resolved_record_frames(
+/// The frames of the bases the preliminary stage translates for a record
+/// (`Subjects::x_preliminary_frames`), and whether they are the frames of its letters as well: it
+/// has no letter other than A, C, G and T. The other letters are resolved from one `CRandom` of the
+/// record's length; `by_table` is LOSAT_X_TBXRESOLVE. EXPERIMENT (LOSAT_X_TBXFRAMEPAR, on unless it
+/// is `0`): on the threads of `pool` (`x_record_frames_on_pool`); with the switch at `0`, a walk
+/// that looks for such a letter and the one pass, on this thread.
+fn x_record_frames(
     letters: &[u8],
     table: &GeneticCode,
     by_table: bool,
-) -> Vec<QueryFrame> {
-    let mut random = crate::utils::random_gen::NcbiRandom::new(letters.len() as u32);
+    pool: &SearchPool<'_>,
+) -> (Vec<OwnedFrame>, bool) {
+    if x_frame_par() {
+        return x_record_frames_on_pool(letters, table, by_table, pool, X_FRAME_WINDOW);
+    }
+    if is_unambiguous(letters) {
+        let mut copy = |from: usize, out: &mut [u8]| x_copy_letters(letters, from, out);
+        let frames = x_generate_frames_in_windows(letters.len(), &mut copy, table);
+        return (frames, true);
+    }
+    x_count_resolved(by_table);
+    (x_resolved_frames_one_pass(letters, table, by_table), false)
+}
+
+/// Writes `letters[from..from + out.len()]`.
+fn x_copy_letters(letters: &[u8], from: usize, out: &mut [u8]) {
+    out.copy_from_slice(&letters[from..from + out.len()]);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474
+// NCBI resolves the ambiguous letters in letter order from one `CRandom` seeded with the record's
+// length; the windows here are filled in letter order, so each letter draws in NCBI's order.
+/// The frames of `x_record_frames` with LOSAT_X_TBXFRAMEPAR=0, of a record with a letter to
+/// resolve: window by window in one pass on this thread (`x_generate_frames_in_windows`), each
+/// ambiguous letter drawing from the record's `CRandom` when its window is filled.
+fn x_resolved_frames_one_pass(
+    letters: &[u8],
+    table: &GeneticCode,
+    by_table: bool,
+) -> Vec<OwnedFrame> {
+    let mut random = NcbiRandom::new(letters.len() as u32);
+    x_generate_frames_in_windows(
+        letters.len(),
+        &mut |from, out| x_resolve_letters(&letters[from..], by_table, &mut random, out),
+        table,
+    )
+}
+
+// No NCBI counterpart for the attribute: on wasm32 (LOSAT Web) the letters of a window are a call
+// of their own, for the reason at `core::blast_encoding::pack_groups`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474
+/// Writes the base of each of the first `out.len()` letters: its own, or the one resolved with the
+/// next draw of `random`. `by_table` (LOSAT_X_TBXRESOLVE) reads the letters with a base of their
+/// own from `ONE_BASE`; the bases and the draws are the same.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn x_resolve_letters(letters: &[u8], by_table: bool, random: &mut NcbiRandom, out: &mut [u8]) {
     let mut resolve = |letter: u8| {
         let code = ncbi4na_of(letter);
         b"ACGT"[usize::from(crate::core::blast_encoding::resolve_ncbi4na_base(
-            code,
-            &mut random,
+            code, random,
         ))]
     };
-    x_generate_frames_in_windows(
-        letters.len(),
-        &mut |from, out| {
-            if by_table {
-                for (base, &letter) in out.iter_mut().zip(&letters[from..]) {
-                    let known = ONE_BASE[usize::from(letter)];
-                    *base = if known != 0 { known } else { resolve(letter) };
-                }
-            } else {
-                for (base, &letter) in out.iter_mut().zip(&letters[from..]) {
-                    *base = resolve(letter);
-                }
+    if by_table {
+        for (base, &letter) in out.iter_mut().zip(letters) {
+            let known = ONE_BASE[usize::from(letter)];
+            *base = if known != 0 { known } else { resolve(letter) };
+        }
+    } else {
+        for (base, &letter) in out.iter_mut().zip(letters) {
+            *base = resolve(letter);
+        }
+    }
+}
+
+/// The letters `x_count_letters` counts, and the draws `x_skip_draws` takes, in one call.
+const X_COUNT_BLOCK: usize = 1 << 16;
+
+// No NCBI counterpart for the attribute: on wasm32 (LOSAT Web) a block of letters is a call of its
+// own, for the reason at `core::blast_encoding::pack_groups`.
+/// Of a block of `letters`, the number that take a draw from the record's `CRandom`
+/// (`resolve_ncbi4na_base` of their ncbi4na value draws once for every value but 1, 2, 4 and 8: the
+/// bytes without a base in `ONE_BASE`), and the number of `U`, which draw nothing and are not
+/// letters of `is_unambiguous`. The sums of 128 letters fit in a byte each, so that the compiler
+/// adds many letters at once.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn x_count_letters(letters: &[u8]) -> (usize, usize) {
+    let (mut draws, mut uracils) = (0, 0);
+    for some in letters.chunks(128) {
+        let (mut own, mut u) = (0u8, 0u8);
+        for &letter in some {
+            // Both cases of a letter, and no other byte.
+            let upper = letter & 0xdf;
+            own += u8::from(upper == b'A')
+                + u8::from(upper == b'C')
+                + u8::from(upper == b'G')
+                + u8::from(upper == b'T');
+            u += u8::from(upper == b'U');
+        }
+        draws += some.len() - usize::from(own) - usize::from(u);
+        uracils += usize::from(u);
+    }
+    (draws, uracils)
+}
+
+/// Takes `draws` draws from `random`.
+fn x_skip_draws(random: &mut NcbiRandom, draws: usize) {
+    // No NCBI counterpart for the attribute: as `x_count_letters`'s.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn block(random: &mut NcbiRandom, draws: usize) {
+        for _ in 0..draws {
+            random.get_rand();
+        }
+    }
+    let mut left = draws;
+    while left > 0 {
+        let some = left.min(X_COUNT_BLOCK);
+        block(random, some);
+        left -= some;
+    }
+}
+
+/// The letters of a record with a letter to resolve, for the windows of `x_frames_on_pool`
+/// (`x_record_frames_on_pool`).
+struct XResolvedWindows<'a> {
+    letters: &'a [u8],
+    by_table: bool,
+    /// The number of letters of each window that draw.
+    draws: &'a [AtomicUsize],
+    taken: Mutex<XTakenDraws>,
+}
+
+/// The record's `CRandom` at the windows taken so far.
+struct XTakenDraws {
+    /// The number of windows taken.
+    windows: usize,
+    /// Its state at the first letter of the last window taken (of the record, when none is).
+    first: NcbiRandom,
+    /// Its state after that window's own letters, once its thread has resolved them.
+    after: Option<NcbiRandom>,
+}
+
+impl<'a> XResolvedWindows<'a> {
+    fn new(letters: &'a [u8], by_table: bool, draws: &'a [AtomicUsize]) -> Self {
+        Self {
+            letters,
+            by_table,
+            draws,
+            taken: Mutex::new(XTakenDraws {
+                windows: 0,
+                first: NcbiRandom::new(letters.len() as u32),
+                after: None,
+            }),
+        }
+    }
+
+    fn taken(&self) -> std::sync::MutexGuard<'_, XTakenDraws> {
+        self.taken.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl XWindowLetters for XResolvedWindows<'_> {
+    /// The window's number, and the record's `CRandom` at its first letter.
+    type Start = (usize, NcbiRandom);
+
+    fn start(&self, w: usize) -> Self::Start {
+        let mut taken = self.taken();
+        debug_assert_eq!(taken.windows, w, "the windows are taken in order");
+        if let Some(after) = taken.after.take() {
+            taken.first = after;
+        } else if w > 0 {
+            // The window before is still being resolved: its draws are taken here as well.
+            let draws = self.draws[w - 1].load(Ordering::Relaxed);
+            x_skip_draws(&mut taken.first, draws);
+        }
+        taken.windows = w + 1;
+        (w, taken.first.clone())
+    }
+
+    fn fill(&self, (w, mut random): Self::Start, from: usize, out: &mut [u8]) {
+        // The two letters after the window's codon starts belong to the next window, which draws
+        // for them again, from the state handed on here (after the last window nobody reads it).
+        let (own, next) = out.split_at_mut(out.len() - 2);
+        let letters = &self.letters[from..];
+        x_resolve_letters(letters, self.by_table, &mut random, own);
+        let mut taken = self.taken();
+        if taken.windows == w + 1 {
+            taken.after = Some(random.clone());
+        }
+        drop(taken);
+        x_resolve_letters(&letters[own.len()..], self.by_table, &mut random, next);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474
+// NCBI resolves the ambiguous letters of a subject in letter order, one draw of `CRandom` seeded
+// with its length per letter whose ncbi4na value is not 1, 2, 4 or 8 (`resolve_ncbi4na_base`), so
+// the k-th such letter takes the k-th draw. Here each window resolves its letters in order from the
+// generator's state at its first letter. The windows are taken in order, and a window's start is
+// the state after the window before it: the one that window's thread hands on when it has resolved
+// its letters, or, when it is not there yet, the start of the window before advanced by the number
+// of its letters that draw. So every letter takes its own draw, whichever thread resolves which
+// window, and a thread that resolves the windows one after another takes no draw twice (but those of
+// the two letters a window reads past its own). The bases, and so the frames, are those of the one
+// pass (`x_resolved_frames_one_pass`) and of `preliminary_subject_bases`.
+/// `x_record_frames` on the threads of `pool`: the letters that draw and the letters `U` are
+/// counted per window, once, which also tells whether the record has a letter other than A, C, G
+/// and T; then the windows of `window` codon starts (`x_frames_on_pool`) copy the letters or
+/// resolve them. Beyond the frames and a buffer of one window per thread, a record holds one number
+/// per window.
+fn x_record_frames_on_pool(
+    letters: &[u8],
+    table: &GeneticCode,
+    by_table: bool,
+    pool: &SearchPool<'_>,
+    window: usize,
+) -> (Vec<OwnedFrame>, bool) {
+    let windows = letters.len().div_ceil(window);
+    // A record of one window (most records of a set of short ones) allocates nothing for it.
+    let one = [AtomicUsize::new(0)];
+    let several: Vec<AtomicUsize>;
+    let draws: &[AtomicUsize] = if windows <= one.len() {
+        &one
+    } else {
+        several = (0..windows).map(|_| AtomicUsize::new(0)).collect();
+        &several
+    };
+    let of_letters = AtomicBool::new(true);
+    x_each_on_pool(pool, windows, &|w| {
+        let to = ((w + 1) * window).min(letters.len());
+        let mut in_window = 0;
+        for block in letters[w * window..to].chunks(X_COUNT_BLOCK) {
+            let (draws, uracils) = x_count_letters(block);
+            in_window += draws;
+            if draws + uracils > 0 {
+                of_letters.store(false, Ordering::Relaxed);
             }
-        },
-        table,
-    )
+        }
+        draws[w].store(in_window, Ordering::Relaxed);
+    });
+    // `x_each_on_pool` returned after every item, so what the items stored is seen here.
+    if of_letters.into_inner() {
+        let copy = |from: usize, out: &mut [u8]| x_copy_letters(letters, from, out);
+        let frames = x_frames_on_pool(letters.len(), window, &copy, table, pool);
+        return (frames, true);
+    }
+    x_count_resolved(by_table);
+    let resolved = XResolvedWindows::new(letters, by_table, draws);
+    let frames = x_frames_on_pool(letters.len(), window, &resolved, table, pool);
+    (frames, false)
 }
 
 /// Whether every letter is `A`, `C`, `G` or `T` in either case (`preliminary_subject_bases`

@@ -5,9 +5,10 @@
 //! each query batch is computed from the queries' marks after (`batch_gapped_k`).
 //!
 //! NCBI searches the queries of a batch one after another on one diagonal table, then traces the
-//! lists of the whole batch; a query's results depend on the volume, the options and the query
-//! only (the table's entries of earlier queries and contexts read as empty, `wordfinder.rs`), so
-//! LOSAT's bytes are the same at every thread count.
+//! lists of the whole batch; a query's results depend on the volume, the options, the query and its
+//! batch's valid contexts (`RpsRun::traceback_set_ups`) only (the table's entries of earlier
+//! queries and contexts read as empty, `wordfinder.rs`), so LOSAT's bytes are the same at every
+//! thread count.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1161-1188
 
@@ -23,8 +24,10 @@ use super::wordfinder::{RpsWordParams, RpsWordScratch};
 use super::{RpsPastRows, RpsRows, RPS_K_MULT};
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
+use crate::algorithm::pssm_search::redo1::x_frame_seg::FrameSeg;
 use crate::algorithm::pssm_search::redo1::{RedoRun, SCALING_FACTOR};
 use crate::seqdb::rps::RpsVolumeFiles;
+use crate::stats::setup::ContextEffLengths;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
 use crate::utils::call_boundary::out_of_line;
 
@@ -57,6 +60,9 @@ pub struct RpsSearch {
     /// refusals name `"DELTABLAST"`, and the one-time `.loo` hit check reads the overflow array
     /// through a 1 MiB sliding buffer so unused `.loo` pages are not faulted into the resident set.
     pub(crate) domain_search: bool,
+    /// Where NCBI looks for the file of an `.aux` matrix name that its tables do not have
+    /// (rpsblast and the domain search; rpstblastn's comes with its database).
+    pub(crate) matrix_search: crate::blastinput::ncbi_environment::MatrixSearch,
 }
 
 /// The contexts of a translated query.
@@ -105,6 +111,24 @@ pub(crate) struct RpsQuery<'a> {
     /// score block that the composition-based redo copies, which stays where the profile has no
     /// score frequencies.
     pub(crate) batch_kbp: KarlinParams,
+    /// The SEG intervals of the six frames, by context, for the composition-based redo
+    /// (`FrameSubject::segs`), from the batch's `RpsFrameSegs`. Empty for a protein query.
+    pub(crate) segs: &'a [FrameSeg],
+}
+
+/// The SEG intervals of a query batch's frames (`RpsQuery::segs`), six for each query, found when
+/// a redo first asks for them; the batch keeps them from volume to volume.
+pub(crate) struct RpsFrameSegs(Vec<FrameSeg>);
+
+impl RpsFrameSegs {
+    pub(crate) fn new(contexts: usize) -> Self {
+        Self(FrameSeg::for_contexts(contexts))
+    }
+
+    /// Those of the query `query` of the batch.
+    pub(crate) fn frames_of(&self, query: usize) -> &[FrameSeg] {
+        &self.0[query * NUM_FRAMES..][..NUM_FRAMES]
+    }
 }
 
 /// One context of a user query: a protein query's letters (frame 0) or one frame of a
@@ -125,7 +149,7 @@ pub(crate) struct RpsFrame<'a> {
     /// Whether its Karlin-Altschul parameters exist (an invalid context gets no HSP: its cutoffs
     /// are `INT4_MAX`, blast_parameters.c:916-919).
     pub(crate) valid: bool,
-    /// `kbp_std[context]`: the context's composition with BLOSUM62.
+    /// `kbp_std[context]`: the context's composition with the matrix.
     pub(crate) kbp_std: KarlinParams,
     /// `query_info->contexts[context].eff_searchsp` in this volume (NCBI's `Int8`): what the
     /// e-values and the hit cutoff read without the Gumbel block (`EvalueStats`), and the
@@ -204,9 +228,12 @@ pub(crate) struct RpsRun<'a> {
     pub(crate) queries: Vec<RpsQuery<'a>>,
     /// The number of queries of each query batch, batch after batch (their sum is the number of
     /// `queries`; `RpsVolumeResults::batches` reads the same spans): NCBI's `query_info` of the
-    /// hit cutoff with sum statistics is the batch's (`sum_stats_cutoffs`).
+    /// hit cutoff with sum statistics (`sum_stats_cutoffs`) and of the traceback's set-up
+    /// (`traceback_set_ups`) is the batch's.
     pub(crate) batches: &'a [usize],
-    /// `kbp_gap_std`: BLOSUM62 11/1's table values.
+    /// The matrix of the volumes' `.aux` (`RpsScoring`).
+    pub(crate) matrix: crate::config::ScoringMatrix,
+    /// `kbp_gap_std`: the table's values of the `.aux` matrix and gap costs.
     pub(crate) gapped: KarlinParams,
     /// `sbp->gbp`: none with `-searchsp` (at any value) or `OLD_FSC`.
     pub(crate) gumbel: Option<&'a BlastGumbelBlk>,
@@ -215,6 +242,9 @@ pub(crate) struct RpsRun<'a> {
     /// total over its count, which only the cutoff with sum statistics reads
     /// (`sum_stats_cutoffs`).
     pub(crate) cutoff_subject_length: i32,
+    /// `BLAST_CalcEffLengths`' database length and count of the unit (`RpsUnits::eff_lengths`),
+    /// which the contexts' `RpsFrame::search_space` read.
+    pub(crate) eff_lengths: (i64, i32),
     /// `-evalue`.
     pub(crate) evalue: f64,
     /// `hit_params->prelim_evalue` and the e-value of the hit cutoff: `-evalue`, five times it
@@ -223,7 +253,7 @@ pub(crate) struct RpsRun<'a> {
     pub(crate) prelim_evalue: f64,
     /// The composition-based statistics mode the search runs (0 to 3).
     pub(crate) cbs: u8,
-    /// BLOSUM62's score block for the redo's matrix information (modes 1 to 3).
+    /// The matrix's score block for the redo's matrix information (modes 1 to 3).
     pub(crate) sbp: Option<&'a crate::core::psi::PsiScoreBlk>,
     pub(crate) hitlist_size: usize,
     pub(crate) prelim_hitlist_size: usize,
@@ -249,10 +279,6 @@ pub(crate) struct RpsRun<'a> {
     pub(crate) x_drop_gapped_bits: f64,
     pub(crate) x_drop_final_bits: f64,
     pub(crate) gap_trigger_bits: f64,
-    /// Whether NCBI's engine cuts a valid query above `MAX_DBSEQ_LEN` letters into chunks
-    /// (RPSBLAST): LOSAT's refusal of each such query's search (`chunked_query_refusal`). `false`
-    /// for RPSTBLASTN, whose frames the engine searches whole.
-    pub(crate) chunks_queries: bool,
     pub(crate) options: &'a RpsSearch,
     /// The program of LOSAT's refusals (`RPSBLAST`, `RPSTBLASTN`).
     pub(crate) program: &'static str,
@@ -265,22 +291,6 @@ fn scale_overflow(scale: f64, program: &str) -> anyhow::Error {
         "a profile database of the scale {scale} (its scaled gap costs, X-drops or score cutoffs leave 32-bit integers) is not supported by LOSAT's {program}"
     )
 }
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-250
-/// The refusal of a query of `length` letters that NCBI's engine would cut into chunks
-/// (`s_GetNextSubjectChunk`; `RpsRun::chunks_queries`).
-#[cold]
-#[inline(never)]
-fn chunked_query_refusal(length: usize, program: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "a query of {length} letters (NCBI BLAST+ searches a query above {MAX_DBSEQ_LEN} letters in chunks) is not supported by LOSAT's {program}"
-    )
-}
-
-// `MAX_DBSEQ_LEN`: the longest subject (here a user query) that NCBI's engine searches whole.
-//
-// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:54
-use crate::core::subject_split::MAX_DBSEQ_LEN;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-873
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:559-561
@@ -299,20 +309,6 @@ fn sum_stats_refusal(program: &str) -> anyhow::Error {
     anyhow::anyhow!(
         "-sum_stats true (NCBI BLAST+ 2.17.0's {} links HSPs with the profiles' contexts as query indexes and reads past its arrays: its output depends on memory contents or it crashes) is not supported by LOSAT's {program}",
         program.to_ascii_lowercase()
-    )
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1862-1895
-/// The refusal of a profile database of the scale `scale` where Lambda divided by the scale and
-/// multiplied back is not Lambda: NCBI does that for each HSP's e-value at the scale, so its
-/// Lambda changes from HSP to HSP. The search error of a query whose list keeps an HSP at NCBI's
-/// first e-value at the scale (`RpsRun::search_volume`: the preliminary stage's with the Gumbel
-/// block, else the traceback's without the redo); a query without one is NCBI's report.
-#[cold]
-#[inline(never)]
-pub(super) fn lambda_scale_refusal(scale: f64, program: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "a profile database of the scale {scale} (NCBI BLAST+ divides Lambda by the scale for each e-value and multiplies it back, which changes Lambda at this scale) is not supported by LOSAT's {program}"
     )
 }
 
@@ -373,7 +369,54 @@ struct RpsCutoffs {
     hit_cutoff: i32,
 }
 
+/// The traceback's set-up of a query batch at the moved Lambda (`RpsRun::traceback_set_ups`).
+#[derive(Debug)]
+pub(crate) struct MovedSetUp {
+    /// The batch's queries, as indexes of `RpsRun::queries`.
+    queries: std::ops::Range<usize>,
+    /// The final X-drop at the scale.
+    pub(crate) x_drop_final: i32,
+    /// The effective lengths that the set-up computed again.
+    pub(crate) lengths: Option<MovedLengths>,
+    /// The refusal of the batch where the set-up overflows NCBI's integers: the error of a query
+    /// whose preliminary e-values moved Lambda (`finish_query`).
+    pub(crate) refused: Option<anyhow::Error>,
+    /// Whether a query's preliminary e-values moved Lambda: without one the batch keeps the
+    /// table's.
+    moved: std::sync::atomic::AtomicBool,
+}
+
+impl MovedSetUp {
+    /// The set-up of the batch of the query `query` among `set_ups`, in the batches' order.
+    pub(crate) fn of(set_ups: &[Self], query: usize) -> Option<&Self> {
+        let after = set_ups.partition_point(|set_up| set_up.queries.end <= query);
+        set_ups
+            .get(after)
+            .filter(|set_up| set_up.queries.contains(&query))
+    }
+}
+
+/// The effective lengths of the first valid context of a query batch, `context` of the run's query
+/// `query`, at the Lambda that the preliminary e-values moved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MovedLengths {
+    pub(crate) query: usize,
+    pub(crate) context: usize,
+    pub(crate) lengths: ContextEffLengths,
+}
+
 impl RpsRun<'_> {
+    /// The queries of each query batch (`batches`), as indexes of `queries`.
+    fn batch_queries(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        debug_assert_eq!(self.batches.iter().sum::<usize>(), self.queries.len());
+        let mut start = 0;
+        self.batches.iter().map(move |&count| {
+            let batch = start..start + count;
+            start = batch.end;
+            batch
+        })
+    }
+
     /// The query's cutoffs; the refusal where the ungapped X-drop (`-xdrop_ungap`) or a scaled
     /// cutoff leaves `i32`. `sum_stats`: the context's cutoff with sum statistics
     /// (`sum_stats_cutoffs`), which lowers the hit cutoff before the scale but not the word
@@ -444,12 +487,9 @@ impl RpsRun<'_> {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:949-977
     fn sum_stats_cutoffs(&self) -> Vec<Vec<i32>> {
-        debug_assert_eq!(self.batches.iter().sum::<usize>(), self.queries.len());
         let mut cutoffs = Vec::with_capacity(self.queries.len());
-        let mut rest = self.queries.as_slice();
-        for &count in self.batches {
-            let (batch, after) = rest.split_at(count);
-            rest = after;
+        for batch in self.batch_queries() {
+            let batch = &self.queries[batch];
             let contexts = || batch.iter().flat_map(|query| &query.frames);
             let number = contexts().count();
             let avg_qlen =
@@ -484,16 +524,22 @@ impl RpsRun<'_> {
     /// (`pssm_search::gapalign`, NCBI's `ALIGN_EX`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:455-469
-    /// (`min_lambda` is the Lambda of `kbp_gap_std`, BLOSUM62 11/1's, for every query; the
+    /// (`min_lambda` is `lambda`; the
     /// products are `Int4` multiplications.) The redo's X-drop is `RedoRun::x_dropoff_of` of
     /// Lambda over the scaling factor (`s_RescaleSearch`) and the scaled final X-drop
     /// (blast_kappa.c:2375-2383, cited at `RedoRun::new`).
     ///
     /// The kernels then size their memory from the X-drop over the gap extension, in `Int4`
-    /// (`kernel_x_drop_fits`); `gap_open` and `gap_extend` are the scaled gap costs.
-    fn gapped_x_drops(&self, scale: f64, gap_open: i32, gap_extend: i32) -> Result<(i32, i32)> {
+    /// (`kernel_x_drop_fits`); `gap_open` and `gap_extend` are the scaled gap costs. `lambda` is
+    /// the smallest gapped Lambda at that set-up (`traceback_set_ups`).
+    fn gapped_x_drops(
+        &self,
+        lambda: f64,
+        scale: f64,
+        gap_open: i32,
+        gap_extend: i32,
+    ) -> Result<(i32, i32)> {
         let int_scale = scale as i32;
-        let lambda = self.gapped.lambda;
         let scaled = |raw: i32| {
             if scale > 1.0 {
                 raw.checked_mul(int_scale)
@@ -552,6 +598,99 @@ impl RpsRun<'_> {
         Ok((x_drop_gapped, x_drop_final))
     }
 
+    /// The gapped Lambda after NCBI's first e-value at the scale, which divides the stored Lambda
+    /// by the scale and multiplies it back: one rounding step away from the table's at some scales
+    /// (BLOSUM62 11/1's 0.267 at 531; BLOSUM45 19/1's at makeprofiledb's own 100). Every later
+    /// e-value repeats that step and leaves it there (0.267 at every whole scale up to 2^31 - 1,
+    /// every Lambda of the tables at 1 to 20,000), so each reads Lambda over the scale as it was
+    /// before.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1862-1895
+    fn lambda_after(&self, scale: f64) -> f64 {
+        self.gapped.lambda / scale * scale
+    }
+
+    /// The batches' traceback set-ups that read a moved Lambda, none where `lambda_after` is the
+    /// table's: NCBI sets the traceback of a query batch up again with the gapped Lambdas that the
+    /// preliminary stage left. With the Gumbel block its e-values have moved the one of the batch's
+    /// first valid context to `lambda_after`; the others keep the table's, whose final X-drop is
+    /// `x_drop_final`. The X-drop reads the smallest Lambda of the batch's valid contexts, the
+    /// effective lengths each context's own. `gap_open` and `gap_extend` are the scaled gap costs.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback_mt_priv.c:220
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:821-824
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:943-960
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:455-469
+    fn traceback_set_ups(
+        &self,
+        lambda_after: f64,
+        scale: f64,
+        (gap_open, gap_extend): (i32, i32),
+        x_drop_final: i32,
+    ) -> Vec<MovedSetUp> {
+        let mut set_ups = Vec::new();
+        let lambda = self.gapped.lambda;
+        if lambda_after == lambda || self.gumbel.is_none() {
+            return set_ups;
+        }
+        let block = KarlinParams {
+            lambda: lambda_after,
+            ..self.gapped
+        };
+        for batch in self.batch_queries() {
+            let mut valid = batch.clone().flat_map(|query| {
+                let frames = self.queries[query].frames.iter().enumerate();
+                frames
+                    .filter(|(_, frame)| frame.valid)
+                    .map(move |(context, frame)| (query, context, frame.length()))
+            });
+            let Some((query, context, length)) = valid.next() else {
+                continue;
+            };
+            let smallest = lambda_after < lambda || valid.next().is_none();
+            let moved = || -> Result<_> {
+                // (NCBI computes no effective lengths for a database length of 0,
+                // `RpsUnits::search_space`.)
+                let (db_length, db_count) = self.eff_lengths;
+                let lengths = (db_length != 0)
+                    .then(|| {
+                        crate::stats::setup::calc_eff_lengths(
+                            length as i64,
+                            db_length,
+                            db_count,
+                            &block,
+                            0,
+                            self.program,
+                        )
+                    })
+                    .transpose()?;
+                let x_drop = if smallest {
+                    self.gapped_x_drops(lambda_after, scale, gap_open, gap_extend)?
+                        .1
+                } else {
+                    x_drop_final
+                };
+                Ok((lengths, x_drop))
+            };
+            let (lengths, x_drop_final, refused) = match moved() {
+                Ok((lengths, x_drop)) => (lengths, x_drop, None),
+                Err(refusal) => (None, x_drop_final, Some(refusal)),
+            };
+            set_ups.push(MovedSetUp {
+                queries: batch,
+                x_drop_final,
+                lengths: lengths.map(|lengths| MovedLengths {
+                    query,
+                    context,
+                    lengths,
+                }),
+                refused,
+                moved: std::sync::atomic::AtomicBool::new(false),
+            });
+        }
+        set_ups
+    }
+
     /// Every query's traced results on the volume `files`, whose profiles' `.psq` letters are
     /// `letters`, in query order, on the scratch of the run's workers (`workers`), or the
     /// volume's refusal before the queries' cutoffs (`refused_volume`): a caller reads them batch
@@ -587,10 +726,14 @@ impl RpsRun<'_> {
             return self.refused_volume(scale_overflow(scale, self.program));
         };
         // The X-drops at the scale (`gapped_x_drops`, NCBI's `BlastExtensionParametersNew`).
-        let (x_drop_gapped, x_drop_final) = match self.gapped_x_drops(scale, gap_open, gap_extend) {
+        let x_drops = self.gapped_x_drops(self.gapped.lambda, scale, gap_open, gap_extend);
+        let (x_drop_gapped, x_drop_final) = match x_drops {
             Ok(x_drops) => x_drops,
             Err(refusal) => return self.refused_volume(refusal),
         };
+        let lambda_after = self.lambda_after(scale);
+        let costs = (gap_open, gap_extend);
+        let set_ups = self.traceback_set_ups(lambda_after, scale, costs, x_drop_final);
         // Every query's cutoffs, before the search (`BlastHitSavingParametersNew` and
         // `BlastInitialWordParametersNew` set them for the whole batch before its scan); a query
         // whose cutoffs are refused keeps that refusal apart (`RpsVolumeResults::batches` reads it
@@ -644,19 +787,6 @@ impl RpsRun<'_> {
                 }
             }
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:874-891
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:224-236
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:419-427
-        // A Lambda that the scale does not give back changes at NCBI's first e-value at the scale
-        // (`lambda_scale_refusal`): with the Gumbel block the preliminary stage's, after a query's
-        // preliminary list is combined; without it the traceback's without the redo
-        // (`RpsTraceback::lambda_drifts`), as the redo's e-values read a scale of 1. The step
-        // NCBI takes on a combined list is LOSAT's refusal where the list keeps an HSP
-        // (`finish_query`): the links of `-sum_stats true` (`sum_stats_refusal`; the list cut at
-        // the hit cutoff with sum statistics, `sum_stats_cutoffs`), or those e-values.
-        let lambda = self.gapped.lambda;
-        let lambda_drifts = lambda / scale * scale != lambda;
-        let refuses_hsps = self.options.sum_stats || (lambda_drifts && self.gumbel.is_some());
         // Each searched query's result (`None` for a query refused at its cutoffs).
         let mut results: Vec<std::sync::Mutex<Option<Result<RpsTraced>>>> = self
             .queries
@@ -666,6 +796,7 @@ impl RpsRun<'_> {
         let redo = self.sbp.filter(|_| self.cbs > 0).map(|sbp| RpsRedoParams {
             files,
             sbp,
+            matrix: self.matrix,
             gap_open: files.aux.gap_open,
             gap_extend: files.aux.gap_extend,
             x_drop_final_bits: self.x_drop_final_bits,
@@ -686,11 +817,19 @@ impl RpsRun<'_> {
             gap_open,
             gap_extend,
             x_drop_final,
+            set_ups,
+            matrix: self.matrix,
             gapped: self.gapped,
             expect_value: self.evalue,
             hitlist_size: self.hitlist_size,
             redo,
-            lambda_drifts,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:874-891
+            lambda_after,
+            start_lambda: if self.gumbel.is_some() {
+                lambda_after
+            } else {
+                self.gapped.lambda
+            },
             program: self.program,
         };
         let prelim_karlin = KarlinParams {
@@ -773,13 +912,7 @@ impl RpsRun<'_> {
         for (q_idx, query) in self.queries.iter().enumerate() {
             first_unit.push(units.len());
             let searched = refused[q_idx].is_none();
-            // A valid query that NCBI's engine would cut into chunks gets LOSAT's refusal as the
-            // error of its search, and no unit.
-            let chunked = searched
-                && self.chunks_queries
-                && query.translation_length() > MAX_DBSEQ_LEN
-                && query.frames.iter().any(|frame| frame.valid);
-            if searched && !chunked {
+            if searched {
                 for (context, frame) in query.frames.iter().enumerate() {
                     if frame.valid {
                         units.push((q_idx, context));
@@ -788,13 +921,7 @@ impl RpsRun<'_> {
                 }
             }
             let count = units.len() - first_unit[q_idx];
-            if chunked {
-                *results[q_idx]
-                    .get_mut()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Err(
-                    chunked_query_refusal(query.translation_length(), self.program),
-                ));
-            } else if searched && count == 0 {
+            if searched && count == 0 {
                 *results[q_idx]
                     .get_mut()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Ok(RpsTraced {
@@ -813,8 +940,8 @@ impl RpsRun<'_> {
         // of NCBI's frame loop), the e-values, the reap and the collector (`finish`), then the
         // traceback. A context whose search failed gives the query its error, the first in the
         // context order (where NCBI's loop, and the search before PS12s, stopped); else a
-        // combined list that keeps an HSP meets LOSAT's refusal of the step NCBI takes on it in
-        // place of the e-values or in them (`refuses_hsps`).
+        // combined list that keeps an HSP meets, with `-sum_stats true`, LOSAT's refusal of the
+        // links that NCBI makes in place of the e-values (`sum_stats_refusal`).
         //
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:844-891
         let finish_query = |scratch: &mut RpsScratch, q_idx: usize| -> Result<RpsTraced> {
@@ -843,18 +970,28 @@ impl RpsRun<'_> {
                 }
                 last = units[unit].1;
             }
+            // A list that has an HSP here gets e-values, which move Lambda (blast_engine.c:874-891),
+            // whether or not they keep it.
+            let moved = MovedSetUp::of(&traceback.set_ups, q_idx).filter(|_| !combined.is_empty());
             let finished = match failed {
                 Some(error) => Err(error),
-                None if refuses_hsps && !combined.is_empty() => Err(if self.options.sum_stats {
-                    sum_stats_refusal(self.program)
-                } else {
-                    lambda_scale_refusal(scale, self.program)
-                }),
+                None if self.options.sum_stats && !combined.is_empty() => {
+                    Err(sum_stats_refusal(self.program))
+                }
                 None => Ok(prelim_of(q_idx, last).finish(&mut combined, query.stat_length())),
             };
             combined.clear();
             scratch.prelim.combined = combined;
-            let Some(mut lists) = finished? else {
+            let finished = finished?;
+            if let Some(set_up) = moved {
+                if let Some(refusal) = &set_up.refused {
+                    return Err(anyhow::anyhow!("{refusal}"));
+                }
+                set_up
+                    .moved
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            let Some(mut lists) = finished else {
                 return Ok(none);
             };
             if cbs_close {
@@ -884,6 +1021,8 @@ impl RpsRun<'_> {
                     self.sorts_results,
                 );
                 crate::algorithm::blastp::hsp::hit_list_to_seqalign_scores(hit_list);
+                // The list leaves with an exact array; the one it grew in stays the worker's.
+                scratch.trace.keep_exact(hit_list);
             }
             Ok(traced)
         };
@@ -943,7 +1082,7 @@ impl RpsRun<'_> {
                         });
                     });
                 });
-                return take_results(refused, results, self.first_valid());
+                return take_results(refused, results, self.first_valid(), traceback.set_ups);
             }
         }
         let _ = pool;
@@ -956,7 +1095,7 @@ impl RpsRun<'_> {
                 }
             });
         }
-        take_results(refused, results, self.first_valid())
+        take_results(refused, results, self.first_valid(), traceback.set_ups)
     }
 
     /// The volume's results where LOSAT refuses its search before any query's cutoffs (the
@@ -987,6 +1126,7 @@ impl RpsRun<'_> {
                 })
                 .collect(),
             first_valid: self.first_valid(),
+            set_ups: Vec::new(),
         }
     }
 
@@ -1018,9 +1158,20 @@ pub(crate) struct RpsVolumeResults {
     /// The first query with a valid context (`RpsRun::first_valid`), whose batch meets the
     /// volume's refusals; `None` where no query has one.
     first_valid: Option<usize>,
+    /// The batches' traceback set-ups at the moved Lambda (`RpsRun::traceback_set_ups`).
+    set_ups: Vec<MovedSetUp>,
 }
 
 impl RpsVolumeResults {
+    /// The effective lengths that the reports print where the traceback's set-up of a batch
+    /// computed them at the Lambda that its preliminary e-values moved, batch after batch.
+    pub(crate) fn moved_lengths(&self) -> Vec<MovedLengths> {
+        (self.set_ups.iter())
+            .filter(|set_up| set_up.moved.load(std::sync::atomic::Ordering::Relaxed))
+            .filter_map(|set_up| set_up.lengths)
+            .collect()
+    }
+
     /// The results of the query batches whose numbers of queries are `spans`, in query order:
     /// each batch's traced lists, up to the first batch that fails, whose error ends the list.
     /// A batch's error is the first refusal of its queries' cutoffs (NCBI sets the cutoffs of the
@@ -1035,6 +1186,7 @@ impl RpsVolumeResults {
             mut set_up,
             searched,
             first_valid,
+            set_ups: _,
         } = self;
         let mut refused = refused.into_iter();
         let mut searched = searched.into_iter();
@@ -1082,12 +1234,13 @@ impl RpsVolumeResults {
     }
 }
 
-/// Every query's result of a volume's search, in query order, and the first query with a valid
-/// context `first_valid` (`RpsVolumeResults`).
+/// Every query's result of a volume's search, in query order, the first query with a valid context
+/// `first_valid` and the batches' set-ups `set_ups` (`RpsVolumeResults`).
 fn take_results(
     refused: Vec<Option<anyhow::Error>>,
     results: Vec<std::sync::Mutex<Option<Result<RpsTraced>>>>,
     first_valid: Option<usize>,
+    set_ups: Vec<MovedSetUp>,
 ) -> RpsVolumeResults {
     let searched = results
         .into_iter()
@@ -1107,6 +1260,7 @@ fn take_results(
         set_up: None,
         searched,
         first_valid,
+        set_ups,
     }
 }
 

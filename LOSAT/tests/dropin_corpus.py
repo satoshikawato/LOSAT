@@ -53,7 +53,7 @@ MANIFEST = TESTS / "dropin_corpus_manifest.tsv"
 INPUTS = TESTS / "dropin_corpus"
 FROZEN = TESTS / "fixtures" / "dropin_corpus"
 COLUMNS = ["row_id", "stdin", "check", "rc", "stdout_sha256", "stdout_bytes", "stderr_empty", "files", "command", "note"]
-NOT_INPUTS = ("README.md", ".gitattributes")
+NOT_INPUTS = ("README.md",)
 NO_REPORT_LINES = (b"Building a new DB", b"New DB name:", b"Adding sequences from")
 # NCBI's CTime "b D, Y  H:m P", then the padding that aligns what follows the date.
 INDEX_DATE = re.compile(rb"[A-Z][a-z]{2} \d{1,2}, \d{4}  \d{1,2}:\d{2} [AP]M\0*")

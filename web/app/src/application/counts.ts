@@ -9,7 +9,9 @@
 import { failureName, failureText } from 'losat/domain';
 import { COUNTS_HOST, countsEntryOf, countsUrl, type CountsMadeMeta, type CountsOrigin } from '../domain/counts';
 import { refusedSentence, unreachableSentence } from '../domain/download-sentences';
+import { Sha256 } from '../domain/sha256';
 import {
+  beginWriting,
   COUNTS_BUSY,
   COUNTS_EXISTS,
   COUNTS_IN_USE,
@@ -95,10 +97,25 @@ export interface CountsDeps {
   readonly changes?: CountsChanges;
 }
 
+/** Gives the bytes of a made copy to `part` in parts of SAVE_PART_BYTES. */
+async function partsOf(file: File, part: (bytes: Uint8Array<ArrayBuffer>) => Promise<void>): Promise<void> {
+  for (let offset = 0; offset < file.size; offset += SAVE_PART_BYTES) {
+    await part(new Uint8Array(await file.slice(offset, Math.min(file.size, offset + SAVE_PART_BYTES)).arrayBuffer()));
+  }
+}
+
+/** The SHA-256 of a made copy that this tab holds (the store takes that of a copy it keeps, as it writes it). */
+async function sha256Of(file: File): Promise<string> {
+  const hash = new Sha256();
+  await partsOf(file, async (bytes) => void hash.update(bytes));
+  return hash.digest();
+}
+
 /** The origin that a run records for a copy. */
 export function originOf(copy: CountsCopy): CountsOrigin {
-  if (copy.made !== undefined) return { kind: 'made', taxid: copy.taxid, made: copy.made };
-  return { kind: 'downloaded', taxid: copy.taxid, url: copy.url, lastModified: copy.lastModified };
+  const digest = copy.sha256 === undefined ? {} : { sha256: copy.sha256 };
+  if (copy.made !== undefined) return { kind: 'made', taxid: copy.taxid, made: copy.made, ...digest };
+  return { kind: 'downloaded', taxid: copy.taxid, url: copy.url, lastModified: copy.lastModified, ...digest };
 }
 
 /** Identity of a browser-made counts copy saved from a tool run output tab. */
@@ -162,6 +179,11 @@ export class CountsLoader {
   private readonly deleting = new Map<number, Promise<Told>>();
   /** Active writes in this tab, keyed by taxonomy ID: 'save' from writeMade begin to end, 'download' from load start to end. */
   private readonly writing = new Map<number, ActiveWrite>();
+  /**
+   * The latest download of each taxonomy ID until it has ended: one that was stopped lets go of `writing` before it reads back
+   * what it saved, and `savedPart` waits for that read.
+   */
+  private readonly downloads = new Map<number, { readonly op: AbortController; readonly done: Promise<void> }>();
   /** The files that this tab holds and the browser does not keep. */
   private readonly local = new Map<number, { readonly copy: CountsCopy; readonly file: File }>();
   /**
@@ -266,6 +288,11 @@ export class CountsLoader {
       }
     })();
     this.writing.set(taxid, { kind: 'download', op: controller, done });
+    this.downloads.set(taxid, { op: controller, done });
+    const over = () => {
+      if (this.downloads.get(taxid)?.op === controller) this.downloads.delete(taxid);
+    };
+    void done.then(over, over);
     this.track(done);
   }
 
@@ -290,6 +317,23 @@ export class CountsLoader {
     const stopped = { ...load, stopped: true as const };
     this.shown = { ...shown, load: stopped };
     this.update({ load: stopped });
+  }
+
+  /** The taxonomy ID whose counts are on their way, from the press of "Download" or "Continue" until they are saved, or it stops. */
+  downloading(): number | undefined {
+    const { load } = this.state.get();
+    return load === undefined || load.stopped === true || load.progress.state === 'failed' ? undefined : load.taxid;
+  }
+
+  /**
+   * Whether a part of a taxonomy ID's file is saved, for "Continue": known once a download of it that was stopped has read it
+   * back, also when another ID's download shows its line by then.
+   */
+  async savedPart(taxid: number): Promise<boolean> {
+    const download = this.downloads.get(taxid);
+    if (download?.op.signal.aborted === true) await download.done.catch(() => undefined);
+    const copy = this.state.get().saved[taxid];
+    return copy !== undefined && copy !== null && !copy.complete && copy.savedBytes > 0;
   }
 
   /** Removes the saved copy of a taxonomy ID, here and in the other tabs. */
@@ -348,7 +392,7 @@ export class CountsLoader {
       return { ok: false, reason: 'exists', existing: local.copy };
     }
     const begin = (allowReplace: boolean) =>
-      this.deps.store.beginCounts(taxid, { made: plainMade, size: file.size, from: 0, replace: allowReplace });
+      beginWriting(this.deps.store, taxid, { made: plainMade, size: file.size, from: 0, replace: allowReplace });
 
     let token: string | undefined;
     // Whether a copy of before is overwritten: a failure after the start then says that it is gone.
@@ -366,10 +410,10 @@ export class CountsLoader {
           token = await begin(true);
           replacing = true;
         } catch (retryError) {
-          return refusedSave(retryError, taxid, this.writerOf(taxid));
+          return this.refusedBegin(retryError, taxid, true);
         }
       } else {
-        return refusedSave(error, taxid, this.writerOf(taxid));
+        return this.refusedBegin(error, taxid, replace);
       }
     }
 
@@ -383,6 +427,7 @@ export class CountsLoader {
         complete: true,
         savedAt: plainMade.madeAt,
         made: plainMade,
+        sha256: await sha256Of(file),
       };
       this.local.set(taxid, { copy, file });
       this.holdInTab(taxid, true);
@@ -412,10 +457,7 @@ export class CountsLoader {
         this.deps.changes?.announce(taxid);
         await this.reloadList();
       }
-      for (let offset = 0; offset < file.size; offset += SAVE_PART_BYTES) {
-        const slice = new Uint8Array(await file.slice(offset, Math.min(file.size, offset + SAVE_PART_BYTES)).arrayBuffer());
-        await this.deps.store.appendCounts(token, slice);
-      }
+      await partsOf(file, (part) => this.deps.store.appendCounts(token, part));
       const saved = await this.deps.store.finishCounts(token);
       if (saved.file === undefined) throw new Error('the saved file cannot be read');
       this.holdInTab(taxid, false);
@@ -440,11 +482,32 @@ export class CountsLoader {
       this.clearMessages(taxid, { note: false, refusal: false });
       this.deps.changes?.announce(taxid);
       await this.reloadList();
-      const gone = replacing ? ` The counts saved before for ${taxid} are no longer kept.` : '';
-      return { ok: false, reason: 'failed', message: `${failureText(error).message}${gone}` };
+      return { ok: false, reason: 'failed', message: `${failureText(error).message}${replacing ? goneSentence(taxid) : ''}` };
     } finally {
       clearSave();
     }
+  }
+
+  /**
+   * A save whose start failed (`replace`: what the start was given). For a reason that is not one of the store's own refusals
+   * the start may have been made and its answer lost on the way (beginWriting): where it overwrote the copy of before, the
+   * page and the other tabs drop that, and the reason says so.
+   */
+  private async refusedBegin(error: unknown, taxid: number, replace: boolean): Promise<Extract<SaveCountsResult, { ok: false }>> {
+    const refused = refusedSave(error, taxid, this.writerOf(taxid));
+    // Only a Replace overwrites a copy, and never one that this tab holds itself.
+    if (refused.reason !== 'failed' || !replace || this.local.has(taxid)) return refused;
+    try {
+      // A copy that was begun again and closed is none.
+      if ((await this.deps.store.readCounts(taxid)) !== undefined) return refused;
+    } catch {
+      // What is kept cannot be read: nothing is said of it.
+      return refused;
+    }
+    await this.reread(taxid);
+    this.deps.changes?.announce(taxid);
+    await this.reloadList();
+    return { ...refused, message: `${refused.message}${goneSentence(taxid)}` };
   }
 
   /** Waits until no Delete of the ID runs, this tab's or another tab's, also one heard while it waits. */
@@ -822,6 +885,11 @@ function inUseOrBusy(error: unknown, taxid: number, writer: BusyWriter): string 
   if (name === COUNTS_IN_USE) return inUseSentence(taxid, 'delete');
   if (name === COUNTS_BUSY) return busySentence(taxid, 'delete', writer);
   return undefined;
+}
+
+/** Said after the reason of a save that failed once the copy of before was overwritten. */
+function goneSentence(taxid: number): string {
+  return ` The counts saved before for ${taxid} are no longer kept.`;
 }
 
 /** A save that could not start: refused in place (the ID's lock is held), or failed. */

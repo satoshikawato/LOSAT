@@ -139,6 +139,15 @@ pub(crate) struct BlastpXml<'a> {
     /// (`StructuredXml::drops_queries`), by each query's number among the run's searched queries
     /// (`searched_base` plus the call's query, or `XmlShow::before`).
     pub dropped_queries: &'a crate::report::query_bioseq::DroppedQueries,
+    /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db` (`DeltaRun::scope_domain`),
+    /// in the XML2 and JSON documents: the domain database, whose data loader NCBI's scope asks
+    /// before `-db`'s. The length of a `Hit` that the `catch` of its load writes (one
+    /// whose own load throws or gives an empty handle, `HitNames::of`, and one that a dropped
+    /// query's report shows by the catch's names, `SubjectNameCache::make_dropped`) is the domain
+    /// database's where its lookup gives a sequence for the Seq-align id (`SubjectNameCache::with_caught_domain`). `None` for
+    /// outfmt 5, whose `catch` writes `Hit_len` 0 and reads no length, for the other programs,
+    /// and for the reports of a domain section, whose call has no `DeltaRun`.
+    pub caught_domain: Option<&'a crate::seqdb::SeqDb>,
     /// The number among the run's searched queries of the call's first query
     /// (`BlastpRanges::searched_base`).
     pub searched_base: usize,
@@ -279,7 +288,12 @@ fn write_documents<W: StructuredXml>(
             .flatten()
     };
     let dropped_text = |searched, record, warnings: &[String], has_hits| {
-        let mut text = names::dropped_query_text(record, warnings, has_hits);
+        let mut text = names::dropped_query_text(
+            record,
+            xml.warning_title.unwrap_or(&record.title),
+            warnings,
+            has_hits,
+        );
         if let Some(found) = found_of(searched) {
             text.title.clone_from(&found.title);
             text.id = Some(found.id.clone());
@@ -382,7 +396,7 @@ fn write_documents<W: StructuredXml>(
     // `SubjectNameCache::make_dropped`, and the found queries' names of the `Hit`s of a held report
     // that keeps its query, `SubjectNameCache::held`: its writer reads them where NCBI makes the
     // report); a title NCBI crashes on is refused here, before the first byte.
-    let mut subjects = SubjectNameCache::new(&xml.subjects);
+    let mut subjects = SubjectNameCache::new(&xml.subjects).with_caught_domain(xml.caught_domain);
     let held_finds = xml.held_hits && !drops;
     for (q_idx, hit_list) in hit_lists.iter().enumerate().take(reports) {
         let Some(hit_list) = hit_list else {
@@ -393,7 +407,7 @@ fn write_documents<W: StructuredXml>(
             if let Some(hsp) = hsp_list.hsps.first() {
                 let s_idx = hsp.s_idx as usize;
                 subjects.get(s_idx, program)?;
-                subjects.make_dropped(dropped, s_idx);
+                subjects.make_dropped(dropped, s_idx, program)?;
                 if held_finds {
                     subjects.make_found(q_idx, s_idx, program)?;
                 }
@@ -590,11 +604,12 @@ fn write_documents<W: StructuredXml>(
                 };
                 let lists = &hit_list.hsplist_array
                     [..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
-                // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
+                // A subject whose HSPs the `Hit` of an earlier one shows (`hit_ranges`:
+                // `XmlSubjects::joins` of the `Hit`'s first subject).
                 let ranges = hit_ranges(
                     lists,
                     |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
-                    |previous, s_idx| xml.subjects.joins(previous, s_idx),
+                    |first, s_idx| xml.subjects.joins(first, s_idx),
                 );
                 for range in ranges {
                     let s_idx = lists[range.start].hsps[0].s_idx as usize;
@@ -1022,7 +1037,7 @@ fn call_hits<'c>(
     hit_ranges(
         lists,
         |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
-        |previous, s_idx| subjects.joins(previous, s_idx),
+        |first, s_idx| subjects.joins(first, s_idx),
     )
     .into_iter()
     .map(|range| {

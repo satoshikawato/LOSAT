@@ -1,0 +1,26 @@
+RPSBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: dtie_r
+           3 sequences; 108 total letters
+
+
+
+Query= lcl|qt query
+
+Length=36
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+PIG:xyz Unknown                                                       49.3    8e-16
+tin dtie B                                                            49.3    8e-16
+PIG:abc Unknown                                                       49.3    8e-16
+
+

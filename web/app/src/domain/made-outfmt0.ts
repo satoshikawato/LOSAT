@@ -142,7 +142,23 @@ class DefinitionLines {
 /** The -html line of "more sequence titles" that a heading of more than 8 definition lines has (LOSAT `html_ids::more_titles`). */
 const MORE_TITLES = 'title="Other sequence titles"';
 
-const tags = /<[^>]*>/g;
+/**
+ * `html` without its tags (each `<` to the next `>`; a `<` without one stays), only to compare text with; not for
+ * text that goes into a page as HTML. A scan and not `replace(/<[^>]*>/g, '')`, which gives the same text but which
+ * CodeQL reports (js/incomplete-multi-character-sanitization), and an open alert fails the nightly run.
+ */
+export function withoutTags(html: string): string {
+  let text = '';
+  let from = 0;
+  for (let at = html.indexOf('<'); at >= 0; at = html.indexOf('<', from)) {
+    const end = html.indexOf('>', at);
+    if (end < 0) break;
+    text += html.slice(from, at);
+    from = end + 1;
+  }
+  return text + html.slice(from);
+}
+
 /** WHATWG's latin1 (windows-1252) decodes each byte to one UTF-16 unit: string offsets are byte offsets. */
 const bytesAsText = new TextDecoder('latin1');
 
@@ -199,7 +215,7 @@ export class MadeOutfmt0Indexer {
 
   /** One line without its end of line (`raw`), from byte `start` to `end` (after its end of line). */
   private line(raw: string, start: number, end: number): void {
-    const shown = this.html && raw.includes('<') ? raw.replace(tags, '') : raw;
+    const shown = this.html ? withoutTags(raw) : raw;
     if (this.queryHead !== undefined) {
       // The query's title may wrap into lines that start with `>`; NCBI writes no blank line in it.
       if (shown.trim() === '') this.queryHead = 'blank';

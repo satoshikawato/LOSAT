@@ -71,8 +71,8 @@ fn run(work: &WorkDir, program: &str, extra: &[&str]) -> Output {
     let mut command = Command::new(losat_binary());
     // Like the sibling tests (`blastn_qgroup_par.rs`): no `LOSAT_*` switch and none of the
     // batch variables reaches the child. A build with the worker probe (`--all-features`)
-    // panics when a pool starts without `LOSAT_BLASTX_WORKER_LOG`, so every spawn gets a
-    // file of the test's own directory.
+    // writes its lines to `LOSAT_BLASTX_WORKER_LOG`: every spawn names a file of the test's
+    // own directory.
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
         if text.starts_with("LOSAT_")

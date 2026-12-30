@@ -8,16 +8,23 @@ fn a_written_header_reads_back_and_gives_ncbis_minimum_word_size() {
         header.write(&mut bytes).unwrap();
         assert_eq!(bytes.len(), HEADER_SIZE);
         assert_eq!(bytes[0], if legacy { 5 } else { 6 });
-        assert_eq!(Header::read(&bytes), Some(header));
+        assert_eq!(Header::read(&bytes), Ok(header));
         assert_eq!(header.min_word_size(), minimum);
     }
-    // Past the end of a short file the mapping reads zeros; an Nmer over 15 fails.
+    // Past the end of a short file the mapping reads zeros; an Nmer over 15 throws, NCBI's
+    // endianness text where the word with its bytes reversed is 15 or less.
     let short = [5u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0];
     assert_eq!(Header::read(&short).unwrap().min_word_size(), 7);
     assert_eq!(Header::read(&[]).unwrap().min_word_size(), -1);
     let mut wide = short;
     wide[16] = 16;
-    assert_eq!(Header::read(&wide), None);
+    assert_eq!(Header::read(&wide), Err(BadHeader::Validation));
+    assert_eq!(Header::read(&wide[..17]), Err(BadHeader::Validation));
+    let mut swapped = short;
+    swapped[16..20].copy_from_slice(&0x0C00_0000u32.to_le_bytes());
+    assert_eq!(Header::read(&swapped), Err(BadHeader::Endianness));
+    swapped[16..20].copy_from_slice(&0x1000_0000u32.to_le_bytes());
+    assert_eq!(Header::read(&swapped), Err(BadHeader::Validation));
 }
 
 #[test]

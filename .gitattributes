@@ -1,0 +1,5 @@
+# Every checkout has the committed bytes, on every system and with every core.autocrlf: no line-end conversion.
+# The programs embed text files (`include_str!`: a Windows checkout with core.autocrlf=true gave the v0.2.0
+# losat.exe a CR at each line end of -help), and the tests compare frozen files byte for byte.
+# LOSAT/tests/test_frozen_paths.py checks that no other .gitattributes sets a file back to text.
+* -text

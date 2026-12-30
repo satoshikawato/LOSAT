@@ -371,6 +371,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             small_na_word: false,
             diagnostics: false,
             one_subject_owner: true,
+            ranges_can_step_back: false,
             timing: None,
         };
         let new_hash = || {

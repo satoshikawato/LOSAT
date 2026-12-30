@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { instantiateSerial, RunDirectory, sha256Hex } from 'losat';
-import { WINDOW_MASKER_FLAG } from 'losat/domain';
+import { COUNTS_EDGE_BYTES, countsEnds, recordKeys, WINDOW_MASKER_FLAG } from 'losat/domain';
 import type { EngineRunRequest } from 'losat/ports';
 import { findReactors } from '../../build/reactors';
 import { Coordinator, type EnqueueAllResult, type SearchRequest } from '../../src/application/coordinator';
@@ -23,7 +23,7 @@ import { countsKey, WasmEngine } from '../../../packages/losat/src/infra/engine-
 import type { EngineCommand, EngineEvent, WorkerCounts, WorkerRun } from '../../../packages/losat/src/infra/engine-worker/protocol';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
 import {
@@ -37,8 +37,8 @@ import {
   ROLE_SUBJECT,
   type AbiExports,
   type FileInfo,
-  type InputPieces,
 } from '../../../packages/losat/src/infra/reactor/abi';
+import type { InputPieces } from '../../../packages/losat/src/ports/input-check';
 
 // --- the form and the argv ---------------------------------------------------------------------
 
@@ -84,6 +84,7 @@ function draftSetup() {
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });
@@ -106,6 +107,8 @@ function draftSetup() {
       requests.push(...batch);
       return coordinator.enqueueAll(batch);
     },
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: new FakeAccessionFetcher(),
     now: () => 0,
     debounceMs: 0,
@@ -155,7 +158,8 @@ describe('the draft and the counts file', () => {
     if (isToolRun(run0)) throw new Error('expected search run');
     const snapshot = run0.snapshot;
     expect(snapshot.argv.slice(-2)).toEqual(['-window_masker_db', 'mg1655_u9.obinary']);
-    expect(snapshot.windowMasker).toEqual({ name: 'mg1655_u9.obinary', file, size: 5, lastModified: 1_700_000_000_000 });
+    const ends = await sha256Hex(new Uint8Array([1, 2, 3, 4, 5]));
+    expect(snapshot.windowMasker).toEqual({ name: 'mg1655_u9.obinary', file, size: 5, lastModified: 1_700_000_000_000, ends });
   });
 
   it('records what the run did with the counts, and keeps the counts in the session only', async () => {
@@ -170,6 +174,7 @@ describe('the draft and the counts file', () => {
       name: 'mg1655_u9.obinary',
       size: 5,
       sha256: await sha256Hex(new Uint8Array([1, 2, 3, 4, 5])),
+      ends: await sha256Hex(new Uint8Array([1, 2, 3, 4, 5])),
       retained: false,
       loadMs: 0,
     });
@@ -216,7 +221,7 @@ describe('the gateway and the counts file', () => {
       loadModule: async (module) => ({ asset: assets[module] }),
     });
     const file = counts();
-    const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
+    const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: recordKeys([{ id: 's', length: 1 }]) };
     const sink = { postMessage: () => undefined };
     const request: EngineRunRequest = {
       runId: 'r1',
@@ -231,7 +236,7 @@ describe('the gateway and the counts file', () => {
     const command = posted.find((c): c is WorkerRun => c.type === 'run')!;
     expect(command.windowMasker).toEqual({ name: 'mg1655_u9.obinary', blob: file, key: JSON.stringify(['mg1655_u9.obinary', 5, 1_700_000_000_000]) });
     expect(command.windowMasker!.key).toBe(countsKey(request.windowMasker!));
-    const record = { name: 'mg1655_u9.obinary', size: 5, sha256: '1'.repeat(64), retained: true, loadMs: 0 };
+    const record = { name: 'mg1655_u9.obinary', size: 5, sha256: '1'.repeat(64), ends: '2'.repeat(64), retained: true, loadMs: 0 };
     worker.onmessage!({
       data: {
         type: 'done',
@@ -265,14 +270,14 @@ function fakeAbi(options: { failEnd?: boolean; stopOnBegin?: boolean } = {}) {
     memoryBytes: () => 1,
     register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputPieces) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
-      return { handle: ++handle, records: role === ROLE_QUERY ? [{ id: 'q', length: bytes.size }] : [{ id: 's', length: bytes.size }] };
+      return { handle: ++handle, records: recordKeys(role === ROLE_QUERY ? [{ id: 'q', length: bytes.size }] : [{ id: 's', length: bytes.size }]) };
     },
     release: (h: number) => void calls.push(`release ${h}`),
     // The run says where its messages go (stream 10: the diagnostics, 3), as every run of the engine does.
     run: (_argv: readonly string[], _query: number, _subject: number, sink: (stream: number, bytes: Uint8Array) => void) => {
       calls.push('run');
       sink(MESSAGES_STREAM, new Uint8Array([3, 0, 0, 0]));
-      return [];
+      return { found: [] };
     },
     fileBegin: (kind: number, name: string, size: number) => {
       calls.push(`begin ${kind} ${name} ${size}`);
@@ -329,10 +334,26 @@ const counts3 = (name: string, bytes = 3, lastModified = 1): WorkerCounts => {
   return { name, blob, key: JSON.stringify([name, bytes, lastModified]) };
 };
 
+describe('countsEnds', () => {
+  const bytes = (length: number) => Uint8Array.from({ length }, (_, i) => i % 251);
+
+  it.each([0, 5, COUNTS_EDGE_BYTES, COUNTS_EDGE_BYTES + 1, 2 * COUNTS_EDGE_BYTES])('gives each byte of a file of %d once', async (length) => {
+    expect(await countsEnds(new Blob([bytes(length)]))).toEqual(bytes(length));
+  });
+
+  it('leaves out what is between the ends of a larger file', async () => {
+    const all = bytes(2 * COUNTS_EDGE_BYTES + 3);
+    const ends = await countsEnds(new Blob([all]));
+    expect(ends.length).toBe(2 * COUNTS_EDGE_BYTES);
+    expect(ends.subarray(0, COUNTS_EDGE_BYTES)).toEqual(all.subarray(0, COUNTS_EDGE_BYTES));
+    expect(ends.subarray(COUNTS_EDGE_BYTES)).toEqual(all.subarray(COUNTS_EDGE_BYTES + 3));
+  });
+});
+
 const discardSink = { postMessage: () => undefined };
 let runNumber = 0;
 function workerRun(program: string, windowMasker?: WorkerCounts): WorkerRun {
-  const input = (role: string) => ({ pieces: [new Uint8Array([62, 10, 65])], records: [{ id: role, length: 3 }], key: `k-${role}` });
+  const input = (role: string) => ({ pieces: [new Uint8Array([62, 10, 65])], records: recordKeys([{ id: role, length: 3 }]), key: `k-${role}` });
   // The fake binding answers with the id of the role.
   return {
     type: 'run',
@@ -373,7 +394,7 @@ describe('the counts file in the Engine runtime', () => {
       'register subject',
     ]);
     expect(calls.indexOf('phase running')).toBeGreaterThan(calls.indexOf('register subject'));
-    expect(result.windowMasker).toMatchObject({ name: 'a.obinary', size: 3, sha256: 'sha101', retained: false });
+    expect(result.windowMasker).toMatchObject({ name: 'a.obinary', size: 3, sha256: 'sha101', ends: await sha256Hex(new Uint8Array(2 * COUNTS_EDGE_BYTES)), retained: false });
     expect(result.windowMasker!.loadMs).toBeGreaterThanOrEqual(0);
     // The result tells the gateway how many bytes of counts the instance holds (the renewal's mark allows for them).
     expect(result.countsBytes).toBe(3);
@@ -386,7 +407,7 @@ describe('the counts file in the Engine runtime', () => {
     calls.length = 0;
     const result = await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing);
     expect(calls.filter((call) => /^(begin|chunk|end|file release)/.test(call))).toEqual([]);
-    expect(result.windowMasker).toEqual({ name: 'a.obinary', size: 3, sha256: 'sha101', retained: true, loadMs: 0 });
+    expect(result.windowMasker).toEqual({ name: 'a.obinary', size: 3, sha256: 'sha101', ends: await sha256Hex(new Uint8Array(3)), retained: true, loadMs: 0 });
   });
 
   it('reads a file again whose name, size and time are those of the held one but whose bytes differ', async () => {

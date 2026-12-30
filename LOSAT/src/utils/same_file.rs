@@ -303,7 +303,9 @@ impl LogTarget {
 }
 
 /// On Windows, the `(volume_serial, index_high, index_low)` file identifier of an existing file
-/// via `GetFileInformationByHandle`, catching hard links as well as symlinks and 8.3 names.
+/// via `GetFileInformationByHandle`, catching hard links as well as symlinks and 8.3 names. `None`
+/// where the file system gives none (index 0) or no unique one (all ones; MS-FSCC 2.1.9): some
+/// network drives give 0 for every file.
 #[cfg(windows)]
 fn windows_file_id(path: &Path) -> Option<(u32, u32, u32)> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -321,7 +323,8 @@ fn windows_file_id(path: &Path) -> Option<(u32, u32, u32)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: `file` holds a valid open handle and `info` is a writable struct of the right type.
     let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) };
-    (ok != 0).then_some((
+    let index = (info.nFileIndexHigh, info.nFileIndexLow);
+    (ok != 0 && index != (0, 0) && index != (u32::MAX, u32::MAX)).then_some((
         info.dwVolumeSerialNumber,
         info.nFileIndexHigh,
         info.nFileIndexLow,

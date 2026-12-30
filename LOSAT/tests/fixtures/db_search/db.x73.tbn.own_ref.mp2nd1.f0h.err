@@ -1,0 +1,7 @@
+Warning: [tblastn] Examining 5 or more matches is recommended
+FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 2: 8, 14, 16-18, 28, 31, 41-42, 49, 53-54, 56
+FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 3: 7, 9, 11, 14, 16, 18, 21-22, 24, 29-30, 33, 40, 43, 46, 49-51, 54-55
+FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 4: 2, 5, 10, 16, 20-21, 30, 42, 49, 54
+FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 5: 1, 4-5, 8-9, 11, 17, 20, 23, 29, 35-36, 40, 46-47
+FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 6: 4, 8, 24-26, 32-33, 37-38, 46, 51, 54, 58
+FASTA-Reader: Ignoring invalid nucleotide residues at position(s): On line 7: 4-5, 7-8, 11, 13, 15, 17

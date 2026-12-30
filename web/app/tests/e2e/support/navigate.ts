@@ -16,7 +16,7 @@ const FIRST_WAIT_MS = 15_000;
 
 type Wait = { timeout?: number };
 
-async function twice(page: Page, what: string, go: (wait: Wait) => Promise<unknown>): Promise<void> {
+async function twice(page: Page, what: string, go: (wait: Wait) => Promise<unknown>, again = go): Promise<void> {
   try {
     await go({ timeout: FIRST_WAIT_MS });
   } catch (error) {
@@ -24,7 +24,7 @@ async function twice(page: Page, what: string, go: (wait: Wait) => Promise<unkno
     test.info().annotations.push({ type: 'navigation made again', description: what });
     console.warn(`navigation made again after ${FIRST_WAIT_MS} ms: ${what}`);
     // The second one waits as long as the test lets it (the configured navigation timeout).
-    await go({});
+    await again({});
   }
 }
 
@@ -39,4 +39,9 @@ export async function navigate(page: Page, url: string, waitUntil?: 'load' | 'do
 /** `page.reload()`, made once more if its response never comes. */
 export async function reload(page: Page): Promise<void> {
   await twice(page, `reload ${page.url()}`, (wait) => page.reload(wait));
+}
+
+/** Waits until the tab that a click opened has loaded `url`; if the response never comes, the tab opens `url` once more. */
+export async function arrives(tab: Page, url: string): Promise<void> {
+  await twice(tab, url, (wait) => tab.waitForURL(url, wait), (wait) => tab.goto(url, wait));
 }

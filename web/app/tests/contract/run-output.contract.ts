@@ -159,7 +159,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
     async run(env) {
       const writer = await openWriter(env, 'run-e');
       await writer.write(6, bytes('row\n'));
-      await writer.post({ type: 'end', chunks: 2, bytes: 99 });
+      await writer.post({ type: 'end', chunks: 2, bytes: 99, discards: 0 });
       await rejects(env.data.commitRun('run-e'), /incomplete/, 'commit');
       await rejects(env.data.readOutput('run-e', 6), /no committed result/, 'read after the failed commit');
     },
@@ -235,7 +235,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       await writer.write(7, bytes('# BLASTN\n'));
       await writer.write(DIAGNOSTICS_STREAM, bytes('Error: refused\n'));
       await writer.write(0, bytes('Lambda\n'));
-      await writer.end();
+      await writer.post({ type: 'end', chunks: 6, bytes: 3 * MiB + 41, discards: 1 });
       const result = await env.data.commitRun('run-o');
       same(result.byteLengths[6], 0, 'outfmt 6');
       same((await env.data.readOutput('run-o', 6)).length, 0, 'outfmt 6 bytes');
@@ -299,7 +299,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       await writer.write(ARCHIVE_STREAM, pattern(MiB, 8));
       await writer.write(DIAGNOSTICS_STREAM, bytes('Error: archive\n'));
       await writer.write(0, bytes('Query= q1\n'));
-      await writer.end();
+      await writer.post({ type: 'end', chunks: 5, bytes: 3 * MiB + 31, discards: 1 });
       const result = await env.data.commitRun('run-x2');
       same(JSON.stringify(result.byteLengths), JSON.stringify({ 0: 10, 6: 6, 7: 0 }), 'byte lengths');
       same(JSON.stringify(result.failed), '[]', 'failed');
@@ -323,7 +323,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       await writer.post({ type: 'discard', stream: 7, error: 'run' });
       await writer.post({ type: 'discard', stream: ARCHIVE_STREAM, error: 'run' });
       await writer.write(DIAGNOSTICS_STREAM, bytes('Warning: one\n'));
-      await writer.post({ type: 'fail', chunks: 3, bytes: MiB + 15 + 13 });
+      await writer.post({ type: 'fail', chunks: 3, bytes: MiB + 15 + 13, discards: 3 });
       const kept = await env.data.keepFailedRun('run-x3');
       check(kept?.result !== undefined, 'the failed run is kept');
       same(JSON.stringify(kept!.result!.byteLengths), JSON.stringify({ 0: 15, 6: 0, 7: 0 }), 'byte lengths');
@@ -355,7 +355,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       await writer.write(DIAGNOSTICS_STREAM, warnings[1]!.subarray(13));
       const kept = env.data.keepFailedRun('run-q');
       check(!(await settlesWithin(kept, 300)), 'the keep must wait for fail');
-      await writer.post({ type: 'fail', chunks: 6, bytes: MiB + 9 + 8 + warnings[0]!.length + warnings[1]!.length });
+      await writer.post({ type: 'fail', chunks: 6, bytes: MiB + 9 + 8 + warnings[0]!.length + warnings[1]!.length, discards: 2 });
       const run = await kept;
       check(run !== undefined, 'the failed run is kept');
       same(run!.diagnostics, 'Warning: [blastn] Subject_1 empty record: Subject sequence contains no data\nWarning: caf\u00e9\n', 'warnings');
@@ -374,11 +374,11 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       const baseline = await env.usage();
       const broken = await openWriter(env, 'run-r');
       await broken.write(DIAGNOSTICS_STREAM, bytes('Warning: one\n'));
-      await broken.post({ type: 'fail', chunks: 2, bytes: 99 });
+      await broken.post({ type: 'fail', chunks: 2, bytes: 99, discards: 0 });
       same(await env.data.keepFailedRun('run-r'), undefined, 'incomplete');
       const failed = await openWriter(env, 'run-s');
       await failed.write(6, bytes('row\n'));
-      await failed.post({ type: 'fail', chunks: 1, bytes: 4 });
+      await failed.post({ type: 'fail', chunks: 1, bytes: 4, discards: 0 });
       await rejects(env.data.commitRun('run-s'), /failed/, 'commit of a failed run');
       same(await env.usage(), baseline, 'bytes held at the end');
     },
@@ -391,7 +391,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       const baseline = await env.usage();
       const empty = await openWriter(env, 'run-u');
       await empty.write(DIAGNOSTICS_STREAM, bytes('Warning: one\n'));
-      await empty.post({ type: 'fail', chunks: 1, bytes: 13 });
+      await empty.post({ type: 'fail', chunks: 1, bytes: 13, discards: 0 });
       const kept = await env.data.keepFailedRun('run-u');
       same(kept?.diagnostics, 'Warning: one\n', 'warnings of a run without output');
       same(kept?.result, undefined, 'no result');
@@ -402,7 +402,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       const hollow = await openWriter(env, 'run-v', [CUSTOM_OUTPUT]);
       await hollow.write(CUSTOM_OUTPUT, emptyArchive);
       await hollow.write(DIAGNOSTICS_STREAM, bytes('Warning: two\n'));
-      await hollow.post({ type: 'fail', chunks: 2, bytes: emptyArchive.length + 13 });
+      await hollow.post({ type: 'fail', chunks: 2, bytes: emptyArchive.length + 13, discards: 0 });
       const dropped = await env.data.keepFailedRun('run-v');
       same(dropped?.result, undefined, 'an archive of empty entries is no output');
       same(dropped?.diagnostics, 'Warning: two\n', 'its warnings');
@@ -410,7 +410,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       const full = zip([['results_1.json', '{"a":1}'], ['results.json', '']]);
       const filled = await openWriter(env, 'run-w', [CUSTOM_OUTPUT]);
       await filled.write(CUSTOM_OUTPUT, full);
-      await filled.post({ type: 'fail', chunks: 1, bytes: full.length });
+      await filled.post({ type: 'fail', chunks: 1, bytes: full.length, discards: 0 });
       const keptArchive = await env.data.keepFailedRun('run-w');
       check(keptArchive?.result !== undefined, 'an archive with data in an entry is kept');
       sameBytes(await env.data.readOutput('run-w', CUSTOM_OUTPUT), full, 'its archive');

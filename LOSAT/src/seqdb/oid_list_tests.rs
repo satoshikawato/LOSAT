@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::utils::test_dir::TempDir;
+use crate::utils::test_dir::{ncbi_mapped_path, TempDir};
 
 /// Writes `bytes` to `file` in `dir` and returns its path.
 fn write(dir: &Path, file: &str, bytes: &[u8]) -> String {
@@ -32,7 +32,10 @@ fn a_path_that_is_not_a_file_is_ncbis_memory_map_error() {
     let error = read(missing.as_bytes()).unwrap_err();
     assert!(matches!(&error, OidListError::NotAFile(path) if *path == missing.as_bytes()));
     let error = error.to_error();
-    let text = format!("To be memory mapped the file must exist: '{missing}'");
+    let text = format!(
+        "To be memory mapped the file must exist: '{}'",
+        ncbi_mapped_path(&missing)
+    );
     assert!(
         matches!(&error, SeqDbError::MemoryMap(message) if message == text.as_bytes()),
         "{error}"
@@ -49,6 +52,26 @@ fn a_path_that_is_not_a_file_is_ncbis_memory_map_error() {
         read(directory.as_bytes()).unwrap_err(),
         OidListError::NotAFile(path) if path == directory.as_bytes()
     ));
+}
+
+/// The name in the message: on Windows NCBI's `CMemoryFileMap` writes each `\` of it as `/`, also
+/// where the database reader joined a directory and a value that starts with `/`; elsewhere a `\`
+/// is a character of the name.
+#[test]
+fn the_message_of_a_file_that_is_not_there_names_it_as_ncbi_does() {
+    let written = if cfg!(windows) {
+        "'D:/db/lists//none/none.msk'"
+    } else {
+        r"'D:\db\lists\/none/none.msk'"
+    };
+    assert_eq!(
+        String::from_utf8(not_a_file(br"D:\db\lists\/none/none.msk")).unwrap(),
+        format!("To be memory mapped the file must exist: {written}")
+    );
+    assert_eq!(
+        not_a_file(b""),
+        b"To be memory mapped the file must exist: ''"
+    );
 }
 
 #[test]

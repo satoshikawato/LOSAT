@@ -1,0 +1,202 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: bf ins subject
+           1 sequences; 3,200 total letters
+
+
+
+<b>Query=</b> cut query
+
+Length=3200
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.326    0.137    0.494 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 9853321
+
+
+<b>Query=</b> probe query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+q1 cut query                                                          <a href=#q1>216</a>     1e-68
+
+
+>q1<a name=q1></a> cut query
+Length=3200
+
+ Score = 216 bits (551),  Expect = 1e-68, Method: Compositional matrix adjust.
+ Identities = 107/1600 (7%), Positives = 119/1600 (7%), Gaps = 1400/1600 (88%)
+
+Query  1     VTDVEEEGVKTAMCLTCDSTTVCLMDGKQLTAESDRAARHWNQLKECAWLDTWEWYFRPS  60
+             VTDVEEEGVKTAMCLTCDSTTVCLMDGKQLTAESDRAARHWNQLKECAWLDTWEWYFRPS
+Sbjct  1     VTDVEEEGVKTAMCLTCDSTTVCLMDGKQLTAESDRAARHWNQLKECAWLDTWEWYFRPS  60
+
+Query  61    VIPPPGLKYSGQMVAKQICRFDCWFSGIGTMMPARTQSVG--------------------  100
+             VIPPPGLKYSGQMVAKQICRFDCWFSGIGTMMPARTQSVG                    
+Sbjct  61    VIPPPGLKYSGQMVAKQICRFDCWFSGIGTMMPARTQSVGRAAYMKCQHRCHQDMKMEYD  120
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  121   YFKDYLAGEATLIGQDDKDVEQLTSGGRHVMINREKINYDFGAIYIILCHSMGNFGPLEM  180
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  181   PNDKLCMVQLVCTASACSHQCIKARFQIDFPGLDKGGAWVMSDATGDLYYIIWKTPIIMH  240
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  241   MFILTAYRDAKSATWWLFRWHGVFNEMEPCAVNYITEEHAITNYQGPLFRAMHDRWWVSA  300
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  301   QGVPQSGHHTSDIYYGFVLWCYDLCISSFDGNAFEDSMCITTFTMLWSIFYNMQLGWIEI  360
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  361   AACFQATYLEFHFMMANVVSGLWKIRYARMQLDPNAWIYRKVSRYNLYVKMHKNRPWYSV  420
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  421   GDGTPDTEWYISCECIQIPVSFQHHWNTWLQSSHGKKHARIYNDRQNFYEMLSVDQNINC  480
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  481   QIWPEDCKYRVHHPASKHNDYDATDFAAPLDKWALMVPLSQQRMGMNLPRATYKCWPVVP  540
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  541   MGVFLDNFNEYAYPFAPMKDHLHMYNLKRRRINYAHSLVHFTPTGMAGALLSFDDGRIYD  600
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  601   CNLDNHLWNALYMVTHWWRQESPDHEEHYPRCRVYRNAEMMWFNYFYSHWEQNMVPHTIQ  660
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  661   HVFMIMPASHICETNWHSDVVTNRQTQHKNIEDWQIYGFWTLHFGKWCWPCMMAHNIRLY  720
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  721   QKEYAICLMCAERWHAEQRAGAEPCWNCLQEGGRHHNGILGSPWHKIDGDMMCCAGKDSS  780
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  781   WGKIQKMRNINTRFPAANDTSYKCLPRCKQNHACTDMADKDWGWHGTQRDQESGCEKMKV  840
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  841   WMAGMKSMEKAYYIDFAYWSSFKSYTFPKFGAGPVWAEAMIFNLDGDRVQCSYRNMECNM  900
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  901   AISYSSQPGEQERERQSGELFHFLSYPSCITNVYAMKTHFTAVVREFNFVCHFWPHFVWW  960
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  961   WFKTFYICRYLCVPSKASGYCGCYDVSAGYKFSQDCHLLEECHENMLRKHYGCKIVYMMD  1020
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  1021  AYPHCHKFANKAYFMQDVFHIPFVGFSWAAIASFQTWAHGWYFFLSDAIWPVPEYFTEIS  1080
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  1081  HHPQYPNGDMGHPRDGFTTSDEEHCHIVHSAQKFYEAEYLIHNDVVGFVLPYADEQTANP  1140
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  1141  VTFVPQAPKSLGGCNWNLWVIHCFPYTHGIQCYHDNYRDHVDNNMRSCKQMNKEKHCHWC  1200
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  1201  TRCPYGCHATGNRHNICECRMHCIREVDYSGWFVYIHTHWWFASRFTDTPRTMPAFDYQQ  1260
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  1261  CRFEWRTGNMHRFTMNGSDEWSQKSDNYRDAWIEPHWYPTCHLGYDLEVNSEHMRISCKC  1320
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  1321  VQHWENYTGVNARTLTDMTQLAAKFDSNKLTLQHIVHMLNTVDRLIRCMWQCYCAATATT  1380
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  1381  AWMTHDRVTSIIGTDTLSFLNCWIYDLWVYVAFDENCVDWRLRKHQMNFISRGRYKIHNA  1440
+
+Query        ------------------------------------------------------------  
+                                                                         
+Sbjct  1441  KLEHETIEVAQPEPMTDDVIQPIREGWNIKHPHVYFPCTQHFATMKTNMLMTTFTSYSHD  1500
+
+Query  101   DYSGQTFTIAVRTEYKLGVGACCRMDFKDKALAIMHCRPNCQANPWVEYLFIGGFHMYWM  160
+               +    T+     Y    G     +    A          +A+   E  F    ++   
+Sbjct  1501  KCAMICRTVWQSCIYTKSDGLTGGKNIVWDACGCCQEYVMEEASFVSEREFPAACYLSNG  1560
+
+Query  161   RPFGNVGKFELQQFRHELIDDVKIIVPLWHWEINVHKLCD  200
+               +                    +       +  + +   
+Sbjct  1561  DCWIFAWVVTNPPEAACEDYSCNVEPQFCFDQDRMKRAPK  1600
+
+
+
+Lambda      K        H
+   0.326    0.137    0.494 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 9853321
+
+
+  Database: bf ins subject
+    Posted date:  Dec 23, 2026  10:20 AM
+  Number of letters in database: 3,200
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

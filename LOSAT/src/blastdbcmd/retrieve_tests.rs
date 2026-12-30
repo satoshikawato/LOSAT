@@ -273,7 +273,7 @@ fn entry_ids_name_the_kinds_of_index_they_look_up() {
     ];
     for (entry, want) in rows {
         assert_eq!(
-            entry_kinds(entry),
+            entry_lookups(entry).all,
             want,
             "{}",
             String::from_utf8_lossy(entry)
@@ -283,15 +283,147 @@ fn entry_ids_name_the_kinds_of_index_they_look_up() {
     let file = dir.join("ids.txt");
     std::fs::write(&file, "n3\n1001 1-5\n").unwrap();
     assert_eq!(
-        entry_batch_kinds(file.as_os_str()),
+        entry_batch_lookups(file.as_os_str()).all,
         kinds(true, true, false, false, true)
     );
     // The standard input and a file that is not a regular one are read by the run alone: every
     // kind. A missing file stops the run before any lookup: none.
-    assert_eq!(entry_batch_kinds(OsStr::new("-")), EntryKinds::ALL);
-    assert_eq!(entry_batch_kinds(dir.as_os_str()), EntryKinds::ALL);
+    assert_eq!(entry_batch_lookups(OsStr::new("-")), EntryLookups::ALL);
+    assert_eq!(entry_batch_lookups(dir.as_os_str()), EntryLookups::ALL);
     assert_eq!(
-        entry_batch_kinds(dir.join("nosuch.txt").as_os_str()),
-        EntryKinds::default()
+        entry_batch_lookups(dir.join("nosuch.txt").as_os_str()),
+        EntryLookups::NONE
     );
+}
+
+// Row D35-ORD0: the lookups of `-entry` and `-entry_batch` keep the order of their ids. A version 4
+// lookup stops the run at the first id whose simplification throws (`gnl|BL_ORD_ID|0`, whose tag
+// stays text): it looks up the ids before it alone. A version 5 one skips that id and looks every
+// other up.
+#[test]
+fn entry_lookups_stop_a_version4_lookup_at_an_id_that_throws() {
+    let string = EntryKinds {
+        string: true,
+        ..EntryKinds::NONE
+    };
+    let ord0_first = entry_lookups(b"gnl|BL_ORD_ID|0,n3");
+    assert_eq!(
+        ord0_first,
+        EntryLookups {
+            all: string,
+            v4: EntryKinds::NONE,
+            v4_throws: true,
+            v4_by_line: EntryKinds::NONE,
+            v4_by_line_throws: true,
+        }
+    );
+    let ord0_last = entry_lookups(b"n3,gnl|BL_ORD_ID|0,gnl|ti|7");
+    assert!(ord0_last.v4_throws);
+    assert_eq!(ord0_last.v4, string);
+    assert!(ord0_last.all.ti && ord0_last.all.string);
+    // An ordinal id that a version 4 lookup reads does not throw.
+    let ord3 = entry_lookups(b"gnl|BL_ORD_ID|3,n3");
+    assert!(!ord3.v4_throws);
+    assert_eq!(ord3.v4, ord3.all);
+    // A later input of the request is looked up only where no earlier one stopped the lookup.
+    let mut merged = ord0_first;
+    merged.merge(EntryLookups::ALL);
+    assert_eq!(merged.v4, EntryKinds::NONE);
+    assert_eq!(merged.all, EntryKinds::ALL);
+    let mut merged = EntryLookups::NONE;
+    merged.merge(ord0_last);
+    assert_eq!(merged, ord0_last);
+    // A batch file keeps its line order.
+    let dir = crate::utils::test_dir::TempDir::unique("d35-ord0-batch");
+    let file = dir.join("ids.txt");
+    std::fs::write(&file, "gnl|BL_ORD_ID|0\nn3\n").unwrap();
+    assert_eq!(entry_batch_lookups(file.as_os_str()), ord0_first);
+}
+
+// Review r1 M-1 of PR #2317: line by line (`-entry_batch -get_dups`) the run checks the mask
+// algorithm of a line's format before it looks the line's id up, and skips the line where the
+// database lacks it (blastdbcmd.cpp:456-460, `s_IsMaskAlgoIdValid` :258-269): a throwing id on a
+// line whose format names an algorithm (a word that reads as an id of 0 or more) ends the
+// line-by-line lookups no more, as the check does not read the database's algorithms. The batch
+// without `-get_dups` looks every id up before any format (:399-407), so its lookups end there
+// still.
+#[test]
+fn a_batch_line_that_its_mask_algorithm_may_skip_ends_no_line_by_line_lookup() {
+    let string = EntryKinds {
+        string: true,
+        ..EntryKinds::NONE
+    };
+    let dir = crate::utils::test_dir::TempDir::unique("d35-ord0-format");
+    let file = dir.join("ids.txt");
+    for (text, by_line_ends) in [
+        ("gnl|BL_ORD_ID|0 7\nn3\n", false),
+        ("gnl|BL_ORD_ID|0\t1-5 minus 0\nn3\n", false),
+        ("gnl|BL_ORD_ID|0\nn3\n", true),
+        ("gnl|BL_ORD_ID|0 1-5\nn3\n", true),
+        ("gnl|BL_ORD_ID|0 minus\nn3\n", true),
+        ("gnl|BL_ORD_ID|0 x\nn3\n", true),
+    ] {
+        std::fs::write(&file, text).unwrap();
+        let lookups = entry_batch_lookups(file.as_os_str());
+        assert!(lookups.v4_throws, "{text:?}");
+        assert_eq!(lookups.v4, EntryKinds::NONE, "{text:?}");
+        let by_line = if by_line_ends {
+            EntryKinds::NONE
+        } else {
+            string
+        };
+        assert_eq!(lookups.v4_by_line, by_line, "{text:?}");
+        assert_eq!(lookups.all, string, "{text:?}");
+    }
+    // A line that the run surely looks up ends them where its id throws, after a skipped one too.
+    std::fs::write(&file, "gnl|BL_ORD_ID|0 7\nn3\ngnl|BL_ORD_ID|0\ngnl|ti|7\n").unwrap();
+    let lookups = entry_batch_lookups(file.as_os_str());
+    assert_eq!(lookups.v4_by_line, string);
+    assert!(lookups.all.ti);
+    // `-entry` has no format: its ids end at the first that throws.
+    let entry = entry_lookups(b"gnl|BL_ORD_ID|0,n3");
+    assert_eq!(entry.v4_by_line, EntryKinds::NONE);
+}
+
+// The words of a batch line's format, the one reader for the run and the `-logfile` check: a word
+// with a `-` is the range, `minus` the strand of a nucleotide database (the id -1 of a protein
+// one), any other the mask algorithm id that `NStr::StringToNonNegativeInt` reads.
+#[test]
+fn batch_format_words_read_as_the_run_reads_them() {
+    // A function, not a closure: the words borrow the format, which a closure's elided parameter
+    // lifetime cannot return.
+    fn words(format: &[u8], protein: bool) -> Vec<FormatWord<'_>> {
+        format_words(format, protein).collect()
+    }
+    assert_eq!(
+        words(b"1-5 \tMinus 3", false),
+        [
+            FormatWord::Range(b"1-5"),
+            FormatWord::Minus,
+            FormatWord::MaskAlgo(3)
+        ]
+    );
+    assert_eq!(
+        words(b"1-5 minus x", true),
+        [
+            FormatWord::Range(b"1-5"),
+            FormatWord::MaskAlgo(-1),
+            FormatWord::MaskAlgo(-1)
+        ]
+    );
+    for (format, checks) in [
+        (&b""[..], false),
+        (b"1-5", false),
+        (b"minus", false),
+        (b"x", false),
+        (b"0", true),
+        (b"1-5 minus 7", true),
+    ] {
+        assert_eq!(
+            format_checks_mask_algo(format),
+            checks,
+            "{:?}",
+            String::from_utf8_lossy(format)
+        );
+    }
 }

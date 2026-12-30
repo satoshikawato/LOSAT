@@ -1,14 +1,15 @@
 use super::*;
+use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
 
 /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
-fn frame(frame: i8, residues: &[u8]) -> QueryFrame {
+fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
     let mut aa_seq = Vec::with_capacity(residues.len() + 2);
     aa_seq.push(0);
     aa_seq.extend_from_slice(residues);
     aa_seq.push(0);
-    QueryFrame {
+    Frame {
         frame,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len() * 3 + 2,
@@ -76,8 +77,11 @@ fn batched_extensions_equal_scan_unit() {
         let s_len = 300 + rng.below(500) as usize;
         // Every fourth case scans the query against itself: long walks, walks that reach the
         // ends of both sequences.
-        let s_frames: Vec<QueryFrame> = if case % 4 == 3 {
-            frames.clone()
+        let s_frames: Vec<OwnedFrame> = if case % 4 == 3 {
+            frames
+                .iter()
+                .map(|f| frame(f.frame, &f.aa_seq[1..=f.aa_len]))
+                .collect()
         } else {
             [1i8, 2, 3, -1, -2, -3]
                 .iter()
@@ -119,7 +123,11 @@ fn batched_extensions_equal_scan_unit() {
             passed: None,
             subject_besthit: false,
         };
-        let mut scratch = XScratch::new(false);
+        // A table that units before filled, every other pair of cases near the limit of its offset;
+        // the reference scan of a unit starts on a fresh one.
+        let longest = s_frames.iter().map(|f| f.aa_len).max().unwrap_or(0);
+        let near_limit = case / 2 % 2 == 1;
+        let mut scratch = XScratch::x_used(&pp.groups, longest, window, near_limit, || rng.next());
         for (f, s_frame) in s_frames.iter().enumerate() {
             // Every other case scans a chunk that starts inside the frame (offset > 0).
             let offset = if case % 2 == 1 { s_frame.aa_len / 3 } else { 0 };
@@ -136,14 +144,9 @@ fn batched_extensions_equal_scan_unit() {
                 }
                 let unit = pp.x_unit(&inp, f, 0, chunk, g);
                 let mut reference: Vec<InitHSP> = Vec::new();
-                pp.scan_unit::<_, _, false>(
-                    &unit,
-                    &inp,
-                    &mut scratch,
-                    &mut reference,
-                    &mut XNoProbe,
-                );
-                let reference_diag = scratch.diag.clone();
+                let mut fresh = XScratch::new(false);
+                pp.scan_unit::<_, _, false>(&unit, &inp, &mut fresh, &mut reference, &mut XNoProbe);
+                let left = fresh.x_left(chunk.length, window);
                 for len in [1, 2, 3, 8, 16] {
                     let mut batched: Vec<InitHSP> = Vec::new();
                     let (cands, early) = if len == 8 {
@@ -168,7 +171,7 @@ fn batched_extensions_equal_scan_unit() {
                         "case {case} frame {f} group {g} batch {len}: records"
                     );
                     assert!(
-                        scratch.diag == reference_diag,
+                        scratch.x_left(chunk.length, window) == left,
                         "case {case} frame {f} group {g} batch {len}: table"
                     );
                     if len == 16 {
@@ -274,6 +277,7 @@ fn batch_resolution_equals_extend_hit_two_hit() {
             x_dropoff_per_context: &x_dropoff_per_context,
             subject: &subject,
             subject_sent: &[],
+            sent_keys: None,
             s_f_idx: 2,
             s_frame: -1,
             s_idx: 7,

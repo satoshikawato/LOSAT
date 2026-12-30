@@ -81,6 +81,12 @@ def fixtures(directory):
     # TBLASTN subjects: the coding sequence, a nucleotide prefix and a short piece of the coding sequence.
     records["tblastn-subjects"] = [records["blastx-query"][0], seq[:900], records["blastx-query"][0][:120]]
     (directory / "tblastn-subjects.fasta").write_text("".join(f">seq{i}\n{value}\n" for i, value in enumerate(records["tblastn-subjects"])))
+    # megablast's table of 4^12 cells as packed CSR (LOSAT_X_MBCSR), as LOSAT/tests/blastn_mb_csr.rs reaches it:
+    # 200 kb of Sakai against five copies of MG1655 (23 Mb) is above its size rule.
+    sakai, mg1655 = ("".join((TESTS / f"fasta/{name}.fna").read_text().split("\n", 1)[1].split()) for name in ["Sakai", "MG1655"])
+    records["megablast-csr-query"], records["megablast-csr-subject"] = [sakai[1_000_000:1_200_000]], [mg1655] * 5
+    for name in ["megablast-csr-query", "megablast-csr-subject"]:
+        (directory / f"{name}.fasta").write_text("".join(f">seq{i}\n{value}\n" for i, value in enumerate(records[name])))
     return {name: directory / f"{name}.fasta" for name in records}
 
 
@@ -211,6 +217,7 @@ def main():
     if args.serial: prefixes["serial"] = [args.node, TESTS / "run_losat_wasi.js", args.serial.resolve()]
     if args.native_serial: prefixes["native-serial"] = [args.native_serial.resolve()]
     cases = [("blastn", "blastn", "nuc1", "nuc1", 10), ("megablast", "blastn", "nuc1", "nuc3", 10),
+             ("megablast-csr", "blastn", "megablast-csr-query", "megablast-csr-subject", 10),
              ("blastp", "blastp", "aa3", "aa3", 10)]
     # BLASTX joins the parity and thread contract (its pool line names the program BLASTX).
     cases += [("blastx", "blastx", "blastx-query", "aa3", 10)]
@@ -224,7 +231,8 @@ def main():
               for e in ([0.1, 10, 10000] if s in ["unequal", "remainder"] else [10])]
     for label, program, query, subject, evalue in cases:
         common = ["-query", inputs[query], "-subject", inputs[subject], "-outfmt", "6", "-evalue", str(evalue), "-out", "{out}"]
-        if program == "blastn": common += ["-task", label]
+        if program == "blastn": common += ["-task", label.removesuffix("-csr")]
+        env = {"LOSAT_WASI_THREADS_DEBUG": "1", **({"LOSAT_TIMING": "1"} if label == "megablast-csr" else {})}
         oracle = str(args.oracle_dir.resolve() / program) if args.oracle_dir else program
         version = subprocess.check_output([oracle, "-version"], text=True)
         assert "2.17.0" in version, version
@@ -235,8 +243,9 @@ def main():
         reference, _ = execute(label + "/oracle", [oracle, *common, "-num_threads", "1"])
         for kind, prefix in prefixes.items():
             for n in ([1] if kind in ["serial", "native-serial"] else [1, 2, 4, 8, 16]):
-                data, log = execute(f"{label}/{kind}-n{n}", [*prefix, program, *common, "-num_threads", str(n)], {"LOSAT_WASI_THREADS_DEBUG": "1"})
+                data, log = execute(f"{label}/{kind}-n{n}", [*prefix, program, *common, "-num_threads", str(n)], env)
                 assert data == reference, f"raw output differs: {label}/{kind}-n{n}"
+                if label == "megablast-csr": assert "[TIMING] x_bn_csr: builds=1 " in log, (label, kind, n, log)
                 validate_thread_evidence(log, n, "native" if kind == "native-serial" else kind)
         print(label, "raw parity + thread contract PASS", flush=True)
     # NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:114-127

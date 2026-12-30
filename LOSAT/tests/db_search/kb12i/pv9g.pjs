@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "pv9g",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pv9g",
+  "number-of-letters": 425,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-27T05:07:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 2,
+  "bytes-total": 50114,
+  "bytes-to-cache": 541,
+  "files": [
+    "pv9g.pdb",
+    "pv9g.phr",
+    "pv9g.pin",
+    "pv9g.pog",
+    "pv9g.pos",
+    "pv9g.pot",
+    "pv9g.psq",
+    "pv9g.ptf",
+    "pv9g.pto"
+  ]
+}

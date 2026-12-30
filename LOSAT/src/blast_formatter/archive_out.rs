@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::io::Write;
 
 use super::archive::{invalid_archive, post_line, stop_error, Output, Spill};
+use super::archive_places::{found_in_places, SharedIds};
 use super::loader_bioseq::LoaderBioseq;
 use super::refusals::{Refusal, ARCHIVE_FORMATS};
 use super::tabular::{self, located_queries};
@@ -359,7 +360,9 @@ fn build_program_options(
 /// Formats one archive search object as `-outfmt 11` (`Blast4-archive`). `database` is the
 /// archive's database name, `opened` the database that the run opened for it (the scope's loader
 /// of the queries given as locations, `tabular::located_queries`, with the run's taxonomy record
-/// `taxdb`; `believe` is `-parse_deflines`).
+/// `taxdb`; `believe` is `-parse_deflines`). `shared` are the ids that several Bioseqs of the
+/// request may have (`archive_places::found_in_places`), `None` where none is shared and with a
+/// database, for which `build_request_endpoints` collects those of the queries.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_archive(
     search: &Search,
@@ -371,6 +374,7 @@ pub(super) fn write_archive(
     loaders: &tabular::LoaderRun,
     believe: bool,
     psi_step: Result<u32, ()>,
+    shared: Option<&SharedIds>,
     output: &mut Output<'_>,
     buf: &mut Vec<u8>,
     diag: &mut Diag,
@@ -413,8 +417,14 @@ pub(super) fn write_archive(
         believe,
         format: ARCHIVE_FORMATS,
     };
-    let endpoints =
-        build_request_endpoints(search, is_psiblast, database, &located, handle_service)?;
+    let endpoints = build_request_endpoints(
+        search,
+        is_psiblast,
+        database,
+        &located,
+        handle_service,
+        shared,
+    )?;
     // The texts of the queries' loads (`GetBioseqSet`), before the archive is written.
     post_line(output, diag, &endpoints.load_texts);
     let (queries, subject, service) = (endpoints.queries, endpoints.subject, endpoints.service);
@@ -517,13 +527,15 @@ pub(super) fn results_pssm(search: &Search, is_psiblast: bool) -> Option<V<'_>> 
 }
 
 /// Builds the request's endpoints (`Endpoints`), validating `results.pssm` (`results_pssm`), and
-/// loading the queries of a `seq-loc-list` through the object's scope (`located_endpoint`).
+/// loading the queries of a `seq-loc-list` through the object's scope (`located_endpoint`). Each
+/// query and `-subject` Bioseq is the one that the scope finds in its place (`found_in_places`).
 fn build_request_endpoints<'a>(
     search: &'a Search,
     is_psiblast: bool,
     database: Option<&'a [u8]>,
     located: &tabular::ScopeInputs<'_>,
     default_service: &'static str,
+    shared: Option<&SharedIds>,
 ) -> anyhow::Result<Endpoints<'a>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:408-420
     if let Some(pssm) = results_pssm(search, is_psiblast) {
@@ -546,20 +558,42 @@ fn build_request_endpoints<'a>(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:609-656
+    let mut subjects = match database {
+        Some(_) => Vec::new(),
+        None => search.request.subject.bioseqs(),
+    };
+    let first = located.loaders.first_object();
     let (queries, required, load_texts) = match &search.request.queries {
-        Queries::SeqLocList(_) => located_endpoint(search, located)?,
+        Queries::SeqLocList(_) => {
+            let mut bioseqs = Vec::new();
+            if let Some(shared) = shared {
+                let locs = search.request.queries.seq_locs();
+                let ids: Vec<&ParsedSeqId> = locs.map(location_id).collect();
+                let found = found_in_places(shared, Vec::new(), subjects, &ids, first)?;
+                (bioseqs, subjects) = (found.located, found.subjects);
+            }
+            located_endpoint(search, located, &bioseqs)?
+        }
         Queries::BioseqSet(_) | Queries::Pssm(_) => {
             let bioseqs = search.request.queries.bioseqs();
-            let any_local = bioseqs
+            let ids: Vec<&ParsedSeqId> = bioseqs
                 .iter()
-                .any(|bioseq| bioseq.ids().next().is_some_and(is_local_id));
+                .map(|bioseq| bioseq.ids().next().expect("checked in check_queries"))
+                .collect();
+            let any_local = ids.iter().any(|id| is_local_id(id));
+            // The database, also one of an object before (`m_Dbs`), stands for the subjects.
+            let of_queries = database.and_then(|_| SharedIds::of(&bioseqs, &subjects));
+            let bioseqs = match shared.or(of_queries.as_ref()) {
+                Some(shared) => {
+                    let found = found_in_places(shared, bioseqs, subjects, &[], first)?;
+                    subjects = found.subjects;
+                    found.queries
+                }
+                None => bioseqs,
+            };
             let queries = if any_local {
                 EmitQueries::Bioseqs(bioseqs.into_iter().map(EmitBioseq::Read).collect())
             } else {
-                let ids = bioseqs
-                    .into_iter()
-                    .map(|bioseq| bioseq.ids().next().expect("checked in check_queries"))
-                    .collect();
                 EmitQueries::SeqLocs(ids)
             };
             (queries, None, Vec::new())
@@ -573,7 +607,7 @@ fn build_request_endpoints<'a>(
             }
             EmitSubject::Database(name)
         }
-        None => EmitSubject::Sequences(search.request.subject.bioseqs()),
+        None => EmitSubject::Sequences(subjects),
     };
 
     Ok(Endpoints {
@@ -583,6 +617,14 @@ fn build_request_endpoints<'a>(
         required,
         load_texts,
     })
+}
+
+/// The Seq-id of a query location, a `whole` or an interval.
+fn location_id(loc: V<'_>) -> &ParsedSeqId {
+    match loc.choice() {
+        ("whole", id) => id.seq_id(),
+        (_, int) => int.field(member::seq_interval::ID).seq_id(),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:197-209
@@ -597,19 +639,21 @@ fn build_request_endpoints<'a>(
 /// stack trace of its own binary). The first location, an interval whose length is not its
 /// Bioseq's (the `int` of `TSeqPos`), gives `RequiredStart` and `RequiredEnd`. The locations are
 /// written as read, unless one has a local or general id (`IsLocalId`): then every location's
-/// Bioseq, a `-subject` Bioseq as read and a database sequence as the database loader makes it
+/// Bioseq, a `-subject` Bioseq as read (the one of `found`, `archive_places::Found::located`, where
+/// that has one for the location) and a database sequence as the database loader makes it
 /// (`loader_bioseq::LoaderBioseq`, with the reader of its sources' names that the run's other
 /// readers of stored titles use, `HeaderReader::source_names`).
 fn located_endpoint<'a>(
     search: &'a Search,
     located: &tabular::ScopeInputs<'_>,
+    found: &[Option<Bioseq<'a>>],
 ) -> anyhow::Result<(EmitQueries<'a>, Option<(i32, i32)>, Vec<u8>)> {
     let queries = &search.request.queries;
     let subjects = match located.database {
         Some(_) => Vec::new(),
         None => search.request.subject.bioseqs(),
     };
-    let entries = match located_queries(located, &subjects, queries)? {
+    let entries = match located_queries(located, &subjects, queries, None)? {
         tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
             return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
         }
@@ -633,13 +677,7 @@ fn located_endpoint<'a>(
         }
         _ => None,
     };
-    let local = locs.iter().any(|loc| {
-        let id = match loc.choice() {
-            ("whole", id) => id,
-            (_, int) => int.field(member::seq_interval::ID),
-        };
-        is_local_id(id.seq_id())
-    });
+    let local = locs.iter().any(|&loc| is_local_id(location_id(loc)));
     if !local {
         return Ok((EmitQueries::Locations(locs), required, load_texts));
     }
@@ -648,13 +686,15 @@ fn located_endpoint<'a>(
         .map(|(_, db)| (db, HeaderReader::new(db, false)));
     let bioseqs = blocks
         .iter()
-        .map(|&at| {
+        .enumerate()
+        .map(|(place, &at)| {
             let entry = &entries[at];
+            let found = found.get(place).copied().flatten();
             let loaded = match &headers {
                 Some((db, headers)) => LoaderBioseq::of(db, headers, entry)?,
                 None => None,
             };
-            Ok(match (loaded, entry.bioseq()) {
+            Ok(match (loaded, found.or(entry.bioseq())) {
                 (Some(loaded), _) => EmitBioseq::Loaded(Box::new(loaded)),
                 (None, Some(bioseq)) => EmitBioseq::Read(bioseq),
                 (None, None) => unreachable!("a located query is a database's or a Bioseq"),

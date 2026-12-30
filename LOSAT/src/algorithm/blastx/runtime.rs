@@ -153,6 +153,18 @@ impl BatchResults {
             .len()
             .min(self.shown.get(query).copied().unwrap_or(cut))]
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:893-899
+    /// The lists of the query `query` that a batch's reports read: those that the formatter's cut
+    /// keeps (`cut_lists`), or, with `every_list`, all of them (the organism report, whose
+    /// Seq-aligns NCBI does not cut).
+    pub(crate) fn read_lists(&self, query: usize, cut: usize, every_list: bool) -> &[HspList] {
+        if every_list {
+            &self.queries[query]
+        } else {
+            self.cut_lists(query, cut)
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1539-1554
@@ -1196,6 +1208,8 @@ impl Runtime<'_> {
         full: &[ContextParameters],
         queries: &mut [HitList],
     ) -> Result<()> {
+        // One interval tree and one DP memory for the batch's lists (`preliminary::XGapped`).
+        let mut kept = None;
         for lists in result_batches {
             let encoded = self.subjects.read_searched(lists[0].oid, self.options)?;
             for list in lists {
@@ -1207,6 +1221,7 @@ impl Runtime<'_> {
                     full,
                     self.options,
                     &encoded,
+                    &mut kept,
                     &mut |h, contained| self.observer.containment(h, contained),
                 )?;
                 let (output, _) = finalize_redone(

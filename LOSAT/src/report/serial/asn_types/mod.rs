@@ -36,6 +36,10 @@ pub(crate) mod table;
 #[cfg(test)]
 mod built_sets_tests;
 #[cfg(test)]
+mod damaged_asn_tests;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
+#[cfg(test)]
 mod read_ber_tests;
 #[cfg(test)]
 mod read_pointer_tests;

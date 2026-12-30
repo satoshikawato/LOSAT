@@ -155,14 +155,9 @@ pub struct Csr {
     x_bits: Vec<u64>,
     qs: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's keep that takes `offsets` back when the CSR
-    /// is dropped, with `Keep::take_buffer`'s length and written elements (`x_kept`), and
-    /// whether it is offered `qs` too (LOSAT_X_CSRQSKEEP, `x_kept_with_qs`).
-    x_keep: Option<(
-        std::sync::Arc<super::x_mb_lut_keep::Keep>,
-        usize,
-        usize,
-        bool,
-    )>,
+    /// is dropped (`x_kept`), and whether it is offered `qs` too (LOSAT_X_CSRQSKEEP,
+    /// `x_kept_with_qs`).
+    x_keep: Option<(std::sync::Arc<super::x_mb_lut_keep::Keep>, bool)>,
 }
 
 // EXPERIMENT (LOSAT_X_MBLUTKEEP): `offsets` goes back to the batch loop's keep when the build
@@ -172,8 +167,8 @@ pub struct Csr {
 // No NCBI counterpart (memory only): where the CSR's arrays go when its batch drops it.
 impl Drop for Csr {
     fn drop(&mut self) {
-        if let Some((keep, length, dirty, qs_back)) = self.x_keep.take() {
-            keep.give_back_buffer(std::mem::take(&mut self.offsets), length, dirty);
+        if let Some((keep, qs_back)) = self.x_keep.take() {
+            keep.give_back(std::mem::take(&mut self.offsets));
             if qs_back {
                 keep.give_back_qs(&mut self.qs);
             }
@@ -183,14 +178,9 @@ impl Drop for Csr {
 
 impl Csr {
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the CSR whose `offsets` goes back to `keep` when it is
-    /// dropped (`take` = `Keep::take_buffer`'s length and written elements). Its `qs` is freed
-    /// with it (a contiguous build, `x_bn_csr`).
-    pub(super) fn x_kept(
-        mut self,
-        keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>,
-        take: (usize, usize),
-    ) -> Self {
-        self.x_keep = Some((std::sync::Arc::clone(keep), take.0, take.1, false));
+    /// dropped. Its `qs` is freed with it (a contiguous build, `x_bn_csr`).
+    pub(super) fn x_kept(mut self, keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>) -> Self {
+        self.x_keep = Some((std::sync::Arc::clone(keep), false));
         self
     }
 
@@ -200,9 +190,8 @@ impl Csr {
     pub(super) fn x_kept_with_qs(
         mut self,
         keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>,
-        take: (usize, usize),
     ) -> Self {
-        self.x_keep = Some((std::sync::Arc::clone(keep), take.0, take.1, true));
+        self.x_keep = Some((std::sync::Arc::clone(keep), true));
         self
     }
 
@@ -361,6 +350,14 @@ impl<'a> XPacked<'a> {
     #[inline(always)]
     pub(crate) fn x_bits_bytes(self) -> usize {
         std::mem::size_of_val(self.bits)
+    }
+
+    /// The words of presence bits (even elements, one for 64 cells: `cell`'s is bit `cell % 64` of
+    /// element `(cell >> 6) << 1`) with their ranks between them, for the tile scan, which reads a
+    /// tile's bits in one loop (`two_stage_scan`'s `XTileReads::bits`).
+    #[inline(always)]
+    pub(crate) fn x_bits(self) -> &'a [u64] {
+        self.bits
     }
 
     /// Whether `cell` has a run: its presence bit, `x_rank`'s test without the count. For a scan
@@ -874,11 +871,10 @@ pub(super) unsafe fn x_assemble_packed(
 }
 
 /// EXPERIMENT (LOSAT_X_MBLUTKEEP): `buffer` emptied, with room for `len` elements (the buffer
-/// of a build's `offsets`: the batch loop's kept table, `x_mb_lut_keep::Keep::take_buffer`, or an
-/// empty vector). A build writes every element it uses before it reads one. A kept table has the
-/// room already (`take_buffer` gives one out only with room for the most its builds ask here), so
-/// it keeps its allocation and its elements past those the build writes, which
-/// `Keep::give_back_buffer` counts on.
+/// of a build's `offsets`: the batch loop's kept table or a fresh one, `x_mb_lut_keep::Keep::take_buffer`,
+/// or an empty vector). A build writes every element it uses before it reads one. A buffer of the keep has
+/// the room already (`take_buffer` is asked for the most its builds ask here), so it keeps its
+/// allocation.
 pub(super) fn x_offsets_buffer(mut buffer: Vec<u32>, len: usize) -> Vec<u32> {
     buffer.clear();
     buffer.reserve_exact(len);
@@ -907,7 +903,8 @@ pub(super) fn build(
     // Once per table: the bounds the unchecked writes below rely on.
     assert!(!words.two_templates && cells.is_multiple_of(2048) && pv_array_bts >= 5);
     assert_eq!(helper_array.len(), cells >> 11);
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut offsets = x_offsets_buffer(x_offsets, cells + 1);
     let ob = offsets.as_mut_ptr();
     // SAFETY: `cells + 1` elements of the capacity, written here before anything reads them.

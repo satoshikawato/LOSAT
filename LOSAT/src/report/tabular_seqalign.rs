@@ -222,6 +222,27 @@ pub(crate) fn row_scores(align: &ReadAlign<'_>, spec: &TabularSpec) -> Result<Ro
     Ok(out)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:782-799
+/// Whether the query block's `catch` takes `stop`, an exception of the read of a Std-seg's or
+/// discontinuous segments' own query range (`ReadAlign::row_range`) by the block's coverage
+/// (`x_SetQueryCovSeqalign`, inside the block's `try`).
+fn coverage_caught(stop: &ReadStop) -> bool {
+    matches!(
+        stop,
+        ReadStop::Stop(
+            Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. }
+        )
+    )
+}
+
+/// Whether a row of `align` whose query the scope gives ends at the query block's `catch`
+/// (`RowPlan::leaves`), its coverage throwing ([`row_plan`]).
+pub(crate) fn query_coverage_catches(align: &ReadAlign<'_>) -> bool {
+    matches!(align.variant(), "std" | "disc")
+        && align.named_real("hsp_percent_coverage").is_none()
+        && align.row_range(0).is_err_and(|stop| coverage_caught(&stop))
+}
+
 /// What a row reads of its Seq-align after its scores and ids and before its letters
 /// (`row_plan`): the query's coverage and, where the counts' block opens, the Dense-seg.
 #[derive(Debug)]
@@ -287,9 +308,7 @@ pub(crate) fn row_plan(
         if query_block {
             match query_coverage_per_hsp(align, None, ctx.query_length) {
                 Ok(qcovhsp) => qcovhsp,
-                Err(ReadStop::Stop(
-                    Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. },
-                )) => return Ok(plan(-1, None, true)),
+                Err(stop) if coverage_caught(&stop) => return Ok(plan(-1, None, true)),
                 Err(other) => return Err(other),
             }
         } else {
@@ -510,7 +529,10 @@ impl RowPlan {
     /// table does not have (`GetTransTable`), or whose letters past its sequence's end (the
     /// query's and the subject's lengths) leave a segment without whole codons
     /// (`TranslateNAToAA`). Read before any byte (the driver's pre-pass, row 0 then row 1, each
-    /// after its Bioseq's letters), on the rows' lengths alone.
+    /// after its Bioseq's letters), on the rows' lengths alone. (Inlined: read twice per row of a
+    /// table that reads letters, most of which have no row of width 3; the translation itself is
+    /// `risky_translation_stop`'s.)
+    #[inline(always)]
     pub(crate) fn translation_stop(
         &self,
         ctx: &RowContext<'_>,
@@ -534,20 +556,46 @@ impl RowPlan {
         if !risky {
             return Ok(None);
         }
-        let denseg = pair_denseg(ds);
-        let mut buffers = MapBuffers::default();
-        let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
-        let mut codes = [None; 2];
-        codes[row] = code.flatten();
-        let counted = LengthsOnly {
-            sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
-            codes,
-        };
-        match aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default()) {
-            Ok(_) => Ok(None),
-            Err(error) => translation_exception(&error, row, ctx).map(Some),
-        }
+        risky_translation_stop(ds, ctx, row, code.flatten())
     }
+}
+
+/// [`RowPlan::translation_stop`] of the row `row` of `ds` of the genetic code `code` (`None`: not
+/// in NCBI's table) where its translation may throw: NCBI's exception, `None` where it does not.
+/// Out of line: no row that translates whole codons of a known code comes here.
+#[cold]
+#[inline(never)]
+fn risky_translation_stop(
+    ds: &PairDenseg,
+    ctx: &RowContext<'_>,
+    row: usize,
+    code: Option<DisplayCode>,
+) -> Result<Option<NcbiException>, ReadStop> {
+    let lengths = [ctx.query_length, ctx.subject_length];
+    let denseg = pair_denseg(ds);
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
+    let mut codes = [None; 2];
+    codes[row] = code;
+    let sizes = lengths.map(|length| u64::try_from(length).unwrap_or(0));
+    translation_error(&aln, row, sizes, codes)
+        .map(|error| translation_exception(&error, row, ctx))
+        .transpose()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+/// The error of the translation of the row `row` (of width 3) of `aln` in the genetic codes
+/// `codes`, `None` where it translates: asked on the lengths `sizes` of the rows' sequences alone,
+/// without a read of their letters (`LengthsOnly`).
+pub(crate) fn translation_error(
+    aln: &AlnMap<'_>,
+    row: usize,
+    sizes: [u64; 2],
+    codes: RowCodes,
+) -> Option<std::io::Error> {
+    let counted = LengthsOnly { sizes, codes };
+    aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default())
+        .err()
 }
 
 /// The first and the last position (plus strand) of `row`'s letters in `ds`: from the first to
@@ -602,7 +650,7 @@ pub(crate) fn translation_failure(
 
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
 /// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
-/// without its letters (`RowPlan::translation_stop`).
+/// without its letters (`translation_error`).
 struct LengthsOnly {
     sizes: [u64; 2],
     codes: RowCodes,
@@ -954,10 +1002,8 @@ pub(crate) fn subject_scores(
             None => Ok(None),
         }
     };
-    let mut compute = [
-        spec_text.windows(5).any(|w| w == b"qcovs"),
-        spec_text.windows(6).any(|w| w == b"qcovus") && blastn,
-    ];
+    let scores = crate::report::tabular::InsertedScores::of_text(spec_text);
+    let mut compute = [scores.qcovs, scores.qcovus && blastn];
     // `InsertSubjectScores` reads both scores of the first Seq-align once it runs.
     if let (true, Some(first)) = (compute.iter().any(|&kind| kind), aligns.first()) {
         let held = [named(first, 0)?.is_some(), named(first, 1)?.is_some()];
@@ -980,14 +1026,17 @@ pub(crate) fn subject_scores(
         .filter(|&length| length > 0);
     let mut inserted: Vec<[Option<i32>; 2]> = vec![[None, None]; aligns.len()];
     if let (true, Some(query_length)) = (compute.iter().any(|&kind| kind), query_length) {
-        let mut left = 0;
-        while left < aligns.len() {
-            let id = aligns[left].seq_id(1)?;
-            let mut right = left + 1;
-            while right < aligns.len() && compare(aligns[right].seq_id(1)?, id) == Sic::Yes {
-                right += 1;
-            }
-            let group = &aligns[left..right];
+        // The groups of the XML hits (`try_hit_ranges`: each Seq-align whose subject id matches
+        // the group's first id).
+        let groups = crate::report::blast_xml::try_hit_ranges(
+            aligns,
+            |align| align.seq_id(1).map(Some),
+            |&first, &id| Ok(compare(id, first) == Sic::Yes),
+        );
+        for group in groups {
+            let group = group?;
+            let left = group.start;
+            let group = &aligns[group];
             for kind in 0..2 {
                 if !compute[kind] {
                     continue;
@@ -1006,7 +1055,6 @@ pub(crate) fn subject_scores(
                     ));
                 }
             }
-            left = right;
         }
     }
     // The rows' state (`m_QueryCovSubject`, `m_QueryCovUniqSubject`): `N/A` and -1 at first.
@@ -1045,16 +1093,18 @@ fn query_row_range(align: &ReadAlign<'_>) -> Result<(u32, u32), ReadStop> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2993
-/// `GetMasterCoverage`: the length of the union of the Seq-aligns' query ranges.
+/// `GetMasterCoverage` of the Seq-aligns `group` in their order: their query ranges as the
+/// pairwise query cover reads them (`hit_sort::master_range`: a range that ends at 2^32 - 1 and the
+/// empty range are of length 0) merged as it merges them (`hit_sort::master_covered_length`).
 fn master_coverage(group: &[ReadAlign<'_>]) -> Result<u64, ReadStop> {
+    use crate::report::hit_sort::{master_covered_length, master_range};
     let mut ranges = Vec::with_capacity(group.len());
     for align in group {
         // The query's `TSeqPos` positions (`query_row_range`).
         let (from, to) = query_row_range(align)?;
-        let (from, to) = if from > to { (to, from) } else { (from, to) };
-        ranges.push((u64::from(from), u64::from(to)));
+        ranges.push(master_range((u64::from(from), u64::from(to))));
     }
-    Ok(crate::report::tabular::union_length(&mut ranges) as u64)
+    Ok(master_covered_length(&mut ranges))
 }
 
 /// The refusal of qcovus over Std-seg Seq-aligns whose subject ranges overlap in part

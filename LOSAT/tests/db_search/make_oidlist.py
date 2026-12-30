@@ -78,8 +78,6 @@ TEXT_FILES = {
 
 def main() -> None:
     OUT.mkdir(exist_ok=True)
-    (OUT / ".gitattributes").write_text(
-        "# OID list and alias fixtures are compared byte for byte: no line-ending conversion.\n* -text\n")
     for name, data in MASKS.items():
         (OUT / name).write_bytes(data)
     for name, text in {**ALIASES, **TEXT_FILES}.items():

@@ -149,8 +149,9 @@ pub fn xml_subject_names_of(
 
 /// The `Iteration_message` of a query (data4xmlformat.cpp:156-169), or `None` when empty.
 /// `query_id` is the id that NCBI's warnings carry (`report::query_warnings::warning_query_id`),
-/// `warnings` the query's warning messages (any order; sorted and without repeats as NCBI keeps
-/// them) and `has_hits` whether the query has Seq-aligns.
+/// `warnings` the query's warning messages (in any order, but those of a query read past its
+/// earlier record's end in NCBI's: `sorted_query_messages`) and `has_hits` whether the query has
+/// Seq-aligns.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:156-169
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
@@ -278,15 +279,18 @@ fn own_message(
 /// id is not found, so the catch names it by that id (`fasta_id`, the record's `local_id` or the
 /// best of the ids that `-parse_deflines` read of its own record,
 /// `FastaRecord::seq_loc_believed`) with no title; its message is its result's
-/// (`own_message`). NCBI generates no title of the record, so none is refused (`Refusal`).
+/// (`own_message`), which names the query with `warning_title`: the record's title, or that of
+/// the PSSM's Bioseq that the search read ([`query_texts_with_warning_title`]). NCBI generates no
+/// title of the record, so none is refused (`Refusal`).
 pub fn dropped_query_text(
     record: &crate::blastinput::fasta_reader::FastaRecord,
+    warning_title: &[u8],
     warnings: &[String],
     has_hits: bool,
 ) -> QueryText {
     QueryText {
         title: Vec::new(),
-        message: own_message(record.warning_id(), &record.title, warnings, has_hits),
+        message: own_message(record.warning_id(), warning_title, warnings, has_hits),
         id: Some(fasta_id(
             record.local_id.as_bytes(),
             record.seq_loc_believed(),

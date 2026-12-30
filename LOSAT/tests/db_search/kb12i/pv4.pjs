@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pv4",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pv4.faa",
+  "number-of-letters": 940,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-22T14:42:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50569,
+  "bytes-to-cache": 1056,
+  "files": [
+    "pv4.pdb",
+    "pv4.phr",
+    "pv4.pin",
+    "pv4.pog",
+    "pv4.pos",
+    "pv4.pot",
+    "pv4.psq",
+    "pv4.ptf",
+    "pv4.pto"
+  ]
+}

@@ -1,0 +1,62 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: zc; zd
+           5 sequences; 460 total letters
+
+
+
+Query= q13
+
+Length=65
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+BBB00002.1 other                                                      145      160    100%   6e-52  97%       
+AAA00001.1 holder                                                     135      151    100%   4e-48  94%       
+BBB00001.1 other                                                      134      134    100%   8e-48  92%       
+AAA00001.1 holder                                                     83.6     195    98%    2e-27  81%       
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.141    0.527    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 18620
+
+
+  Database: zc
+    Posted date:  Dec 28, 2026  9:55 PM
+  Number of letters in database: 300
+  Number of sequences in database:  3
+
+  Database: zd
+    Posted date:  Dec 28, 2026  9:55 PM
+  Number of letters in database: 160
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

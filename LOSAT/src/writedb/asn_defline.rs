@@ -42,6 +42,7 @@ use crate::seqid::mask_handle::{
     GiimTree, TreeHandle, UnpackedAccessions,
 };
 use crate::seqid::model::{Date, Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
+use crate::seqid::relation::weak_match_ends;
 
 pub(super) fn as_choice(val: &Value) -> Option<(usize, &Value)> {
     match val {
@@ -1454,7 +1455,7 @@ struct MapEvent {
 
 /// The name matches of one Seq-id tree of a `DynamicName` and the `MapEvent`s of that tree that
 /// may stop them.
-type NameTree = (Vec<Candidate>, Vec<MapEvent>);
+type NameTree = (Vec<KeptCandidate>, Vec<MapEvent>);
 
 /// Whether NCBI holds a handle: after every title before that could make it, or after some.
 #[derive(Clone, Copy, PartialEq)]
@@ -1468,7 +1469,7 @@ enum Made {
 /// once, at the first title that reads it, and keeps that Bioseq.
 struct DynamicName {
     /// The Bioseqs the scope finds for it whatever the name matches.
-    cands: Vec<Candidate>,
+    cands: Vec<KeptCandidate>,
     /// The name matches of each tree that no handle the entry starts with blocks, with the
     /// segments and references (`MapTextId`) of its tree with an accession of its prefix.
     trees: Vec<NameTree>,
@@ -1689,13 +1690,41 @@ enum Deferred {
     Reversed,
 }
 
-/// A Bioseq Seq-id that NCBI's scope finds for another Seq-id (`GetMatchingHandles`): its Bioseq,
-/// its tree and its version (`IsBetterVersion` ranks only within one tree).
+/// A Bioseq Seq-id that NCBI's scope finds for another Seq-id (`GetMatchingHandles`), a handle of
+/// its walk (`relation::weak_match_ends`), and its Bioseq.
 #[derive(Clone, Copy)]
-struct Candidate {
+struct Candidate<'a> {
     bio: u32,
-    tree: u8,
-    version: Option<i32>,
+    id: &'a ParsedSeqId,
+}
+
+impl Candidate<'_> {
+    /// The tree of its handle (`handle_tree`).
+    fn tree(&self) -> u8 {
+        handle_tree(self.id)
+    }
+}
+
+/// A `Candidate` that the index keeps past `resolve_ids` (of a `DynamicName`), with its Seq-id.
+struct KeptCandidate {
+    bio: u32,
+    id: ParsedSeqId,
+}
+
+impl KeptCandidate {
+    fn of(cand: &Candidate<'_>) -> Self {
+        KeptCandidate {
+            bio: cand.bio,
+            id: cand.id.clone(),
+        }
+    }
+
+    fn candidate(&self) -> Candidate<'_> {
+        Candidate {
+            bio: self.bio,
+            id: &self.id,
+        }
+    }
 }
 
 /// Bioseq Seq-ids by the upper-case hash of a text field (accession or name), for the lookups of
@@ -2503,12 +2532,14 @@ impl TseFeatureIndex {
     /// `reviewed` and `unreviewed`); when X is a `pir` or `prf` accession alone, the Y that are
     /// that text as a name alone, in a tree with no handle of an accession that is not packed and
     /// starts with the prefix of X when X is packed. A PDB X finds the Y of its molecule and
-    /// chain, those with its release date when X has one. Of several Bioseqs, `IsBetter` keeps a
-    /// Y with a version over one without and a higher version, within one tree; the order of the
-    /// handles in memory decides the rest, so each of those Bioseqs is a pick of a tie (`ties`), as
-    /// are both outcomes of a packed `pir` or `prf` X where Seq-ids LOSAT does not intern could
-    /// hold such an accession (`unindexed_ids`). A `local` Seq-id finds the integer of its number
-    /// string and the reverse, a `general` one the same within its database.
+    /// chain, those with its release date when X has one. Of several Bioseqs, the scope walks the
+    /// handles of their Y in order, the packed ones before the others, and skips one that the one
+    /// it took is better than (`IsBetter`: a version over none or a higher one, within one tree;
+    /// `relation::weak_match_ends`); where the order of handles in memory decides, each Bioseq
+    /// the walk may end at is a pick of a tie (`ties`), as are both outcomes of a packed `pir` or
+    /// `prf` X where Seq-ids LOSAT does not intern could hold such an accession
+    /// (`unindexed_ids`). A `local` Seq-id finds the integer of its number string and the reverse,
+    /// a `general` one the same within its database.
     ///
     /// A feature location on a text Seq-id X is under a Bioseq Seq-id Y of the tree of X with its
     /// accession in any letter case when X has no version or the version of Y; on a PDB Seq-id
@@ -2531,7 +2562,7 @@ impl TseFeatureIndex {
         }
         let accessions = FieldIndex::new(bioseq_ids, text_accession);
         let mut names: Option<FieldIndex<'_>> = None;
-        let mut pdbs: Option<PdbIndex> = None;
+        let mut pdbs: Option<PdbIndex<'_>> = None;
         let mut bio_of = Vec::with_capacity(n);
         let mut attach_start = Vec::with_capacity(n + 1);
         let mut attach_bios = Vec::with_capacity(n);
@@ -2543,8 +2574,8 @@ impl TseFeatureIndex {
         self.map_text_ids.sort_unstable_by(|a, b| {
             (a.tree, &a.accession, a.bio).cmp(&(b.tree, &b.accession, b.bio))
         });
-        let mut cands: Vec<Candidate> = Vec::new();
-        let mut name_cands: Vec<Candidate> = Vec::new();
+        let mut cands: Vec<Candidate<'_>> = Vec::new();
+        let mut name_cands: Vec<Candidate<'_>> = Vec::new();
         let bio_with_id = |id: &ParsedSeqId| match mask_handle_key(id) {
             Ok(Some(key)) => self
                 .id_to_bioseq
@@ -2602,15 +2633,11 @@ impl TseFeatureIndex {
                     match own {
                         Some(bio) => Found::One(bio),
                         None => {
-                            for (bio, rel) in
+                            for &(bio, ref rel, y) in
                                 pdbs.stored.get(&pdb_str_key(pdb)).into_iter().flatten()
                             {
                                 if pdb.rel.is_none() || (rel.is_some() && *rel == pdb.rel) {
-                                    cands.push(Candidate {
-                                        bio: *bio,
-                                        tree: 0,
-                                        version: None,
-                                    });
+                                    cands.push(Candidate { bio, id: y });
                                 }
                             }
                             pick_candidate(&cands)
@@ -2631,11 +2658,7 @@ impl TseFeatureIndex {
                                 if y_tree == tree && !attach_bios[start..].contains(&bio) {
                                     attach_bios.push(bio);
                                 }
-                                cands.push(Candidate {
-                                    bio,
-                                    tree: y_tree,
-                                    version: y_text.version,
-                                });
+                                cands.push(Candidate { bio, id: y });
                             }
                         }
                         if let Some(bio) = own {
@@ -2662,11 +2685,7 @@ impl TseFeatureIndex {
                                             continue;
                                         }
                                     }
-                                    cands.push(Candidate {
-                                        bio,
-                                        tree: handle_tree(y),
-                                        version: y_text.version,
-                                    });
+                                    cands.push(Candidate { bio, id: y });
                                 }
                             }
                             name_cands.clear();
@@ -2686,11 +2705,7 @@ impl TseFeatureIndex {
                                         && y_text.version.is_none()
                                         && y_text.release.is_none()
                                     {
-                                        name_cands.push(Candidate {
-                                            bio,
-                                            tree: handle_tree(y),
-                                            version: None,
-                                        });
+                                        name_cands.push(Candidate { bio, id: y });
                                     }
                                 }
                             }
@@ -2709,7 +2724,7 @@ impl TseFeatureIndex {
                                         pick_candidate_unsure(&cands, &unsure)
                                     } else {
                                         dynamic.push(DynamicName {
-                                            cands: cands.clone(),
+                                            cands: cands.iter().map(KeptCandidate::of).collect(),
                                             trees,
                                         });
                                         Found::Dynamic(dynamic.len() - 1)
@@ -2761,8 +2776,13 @@ impl TseFeatureIndex {
             .dynamic
             .iter()
             .map(|d| {
-                let mut all = d.cands.clone();
-                d.trees.iter().for_each(|(c, _)| all.extend_from_slice(c));
+                let named = d.trees.iter().flat_map(|(cands, _)| cands);
+                let all: Vec<Candidate<'_>> = d
+                    .cands
+                    .iter()
+                    .chain(named)
+                    .map(KeptCandidate::candidate)
+                    .collect();
                 found_picks(pick_candidate(&all))
             })
             .collect();
@@ -2856,18 +2876,18 @@ impl TseFeatureIndex {
     /// sequence maps hold one whose handle the entry's start or a title may make (`MapTextId`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1200,1438-1490
-    fn accession_name_match(
+    fn accession_name_match<'a>(
         &self,
         held: &UnpackedAccessions,
         prefix: &[u8],
-        name_cands: &mut Vec<Candidate>,
-    ) -> (Vec<Candidate>, Vec<NameTree>) {
+        name_cands: &mut Vec<Candidate<'a>>,
+    ) -> (Vec<Candidate<'a>>, Vec<NameTree>) {
         let prefix = prefix.to_ascii_uppercase();
-        let mut open_trees: Vec<u8> = name_cands.iter().map(|c| c.tree).collect();
+        let mut open_trees: Vec<u8> = name_cands.iter().map(Candidate::tree).collect();
         open_trees.sort_unstable();
         open_trees.dedup();
         open_trees.retain(|&tree| !held.blocks(tree, &prefix));
-        name_cands.retain(|c| open_trees.contains(&c.tree));
+        name_cands.retain(|c| open_trees.contains(&c.tree()));
         if self.unindexed_ids {
             return (std::mem::take(name_cands), Vec::new());
         }
@@ -2889,10 +2909,10 @@ impl TseFeatureIndex {
             }
             events.sort_unstable();
             events.dedup();
-            let (in_tree, rest): (Vec<Candidate>, Vec<Candidate>) =
-                name_cands.drain(..).partition(|c| c.tree == tree);
+            let (in_tree, rest): (Vec<Candidate<'a>>, Vec<Candidate<'a>>) =
+                name_cands.drain(..).partition(|c| c.tree() == tree);
             *name_cands = rest;
-            trees.push((in_tree, events));
+            trees.push((in_tree.iter().map(KeptCandidate::of).collect(), events));
         }
         (Vec::new(), trees)
     }
@@ -3101,7 +3121,8 @@ impl TseFeatureIndex {
             if progress.fixed[d] == Fixed::Yes {
                 continue;
             }
-            let mut taken = name.cands.clone();
+            let mut taken: Vec<Candidate<'_>> =
+                name.cands.iter().map(KeptCandidate::candidate).collect();
             let mut unsure = Vec::new();
             for (cands, events) in &name.trees {
                 let made = events
@@ -3114,10 +3135,11 @@ impl TseFeatureIndex {
                     })
                     .max()
                     .unwrap_or(0);
+                let cands = cands.iter().map(KeptCandidate::candidate);
                 match made {
                     2 => {}
-                    1 => unsure.extend_from_slice(cands),
-                    _ => taken.extend_from_slice(cands),
+                    1 => unsure.extend(cands),
+                    _ => taken.extend(cands),
                 }
             }
             let now = found_picks(pick_candidate_unsure(&taken, &unsure));
@@ -5914,33 +5936,24 @@ impl Scope<'_> {
     }
 }
 
-/// The Bioseqs that `x_GetSeqMatch` may keep among the Bioseq Seq-ids `cands` that the scope
-/// finds for a Seq-id, going through them in the order of their handles (`None` when there are
-/// none): it takes each one unless the one it holds `IsBetter`, which holds only within one tree
-/// for a version over none or a higher version. So within one tree the Bioseqs of the best
-/// version remain; across trees, every one.
+/// Adds to `picks` the Bioseqs at which `x_GetSeqMatch` may end among the Bioseq Seq-ids `cands`
+/// that the scope finds for a Seq-id (`None` when there are none): NCBI's walk of their handles,
+/// whose one owner is `relation::weak_match_ends` (`CScope::GetBioseqHandle` of a feature lookup
+/// reaches it through `CDataSource_ScopeInfo::BestResolve`).
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
-/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
-/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:99-103,1564-1572
-fn pick_set(cands: &[Candidate], picks: &mut Vec<Option<u32>>) {
-    let Some(first) = cands.first() else {
-        if !picks.contains(&None) {
-            picks.push(None);
-        }
-        return;
-    };
-    let across = cands.iter().any(|c| c.tree != first.tree);
-    let best = cands.iter().map(|c| c.version).max().flatten();
-    for c in cands {
-        if (across || c.version == best) && !picks.contains(&Some(c.bio)) {
-            picks.push(Some(c.bio));
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1877,2167
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-835,865-882
+fn pick_set(cands: &[Candidate<'_>], picks: &mut Vec<Option<u32>>) {
+    let held: Vec<(&ParsedSeqId, u32)> = cands.iter().map(|c| (c.id, c.bio)).collect();
+    for pick in weak_match_ends(&held) {
+        if !picks.contains(&pick) {
+            picks.push(pick);
         }
     }
 }
 
 /// What the scope finds among `cands` (`pick_set`).
-fn pick_candidate(cands: &[Candidate]) -> Found {
+fn pick_candidate(cands: &[Candidate<'_>]) -> Found {
     match cands {
         [] => Found::None,
         [one] => Found::One(one.bio),
@@ -5955,22 +5968,22 @@ fn pick_candidate(cands: &[Candidate]) -> Found {
 
 /// What the scope finds among `cands` and any of the trees of `unsure` (whose name matches NCBI
 /// may or may not take, `accession_name_match`).
-fn pick_candidate_unsure(cands: &[Candidate], unsure: &[Candidate]) -> Found {
+fn pick_candidate_unsure(cands: &[Candidate<'_>], unsure: &[Candidate<'_>]) -> Found {
     if unsure.is_empty() {
         return pick_candidate(cands);
     }
-    let mut trees: Vec<u8> = unsure.iter().map(|c| c.tree).collect();
+    let mut trees: Vec<u8> = unsure.iter().map(Candidate::tree).collect();
     trees.sort_unstable();
     trees.dedup();
     let mut picks = Vec::new();
-    let mut all: Vec<Candidate> = Vec::with_capacity(cands.len() + unsure.len());
+    let mut all: Vec<Candidate<'_>> = Vec::with_capacity(cands.len() + unsure.len());
     for mask in 0u64..(1u64 << trees.len()) {
         all.clear();
         all.extend_from_slice(cands);
         all.extend(unsure.iter().copied().filter(|c| {
             let at = trees
                 .iter()
-                .position(|&t| t == c.tree)
+                .position(|&t| t == c.tree())
                 .expect("a tree of unsure");
             (mask >> at) & 1 == 1
         }));
@@ -6043,13 +6056,13 @@ fn pdb_str_key(pdb: &PdbSeqId) -> Vec<u8> {
 /// (`dated`, whose reverse matches add the Seq-ids kept without a date, `FindReverseMatch`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3552-3615
-struct PdbIndex {
-    stored: FxHashMap<Vec<u8>, Vec<(u32, Option<Date>)>>,
+struct PdbIndex<'a> {
+    stored: FxHashMap<Vec<u8>, Vec<(u32, Option<Date>, &'a ParsedSeqId)>>,
     dated: FxHashMap<Vec<u8>, Vec<u32>>,
 }
 
-impl PdbIndex {
-    fn new(bioseq_ids: &[&[ParsedSeqId]]) -> Self {
+impl<'a> PdbIndex<'a> {
+    fn new(bioseq_ids: &[&'a [ParsedSeqId]]) -> Self {
         let mut index = PdbIndex {
             stored: FxHashMap::default(),
             dated: FxHashMap::default(),
@@ -6058,11 +6071,11 @@ impl PdbIndex {
             for id in ids.iter() {
                 if let ParsedSeqId::Pdb(pdb) = id {
                     let stored = pdb_stored(pdb);
-                    index
-                        .stored
-                        .entry(pdb_str_key(&stored))
-                        .or_default()
-                        .push((idx_u32(bio), stored.rel));
+                    index.stored.entry(pdb_str_key(&stored)).or_default().push((
+                        idx_u32(bio),
+                        stored.rel,
+                        id,
+                    ));
                     if pdb.rel.is_some() {
                         let list = index.dated.entry(pdb_str_key(pdb)).or_default();
                         if !list.contains(&idx_u32(bio)) {

@@ -3,7 +3,7 @@ use crate::writedb::local_offset::offset_from_posix_tz;
 
 /// UCRT's `_tzset` and `_localtime64_s` of `ucrtbase.dll` with `TZ` set
 /// (scripts/ucrt_tz_vectors.py; LOSAT/tests/windows_local_time.rs checks them again against
-/// the UCRT of the Windows runner).
+/// the UCRT linked into that test binary).
 const UCRT_VECTORS: &str = include_str!("../../tests/unit/ucrt_local_time_vectors.tsv");
 
 /// A `TZ` value of the vector file as UTF-16 units: `\\` and `\u{XXXX}` escapes.

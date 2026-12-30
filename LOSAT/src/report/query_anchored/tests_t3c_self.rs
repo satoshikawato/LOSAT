@@ -1329,14 +1329,9 @@ txself  343  CISCAIMQTRSADHSGALV  287
     );
 }
 
-/// The section of a TBLASTX query whose own record is subject `own` of `probe` (`rows`: subject, query
-/// and subject start and end, their frames and BTOP, in NCBI's order), on which NCBI's merge throws: not
-/// an abort (`merge_stop`), and `write_section` writes nothing of it and fails with NCBI's exception.
-fn thrown(
-    probe: &Probe,
-    own: u32,
-    rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)],
-) -> NcbiException {
+/// The HSPs of the section of a TBLASTX query whose own record is subject `own` of `probe` (`rows`:
+/// subject, query and subject start and end, their frames and BTOP, in NCBI's order).
+fn self_section(probe: &Probe, own: u32, rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)]) -> Hsps {
     let mut hsps = Hsps::of_translated_nucleotides(probe.query.0.len());
     hsps.set_query_bioseq(own);
     let mut segments = Segments::default();
@@ -1365,6 +1360,18 @@ fn thrown(
             strands,
         );
     }
+    hsps
+}
+
+/// The section of `self_section` on which NCBI's merge throws: its exception. Not
+/// an abort (`merge_stop`), and `write_section` writes nothing of it and fails with NCBI's
+/// exception.
+fn thrown(
+    probe: &Probe,
+    own: u32,
+    rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)],
+) -> NcbiException {
+    let hsps = self_section(probe, own, rows);
     assert_ne!(
         merge_stop(&hsps).expect("the merge"),
         Some(MergeStop::Aborts)
@@ -1494,5 +1501,161 @@ fn tblastx_self_record_build_throws() {
     assert_eq!(
         exception.get_msg(),
         b"CAlnMixSegments::Build(): Internal error: Infinite loop detected."
+    );
+}
+
+/// The refusal of `merge_stop` for a section with the query's own Bioseq, which the writer gives
+/// too, and where NCBI's merge ends (`UnreadableMergeRefusal::failure`).
+fn refused(probe: &Probe, own: u32, rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)]) -> String {
+    let hsps = self_section(probe, own, rows);
+    let early = merge_stop(&hsps).expect_err("a merge without a checkable result");
+    assert!(
+        early
+            .get_ref()
+            .is_some_and(|inner| inner.is::<UnreadableMergeRefusal>()),
+        "{early}"
+    );
+    let view = View {
+        identity: false,
+        anchored: true,
+        html: false,
+    };
+    let mut out = Vec::new();
+    let writer = write_section(&mut out, view, 60, &hsps, probe).expect_err("the same merge");
+    assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
+    assert_eq!(writer.to_string(), early.to_string());
+    early.to_string()
+}
+
+/// An HSP of `self_section` with its BTOP (a count of identical letters).
+type HspRow = (u32, u32, u32, u32, u32, i8, i8, String);
+
+/// `count` random sections of a TBLASTX query that is also a subject, each given to `check` with
+/// its HSPs: two to seven ungapped HSPs of the query with three subjects, one of them its own
+/// record, at close places, so that starts of the subject's side meet starts of the query's. Most
+/// HSPs of a section are of one query frame (any of the six; the merge has a mix for each), a
+/// subject's frames are any, on both strands.
+pub(super) fn random_self_sections(count: u32, mut check: impl FnMut(&Hsps, &[HspRow])) {
+    let letters = sequence("rep2/rep2");
+    let length = letters.len() as u32;
+    let probe = Probe {
+        query: (letters, "rep2"),
+        subjects: vec![(letters, "rep2"), (letters, "a"), (letters, "b")],
+        query_masks: vec![],
+    };
+    let mut seed = 0x5eed_d63a_2027_0001u64;
+    let mut below = |n: u32| {
+        seed ^= seed >> 12;
+        seed ^= seed << 25;
+        seed ^= seed >> 27;
+        ((seed.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) % u64::from(n)) as u32
+    };
+    // The first and the last position of `len` codons from codon `codon` of `frame` on.
+    let place = |frame: i8, codon: u32, len: u32| {
+        let before = u32::from(frame.unsigned_abs()) - 1 + 3 * codon;
+        if frame > 0 {
+            (before + 1, before + 3 * len)
+        } else {
+            (length - before, length - before - 3 * len + 1)
+        }
+    };
+    let signed = |minus: bool, frame: u32| {
+        if minus {
+            -1 - frame as i8
+        } else {
+            1 + frame as i8
+        }
+    };
+    for _ in 0..count {
+        let own = below(3);
+        let (minus, frame) = (below(2) == 1, below(3));
+        let spread = [6, 25, 60][below(3) as usize];
+        let rows: Vec<HspRow> = (0..2 + below(6))
+            .map(|_| {
+                let len = 4 + below(24);
+                let qframe = match below(12) {
+                    0 => signed(below(2) == 1, below(3)),
+                    _ => signed(minus, frame),
+                };
+                let sframe = match below(3) {
+                    0 => signed(minus != (below(5) == 0), below(3)),
+                    _ => qframe,
+                };
+                let (qstart, qend) = place(qframe, below(spread), len);
+                let (sstart, send) = place(sframe, below(spread), len);
+                (
+                    below(3),
+                    qstart,
+                    qend,
+                    sstart,
+                    send,
+                    qframe,
+                    sframe,
+                    len.to_string(),
+                )
+            })
+            .collect();
+        let borrowed: Vec<_> = rows
+            .iter()
+            .map(|r| (r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7.as_str()))
+            .collect();
+        check(&self_section(&probe, own, &borrowed), &rows);
+    }
+}
+
+/// Line WQA item D63-sh1 (#2271): a merge of TBLASTX's rows with the query's own Bioseq ends as
+/// NCBI's does, at one of its exceptions, or, where NCBI's takes a segment length below zero, at
+/// LOSAT's refusal, and never at a LOSAT internal error.
+#[test]
+fn tblastx_self_record_merge_never_ends_at_an_internal_error() {
+    let mut ends = std::collections::BTreeMap::<String, usize>::new();
+    random_self_sections(60_000, |hsps, rows| {
+        let end = match merge_stop(hsps) {
+            Ok(stop) => format!("{stop:?}"),
+            Err(error) => {
+                let refusal = error
+                    .get_ref()
+                    .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())
+                    .unwrap_or_else(|| panic!("{rows:?}: {error}"));
+                format!("{:?}", refusal.failure)
+            }
+        };
+        *ends.entry(end).or_default() += 1;
+    });
+    let met: Vec<&str> = ends.keys().map(String::as_str).collect();
+    assert_eq!(met, ["None", "Some(Throws)", "Wraps"], "{ends:?}");
+}
+
+// The HSPs of the plus frame 1 of fixture row `db.sh1ids.tblastx.own.s4.f1.reject`
+// (`tests/db_search/README.md`). The first own HSP that the merge takes has the subject start 0,
+// where the query's row has the start of a segment of 22 letters (`P01001.1` and the query before
+// `fill1`'s HSP). The second row's walk puts the HSP's segment of 49 letters there in its place, so
+// it reaches past the row's next start (66). The second own HSP starts in that segment (27), and
+// its walk, at the segment's end (147), finds the start 66, 81 positions (27 letters) behind. NCBI
+// BLAST+ 2.17.0 does not end there (two runs of the row, each stopped after 60 s of CPU with the 18
+// bytes of its first lines).
+#[test]
+fn tblastx_self_record_merge_that_never_ends_is_refused() {
+    let letters = sequence("rep2/rep2");
+    let probe = Probe {
+        query: (letters, "sp|P01001|"),
+        subjects: vec![
+            (letters, "P01001.1"),
+            (letters, "P01001"),
+            (letters, "fill1"),
+        ],
+        query_masks: vec![],
+    };
+    let rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)] = &[
+        (0, 1, 411, 1, 411, 1, 1, "137"),
+        (1, 181, 327, 1, 147, 1, 1, "49"),
+        (1, 28, 171, 157, 300, 1, 1, "48"),
+        (2, 67, 366, 1, 300, 1, 1, "100"),
+    ];
+    assert_eq!(
+        refused(&probe, 1, rows),
+        "-outfmt 1 to 4 with a query that is also a subject (one Seq-id) is not supported by LOSAT \
+         where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it puts the rows of both on \
+         one sequence there, and computes a segment length below zero)"
     );
 }

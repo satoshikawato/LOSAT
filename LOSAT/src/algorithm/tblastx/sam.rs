@@ -221,7 +221,8 @@ pub(crate) fn write_tblastx_sam(
                         *oids,
                         ordinals[s_idx],
                     ),
-                    record.searched_length,
+                    // The shown record's, not the Std-segs' (`SubjectLetters::searched_length`).
+                    SubjectPos::try_from(subject_letters.length(s_idx))?,
                 ),
             };
             // The Std-segs keep the searched sequence's coordinates (`searched_length`, the

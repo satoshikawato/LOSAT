@@ -17,10 +17,11 @@
 //! through the first batch's outputs before it is returned, as it did in `search_query_batch`.
 
 use super::{
-    after_batch_reports, context_lengths, database, database_search_error, prolog_with_report,
-    reborrow_outputs, write_format_prolog, write_pairwise_prologs, BatchOutputs, BatchStage,
-    BlastnArgs, ContextKarlin, KarlinParams, NuclScoringSpec, QueryBatching, QueryContext,
-    SequenceData, SetupOnly, ShownSubjects, SubjectSource, FIRST_BATCH_OUTPUTS,
+    after_batch_reports, context_lengths, database, database_search_error, index_pre_search,
+    prolog_with_report, reborrow_outputs, write_format_prolog, write_pairwise_prologs,
+    BatchOutputs, BatchStage, BlastnArgs, ContextKarlin, KarlinParams, NuclScoringSpec,
+    QueryBatching, QueryContext, SequenceData, SetupOnly, ShownSubjects, SubjectSource,
+    FIRST_BATCH_OUTPUTS,
 };
 use crate::algorithm::blastn::query_split::{ReadFails, SetupCheckFailure, UnmetChecks};
 use crate::algorithm::blastn::scoring::{
@@ -41,6 +42,10 @@ pub(super) struct ContextInputs<'a> {
     pub(super) scoring_spec: NuclScoringSpec,
     pub(super) query_contexts: &'a [QueryContext],
     pub(super) query_lengths: &'a [usize],
+    /// The batch's concatenated query and the search's word size, for the `PreSearch` of the
+    /// MegaBLAST database index (`run::index_pre_search`).
+    pub(super) query: &'a [u8],
+    pub(super) word_size: usize,
     pub(super) batching: QueryBatching,
     pub(super) first_batch: bool,
     pub(super) stage: BatchStage<'a>,
@@ -68,11 +73,14 @@ pub(super) struct ContextStatistics {
     pub(super) search_karlin: Vec<ContextKarlin>,
     /// The effective search space of each context.
     pub(super) query_eff_searchsp: Vec<i64>,
+    /// The number of the index's `PreSearch` of the batch (`run::index_pre_search`), 0 without one.
+    pub(super) index_search_number: u32,
 }
 
 /// The Karlin-Altschul blocks, the validity and the effective search space of every context of the
-/// batch, after the checks of the set-up; an error writes what NCBI writes before it (the prologs
-/// that come with the first report, `prolog_with_report`, in the first batch) through `outputs`.
+/// batch, after the MegaBLAST index's `PreSearch` (`run::index_pre_search`) and the checks of the
+/// set-up; an error writes what NCBI writes before it (the prologs that come with the first report,
+/// `prolog_with_report`, in the first batch) through `outputs`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:455-532
 /// (`BlastSetup_ScoreBlkInit`, which `BLAST_MainSetUp` calls at :652 for
@@ -91,6 +99,40 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
     // which no hit reads.
     let context_valid: Vec<bool> = context_karlin.iter().map(Option::is_some).collect();
     let any_valid_context = context_valid.iter().any(|&valid| valid);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:244-259
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:302-306
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:171-184
+    // The index's `PreSearch` (`GetDbIndexRunSearchFn`) comes after the score blocks and before
+    // `BLAST_GapAlignSetUp` (`CPrelimSearchRunner`), whose checks `effective_search_spaces` makes
+    // (the length of OID 0 among them, blast_setup.c:933): for a batch searched whole with a valid
+    // context (`CheckInternalData` stops one without), and for every query chunk, valid or not (the
+    // set-up of a chunk without a valid context throws nothing, so its `PreSearch` runs before the
+    // OID 0 read and the validity, `SplitBatchSteps::before_read`). A split batch runs it in its
+    // chunks.
+    let index_search_number = if matches!(inputs.stage, BatchStage::ChunkPrelim { .. })
+        || (any_valid_context && !inputs.split)
+    {
+        index_pre_search(
+            inputs.args,
+            inputs.subjects,
+            inputs.query,
+            inputs.query_contexts,
+            &context_valid,
+            inputs.word_size,
+        )
+        .map_err(|error| {
+            database_search_error(
+                error,
+                inputs.first_batch,
+                reborrow_outputs(&mut outputs),
+                inputs.intro,
+                inputs.shown,
+            )
+        })?
+    } else {
+        0
+    };
     let (search_karlin, query_eff_searchsp) = effective_search_spaces::<UNGAPPED>(
         inputs,
         outputs,
@@ -105,6 +147,7 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
         any_valid_context,
         search_karlin,
         query_eff_searchsp,
+        index_search_number,
     })
 }
 
@@ -217,7 +260,7 @@ fn karlin_blocks_error(
     // written before the search).
     let (outputs, output_formats) = outputs.expect(FIRST_BATCH_OUTPUTS);
     for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
-        if prolog_with_report(output_format) {
+        if prolog_with_report(output_format) && !format.refusal.refused() {
             let posts = crate::report::query_warnings::html_posts_sink(
                 outputs.html_posts.as_deref_mut(),
                 &mut *outputs.diagnostics,
@@ -360,6 +403,21 @@ pub(super) fn split_read_fails(subjects: SubjectSource<'_>) -> Option<ReadFails>
     } else {
         None
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1420-1425
+/// `split_read_fails` for the search of the chunks: with a MegaBLAST database index, a sequence
+/// file that cannot be opened is left to the chunk's own search, because NCBI asks the index about
+/// a sequence before it reads it, and the index's exception may come first (`IndexSeeds::end`). A
+/// negative CHUNK_SIZE keeps the read error, which comes before the refusal of its gaps
+/// (`SplitBatchSteps::before_search`).
+pub(super) fn split_search_read_fails(
+    args: &BlastnArgs,
+    subjects: SubjectSource<'_>,
+    negative_chunk_size: bool,
+) -> Option<ReadFails> {
+    let left_to_search = args.megablast_index_loaded.is_some() && !negative_chunk_size;
+    split_read_fails(subjects).filter(|&fails| !(left_to_search && fails == ReadFails::Search))
 }
 
 /// The read error corresponding to `split_read_fails(subjects)` when `SplitBatchSteps::before_read`

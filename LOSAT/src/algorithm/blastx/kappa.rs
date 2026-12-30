@@ -30,6 +30,8 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use std::{cell::Cell, ffi::c_void, ptr::NonNull};
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2309-2336
+/// Each context's letters are the batch's own buffer, shared: the run's pooled redo workers keep
+/// this information (`KappaState::x_rebind`) and outlive the batch.
 pub fn query_infos(
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
@@ -39,15 +41,15 @@ pub fn query_infos(
         .iter()
         .zip(parameters)
         .map(|(c, p)| {
-            let query = &batch.sequence_start[1 + c.offset..1 + c.offset + c.length];
+            let seq = BlastCompoQuerySequence::in_ncbistdaa_block(batch.context_letters(c));
             BlastCompoQueryInfo {
                 origin: c.offset as i32,
-                seq: BlastCompoSequenceData::from_ncbistdaa(query),
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
                 composition: BlastAminoAcidComposition::empty(),
                 eff_search_space: p.search_space as f64,
                 // EXPERIMENT (LOSAT_X_BXENDMEM): no table; `get_range` reads the context's words.
-                words: (!x_end_mem()).then(|| build_query_word_hashes(query)),
+                words: (!x_end_mem()).then(|| build_query_word_hashes(seq.data())),
+                seq,
             }
         })
         .collect()
@@ -187,7 +189,7 @@ struct RedoContext<'a> {
 fn get_range<'a>(
     matching: &BlastCompoMatchingSequence<'a>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoSequenceData,
+    orig_query: &BlastCompoQuerySequence,
     query_range: &BlastCompoSequenceRange,
     words: Option<&[u64]>,
     align: &BlastCompoAlignment,

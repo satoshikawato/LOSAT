@@ -21,7 +21,7 @@ fn test_soft_masked_query_keeps_letters_and_seg_intervals() {
     let soft = encode_protein_query_frame_soft_masked(seq, Some(&seg), false);
     assert!(!hard.seg_masks.is_empty());
     assert_eq!(soft.seg_masks, hard.seg_masks);
-    assert_eq!(soft.aa_seq, encode_protein_sequence(seq).aa_seq);
+    assert_eq!(soft.aa_seq[..], encode_protein_sequence(seq).aa_seq[..]);
     assert_eq!(hard.aa_seq_nomask.as_deref(), Some(&soft.aa_seq[..]));
     assert!(soft.aa_seq_nomask.is_none());
     assert_ne!(soft.aa_seq, hard.aa_seq);
@@ -50,13 +50,13 @@ fn test_lcase_query_masks_join_seg_intervals() {
 
     let soft = encode_protein_query_frame_lcase(&seq, Some(&seg), true, false);
     assert_eq!(soft.seg_masks, expected);
-    assert_eq!(soft.aa_seq, letters);
+    assert_eq!(soft.aa_seq[..], letters[..]);
     assert!(soft.aa_seq_nomask.is_none());
 
     // No lower case and no SEG: no copy, as without the flag.
     let none = encode_protein_query_frame_lcase(upper, None, false, false);
     assert!(none.seg_masks.is_empty() && none.aa_seq_nomask.is_none());
-    assert_eq!(none.aa_seq, letters);
+    assert_eq!(none.aa_seq[..], letters[..]);
 }
 
 #[test]

@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::ncbi_windows_paths::{
-    canonical, ncbi_paths_on_windows, text_file_as_on_linux_or_marked, NOT_NCBIS_WINDOWS_LINE_ENDS,
+    canonical, mapped_file_paths_on_platform, ncbi_paths_on_windows,
+    text_file_as_on_linux_or_marked, NOT_NCBIS_WINDOWS_LINE_ENDS,
 };
 
 mod temp_support;
@@ -150,13 +151,19 @@ fn listing(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// (`path\tsize\tdigest`).
 type Run = (Vec<u8>, Vec<u8>, i32, String);
 
-/// `bytes` with the run's directory `dir` replaced by `<RUN>`.
+/// `bytes` with the run's directory `dir` replaced by `<RUN>`, on Windows also where the message
+/// of a mapped file names it with `/` (`mapped_file_paths_on_platform`).
 fn with_run(bytes: &[u8], dir: &Path) -> Vec<u8> {
     let run = dir.as_os_str().as_encoded_bytes();
+    let mapped = if cfg!(windows) {
+        dir.to_string_lossy().replace('\\', "/").into_bytes()
+    } else {
+        run.to_vec()
+    };
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i..].starts_with(run) {
+        if bytes[i..].starts_with(run) || bytes[i..].starts_with(&mapped) {
             out.extend_from_slice(b"<RUN>");
             i += run.len();
         } else {
@@ -339,7 +346,8 @@ fn ncbi_row(name: &str) -> &str {
 }
 
 /// NCBI's run `ncbi` with the paths of its messages as NCBI's code writes them on the platform of
-/// the run (`ncbi_paths_on_windows` of the run's directory `<RUN>` on Windows).
+/// the run (`ncbi_paths_on_windows` of the run's directory `<RUN>` and
+/// `mapped_file_paths_on_platform` on Windows).
 fn paths_on_platform(ncbi: Run) -> Run {
     if !cfg!(windows) {
         return ncbi;
@@ -349,7 +357,8 @@ fn paths_on_platform(ncbi: Run) -> Run {
         Err(error) => error.into_bytes(),
     };
     let (out, err, status, files) = ncbi;
-    (on_windows(out), on_windows(err), status, files)
+    let err = mapped_file_paths_on_platform(on_windows(err));
+    (on_windows(out), err, status, files)
 }
 
 /// NCBI's run of the row `name`, its standard error in LOSAT's words (`losat::wording`).

@@ -1630,7 +1630,18 @@ details > summary {
   flex-wrap: wrap;
 }
 
-.parameter-form .param-inline[data-kind='file'] .param-control > span:has(> .param-hint) {
+/* A file option's row outside Algorithm parameters (PSIBLAST's PHI pattern in Task Selection) wraps as it
+   does there: the box with its "?", or, when checked, the box and the file chosen beside it. In the one
+   column of `.param-control` the box and its "?" each took a line. */
+.param-row[data-kind='file'] .param-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+/* In either place the file's hint sentence and its "?" take a line of their own below the file. */
+.parameter-form .param-inline[data-kind='file'] .param-control > span:has(> .param-hint),
+.param-row[data-kind='file'] .param-control > span:has(> .param-hint) {
   flex: 1 0 100%;
 }
 
@@ -1640,6 +1651,16 @@ details > summary {
   align-items: center;
   gap: 4px 8px;
   min-width: 0;
+}
+
+/* What a chosen file does, under it (NamedFileRow.vue): the row's label stays beside the file. */
+.parameter-form .param-control > p.param-hint {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.parameter-form .param-row:has(> .param-control > p.param-hint) {
+  align-items: baseline;
 }
 
 .file-name,
@@ -1734,6 +1755,31 @@ details > summary {
   margin: 8px 0 0;
 }
 
+.parameters-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+/* What "Load settings…" and "Edit Search" say (SettingsMessage). */
+.settings-message {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.search-panel > .settings-message {
+  margin: 0 0 10px;
+}
+
+.settings-message > p {
+  margin: 0;
+}
+
+.settings-message > ul {
+  margin: 2px 0 0;
+  padding-left: 20px;
+}
+
 .parameters-note {
   margin: 0;
   padding: 3px 10px;
@@ -1816,6 +1862,7 @@ details > summary {
   border: 1px solid var(--accent-line);
   border-radius: var(--radius-sm);
   background: var(--accent-bg);
+  container-type: inline-size;
 }
 
 .run-status[data-status='queued'] {
@@ -1845,6 +1892,23 @@ details > summary {
 .run-status-actions > button:not(.link) {
   font-size: 0.88em;
   padding: 3px 10px;
+}
+
+/* A line too narrow for the words beside the time (the longest, with Cancel the group, need about 840 px): they take a
+   row of their own under it, so that Cancel stays where it is when they come. */
+@container (max-width: 850px) {
+  .run-status-time {
+    display: contents;
+  }
+
+  .run-status-dot {
+    display: none;
+  }
+
+  .run-status-more {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 
 .run-inputs {
@@ -2099,6 +2163,27 @@ label.inline {
   color: var(--accent-hover);
 }
 
+/* The file with flanks (FastaDownload): the lengths under its button, in line with its words. A box holds 7 digits, so
+   that both boxes and the unit are on one line in a window of 390 px. */
+.flank-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 0 12px 6px;
+}
+
+.flank-boxes input {
+  box-sizing: border-box;
+  margin-left: 4px;
+  width: calc(7ch + 18px);
+}
+
+.download-flanks .error {
+  margin: 0;
+  padding: 0 12px 6px;
+}
+
 /* An output being made from the run's archive for "Download All" (FormatProgress): in the same place as the list. */
 .results-run > .format-progress {
   flex-basis: 100%;
@@ -2236,7 +2321,15 @@ label.inline {
   margin: 0;
 }
 
+/* PHI-BLAST's round: a description table per pattern occurrence, one under the other (ResultsPanel). Each occurrence's
+   heading band stands apart from the table above it, which it touched. */
+.subject-table + .subject-table {
+  margin-top: 16px;
+}
+
 .result-notices .notice {
+  /* Its height is held as its box's (keep-in-place.ts). */
+  box-sizing: border-box;
   margin: 6px 0;
 }
 
@@ -2379,15 +2472,16 @@ label.inline {
 /* The HSPs' E value column is at least 9.5ch: in Inter an E value of 9 characters ("1.21e-102") is 9.4ch
    wide, wider than the 8.25ch that fitted the system font, and it ran past its header. */
 
-/* NCBI's order: #, Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length,
-   Subject ID. Each column of numbers keeps its width in ch and grows to the widest of the values
-   listed (the chosen query and round, after the filters) and of its header's words (--w-<column>,
+/* The mark (24 px: every run's subjects have check boxes, SubjectTable), then NCBI's order: #,
+   Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length, Subject ID. Each
+   column of numbers keeps its width in ch and grows to the widest of the values listed (the chosen query and round, after the filters; in a PHI-BLAST round, each table's own
+   pattern occurrence's subjects) and of its header's words (--w-<column>,
    measured by useColumnWidths), so that no number is cut (a fixed 4ch cut "1100", 8.25ch "4,641,652"). The Subject ID column is as wide as its longest value
    (--w-sseqid), within 10ch and 24ch, and starts 12 px further from the right-aligned lengths; the
    Description has the rest (W4b screen review L8). */
 .subject-grid {
   grid-template-columns:
-    max(var(--w-order, 0px), 4ch) minmax(12ch, 1fr) max(var(--w-maxscore, 0px), 9.5ch) max(var(--w-totalscore, 0px), 9.5ch)
+    24px max(var(--w-order, 0px), 4ch) minmax(12ch, 1fr) max(var(--w-maxscore, 0px), 9.5ch) max(var(--w-totalscore, 0px), 9.5ch)
     max(var(--w-querycover, 0px), 7ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch) max(var(--w-length, 0px), 8.25ch)
     calc(clamp(10ch, var(--w-sseqid, 24ch), 24ch) + 12px);
 }
@@ -2409,6 +2503,53 @@ label.inline {
   display: block;
   width: max-content;
   white-space: nowrap;
+}
+
+/* The mark of a row: a target of 24 px (WCAG 2.5.8) whose focus ring is not cut. */
+.table-row > [data-field='mark'] {
+  overflow: visible;
+}
+
+.row-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.row-mark input {
+  flex: none;
+  margin: 0;
+}
+
+/* What the marked subjects are for: "select all", their count, and "Download", whose open list goes under them. */
+.band-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 6px;
+}
+
+/* A check box and its words: a target of 24 px (WCAG 2.5.8). */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.check input {
+  flex: none;
+  margin: 0;
+}
+
+/* A FASTA file being written, and what its result says (FastaFileStatus). */
+.fasta-status p,
+.fasta-status ul,
+.fasta-status details {
+  margin: 6px 0 0;
 }
 
 .subject-grid > [data-col='sseqid'],
@@ -2501,18 +2642,31 @@ label.inline {
   overflow-anchor: none;
 }
 
+/* "Subject N of M" sits on the line of the buttons' words (their first baseline), also while the list of "Download"
+   is open under them: centred on the buttons and the list, it went down by half the list's height. */
 .alignments-nav {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: center;
+  align-items: baseline;
   gap: 6px 12px;
 }
 
+/* Previous, Next and "Download" on their row. */
 .alignments-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* The open list of "Download" (FastaDownload `listIn`) has a line of the band to itself, as its margin and its width are
+   the band's width together: the buttons stay where they are when it opens and while one of its items is pressed
+   (press-hold.ts keeps the pressed item at least as wide as it is). It is under the buttons at the band's right, wide
+   enough for each item on one line, and as wide as the band where that is narrower. */
+.alignments-nav > .download-list {
+  box-sizing: border-box;
+  flex-basis: min(100%, 22em);
+  margin-left: max(0px, 100% - 22em);
 }
 
 pre.subject-heading {
@@ -2778,19 +2932,28 @@ pre.range-text > .output-chunk {
   }
 
   /* The key values first (S13 screen review M2): the header's cells and the rows' cells take
-     the same order. Subjects: #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
-     Score, Length, Description. The Subject ID column keeps 12ch, so that IDs with a common prefix
-     stay apart (second screen review). The columns of numbers are as wide as their values and their
-     header's words, without the wide screen's widths in ch. At 390 px (a table box of 332 px) the first five are whole in Chromium, Firefox and
-     WebKit for row numbers of up to 4 digits, Max Scores of up to 5 digits, the E values that NCBI's
-     table writes below 10 (6 letters at most, "2e-151") and "100.00%": 328 of the 332 px in Chromium
-     for the widest of these. Wider values (5-digit row numbers with an E value longer than "3e-45",
-     a Max Score of "1.234e+05") can make the table scroll sideways at rest; a value is never cut
-     (measured 2026-12-22). */
-  .subject-grid {
+     the same order. Subjects: the mark, #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
+     Score, Length, Description. With the check boxes (24 px) that every run's subjects have, the key values still fit
+     a phone (wpub-s14's form): the columns are 4 px apart, the rows start 4 px in, the columns of numbers are as wide
+     as their values and their header's words, without the wide screen's widths in ch, and the Subject ID column keeps
+     12ch, so that IDs with a common prefix stay apart (second screen review), where the table's box has that much
+     beside the mark, #, Max Score and E value (100cqi, the width of the table's box, less their columns, the gaps, the
+     border and the padding); else it has what is left, down to 8ch, so that the E value is in view. With 6 px gaps,
+     8 px padding and a 4ch # the E value ended 15 px past the edge of a 390 px screen in Firefox and WebKit (5 px in
+     Chromium). Per. Ident is in view where the columns before it leave it room (the Subject ID gives up its width only
+     for the E value), else the table scrolls sideways to it; a value is never cut. */
+  .table-scroll.marks {
+    container-type: inline-size;
+  }
+
+  .table-scroll.marks .subject-grid {
+    gap: 4px;
+    padding-left: 4px;
     grid-template-columns:
-      var(--w-order, 4ch) minmax(12ch, 1fr) var(--w-maxscore, 9.5ch) var(--w-evalue, 9.5ch) var(--w-pident, 8ch)
-      var(--w-querycover, 7ch) var(--w-totalscore, 9.5ch) var(--w-length, 8.25ch) minmax(16ch, 2fr);
+      24px var(--w-order, 4ch)
+      minmax(clamp(8ch, 100cqi - 24px - var(--w-order, 4ch) - var(--w-maxscore, 9.5ch) - var(--w-evalue, 9.5ch) - 4 * 4px - 4px - 1px, 12ch), 1fr)
+      var(--w-maxscore, 9.5ch) var(--w-evalue, 9.5ch) var(--w-pident, 8ch) var(--w-querycover, 7ch) var(--w-totalscore, 9.5ch)
+      var(--w-length, 8.25ch) minmax(16ch, 2fr);
   }
 
   .subject-grid > [data-col='sseqid'],

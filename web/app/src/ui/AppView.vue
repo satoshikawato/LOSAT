@@ -21,16 +21,23 @@ import { withRemedy, type Availability } from '../application/availability';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { SearchDraft } from '../application/draft';
+import type { EngineDownloads } from '../application/engine-downloads';
 import type { CountsLoader } from '../application/counts';
+import type { Store } from '../application/store';
 import type { SubjectDatabase } from '../application/subject-database';
 import type { ExampleLoader } from '../application/examples';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { MaskingDraft } from '../application/masking-draft';
 import type { ReleaseUpdates } from '../application/release';
 import type { ResultsBrowser } from '../application/results';
+import type { SearchSettingsFiles } from '../application/search-settings';
 import type { SelfTest } from '../application/self-test';
+import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
+import type { RunSnapshot } from '../domain/run';
 import { announce } from './announcer';
+import { fastaFiles } from './fasta-files';
+import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
 import { holdFocus, useKeepFocus } from './useKeepFocus';
 import LiveAnnouncer from './LiveAnnouncer.vue';
@@ -40,6 +47,7 @@ import type MakeblastdbPanelComponent from './MakeblastdbPanel.vue';
 import { holdWhilePressed } from './press-hold';
 import type ResultsPanelComponent from './ResultsPanel.vue';
 import type { ResultsView } from './ResultsPanel.vue';
+import ReplaceDialog from './ReplaceDialog.vue';
 import ResumeNotice from './ResumeNotice.vue';
 import SearchPanel from './SearchPanel.vue';
 import PageFooter from './PageFooter.vue';
@@ -52,6 +60,7 @@ import UpdateNotice from './UpdateNotice.vue';
 const props = defineProps<{
   coordinator: Coordinator;
   draft: SearchDraft;
+  searchSettings: SearchSettingsFiles;
   toolDraft: ToolDraft;
   maskingDraft: MaskingDraft;
   blastFormatterDraft: BlastFormatterDraft;
@@ -59,7 +68,9 @@ const props = defineProps<{
   examples: ExampleLoader;
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
+  engineDownloads: Store<EngineDownloads>;
   results: ResultsBrowser;
+  sequenceFiles: SequenceFiles;
   attention: Attention;
   availability: Availability;
   selfTest: SelfTest;
@@ -86,7 +97,7 @@ const TOOL_TABS = [
 /**
  * A panel whose code loads apart from the page's first code: once, on its first use or, a tab's, after the page's first
  * paint (warmUp below). A panel opened while its code still loads says so in its place once it has waited 0.4 s, as
- * "Loading the engine…" does (SearchPanel). A tab's panel that could not be loaded is said once on the page, as "The <tab>
+ * "Loading the engine…" does (useEngineWait). A tab's panel that could not be loaded is said once on the page, as "The <tab>
  * tab", with the remedy (Availability.partMissing); its place is then empty, also when it had shown its loading line. One
  * that a button opens (`foldOut`) is said in its place, as nothing else on the page needs it.
  */
@@ -129,9 +140,16 @@ const FormatArchivePanel = lazyPanel(tabName('blast_formatter'), () => import('.
 const state = useStore(props.coordinator.state);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
+const draftState = useStore(props.draft.state);
+const settingsState = useStore(props.searchSettings.state);
+/** The form is being filled or read, or its search is starting: "Edit Search" waits, so that it changes neither. */
+const editBusy = computed(() => draftState.value.submitting || settingsState.value.busy || settingsState.value.asking === true);
 const releaseState = useStore(props.releases.state);
 /** Whether runs hold results, which a reload loses. */
 const resultsHeld = computed(() => state.value.runs.some(holdsResults));
+/** The subjects marked in the Descriptions, and the FASTA files asked in the Descriptions and the Alignments: kept while another tab is shown. */
+const marks = shallowRef<SubjectMarks>(NO_MARKS);
+const files = fastaFiles(props.sequenceFiles, useStore(props.sequenceFiles.state), state);
 /**
  * What of LOSAT could not be loaded or stopped, else a part of the page whose code could not be loaded, and the remedy,
  * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results of this session, which the page
@@ -313,6 +331,28 @@ async function showSearch(): Promise<void> {
   tab.value = 'search';
   await nextTick();
   mainTabs.value?.focus();
+}
+
+/** "Edit Search" on a run: the form with the run's search in it, once the user has answered what it asks (`ReplaceDialog`). */
+function editSearch(run: RunSnapshot): void {
+  if (!editBusy.value) void props.searchSettings.edit(run, showFormFromTop);
+}
+
+/**
+ * The form is shown at once, and not once the run's inputs are read; the focus goes to the Search tab, as the button that was
+ * pressed is hidden now.
+ */
+async function showFormFromTop(): Promise<void> {
+  tab.value = 'search';
+  await nextTick();
+  window.scrollTo(0, 0);
+  mainTabs.value?.focus({ preventScroll: true });
+}
+
+async function cancelEdit(): Promise<void> {
+  props.searchSettings.answer(false);
+  await nextTick();
+  resultsPanel.value?.focusEditSearch();
 }
 
 /**
@@ -543,12 +583,15 @@ onUnmounted(() => {
         role="tabpanel"
         :aria-labelledby="MAIN_TABS[0].id"
         :draft="draft"
+        :settings="searchSettings"
         :examples="examples"
         :results-held="resultsHeld"
         :counts="counts"
         :subject-database="subjectDatabase"
+        :engine-downloads="engineDownloads"
         :attention="attention"
         :attention-state="attentionState"
+        :shown="tab === 'search'"
         @submitted="openResults"
         @make-counts="showMakeCounts"
       />
@@ -559,11 +602,15 @@ onUnmounted(() => {
         :aria-labelledby="MAIN_TABS[1].id"
         ref="resultsPanel"
         v-model:view="resultsView"
+        v-model:marks="marks"
         :coordinator="coordinator"
         :results="results"
+        :files="files"
         :runs="state.runs"
         :counts="counts"
+        :edit-busy="editBusy"
         @search="showSearch"
+        @edit-search="editSearch"
         @use-in-blastn="useCountsInBlastn"
         @use-taxid-in-blastn="useTaxidInBlastn"
         @mask-with-counts="maskWithCounts"
@@ -591,6 +638,7 @@ onUnmounted(() => {
           :coordinator="coordinator"
           :counts="counts"
           :shown="tab === 'windowmasker'"
+          :engine-downloads="engineDownloads"
           @submitted="openResults"
         />
         <MaskingPanel
@@ -600,6 +648,8 @@ onUnmounted(() => {
           role="tabpanel"
           :aria-labelledby="TOOL_TABS[1].id"
           :draft="maskingDraft"
+          :shown="tab === 'masking'"
+          :engine-downloads="engineDownloads"
           @submitted="openResults"
         />
         <MakeblastdbPanel
@@ -611,6 +661,8 @@ onUnmounted(() => {
           :aria-labelledby="TOOL_TABS[2].id"
           :draft="makeblastdbDraft"
           :coordinator="coordinator"
+          :shown="tab === 'makeblastdb'"
+          :engine-downloads="engineDownloads"
           @submitted="openResults"
         />
         <FormatArchivePanel
@@ -621,6 +673,8 @@ onUnmounted(() => {
           :aria-labelledby="TOOL_TABS[3].id"
           :draft="blastFormatterDraft"
           :coordinator="coordinator"
+          :shown="tab === 'blast_formatter'"
+          :engine-downloads="engineDownloads"
           @submitted="openResults"
         />
       </div>
@@ -649,5 +703,13 @@ onUnmounted(() => {
       Test this browser
     </button>
   </PageFooter>
+  <ReplaceDialog
+    name="replace-input"
+    :open="settingsState.question !== undefined"
+    :title="settingsState.question?.title ?? ''"
+    :question="settingsState.question?.text ?? ''"
+    @confirm="searchSettings.answer(true)"
+    @cancel="cancelEdit"
+  />
   <LiveAnnouncer />
 </template>

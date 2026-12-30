@@ -1,0 +1,82 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= KCW91006.1 q weak_alone pos1
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+KCW91006.1 q weak_alone pos1                                          318     1e-90  1
+
+
+
+For reading frame +1 of query sequence:
+
+KCW91006.1  1    GDCPTQTPKEGPAPDTMLFALKGNCQEHRFEQCCQQSDHCDTRLQIGGGKCWGPSNFVCF  180
+
+KCW91006.1  181  VWYALCIGPSTALCMMGRNSWTAHMRVGGFGLFVFMILCINEDTPRTYGMERLQEEKIDA  360
+
+For reading frame +2 of query sequence:
+
+KCW91006.1  2    VTARPRPRKKVRLRTPCCSL*KVTARNTVSNsaasslttatPVCRSVVVNAGVRLTSFAS  181
+
+KCW91006.1  182  FGTLCASVRLPLCA*WVVTLGPLTcvlvvsvcsfs*scASTKTPRVPTVWNVCRKKKST  358
+KCW91006.1  296                                        ASTKTPRVPTVWNVCRKKKST  358
+
+For reading frame +3 of query sequence:
+
+KCW91006.1  3    *LPDPDPERRSGSGHHAVRSER*LPGTPFRTVLPAV*PLRHPSADRWW*Mlgsv*lrllr  182
+
+KCW91006.1  183  lvrsvhrsvyrsvHDGS*LLDRSHACWWFRSVRFHDPVHQRRHPAYLRYGTSAGRKNRR  359
+KCW91006.1  222               HDGS*LLDRSHACWWFRSVRFHDPVHQRRHPAYLRYGTSAGRKNRR  359
+
+For reading frame -1 of query sequence:
+
+KCW91006.1  360  SVDFFFLQTFHTVGTRGVFVDAQDHeneqtettnTHVSGPRVTTHHAQSGRRTDAQSVPN  181
+
+KCW91006.1  180  EANEVRRTPAFTTTDLQTGVAVVRLLAALFETVFLAVTFQSEQHGVRSRTFFRGLGRAVT  1
+
+For reading frame -2 of query sequence:
+
+KCW91006.1  359  ASIFSSCRRSIP*VRGVSSLMHRIMKTNRPKPPTRM*AVQELRPIMHRAVDGPMHRAYQT  180
+
+KCW91006.1  179  KQTKLDGPQHLPPPICRRVSQWSDCWQHCSKRCSWQLPFRANSMVSGAGPSFGVWVGQS  3
+
+For reading frame -3 of query sequence:
+
+KCW91006.1  352  FFLPADVPYRRYAGCLR*CTGS*KRTDRNHQHACERSKSYDPScter*tdrctertkRSK  173
+KCW91006.1  352  FFLPADVPYRRYAGCLR*CTGS*KRTDRNHQHACERSKSYDPS                   224
+
+KCW91006.1  172  RS*TDPSIYHHRSADGCRSGQTAGSTVRNGVPGSYLSERTAWCPEPDLLSGSGSGSH  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 375380
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

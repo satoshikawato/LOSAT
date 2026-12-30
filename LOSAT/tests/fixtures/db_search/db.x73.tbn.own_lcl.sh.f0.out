@@ -1,0 +1,58 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: tbn_sh
+           1 sequences; 150 total letters
+
+
+
+Query= kco1 q own_lcl. [pos1]
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kco1 q own_lcl [pos1]                                                 108     1e-37
+
+
+>kco1 q own_lcl [pos1]
+Length=160
+
+ Score = 108 bits (271),  Expect = 1e-37, Method: Compositional matrix adjust.
+ Identities = 0/50 (0%), Positives = 0/50 (0%), Gaps = 0/50 (0%)
+ Frame = +1
+
+Query  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMR  50
+                                                              
+Sbjct  1    XXXXXXXXXXXVXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  150
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.138    0.505    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 6191
+
+
+  Database: tbn_sh
+    Posted date:  Dec 7, 2026  4:17 AM
+  Number of letters in database: 150
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

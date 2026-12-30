@@ -173,8 +173,8 @@ impl PssmVersions {
 /// Which queries a call's check of its PSSM files before its search covers
 /// (`blastp::blast_engine::check_psiblast_pssm_files`: the names, `check_pssm_files`; a query title
 /// with a byte that NCBI's stream replaces is written as NCBI writes it, `file_posts`). The command
-/// line reads all its queries after its prologs and checks them once, before its first query
-/// batch's request and reports; the library's
+/// line reads all its queries after its prologs and checks them once, after the refusal of the
+/// strategy file at its first query batch's request, before that batch's search; the library's
 /// `run_batches`, whose batches are calls of their own, has its first batch make the run's check,
 /// where the command line makes it, and the later batches none (`api::batches`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -267,6 +267,22 @@ impl PsiblastPssmOptions {
             versions: self.versions.clone(),
             run_files: self.run_files.clone(),
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-321 (cited at
+    // `TaxNameReads::of_format`)
+    /// What decides whether the run looks its subjects' names up (`archive_after_prefetch`:
+    /// `ResolvedBlastpArgs::archive_after_prefetch`).
+    pub(crate) fn tax_name_reads(
+        &self,
+        archive_after_prefetch: bool,
+    ) -> crate::algorithm::common::database::TaxNameReads {
+        crate::algorithm::common::database::TaxNameReads {
+            archive_after_prefetch,
+            one_round: self.rounds.is_none_or(|rounds| rounds == 1),
+            save_last: self.save_pssm_after_last_round,
+            phi: self.phi_pattern.is_some() || self.phi_pattern_bytes.is_some(),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
@@ -466,6 +482,24 @@ impl PssmSeqAligns {
             .collect::<std::collections::BTreeSet<u32>>()
             .into_iter()
             .collect()
+    }
+
+    /// The subject of each Seq-align whose letters the PSSM cannot read by `subject`, in their
+    /// order: `query_pssm`'s `unread`, without the PSSM.
+    pub(crate) fn unread<'s>(
+        &self,
+        inclusion_ethresh: f64,
+        subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
+    ) -> Result<Vec<u32>> {
+        let mut unread = Vec::new();
+        for alignment in self.alignments() {
+            if seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh
+                && read_letters(subject, &alignment)?.is_none()
+            {
+                unread.push(alignment.subject);
+            }
+        }
+        Ok(unread)
     }
 
     /// The Seq-aligns, in their order.
@@ -914,8 +948,8 @@ pub(crate) fn error_code_to_string(error: PsiError) -> &'static str {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:122-141
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:529-565
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:283-323
-// The rows are the handles of the counted Seq-align ids (`key`: `rounds::SetKey`, which is the
-// handle in the runs LOSAT accepts, `SetKey::check_handles`), and a Seq-align whose id `Match`es
+// The rows are the handles of the counted Seq-align ids (`key`: `rounds::SetKey`, compared as the
+// handles are; `SetKey::check_handles`), and a Seq-align whose id `Match`es
 // the previous Seq-align's id takes the previous row (`SetKey::matches`). So copies of one record
 // that follow each other share a row (their later HSPs fill only cells left unaligned), and so do
 // ids of two handles that `Match` (`gb|X|` and `gb|X.1|`), which leave the last row empty (line
@@ -948,10 +982,17 @@ fn input_msa<'s>(
     unread: &mut Vec<u32>,
     app: BlastpApp,
 ) -> Result<PsiMsa> {
-    let qualifying: std::collections::BTreeSet<SetKey> = alignments
+    // One key for the following Seq-aligns of a subject.
+    let subjects: Vec<(&[PssmAlignment<'_>], SetKey)> = alignments
+        .chunk_by(|a, b| a.subject == b.subject)
+        .map(|run| (run, key(run[0].subject)))
+        .collect();
+    let counted =
+        |alignment: &PssmAlignment<'_>| seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh;
+    let qualifying: std::collections::BTreeSet<&SetKey> = subjects
         .iter()
-        .filter(|alignment| seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh)
-        .map(|alignment| key(alignment.subject))
+        .filter(|(run, _)| run.iter().any(counted))
+        .map(|(_, key)| key)
         .collect();
     let mut msa = PsiMsa::new(query.len(), qualifying.len());
     for (cell, &letter) in msa.rows[0].iter_mut().zip(query) {
@@ -961,14 +1002,11 @@ fn input_msa<'s>(
         };
     }
     let mut msa_index = 1;
-    let mut last_sid: Option<SetKey> = None;
-    for alignment in alignments {
-        let current_sid = key(alignment.subject);
-        if seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh {
-            if last_sid
-                .as_ref()
-                .is_some_and(|last| !current_sid.matches(last))
-            {
+    let mut last_sid: Option<&SetKey> = None;
+    let aligned = (subjects.iter()).flat_map(|(run, key)| run.iter().map(move |one| (one, key)));
+    for (alignment, current_sid) in aligned {
+        if counted(alignment) {
+            if last_sid.is_some_and(|last| !current_sid.matches(last)) {
                 msa_index += 1;
             }
             let Some(row) = msa.rows.get_mut(msa_index) else {
@@ -978,9 +1016,7 @@ fn input_msa<'s>(
                     app.name()
                 );
             };
-            match subject(alignment.subject)?
-                .filter(|letters| letters.len() >= alignment.subject_end())
-            {
+            match read_letters(subject, alignment)? {
                 Some(letters) => process_denseg(row, alignment, &letters),
                 None => {
                     for (cell, &letter) in row.iter_mut().zip(query) {
@@ -996,6 +1032,18 @@ fn input_msa<'s>(
         last_sid = Some(current_sid);
     }
     Ok(msa)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+/// The letters that the PSSM reads for the included Seq-align `alignment` (`subject`, as
+/// `input_msa`'s); `None` where the scope gives no sequence or one that ends before the range
+/// does: the read throws, and NCBI warns of it (`unread`).
+fn read_letters<'s>(
+    subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
+    alignment: &PssmAlignment<'_>,
+) -> Result<Option<Cow<'s, [u8]>>> {
+    let letters = subject(alignment.subject)?;
+    Ok(letters.filter(|letters| letters.len() >= alignment.subject_end()))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:363-408
@@ -1381,7 +1429,7 @@ enum TargetKind {
 fn target_kind(path: &std::path::Path) -> TargetKind {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => TargetKind::Regular,
-        Ok(metadata) => special_target_kind(&metadata),
+        Ok(metadata) => special_target_kind(path, &metadata),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if std::fs::symlink_metadata(path).is_ok() {
                 TargetKind::Unsupported("a symbolic link to a missing file")
@@ -1394,10 +1442,10 @@ fn target_kind(path: &std::path::Path) -> TargetKind {
 }
 
 #[cfg(unix)]
-fn special_target_kind(metadata: &std::fs::Metadata) -> TargetKind {
+fn special_target_kind(path: &std::path::Path, metadata: &std::fs::Metadata) -> TargetKind {
     use std::os::unix::fs::FileTypeExt;
     let file_type = metadata.file_type();
-    if file_type.is_fifo() && !is_standard_stream(metadata) {
+    if file_type.is_fifo() && !is_standard_stream(path, metadata) {
         TargetKind::Unsupported("a named pipe")
     } else if file_type.is_block_device() {
         TargetKind::Unsupported("a block device")
@@ -1406,31 +1454,79 @@ fn special_target_kind(metadata: &std::fs::Metadata) -> TargetKind {
     }
 }
 
-/// Whether the file of `metadata` is the run's standard output or standard error: the device and
-/// inode of the file open as descriptor 1 or 2 (a closed descriptor matches nothing). Such a pipe
+/// Whether the pipe `path`, of `metadata`, is the run's standard output or standard error: the
+/// file open as descriptor 1 or 2 (a closed descriptor matches nothing). Such a pipe
 /// (`/dev/stdout`, `/dev/fd/2`, `/proc/self/fd/1` and the like into a pipe) is open already, so
 /// NCBI's `ofstream` opens it at once and its saves land among the report's writes (`pssm_save`),
 /// as in a file or a character device. The file is compared, not the name, since any name that
-/// reaches the run's pipe opens at once. On macOS a pipe reached through `/dev/fd` gives devfs's
-/// device and a 32-bit inode, not those of its descriptor, so it does not match there.
-// XNU xnu-12377.121.6: bsd/vfs/kpi_vfs.c:3060-3063
-// XNU xnu-12377.121.6: bsd/kern/sys_pipe.c:456-565
+/// reaches the run's pipe opens at once.
 #[cfg(unix)]
-fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
+fn is_standard_stream(path: &std::path::Path, metadata: &std::fs::Metadata) -> bool {
     use std::os::fd::AsFd;
+    is_open_pipe(
+        path,
+        metadata,
+        [std::io::stdout().as_fd(), std::io::stderr().as_fd()],
+    )
+}
+
+/// Whether the pipe `path`, of `metadata`, is the file open as one of `descriptors`: the same
+/// device and inode, those of the name or, where the name gives others (`descriptor_metadata`),
+/// those of the descriptor it opens.
+#[cfg(unix)]
+fn is_open_pipe<const N: usize>(
+    path: &std::path::Path,
+    metadata: &std::fs::Metadata,
+    descriptors: [std::os::fd::BorrowedFd<'_>; N],
+) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let stream = |fd: std::os::fd::BorrowedFd<'_>| {
-        fd.try_clone_to_owned()
-            .ok()
-            .and_then(|fd| std::fs::File::from(fd).metadata().ok())
-    };
-    [
-        stream(std::io::stdout().as_fd()),
-        stream(std::io::stderr().as_fd()),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|stream| (stream.dev(), stream.ino()) == (metadata.dev(), metadata.ino()))
+    let named = descriptor_metadata(path, metadata);
+    let named = named.as_ref().unwrap_or(metadata);
+    descriptors
+        .into_iter()
+        .filter_map(|descriptor| {
+            let descriptor = descriptor.try_clone_to_owned().ok()?;
+            std::fs::File::from(descriptor).metadata().ok()
+        })
+        .any(|open| (open.dev(), open.ino()) == (named.dev(), named.ino()))
+}
+
+/// The metadata of the descriptor that the pipe `path`, of `metadata`, names on macOS, where a
+/// name under `/dev/fd` gives a pipe the device of `/dev` and the low 32 bits of its inode, not
+/// those of its descriptor. `/dev` holds no pipe but those descriptors (its file system makes no
+/// named pipe), and opening one duplicates the descriptor: nothing is made, emptied or waited
+/// for. `None` for a pipe elsewhere, a named pipe, which is not opened here, since its reader
+/// would see the writer come and go.
+// The name's device and inode, and the descriptor's:
+// XNU xnu-12377.121.6: bsd/vfs/kpi_vfs.c:3060-3063
+// XNU xnu-12377.121.6: bsd/sys/cdefs.h:831-833
+// XNU xnu-12377.121.6: bsd/kern/sys_pipe.c:456-565
+// The open duplicates the descriptor:
+// XNU xnu-12377.121.6: bsd/miscfs/devfs/devfs_fdesc_support.c:438-471
+// XNU xnu-12377.121.6: bsd/kern/kern_descrip.c:1853-1944
+// The file system of `/dev` makes no named pipe:
+// XNU xnu-12377.121.6: bsd/miscfs/devfs/devfs_vnops.c:1372-1396
+#[cfg(target_os = "macos")]
+fn descriptor_metadata(
+    path: &std::path::Path,
+    metadata: &std::fs::Metadata,
+) -> Option<std::fs::Metadata> {
+    use std::os::unix::fs::MetadataExt;
+    if std::fs::metadata("/dev").ok()?.dev() != metadata.dev() {
+        return None;
+    }
+    let opened = std::fs::OpenOptions::new().write(true).open(path).ok()?;
+    opened.metadata().ok()
+}
+
+/// On Linux a name of a descriptor's pipe gives the pipe's own device and inode; no other system is
+/// asked differently.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn descriptor_metadata(
+    _path: &std::path::Path,
+    _metadata: &std::fs::Metadata,
+) -> Option<std::fs::Metadata> {
+    None
 }
 
 /// The entries of `/dev` that are the system's own names of the run's standard output and error,
@@ -1515,7 +1611,7 @@ fn is_dev(dir: &std::path::Path, dev: &std::path::Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn special_target_kind(_metadata: &std::fs::Metadata) -> TargetKind {
+fn special_target_kind(_path: &std::path::Path, _metadata: &std::fs::Metadata) -> TargetKind {
     TargetKind::Other
 }
 
@@ -1561,7 +1657,7 @@ impl std::fmt::Debug for PssmFiles {
 /// the volume looks up then (`add_load_texts`). The scope loads a subject's sequence at the
 /// subject's first Seq-align (`CSeqVector`) before the letters are read, so the subject's texts
 /// come before its warnings and after those of the subjects read before it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PssmReadMessages {
     lines: Vec<(u32, Vec<u8>)>,
 }
@@ -1661,6 +1757,12 @@ impl PssmFiles {
         if !warnings.is_empty() {
             self.read_warnings.push((query, warnings));
         }
+    }
+
+    /// Puts `messages` (by searched query, in the order of the queries) in the place of the
+    /// messages of the PSSMs' reads: those of the format that writes the diagnostics.
+    pub(crate) fn set_read_messages(&mut self, messages: Vec<(usize, PssmReadMessages)>) {
+        self.read_warnings = messages;
     }
 
     /// The messages of the reads of the searched query `query`'s PSSM, to add the taxonomy

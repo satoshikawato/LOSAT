@@ -1,0 +1,84 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: n.fa
+           3 sequences; 970 total letters
+
+
+
+Query= qn test nucleotide query
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+s3 hit three                                                          259     7e-74  1
+s2 filler two                                                         15.7    1.2    1
+s1 filler one                                                         14.4    3.0    1
+
+
+
+For reading frame +1 of query sequence:
+
+For reading frame +2 of query sequence:
+
+For reading frame +3 of query sequence:
+
+Query_1  3    VSQEKGATLHPLRMVGEVTSIRNTKTP*LRSYGPPRLGIRRPWRLYS*LFCYEPS*MRRM  182
+2        103  ................--------------------------------------------  282
+
+Query_1  183  ERLSFASGPPASN*IPWLRQLAKSEAVLFP*ARHEIRRV  299
+2        283  ---------------------------------------  399
+
+For reading frame -1 of query sequence:
+
+Query_1  300  IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKTIRNTSAMGD  121
+2        400  ------------------------------------------------------------  221
+
+Query_1  120  ECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  1
+2        220  ----------------------------------------  101
+
+For reading frame -2 of query sequence:
+
+Query_1  299  YPSDLMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**SFHSSHLAWFIAKQLGIQAPWAT  120
+2        399  ------------------------------------------------------------  220
+
+Query_1  119  NAQSWWTI*A*LGGFGISN*SNFPDHSKWM*CSSLFL*N  3
+2        219  ---------------------------------------  103
+
+For reading frame -3 of query sequence:
+
+Query_1  298  TRRISCLAQGNNTASDFANCRSQGI*LDAGGPDANDNRSIRRI*LGS*QNN*EYKRHGRR  119
+2        398  ------------------------------------------------------------  219
+
+Query_1  118  MPNRGGPYERN*GVLVFRIEVTSPTIRSGCNVAPFSCET  2
+2        218  ---------------------------------------  102
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 32287
+
+
+  Database: n.fa
+    Posted date:  Dec 8, 2026  12:01 PM
+  Number of letters in database: 970
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

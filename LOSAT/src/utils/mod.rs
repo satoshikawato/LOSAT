@@ -45,7 +45,7 @@ pub(crate) mod std_shuffle;
 // with a UTF8String title, the name NCBI's database reader gives such a directory
 // (`test_dir::ncbi_dir`, cited there), and a path of NCBI's text from Linux as NCBI's code writes
 // it on the platform (`test_dir::ncbi_platform_path`, cited there).
-#[cfg(test)]
+#[cfg(any(test, losat_fuzz))]
 pub(crate) mod test_dir;
 // No NCBI counterpart: test plumbing; a test thread's wait for a step of another thread, which
 // gives up only after a minute and then fails the test (`thread_wait_tests::Signal`), for the
@@ -60,6 +60,9 @@ pub(crate) mod x_frame;
 pub mod x_logclone;
 pub(crate) mod x_mapped;
 pub(crate) mod x_order;
+// No NCBI counterpart: the score-only packed-nucleotide X-drop kernel (cited in the module).
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod x_xdrop_ntso;
 // No NCBI counterpart: where the arrays of a lookup table lie (cited in the module).
 pub(crate) mod x_regions;
 pub mod x_seg_trim_memo;

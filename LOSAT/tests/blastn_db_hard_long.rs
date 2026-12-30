@@ -196,8 +196,22 @@ fn hard_masked_sequences_over_ncbi_s_chunk_merge_their_chunks_as_ncbi() {
     let mut failed = Vec::new();
     for task in ["megablast", "dc-megablast", "blastn", "blastn-short"] {
         let expected = expected(task);
-        for threads in [1, 4] {
+        // Fences with the traceback's packed bytes in the file and, `LOSAT_X_BNREAD=0`, held.
+        let runs = [
+            (1, None),
+            (4, None),
+            (1, Some("1")),
+            (8, Some("1")),
+            (4, Some("0")),
+        ];
+        for (threads, fenced) in runs {
             let mut search = losat();
+            if let Some(read) = fenced {
+                search
+                    .env("LOSAT_X_BNTBRANGEMIN", "0")
+                    .env("LOSAT_X_BNTBRANGEPAD", "16")
+                    .env("LOSAT_X_BNREAD", read);
+            }
             search
                 .arg("blastn")
                 .arg("-query")
@@ -210,11 +224,11 @@ fn hard_masked_sequences_over_ncbi_s_chunk_merge_their_chunks_as_ncbi() {
             let output = search.output().expect("run losat blastn");
             assert!(
                 output.status.success() && output.stderr.is_empty(),
-                "{task} at {threads} threads: {}",
+                "{task} at {threads} threads, fences {fenced:?}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
             if output.stdout != expected {
-                failed.push(format!("{task} at {threads} threads"));
+                failed.push(format!("{task} at {threads} threads, fences {fenced:?}"));
             }
         }
     }

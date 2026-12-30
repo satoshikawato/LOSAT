@@ -228,6 +228,13 @@ fn intact_files_inflate_as_the_reader_reads_them() {
             Ok(&small)
         );
     }
+    // A bzip2 stream cut short inside its third block (level 6: blocks of 600,000 bytes before
+    // their run-length coding) gives the bytes of the two blocks before it, as makeblastdb reads
+    // it (the engine's `bzip2_files_cut_short_give_what_makeblastdb_reads`).
+    let packed = bzip2(&big);
+    let cut = &packed[..packed.len() / 2];
+    let given = alike(Compression::Bzip2, "cut.fa.bz2", "cut.fa", cut).unwrap();
+    assert_eq!(given, &big[..1_191_408]);
     let cli = zstd_cli_frame();
     let text = alike(
         Compression::Zstd,
@@ -246,9 +253,11 @@ fn damaged_files_fail_with_the_command_line_sentence() {
     // The checksum of the zstd CLI's frame, wrong.
     let mut badsum = zstd_cli_frame();
     *badsum.last_mut().unwrap() ^= 1;
-    // A gzip member and a bzip2 stream cut in their compressed data.
+    // A gzip member cut in its compressed data; a bzip2 stream with a byte of its block changed.
     let gz = gzip(&text);
-    let bz = bzip2(&text);
+    let mut bz = bzip2(&text);
+    let middle = bz.len() / 2;
+    bz[middle] ^= 0x10;
     let cases: [(Compression, &str, &[u8], &str); 7] = [
         (
             Compression::Zstd,
@@ -264,9 +273,9 @@ fn damaged_files_fail_with_the_command_line_sentence() {
         ),
         (
             Compression::Bzip2,
-            "cut.fa.bz2",
-            &bz[..bz.len() / 2],
-            "decompression not finished but EOF reached",
+            "damaged.fa.bz2",
+            &bz,
+            "bzip2: invalid data",
         ),
         (
             Compression::Gzip,

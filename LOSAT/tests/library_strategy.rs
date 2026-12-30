@@ -19,7 +19,7 @@ const C_ROWS: usize = 52;
 const Y_ROWS: usize = 33;
 
 /// The rows `I.*.f11` and `B.*.f11` whose options give no input.
-const F11_ROWS: usize = 23;
+const F11_ROWS: usize = 38;
 
 /// The rows `D.*` whose options give no input: three of each program.
 const D_ROWS: usize = 15;
@@ -200,8 +200,16 @@ fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
 /// The archive (outfmt 11) of an imported run holds the run's messages, the import's own among
 /// them: `-use_index` over a strategy posts `Overriding megablast BLAST DB indexed options in
 /// saved strategy`, the one such warning of a library call (its queries and subjects are its
-/// [`Inputs`], not options of the argv). A strategy's empty taxid list stays in the archive's
-/// program options (`I.blastn.seqidlist.f11`).
+/// [`Inputs`], not options of the argv). A strategy's query whose id has a range under
+/// `-parse_deflines` (`I.blastn.query_range_id.pd.f11`) is written with NCBI's Seq-hist alignment
+/// to the defline's id, and a strategy's subject Bioseqs as the strategy holds them, their
+/// `DefLine` the line that NCBI's reader read, also under `-parse_deflines`
+/// (`I.<program>.sub.pd.f11`, `I.blastn.sub_odd.*`), and those that NCBI's reader read with
+/// `-parse_deflines` from a first word with a range with their Seq-hist alignment, with and without
+/// `-parse_deflines` (`I.<program>.sub_range.*`; line RG-XT unit U11, review RVU11 F1), where the
+/// strategy's Bioseq holds one: NCBI's exports of one line without and with `-parse_deflines` give
+/// the same `DefLine` and title (`I.blastn.sub_tab*.*`, review RVU11C F3). A strategy's empty taxid
+/// list stays in the archive's program options (`I.blastn.seqidlist.f11`).
 #[test]
 fn the_archive_of_an_imported_run_holds_its_warnings() {
     let rows: Vec<Row> = rows_named(|name| name.starts_with("I.") || name.starts_with("B."))
@@ -215,6 +223,17 @@ fn the_archive_of_an_imported_run_holds_its_warnings() {
     for name in [
         "I.blastp.sub.f11",
         "B.blastn.db.useidx_name.f11",
+        "I.blastn.query_range_id.pd.f11",
+        "I.tblastx.sub.pd.f11",
+        "I.blastn.sub_odd.f11",
+        "I.blastn.sub_odd.pd.f11",
+        "I.blastn.sub_range.f11",
+        "I.blastn.sub_range.pd.f11",
+        "I.blastp.sub_range.pd.f11",
+        "I.blastn.sub_tab.f11",
+        "I.blastn.sub_tab.pd.f11",
+        "I.blastn.sub_tab_pd.f11",
+        "I.blastn.sub_tab_pd.pd.f11",
         "I.blastn.seqidlist.f11",
     ] {
         assert!(rows.iter().any(|row| row.name == name), "{name}");

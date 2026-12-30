@@ -6,9 +6,10 @@
 // (losat/ports: run-output.ts), not through these methods. In the page, a sink posts each message
 // to the Data worker itself (data-worker/gateway.ts).
 import { failureName } from 'losat/domain';
-import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
-import type { HspRecord, InputCheck, RunOutputSink, SubjectScores } from 'losat/ports';
-import { OVER_MAX_FASTA, type DatasetRevision } from '../domain/dataset';
+import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKeys, RunOutput, StoredOutput } from 'losat/domain';
+import type { HspRecord, RunOutputSink, SubjectScores } from 'losat/ports';
+import type { Interval } from '../domain/coordinates';
+import { OVER_MAX_FASTA, type DatasetRevision, type RevisionSelection } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import type { SubjectTable } from '../domain/subject-values';
 import { withUnit } from '../domain/units';
@@ -31,8 +32,11 @@ export interface RunInput {
   readonly bytes: Uint8Array;
   /** Lower-case hex SHA-256 of `bytes`. */
   readonly sha256: string;
-  /** ID and length of each record from the per-file record tables, in order. */
-  readonly records: readonly RecordKey[];
+  /** ID and length of each record from the per-file record tables, in order, as columns. */
+  readonly records: RecordKeys;
+  /** Where each of `records` starts and ends in `bytes`: the byte of its `>`, and the byte after its last line. */
+  readonly recordStarts: Float64Array;
+  readonly recordEnds: Float64Array;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Absent for a single unmodified source.
@@ -76,6 +80,43 @@ export function isInputTooLarge(error: unknown): boolean {
   return isInputOverLimit(error) || failureName(error) === INPUT_MEMORY;
 }
 
+/** The records of a run input as one reading of its bytes finds them (`indexInput`). */
+export type InputIndex = Pick<RunInput, 'records' | 'recordStarts' | 'recordEnds'>;
+
+/** One reading of an input for the letters of its records (`openResidues`; `recordReadings`, losat/domain). */
+export interface ResidueRead {
+  /** The engine's reader of the input. */
+  readonly reader: FastaReader;
+  /**
+   * Where the bytes that are read are in the bytes given with the readings (`openResidues`): those of one record
+   * (`InputSnapshot.recordStarts`), or the whole input.
+   */
+  readonly start: number;
+  readonly end: number;
+  /** The records whose letters are wanted, by rising number. */
+  readonly records: readonly ResidueRecord[];
+}
+
+/** One record of a reading, and the intervals of it whose letters to give. */
+export interface ResidueRecord {
+  /** Which record of the reading's bytes it is, from 0. */
+  readonly record: number;
+  /** The record's length in the record table, which the reading must find. */
+  readonly length: number;
+  /** Positions of the record, ascending and without overlap (`covered`, domain/coordinates.ts). */
+  readonly intervals: readonly Interval[];
+}
+
+/**
+ * The engine's verdict on an input (`DatasetStore.checkInput`): losat/ports' InputCheck with the number of the records that it
+ * read in place of their IDs and lengths. The form keeps a verdict for each selection that it checked and reads their number
+ * only; a run that reads its input otherwise than the record tables gets its records from its own `register`
+ * (`RunRecord.readRecords`).
+ */
+export type InputVerdict =
+  | { readonly ok: true; readonly records: number; readonly readerError?: string }
+  | { readonly ok: false; readonly message: string };
+
 export interface DatasetStore {
   /**
    * Keeps a reference to `file`. Its bytes are read with `File.slice` when needed and are
@@ -89,7 +130,8 @@ export interface DatasetStore {
    * many of the file's own bytes have been read and its size. `signal` ends the reading at its next range.
    *
    * Rejects with InputTooLargeError for more than MAX_FASTA_BYTES of text: a plain file before any byte is read, a
-   * compressed one as soon as that many bytes have come out of it.
+   * compressed one as soon as that many bytes have come out of it. Rejects with InputMemoryError when there is no memory for
+   * the bytes of a compressed one.
    */
   addSource(file: File, reader?: FastaReader, onRead?: (read: number, size: number) => void, signal?: AbortSignal): Promise<SourceRef>;
   /**
@@ -106,8 +148,8 @@ export interface DatasetStore {
     onRead?: (read: number, size: number) => void,
     signal?: AbortSignal,
   ): Promise<DatasetRevision>;
-  /** A new revision of the same record table that leaves out the records `excluded`. */
-  reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision>;
+  /** A new revision of the same record table that leaves out the records `excluded`, without the table, which the caller has. */
+  reviseDataset(revisionId: string, excluded: readonly number[]): Promise<RevisionSelection>;
   /**
    * The engine input made of the included records of the revisions, in order. A revision
    * that includes every record contributes its source unchanged; a newline is added after
@@ -117,7 +159,7 @@ export interface DatasetStore {
    * sources or a record selection, `assembled` is true so the engine's `register` may report
    * its own reading if line-reader state across parts changes what it reads. Rejects with InputTooLargeError when the parts
    * hold more than MAX_FASTA_BYTES together: before any byte is read, or once they are read when only the newlines added
-   * between them pass it.
+   * between them pass it. Rejects with InputMemoryError when the page has no memory for the bytes or the records.
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
@@ -125,7 +167,26 @@ export interface DatasetStore {
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;
    * rejects only when the check itself cannot run: with InputMemoryError when the input needs more memory than there is.
    */
-  checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
+  checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputVerdict>;
+  /**
+   * The records of a run input by one index scan of its bytes with the reader of the run, for an input that the engine
+   * read otherwise than the record tables of its files say (`RunRecord.readRecords`): where each of them is.
+   */
+  indexInput(reader: FastaReader, bytes: Blob): Promise<InputIndex>;
+  /**
+   * Begins a reading of records with the engine's reader, for the extraction of sequences (domain/extraction.ts):
+   * `nextResidues` gives the letters of the intervals one after another, in the order of `reads` and of their records, in
+   * parts of about 1 MiB (smaller where many bytes hold few of the letters), and undefined at the end. The readings are
+   * ranges of `bytes`, one Blob for all of them (a Blob for each record cost the browser one of its Blobs, and a read, a
+   * record); ranges that follow one another are read in one pass, forward. The bytes of a reading are read once, up to the end of its last record, whatever its records and their intervals, and nothing is
+   * read ahead of the calls. A record that the reader does not read as its `length` says rejects `nextResidues`, and ends
+   * the reading; letters of it may have been given by then. `closeResidues` ends it early, at the next range of bytes where a call
+   * of `nextResidues` is reading, which then rejects; an unknown or ended reading is ignored.
+   * `residues` (application/residues.ts) wraps the three.
+   */
+  openResidues(bytes: Blob, reads: readonly ResidueRead[]): Promise<string>;
+  nextResidues(reading: string): Promise<Uint8Array | undefined>;
+  closeResidues(reading: string): Promise<void>;
   /** The first `maxBytes` bytes of a source, for its preview. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
   /**

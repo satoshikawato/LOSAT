@@ -17,6 +17,15 @@
   XXH64 checksum, of three compressed blocks (44,175, 42,479 and 33,094 bytes, whose headers
   start at bytes 6, 44,184 and 86,666). It is cut at and inside those blocks by the tests of a
   zstd file cut short in `LOSAT/src/blastinput/compressed_push_tests.rs`.
+- `cut_blocks.fa.bz2`: 24 records of 40,000 letters each (a 53-letter unit repeated, 1 % of
+  the letters changed), compressed by Python 3's `bz2.compress(data, 1)` (libbzip2 1.0.8): one
+  stream of ten blocks (level 1), each about 2 KB of the file. `one_block.fa.bz2`: 2 records
+  of 3,483 and 4,918 random letters, `bz2.compress(data, 9)`: one stream of one block. Both are
+  the files of makeblastdb 2.17.0's probes of `.bz2` files cut short (2026-12-23, line RL4, item
+  compressed-cut-gz-bz2); the tests cut them where those probes did and read the plain bytes
+  from the whole file: `bzip2_files_cut_short_give_what_makeblastdb_reads` in
+  `LOSAT/src/blastinput/compressed_push_tests.rs` and
+  `makeblastdb_reads_a_bzip2_file_cut_short_as_makeblastdb_does` in `LOSAT/tests/cli_smoke.rs`.
 
 `mask_nucl.fna.zst` and `prot.faa.zst` are read by the tests in
 `LOSAT/src/blastinput/damaged_input_tests.rs`.

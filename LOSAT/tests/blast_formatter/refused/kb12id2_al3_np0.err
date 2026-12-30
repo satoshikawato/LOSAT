@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a hit whose description line has the title of the sequence that NCBI BLAST+'s scope finds for its display id, which LOSAT does not know are not supported by LOSAT's BLAST_FORMATTER

@@ -1,0 +1,6 @@
+Warning: [rpsblast] tests/db_search/dlz/nqs contain(s) no freq ratios needed for composition-based statistics.
+RPSBLAST will be run without composition-based statistics.
+WARNING:   is not a valid seqid string.
+WARNING:   is not a valid seqid string.
+WARNING:   is not a valid seqid string.
+BLAST engine error: Cannot open RPS-BLAST auxiliary file: {cwd}/tests/db_search/dlz/dnq.aux

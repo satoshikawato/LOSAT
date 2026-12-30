@@ -4,8 +4,8 @@
 //! the operations of `setup.tsv`) and gives NCBI's standard output, standard error (in LOSAT's
 //! words, `losat::wording`; the run's directory replaced by `<RUN>`), exit status
 //! (`ncbi/<row>.{out,err,rc}`) and, for each file the run made or changed, its size and FNV-1a
-//! digest (`ncbi/<row>.files`), frozen from the oracle of row RG-D2b (2026-11-25; README.md of the
-//! directory). NCBI is not run here.
+//! digest (`ncbi/<row>.files`), frozen from the oracle of row RG-D2b (2026-11-25) or as README.md
+//! of the directory says. NCBI is not run here.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1-1560
 //! The rows whose output depends on the time-seeded random sample (`seed` not `-`) are skipped
@@ -4168,7 +4168,7 @@ fn descending_ambiguity_runs_parity() {
 /// of its kept HSPs (`LOSAT_X_BNTBRANGEMIN=0`: the fixtures are shorter than the default's 1 Mi
 /// bases): the same NCBI results and refusals. A damaged sequence (runs that descend, or ambiguity
 /// data read past) takes the per-list path there as at the default, and the ranges decode the runs
-/// already read (`x_nucleotide_blastna_ranges_of`). NCBI's pad of the ranges stays (no
+/// already read (`XListedLetters::x_blastna_ranges`). NCBI's pad of the ranges stays (no
 /// `LOSAT_X_BNTBRANGEPAD`): the per-list path traces on NCBI's slices, which the pad would move.
 #[test]
 fn descending_ambiguity_runs_parity_on_ranges() {

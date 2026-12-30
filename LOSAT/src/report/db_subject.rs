@@ -11286,12 +11286,19 @@ impl From<FormatThrow> for FormatAnswer {
 /// alike, has one answer: the one walk of the ordinary path. A call with no format has the answer
 /// of a format that reads nothing ([`FormatThrow::Unread`]), so that every call has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FormatAnswers {
-    /// The distinct answers, in the order of their first format; never empty.
-    answers: Vec<FormatAnswer>,
-    /// Each format's answer (an index of `answers`), by its position in the call's format list;
-    /// empty where the call has one answer, which is every format's.
-    of_format: Vec<usize>,
+pub struct FormatAnswers(Answers);
+
+/// What `FormatAnswers` holds: a call of one answer (the ordinary one) holds it in place, with no
+/// heap piece, as the results of a `-subject` set hold one each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Answers {
+    One(FormatAnswer),
+    Many {
+        /// The distinct answers, in the order of their first format; two or more.
+        answers: Vec<FormatAnswer>,
+        /// Each format's answer (an index of `answers`), by its position in the call's format list.
+        of_format: Vec<usize>,
+    },
 }
 
 impl FormatAnswers {
@@ -11301,10 +11308,7 @@ impl FormatAnswers {
 
     /// The call's one answer `answer`, which every format reads.
     pub fn one(answer: FormatThrow) -> Self {
-        FormatAnswers {
-            answers: vec![answer.into()],
-            of_format: Vec::new(),
-        }
+        FormatAnswers(Answers::One(answer.into()))
     }
 
     /// The answers of a call whose formats answer `formats` (each its own, in the call's order),
@@ -11326,29 +11330,31 @@ impl FormatAnswers {
         match answers.len() {
             0 => Self::one(FormatThrow::Unread),
             1 => Self::one(answers[0].throw),
-            _ => FormatAnswers { answers, of_format },
+            _ => FormatAnswers(Answers::Many { answers, of_format }),
         }
     }
 
     /// The distinct answers, in the order of their first format (index = answer).
     pub fn answers(&self) -> &[FormatAnswer] {
-        &self.answers
+        match &self.0 {
+            Answers::One(answer) => std::slice::from_ref(answer),
+            Answers::Many { answers, .. } => answers,
+        }
     }
 
     /// The call's answer to a lookup that throws, which its held XML2 and JSON report takes to
     /// the next call (`HeldCarry::run`): the answer of the call's first format ([`Self::FIRST`]),
     /// whose batches are the call's.
     pub fn run_throw(&self) -> FormatThrow {
-        self.answers[Self::FIRST].throw
+        self.answers()[Self::FIRST].throw
     }
 
     /// The answer (an index of [`Self::answers`]) of the format at position `format` of the
     /// call's format list.
     pub fn answer_of(&self, format: usize) -> usize {
-        if self.answers.len() == 1 {
-            Self::FIRST
-        } else {
-            self.of_format[format]
+        match &self.0 {
+            Answers::One(_) => Self::FIRST,
+            Answers::Many { of_format, .. } => of_format[format],
         }
     }
 }

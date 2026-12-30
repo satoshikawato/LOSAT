@@ -1116,6 +1116,31 @@ impl<T: Resting> std::ops::DerefMut for Sparse<T> {
     }
 }
 
+/// A list whose entries are all the resting value (`Default`) held as its length, with no heap
+/// piece: the warning lines and record sets of a `-subject` set's results, one entry for each
+/// query or format, none of them with anything in it.
+pub(super) enum Blanks<T> {
+    Blank(usize),
+    Held(Vec<T>),
+}
+
+impl<T: Default + Clone + PartialEq> Blanks<T> {
+    pub(super) fn of(list: Vec<T>) -> Self {
+        let blank = T::default();
+        match list.iter().all(|entry| *entry == blank) {
+            true => Self::Blank(list.len()),
+            false => Self::Held(list),
+        }
+    }
+
+    pub(super) fn into_vec(self) -> Vec<T> {
+        match self {
+            Self::Blank(len) => vec![T::default(); len],
+            Self::Held(list) => list,
+        }
+    }
+}
+
 /// The walks of a call's throw answers (`ReportedPrefetch::walks`), each held only where it noted
 /// something: the walk of a call whose reports read no subject's record (a `-subject` set's) is
 /// `HitLoads::default()`, 1.3 KB of empty tables, which a deltablast batch of 20 queries and
@@ -1181,7 +1206,7 @@ impl std::ops::Index<usize> for Walks {
 pub(super) struct ReportedPrefetch {
     /// The texts of the subjects that a query's report reads one by one where its batch's
     /// prefetch is off, where the first format places them (`ReportFormat::places_subject_reads`).
-    pub(super) subject_reads: std::sync::Arc<SubjectReads>,
+    pub(super) subject_reads: SubjectReads,
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-277
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
     /// Whether a run of the BLAST archive alone prefetches the batches too, and so makes the posts
@@ -1209,7 +1234,7 @@ pub(super) struct ReportedPrefetch {
     pub(super) domain: Option<DomainRecords>,
     /// The call's throw answers (`call_answers`), whose checks of each answer's formats
     /// `refuse_unreportable` makes apart (`query_bioseq::per_answer`).
-    pub(super) answers: std::sync::Arc<crate::report::db_subject::FormatAnswers>,
+    pub(super) answers: crate::report::db_subject::FormatAnswers,
     /// With more than one throw answer, each answer's records (`shown_records` and
     /// `scoped_records` of its formats' reports, `check_call_reports`), by answer; `None` for an
     /// answer none of whose formats stays; with one answer the records are the call's
@@ -2642,7 +2667,7 @@ pub(super) fn prefetch_reported_subjects(
     let pssm_messages = file_read_messages(prep, answered, &pssm_texts, refusals)?;
     std::mem::forget(on_failure);
     Ok(ReportedPrefetch {
-        subject_reads: std::sync::Arc::new(subject_reads),
+        subject_reads,
         archive_prefetches: args.archive_prefetches(batch_prefetch.limit()),
         walks: Walks::of(walks),
         title_decodes,
@@ -2650,7 +2675,7 @@ pub(super) fn prefetch_reported_subjects(
         makes_first,
         held_reads,
         domain,
-        answers: std::sync::Arc::new(answers),
+        answers,
         lists: Sparse::of(ReportedLists {
             title_posts,
             posts: prefetch_posts,

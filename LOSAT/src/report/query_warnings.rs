@@ -124,7 +124,7 @@ impl TitleDecodes {
 /// it. By query index, the subjects whose first read writes a text, in the order the report
 /// reads them, each with that text (made by the program's model of the reads,
 /// `algorithm::common::database::subject_read_texts`).
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct SubjectReads {
     queries: Vec<QueryReads>,
 }

@@ -3069,10 +3069,11 @@ fn loader_answers_records_answer_as_every_batch_ask() {
         for _ in 0..400 {
             let mut answers = LoaderAnswers::default();
             let mut reference = EveryBatchAsk::default();
+            let rounds = next(2) == 0;
             for _ in 0..24 {
                 if answers.batch == 0 || next(3) == 0 {
                     let goes_on = answers.batch > 0 && next(2) == 0;
-                    answers.next_batch(next(2) == 0, keeps_scope, last_report, goes_on);
+                    answers.next_batch(rounds, keeps_scope, last_report, goes_on);
                     if goes_on {
                         (reference.0.values_mut().flatten())
                             .for_each(|entry| entry.go_on(answers.batch));
@@ -3176,7 +3177,8 @@ impl EveryBatchAsk {
 /// later batch of the report, which NCBI shows as the `-db` sequence (deltablast `-num_iterations
 /// 2 -outfmt 15` of two records `lcl|z1`), not where that batch starts another report. A domain
 /// hit that holds `pdb|2XYZ|B` besides its own id is loaded after batch 1's ask, but where the
-/// prefetch of one round loads it in its batch.
+/// prefetch of one round loads it in its batch; so are, with rounds, the loads of the batch in
+/// whose scope the report is made, whose first section makes it before that batch's prefetch.
 #[test]
 fn a_report_of_several_batches_asks_in_one_scope_in_the_order_of_its_results() {
     let (lower, upper) = (test_id(b"pdb|2xyz|B"), test_id(b"pdb|2XYZ|B"));
@@ -3190,6 +3192,10 @@ fn a_report_of_several_batches_asks_in_one_scope_in_the_order_of_its_results() {
     let prefetched = LoaderAsk {
         batch_load: true,
         ..section
+    };
+    let domain_main = LoaderAsk {
+        batch_load: true,
+        ..last(loader_ask(false, true, 1, true))
     };
     for (goes_on, gap) in [(true, 1), (true, 2), (false, 1), (false, 2)] {
         let after = |rounds: bool| {
@@ -3209,6 +3215,20 @@ fn a_report_of_several_batches_asks_in_one_scope_in_the_order_of_its_results() {
         );
         let held = [&main2, &upper];
         assert_eq!(after(true).ask_joins(&main2, held, section), None, "{case}");
+        // The prefetch of `-db`'s `sp|P00002.1|MAIN2`, which the domain database answers: in a
+        // batch that joins batch 1's report it comes before that report, not in the batch in whose
+        // scope the report is made (`lcl|z1`, `lcl|z1`, `lcl|y`).
+        for makes in [false, true] {
+            let mut answers = after(true);
+            if makes {
+                answers.next_batch(true, false, LastReport::NextBatch, false);
+            }
+            assert_eq!(
+                answers.ask_joins(&main2, held, domain_main),
+                (goes_on && !makes).then_some((&upper, main, true)),
+                "{case} {makes}"
+            );
+        }
         assert_eq!(
             after(false).ask_joins(&main2, held, prefetched),
             (goes_on || gap == 1).then_some((&upper, main, true)),
@@ -3501,9 +3521,10 @@ fn loader_answers_ask_the_last_report_in_its_batch_where_a_load_makes_it() {
             joins.then_some(main_db),
             "{case}"
         );
+        // With rounds batch 1's report is made before batch 2's loads.
         assert_eq!(
             batch_one().ask_joins(&main2, [&main2, &upper], section_own),
-            joins.then_some((&upper, main_db, true)),
+            (joins && !sections_first).then_some((&upper, main_db, true)),
             "{case}"
         );
     }

@@ -272,7 +272,7 @@ impl HeldCarries {
     /// calls before handed on, before the next call of `of` prefetches (`HeldCarry::made_first`):
     /// deltablast's domain section with rounds, of the `-db` `Hit`s held before it; a round 1
     /// after the sections of a batch of several queries, of the domain `Hit`s of the report that it
-    /// makes (`psi_round::HeldReport::arrive`).
+    /// makes (`HeldJoin::MakesSections`).
     pub(crate) fn note_made_first(&self, of: HeldOf) {
         self.place(of)
             .lock()

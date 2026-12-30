@@ -380,11 +380,17 @@ pub(crate) enum HeldJoin {
     ByQueries,
     /// It makes the held report and leads the next.
     Leads,
+    /// `Leads`, where the held report has deltablast's `-show_domain_hits` sections of the batch,
+    /// whose domain `Hit`s the walk of `-db` does not load: the next walk of the domain database
+    /// (the next batch's first section, or the rounds' epilog) makes them first
+    /// (`HeldCarry::made_first`), and its call's writer reads none of them as its own.
+    MakesSections,
     /// It joins the held report, as its next `Search`.
     Joins,
     /// It joins a held report of deltablast's `-show_domain_hits` sections alone, whose first
-    /// section's arrival made the `-db` report held before it: the `-db` `Hit`s that the run still
-    /// carries are that earlier report's.
+    /// section's arrival made the report held before it: the `-db` `Hit`s that the run still
+    /// carries are that earlier report's, which the walk makes at the result's arrival (with one
+    /// round, after the batch's prefetch).
     JoinsSections,
 }
 
@@ -393,7 +399,7 @@ impl HeldJoin {
     pub(crate) fn joins(self, by_queries: bool) -> bool {
         match self {
             Self::ByQueries => by_queries,
-            Self::Leads => false,
+            Self::Leads | Self::MakesSections => false,
             Self::Joins | Self::JoinsSections => true,
         }
     }

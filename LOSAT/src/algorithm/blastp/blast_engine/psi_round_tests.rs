@@ -405,92 +405,94 @@ fn ncbi_s_own_error_of_round_one_follows_the_domain_sections() {
 
 // deltablast -show_domain_hits -num_iterations 0 (NCBI BLAST+ 2.17.0): the batch's sections come
 // first, then its round 1s, and each result joins the held report where its Seq-id matches the
-// report's first result's. A round 1 that makes a report with sections hands their domain `Hit`s
-// on as made first (`HeldCarry::made_first`; line PS, PS15b-7: taken as its own, they failed the
+// report's first result's; decided once, before the prefetches, for the walk and the writer
+// (`HeldReport::decide`). A round 1 that makes a report with sections hands their domain `Hit`s
+// on as made first (`HeldJoin::MakesSections`; line PS, PS15b-7: taken as its own, they failed the
 // next batch's first section's report after output).
 #[test]
 fn a_result_joins_the_held_report_by_seq_id_across_sections_and_round_ones() {
     use super::super::tests::scoped_batches;
-    use crate::algorithm::blastp::held_report::{HeldCarries, HeldOf};
-    use HeldJoin::{Joins, JoinsSections, Leads};
-    // Each round 1's join, and whether it notes the sections' `Hit`s as made first; the sections'.
-    let arrivals = |fasta: &[u8]| {
-        let queries = fasta.iter().filter(|&&letter| letter == b'>').count();
-        let (batches, searched) = scoped_batches(fasta, &[queries]);
+    use HeldJoin::{Joins, JoinsSections, Leads, MakesSections};
+    let fasta = |ids: &[&str]| -> Vec<u8> {
+        let records = ids.iter().map(|id| format!(">{id} t\nMKV\n"));
+        records.collect::<String>().into_bytes()
+    };
+    // Each round 1's join in a batch of the queries `ids`; the sections'.
+    let arrivals = |ids: &[&str]| {
+        let queries = ids.len();
+        let (batches, searched) = scoped_batches(&fasta(ids), &[queries]);
         let mut held = HeldReport::before(&batches, &searched, 0);
-        let mut arrive = |query, section| {
-            let carries = HeldCarries::default();
-            let join = held.arrive(query, section, &carries);
-            assert!(!carries.take_held_hits(HeldOf::Db).made_first);
-            (join, carries.take_held_hits(HeldOf::Domain).made_first)
-        };
-        let sections: Vec<_> = (0..queries).map(|query| arrive(query, true)).collect();
-        assert!(sections.iter().all(|&(_, noted)| !noted));
         // The sections alone join as the writer reads it from the order of the queries.
-        for (query, &(join, _)) in sections.iter().enumerate() {
+        for query in 0..queries {
             let show = QueryScopes::xml_show(batches.query_scopes.as_ref(), query);
-            assert_eq!(join != Leads, show.joins_held);
+            assert_eq!(held.arrive(query, true).joins(false), show.joins_held);
         }
-        let rounds: Vec<_> = (0..queries).map(|query| arrive(query, false)).collect();
+        let mut rounds = vec![HeldJoin::default(); queries];
+        HeldReport::before(&batches, &searched, 0).decide(
+            (0..queries).map(|query| (query, query)),
+            (rounds.iter_mut().enumerate()).map(|(query, join)| (queries + query, query, join)),
+        );
         (rounds, batches.sections_dropped_run(0..queries).is_some())
     };
-    // One Seq-id, also in another spelling: one report, made after the batch is dropped.
-    let one = (vec![(JoinsSections, false), (Joins, false)], true);
-    assert_eq!(arrivals(b">lcl|z a\nMKV\n>lcl|z b\nMKV\n"), one);
-    assert_eq!(
-        arrivals(b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001| b\nMKV\n"),
-        one
-    );
-    // z y: the first round 1 makes the last section's report.
-    assert_eq!(
-        arrivals(b">lcl|z a\nMKV\n>lcl|y b\nMKV\n"),
-        (vec![(Leads, true), (Leads, false)], false)
-    );
-    // z y z: the first round 1 joins the third query's section, the second makes that report.
-    assert_eq!(
-        arrivals(b">lcl|z a\nMKV\n>lcl|y b\nMKV\n>lcl|z c\nMKV\n"),
+    let (none, one, two) = ("ref|NP_000001|", "ref|NP_000001.1|", "ref|NP_000001.2|");
+    for (ids, rounds, dropped) in [
+        // One Seq-id, also in another spelling: one report, made after the batch is dropped.
+        (vec!["lcl|z", "lcl|z"], vec![JoinsSections, Joins], true),
+        (vec![one, none], vec![JoinsSections, Joins], true),
+        // The first round 1 makes the last section's report.
+        (vec!["lcl|z", "lcl|y"], vec![MakesSections, Leads], false),
+        // The first round 1 joins the third query's section, the second makes that report.
         (
-            vec![(JoinsSections, false), (Leads, true), (Leads, false)],
-            false
-        )
-    );
-    // A, A.1, y, A.2: the round 1 of A joins the section of A.2, whose Seq-id A.1 does not match.
-    assert_eq!(
-        arrivals(
-            b">ref|NP_000001| a\nMKV\n>ref|NP_000001.1| b\nMKV\n>lcl|y c\nMKV\n\
-              >ref|NP_000001.2| d\nMKV\n"
+            vec!["lcl|z", "lcl|y", "lcl|z"],
+            vec![JoinsSections, MakesSections, Leads],
+            false,
         ),
+        // The first round 1 joins the last section, whose Seq-id the second query's does not
+        // match, though the second section joins the first.
         (
-            vec![
-                (JoinsSections, false),
-                (Leads, true),
-                (Leads, false),
-                (Leads, false)
-            ],
-            false
-        )
-    );
+            vec![none, one, "lcl|y", two],
+            vec![JoinsSections, MakesSections, Leads, Leads],
+            false,
+        ),
+        // Two round 1s join the last section, the second though its section does not join the
+        // first's.
+        (
+            vec![one, two, "lcl|y", none],
+            vec![JoinsSections, Joins, MakesSections, Leads],
+            false,
+        ),
+    ] {
+        assert_eq!(arrivals(&ids), (rounds, dropped), "{ids:?}");
+    }
 }
 
-// With one round, and in a batch of one query, each round 1 follows its own query's section.
+// With one round each round 1 follows its own query's section, also in a batch of several queries.
 #[test]
 fn a_round_one_joins_its_own_section_and_the_next_section_makes_the_report() {
     use super::super::tests::scoped_batches;
-    use crate::algorithm::blastp::held_report::{HeldCarries, HeldOf};
-    let (batches, searched) =
-        scoped_batches(b">lcl|z a\nMKV\n>lcl|z b\nMKV\n>lcl|y c\nMKV\n", &[1, 1, 1]);
-    let carries = HeldCarries::default();
-    for (query, section, round) in [
-        (0, HeldJoin::Leads, HeldJoin::JoinsSections),
-        (1, HeldJoin::Joins, HeldJoin::Joins),
-        (2, HeldJoin::Leads, HeldJoin::JoinsSections),
-    ] {
-        let mut held = HeldReport::before(&batches, &searched, query);
-        assert_eq!(held.arrive(query, true, &carries), section);
-        assert_eq!(held.arrive(query, false, &carries), round);
-        assert_eq!(held.arrive(query, false, &carries), HeldJoin::Joins);
+    use HeldJoin::{Joins, JoinsSections};
+    let fasta = b">lcl|z a\nMKV\n>lcl|z b\nMKV\n>lcl|y c\nMKV\n";
+    for sizes in [&[3][..], &[1, 1, 1], &[1, 2]] {
+        let (batches, searched) = scoped_batches(fasta, sizes);
+        let mut rounds = [HeldJoin::default(); 3];
+        let mut start = 0;
+        for size in sizes {
+            let span = start..start + size;
+            HeldReport::before(&batches, &searched, start).decide(
+                span.clone().map(|query| (2 * query, query)),
+                (span.clone().zip(&mut rounds[span]))
+                    .map(|(query, join)| (2 * query + 1, query, join)),
+            );
+            start += size;
+        }
+        // The walk of `-db` makes the first two queries' `Hit`s at the third round 1's arrival,
+        // for the section before it, whose writer makes their report.
+        assert_eq!(rounds, [JoinsSections, Joins, JoinsSections], "{sizes:?}");
+        assert_eq!(
+            rounds.map(|join| join.joins_db_hits(false)),
+            [false, true, false]
+        );
     }
-    assert!(!carries.take_held_hits(HeldOf::Domain).made_first);
 }
 
 // PS8a-5: the PSSM reads a database subject's stored residues (`ShownLetters::Stored`) where they

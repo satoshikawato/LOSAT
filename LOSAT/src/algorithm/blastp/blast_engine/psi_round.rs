@@ -866,7 +866,7 @@ fn round_io(
         first_round_ancillary,
         phi_handle,
         outcome: std::sync::Mutex::new(None),
-        // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
+        // Set where the order of the run's reports is known (`run_queries`, `HeldReport::decide`).
         held_join: HeldJoin::default(),
         domain_loads: None,
         archive_keys: false,
@@ -1899,17 +1899,8 @@ impl<'r> HeldReport<'r> {
         }
     }
 
-    /// The arrival of a result of `query`, its domain section (`section`) or a `-db` result. A
-    /// `-db` result that makes a report with domain sections notes on the run's carries that
-    /// their domain `Hit`s, which the walk of `-db` does not load, are that report's, made first
-    /// by the next walk of the domain database (the next batch's first section, or the rounds'
-    /// epilog; `HeldCarry::made_first`), whose call's writer reads none of them as its own.
-    fn arrive(
-        &mut self,
-        query: usize,
-        section: bool,
-        carries: &crate::algorithm::blastp::held_report::HeldCarries,
-    ) -> HeldJoin {
+    /// The arrival of a result of `query`, its domain section (`section`) or a `-db` result.
+    fn arrive(&mut self, query: usize, section: bool) -> HeldJoin {
         let joins = self.lead.is_some_and(|lead| {
             lead == query
                 || super::same_held_id(
@@ -1918,19 +1909,35 @@ impl<'r> HeldReport<'r> {
                 )
         });
         let join = match (joins, self.rounds) {
-            (false, _) => HeldJoin::Leads,
             (true, true) => HeldJoin::Joins,
             (true, false) => HeldJoin::JoinsSections,
+            (false, _) if self.sections => HeldJoin::MakesSections,
+            (false, _) => HeldJoin::Leads,
         };
         if !joins {
-            if self.sections && !section {
-                carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Domain);
-            }
             (self.lead, self.sections, self.rounds) = (Some(query), false, false);
         }
         self.sections |= section;
         self.rounds |= !section;
         join
+    }
+
+    /// Decides how each result of the batch's round 1s, `rounds`, meets the report, for the walk
+    /// of its `Hit`s and its writer alike, before the batch's prefetches: the results and the
+    /// batch's domain sections, `sections`, each with its query, arrive in the order of their
+    /// numbers in the run (`DeltaCall::formatted`, `DomainCall::formatted`).
+    fn decide<'j>(
+        mut self,
+        sections: impl IntoIterator<Item = (usize, usize)>,
+        rounds: impl IntoIterator<Item = (usize, usize, &'j mut HeldJoin)>,
+    ) {
+        let mut sections = sections.into_iter().peekable();
+        for (formatted, query, join) in rounds {
+            while let Some((_, section)) = sections.next_if(|&(section, _)| section < formatted) {
+                self.arrive(section, true);
+            }
+            *join = self.arrive(query, false);
+        }
     }
 }
 
@@ -2521,6 +2528,11 @@ fn search_delta_batch(
     if let Some(first) = first_pssm.as_ref() {
         write_round_pssm(args, files, first, outputs)?;
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    HeldReport::before(batches, searched_queries, batch_queries.start).decide(
+        (domain_held.iter()).map(|(section, _)| (section.formatted, section.query)),
+        (held.iter_mut()).map(|(call, _)| (call.formatted, call.query, &mut call.io.held_join)),
+    );
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
     // The prefetches: with one round the round's results, then the batch's domain results
     // (`BlastFormatter_PreFetchSequenceData` of each set; each section's prefetch counts its
@@ -2773,12 +2785,8 @@ fn search_delta_batch(
     // every `-db` report of the batch (`PsiRoundIo::domain_loads`).
     let domain_loads = (one_round && domain_reports.is_some() && scope_next.is_some())
         .then(|| std::sync::Arc::new(section_db_loads(&domain_prefetched)));
-    let mut held_report = HeldReport::before(batches, searched_queries, batch_queries.start);
     if !one_round {
         // The batch's round 1 follows its sections, which NCBI formats before its prefetch.
-        for (section, _, _) in &domain_prefetched {
-            held_report.arrive(section.query, true, xml2_carries);
-        }
         report_sections_first(
             std::mem::take(&mut domain_prefetched),
             prefetched.first().map(call_db_walk),
@@ -2812,7 +2820,6 @@ fn search_delta_batch(
         };
         if domain_next {
             let (call, searched, done) = domain_sections.next().expect("a domain section");
-            held_report.arrive(call.query, true, xml2_carries);
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let next = rounds.peek();
             let db_walk = section_db_walk(&call, next.map(call_db_walk));
@@ -2833,7 +2840,9 @@ fn search_delta_batch(
             continue;
         }
         let (mut call, searched, done) = rounds.next().expect("a round's call");
-        call.io.held_join = held_report.arrive(call.query, false, xml2_carries);
+        if call.io.held_join == HeldJoin::MakesSections {
+            xml2_carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Domain);
+        }
         call.io.domain_loads = domain_loads.clone();
         let record = std::slice::from_ref(&searched_queries[call.query]);
         // The scope of the call's report, as at its prefetch (`round_one_scope`).
@@ -4298,10 +4307,10 @@ type EpilogLoads = (
 /// Seq-align id the epilog's scope finds as a query (`HeldMaking::arrival`) load nothing
 /// (`CallReads::held_found`). `in_scope`: the epilog's scope is the last round's, which NCBI's
 /// formatter keeps (`CallReads::epilog_in_scope`). `Hit`s that a result of the other database made
-/// first (`HeldCarry::made_first`: the last domain section's of a batch of several queries with
-/// rounds, whose report the first query's round 1 made) are not the epilog's report's: a load
-/// that throws among them is refused there (`program`, the one that LOSAT's refusal names), as in
-/// the walk of a later batch's first section (`BlastpDatabase::check_held_in`), and fails no
+/// first (`HeldCarry::made_first`: the last domain sections' of a batch of several queries with
+/// rounds, whose report a round 1 made, `HeldJoin::MakesSections`) are not the epilog's report's:
+/// a load that throws among them is refused there (`program`, the one that LOSAT's refusal names),
+/// as in the walk of a later batch's first section (`BlastpDatabase::check_held_in`), and fails no
 /// report.
 fn epilog_held_loads(
     database: &super::database::BlastpDatabase,

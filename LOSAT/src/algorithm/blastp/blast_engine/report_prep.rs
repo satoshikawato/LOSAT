@@ -1613,7 +1613,7 @@ pub(super) fn prefetch_reported_subjects(
     // the first makes the `-db` `Hit`s that the batch before held there, before that prefetch
     // (`HeldCarry::made_first`), and with several queries in the batch a result of round 1 that
     // does not join the last sections' report makes it, whose domain `Hit`s the next batch's first
-    // section's walk, or the rounds' epilog, makes first, `psi_round::HeldReport::arrive`).
+    // section's walk, or the rounds' epilog, makes first, `HeldJoin::MakesSections`).
     let held_of = reports.held_of();
     let held_carry = reports.xml2_carries.filter(|_| held);
     // The `Hit`s of the held report that the calls before handed on, and where it is made.
@@ -3964,9 +3964,9 @@ fn record_call_loads<I: IntoIterator<Item = usize>>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
 /// Whether each reported list's result joins the held report (no report is made at its arrival):
-/// as the writer's (`XmlQuery::joins_held`), but a round 1 that joins domain sections alone, whose
-/// arrival made the `-db` report held before them (`HeldJoin::joins_db_hits`). None where the call
-/// holds no report.
+/// as the writer's (`XmlQuery::joins_held`), by the round's one answer (`PsiRoundIo::held_join`),
+/// but a round 1 that joins domain sections alone, whose arrival made the `-db` report held before
+/// them (`HeldJoin::joins_db_hits`). None where the call holds no report.
 fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool> {
     if !held {
         return Vec::new();

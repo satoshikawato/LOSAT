@@ -3302,6 +3302,9 @@ pub(super) struct LoaderAnswers {
     /// (`LoaderAnswers::version_joins`). Of this batch and the reports of the batches before that
     /// are made in its scope or later, or of the run where NCBI keeps the scope.
     versions: std::collections::HashMap<crate::report::db_subject::HandleKey, VersionAsks>,
+    /// The handles of `by_handle` with an ask of the report that the batch leaves to be made
+    /// (`AskEntry::deferred`), which `AskEntry::go_on` moves where the next batch joins it.
+    left: std::collections::HashSet<crate::report::db_subject::HandleKey>,
     /// The number of ids recorded so far (`AskRecord::first_join`).
     recorded: u64,
     /// The query batch of the asks to come, numbered from 1 (`LoaderAnswers::next_batch`).
@@ -3438,6 +3441,8 @@ struct AskEntry {
     ask: LoaderAsk,
     batch: u32,
     early: bool,
+    /// `LoaderAnswers::sections_first` of the batch, the same for every batch of a run.
+    sections_first: bool,
     held: bool,
     in_batch: InBatch,
     /// The batch in whose scope NCBI makes the ask's report, where that is a later one: the one
@@ -3487,16 +3492,17 @@ impl AskRecord {
     /// alike, whatever their batch, order and `InBatch` (`LoaderAnswers::joins_in`: across
     /// batches two asked ids join by the databases that answered them, else only the later
     /// side, the ask to come's, may show the other's load), and the first has one there unless
-    /// it is of B - 1 (a deferred ask has its copy in the next batch's scope, another its own
-    /// batch's): so the first joins wherever a scope before B of the record does. B - 1's
-    /// deferred ask also joins
-    /// through its copy in B's scope (shown, not early): an asked id there joins the ask to come
-    /// whatever its order, and then the latest, of B, joins through its copy in B + 1's across
-    /// batches the other way, but for the ask to come answered by `-db` and the record by the
-    /// domain database, where the first joins across batches (or is of B - 1); a held id there
-    /// joins a shown ask to come not made early, as the latest's held id does in B's scope where
-    /// B asks it, else the first (across batches, or of B - 1). So `LoaderAnswers::ask_joins` may
-    /// name a later joining ask than the earliest, never one that does not join.
+    /// it is of the report that the batches before left to be made in B's scope
+    /// (`AskEntry::go_on`): so the first joins wherever a scope before B of the record does. The
+    /// asks of that report, of whatever batch, join alike through their copies in B's scope
+    /// (shown, in one order to B's own asks, `AskEntry::before`): an asked id there joins an ask
+    /// to come that shows its load, or with one round whatever the order, and then the latest, of
+    /// B, joins through its copy in B + 1's across batches the other way, but for the ask to come
+    /// answered by `-db` and the record by the domain database, where the first joins across
+    /// batches (or is of that report); a held id there joins a shown ask to come not made early,
+    /// as the latest's held id does in B's scope where B asks it, else the first (across batches,
+    /// or of that report). So `LoaderAnswers::ask_joins` may name a later joining ask than the
+    /// earliest, never one that does not join.
     fn first_join(&self, joins: impl Fn(AskEntry) -> bool) -> Option<(u64, AskEntry)> {
         [self.first, self.latest]
             .into_iter()
@@ -3525,8 +3531,8 @@ impl AskEntry {
     /// The asks of `self` in NCBI's scopes: in its batch's (`in_batch`), and for an ask of the
     /// batch's last report with outfmt 13 to 16 (`deferred`) in the next batch's, where NCBI makes
     /// that report when the next batch's first result comes or, after the last batch, in the
-    /// epilog, each after the reset of the batch's scope; there after the next batch's prefetches
-    /// (with rounds before its loads, whose order LOSAT takes as not known). `x_PrintXML2Report`
+    /// epilog, each after the reset of the batch's scope; there after the next batch's prefetches,
+    /// or with rounds before its loads (`AskEntry::before`). `x_PrintXML2Report`
     /// only keeps the results, so a deferred ask is in its batch's scope too only where a load of
     /// the batch makes it (`InBatch::Loaded`), or another format of the call formats the report
     /// there (`LoaderAnswers::entry`).
@@ -3556,14 +3562,21 @@ impl AskEntry {
 
     /// Whether NCBI makes `self` before `other` for certain: in an earlier batch, or in one
     /// batch the main report's prefetch of one round before the domain sections, the domain
-    /// sections before the main reports' loads where rounds follow; or in one held report, made
-    /// after its last batch, for the result of an earlier batch.
+    /// sections before the main reports' loads where rounds follow; in the report that the batches
+    /// before left to be made there, for the result of an earlier batch; and with rounds that
+    /// report before the batch's own asks: the batch's first section, which comes before its
+    /// prefetch, makes it, and NCBI loads that section's `Hit`s later.
     fn before(self, other: AskEntry) -> bool {
-        let held = |ask: AskEntry| ask.result_of < ask.batch;
-        self.batch < other.batch
-            || (self.batch == other.batch
-                && ((self.early && !other.early)
-                    || (held(self) && held(other) && self.result_of < other.result_of)))
+        if self.batch != other.batch {
+            return self.batch < other.batch;
+        }
+        let left = |ask: AskEntry| ask.result_of < ask.batch;
+        match (left(self), left(other)) {
+            (true, true) => self.result_of < other.result_of,
+            (true, false) => self.sections_first,
+            (false, true) => self.early && !self.sections_first,
+            (false, false) => self.early && !other.early,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
@@ -3610,10 +3623,10 @@ impl AskEntry {
     /// sections are made in the order of their asks (`load_first`: `load` was recorded before
     /// `self`), but where one of the two is made in the next batch's scope. The order of a section
     /// and the main reports' loads is not taken as known with outfmt 13 to 16, which write a
-    /// section when the next query's result comes (`LoaderAnswers::version_joins`), nor that of a
-    /// section and a main report's subject of one held report (`before`). Not for two main
-    /// reports' subjects that `-db` answers: the walk's (`report::db_subject::ScopeWalk`), which
-    /// goes through all reports of a call, while each domain section is a call of its own.
+    /// section when the next query's result comes (`LoaderAnswers::version_joins`), nor that of the
+    /// asks of a report that earlier batches left (`before`, with `result_of` set aside). Not for
+    /// two main reports' subjects that `-db` answers: the walk's (`report::db_subject::ScopeWalk`),
+    /// which goes through all reports of a call, while each domain section is a call of its own.
     fn shows_version_of(self, load: AskEntry, load_first: bool, keeps_scope: bool) -> bool {
         let (x, y) = (self.ask, load.ask);
         if x.domain != y.domain
@@ -3679,8 +3692,12 @@ impl LoaderAnswers {
         self.keeps_scope = keeps_scope;
         self.last_report = last_report;
         let batch = self.batch;
-        if joined {
-            (self.by_handle.values_mut().flatten()).for_each(|record| record.go_on(batch));
+        if !joined {
+            self.left.clear();
+        }
+        for key in &self.left {
+            let records = self.by_handle.get_mut(key).into_iter().flatten();
+            records.for_each(|record| record.go_on(batch));
         }
         if joined || !keeps_scope {
             (self.versions).retain(|_, asks| asks.next_batch(batch, joined, keeps_scope));
@@ -3805,6 +3822,9 @@ impl LoaderAnswers {
             }
         }
         for (_, key, later) in keyed {
+            if later.deferred.is_some() {
+                self.left.insert(key);
+            }
             Self::record(
                 &mut self.recorded,
                 self.by_handle.entry(key).or_default(),
@@ -3908,6 +3928,7 @@ impl LoaderAnswers {
                 true => self.sections_first,
                 false => ask.prefetched && !self.sections_first,
             },
+            sections_first: self.sections_first,
             held,
             in_batch: match (shown, ask.batch_load) {
                 (true, _) => InBatch::Shown,

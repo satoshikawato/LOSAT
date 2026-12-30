@@ -9280,7 +9280,10 @@ enum Subjects<'a> {
 /// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity
 /// codes of the subject (`s_blastna`, whole, without sentinel bytes), the ones below the
 /// word cutoff of their context or the `-perc_identity` are deleted, the list is sorted by
-/// score again, and the ones above the e-value (`evalue_of`) are deleted. The reap by the
+/// score again, and the ones above the e-value are deleted. The e-value is `evalue_of` the HSP,
+/// which depends on its context and score only: an HSP that comes out of the re-evaluation with
+/// the score it had keeps the one that the reap before this finish gave it
+/// (`prelim_subject::reap_prelim`), where NCBI computes every one again. The reap by the
 /// query coverage (`-qcov_hsp_perc`) follows it, where the subject's HSPs are given to the
 /// collector (`ungapped_reap_query_coverage`).
 ///
@@ -9323,6 +9326,7 @@ fn ungapped_subject_stage(
         ) else {
             return false;
         };
+        let rescored = reevaluated.score != hit.prelim_score;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:453-456
         // A kept piece before the context (the part there reaches the cutoff and the context's
         // letters score no more; the sentinel before the context starts the sum over,
@@ -9342,15 +9346,23 @@ fn ungapped_subject_stage(
         );
         // `Blast_HSPTest` (cited above); NCBI's `min_hit_length` is always 0
         // (`core::blast_hits::hsp_test`).
-        !crate::core::blast_hits::hsp_test(
+        let deleted = crate::core::blast_hits::hsp_test(
             identities as i64,
             align_length as i64,
             percent_identity,
             0,
-        )
+        );
+        if rescored && !deleted {
+            hit.prelim_evalue = evalue_of(hit);
+        }
+        debug_assert!(
+            deleted || hit.prelim_evalue.to_bits() == evalue_of(hit).to_bits(),
+            "an HSP with the score it had keeps the e-value of that score"
+        );
+        !deleted
     });
     sort_prelim_hits_by_score(hits);
-    reap.reap(hits, evalue_of);
+    reap.reap(hits, |hit| hit.prelim_evalue);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1542-1547

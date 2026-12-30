@@ -8240,8 +8240,8 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught() {
         0,
     );
     assert!(q.bioseq_load_throws());
-    let read = |batch: usize| ReportRead {
-        one_by_one: false,
+    let read = |batch: usize, one_by_one: bool| ReportRead {
+        one_by_one,
         batch: Some(batch),
         prefetch_fails: false,
     };
@@ -8301,10 +8301,12 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught() {
     let reads = BioseqReads { taxonomy: false };
     let ordered = FormatThrow::from(Some(RunThrow::every_row(AfterThrow::EndsReport)));
     let mut wrong = Vec::new();
-    for (case, call, arrives, loads_q) in cases {
-        let mut reports = vec![(read(0), vec![Some(0)])];
+    // With the batches' prefetches, which note Q as found, and without them.
+    let cases = (cases.into_iter()).flat_map(|case| [(case.clone(), false), (case, true)]);
+    for ((case, call, arrives, loads_q), one_by_one) in cases {
+        let mut reports = vec![(read(0, one_by_one), vec![Some(0)])];
         if arrives {
-            reports.push((read(1), Vec::new()));
+            reports.push((read(1, one_by_one), Vec::new()));
         }
         let loads = HitLoads::of_call(
             LoadsBefore::none(),
@@ -8320,9 +8322,9 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught() {
             wrong.push(format!("{case}: {:?} {:?}", loads.load(0), loads.thrown(0)));
         }
         let (load, seen) = loads.load_seen(0, true);
-        // Every scope's record reads the call's rule (`ScopeLoads::load_seen`).
-        if (0..reports.len()).any(|at| loads.in_report(at).load_seen(0, true) != (load, seen)) {
-            wrong.push(format!("{case}: a scope's load_seen differs"));
+        // The record of Q's report reads the call's rule (`ScopeLoads::load_seen`).
+        if seen == loads_q || loads.in_report(0).load_seen(0, true) != (load, seen) {
+            wrong.push(format!("{case}: one by one {one_by_one}, seen {seen}"));
         }
         let check = q.fetched_with_scope(reads, load, seen);
         if check.is_err() {
@@ -13974,6 +13976,65 @@ fn a_held_report_without_hits_loads_the_sequence_of_its_dropped_querys_id() {
     let served = HeldQuery::Served(std::sync::Arc::new(subjects[0].clone()));
     let (_, made) = held_report_of(served, &subjects, &[]);
     assert!(made.query.is_some() && !made.query_other && made.joined.is_empty());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+#[test]
+fn a_copy_of_a_joined_record_shows_what_the_record_shows() {
+    // `Hit` 0: two records with the same id without a version, both given sequence 0.
+    let subjects = [
+        sequence(vec![gb("VVV00001", 1)], 0),
+        sequence(vec![gb_unversioned("VVV00001")], 1),
+        sequence(vec![gb_unversioned("VVV00001")], 2),
+    ];
+    let (answers, _) = held_report_of(HeldQuery::InScope, &subjects, &[0, 1, 2]);
+    assert!(matches!(answers[1], HitLoad::Shown(_)), "{:?}", answers[1]);
+    assert_eq!(answers[2], answers[1]);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
+// Two queries of one round, the first with an id that the subject's weakly matches: its held
+// report is made after NCBI dropped it and shows the sequence that its id loads for the subject,
+// the second's the subject itself. The check reads both records, though the first query's batch
+// finds the subject as that query.
+#[test]
+fn a_found_subject_has_the_record_of_each_making_that_loads_it() {
+    let subjects = [
+        sequence(vec![gb_unversioned("VVV00001")], 0),
+        sequence(vec![gb("VVV00001", 1)], 1),
+    ];
+    let served = || HeldQuery::Served(std::sync::Arc::new(subjects[1].clone()));
+    let read = |batch: usize| ReportRead {
+        one_by_one: true,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    // Whether the scope of the first making finds the query too (nothing is loaded there).
+    for held_found in [false, true] {
+        let call = CallReads {
+            held: true,
+            epilog: true,
+            dropped: true,
+            found: [(0, 0)].into_iter().collect(),
+            held_found: (held_found.then_some((1, HeldKey::Key(0))).into_iter()).collect(),
+            held_queries: vec![served(), HeldQuery::InScope],
+            ..CallReads::default()
+        };
+        let (loads, _) = HitLoads::walk_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            (0..2).map(|batch| (read(batch), ReportKeys::Entries(vec![Some(0)]))),
+            |key: usize| subjects.get(key),
+            |_, _| 0,
+            (&call, NO_HOLDER_LINES),
+            (false, true),
+        );
+        let shown: Vec<bool> = (loads.record_scopes(0, 0..2))
+            .map(|scope| matches!(scope.load_seen(0, false).0, HitLoad::Shown(_)))
+            .collect();
+        let expected: &[bool] = if held_found { &[false] } else { &[true, false] };
+        assert_eq!(shown, expected);
+    }
 }
 
 #[test]

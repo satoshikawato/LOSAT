@@ -12269,8 +12269,9 @@ pub struct HitLoads {
     /// (`CallReads::making_reads`: at an arrival or the epilog whose scope finds no query for its
     /// Seq-align id, or by a later call after NCBI drops the batch): that load asks the BLAST
     /// database data loader, so the scope's find does not spare them what the lookup finds
-    /// ([`ScopeLoads::load_seen`]). Empty where no reported subject is found.
-    made_reads: rustc_hash::FxHashSet<usize>,
+    /// ([`ScopeLoads::load_seen`]). By subject, the makings that load it (`HeldMade::at`; the number
+    /// of the reports for the epilog and a later call). Empty where no reported subject is found.
+    made_reads: rustc_hash::FxHashMap<usize, Vec<usize>>,
     /// The found subjects whose Bioseq is a sequence of deltablast's domain database
     /// ([`CallReads::domain`]): loaded, though `-db`'s loader is not asked for them.
     domain: std::collections::HashMap<usize, (u32, u32)>,
@@ -13786,7 +13787,7 @@ impl HitLoads {
         // The makings' loads of the call's found subjects (`HitLoads::made_reads`), whether their
         // batches' prefetches asked for them or not.
         let found = &loads.found;
-        (loads.made_reads).retain(|&key| found.has_in(0..reports.len(), key));
+        (loads.made_reads).retain(|&key, _| found.has_in(0..reports.len(), key));
         // A load read the subject, or threw: also one refused where the formats end apart after
         // its throw (`mixed`), which the walk passes as it passes a joined subject whose throw its
         // HSPs catch (`HitLoads::load_joined`), so that it is not one that no report loads.
@@ -14403,7 +14404,7 @@ impl HitLoads {
                 true => !read.contains(&key) && !caught.contains(&key),
                 false => found(key),
             };
-            self.note_made_read(keys.iter().copied().filter(|&key| !found_here(key)));
+            self.note_made_read(at, keys.iter().copied().filter(|&key| !found_here(key)));
             for key in keys {
                 if exception.is_some() {
                     if read.contains(&key) {
@@ -14591,7 +14592,7 @@ impl HitLoads {
                 // too.
                 let read = read || (exception.is_none() && !caught);
                 if call.dropped {
-                    self.note_made_read(std::iter::once(key));
+                    self.note_made_read(end, std::iter::once(key));
                     if read {
                         reads.insert(key);
                     }
@@ -15314,7 +15315,9 @@ impl HitLoads {
             held_out_joined: self.held_out_joined,
             found: self.found.renamed(&key),
             found_only: self.found_only.into_iter().filter_map(&key).collect(),
-            made_reads: self.made_reads.into_iter().filter_map(&key).collect(),
+            made_reads: (self.made_reads.into_iter())
+                .filter_map(|(old, at)| Some((key(old)?, at)))
+                .collect(),
             domain: self
                 .domain
                 .into_iter()
@@ -15343,13 +15346,25 @@ impl HitLoads {
         self.merged().load_seen(key, every)
     }
 
-    /// Notes the subjects `keys` (a held report's `Hit`, with its copies) that the making of the
-    /// report loads (`CallReads::making_reads`), where the call finds a subject: the walk keeps
+    /// Notes the subjects `keys` (a held report's `Hit`, with its copies) that the making `at` of
+    /// the report loads (`CallReads::making_reads`), where the call finds a subject: the walk keeps
     /// the found ones ([`HitLoads::made_reads`]).
-    fn note_made_read(&mut self, keys: impl Iterator<Item = usize>) {
+    fn note_made_read(&mut self, at: usize, keys: impl Iterator<Item = usize>) {
         if !self.found.is_empty() {
-            self.made_reads.extend(keys);
+            for key in keys {
+                self.made_reads.entry(key).or_default().push(at);
+            }
         }
+    }
+
+    /// Whether the making of the held report `report` loads its found subject `key`
+    /// ([`HitLoads::made_reads`]).
+    fn making_loads(&self, report: usize, key: usize) -> bool {
+        self.made_reads.get(&key).is_some_and(|makings| {
+            let next = self.made.partition_point(|made| made.at <= report);
+            let at = (self.made.get(next)).map_or(self.scoped.end as usize, |made| made.at);
+            makings.contains(&at)
+        })
     }
 
     /// What the reports do at the `Hit` of the subject `key` but for another sequence that its
@@ -16429,7 +16444,8 @@ impl HitLoads {
     /// call's record ([`HitLoads::merged`]), the one answer of a call whose reports are of one
     /// scope, and every scope's where none holds an entry (the subject's own). A scope is left
     /// out where its batch's scope finds the subject as a query ([`HitLoads::found`]: that
-    /// query's record is written there), or where it holds no entry for the subject and every
+    /// query's record is written there, but in a held report whose making loads the subject,
+    /// `HitLoads::making_loads`), or where it holds no entry for the subject and every
     /// load of the call gives the holder whose record the writers write
     /// ([`HitLoads::writes_shown_records`]): no load of that scope read the subject (a load of it
     /// as itself clears that holder, `note_own`, as one before the first holder keeps it from
@@ -16450,7 +16466,8 @@ impl HitLoads {
             if !every {
                 for report in reports.by_ref() {
                     let scope = records.scope_of(report);
-                    if self.found(report, key) || last == Some(scope) {
+                    let found = self.found(report, key) && !self.making_loads(report, key);
+                    if found || last == Some(scope) {
                         continue;
                     }
                     last = Some(scope);
@@ -16534,18 +16551,27 @@ impl<'l> ScopeLoads<'l> {
     /// which `note_shown` cleared); the subject's place is the query's, checked as any subject's
     /// (probe L-a of line DBID hr-2a: NCBI's BLASTP, BLASTN, TBLASTN and TBLASTX write the query's
     /// record; review 2 of phase B, M2). Else [`ScopeLoads::load`]. Never where the making of a
-    /// held report loads the subject ([`HitLoads::made_reads`], the call's, in every scope): that
+    /// held report loads the subject ([`ScopeLoads::making_loads`]): that
     /// load is made in a scope that finds no query for the id, so the BLAST database data loader
     /// is asked, and what it finds is read there (a Bioseq whose build throws, which NCBI's `Hit`
     /// catches, or which a call whose formats refuse a throw refuses; another sequence).
     pub fn load_seen(&self, key: usize, every: bool) -> (HitLoad, bool) {
-        let seen_by_scope = every && !self.loads.made_reads.contains(&key);
+        let seen_by_scope = every && !self.making_loads(key);
         let load = if seen_by_scope {
             self.loads.own_load(key)
         } else {
             self.load(key)
         };
         (load, seen_by_scope)
+    }
+
+    /// Whether the making of the held report loads the subject `key` that the scope of its batch
+    /// finds as a query ([`HitLoads::made_reads`]); of some report in the call's record.
+    pub fn making_loads(&self, key: usize) -> bool {
+        match self.report {
+            Some(report) => self.loads.making_loads(report, key),
+            None => self.loads.made_reads.contains_key(&key),
+        }
     }
 
     /// [`HitLoads::written_holder`] (or [`HitLoads::written_holder_in`]).

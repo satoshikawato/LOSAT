@@ -6238,7 +6238,9 @@ impl ListedTitles<'_> {
             report_pairs(hit_lists).filter(|&(query, rank)| loads_subject(query, rank))
         {
             if let Some(subject) = self.parsed.get(rank).and_then(Option::as_deref) {
-                let finds = seen.hides_ordinal([query], self.listed.ordinals[rank]);
+                // Not where the making of a held report loads the subject (`ScopeLoads::load_seen`).
+                let finds = seen.hides_ordinal([query], self.listed.ordinals[rank])
+                    && !loads.in_report(query).making_loads(rank);
                 shared::check_loaded_title(db, subject, loads.load(rank), finds, self.program)?;
             }
         }
@@ -8146,7 +8148,7 @@ impl ListedTitles<'_> {
                         let (load, seen_by_scope) = scope_loads.load_seen(rank, finds.every);
                         // A subject that the batches' scopes find and a making loads has its
                         // holder from that load, in a scope that has no query of the batches.
-                        let queries = match finds.every && !seen_by_scope {
+                        let queries = match scope_loads.making_loads(rank) {
                             true => Default::default(),
                             false => seen,
                         };

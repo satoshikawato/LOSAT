@@ -815,7 +815,9 @@ fn segments_go_on_from_the_lengths_handed_over() {
         let mut ncbi = DiagHashTable::new(0);
         let mut ordinal = 0;
         while ordinal < 40 {
-            if rng.below(6) == 0 {
+            // Near the offset at which the table is emptied (only a larger offset leaves the old
+            // cells dead).
+            if rng.below(6) == 0 && ncbi.offset < i32::MAX / 4 - 5_000 {
                 ncbi.offset = i32::MAX / 4 - 5_000;
                 handed_over.check().lengths.offset = ncbi.offset;
             }

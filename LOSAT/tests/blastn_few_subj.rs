@@ -685,8 +685,9 @@ fn a_read_error_of_a_mixed_search_is_one_threads() {
     let file = dir.join("cut.nsq");
     let whole = std::fs::read(&file).unwrap();
     // The stored bytes, four letters each: 3,750 before the first long one, 86,414 of it, 3,750,
-    // 27,500 of the second and 3,750.
-    for kept in [whole.len() - 2_000, 100_000, 50_000] {
+    // 27,500 of the second and 3,750. A read inside the last 4 KiB page of the cut file is no error
+    // (NCBI maps the file), so each cut leaves a sequence past that page.
+    for kept in [whole.len() - 3_000, 100_000, 50_000] {
         std::fs::write(&file, &whole[..kept]).unwrap();
         let search = |threads: &str| {
             let output = losat()

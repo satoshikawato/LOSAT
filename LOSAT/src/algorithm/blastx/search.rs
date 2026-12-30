@@ -11,7 +11,7 @@ use super::{
     results::Hsp,
     seed::{BxLookup, Diagonals},
     split::{self, split_queries, split_sizes, QueryChunk},
-    statistics::SubjectStatistics,
+    statistics::{SubjectStatistics, UngappedBuffers},
     subjects::Subjects,
 };
 use anyhow::{ensure, Result};
@@ -938,6 +938,7 @@ fn finish_computation(
     options: &ResolvedOptions,
     oid: usize,
     statistics: &SubjectStatistics,
+    kept: &mut Option<Box<UngappedBuffers>>,
 ) -> Result<SubjectComputation> {
     if !computed.purged.is_empty() {
         let hsps = if statistics.observed {
@@ -953,6 +954,7 @@ fn finish_computation(
             subjects.length(oid) as i32,
             computed.prepared_link,
             || subjects.encoded(oid),
+            kept,
         )?;
     }
     Ok(computed)
@@ -1065,7 +1067,10 @@ fn compute_subject_any(
         oid,
         statistics.observed,
     )?;
-    finish_computation(computed, subjects, batch, params, options, oid, statistics)
+    let kept = &mut diagonals.x_ungapped;
+    finish_computation(
+        computed, subjects, batch, params, options, oid, statistics, kept,
+    )
 }
 
 /// [`compute_subject`] or [`compute_subject_of`] by the search's matrix.
@@ -1194,7 +1199,10 @@ fn compute_own_subject(
             ));
         }
     }
-    finish_computation(computed, subjects, batch, params, options, oid, statistics)
+    let kept = &mut diagonals.x_ungapped;
+    finish_computation(
+        computed, subjects, batch, params, options, oid, statistics, kept,
+    )
 }
 
 /// The body of [`compute_subject`] with the matrix of `scoring`: BLOSUM62's stages are today's

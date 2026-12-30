@@ -415,6 +415,19 @@ struct SortedHsp {
     log_k: f64,
 }
 
+/// No NCBI counterpart (buffer reuse only): the lists `even_gap_link_hsps` makes for one subject.
+/// A caller that links many subjects keeps them from one to the next (BLASTX's ungapped search,
+/// `blastx::statistics::UngappedBuffers`); each is emptied and filled again before it is read.
+#[derive(Default)]
+pub(crate) struct LinkBuffers {
+    order: Vec<u64>,
+    sorted: Vec<SortedHsp>,
+    nodes: Vec<Node>,
+    frames: Vec<(usize, usize)>,
+    lh_helper: Vec<Helper>,
+    array: Vec<usize>,
+}
+
 /// `BLAST_LinkHsps`'s best e-value of a linked list sorted by score: the first HSP's, lowered by
 /// each later one below it (`<`: a NaN first e-value stays, a later NaN never takes its place);
 /// `None` for an empty list, which NCBI does not link. The one form of every linking's list
@@ -457,13 +470,20 @@ pub(crate) fn link_in_place<T>(
     let hsps: Vec<LinkHsp> = items.iter().map(hsp).collect();
     let mut slots: Vec<Option<T>> = std::mem::take(items).into_iter().map(Some).collect();
     items.reserve_exact(slots.len());
-    even_gap_link_hsps(&hsps, &contexts, subject_length, params, &mut |linked| {
-        let mut item = slots[linked.index]
-            .take()
-            .expect("the linking lists every HSP once");
-        take(&mut item, &linked);
-        items.push(item);
-    });
+    even_gap_link_hsps(
+        &hsps,
+        &contexts,
+        subject_length,
+        params,
+        &mut LinkBuffers::default(),
+        &mut |linked| {
+            let mut item = slots[linked.index]
+                .take()
+                .expect("the linking lists every HSP once");
+            take(&mut item, &linked);
+            items.push(item);
+        },
+    );
 }
 
 /// Links the HSPs of one subject (`s_BlastEvenGapLinkHSPs` for an untranslated subject) and
@@ -481,8 +501,17 @@ pub(crate) fn even_gap_link_hsps(
     contexts: &dyn Fn(usize) -> LinkContext,
     subject_length: i32,
     params: &EvenGapLinkParams,
+    buffers: &mut LinkBuffers,
     emit: &mut dyn FnMut(LinkedHsp),
 ) {
+    let LinkBuffers {
+        order,
+        sorted,
+        nodes,
+        frames,
+        lh_helper,
+        array,
+    } = buffers;
     let total_number_of_hsps = hsps.len();
     if total_number_of_hsps == 0 {
         return;
@@ -507,36 +536,38 @@ pub(crate) fn even_gap_link_hsps(
     );
     let group = |entry: u64| (entry >> 32) as usize;
     let position = |entry: u64| entry as u32 as usize;
-    let mut order: Vec<u64> = hsps
-        .iter()
-        .enumerate()
-        .map(|(i, h)| ((link_group(frame(h), h.subject_frame) as u64) << 32) | i as u64)
-        .collect();
+    order.clear();
+    order.extend(
+        hsps.iter()
+            .enumerate()
+            .map(|(i, h)| ((link_group(frame(h), h.subject_frame) as u64) << 32) | i as u64),
+    );
     order.sort_by(|&a, &b| {
         rev_compare_tbn(&hsps[position(a)], group(a), &hsps[position(b)], group(b))
     });
     // Slot 0 is `hp_start`; the HSP at sorted position `i` is slot `i + 1`, read from a copy in that
     // order (one load where `hsps[order[i]]` takes two).
-    let sorted: Vec<SortedHsp> = order
-        .iter()
-        .map(|&entry| {
-            let hsp = hsps[position(entry)];
-            let c = contexts(hsp.context);
-            SortedHsp {
-                hsp,
-                frame: frame(&hsp),
-                score_lambda: hsp.score as f64 * c.lambda,
-                log_k: c.log_k,
-            }
-        })
-        .collect();
-    let mut nodes: Vec<Node> = vec![Node::default(); total_number_of_hsps + 1];
+    sorted.clear();
+    sorted.extend(order.iter().map(|&entry| {
+        let hsp = hsps[position(entry)];
+        let c = contexts(hsp.context);
+        SortedHsp {
+            hsp,
+            frame: frame(&hsp),
+            score_lambda: hsp.score as f64 * c.lambda,
+            log_k: c.log_k,
+        }
+    }));
+    let sorted: &[SortedHsp] = sorted;
+    nodes.clear();
+    nodes.resize(total_number_of_hsps + 1, Node::default());
     let hsp_of = |slot: usize| -> &LinkHsp { &sorted[slot - 1].hsp };
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:510-536
     // (frame start slot, number of HSPs) of each query frame (a context, or the three contexts of a
     // strand of a translated query).
-    let mut frames: Vec<(usize, usize)> = vec![(1, 0)];
+    frames.clear();
+    frames.push((1, 0));
     for index in 0..total_number_of_hsps {
         let slot = index + 1;
         nodes[slot].start_of_chain = false;
@@ -564,15 +595,16 @@ pub(crate) fn even_gap_link_hsps(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:451-454
-    let mut lh_helper: Vec<Helper> = vec![Helper::default(); total_number_of_hsps + 5];
+    lh_helper.clear();
+    lh_helper.resize(total_number_of_hsps + 5, Helper::default());
 
-    for &(frame_start, frame_count) in &frames {
+    for &(frame_start, frame_count) in frames.iter() {
         link_frame(
-            &mut nodes,
-            &mut lh_helper,
+            nodes,
+            lh_helper,
             frame_start,
             frame_count,
-            &sorted,
+            sorted,
             contexts,
             subject_length,
             LinkConstants {
@@ -593,14 +625,15 @@ pub(crate) fn even_gap_link_hsps(
     // the other. As stable sorts, the first keeps HSPs with equal fields in the slots' order and the
     // second keeps that order among them, so the second alone, on the slots' order, gives the same
     // list.
-    let mut array: Vec<usize> = (1..=total_number_of_hsps).collect();
+    array.clear();
+    array.extend(1..=total_number_of_hsps);
     array.sort_by(|&a, &b| fwd_compare(&sorted[a - 1], &sorted[b - 1]));
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1006-1081
     // The list NCBI builds visits, in the array's order, each HSP that is not inside a chain,
     // and after a chain's head the rest of its chain.
     let mut emitted = 0usize;
-    for &slot in &array {
+    for &slot in array.iter() {
         let head = &nodes[slot];
         if head.linked_set && !head.start_of_chain {
             continue;

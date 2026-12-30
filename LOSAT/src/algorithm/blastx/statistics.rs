@@ -8,7 +8,7 @@ use super::{
     results::{query_extent, subject_besthit_preliminary, Hsp},
 };
 use crate::core::blast_hits::reap_by_query_coverage;
-use crate::core::link_hsps::{EvenGapLinkParams, LinkCutoffs};
+use crate::core::link_hsps::{EvenGapLinkParams, LinkBuffers, LinkCutoffs, LinkHsp};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::{
     config::{ProteinScoringSpec, ScoringMatrix},
@@ -119,12 +119,12 @@ pub fn prelim_evalue(options: &ResolvedOptions, per_subject: bool) -> f64 {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-669
 /// NCBI's preliminary reap of the HSPs whose e-value is greater than `cutoff`
 /// (`prelim_evalue`); an HSP of NaN, or of any e-value with a cutoff of NaN, stays.
-fn reap_preliminary(list: &mut LinkedHspList, cutoff: f64) {
+fn reap_preliminary(hsps: &mut Vec<LinkedHsp>, cutoff: f64) {
     #[expect(
         clippy::neg_cmp_op_on_partial_ord,
         reason = "an e-value or a cutoff of NaN keeps the HSP, as NCBI's `evalue > cutoff` does"
     )]
-    list.hsps.retain(|h| !(h.evalue > cutoff));
+    hsps.retain(|h| !(h.evalue > cutoff));
 }
 
 /// What the statistics of a subject's preliminary HSPs read besides the subject and its query
@@ -157,8 +157,8 @@ impl SubjectStatistics {
     /// statistics or e-values, the reap at the preliminary e-value and, for an ungapped search, the
     /// identities, the second link and the query coverage. `hsps` are the subject's HSPs after the
     /// purge of the ones with common endpoints, in score order; `params` the parameters the
-    /// subject was searched with; `prepared` its even-gap link cutoffs; `residues` its residues
-    /// (read by an ungapped search only). Returns the HSPs for the stream.
+    /// subject was searched with; `prepared` its even-gap link cutoffs; `residues` its residues and
+    /// `kept` the worker's lists (an ungapped search reads both). Returns the HSPs for the stream.
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish<'r>(
@@ -170,6 +170,7 @@ impl SubjectStatistics {
         subject_length: i32,
         prepared: Option<LinkCutoffs>,
         residues: impl FnOnce() -> std::borrow::Cow<'r, [u8]>,
+        kept: &mut Option<Box<UngappedBuffers>>,
     ) -> Result<Vec<Hsp>> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2538-2588
         if options.subject_besthit {
@@ -179,7 +180,7 @@ impl SubjectStatistics {
         let reap_cutoff = prelim_evalue(options, batch.subject_option_spaces.is_some());
         let Some(blocks) = &self.blocks else {
             return finish_ungapped(
-                &hsps,
+                hsps,
                 batch,
                 params,
                 options,
@@ -187,11 +188,12 @@ impl SubjectStatistics {
                 prepared,
                 reap_cutoff,
                 &residues(),
+                kept.get_or_insert_default(),
             );
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
         let mut linked = evaluate_gapped(&hsps, batch, params, options, subject_length, blocks)?;
-        reap_preliminary(&mut linked, reap_cutoff);
+        reap_preliminary(&mut linked.hsps, reap_cutoff);
         Ok(linked
             .hsps
             .into_iter()
@@ -200,11 +202,24 @@ impl SubjectStatistics {
     }
 }
 
+/// No NCBI counterpart (buffer reuse only): the lists that `finish_ungapped` makes for one subject.
+/// A worker keeps them in its table (`seed::Diagonals::x_ungapped`) from one subject to the next:
+/// an ungapped search links every subject with an initial hit, twice. Each list is emptied and
+/// filled again before it is read.
+#[derive(Default)]
+pub(crate) struct UngappedBuffers {
+    link_hsps: Vec<LinkHsp>,
+    link: LinkBuffers,
+    linked: Vec<LinkedHsp>,
+    /// The identities and positives of each HSP.
+    counts: Vec<(usize, usize)>,
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1490-1542
 /// `SubjectStatistics::finish` of an ungapped search, after `-subject_besthit`.
 #[allow(clippy::too_many_arguments)]
 fn finish_ungapped(
-    input: &[PreliminaryHsp],
+    mut hsps: Vec<PreliminaryHsp>,
     batch: &PreparedQueryBatch,
     params: &[ContextParameters],
     options: &ResolvedOptions,
@@ -212,11 +227,22 @@ fn finish_ungapped(
     prepared: Option<LinkCutoffs>,
     reap_cutoff: f64,
     encoded: &[u8],
+    buffers: &mut UngappedBuffers,
 ) -> Result<Vec<Hsp>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-    let mut linked = evaluate_ungapped(input, batch, params, options, subject_length, prepared)?;
+    evaluate_ungapped(
+        &hsps,
+        batch,
+        params,
+        options,
+        subject_length,
+        prepared,
+        buffers,
+    )?;
+    let UngappedBuffers { linked, counts, .. } = buffers;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-    reap_preliminary(&mut linked, reap_cutoff);
+    reap_preliminary(linked, reap_cutoff);
+    linked.sort_by(|a, b| super::preliminary::compare_score(&a.hsp, &b.hsp));
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2736
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:776-790
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1448
@@ -230,47 +256,38 @@ fn finish_ungapped(
     // a low `-threshold` (aa_ungapped.c:1054,1083), whose identity loop does not run, here,
     // after they took part in the first link and the reap above; it keeps those of length
     // 0, which are linked again and reported.
-    let mut payloads: Vec<_> = linked
-        .hsps
-        .into_iter()
-        .filter_map(|h| {
-            let align_length = h.hsp.q_end - h.hsp.q_start;
-            let (identity, positive) = match u32::try_from(align_length) {
-                Ok(length) => identity_and_positive(
-                    &super::kappa::RedoneHsp {
-                        hsp: h.hsp.clone(),
-                        edit_script: vec![crate::common::GapEditOp::Sub(length)],
-                        composition_method: 0,
-                        identity_matrix: None,
-                    },
-                    batch,
-                    encoded,
-                    options.scoring,
-                ),
-                Err(_) => (0, 0),
-            };
-            if crate::core::blast_hits::hsp_test(identity as i64, i64::from(align_length), 0.0, 0) {
-                return None;
-            }
-            Some(Hsp {
-                hsp: h.hsp,
-                num: h.num,
-                evalue: h.evalue,
-                bit_score: 0.0,
-                identity,
-                positive,
-                edit_script: Vec::new(),
-                composition_method: 0,
-                query_left_out: 0,
-            })
-        })
-        .collect();
-    payloads.sort_by(|a, b| super::preliminary::compare_score(&a.hsp, &b.hsp));
-    let input: Vec<_> = payloads.iter().map(|h| h.hsp.clone()).collect();
+    hsps.clear();
+    counts.clear();
+    for LinkedHsp { hsp, .. } in linked.drain(..) {
+        let align_length = hsp.q_end - hsp.q_start;
+        let (identity, positive) = match u32::try_from(align_length) {
+            Ok(length) => count_identities(
+                &hsp,
+                &[crate::common::GapEditOp::Sub(length)],
+                batch,
+                encoded,
+                |q, s| crate::utils::matrix::protein_score(options.scoring, q, s) > 0,
+            ),
+            Err(_) => (0, 0),
+        };
+        if !crate::core::blast_hits::hsp_test(identity as i64, i64::from(align_length), 0.0, 0) {
+            hsps.push(hsp);
+            counts.push((identity, positive));
+        }
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1789
-    let mut linked = evaluate_ungapped(&input, batch, params, options, subject_length, prepared)?;
+    evaluate_ungapped(
+        &hsps,
+        batch,
+        params,
+        options,
+        subject_length,
+        prepared,
+        buffers,
+    )?;
+    let UngappedBuffers { linked, counts, .. } = buffers;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-    reap_preliminary(&mut linked, reap_cutoff);
+    reap_preliminary(linked, reap_cutoff);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1521-1538
     // An ungapped search removes the HSPs below the query coverage before the hit list
     // receives the subject (a subject left without HSPs never reaches it); the
@@ -278,22 +295,23 @@ fn finish_ungapped(
     // ungapped search (split_query_cxx.cpp:60-61, "No split for ungapped mode"), so
     // both reaps read the same context lengths.
     if options.query_cov_hsp_perc > 0.0 {
-        reap_by_query_coverage(&mut linked.hsps, options.query_cov_hsp_perc, |h| {
+        reap_by_query_coverage(linked, options.query_cov_hsp_perc, |h| {
             query_extent(&h.hsp, &batch.contexts)
         });
     }
     Ok(linked
-        .hsps
-        .into_iter()
+        .drain(..)
         .map(|h| {
             let p = &params[h.hsp.context];
-            let mut payload = payloads[h.source_index].clone();
-            payload.bit_score = (h.hsp.score as f64 * p.ungapped.lambda - p.ungapped.k.glibc_ln())
+            let bit_score = (h.hsp.score as f64 * p.ungapped.lambda - p.ungapped.k.glibc_ln())
                 / std::f64::consts::LN_2;
-            payload.hsp = h.hsp;
-            payload.num = h.num;
-            payload.evalue = h.evalue;
-            payload
+            let (identity, positive) = counts[h.source_index];
+            Hsp {
+                bit_score,
+                identity,
+                positive,
+                ..Hsp::preliminary(h.hsp, h.num, h.evalue)
+            }
         })
         .collect())
 }
@@ -340,14 +358,31 @@ pub fn identity_and_positive(
     subject: &[u8],
     matrix: ScoringMatrix,
 ) -> (usize, usize) {
-    let p = &h.hsp;
+    count_identities(&h.hsp, &h.edit_script, batch, subject, |q, s| {
+        h.identity_matrix.as_ref().map_or_else(
+            || crate::utils::matrix::protein_score(matrix, q, s) > 0,
+            |matrix| matrix.score(q, s) > 0,
+        )
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:746-825
+/// The identities and positives of the alignment `edit_script` of `p`: `positive_pair` is whether a
+/// pair of two different letters scores above 0.
+fn count_identities(
+    p: &PreliminaryHsp,
+    edit_script: &[crate::common::GapEditOp],
+    batch: &PreparedQueryBatch,
+    subject: &[u8],
+    positive_pair: impl Fn(u8, u8) -> bool,
+) -> (usize, usize) {
     let c = &batch.contexts[p.context];
     let query = &batch.sequence_start_nomask[1 + c.offset..1 + c.offset + c.length];
     let mut qi = p.q_start as usize;
     let mut si = p.s_start as usize;
     let mut identity = 0;
     let mut positive = 0;
-    for op in &h.edit_script {
+    for op in edit_script {
         match *op {
             crate::common::GapEditOp::Sub(n) => {
                 for _ in 0..n {
@@ -356,10 +391,7 @@ pub fn identity_and_positive(
                     if q == s {
                         identity += 1;
                         positive += 1;
-                    } else if h.identity_matrix.as_ref().map_or_else(
-                        || crate::utils::matrix::protein_score(matrix, q, s) > 0,
-                        |matrix| matrix.score(q, s) > 0,
-                    ) {
+                    } else if positive_pair(q, s) {
                         positive += 1;
                     }
                     qi += 1;
@@ -374,6 +406,7 @@ pub fn identity_and_positive(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4157-4171
+/// The HSPs of `input` with their links or e-values, in `buffers.linked`.
 fn evaluate_ungapped(
     input: &[PreliminaryHsp],
     batch: &PreparedQueryBatch,
@@ -381,29 +414,37 @@ fn evaluate_ungapped(
     options: &ResolvedOptions,
     subject_length: i32,
     prepared: Option<LinkCutoffs>,
-) -> Result<LinkedHspList> {
+    buffers: &mut UngappedBuffers,
+) -> Result<()> {
+    let UngappedBuffers {
+        link_hsps,
+        link: link_buffers,
+        linked,
+        ..
+    } = buffers;
+    linked.clear();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1768-1769
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1830-1831
     // Both `BLAST_LinkHsps` and `Blast_HSPListGetEvalues` return immediately when the HSP list is
-    // empty (keeping `best_evalue` at 0.0), so skipped subjects with no per-subject link cutoffs
-    // do not reach the `prepared` unwrap below.
+    // empty, so skipped subjects with no per-subject link cutoffs do not reach the `prepared`
+    // unwrap below.
     if input.is_empty() {
-        return Ok(LinkedHspList {
-            hsps: Vec::new(),
-            best_evalue: 0.0,
-        });
+        return Ok(());
     }
     if let Some(link) = link_parameters(options) {
         if link.longest_intron <= 0 {
-            return Ok(link_even(
+            link_even(
                 input,
                 batch,
                 parameters,
                 subject_length,
                 &EvenGapLinkParams::ungapped(prepared.expect("per-subject even-gap cutoffs"), true),
-            ));
+                (link_hsps, link_buffers),
+                linked,
+            );
+            return Ok(());
         }
-        return link_uneven(
+        *linked = link_uneven(
             input,
             &batch.contexts,
             parameters,
@@ -411,28 +452,20 @@ fn evaluate_ungapped(
             |context| parameters[context].ungapped,
             None,
             &link,
-        );
+        )?
+        .hsps;
+        return Ok(());
     }
-    let hsps: Vec<_> = input
-        .iter()
-        .enumerate()
-        .map(|(source_index, h)| {
-            let p = &parameters[h.context];
-            LinkedHsp {
-                hsp: h.clone(),
-                num: 0,
-                evalue: evalue_from_raw_score(h.score, &p.ungapped, p.search_space as f64),
-                source_index,
-            }
-        })
-        .collect();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1900-1904
-    let best_evalue = if hsps.is_empty() {
-        0.0
-    } else {
-        crate::common::best_evalue(hsps.iter().map(|h| h.evalue))
-    };
-    Ok(LinkedHspList { hsps, best_evalue })
+    linked.extend(input.iter().enumerate().map(|(source_index, h)| {
+        let p = &parameters[h.context];
+        LinkedHsp {
+            hsp: h.clone(),
+            num: 0,
+            evalue: evalue_from_raw_score(h.score, &p.ungapped, p.search_space as f64),
+            source_index,
+        }
+    }));
+    Ok(())
 }
 
 #[cfg(test)]

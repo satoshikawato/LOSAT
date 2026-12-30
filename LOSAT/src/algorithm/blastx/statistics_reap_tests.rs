@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn the_preliminary_reap_keeps_what_does_not_compare_greater() {
     let kept = |cutoff: f64| {
-        let hsps = [0.5, 10.0, 10.5, f64::NAN, f64::INFINITY]
+        let mut hsps: Vec<_> = [0.5, 10.0, 10.5, f64::NAN, f64::INFINITY]
             .into_iter()
             .enumerate()
             .map(|(source_index, evalue)| LinkedHsp {
@@ -26,12 +26,8 @@ fn the_preliminary_reap_keeps_what_does_not_compare_greater() {
                 source_index,
             })
             .collect();
-        let mut list = LinkedHspList {
-            hsps,
-            best_evalue: 0.5,
-        };
-        reap_preliminary(&mut list, cutoff);
-        list.hsps.iter().map(|h| h.source_index).collect::<Vec<_>>()
+        reap_preliminary(&mut hsps, cutoff);
+        hsps.iter().map(|h| h.source_index).collect::<Vec<_>>()
     };
     assert_eq!(kept(10.0), [0, 1, 3]);
     assert_eq!(kept(f64::NAN), [0, 1, 2, 3, 4]);

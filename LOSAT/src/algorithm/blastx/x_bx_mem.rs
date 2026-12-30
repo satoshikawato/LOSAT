@@ -721,8 +721,10 @@ impl Drop for XDiagSlot {
     fn drop(&mut self) {
         if let Some(mut table) = self.table.take() {
             // The gapped stage's scratch ends with the unit's preliminary search, as NCBI's
-            // `BlastGapAlignStruct` does: the thread does not hold it through the traceback.
+            // `BlastGapAlignStruct` does: the thread does not hold it through the traceback. So do
+            // the lists of the ungapped search.
             table.x_gapped = None;
+            table.x_ungapped = None;
             if !std::thread::panicking() {
                 let _ = X_DIAG.try_with(|kept| *kept.borrow_mut() = Some(table));
             }

@@ -8620,11 +8620,17 @@ fn search_after_formatter(
         // queries, as the search of all queries makes it.
         let x_want_records = hits.is_some();
         let mut x_records: Option<Vec<PairwiseHit>> = x_want_records.then(Vec::new);
-        // The values of the blocks' subjects (`FormatObserver::subject_scores`), handed over with
-        // the records: a subject's values read its own query's HSPs only.
-        let mut x_scores =
-            crate::api::local_blast::wants_subject_scores(x_want_records, observer.as_deref())
-                .then(Vec::new);
+        // The values of the blocks' subjects (`FormatObserver::subject_scores`; a subject's values
+        // read its own query's HSPs only) and the pattern occurrence of each record
+        // (`FormatObserver::phi_occurrences`), handed over with the records.
+        let mut x_list_values = super::x_query_blocks::XListValues {
+            subject_scores: crate::api::local_blast::wants_subject_scores(
+                x_want_records,
+                observer.as_deref(),
+            )
+            .then(Vec::new),
+            phi_occurrences: None,
+        };
         // EXPERIMENT (LOSAT_X_BPQBLOCK): the framing state that the blocks of an outfmt 13 to 16
         // run hand on (such a run has one output, `x_query_block_plan`).
         let x_xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
@@ -8818,7 +8824,7 @@ fn search_after_formatter(
                 let mut x_state = x_block_overlap::XBlockState {
                     writers: &mut writers,
                     records: &mut x_records,
-                    scores: &mut x_scores,
+                    list_values: &mut x_list_values,
                     observer: &mut *observer,
                     hsps_before: &mut x_hsps_before,
                     mark: &mut x_mark,
@@ -8874,7 +8880,7 @@ fn search_after_formatter(
                     ),
                     (&batches, &all_batches, x_repeat),
                     (database, x_mark.take()),
-                    (&mut x_records, &mut x_scores, observer, x_hsps_before),
+                    (&mut x_records, &mut x_list_values, observer, x_hsps_before),
                     &mut writers,
                     &block_reports,
                 )?;
@@ -8890,7 +8896,7 @@ fn search_after_formatter(
                     &args,
                     (subject_source, subject_label, outputs),
                     (database, &batches, &searched_queries, &query_input),
-                    (&mut x_records, &mut x_scores),
+                    (&mut x_records, &mut x_list_values),
                     error,
                 ));
             }
@@ -8902,7 +8908,7 @@ fn search_after_formatter(
                     return Err(error);
                 }
                 // The blocks' state goes before the search of all queries.
-                drop((x_xml2_carries, x_records, x_scores));
+                drop((x_xml2_carries, x_records, x_list_values));
                 super::x_query_blocks::x_reach_block_search(false);
                 return start.restart(&args, database, outputs, &written, |outputs| {
                     all_queries.run(outputs, &search_batches)
@@ -8915,7 +8921,7 @@ fn search_after_formatter(
         }
         if searched_in_blocks {
             // EXPERIMENT (LOSAT_X_BPQBLOCK): the hit records of all queries, once.
-            x_hand_block_records(hits, &mut x_records, observer, &mut x_scores);
+            x_hand_block_records(hits, &mut x_records, observer, &mut x_list_values);
             return Ok(());
         }
     }
@@ -9518,19 +9524,27 @@ impl XBlockWriters<'_, '_> {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-302
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): hands the caller the hit records of the blocks (`records`, to
-/// its sink `hits`) and the values of their subjects (`scores`, to its `observer`) once, as the
-/// search of all queries hands them at its end: after the last block, or after the search again
-/// of the batches before a failed one (`x_search_block_again`).
+/// its sink `hits`) and the values of their list (`list_values`, to its `observer`: the pattern
+/// occurrences before the records, the subjects' values after them) once, as the search of all
+/// queries hands them at its end: after the last block, or after the search again of the batches
+/// before a failed one (`x_search_block_again`).
 fn x_hand_block_records(
     hits: &mut Option<&mut crate::api::local_blast::HitsSink<'_>>,
     records: &mut Option<Vec<PairwiseHit>>,
     observer: &mut Option<&mut (dyn FormatObserver + Send)>,
-    scores: &mut Option<Vec<crate::report::subject_scores::SubjectScores>>,
+    list_values: &mut super::x_query_blocks::XListValues,
 ) {
+    let super::x_query_blocks::XListValues {
+        subject_scores,
+        phi_occurrences,
+    } = std::mem::take(list_values);
+    if let (Some(observer), Some(occurrences)) = (observer.as_deref_mut(), phi_occurrences) {
+        observer.phi_occurrences(occurrences);
+    }
     if let (Some(sink), Some(records)) = (hits.as_mut(), records.take()) {
         sink(std::sync::Arc::new(records));
     }
-    if let (Some(observer), Some(scores)) = (observer.as_deref_mut(), scores.take()) {
+    if let (Some(observer), Some(scores)) = (observer.as_deref_mut(), subject_scores) {
         observer.subject_scores(scores);
     }
 }
@@ -9556,10 +9570,10 @@ type XFailedBlock = (
 /// searches the batches before a failed one again from the run's start (`restart_taxonomy`). That
 /// search can fail at an earlier batch of the block (`-use_sw_tback`'s order of failures), which is
 /// searched again in turn. The search again gives its hit records to the run's records of the
-/// blocks before (`records`, where the caller takes them; with the subjects' values `scores`) and
-/// its HSPs to the caller's `observer` after the `hsps_before` of the blocks before, as each
-/// block's call does. The failed batch (`XBlockFailure`), whose messages and error the run writes
-/// next (`x_write_block_failure`).
+/// blocks before (`records`, where the caller takes them; with the values of their list,
+/// `list_values`) and its HSPs to the caller's `observer` after the `hsps_before` of the blocks
+/// before, as each block's call does. The failed batch (`XBlockFailure`), whose messages and error
+/// the run writes next (`x_write_block_failure`).
 #[allow(clippy::too_many_arguments)]
 fn x_search_block_again<'r>(
     (index, block, failure): XFailedBlock,
@@ -9581,9 +9595,9 @@ fn x_search_block_again<'r>(
         bool,
     ),
     (database, mut x_mark): (Option<&database::BlastpDatabase>, Option<database::RunMark>),
-    (records, scores, observer, hsps_before): (
+    (records, list_values, observer, hsps_before): (
         &mut Option<Vec<PairwiseHit>>,
-        &mut Option<Vec<crate::report::subject_scores::SubjectScores>>,
+        &mut super::x_query_blocks::XListValues,
         &mut Option<&mut (dyn FormatObserver + Send)>,
         HspIndex,
     ),
@@ -9627,7 +9641,7 @@ fn x_search_block_again<'r>(
                     inner,
                     base: hsps_before,
                     first_query: block.start,
-                    subject_scores: scores.as_mut(),
+                    list_values: &mut *list_values,
                 });
         let mut span_outputs = writers.call(
             records
@@ -9713,9 +9727,9 @@ fn x_write_block_failure(
         &[FastaRecord],
         &seq_range::QueryInput,
     ),
-    (records, scores): (
+    (records, list_values): (
         &mut Option<Vec<PairwiseHit>>,
-        &mut Option<Vec<crate::report::subject_scores::SubjectScores>>,
+        &mut super::x_query_blocks::XListValues,
     ),
     error: anyhow::Error,
 ) -> anyhow::Error {
@@ -9724,7 +9738,12 @@ fn x_write_block_failure(
         Err(error) => return error,
     };
     if failure.searched_start > 0 {
-        x_hand_block_records(&mut outputs.hits, records, &mut outputs.observer, scores);
+        x_hand_block_records(
+            &mut outputs.hits,
+            records,
+            &mut outputs.observer,
+            list_values,
+        );
     }
     match x_write_failed_block_batch(
         args,

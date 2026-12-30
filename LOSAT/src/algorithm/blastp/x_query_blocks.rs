@@ -298,6 +298,10 @@
 //! - the values of the description table (`FormatObserver::subject_scores`) read one query's HSPs, its
 //!   length and the call's one subject set: the blocks' lists one after the other are those of the
 //!   search of all queries, and go to the observer once, after the records.
+//! - psiblast's PHI-BLAST call (`-phi_pattern`) searches each query batch alone, and a block holds
+//!   whole batches: a batch's pattern positions (`FormatObserver::phi_pattern_positions`) come from
+//!   its block's call, with the query's number in the run, and the occurrence of each record
+//!   (`FormatObserver::phi_occurrences`) goes to the observer once, before the records.
 //!
 //! An outfmt 13 to 16 output does not take blocks in such a call: the
 //! document's run-level frame and `Xml2Carry` were argued and checked for a call of one output
@@ -351,7 +355,7 @@ use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
 };
 use crate::algorithm::tblastx::lookup::{QueryContext, XAaSpares};
 use crate::algorithm::tblastx::translation::QueryFrame;
-use crate::api::local_blast::{FormatObserver, HspIndex, OutputSink};
+use crate::api::local_blast::{FormatObserver, HspIndex, OutputSink, PhiOccurrence};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::RangedBatch;
 use crate::config::ScoringMatrix;
@@ -480,16 +484,30 @@ fn x_all_in_groups(
 // its own list from 0. No NCBI counterpart for the offset: it maps a block's numbers to those of
 // the list of all queries, the blocks' lists one after the other.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the caller's observer for one block, whose HSP indices are
-/// those of the block's list plus `base`, the number of HSPs of the blocks before.
+/// those of the block's list plus `base`, the number of HSPs of the blocks before. The events that
+/// it leaves out never come from a block's call: those of a database, of a PSSM query and of
+/// subjects that the scope finds as queries, whose searches take no blocks (`blast_engine.rs`
+/// `x_query_block_plan`), and those of psiblast's rounds, whose driver runs before that plan
+/// (`psi_round::search_rounds`).
 pub(crate) struct XOffsetObserver<'a> {
     pub(crate) inner: &'a mut (dyn FormatObserver + Send),
     pub(crate) base: HspIndex,
     /// The block's first query among the call's queries (a record's `q_idx` is this plus its
     /// index in the block).
     pub(crate) first_query: usize,
-    /// Where the blocks' `subject_scores` go, for one call after the last block; `None`: the
-    /// caller's observer reads none.
-    pub(crate) subject_scores: Option<&'a mut Vec<SubjectScores>>,
+    /// Where the blocks' values of the whole hit list go, for one call after the last block.
+    pub(crate) list_values: &'a mut XListValues,
+}
+
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): what the blocks' calls tell the observer of the whole hit list
+/// (`ReportOutputs::hits`), gathered with the blocks' hit records and handed over with them, once,
+/// as the search of all queries does (`blast_engine.rs` `x_hand_block_records`).
+#[derive(Default)]
+pub(crate) struct XListValues {
+    /// `FormatObserver::subject_scores`; `None`: the caller's observer reads none.
+    pub(crate) subject_scores: Option<Vec<SubjectScores>>,
+    /// `FormatObserver::phi_occurrences`, one for each hit record; `None`: no PHI-BLAST call.
+    pub(crate) phi_occurrences: Option<Vec<PhiOccurrence>>,
 }
 
 impl FormatObserver for XOffsetObserver<'_> {
@@ -531,16 +549,32 @@ impl FormatObserver for XOffsetObserver<'_> {
     }
 
     fn wants_subject_scores(&self) -> bool {
-        self.subject_scores.is_some()
+        self.list_values.subject_scores.is_some()
     }
 
     fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
-        if let Some(all) = self.subject_scores.as_deref_mut() {
+        if let Some(all) = self.list_values.subject_scores.as_mut() {
             all.extend(scores.into_iter().map(|mut scores| {
                 scores.q_idx += self.first_query as u32;
                 scores
             }));
         }
+    }
+
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.inner
+            .phi_pattern_positions(self.first_query + query, positions);
+    }
+
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
+        let all = self.list_values.phi_occurrences.get_or_insert_default();
+        // A block searched again (`x_search_block_again`) gives its occurrences anew: an HSP's
+        // index in the list of all queries is that of its occurrence.
+        all.truncate(self.base);
+        all.extend(occurrences.into_iter().map(|mut occurrence| {
+            occurrence.query += self.first_query as u32;
+            occurrence
+        }));
     }
 }
 

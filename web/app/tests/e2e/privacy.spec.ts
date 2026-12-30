@@ -39,9 +39,8 @@
 //   and a whole self-test: this file.
 // - a search completed, cancelled, failed; files and options that are refused, `-remote` among them; the regions; a database
 //   made from the subject; the results' filters and every download; "Save settings", "Load settings" and "Edit Search"; the
-//   file of -export_search_strategy and of -import_search_strategy; a reload after a run: privacy-search.spec.ts.
-// - the candidates' notes, the FASTA files of the Descriptions and of the candidates, a reload that loses the notes:
-//   privacy-candidates.spec.ts.
+//   file of -export_search_strategy and of -import_search_strategy; a reload after a run; the
+//   sequences of a database's subjects: privacy-search.spec.ts.
 // - the tools, their downloads, a tool run that fails, `-rid` refused, and PSI-BLAST's PSSM files: privacy-tools.spec.ts.
 // - every text box and file picker of each tab and mode, and a file dropped on it; a database's files, a list of its filters,
 //   the repeats, the file of -conffile, the files of a tool's run directory: privacy-inputs.spec.ts.
@@ -53,6 +52,7 @@
 //   alone (web/AGENTS.md rule 4, docs/web/analytics.md). What the page asks of Google then: analytics.spec.ts, with a
 //   stand-in for the tag. V-PRIV does not run that route: no test reads what Google's own tag sends. Check 2 keeps what
 //   the user gives out of the texts of the page that the tag reads (docs/web/analytics.md).
+// - notes: the app has none.
 import { expect } from '@playwright/test';
 import { TUTORIAL_TITLE } from '../../src/application/tutorial-words';
 import { SERVICE_WORKER_PATH } from '../../src/domain/release';

@@ -58,7 +58,7 @@ const DNA = 'ACGTTGCAAGCTTGCAGGCATCGATCGGATCGATTTAGCGCGATATCGCGATTAGCGGCTAATCGGA
  */
 async function wordsBrokenInside(page: Page, names: readonly string[] = []): Promise<string[]> {
   return page.evaluate(async (given) => {
-    // After a new width, the lists that read it from matchMedia (useNarrow) follow the style sheet in the next frame.
+    // After a new width, the lists that read it from matchMedia (RecordList) follow the style sheet in the next frame.
     await new Promise((settled) => requestAnimationFrame(() => requestAnimationFrame(settled)));
     const broken: string[] = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -216,6 +216,14 @@ test.describe('long words stay inside the page', () => {
       await expect(page.getByTestId('alignments-summary')).toContainText(id.slice(0, 30));
       await expectFits(page, '[data-testid="alignments-summary"]', `Alignments summary, ID of ${length}`);
       await expectFits(page, '[data-testid="section-alignments"] [data-testid="hsp-table"] h3', `HSP list heading, ID of ${length}`);
+      // The first of its hits is as long as the record, whose ends cut its flanks.
+      await page.getByTestId('alignments-download').click();
+      const saved = page.waitForEvent('download');
+      await page.getByTestId('alignments-download-flanking').click();
+      await saved;
+      await page.getByTestId('fasta-shorter').locator('summary').click();
+      await expect(page.getByTestId('fasta-clipped').first()).toContainText(id.slice(0, 30));
+      await expectFits(page, '[data-testid="fasta-shorter"], [data-testid="fasta-clipped"]', `the sequences shorter than asked, ID of ${length}`);
       await showDotPlot(page);
       const caption = '.plot-caption:has([data-testid="dotplot-title"])';
       await expect(page.locator(caption)).toContainText(id.slice(0, 30));
@@ -395,6 +403,28 @@ test.describe("the page's own words and its helps", () => {
     await expect(page.getByRole('tabpanel').getByText(/^Reading\b/)).toHaveCount(0, { timeout: 30_000 });
   }
 
+  /** The Download of the hit sequences: its open list, a flank that is no number, and the sequences that a record's end cut. */
+  async function visitHitSequences(page: Page, context: string): Promise<void> {
+    await page.getByTestId('subject-mark-all').check();
+    for (const place of ['subject-download', 'alignments-download']) {
+      const left = page.getByTestId(`${place}-flank-left`);
+      await page.getByTestId(place).click();
+      await expect(page.getByTestId(`${place}-menu`)).toBeVisible();
+      await expectWholeWords(page, `${context}, the list of ${place}`);
+      await left.fill('x');
+      await expect(page.getByTestId(`${place}-flank-error`)).toBeVisible();
+      await expectWholeWords(page, `${context}, the list of ${place} with a flank that is no number`);
+      // Longer than the sequence: the page lists where the ends cut it.
+      await left.fill('1000');
+      const saved = page.waitForEvent('download');
+      await page.getByTestId(`${place}-flanking`).click();
+      await saved;
+      await page.getByTestId('fasta-shorter').locator('summary').click();
+      await expect(page.getByTestId('fasta-clipped').first()).toBeVisible();
+      await expectWholeWords(page, `${context}, the file of ${place}`);
+    }
+  }
+
   /**
    * How the guard visits each tab of the page's tab bar: every stage of the tab (read from the page: the Search modes and
    * input sources, WindowMasker's stages, the Masking tools, makeblastdb's input types, Format Archive's sources; the
@@ -441,6 +471,7 @@ test.describe("the page's own words and its helps", () => {
             await showDotPlot(page);
           }
           await expectWholeWords(page, `Results of ${name}, ${view}`);
+          if (view === 'results-view-hits') await visitHitSequences(page, `Results of ${name}`);
         }
         if (await page.getByTestId('results-download-all').isVisible()) {
           await page.getByTestId('results-download-all').click();
@@ -449,29 +480,6 @@ test.describe("the page's own words and its helps", () => {
           await page.getByTestId('results-download-all').click();
         }
       }
-    },
-    'tab-candidates': async (page) => {
-      await expect(page.getByTestId('candidates-empty')).toBeVisible();
-      await expectWholeWords(page, 'Candidates, none');
-      // Those of the search (run 1): the list, both parts of its form, the file that was saved, and the runs.
-      await page.getByTestId('tab-results').click();
-      await pickRun(page, 1);
-      await page.getByTestId('results-view-hits').click();
-      await page.getByTestId('alignments-add-subject').click();
-      await page.getByTestId('tab-candidates').click();
-      await expect(page.getByTestId('candidate-1')).toBeVisible();
-      await expectWholeWords(page, 'Candidates');
-      await page.getByTestId('extract-role-query').check();
-      await page.getByTestId('extract-flank-left').fill('x');
-      await expect(page.getByTestId('extract-flank-error')).toBeVisible();
-      await expectWholeWords(page, 'Candidates, a flank that is not a number');
-      // A flank longer than the sequence: the page lists where the ends cut it.
-      await page.getByTestId('extract-flank-left').fill('1000');
-      const saved = page.waitForEvent('download');
-      await page.getByTestId('extract-download').click();
-      await saved;
-      await expect(page.getByTestId('fasta-clipped').first()).toBeVisible();
-      await expectWholeWords(page, 'Candidates, a file saved');
     },
     'tab-tools': async (page) => {
       const toolTabs = await page

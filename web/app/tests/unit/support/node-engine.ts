@@ -144,7 +144,6 @@ export function engineSession(bytes: Uint8Array) {
   const files = new SequenceFiles({
     runs: coordinator.state,
     residues: { run: find, lettersTurn: (...args) => coordinator.lettersTurn(...args), data },
-    data,
     downloader: memoryDownloader((file) => saved.push(file)),
   });
 
@@ -170,7 +169,7 @@ export function engineSession(bytes: Uint8Array) {
     await results.open(runId);
     if (results.state.get().phase !== 'ready') throw new Error(`run ${runId} did not open: ${results.state.get().message}`);
     const hits = await data.readHits(runId);
-    return results.candidateSources(hits.map((hsp) => ({ runId, qIdx: hsp.q_idx, round: hsp.round ?? 0, rank: hsp.rank })));
+    return results.hitSources(hits.map((hsp) => ({ runId, qIdx: hsp.q_idx, round: hsp.round ?? 0, rank: hsp.rank })));
   }
 
   return { engine, data, coordinator, files, saved, search, sources };

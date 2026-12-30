@@ -590,7 +590,7 @@ fn long_subject_chunk_wordfinder_hsps_match_ncbi() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-552,805-812 (above)
 // The same subject packed, as every `-db` sequence is: with LOSAT_X_TBNUNITXLATE its plan has
-// no residues (its first frame has more than 1 MiB), and each unit translates its chunk and
+// no residues (they do not fit one kept buffer), and each unit translates its chunk and
 // 4,096 residues past it (the first chunk of a frame) or to the end sentinel (the second) when
 // it runs; the initial HSPs are NCBI's either way.
 #[test]

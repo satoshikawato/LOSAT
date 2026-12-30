@@ -58,11 +58,12 @@
 //!   times of the thread that runs it. `query_setup` translates and masks the queries; `setup` is
 //!   the batch's statistics and query chunks; `chunks_par` the parallel chunk path of a long query
 //!   (2+ threads); `lookup` builds a chunk's lookup table and diagonal tables; `scan_par` is the
-//!   wall time of the parallel subject waves (scan, ungapped and preliminary gapped extension);
-//!   `replay` is the loop that hands the subjects to the batch's sink in subject order (linking,
-//!   reaping, the HSP stream), and `scan_inline` the part of it that computes subjects inline (one
-//!   thread); `batch_end` is the end of the batch (`runtime::Runtime::batch_end`); `sum` is the
-//!   whole batch, so `sum` minus the stages is what lies between them.
+//!   wall time of the parallel subject waves (scan, ungapped and preliminary gapped extension, links,
+//!   e-values and reap); `replay` is the loop that hands the subjects to the batch's sink in
+//!   subject order (the HSP stream), and `scan_inline` the part of it that computes subjects inline
+//!   (one thread; the same stages as `scan_par`); `batch_end` is the end of the batch
+//!   (`runtime::Runtime::batch_end`); `sum` is the whole batch, so `sum` minus the stages is what
+//!   lies between them.
 //! - `[TIMING] blastx_batch_end_<mode>: init .. read .. kappa_spec .. kappa_serial .. loop ..
 //!   finish .. (matches=N reused=N serial=N ahead=N pool_ends=N workers=N)`: `init` and `finish` in
 //!   `batch_end`, the others in its composition-based redo (`runtime::kappa_batch`,

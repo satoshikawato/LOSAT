@@ -3,13 +3,14 @@
 // said how much of the 18.5 MB had come. The site is the test's own server (support/site.ts): Playwright's `route` gives an
 // answer whole, so it cannot stop one in the middle. What the server does next is decided by its requests or by the test
 // (`release`), so that a slow page sees what a fast one does.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { DOWNLOAD_STALL_MS, RETRY_MS } from '../../../packages/losat/src/infra/reactor/download';
+import { DATA_START_LIMIT_MS } from '../../src/infra/data-worker/gateway';
 import { formatBytes } from '../../src/ui/format';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
-import { described, openToolTab, paste, submit, waitStatus, type DescribedPanel, type ToolTabName } from './support/search';
+import { described, openToolTab, paste, runMessage, submit, waitStatus, type DescribedPanel, type ToolTabName } from './support/search';
 import { DeployedSite, DIST } from './support/site';
 import { test as base } from './support/test';
 
@@ -126,6 +127,47 @@ test('an engine file that was missing for a moment is asked again at the next pr
   await page.getByTestId('run-losat').click();
   await waitStatus(page, 1, 'completed');
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+});
+
+test('a search whose module loader gets no script fails at the limit', async ({ page, site }) => {
+  // The page itself starts this worker.
+  await page.addInitScript(SHORT_LIMIT);
+  const script = `/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^module-loader-worker-.*\.js$/.test(file))!}`;
+  site.silent.add(script);
+  await page.goto(`${site.origin}/`);
+  await described(page, 'search-panel', 'ready');
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', SUBJECT);
+  await submit(page);
+  await waitStatus(page, 1, 'failed');
+  expect(requests(site, script)).toBe(1);
+});
+
+test('a search whose Engine worker gets no script fails at the limit; in WebKit the next one is seen to run once the script comes', async ({ page, site, browserName }) => {
+  await page.addInitScript(SHORT_LIMIT);
+  const script = `/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^engine-worker-.*\.js$/.test(file))!}`;
+  site.silent.add(script);
+  await page.goto(`${site.origin}/`);
+  await described(page, 'search-panel', 'ready');
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', SUBJECT);
+  await submit(page);
+  await waitStatus(page, 1, 'failed');
+  expect(await runMessage(page, 1)).toBe('Run 1 failed: LOSAT could not start the part that runs searches. Reload the page. It keeps no outputs.');
+  // Chromium and Firefox hold the next request for the script back for 20 s, longer than the limit here (worker-start.ts).
+  if (browserName !== 'webkit') return;
+  site.release(script);
+  await page.getByTestId('tab-search').click();
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+});
+
+test('the page says that the part that keeps the results could not start when its script does not come', async ({ page, site }) => {
+  await page.addInitScript(SHORT_LIMIT.replace(`${DOWNLOAD_STALL_MS}`, `${DATA_START_LIMIT_MS}`));
+  site.silent.add(`/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^data-worker-.*\.js$/.test(file))!}`);
+  // Firefox gives no `load` while the request for the script is open.
+  await page.goto(`${site.origin}/`, { waitUntil: 'commit' });
+  await expect(page.getByTestId('losat-unavailable')).toHaveText('LOSAT could not start the part that keeps the results. Reload the page.', { timeout: 20_000 });
 });
 
 const TOOLS: ReadonlyArray<readonly [ToolTabName, DescribedPanel]> = [

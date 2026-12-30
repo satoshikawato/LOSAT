@@ -11,6 +11,7 @@ use crate::algorithm::tblastx::hit_collector::HitCollector;
 use crate::algorithm::tblastx::subjects::{SubjectSetNumbers, Subjects, SubjectsUnreadable};
 use crate::blastinput::report_counts::ReportCounts;
 use crate::report::diag_log::Posts;
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::tabular::SubjectFetch;
 use std::sync::Arc;
 
@@ -2796,15 +2797,7 @@ fn write_tblastx_outputs(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
     // The outfmt 0 descriptions and headings are made from the subjects' title bytes
     // (`report::defline::generate_defline`), by subject index, as BLASTN's.
-    let subject_titles: Vec<Arc<[u8]>> = if output_formats.iter().any(|format| format.is_pairwise())
-    {
-        run.subjects
-            .iter()
-            .map(|subject| Arc::from(subject.title.as_slice()))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let subject_titles = SubjectTitles::Records(run.subjects);
     // The pairwise formats (outfmt 0 to 4): their refusals before any format of the call is
     // written (`anchored::refuse_pairwise_reports`: the description lines', and the query-anchored
     // formats' of line RG T3c), each such format's (`FormatRefusal`,
@@ -3099,7 +3092,7 @@ fn write_tblastx_outputs(
                             &config,
                             &queries,
                             range,
-                            &subject_titles,
+                            subject_titles,
                             Default::default(),
                             &pairwise_report,
                             run.database.map(|database| database.pairwise),

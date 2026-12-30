@@ -3,7 +3,7 @@
 // (LOSAT_WEB_REACTORS); what only the engine can show (its messages, the kept subject, a
 // search long enough to edit or cancel while it runs) is checked in the engine build.
 import { expect, type Page } from '@playwright/test';
-import { tabForward } from './support/keyboard';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -1013,14 +1013,14 @@ test('"Add the line" keeps the focus on the card, not the page\'s body (WA2-AX-0
   // The card can take the focus only while it holds it: Shift+Tab goes on to the control before it, and once the focus
   // has moved on, a click on its text focuses nothing, and Shift+Tab after the click goes to the control before it
   // (Firefox went to the page's body from a card that a click focused).
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   expect.soft(await focused(page), 'Shift+Tab from the card').toBe('job-title');
   await expect.soft(card, 'the card once the focus moved on').not.toHaveAttribute('tabindex');
   const name = card.locator('.source-name');
   const box = (await name.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   expect.soft(await focused(page), "the card's name clicked").toBe('BODY');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   expect.soft(await focused(page), "Shift+Tab after the card's name clicked").toBe('job-title');
 });
 
@@ -1143,7 +1143,8 @@ test.describe('leaving and returning', () => {
     await expect(page.getByTestId('resume-notice')).toHaveCount(0);
     // A click on Dismiss, as Enter (announce.spec.ts), leaves the focus on the tab shown (WA2-AX-04): what the click
     // does is not held as the press is (ui/press-hold.ts).
-    expect(await focused(page)).toMatch(/^tab-/);
+    // WebKit on macOS gives the focus to no button that is clicked, so there was none to leave: it stays on the page.
+    expect(await focused(page)).toMatch(browserName === 'webkit' && process.platform === 'darwin' ? /^BODY$/ : /^tab-/);
     const log = await page.evaluate(() => (window as unknown as { __wakeLog: string[] }).__wakeLog);
     expect(log[0]).toBe('request');
     expect(log.at(-1)).toBe('release');

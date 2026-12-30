@@ -324,15 +324,16 @@ fn the_seg_store_of_the_blocks_serves_only_their_subject_encoding() {
             .collect::<Vec<_>>()
     };
     let other = encode();
-    let subjects = XBlockSubjects::new(&records, encode());
+    let encoded = encode();
+    let subjects = XBlockSubjects::new(&records, &encoded);
     crate::utils::threading::with_search_pool(1, "blastp", |pool| {
-        assert!(x_block_seg_store(pool, XRedoSubjects::Encoded(&subjects.encoded)).is_none());
+        assert!(x_block_seg_store(pool, XRedoSubjects::Encoded(&encoded)).is_none());
         let pool = pool.x_with_ext(&subjects);
-        let store = x_block_seg_store(&pool, XRedoSubjects::Encoded(&subjects.encoded))
-            .expect("the blocks' store");
+        let store =
+            x_block_seg_store(&pool, XRedoSubjects::Encoded(&encoded)).expect("the blocks' store");
         assert!(std::sync::Arc::ptr_eq(&store, &subjects.x_seg_store));
         assert!(x_block_seg_store(&pool, XRedoSubjects::Encoded(&other)).is_none());
-        assert!(x_block_seg_store(&pool, XRedoSubjects::Encoded(&subjects.encoded[..1])).is_none());
+        assert!(x_block_seg_store(&pool, XRedoSubjects::Encoded(&encoded[..1])).is_none());
         Ok(())
     })
     .unwrap();

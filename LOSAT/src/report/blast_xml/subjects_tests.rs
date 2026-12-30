@@ -44,7 +44,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     let subjects = XmlSubjects::Database {
         ordinals: &[0, 1, 2],
         oids: crate::seqdb::OidMap::unrestricted(),
-        titles: XmlTitles::Shared(&titles),
+        titles: SubjectTitles::Shared(&titles),
         taxids: &[],
         taxonomy: &[],
         length: &|_| 10,
@@ -475,7 +475,7 @@ fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
     let subjects = XmlSubjects::Database {
         ordinals: &[3, 7],
         oids: crate::seqdb::OidMap::unrestricted(),
-        titles: XmlTitles::Shared(&titles),
+        titles: SubjectTitles::Shared(&titles),
         taxids: &[],
         taxonomy: &[],
         length: &|_| 200,
@@ -615,7 +615,7 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
     let subjects = XmlSubjects::Database {
         ordinals: &[3, 7, 9],
         oids: crate::seqdb::OidMap::unrestricted(),
-        titles: XmlTitles::Shared(&titles),
+        titles: SubjectTitles::Shared(&titles),
         taxids: &[],
         taxonomy: &[],
         length: &|_| 200,
@@ -789,7 +789,7 @@ fn a_dropped_querys_caught_hit_has_the_length_that_the_domain_database_gives() {
     let subjects = XmlSubjects::Database {
         ordinals: &[1],
         oids: crate::seqdb::OidMap::unrestricted(),
-        titles: XmlTitles::Shared(&titles),
+        titles: SubjectTitles::Shared(&titles),
         taxids: &[],
         taxonomy: &[],
         length: &|_| 220,
@@ -860,7 +860,7 @@ fn a_hit_whose_own_load_throws_has_the_length_that_the_domain_database_gives() {
     let subjects = XmlSubjects::Database {
         ordinals: &[1],
         oids: crate::seqdb::OidMap::unrestricted(),
-        titles: XmlTitles::Shared(&titles),
+        titles: SubjectTitles::Shared(&titles),
         taxids: &[],
         taxonomy: &[],
         length: &|_| 220,

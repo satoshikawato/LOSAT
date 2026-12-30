@@ -6,6 +6,8 @@
 //! loops of the default path keep their code. It reads the cells and the buffer in the order of
 //! NCBI's scanners; the buffer's rounds change no order (`x_seed_fused_compressed.rs` header).
 
+use super::ShownSubjects;
+use crate::blastinput::coded_subjects::FastaSubjects;
 use std::collections::HashMap;
 
 use super::super::x_seed_fused::x_test_hit;
@@ -24,32 +26,29 @@ use crate::report::pairwise::PairwiseHit;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:817-826
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:211-213
-/// The scan ranges of `letters` (a subject as it is searched, cut to `-subject_loc`): `(left,
-/// right)`, one more than its lower-case runs. The array of pairs is read one place along, so each
-/// range runs from the last letter of a run (inclusive) to the first letter of the next. Empty
-/// without lower-case letters.
-fn scan_ranges(letters: &[u8]) -> Vec<(i32, i32)> {
-    let runs = lowercase_runs(letters);
-    if runs.is_empty() {
-        return Vec::new();
-    }
-    let mut ranges = Vec::with_capacity(runs.len() + 1);
+/// The scan ranges of a subject of `length` letters as it is searched (cut to `-subject_loc`),
+/// whose lower-case runs are `runs`: `(left, right)`, one more than the runs. The array of pairs is
+/// read one place along, so each range runs from the last letter of a run (inclusive) to the first
+/// letter of the next. Empty without lower-case letters.
+fn scan_ranges(runs: impl Iterator<Item = (i32, i32)>, length: usize) -> Vec<(i32, i32)> {
+    let mut ranges = Vec::new();
     let mut left = 0;
     for (from, to) in runs {
         ranges.push((left, from));
         left = to;
     }
-    ranges.push((left, letters.len() as i32));
+    if !ranges.is_empty() {
+        ranges.push((left, length as i32));
+    }
     ranges
 }
 
 /// [`scan_ranges`] of each subject of a FASTA set.
 #[cold]
 #[inline(never)]
-pub(super) fn x_subject_scan_ranges(records: &[FastaRecord]) -> Vec<Vec<(i32, i32)>> {
-    records
-        .iter()
-        .map(|record| scan_ranges(record.seq()))
+pub(super) fn x_subject_scan_ranges(subjects: FastaSubjects<'_>) -> Vec<Vec<(i32, i32)>> {
+    (0..subjects.records().len())
+        .map(|subject| scan_ranges(subjects.lowercase(subject), subjects.length(subject)))
         .collect()
 }
 
@@ -397,9 +396,12 @@ pub(super) fn x_scan_two_hit_ranges<T, F>(
 #[inline(never)]
 pub(super) fn x_subject_masks(
     hits: &[PairwiseHit],
-    subject_records: &[FastaRecord],
+    shown_subjects: ShownSubjects<'_>,
     (placements, kept): (&Placements, &KeptSearched),
 ) -> HashMap<(u32, u32), Vec<(i32, i32)>> {
+    let ShownSubjects::Set(subjects) = shown_subjects else {
+        return HashMap::new();
+    };
     let mut hsp_ranges: HashMap<(u32, u32), Vec<(i32, i32)>> = HashMap::new();
     for hit in hits {
         let shift = placements.remap_offset(kept, hit.hit.q_idx as usize, hit.hit.s_idx as usize);
@@ -414,9 +416,14 @@ pub(super) fn x_subject_masks(
     hsp_ranges
         .into_iter()
         .filter_map(|(key, ranges)| {
-            let record = subject_records.get(key.1 as usize)?;
-            let runs: Vec<(i32, i32)> = lowercase_runs(record.archive_letters())
-                .into_iter()
+            let subject = key.1 as usize;
+            let source = subjects.records().get(subject)?.source.as_ref();
+            // The runs of the whole record, which a `-subject_loc` cut keeps beside it.
+            let runs = match source.and_then(|source| source.uncut_letters()) {
+                Some(whole) => lowercase_runs(whole),
+                None => subjects.lowercase(subject).collect(),
+            };
+            let runs: Vec<(i32, i32)> = (runs.into_iter())
                 .filter(|&(from, to)| {
                     ranges
                         .iter()

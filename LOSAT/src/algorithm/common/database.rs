@@ -7925,11 +7925,16 @@ pub(crate) fn library_subjects(
     sources: &[crate::report::defline::SourceTaxname],
     program: &str,
 ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     records
         .iter()
         .zip(ordinals)
         .enumerate()
         .map(|(rank, (record, &ordinal))| {
+            stop.check()?;
+            #[cfg(test)]
+            stop.note("library subjects");
             let subject = parsed.get(rank).and_then(Option::as_deref);
             library_subject(
                 db,
@@ -14990,6 +14995,9 @@ pub(crate) fn batch_prefetch<'s, 'b>(
     program: &str,
     queries: &PrefetchQueries<'_>,
 ) -> Result<crate::report::diag_log::Posts> {
+    // A stopped library call's walk of the batch (`walk_prefetch`) gave no whole answer, nor does
+    // the selection below.
+    crate::utils::stop::check()?;
     // The batch's number in the run's record is the walk's (`queries.batch`,
     // `report::db_subject::ReportRead::batch`); a batch that the walk does not number is not
     // noted (RG-D pf-batch D3).
@@ -15001,6 +15009,7 @@ pub(crate) fn batch_prefetch<'s, 'b>(
         stops,
         subjects,
     } = prefetch_selection(db, run, subjects, queries);
+    crate::utils::stop::check()?;
     if stops {
         let loads = run.loads_at_stop(before);
         return Err(prefetch_stop(
@@ -15187,7 +15196,8 @@ pub(crate) fn batch_prefetch<'s, 'b>(
 /// `TaxdbRun::note_loaded`): NCBI's batch loop resets the scope after each batch, so the
 /// prefetch never finds the batch before's places (only outfmt 5's run keeps one scope), and the
 /// walk's order of the batch's loads is the one that the record of the batch takes (line DBID
-/// ord-hold, `report::db_subject::WalkIds`).
+/// ord-hold, `report::db_subject::WalkIds`). A stopped library call's answers are not whole
+/// (`ScopeWalk::bulk`): [`batch_prefetch`] looks before it reads them.
 pub(crate) fn walk_prefetch<'s>(
     taxdb: &TaxdbRun,
     run: &crate::report::db_subject::RunLoads,
@@ -15903,11 +15913,22 @@ fn load_places(
 /// Why LOSAT does not know NCBI's map of the Seq-id handles of the batch whose reported sequences
 /// are `subjects` (every one of the batch, in any order, a sequence possibly more than once):
 /// [`map_unknown`] of their Seq-align ids, counted as NCBI counts them. `None` where it knows it.
+/// Once the caller of a library call asked to stop, the answer is of a part of the ids: the
+/// batch's prefetch gives the stop before it uses it ([`batch_prefetch`]).
 fn batch_map(db: &SeqDb, subjects: &[PrefetchSubject<'_>]) -> Option<&'static str> {
-    let keys: Vec<(u64, Option<Vec<u8>>)> = subjects
-        .iter()
-        .map(|subject| prefetch_load_key(db, subject))
-        .collect();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
+    let mut keys: Vec<(u64, Option<Vec<u8>>)> = Vec::with_capacity(subjects.len());
+    for subjects in subjects.chunks(crate::utils::stop::LOOK_ROWS) {
+        if stop.asked() {
+            break;
+        }
+        keys.extend(
+            subjects
+                .iter()
+                .map(|subject| prefetch_load_key(db, subject)),
+        );
+    }
     let ids: std::collections::HashSet<&[u8]> = keys
         .iter()
         .filter_map(|(_, handle)| handle.as_deref())

@@ -59,6 +59,19 @@ impl StopSignal {
         self.0.asked.load(Ordering::Relaxed)
     }
 
+    /// The look before a write of a report in a call with this signal: once the caller asked to
+    /// stop, the write fails, so that a long report ends too. The error's kind is never
+    /// `Interrupted`, which `write_all` repeats.
+    pub(crate) fn check_write(&self) -> std::io::Result<()> {
+        let stop = Stop(Some(&self.0));
+        if stop.asked() {
+            return Err(std::io::Error::other(Stopped));
+        }
+        #[cfg(test)]
+        stop.note("writes");
+        Ok(())
+    }
+
     /// The signal that the `look`-th look (1-based) of the engine sets.
     #[cfg(test)]
     pub(crate) fn at_look(look: usize) -> Self {
@@ -172,6 +185,48 @@ impl<'a> Stop<'a> {
         }
     }
 
+    // No NCBI counterpart: NCBI does not look at the callback after its traceback.
+    /// `work` of `items` in parts of at most `step`, with the index of a part's first item, a look
+    /// before each part; the results in order, those of the parts left once the caller asked to
+    /// stop left out (a `check` comes after it). Where nobody can ask, `work` of all at once.
+    pub(crate) fn parts<T, R>(
+        self,
+        items: &[T],
+        step: usize,
+        mut work: impl FnMut(usize, &[T]) -> Vec<R>,
+    ) -> Vec<R> {
+        if self.0.is_none() {
+            return work(0, items);
+        }
+        let mut made = Vec::with_capacity(items.len());
+        for (part, items) in items.chunks(step).enumerate() {
+            if self.asked() {
+                break;
+            }
+            made.append(&mut work(part * step, items));
+        }
+        made
+    }
+
+    /// `parts` of items that `work` takes, whose first error ends it, as a stop does.
+    pub(crate) fn owned_parts<T, R>(
+        self,
+        items: Vec<T>,
+        step: usize,
+        mut work: impl FnMut(Vec<T>) -> anyhow::Result<Vec<R>>,
+    ) -> anyhow::Result<Vec<R>> {
+        if self.0.is_none() {
+            return work(items);
+        }
+        let mut made = Vec::with_capacity(items.len());
+        let mut items = items.into_iter();
+        while items.len() > 0 {
+            self.check()?;
+            made.append(&mut work(items.by_ref().take(step).collect())?);
+        }
+        Ok(made)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:150-262
     /// [`Stopped`] once the caller asked to stop: after the join of a stage.
     pub(crate) fn check(self) -> anyhow::Result<()> {
@@ -181,6 +236,10 @@ impl<'a> Stop<'a> {
         Ok(())
     }
 }
+
+/// The rows (HSPs, Seq-aligns) that one thread of a report stage makes between two looks: a few
+/// milliseconds' work.
+pub(crate) const LOOK_ROWS: usize = 4096;
 
 /// The error of a search that its caller stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,12 +266,19 @@ thread_local! {
 
 /// The signal of the library call that this thread runs for; `None` without one.
 /// `utils::threading::with_search_pool` reads it once for each search, and the engine's code gets
-/// it from its pool (`SearchPool::stop`). The reads of a database that follow a search, without its
-/// pool, read it once each, on a thread that has it (`common::database::HeaderReader`, blastp's
-/// `x_read_shown`). A thread that the engine starts itself and that opens a pool enters its
+/// it from its pool (`SearchPool::stop`). The reads of a database and the other steps that follow a
+/// search, without its pool, read it once each, on a thread that has it
+/// (`common::database::HeaderReader`, blastp's `x_read_shown`, `check`). A thread that the engine starts itself and that opens a pool enters its
 /// parent's first.
 pub(crate) fn current() -> Option<StopSignal> {
     CURRENT.with(|current| current.borrow().clone())
+}
+
+/// [`Stopped`] once the caller of the library call that this thread runs for asked to stop: the
+/// look between two steps of the code that follows a search, without its pool. A step that leaves
+/// its own loop early (its doc says so) is followed by one before anything reads what it gave.
+pub(crate) fn check() -> anyhow::Result<()> {
+    Stop::of(&current()).check()
 }
 
 /// This thread runs a call with `signal` until the guard is dropped, which gives the thread back
@@ -236,28 +302,22 @@ impl Drop for StopGuard {
 }
 
 // No NCBI counterpart: NCBI's formatter does not look at the callback.
-/// A report's writer in a call with a signal: once the caller asked to stop, a write fails, so
-/// that a long report ends too. The error's kind is never `Interrupted`, which `write_all`
-/// repeats.
+/// A report's writer in a call with a signal, which looks before each write
+/// (`StopSignal::check_write`).
 pub(crate) struct StoppingWriter<W> {
     inner: W,
-    signal: Option<StopSignal>,
+    signal: StopSignal,
 }
 
 impl<W: std::io::Write> StoppingWriter<W> {
     pub(crate) fn new(inner: W, signal: StopSignal) -> Self {
-        StoppingWriter {
-            inner,
-            signal: Some(signal),
-        }
+        StoppingWriter { inner, signal }
     }
 }
 
 impl<W: std::io::Write> std::io::Write for StoppingWriter<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if Stop::of(&self.signal).asked() {
-            return Err(std::io::Error::other(Stopped));
-        }
+        self.signal.check_write()?;
         self.inner.write(buf)
     }
 

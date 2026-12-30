@@ -12954,6 +12954,8 @@ fn write_before_failed_batch(
     sam: SamAtStop,
     results: BatchResults<'_>,
 ) -> Result<()> {
+    // A stopped library call writes nothing more, whatever error its stop has become.
+    crate::utils::stop::check()?;
     if before.searched.is_empty() {
         write_pairwise_prologs(
             outputs,

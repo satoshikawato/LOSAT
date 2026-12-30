@@ -2245,7 +2245,12 @@ pub(super) fn reported_subjects(
     // scopes after the first that a subject's checks make.
     let mut scoped: Vec<ScopedSubject> = Vec::new();
     let mut others = Vec::new();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for (rank, &ordinal) in ordinals.iter().enumerate() {
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("reported subjects");
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
         let header = titles.get(&ordinal).with_context(|| {
@@ -2559,7 +2564,12 @@ fn reported_letters(
     let mut kept = Vec::new();
     let mut placements = Vec::with_capacity(read_ordinals.len());
     let mut placed = false;
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for (rank, (&ordinal, &read_ordinal)) in ordinals.iter().zip(read_ordinals).enumerate() {
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("reported sequences");
         let stored = |ordinal: u32| {
             let SubjectLetters::Packed(stores) = stores else {
                 unreachable!("a -db search holds its sequences")
@@ -2813,6 +2823,8 @@ fn report_loads(
         pairwise_order,
         titled,
     );
+    // A stopped library call's walk is not whole (`HitLoads`).
+    crate::utils::stop::check()?;
     let reported = hitlists.iter().enumerate().flat_map(|(query, hitlist)| {
         (hitlist.lists().iter())
             .filter(|list| !list.hsps.hsps.is_empty())

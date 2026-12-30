@@ -4263,6 +4263,7 @@ fn epilog_held_loads(
         0,
         (held.run, &call),
     );
+    crate::utils::stop::check()?;
     let others_made = held.made_first.then_some(program);
     let records = database.check_held_in(&call.held_in, &loads, others_made, making)?;
     let failure = loads.held_failure().cloned();

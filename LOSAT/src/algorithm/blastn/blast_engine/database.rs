@@ -3349,6 +3349,7 @@ impl<'a> QueryFetches<'a> {
                     placements_first + index,
                     !self.gapped,
                 );
+                crate::utils::stop::check()?;
                 let mut messages = Vec::new();
                 if fetches && seq_aligns_of(shown, self.gapped) > 0 {
                     if self.places {
@@ -3647,6 +3648,8 @@ pub(super) fn reported_subjects(
         |ordinal| titled_parsed(titles, ordinal),
         seen,
     );
+    // A stopped library call's walk is not whole (`HitLoads`).
+    crate::utils::stop::check()?;
     let reported = (hit_lists.iter().enumerate())
         .filter_map(|(query, hit_list)| Some((query, hit_list.as_ref()?)))
         .flat_map(|(query, hit_list)| {
@@ -3767,7 +3770,12 @@ pub(super) fn reported_subjects(
     );
     // The parts of the subjects, by rank, that the reports read of their holders.
     let holder_parts = std::sync::OnceLock::<Vec<shared::LoadedParts>>::new();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     let record = |&ordinal: &u32| -> Result<Reported> {
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("reported subjects");
         let header = titles
             .get(&ordinal)
             .with_context(|| format!("database sequence {} has no title read", db.oid(ordinal)))?;

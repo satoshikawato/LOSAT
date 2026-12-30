@@ -17532,17 +17532,26 @@ impl<'a> RowBuildInputs<'a> {
             hit.s_start -= s_shift;
             hit.s_end -= s_shift;
         }
-        let mut rows = build_pairwise_hits(
-            hits,
-            self.report_contexts,
-            (self.subjects, self.held),
-            self.matrix,
-            true,
-            self.is_phi,
-            self.shown_queries,
-            self.shown_subjects,
-            self.x_rows_pool,
-        )?;
+        // No NCBI counterpart: a library call's caller can ask to stop while the rows are made.
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
+        let threads = self.x_rows_pool.map_or(1, |pool| pool.threads());
+        let look_rows = crate::utils::stop::LOOK_ROWS * threads;
+        let mut rows = stop.owned_parts(hits, look_rows, |hits| {
+            #[cfg(test)]
+            stop.note("rows");
+            build_pairwise_hits(
+                hits,
+                self.report_contexts,
+                (self.subjects, self.held),
+                self.matrix,
+                true,
+                self.is_phi,
+                self.shown_queries,
+                self.shown_subjects,
+                self.x_rows_pool,
+            )
+        })?;
         for row in rows.iter_mut() {
             let placement = self.subject_placement(&row.hit);
             let s_shift = self.subject_shift(&row.hit, placement);

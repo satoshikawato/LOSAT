@@ -199,12 +199,16 @@ pub(crate) fn pairwise_hits(
             Vec<PairwiseHit>,
             Option<Vec<crate::report::query_anchored::HspMasks>>,
         );
+        let stop = pool.stop();
         let rows_of_lists: Vec<Result<ListRows>> = pool.install(|| {
             lists
                 .par_iter()
                 .map_init(
                     crate::report::query_anchored::HspMasks::default,
                     |masks, hsp_list| {
+                        stop.check()?;
+                        #[cfg(test)]
+                        stop.note("rows");
                         let mut hits = Vec::with_capacity(hsp_list.hsps.len());
                         let mut list_masks = html.then(Vec::new);
                         rows.list(hsp_list, &mut hits, masks, list_masks.as_mut())?;
@@ -230,7 +234,12 @@ pub(crate) fn pairwise_hits(
     let _ = x_pool;
     let mut hits = Vec::new();
     let mut masks = crate::report::query_anchored::HspMasks::default();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for hsp_list in hsp_lists {
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("rows");
         rows.list(hsp_list, &mut hits, &mut masks, html_masks.as_deref_mut())?;
     }
     Ok(hits)

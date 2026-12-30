@@ -1422,6 +1422,8 @@ pub(super) fn pairwise_hits(
     let mut hits = Vec::new();
     // The rows' masks, kept from row to row (`query_row_masks`).
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for batch in batches {
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let absolute = batch.query_ordinal + qidx;
@@ -1435,6 +1437,9 @@ pub(super) fn pairwise_hits(
                 masks_by_frame(&super::anchored::query_record_masks(batch, qidx, query))
             };
             for list in lists {
+                stop.check()?;
+                #[cfg(test)]
+                stop.note("rows");
                 let subject = &subjects[list.oid];
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
                 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:162-176

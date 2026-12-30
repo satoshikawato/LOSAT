@@ -1012,9 +1012,8 @@ pub(crate) fn query_row_masks(
 /// Every HSP of the final hit list (in the order of all formats) with its displayed rows,
 /// frames, counts, linked-set size and subject: the rows made up front (`run_impl::rows_up_front`,
 /// the Web adapter's hit records); otherwise outfmt 0 makes the rows of one window of queries at a
-/// time with the same `PairwiseRows::hit` (`run_impl::write_tblastx_outputs`).
-// Kept out of line: this runs only for outfmt 0 or hit records.
-#[inline(never)]
+/// time with the same `PairwiseRows::hit` (`run_impl::write_tblastx_outputs`). The tests' form of
+/// `PairwiseRows::hits`, which the report stage calls.
 ///
 /// With `-query_loc` and `-subject_loc` the rows are read from the searched letters, and
 /// the hits move into the records (`shift_to_records`) with the records' frames and
@@ -1024,6 +1023,7 @@ pub(crate) fn query_row_masks(
 /// row's masks are added to `html_masks` in the order of `hits` (`report::pairwise::HtmlRowMasks`).
 /// The rows of a pair whose Bioseq the scope finds as a query read that query's letters
 /// (`found`, `PairwiseRows::hit`).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],
@@ -1039,7 +1039,7 @@ pub(crate) fn pairwise_hits(
     query_lengths: &[usize],
     subject_placements: (&Placements, &KeptSearched),
     pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
-    mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+    html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
     let rows = PairwiseRows::new(
         queries,
@@ -1054,24 +1054,7 @@ pub(crate) fn pairwise_hits(
         subject_placements,
         pairs,
     );
-    debug_assert!(seqalign_identities.is_none_or(|identities| identities.len() == hits.len()));
-    let mut window = Vec::new();
-    let mut row_masks = crate::report::query_anchored::HspMasks::default();
-    hits.iter()
-        .enumerate()
-        .map(|(index, hsp)| {
-            let hit = rows.hit(
-                hsp,
-                seqalign_identities.map(|identities| identities[index]),
-                &mut window,
-                &mut row_masks,
-            );
-            if let Some(table) = html_masks.as_deref_mut() {
-                table.push(row_masks.copy_rows());
-            }
-            hit
-        })
-        .collect()
+    rows.hits(hits, seqalign_identities, html_masks)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1203
@@ -1233,7 +1216,7 @@ pub(crate) fn lower_row_masks(
 }
 
 /// What the outfmt 0 row of an HSP (`PairwiseRows::hit`) reads besides the HSP: the inputs of
-/// `pairwise_hits`, with the queries' shown masks made once.
+/// `PairwiseRows::hits`, with the queries' shown masks made once.
 pub(crate) struct PairwiseRows<'a> {
     queries: &'a [FastaRecord],
     subjects: &'a [FastaRecord],
@@ -1257,6 +1240,36 @@ pub(crate) struct PairwiseRows<'a> {
 }
 
 impl<'a> PairwiseRows<'a> {
+    /// The rows of `hits` in their order (`hit`), with the Seq-aligns' identities of them where the
+    /// report reads them, and with `html_masks` the masks of each row added to it.
+    // Kept out of line: this runs only for outfmt 0 or hit records.
+    #[inline(never)]
+    pub(crate) fn hits(
+        &self,
+        hits: &[TblastxHsp],
+        seqalign_identities: Option<&[u32]>,
+        mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+    ) -> Vec<PairwiseHit> {
+        debug_assert!(seqalign_identities.is_none_or(|identities| identities.len() == hits.len()));
+        let mut window = Vec::new();
+        let mut row_masks = crate::report::query_anchored::HspMasks::default();
+        hits.iter()
+            .enumerate()
+            .map(|(index, hsp)| {
+                let hit = self.hit(
+                    hsp,
+                    seqalign_identities.map(|identities| identities[index]),
+                    &mut window,
+                    &mut row_masks,
+                );
+                if let Some(table) = html_masks.as_deref_mut() {
+                    table.push(row_masks.copy_rows());
+                }
+                hit
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         queries: &'a [FastaRecord],

@@ -3753,18 +3753,41 @@ pub struct NcbiOstream<'a> {
     out: Box<dyn std::io::Write + 'a>,
     report: Option<ReportHandle>,
     /// The report stream that `out` is (`report`'s), written without `out`.
-    direct: Option<ReportHandle>,
+    direct: Direct,
     /// A hold before the report stream (`before_report`), which takes the regions and flushes in
     /// order with its bytes.
     hold: Option<Box<dyn ReportWrite + 'a>>,
 }
 
+/// Whether an [`NcbiOstream`] writes to its report stream itself, without `out`.
+enum Direct {
+    No,
+    Report(ReportHandle),
+    /// In a library call with a signal: a write fails once the caller asked to stop, as one of
+    /// `out` does (`utils::stop::StoppingWriter`). The stream itself did not fail: it keeps what
+    /// was written, and its end posts nothing.
+    Stopping(ReportHandle, crate::utils::stop::StopSignal),
+}
+
 impl<'a> NcbiOstream<'a> {
+    /// The report stream that the next write goes to without `out`, or the stop.
+    #[inline]
+    fn direct(&self) -> std::io::Result<Option<&ReportHandle>> {
+        match &self.direct {
+            Direct::No => Ok(None),
+            Direct::Report(report) => Ok(Some(report)),
+            Direct::Stopping(report, signal) => {
+                signal.check_write()?;
+                Ok(Some(report))
+            }
+        }
+    }
+
     fn new(out: Box<dyn std::io::Write + 'a>) -> Self {
         NcbiOstream {
             out,
             report: None,
-            direct: None,
+            direct: Direct::No,
             hold: None,
         }
     }
@@ -3781,9 +3804,14 @@ impl<'a> NcbiOstream<'a> {
     ) -> std::io::Result<Self> {
         let report = sink.report_handle();
         let out = sink.open()?;
+        let direct = match (&report, crate::utils::stop::current()) {
+            (None, _) => Direct::No,
+            (Some(report), None) => Direct::Report(report.clone()),
+            (Some(report), Some(signal)) => Direct::Stopping(report.clone(), signal),
+        };
         Ok(NcbiOstream {
             out,
-            direct: report.clone(),
+            direct,
             report,
             hold: None,
         })
@@ -3795,7 +3823,7 @@ impl<'a> NcbiOstream<'a> {
         let report = stream.handle();
         NcbiOstream {
             out: Box::new(stream),
-            direct: Some(report.clone()),
+            direct: Direct::Report(report.clone()),
             report: Some(report),
             hold: None,
         }
@@ -3811,7 +3839,7 @@ impl<'a> NcbiOstream<'a> {
         NcbiOstream {
             out: Box::new(hold.clone()),
             report: Some(report),
-            direct: None,
+            direct: Direct::No,
             hold: Some(Box::new(hold)),
         }
     }
@@ -3824,7 +3852,7 @@ impl<'a> NcbiOstream<'a> {
         NcbiOstream {
             out: Box::new(stream.clone()),
             report: None,
-            direct: None,
+            direct: Direct::No,
             hold: Some(Box::new(stream)),
         }
     }
@@ -3855,7 +3883,7 @@ impl std::io::Write for NcbiOstream<'_> {
 
     #[inline]
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        match &self.direct {
+        match self.direct()? {
             Some(report) => report.insert(buf),
             None => self.out.write_all(buf),
         }
@@ -3864,8 +3892,8 @@ impl std::io::Write for NcbiOstream<'_> {
     fn flush(&mut self) -> std::io::Result<()> {
         match &self.direct {
             // LOSAT's flushes of the command line's stream hold (`ReportStream`'s).
-            Some(_) => Ok(()),
-            None => self.out.flush(),
+            Direct::Report(_) | Direct::Stopping(..) => Ok(()),
+            Direct::No => self.out.flush(),
         }
     }
 }
@@ -3891,7 +3919,7 @@ impl ReportWrite for NcbiOstream<'_> {
         if let Some(hold) = &mut self.hold {
             return hold.insert_cut_run(report, from, cuts, to);
         }
-        match &self.direct {
+        match self.direct()? {
             Some(stream) => lock(&stream.0).insert_cut_run(report, from, cuts, to),
             None => self.out.write_all(&report[from..to.max(from)]),
         }
@@ -3901,7 +3929,7 @@ impl ReportWrite for NcbiOstream<'_> {
         if let Some(hold) = &mut self.hold {
             return hold.insert_write_ends(report, deltas);
         }
-        match &self.direct {
+        match self.direct()? {
             Some(stream) => lock(&stream.0).insert_write_ends(report, deltas),
             None => self.out.write_all(report),
         }

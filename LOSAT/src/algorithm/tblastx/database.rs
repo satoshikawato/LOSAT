@@ -656,6 +656,8 @@ pub(crate) fn read_reported(
     ordered: &[TblastxHsp],
     stores: &mut ReportedStores,
 ) -> Result<()> {
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     // A subject's HSPs follow each other: one look-up per run of them.
     let mut previous = None;
     for hsp in ordered {
@@ -664,6 +666,9 @@ pub(crate) fn read_reported(
             continue;
         }
         if let std::collections::btree_map::Entry::Vacant(entry) = stores.entry(ordinal) {
+            stop.check()?;
+            #[cfg(test)]
+            stop.note("reported sequences");
             entry.insert(ReportedStore::read(stream, ordinal as usize, None)?);
         }
     }
@@ -684,6 +689,8 @@ pub(crate) fn read_reported_lengths(
     ordered: &[TblastxHsp],
     lengths: &mut ReportedLengths,
 ) -> Result<()> {
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     // A subject's HSPs follow each other: one look-up per run of them.
     let mut previous = None;
     for hsp in ordered {
@@ -692,6 +699,9 @@ pub(crate) fn read_reported_lengths(
             continue;
         }
         if let std::collections::btree_map::Entry::Vacant(entry) = lengths.entry(ordinal) {
+            stop.check()?;
+            #[cfg(test)]
+            stop.note("reported sequences");
             let length = stream.read_length(ordinal as usize)?;
             entry.insert(u32::try_from(length).expect("a database sequence's length fits Int4"));
         }
@@ -1664,6 +1674,8 @@ pub(crate) fn reported_subjects(
         titles,
         identities,
     );
+    // A stopped library call's walk is not whole (`HitLoads`).
+    crate::utils::stop::check()?;
     shared::refuse_found_apart(
         &database.db,
         (ordered.iter()).map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
@@ -1748,7 +1760,12 @@ pub(crate) fn reported_subjects(
             .iter()
             .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize))
     };
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for (rank, &ordinal) in ordinals.iter().enumerate() {
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("reported subjects");
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
         let header = titles.get(&ordinal).with_context(|| {

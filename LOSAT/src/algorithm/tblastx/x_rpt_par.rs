@@ -14,7 +14,7 @@
 //! more (`pool`):
 //! 1. The displayed identities (`report::set_displayed_identities`) run over chunks of the final
 //!    list on the pool, each chunk with the serial function.
-//! 2. The outfmt 0 rows (`report::pairwise_hits`, also the Web adapter's hit records) are an
+//! 2. The outfmt 0 rows (`PairwiseRows::hits`, also the Web adapter's hit records) are an
 //!    indexed parallel map of `PairwiseRows::hit` over the final list, or over the HSPs of one
 //!    window of queries (`run_impl::write_tblastx_outputs`), collected in its order.
 //! 3. The outfmt 6 / 7 rows of a query (`report::write_tabular`) with more than `CHUNK` rows are
@@ -237,9 +237,12 @@ pub(crate) fn set_displayed_identities<S: TbxScore>(
     db_code: &GeneticCode,
     sc: S,
 ) {
+    let stop = pool.stop();
     pool.install(|| {
         hits.par_chunks_mut(CHUNK).for_each(|chunk| {
-            report::set_displayed_identities(chunk, queries, subjects, query_code, db_code, sc)
+            if !stop.asked() {
+                report::set_displayed_identities(chunk, queries, subjects, query_code, db_code, sc)
+            }
         })
     })
 }
@@ -276,9 +279,14 @@ pub(crate) fn engine_counts<S: TbxScore>(
     db_code: &GeneticCode,
     sc: S,
 ) -> Vec<(u32, u32)> {
+    let stop = pool.stop();
     let chunks: Vec<Vec<(u32, u32)>> = pool.install(|| {
         hits.par_chunks(CHUNK)
-            .map(|chunk| report::engine_counts(chunk, queries, subjects, query_code, db_code, sc))
+            .map(|chunk| {
+                stop.unit(Vec::new, || {
+                    report::engine_counts(chunk, queries, subjects, query_code, db_code, sc)
+                })
+            })
             .collect()
     });
     chunks.concat()
@@ -300,7 +308,7 @@ pub(crate) fn engine_counts<S: TbxScore>(
     report::engine_counts(hits, queries, subjects, query_code, db_code, sc)
 }
 
-/// The outfmt 0 rows of `hits` (`report::pairwise_hits`, the Seq-aligns' identities
+/// The outfmt 0 rows of `hits` (`PairwiseRows::hits`, the Seq-aligns' identities
 /// `seqalign_identities` by HSP) as an indexed map on `pool` (item 2), under `-html` with each
 /// row's masks added to `html_masks` in the same order.
 #[cfg(all(
@@ -360,25 +368,9 @@ pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],
     seqalign_identities: Option<&[u32]>,
     rows: &PairwiseRows<'_>,
-    mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+    html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
-    let mut window = Vec::new();
-    let mut row_masks = crate::report::query_anchored::HspMasks::default();
-    hits.iter()
-        .enumerate()
-        .map(|(index, hsp)| {
-            let hit = rows.hit(
-                hsp,
-                seqalign_identities.map(|identities| identities[index]),
-                &mut window,
-                &mut row_masks,
-            );
-            if let Some(table) = html_masks.as_deref_mut() {
-                table.push(row_masks.copy_rows());
-            }
-            hit
-        })
-        .collect()
+    rows.hits(hits, seqalign_identities, html_masks)
 }
 
 /// Where the subjects of `rows` (formatted into `buffer`, one line each) have their first row,

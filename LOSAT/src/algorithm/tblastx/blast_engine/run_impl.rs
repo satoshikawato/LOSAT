@@ -2895,7 +2895,7 @@ fn write_tblastx_outputs(
                 &output_formats,
                 &query_code,
                 &db_code,
-            )
+            )?
         } else {
             report_counts(
                 matrix,
@@ -2905,7 +2905,7 @@ fn write_tblastx_outputs(
                 &output_formats,
                 &query_code,
                 &db_code,
-            )
+            )?
         };
     // The tabular rows print record coordinates (`report::shift_to_records`); the outfmt 0
     // rows above were read from the searched letters first.
@@ -3720,13 +3720,17 @@ fn report_counts<S: TbxScore>(
     output_formats: &[report::TblastxOutputFormat],
     query_code: &GeneticCode,
     db_code: &GeneticCode,
-) -> (
+) -> Result<(
     Vec<(u32, u32)>,
     Option<Vec<u32>>,
     Option<Vec<crate::report::pairwise::PairwiseHit>>,
     // Under `-html`, the rows' masks of those rows (`HtmlRowMasks`, the spans of outfmt 0).
     Option<Vec<crate::report::query_anchored::HspMasks>>,
-) {
+)> {
+    // No NCBI counterpart: a library call's caller can ask to stop while the rows are made.
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
+    let look_rows = crate::utils::stop::LOOK_ROWS * run.x_pool.map_or(1, |pool| pool.threads());
     // The BLAST archive (outfmt 11) writes the same Seq-aligns.
     let seqalign = output_formats.iter().any(|format| {
         matches!(
@@ -3746,14 +3750,16 @@ fn report_counts<S: TbxScore>(
                 db_code,
                 sc,
             ),
-            None => report::engine_counts(
-                hits,
-                run.queries,
-                run.subject_letters,
-                query_code,
-                db_code,
-                sc,
-            ),
+            None => stop.parts(hits, look_rows, |_, hits| {
+                report::engine_counts(
+                    hits,
+                    run.queries,
+                    run.subject_letters,
+                    query_code,
+                    db_code,
+                    sc,
+                )
+            }),
         }
     } else {
         Vec::new()
@@ -3805,14 +3811,21 @@ fn report_counts<S: TbxScore>(
                 db_code,
                 sc,
             ),
-            None => report::set_displayed_identities(
-                hits,
-                run.queries,
-                run.subject_letters,
-                query_code,
-                db_code,
-                sc,
-            ),
+            None => {
+                for hits in hits.chunks_mut(look_rows) {
+                    if stop.asked() {
+                        break;
+                    }
+                    report::set_displayed_identities(
+                        hits,
+                        run.queries,
+                        run.subject_letters,
+                        query_code,
+                        db_code,
+                        sc,
+                    );
+                }
+            }
         }
         if finds {
             report::set_found_identities(
@@ -3833,45 +3846,37 @@ fn report_counts<S: TbxScore>(
     let up_front = rows_up_front(outputs, run, output_formats);
     // Under `-html` the rows' masks of those rows (`HtmlRowMasks`).
     let mut pairwise_masks = (up_front && run.args.html_links.is_some()).then(Vec::new);
-    let mut pairwise = up_front
-        // EXPERIMENT (LOSAT_X_TBXRPTPAR): the rows as an indexed map on the pool.
-        .then(|| match run.x_pool {
-            Some(pool) => crate::algorithm::tblastx::x_rpt_par::pairwise_hits(
-                pool,
-                hits,
-                seqalign_identities.as_deref(),
-                &report::PairwiseRows::new(
-                    run.queries,
-                    run.subjects,
-                    run.subject_letters,
-                    found_ids(run),
-                    run.query_stats,
-                    query_code,
-                    db_code,
-                    &run.ranges.input.placements,
-                    run.query_lengths,
-                    (run.ranges.subject_placements, &run.subject_kept),
-                    || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
+    let mut pairwise = up_front.then(|| {
+        let rows = report::PairwiseRows::new(
+            run.queries,
+            run.subjects,
+            run.subject_letters,
+            found_ids(run),
+            run.query_stats,
+            query_code,
+            db_code,
+            &run.ranges.input.placements,
+            run.query_lengths,
+            (run.ranges.subject_placements, &run.subject_kept),
+            || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
+        );
+        stop.parts(hits, look_rows, |from, hits| {
+            #[cfg(test)]
+            stop.note("rows");
+            let identities = seqalign_identities
+                .as_deref()
+                .map(|identities| &identities[from..from + hits.len()]);
+            let masks = pairwise_masks.as_mut();
+            match run.x_pool {
+                // EXPERIMENT (LOSAT_X_TBXRPTPAR): the rows as an indexed map on the pool.
+                Some(pool) => crate::algorithm::tblastx::x_rpt_par::pairwise_hits(
+                    pool, hits, identities, &rows, masks,
                 ),
-                pairwise_masks.as_mut(),
-            ),
-            None => report::pairwise_hits(
-                hits,
-                seqalign_identities.as_deref(),
-                run.queries,
-                run.subjects,
-                run.subject_letters,
-                found_ids(run),
-                run.query_stats,
-                query_code,
-                db_code,
-                &run.ranges.input.placements,
-                run.query_lengths,
-                (run.ranges.subject_placements, &run.subject_kept),
-                || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
-                pairwise_masks.as_mut(),
-            ),
-        });
+                None => rows.hits(hits, identities, masks),
+            }
+        })
+    });
+    stop.check()?;
     // The caller's hit records of such a sequence are the tables' columns: its rows read the
     // query's letters at the record coordinates (`report::PairwiseRows::hit`, one producer,
     // review rvM70 L1) and its id and length are the query's (`FormatObserver::found_subjects`,
@@ -3892,7 +3897,7 @@ fn report_counts<S: TbxScore>(
             report::set_row_positives(rows, sc.matrix());
         }
     }
-    (engine_counts, seqalign_identities, pairwise, pairwise_masks)
+    Ok((engine_counts, seqalign_identities, pairwise, pairwise_masks))
 }
 
 /// The subject ID of the tabular formats of the subject record `subject`, `None` where
@@ -5933,6 +5938,7 @@ fn run_batch_loop(
                                     (pairwise, start, batch_read.prefetch_fails),
                                     identities,
                                 );
+                                crate::utils::stop::check()?;
                                 let shown: Vec<&TblastxHsp> = match rows {
                                     SubjectFetch::Every => ordered[from..to]
                                         .iter()
@@ -6710,6 +6716,8 @@ impl BatchReports<'_> {
         done: SearchedBatches,
         warnings: &[Posts],
     ) -> Result<()> {
+        // A stopped library call writes nothing more, whatever error its stop has become.
+        crate::utils::stop::check()?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389 (quoted
         // at `blast_xml::matrix::XmlMatrixFailure`)
         // With a matrix name that NCBI's XML does not know, the batches before a failing batch
@@ -6753,6 +6761,8 @@ impl BatchReports<'_> {
         done: SearchedBatches,
         warnings: &[Posts],
     ) -> Result<()> {
+        // As `write_before_failed_batch`.
+        crate::utils::stop::check()?;
         if self.queries_written.get() > 0 || done.searched.is_empty() {
             return Ok(());
         }

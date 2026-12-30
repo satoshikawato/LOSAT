@@ -1268,6 +1268,8 @@ impl ReportedSubjects {
                 &|holder| shared::holder_lines(&database.db, holder),
             ),
         );
+        // A stopped library call's walk is not whole (`HitLoads`).
+        crate::utils::stop::check()?;
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
         // Seq-align id alone.
@@ -1356,7 +1358,12 @@ impl ReportedSubjects {
                 |ordinal| run_read(ordinal as usize),
             );
         }
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         for (&oid, title) in &listed {
+            stop.check()?;
+            #[cfg(test)]
+            stop.note("reported subjects");
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();
             // Whether a report reads the subject: the checks of the reports' reads are its alone;

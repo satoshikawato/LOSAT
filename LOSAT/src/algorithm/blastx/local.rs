@@ -1382,6 +1382,8 @@ fn write_run(
                     |q_idx| queries[q_idx].bioseq_length(),
                 )
             });
+            let signal = crate::utils::stop::current();
+            let stop = crate::utils::stop::Stop::of(&signal);
             for mut hit in hits.into_iter().flatten() {
                 let q_idx = hit.hit.q_idx as usize;
                 hit.hit.q_idx = u32::try_from(queries_before + q_idx)?;
@@ -1391,6 +1393,9 @@ fn write_run(
                     let place = match subject_places.entry(ordinal) {
                         std::collections::hash_map::Entry::Occupied(place) => *place.get(),
                         std::collections::hash_map::Entry::Vacant(place) => {
+                            stop.check()?;
+                            #[cfg(test)]
+                            stop.note("library subjects");
                             run_subjects.push(library_subject(
                                 run.database.x_seqdb(),
                                 reported.stored_titles()[rank].as_ref(),

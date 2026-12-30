@@ -7932,8 +7932,13 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
     ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         (0..self.listed.ordinals.len())
             .map(|rank| {
+                stop.check()?;
+                #[cfg(test)]
+                stop.note("library subjects");
                 shared::library_subject(
                     &database.db,
                     self.title(rank),

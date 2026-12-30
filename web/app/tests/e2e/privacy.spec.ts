@@ -11,7 +11,8 @@
 //    on the request of the service worker's script (Service-Worker, and a Referer of the site or of the script), on that
 //    file alone; and If-None-Match or If-Modified-Since, with which a browser asks whether a file that it has has changed,
 //    on any file, with exactly the ETag or date that the site gave that file. It does not depend on how a leak would be
-//    written.
+//    written. Left out is what Microsoft Edge itself asks, whatever the page is: its own tunnels at the proxy (network-log.ts,
+//    BROWSERS_OWN) and the parts of its `edge:` pages in the events.
 // 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
 //    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in the texts of a page that Google's tag
 //    reads: document.title, the address, history, a link's address, text, file name, id and classes, and a form's name, id,

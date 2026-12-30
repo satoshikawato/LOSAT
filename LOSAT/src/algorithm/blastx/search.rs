@@ -8,8 +8,10 @@ use super::{
     preliminary::{purge_endpoints, sort_by_score, ungapped, PreliminaryHsp},
     query_setup::{unit_ranges, PreparedQueryBatch},
     reader_batch::{prepare_reader_batch, UnitPrep},
+    results::Hsp,
     seed::{BxLookup, Diagonals},
     split::{self, split_queries, split_sizes, QueryChunk},
+    statistics::{SubjectStatistics, UngappedBuffers},
     subjects::Subjects,
 };
 use crate::utils::stop::{Stop, Stopped};
@@ -50,7 +52,7 @@ pub(crate) trait PreliminarySink {
         Ok(())
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1450-1458
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:541-555
     fn preliminary_purge(
         &mut self,
         _oid: usize,
@@ -59,22 +61,9 @@ pub(crate) trait PreliminarySink {
     ) -> Result<()> {
         Ok(())
     }
-    fn subject_start(
-        &mut self,
-        _oid: usize,
-        _batch: &PreparedQueryBatch,
-        _params: &[ContextParameters],
-        _prepared_link: Option<crate::core::link_hsps::LinkCutoffs>,
-    ) -> Result<()> {
-        Ok(())
-    }
-    fn subject(
-        &mut self,
-        _oid: usize,
-        _hsps: &[PreliminaryHsp],
-        _batch: &PreparedQueryBatch,
-        _params: &[ContextParameters],
-    ) -> Result<()> {
+    /// The HSPs of subject `oid` for the HSP stream (`statistics::SubjectStatistics::finish`),
+    /// called in the order of the subjects; a subject without any may be left out.
+    fn subject(&mut self, _oid: usize, _hsps: Vec<Hsp>) -> Result<()> {
         Ok(())
     }
     fn chunk_end(&mut self, _chunk: &QueryChunk, _is_split: bool) -> Result<()> {
@@ -189,9 +178,11 @@ fn x_search_core(
     let longest_subject = subjects.longest_length();
     let numbers = subjects.numbers()?;
     let (db_length, db_count) = (numbers.total, numbers.count);
-    // No NCBI counterpart: decides whether candidate HSPs are copied for the containment callback;
-    // it does not change any value NCBI computes.
-    let x_containment = sink.x_wants_containment();
+    // The statistics' blocks (the Gumbel block's length: `SubjectNumbers::gumbel_total`), and
+    // whether the HSPs before them are copied for the sink's callbacks (no NCBI counterpart: it
+    // changes no value NCBI computes).
+    let statistics =
+        &SubjectStatistics::new(options, numbers.gumbel_total, sink.x_wants_containment());
     use super::x_timing::Batch as XBatch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:138-150
     // NCBI's query splitter reads its sizes (`SBlastSetupData`, `CQuerySplitter`) before the
@@ -423,7 +414,7 @@ fn x_search_core(
                                 options,
                                 &spaces,
                                 numbers,
-                                x_containment,
+                                statistics,
                                 x_cap.map(|(_, per_task)| (per_task, &x_spare)),
                                 x_parts,
                                 pool.stop(),
@@ -436,25 +427,11 @@ fn x_search_core(
                 // the same order as the serial chunk loop below.
                 for (chunk, computed) in wave_chunks.iter().zip(computed) {
                     sink.chunk_start(chunk)?;
-                    let Some((params, results)) = computed? else {
+                    let Some(results) = computed? else {
                         continue;
                     };
-                    let batch = &chunk.prepared;
-                    let mut kept = results.into_iter().peekable();
-                    for oid in 0..subjects.len() {
-                        let computed = match kept.next_if(|(kept_oid, _)| *kept_oid == oid) {
-                            Some((_, computed)) => computed,
-                            None => SubjectComputation::empty(),
-                        };
-                        sink.subject_start(oid, batch, &params, computed.prepared_link)?;
-                        for (h, contained) in &computed.containment {
-                            sink.containment(h, *contained);
-                        }
-                        let SubjectComputation { raw, purged, .. } = computed;
-                        if options.gapped && !raw.is_empty() {
-                            sink.preliminary_purge(oid, &raw, &purged)?;
-                        }
-                        sink.subject(oid, &purged, batch, &params)?;
+                    for (oid, computed) in results {
+                        computed.hand_to(oid, options, sink)?;
                     }
                     sink.chunk_end(chunk, is_split)?;
                 }
@@ -513,7 +490,7 @@ fn x_search_core(
                     options,
                     pool.threads() - 1,
                     x_bx_mem::diag_keep(),
-                    x_containment,
+                    statistics,
                     x_bx_mem::in_capped_batch(pool),
                     is_split,
                     pool.stop(),
@@ -655,7 +632,7 @@ fn x_search_core(
                     &mut *diagonals,
                     helper_tables,
                     xdrop,
-                    x_containment,
+                    statistics,
                     x_bx_mem::in_capped_batch(pool) || x_whole.is_some(),
                     pool.stop(),
                     sink,
@@ -686,7 +663,7 @@ fn x_search_core(
                 #[cfg(feature = "parallel")]
                 &mut worker_diagonals,
                 xdrop,
-                x_containment,
+                statistics,
                 pool,
                 x_waves,
                 wave_size,
@@ -732,7 +709,7 @@ fn x_subject_waves(
     diagonals: &mut Diagonals,
     #[cfg(feature = "parallel")] worker_diagonals: &mut [Diagonals],
     xdrop: i32,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
     pool: &crate::utils::threading::SearchPool<'_>,
     x_waves: usize,
     wave_size: usize,
@@ -788,7 +765,7 @@ fn x_subject_waves(
                                                 scratch,
                                                 xdrop,
                                                 oid,
-                                                x_containment,
+                                                statistics,
                                                 pool.stop(),
                                             )
                                         })
@@ -829,23 +806,13 @@ fn x_subject_waves(
                     &mut *diagonals,
                     xdrop,
                     oid,
-                    x_containment,
+                    statistics,
                     pool.stop(),
                 );
                 super::x_timing::batch(XBatch::ScanInline, x_t);
                 computed?
             };
-            sink.subject_start(oid, batch, params, computed.prepared_link)?;
-            for (h, contained) in &computed.containment {
-                sink.containment(h, *contained);
-            }
-            let SubjectComputation { raw, purged, .. } = computed;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-899
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
-            if options.gapped && !raw.is_empty() {
-                sink.preliminary_purge(oid, &raw, &purged)?;
-            }
-            sink.subject(oid, &purged, batch, params)?;
+            computed.hand_to(oid, options, sink)?;
         }
         super::x_timing::batch(XBatch::Replay, x_t_replay);
     }
@@ -873,11 +840,11 @@ fn x_compute_chunk(
     options: &ResolvedOptions,
     fixed_spaces: &[i64],
     numbers: super::parameters::SubjectNumbers,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
     x_par: Option<(usize, &x_bx_mem::XGappedSpare)>,
     x_parts: usize,
     stop: Stop<'_>,
-) -> Result<Option<(Vec<ContextParameters>, Vec<(usize, SubjectComputation)>)>> {
+) -> Result<Option<Vec<(usize, SubjectComputation)>>> {
     // Before the lookup table's build.
     stop.check()?;
     let batch = &chunk.prepared;
@@ -890,24 +857,15 @@ fn x_compute_chunk(
     if let Some(per_task) = x_par {
         let xdrop = subject_parameters(batch, &mut params, options, numbers, Some(fixed_spaces))?;
         let results = x_bx_mem::chunk_subjects_on_pool(
-            per_task,
-            subjects,
-            batch,
-            &params,
-            options,
-            &lookup,
-            xdrop,
-            x_containment,
-            stop,
+            per_task, subjects, batch, &params, options, &lookup, xdrop, statistics, stop,
         )?;
-        return Ok(Some((params, results)));
+        return Ok(Some(results));
     }
     let mut diagonals = Diagonals::new(last.offset + last.length, options.window_size)?;
     let xdrop = subject_parameters(batch, &mut params, options, numbers, Some(fixed_spaces))?;
     // Only the subjects with something for the sink are kept, by oid: the chunks of a wave are
     // all in memory at once, and a database holds hundreds of thousands of subjects, most
-    // without a hit. The sink gets the others as empty computations (`SubjectComputation::
-    // empty`), so it sees the same calls as from the serial chunk loop.
+    // without a hit; the sink has nothing to do for the others.
     let mut results = Vec::new();
     // The blocks of the chunk's pass.
     let mut x_pass = subjects.x_pass();
@@ -921,25 +879,30 @@ fn x_compute_chunk(
             &mut diagonals,
             xdrop,
             oid,
-            x_containment,
+            statistics,
             stop,
         )?;
         if !computed.is_empty() {
             results.push((oid, computed));
         }
     }
-    Ok(Some((params, results)))
+    Ok(Some(results))
 }
 
 // `-db_soft_mask` and `-db_hard_mask` (series NP, M4b): the search of a masked database sequence.
 #[path = "search_db_masked.rs"]
 mod db_masked;
 
+/// What the search of one subject gives: the HSPs for the HSP stream (`hsps`), and for a sink that
+/// reads them (`PreliminarySink::x_wants_containment`) the HSPs before the purge of the ones with
+/// common endpoints (`raw`), those after it (`purged`) and the containment tests. Between
+/// `compute_subject_scored` and `finish_computation`, `purged` holds the HSPs and `hsps` nothing.
 struct SubjectComputation {
     raw: Vec<PreliminaryHsp>,
     purged: Vec<PreliminaryHsp>,
     containment: Vec<(PreliminaryHsp, bool)>,
     prepared_link: Option<crate::core::link_hsps::LinkCutoffs>,
+    hsps: Vec<Hsp>,
 }
 
 /// A piece of a database sequence that a search with `-db_soft_mask` or `-db_hard_mask` scans in
@@ -951,27 +914,69 @@ struct SubjectPiece<'a> {
     ranges: Option<&'a [(i32, i32)]>,
 }
 
-#[cfg(feature = "parallel")]
 impl SubjectComputation {
-    /// A subject without anything for the sink (the chunks searched side by side keep only the
-    /// others).
-    fn empty() -> Self {
-        Self {
-            raw: Vec::new(),
-            purged: Vec::new(),
-            containment: Vec::new(),
-            prepared_link: None,
-        }
+    /// Whether the sink has nothing to do for this subject.
+    #[cfg(feature = "parallel")]
+    fn is_empty(&self) -> bool {
+        self.raw.is_empty() && self.containment.is_empty() && self.hsps.is_empty()
     }
 
-    /// Whether the sink would get nothing from this subject but its oid.
-    fn is_empty(&self) -> bool {
-        self.raw.is_empty()
-            && self.purged.is_empty()
-            && self.containment.is_empty()
-            && self.prepared_link.is_none()
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:541-555
+    /// Hands subject `oid` to the sink: the calls of the search's loops for each subject, which
+    /// make them in the order of the subjects.
+    fn hand_to(
+        self,
+        oid: usize,
+        options: &ResolvedOptions,
+        sink: &mut impl PreliminarySink,
+    ) -> Result<()> {
+        for (h, contained) in &self.containment {
+            sink.containment(h, *contained);
+        }
+        if options.gapped && !self.raw.is_empty() {
+            sink.preliminary_purge(oid, &self.raw, &self.purged)?;
+        }
+        if self.hsps.is_empty() {
+            return Ok(());
+        }
+        sink.subject(oid, self.hsps)
     }
 }
+
+/// The steps of a searched subject's HSPs up to the HSP stream
+/// (`statistics::SubjectStatistics::finish`), with the parameters the subject was searched with.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn finish_computation(
+    mut computed: SubjectComputation,
+    subjects: Subjects<'_>,
+    batch: &PreparedQueryBatch,
+    params: &[ContextParameters],
+    options: &ResolvedOptions,
+    oid: usize,
+    statistics: &SubjectStatistics,
+    kept: &mut Option<Box<UngappedBuffers>>,
+) -> Result<SubjectComputation> {
+    if !computed.purged.is_empty() {
+        let hsps = if statistics.observed {
+            computed.purged.clone()
+        } else {
+            std::mem::take(&mut computed.purged)
+        };
+        computed.hsps = statistics.finish(
+            hsps,
+            batch,
+            params,
+            options,
+            subjects.length(oid) as i32,
+            computed.prepared_link,
+            || subjects.encoded(oid),
+            kept,
+        )?;
+    }
+    Ok(computed)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-179
 // Only independent seed/extension state belongs to workers. Existing LOSAT
 // utils::threading owns pool lifetime; all sink state is replayed by input OID.
@@ -1052,7 +1057,7 @@ fn compute_subject_any(
     diagonals: &mut Diagonals,
     xdrop: i32,
     oid: usize,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
     stop: Stop<'_>,
 ) -> Result<SubjectComputation> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413, 1579-1587
@@ -1070,10 +1075,10 @@ fn compute_subject_any(
             diagonals,
             xdrop,
             oid,
-            x_containment,
+            statistics,
         );
     }
-    compute_subject_scored(
+    let computed = compute_subject_scored(
         subjects,
         batch,
         params,
@@ -1082,7 +1087,11 @@ fn compute_subject_any(
         diagonals,
         xdrop,
         oid,
-        x_containment,
+        statistics.observed,
+    )?;
+    let kept = &mut diagonals.x_ungapped;
+    finish_computation(
+        computed, subjects, batch, params, options, oid, statistics, kept,
     )
 }
 
@@ -1150,8 +1159,8 @@ fn compute_subject_scored(
 /// [`compute_subject_scored`] with the subject's own parameters where NCBI computes the
 /// statistics of each subject (`parameters::subject_update`, with the whole query's options'
 /// spaces `option_spaces`): a subject with residues, the one NCBI searches (blast_engine.c:1428-
-/// 1432); an empty one keeps the chunk's. The sink computes them again for the e-values of the
-/// subject's HSPs (`Runtime::subject`). Apart from the default path.
+/// 1432), and the e-values of its HSPs read them; an empty one keeps the chunk's. Apart from the
+/// default path.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -1165,7 +1174,7 @@ fn compute_own_subject(
     diagonals: &mut Diagonals,
     xdrop: i32,
     oid: usize,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
 ) -> Result<SubjectComputation> {
     let length = subjects.length(oid);
     let own = if length > 0 {
@@ -1190,7 +1199,7 @@ fn compute_own_subject(
         diagonals,
         xdrop,
         oid,
-        x_containment,
+        statistics.observed,
     )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1448-1455 (cited at
     // `compute_subject_with`): a reader batch searched in units (`reader_batch.rs`) links with
@@ -1212,7 +1221,10 @@ fn compute_own_subject(
             ));
         }
     }
-    Ok(computed)
+    let kept = &mut diagonals.x_ungapped;
+    finish_computation(
+        computed, subjects, batch, params, options, oid, statistics, kept,
+    )
 }
 
 /// The body of [`compute_subject`] with the matrix of `scoring`: BLOSUM62's stages are today's
@@ -1264,11 +1276,12 @@ fn compute_subject_with<S: super::seed::BxScoring>(
             purged: Vec::new(),
             containment,
             prepared_link: None,
+            hsps: Vec::new(),
         });
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1451-1455
-    // Worker-local cutoff preparation precedes WordFinder as in NCBI; only
-    // adoption/observer notification is replayed on the serial OID collector.
+    // The cutoffs are made before the word finder runs, as in NCBI, by the thread that searches the
+    // subject; `finish_computation` links with them.
     // `db_length` is `BlastSeqSrcGetTotLen` (blast_engine.c:1407), not the statistics' total:
     // `Subjects::total_length`.
     // With the statistics of each subject, `compute_own_subject` makes them again for a reader
@@ -1321,6 +1334,7 @@ fn compute_subject_with<S: super::seed::BxScoring>(
         purged,
         containment,
         prepared_link,
+        hsps: Vec::new(),
     })
 }
 
@@ -1424,7 +1438,7 @@ fn hits_of_initial<S: super::seed::BxScoring>(
     x_containment: bool,
     containment: &mut Vec<(PreliminaryHsp, bool)>,
 ) -> Result<Option<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)>> {
-    let raw = if options.gapped {
+    let mut raw = if options.gapped {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3916-3921
         let mut observe = |h: &super::preliminary::PreliminaryHsp, contained: bool| {
             // No NCBI counterpart: the copy is skipped when nothing reads it; it does not
@@ -1467,7 +1481,12 @@ fn hits_of_initial<S: super::seed::BxScoring>(
         ungapped(batch, initial)
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:552-563
-    let mut purged = raw.clone();
+    // The list before the purge is kept only for a sink that reads it.
+    let mut purged = if x_containment {
+        raw.clone()
+    } else {
+        std::mem::take(&mut raw)
+    };
     if options.gapped {
         purge_endpoints(&mut purged);
     } else {
@@ -1540,3 +1559,7 @@ fn worker_probe(event: &str, oid: usize) {
         )
     });
 }
+
+#[cfg(test)]
+#[path = "search_sink_tests.rs"]
+mod sink_tests;

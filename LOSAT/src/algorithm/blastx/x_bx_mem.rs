@@ -183,7 +183,7 @@
 //! preparation that fails is dropped, and the search prepares again and meets the error where it
 //! met it before). Only which thread computes what, and when, changes.
 
-use super::{compute_subject_any, SubjectComputation};
+use super::{compute_subject_any, SubjectComputation, SubjectStatistics};
 use crate::algorithm::blastx::{
     args::ResolvedOptions,
     parameters::ContextParameters,
@@ -717,13 +717,15 @@ impl XDiagSlot {
 }
 
 // No NCBI counterpart: buffer reuse only. A table left while a panic unwinds (written for a
-// subject whose `finish_subject` did not run) is dropped, not kept.
+// subject whose `Diagonals::finish_subject` did not run) is dropped, not kept.
 impl Drop for XDiagSlot {
     fn drop(&mut self) {
         if let Some(mut table) = self.table.take() {
             // The gapped stage's scratch ends with the unit's preliminary search, as NCBI's
-            // `BlastGapAlignStruct` does: the thread does not hold it through the traceback.
+            // `BlastGapAlignStruct` does: the thread does not hold it through the traceback. So do
+            // the lists of the ungapped search.
             table.x_gapped = None;
+            table.x_ungapped = None;
             if !std::thread::panicking() {
                 let _ = X_DIAG.try_with(|kept| *kept.borrow_mut() = Some(table));
             }
@@ -774,7 +776,7 @@ pub(super) fn chunk_subjects_on_pool(
     options: &ResolvedOptions,
     lookup: &BxLookup,
     xdrop: i32,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
     stop: Stop<'_>,
 ) -> Result<Vec<(usize, SubjectComputation)>> {
     use rayon::prelude::*;
@@ -804,16 +806,7 @@ pub(super) fn chunk_subjects_on_pool(
             let mut kept = Vec::new();
             for oid in first..end {
                 let computed = compute_subject_any(
-                    subjects,
-                    batch,
-                    params,
-                    options,
-                    lookup,
-                    table,
-                    xdrop,
-                    oid,
-                    x_containment,
-                    stop,
+                    subjects, batch, params, options, lookup, table, xdrop, oid, statistics, stop,
                 )?;
                 if !computed.is_empty() {
                     kept.push((oid, computed));

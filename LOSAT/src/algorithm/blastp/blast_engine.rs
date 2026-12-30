@@ -2,6 +2,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c
 
+use crate::blastinput::coded_subjects::{CodedLetters, CodedOnce, FastaSubjects};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::{bail, Context, Result};
 #[cfg(all(
@@ -46,6 +47,7 @@ use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::row_letters::RowSide;
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::{
     write_blastp_pairwise_report, BlastpPairwiseReport, OutputConfig, OutputFormat, PairwiseConfig,
     PairwiseHit, ReportContext,
@@ -107,8 +109,8 @@ mod x_hits_flat;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 mod x_subject_runs;
-// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects' tabular IDs and titles of the block search made
-// once for all blocks (held by `x_query_blocks::XBlockSubjects`).
+// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects' tabular IDs of the block search made once for all
+// blocks (held by `x_query_blocks::XBlockSubjects`).
 pub(super) mod x_subject_meta;
 // `-comp_based_stats 0`: NCBI's ordinary traceback in place of the composition-based redo; the
 // choice of the final hit lists where the redo does not make them (`NonRedoTraceback`); the steps
@@ -649,55 +651,6 @@ impl HardTable for BlastpSubjectScratch {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-struct BlastpPreparedSubject {
-    encoded: EncodedProtein,
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-//
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1659-1668
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-fn prepare_blastp_subjects_preserving_order(
-    subject_records: &[FastaRecord],
-    requested_threads: usize,
-    effective_threads: usize,
-    blastp_parallel_pool: &crate::utils::threading::SearchPool<'_>,
-) -> Result<Vec<BlastpPreparedSubject>> {
-    let prepare_subject = |record: &FastaRecord| BlastpPreparedSubject {
-        encoded: encode_protein_sequence(record.seq()),
-    };
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-    if blastp_should_parallelize_subject_prep(subject_records, requested_threads, effective_threads)
-    {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1688
-        let pool = blastp_parallel_pool;
-        return Ok(pool.install(|| subject_records.par_iter().map(prepare_subject).collect()));
-    }
-
-    Ok(subject_records.iter().map(prepare_subject).collect())
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-#[cfg(any(
-    not(feature = "parallel"),
-    all(target_arch = "wasm32", not(feature = "wasm-threads"))
-))]
-fn prepare_blastp_subjects_preserving_order(
-    subject_records: &[FastaRecord],
-    _num_threads: usize,
-) -> Result<Vec<BlastpPreparedSubject>> {
-    let prepare_subject = |record: &FastaRecord| BlastpPreparedSubject {
-        encoded: encode_protein_sequence(record.seq()),
-    };
-
-    Ok(subject_records.iter().map(prepare_subject).collect())
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3698-3699
 const BLASTP_RESTRICTED_MULT: f64 = 0.68;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:672-676
@@ -869,25 +822,6 @@ fn blastp_should_parallelize_stage(
     let parallel = effective_threads > 1 && worker_jobs > 1;
     crate::utils::threading::report_stage("blastp", stage, worker_jobs, parallel);
     parallel
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-fn blastp_should_parallelize_subject_prep(
-    subject_records: &[FastaRecord],
-    requested_threads: usize,
-    effective_threads: usize,
-) -> bool {
-    blastp_should_parallelize_stage(
-        "subject-prep",
-        requested_threads,
-        effective_threads,
-        subject_records.len(),
-        subject_records.len(),
-    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:152-172
@@ -3655,6 +3589,8 @@ enum ShownLetters<'a> {
     /// `-query_loc` record), which the reports show and compare as they are
     /// (`report::row_letters::QueryCase::Bioseq`).
     Bioseq(&'a [u8]),
+    /// A `-subject` record's letters, as the set holds them.
+    Coded(CodedLetters<'a>),
 }
 
 impl<'a> ShownLetters<'a> {
@@ -3676,6 +3612,7 @@ impl<'a> ShownLetters<'a> {
             Self::Ascii(letters) => Self::Ascii(range(letters)),
             Self::Stored(residues) => Self::Stored(range(residues)),
             Self::Bioseq(letters) => Self::Bioseq(range(letters)),
+            Self::Coded(letters) => Self::Coded(letters.within(start, end)),
         }
     }
 
@@ -3687,6 +3624,7 @@ impl<'a> ShownLetters<'a> {
                 letters.contains(&b'O') || letters.contains(&b'o')
             }
             Self::Stored(residues) => residues.contains(&STORED_O),
+            Self::Coded(letters) => letters.has_o(),
         }
     }
 
@@ -3708,6 +3646,7 @@ impl<'a> ShownLetters<'a> {
                 residues.contains(&STORED_GAP) || residues.contains(&STORED_O)
             }
             Self::Bioseq(_) => true,
+            Self::Coded(letters) => letters.has_o() || letters.has_gap(),
         }
     }
 
@@ -3718,6 +3657,7 @@ impl<'a> ShownLetters<'a> {
             Self::Stored(residues) => residues
                 .get(index)
                 .map(|&residue| ncbistdaa_to_ascii(residue) as u8),
+            Self::Coded(letters) => letters.get(index),
         }
     }
 
@@ -3736,7 +3676,9 @@ impl<'a> ShownLetters<'a> {
     fn case(self) -> crate::report::row_letters::QueryCase {
         match self {
             Self::Bioseq(_) => crate::report::row_letters::QueryCase::Bioseq,
-            Self::Ascii(_) | Self::Stored(_) => crate::report::row_letters::QueryCase::Masked,
+            Self::Ascii(_) | Self::Stored(_) | Self::Coded(_) => {
+                crate::report::row_letters::QueryCase::Masked
+            }
         }
     }
 }
@@ -3832,8 +3774,9 @@ impl<'a> ShownQueries<'a> {
 /// The subjects whose letters and titles the reports read, by subject index.
 #[derive(Clone, Copy)]
 enum ShownSubjects<'a> {
-    /// The records of a subject set, or of a database's listed subjects
-    /// (`database::ListedTitles::records`).
+    /// The subjects of a subject set.
+    Set(FastaSubjects<'a>),
+    /// The records of a database's listed subjects (`database::ListedTitles::records`).
     Records(&'a [FastaRecord]),
     /// EXPERIMENT (LOSAT_X_BPLISTEDLEAN): a database's listed subjects, by rank: their stored
     /// residues (`database::ListedSubjects::encoded`) and the titles of the reported ones
@@ -3848,6 +3791,7 @@ impl<'a> ShownSubjects<'a> {
     /// The letters of the subject `s_idx`.
     fn letters(self, s_idx: usize) -> Option<ShownLetters<'a>> {
         match self {
+            Self::Set(subjects) => subjects.letters(s_idx).map(ShownLetters::Coded),
             Self::Records(records) => records
                 .get(s_idx)
                 .map(|record| ShownLetters::Ascii(record.seq())),
@@ -3862,8 +3806,18 @@ impl<'a> ShownSubjects<'a> {
     /// The title of the subject `s_idx`.
     fn title(self, s_idx: usize) -> Option<&'a [u8]> {
         match self {
+            Self::Set(subjects) => (subjects.records().get(s_idx)).map(|record| &record.title[..]),
             Self::Records(records) => records.get(s_idx).map(|record| &record.title[..]),
             Self::Listed { titles, .. } => titles.get(s_idx).map(|title| &title[..]),
+        }
+    }
+
+    /// The records of the subjects; none for listed subjects without them.
+    fn records(self) -> &'a [FastaRecord] {
+        match self {
+            Self::Set(subjects) => subjects.records(),
+            Self::Records(records) => records,
+            Self::Listed { .. } => &[],
         }
     }
 }
@@ -5185,10 +5139,7 @@ pub fn run(
         None => None,
     };
     let subjects = match args.db {
-        Some(_) => SubjectSet {
-            records: std::borrow::Cow::Owned(Vec::new()),
-            placements: seq_range::Placements::default(),
-        },
+        Some(_) => SubjectSet::none(),
         None => match read_cli_subjects(
             &args,
             &settings,
@@ -5350,7 +5301,7 @@ fn read_cli_subjects(
     files: crate::api::input::RecordFiles,
 ) -> Result<SubjectSet<'static>> {
     use crate::blastinput::app;
-    use crate::blastinput::fasta_reader::{read_subjects, FastaInputSource, ReaderConfig};
+    use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
     use crate::blastinput::input_files;
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2553-2562
     // The handler of the database arguments reads the subjects (an empty subject set
@@ -5376,7 +5327,7 @@ fn read_cli_subjects(
     // The subjects of blastp are read as proteins (`IsProtein()`). NCBI reads the records
     // one at a time, writes each one's messages as it reads it, and checks each one's range
     // after reading it: a range that starts past the end of a record stops the reading
-    // there (`read_subjects`). Records without residues (and intervals without letters) are
+    // there (`read_subjects_held`). Records without residues (and intervals without letters) are
     // read without a message and reported when the formatter sets up the subjects
     // (`make_formatter`).
     let mut subject_source = FastaInputSource::from_file(
@@ -5386,36 +5337,29 @@ fn read_cli_subjects(
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());
-    // Diagnostic (LOSAT_TIMING): the subject FASTA for the common line (utils/xtiming.rs). No NCBI
-    // counterpart.
+    // Diagnostic (LOSAT_TIMING): the subject FASTA, read and coded, for the common line
+    // (utils/xtiming.rs). No NCBI counterpart.
     let t_read_fasta = crate::utils::xtiming::clock();
-    let mut read_subject_records = read_subjects(
+    let (records, coded, placements) = crate::blastinput::coded_subjects::read_coded_subjects(
         &mut subject_source,
         subject_range.as_ref(),
+        args.lcase_masking,
+        files.keeps_deflines(),
         &mut |message: &[u8]| std::io::Write::write_all(&mut *diagnostics, message),
     )?;
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
     drop(subject_source);
-    if args.lcase_masking && subject_range.is_some() {
-        x_soft_subject::x_keep_whole_letters(&mut read_subject_records);
-    }
-    let subjects = match seq_range::cut_subjects(&read_subject_records, subject_range.as_ref())? {
-        Some((cut, placements)) => SubjectSet {
-            records: std::borrow::Cow::Owned(cut),
-            placements,
-        },
-        None => SubjectSet {
-            records: std::borrow::Cow::Owned(read_subject_records),
-            placements: seq_range::Placements::default(),
-        },
-    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
     // `Reset` of `m_Subjects` with a new `blast::CObjMgr_QueryFactory` of `subjects` (blast_args.cpp:2557)
     // fails for a subject input without records.
-    if subjects.records.is_empty() {
+    if records.is_empty() {
         return Err(app::empty_subjects_error());
     }
-    Ok(subjects)
+    Ok(SubjectSet {
+        records: std::borrow::Cow::Owned(records),
+        coded,
+        placements,
+    })
 }
 
 /// The checks of the options alone, without the inputs (the `validate` of web ABI v2):
@@ -5774,7 +5718,7 @@ fn search_cli(
     // set), which warns of each subject without letters and runs (NCBI 2.17.0 probes `se1`,
     // `se1_0`, `se2`, `se1_e1` of PS13a's fix round 2a).
     if resolved.app == BlastpApp::Psiblast && database.is_none() {
-        psiblast_check_subject_letters(&subjects.records)?;
+        psiblast_check_subject_letters(subjects.subjects())?;
     }
     // psiblast `-in_pssm`: the query is the PSSM's (read with the options, `check_options`);
     // NCBI reads no query input (c++/src/app/blast/psiblast_app.cpp:452-471). LOSAT's limits of the PSSM search
@@ -6111,7 +6055,7 @@ fn check_psiblast_pssm_files(
     resolved: &ResolvedBlastpArgs,
     (records, searched_queries): (&[FastaRecord], &[FastaRecord]),
     batches: &crate::blastinput::query_batch::QueryBatches,
-    subjects: (Option<&database::BlastpDatabase>, &[FastaRecord]),
+    subjects: (Option<&database::BlastpDatabase>, FastaSubjects<'_>),
     scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     use crate::algorithm::psiblast::pssm::PssmCheckScope;
@@ -6174,7 +6118,7 @@ fn check_psiblast_pssm_files(
 fn first_batch_fails_set_up(
     resolved: &ResolvedBlastpArgs,
     query: &FastaRecord,
-    (database, subject_records): (Option<&database::BlastpDatabase>, &[FastaRecord]),
+    (database, subjects): (Option<&database::BlastpDatabase>, FastaSubjects<'_>),
 ) -> bool {
     if resolved.phi.is_some() {
         let rounds = resolved.phi_rounds.as_deref();
@@ -6191,7 +6135,7 @@ fn first_batch_fails_set_up(
             Err(_) => return false,
         }
     }
-    split_steps::subjects_fail_set_up(resolved, database, subject_records)
+    split_steps::subjects_fail_set_up(resolved, database, subjects)
 }
 
 /// The queries that the call's checks of its PSSM files cover (`PsiblastArgs::pssm_check`).
@@ -6235,10 +6179,12 @@ fn run_local_formats(
     )? {
         Some((cut, placements)) => SubjectSet {
             records: std::borrow::Cow::Owned(cut),
+            coded: CodedOnce::of_records(args.lcase_masking),
             placements,
         },
         None => SubjectSet {
             records: std::borrow::Cow::Borrowed(subject_records),
+            coded: CodedOnce::of_records(args.lcase_masking),
             placements: seq_range::Placements::default(),
         },
     };
@@ -6257,7 +6203,7 @@ fn run_local_formats(
     let scope = pssm_check_scope(&args);
     let args = resolved;
     if args.app == BlastpApp::Psiblast {
-        psiblast_check_subject_letters(&subjects.records)?;
+        psiblast_check_subject_letters(subjects.subjects())?;
     }
     // psiblast `-in_pssm` (the library API's `Inputs::pssm`): the query is the PSSM's, whose ids
     // join the scope of the subject records read (`PsiSearch::scope_of_subjects`).
@@ -6467,10 +6413,7 @@ fn search_opened_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     let xinclude = xinclude_format(args, outputs)?;
-    let no_subjects = SubjectSet {
-        records: std::borrow::Cow::Borrowed(&[]),
-        placements: seq_range::Placements::default(),
-    };
+    let no_subjects = SubjectSet::none();
     // psiblast `-in_pssm` (the library API's `Inputs::pssm_database`): the query is the PSSM's. No
     // subject record holds an id (the database's sequences are checked against the query's,
     // `query_batch::QueryScopes`).
@@ -6630,16 +6573,35 @@ fn check_shown_in_pairwise(
 /// The subjects of a search as it searches them (each cut to its `-subject_loc` interval)
 /// and where each lies in its record.
 struct SubjectSet<'a> {
+    /// Their names; those that the command line read hold no searched letters
+    /// (`coded_subjects::read_coded_subjects`).
     records: std::borrow::Cow<'a, [FastaRecord]>,
+    /// Their letters, as every part of the search reads them (`SubjectSet::subjects`).
+    coded: CodedOnce,
     placements: seq_range::Placements,
 }
 
-/// What a search reads its subjects from: the records of a FASTA subject set (`-subject`;
-/// every record is encoded and kept for the whole search), or a database (`-db`; read in
+impl SubjectSet<'_> {
+    /// The set of a `-db` search.
+    fn none() -> Self {
+        Self {
+            records: std::borrow::Cow::Borrowed(&[]),
+            coded: CodedOnce::default(),
+            placements: seq_range::Placements::default(),
+        }
+    }
+
+    fn subjects(&self) -> FastaSubjects<'_> {
+        FastaSubjects::new(&self.records, &self.coded)
+    }
+}
+
+/// What a search reads its subjects from: a FASTA subject set (`-subject`; its records' names and
+/// coded letters are kept for the whole search), or a database (`-db`; read in
 /// blocks, and only the sequences of the hit lists are kept, `database`).
 #[derive(Clone, Copy)]
 enum BlastpSubjectSource<'a> {
-    Fasta(&'a [FastaRecord]),
+    Fasta(FastaSubjects<'a>),
     Database(&'a database::BlastpDatabase),
 }
 
@@ -6647,8 +6609,16 @@ impl<'a> BlastpSubjectSource<'a> {
     /// The records of a FASTA subject set; none for a database.
     fn fasta_records(self) -> &'a [FastaRecord] {
         match self {
-            Self::Fasta(records) => records,
+            Self::Fasta(subjects) => subjects.records(),
             Self::Database(_) => &[],
+        }
+    }
+
+    /// The subjects of a FASTA subject set.
+    fn fasta(self) -> Option<FastaSubjects<'a>> {
+        match self {
+            Self::Fasta(subjects) => Some(subjects),
+            Self::Database(_) => None,
         }
     }
 
@@ -6665,18 +6635,9 @@ impl<'a> BlastpSubjectSource<'a> {
     /// names it (`too_long_subject_refusal`) with its length.
     fn longest_split(self) -> Option<(String, usize)> {
         match self {
-            Self::Fasta(records) => records
-                .iter()
-                .enumerate()
-                .find(|(_, record)| {
-                    record.sequence.len() > crate::core::subject_split::MAX_DBSEQ_LEN
-                })
-                .map(|(index, record)| {
-                    (
-                        format!("subject sequence {}", index + 1),
-                        record.sequence.len(),
-                    )
-                }),
+            Self::Fasta(subjects) => (subjects.lengths().enumerate())
+                .find(|&(_, length)| length > crate::core::subject_split::MAX_DBSEQ_LEN)
+                .map(|(index, length)| (format!("subject sequence {}", index + 1), length)),
             Self::Database(database) => {
                 let db = database.seqdb();
                 // A volume whose longest length lies past NCBI's mapping of its index file
@@ -6701,9 +6662,9 @@ impl<'a> BlastpSubjectSource<'a> {
     /// show: the real totals, also with `-dbsize`, as NCBI's `Int8` (`PairwiseDatabase`).
     fn shown_totals(self) -> (i64, i64) {
         match self {
-            Self::Fasta(records) => (
-                records.len() as i64,
-                records.iter().map(|record| record.seq().len() as i64).sum(),
+            Self::Fasta(subjects) => (
+                subjects.records().len() as i64,
+                subjects.lengths().map(|length| length as i64).sum(),
             ),
             Self::Database(database) => {
                 let shown = database.pairwise_database();
@@ -6716,8 +6677,7 @@ impl<'a> BlastpSubjectSource<'a> {
 /// One subject as the search kernel reads it: the residues in NCBIstdaa with the
 /// sentinel byte before and after them (`EncodedProtein::aa_seq`, or the bytes of a
 /// database block), and their number. Every byte is an NCBIstdaa code (below 28), as its
-/// producer made sure: the encoder of a FASTA subject (`encode_protein_sequence`, through
-/// `prepare_blastp_subjects_preserving_order`), the check of a database block
+/// producer made sure: the encoder of a FASTA subject (`CodedSubjects`), the check of a database block
 /// (`database::prepare_search_block`, which refuses a block with another byte), or a copy of
 /// the letters of either; the kernel does not check them again
 /// (`x_ungapped_sent::XSentSubject::of_residues`).
@@ -7245,7 +7205,7 @@ fn repeat_view_queries<'r>(
 fn refused_batch_stop(
     args: &ResolvedBlastpArgs,
     database: Option<&database::BlastpDatabase>,
-    subject_records: &[FastaRecord],
+    subjects: FastaSubjects<'_>,
     (input_records, searched): (&[FastaRecord], &[FastaRecord]),
     input: &seq_range::QueryInput,
     mut batches: crate::blastinput::query_batch::QueryBatches,
@@ -7273,7 +7233,7 @@ fn refused_batch_stop(
                     )
                 })
                 .collect();
-            split_steps::refused_batch_setup_error(args, database, subject_records, &batch)
+            split_steps::refused_batch_setup_error(args, database, subjects, &batch)
         },
     );
     batches
@@ -7293,8 +7253,8 @@ fn refused_batch_stop(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:651-663
 #[cold]
 #[inline(never)]
-fn psiblast_check_subject_letters(subjects: &[FastaRecord]) -> Result<()> {
-    if !subjects.is_empty() && subjects.iter().all(|record| record.seq().is_empty()) {
+fn psiblast_check_subject_letters(subjects: FastaSubjects<'_>) -> Result<()> {
+    if !subjects.records().is_empty() && subjects.lengths().all(|length| length == 0) {
         bail!(
             "a subject set whose sequences all have no letters (with which NCBI BLAST+'s psiblast crashes) is not supported by LOSAT's PSIBLAST"
         );
@@ -8027,7 +7987,7 @@ fn blastp_subject_source<'a>(
 ) -> BlastpSubjectSource<'a> {
     match database {
         Some(database) => BlastpSubjectSource::Database(database),
-        None => BlastpSubjectSource::Fasta(&subjects.records),
+        None => BlastpSubjectSource::Fasta(subjects.subjects()),
     }
 }
 
@@ -8085,8 +8045,9 @@ fn make_formatter(
     // up the subjects: a subject without letters (a record without residues, or an
     // interval that starts just past its record's end) gets its warning, stays in the
     // database statistics with no letters, and is never searched.
-    crate::blastinput::input_files::write_empty_subject_warnings(
+    crate::blastinput::input_files::write_empty_subject_warnings_by_length(
         &subjects.records,
+        |index| subjects.subjects().length(index),
         args.app.ncbi_name(),
         outputs.diagnostics,
     )?;
@@ -8303,7 +8264,7 @@ fn search_after_formatter(
     let batches = refused_batch_stop(
         &args,
         database,
-        &subjects.records,
+        subjects.subjects(),
         (query_records, &searched_queries),
         &query_input,
         batches,
@@ -8335,7 +8296,7 @@ fn search_after_formatter(
             &args,
             (query_records, &searched_queries),
             &batches,
-            (database, &subjects.records),
+            (database, subjects.subjects()),
             pssm_scope,
         )?;
     }
@@ -8738,13 +8699,17 @@ fn search_after_formatter(
                 super::x_query_blocks::x_reach_block_search(true);
                 #[cfg(test)]
                 pool.stop().note("query blocks");
-                // EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects encoded once for all blocks
-                // (`x_query_blocks::XBlockSubjects`), on the search's pool.
-                // Diagnostic (LOSAT_TIMING): the blocks' shared subject encoding for the common
+                // EXPERIMENT (LOSAT_X_BPQBLOCK): what the blocks share of the set's coded subjects
+                // (`x_query_blocks::XBlockSubjects`); a library caller's set is coded here, on the
+                // search's pool.
+                // Diagnostic (LOSAT_TIMING): that coding for the common
                 // line (utils/xtiming.rs). No NCBI counterpart.
                 let t_encode = crate::utils::xtiming::clock();
-                let mut x_subjects =
-                    x_bp_encode_block_subjects(&subjects.records, args.num_threads, pool)?;
+                subjects.subjects().code_on(pool);
+                let mut x_subjects = super::x_query_blocks::XBlockSubjects::new(
+                    &subjects.records,
+                    subjects.subjects().encoded(),
+                );
                 crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
                 if let XBlockRunMode::Static(ref blocks, ref x_block_words) = block_mode {
                     x_subjects.x_set_block_words(
@@ -9049,10 +9014,7 @@ impl AllQueriesSearch<'_> {
         let write_alone = |span: std::ops::Range<usize>| -> Result<()> {
             match args.strategy.as_ref() {
                 Some(strategy) => super::archive::requests(
-                    subject_source
-                        .database()
-                        .is_none()
-                        .then(|| subject_source.fasta_records()),
+                    subject_source.fasta(),
                     args.lcase_masking,
                     args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
                 )
@@ -9268,41 +9230,6 @@ fn write_failed_batch(
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the encoding of `run_call`
-/// (`prepare_blastp_subjects_preserving_order`), made once for all blocks.
-fn x_bp_encode_block_subjects(
-    subject_records: &[FastaRecord],
-    requested_threads: usize,
-    pool: &crate::utils::threading::SearchPool<'_>,
-) -> Result<super::x_query_blocks::XBlockSubjects> {
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    let prepared = prepare_blastp_subjects_preserving_order(
-        subject_records,
-        requested_threads,
-        pool.threads(),
-        pool,
-    )?;
-    #[cfg(any(
-        not(feature = "parallel"),
-        all(target_arch = "wasm32", not(feature = "wasm-threads"))
-    ))]
-    let prepared = {
-        let _ = pool;
-        prepare_blastp_subjects_preserving_order(subject_records, requested_threads)?
-    };
-    Ok(super::x_query_blocks::XBlockSubjects::new(
-        subject_records,
-        prepared
-            .into_iter()
-            .map(|prepared| prepared.encoded)
-            .collect(),
-    ))
-}
-
 // EXPERIMENT (LOSAT_X_BPQBLOCK): the blocks of the block search (with the batches of the input
 // they are cut from, whose input records each block's search takes: `x_block_input`), or `None`
 // for the search of all queries. The block search is taken only where the blocks' reports written one after the other
@@ -9469,6 +9396,7 @@ fn x_query_block_plan(
     let pairwise = kinds.contains(&XBlockReport::Pairwise);
     match subject_source {
         BlastpSubjectSource::Fasta(subjects) => {
+            let subjects = subjects.records();
             if tabular
                 && subjects
                     .iter()
@@ -9871,10 +9799,7 @@ fn x_write_failed_block_batch(
         if let Some(strategy) = args.strategy.as_ref() {
             let span = batches.searched_span(failed);
             super::archive::requests(
-                subject_source
-                    .database()
-                    .is_none()
-                    .then(|| subject_source.fasta_records()),
+                subject_source.fasta(),
                 args.lcase_masking,
                 args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
             )
@@ -10850,7 +10775,7 @@ fn write_reports_without_queries(
                     &config,
                     &[],
                     &[],
-                    &[],
+                    SubjectTitles::NONE,
                     &[],
                     &[],
                     &report,
@@ -11312,10 +11237,7 @@ impl<'a> CallRequests<'a> {
         Some(Self {
             strategy,
             requests: super::archive::requests(
-                subject_source
-                    .database()
-                    .is_none()
-                    .then(|| subject_source.fasta_records()),
+                subject_source.fasta(),
                 args.lcase_masking,
                 args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
             ),
@@ -13975,9 +13897,8 @@ struct SearchedCall<'a> {
     query_titles: Vec<Arc<[u8]>>,
     query_lengths: Vec<usize>,
     query_frames: std::borrow::Cow<'a, [Vec<QueryFrame>]>,
-    subject_set: std::borrow::Cow<'a, [EncodedProtein]>,
+    subject_set: &'a [EncodedProtein],
     x_meta: Option<&'a x_subject_meta::XSubjectMeta>,
-    subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
     gapped_params: KarlinParams,
     gapped_gumbel: Option<BlastGumbelBlk>,
     contexts: Vec<QueryContext>,
@@ -14270,15 +14191,13 @@ where
 }
 
 /// What a call's reports read of its prefetch (`prefetch_call`), owned as `SearchedCall` is: each
-/// field is `prefetch_call`'s value of the same name; `record_titles` is the titles of the
-/// database records that the reports show (`report_prep::shown_record_titles`),
-/// `report_contexts` the contexts of a psiblast later round's reports where they are not the
-/// search's (`psi_round::report_contexts`), and `held` the letters of the holders whose records the
-/// reports write for subjects (`report_prep::HeldLetters`, line DBID hr-2), and `uncut` the lists
-/// before the formatters' cut that the archive reads beside formats that cut them
-/// (`report_prep::UncutLists`, LOSAT_X_PSIARCH).
+/// field is `prefetch_call`'s value of the same name; `report_contexts` is the contexts of a psiblast
+/// later round's reports where they are not the search's (`psi_round::report_contexts`), and `held`
+/// the letters of the holders whose records the reports write for subjects
+/// (`report_prep::HeldLetters`, line DBID hr-2), and `uncut` the lists before the formatters' cut
+/// that the archive reads beside formats that cut them (`report_prep::UncutLists`,
+/// LOSAT_X_PSIARCH).
 struct CallPrefetch<'a> {
-    record_titles: Option<Vec<Arc<[u8]>>>,
     report_contexts: Option<Vec<QueryContext>>,
     engine_counts: super::seqalign::EngineCounts,
     uncut: Option<report_prep::UncutLists>,
@@ -14342,9 +14261,6 @@ fn search_head<'a>(
     let stop = blastp_parallel_pool.stop();
     stop.check()?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1681
-    // The records of a FASTA subject set (none for a database, whose sequences are read
-    // in blocks below and, for the hit lists, after the preliminary stage).
-    let subject_records = subject_source.fasta_records();
     let database = subject_source.database();
     // A query chunk's search (`PrelimOnly::Chunk`).
     let query_chunk = prelim.as_ref().is_some_and(PrelimOnly::is_chunk);
@@ -14397,16 +14313,11 @@ fn search_head<'a>(
     let call_in = call_setup::CallSetup {
         args: &args,
         query_records,
-        subject_records,
+        subject_source,
         prelim: &prelim,
         query_chunk,
         x_block_inputs,
         blastp_parallel_pool,
-        #[cfg(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        ))]
-        blastp_num_threads,
         ranges,
         reports,
     };
@@ -14423,17 +14334,12 @@ fn search_head<'a>(
     }
 
     let subject_encoding_start = blastp_timing_start(timing_enabled);
-    let call_setup::BlastpCallSubjects {
-        subjects: subject_set_held,
-        x_meta,
-        subject_titles,
-    } = call_setup::call_subjects(&call_in)?;
-    let subjects: &[EncodedProtein] = &subject_set_held;
+    let call_setup::BlastpCallSubjects { subjects, x_meta } = call_setup::call_subjects(&call_in)?;
     if let Some(timing) = timing.as_ref() {
         BlastpTiming::record_duration(&timing.subject_encoding_ns, subject_encoding_start);
     }
     // Diagnostic (LOSAT_TIMING): the same interval for the common line (utils/xtiming.rs): the
-    // subjects' encoding (and their titles). No NCBI counterpart.
+    // subjects' encoding. No NCBI counterpart.
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, subject_encoding_start);
 
     let lookup_start = blastp_timing_start(timing_enabled);
@@ -14909,7 +14815,7 @@ fn search_head<'a>(
         None => None,
     };
     // The subject set of a `-subject` search, which the reports read after the redo.
-    let subject_set: &[EncodedProtein] = subjects;
+    let subject_set = subjects;
     let subjects = match (listed_subjects.as_ref(), database) {
         // `-db_hard_mask`: the redo and the traceback read the subjects with `X` over their masks.
         (Some(listed), Some(database)) => listed.redo_subjects(
@@ -15143,9 +15049,8 @@ fn search_head<'a>(
             query_titles,
             query_lengths,
             query_frames: query_frames_held,
-            subject_set: subject_set_held,
+            subject_set,
             x_meta,
-            subject_titles,
             gapped_params,
             gapped_gumbel,
             contexts,
@@ -15529,7 +15434,6 @@ fn prefetch_call<'a>(
         query_frames,
         subject_set,
         x_meta,
-        subject_titles: call_titles,
         gapped_params,
         gapped_gumbel,
         contexts,
@@ -15557,7 +15461,7 @@ fn prefetch_call<'a>(
     } = searched;
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
-        None => &subject_set,
+        None => subject_set,
     };
     let mut listed_titles = match (titles, listed_subjects.as_ref(), database) {
         (Some(held), Some(listed), Some(database)) => Some(held.listed(listed, database)),
@@ -15648,7 +15552,6 @@ fn prefetch_call<'a>(
     // The reports are made from the Seq-aligns of the final hit lists, in the order and with
     // the HSPs that BlastHitList2SeqAlign_OMF gives them.
     database::ListedTitles::seqalign_order(listed_titles.as_mut(), &mut hit_lists);
-    let mut record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks
     // (`ListedTitles::show_holders`).
@@ -15657,14 +15560,8 @@ fn prefetch_call<'a>(
         None => None,
     };
     // A subject set's records, which `shown_of` gives where there are no listed titles.
-    let set_records = subject_records;
-    let (subject_records, subject_titles, shown_subjects) = report_prep::shown_of(
-        listed_shown,
-        subjects,
-        set_records,
-        &call_titles,
-        record_titles.as_deref(),
-    );
+    let (subject_records, subject_titles, shown_subjects) =
+        report_prep::shown_of(listed_shown, subjects, subject_source);
     // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
     // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too; the
     // formatter's cut of psiblast's lists counts them so (`report_prep::records_joined_cut`).
@@ -16350,7 +16247,6 @@ fn prefetch_call<'a>(
     if let (Some(titles), Some(domain)) = (listed_titles.as_mut(), prefetched.domain.as_ref()) {
         if !domain.ordinals().is_empty() {
             titles.show_ordinals(domain.ordinals());
-            record_titles = report_prep::shown_record_titles(&listed_titles);
         }
     }
     // The formats of each record set (all of them with one set).
@@ -16366,8 +16262,11 @@ fn prefetch_call<'a>(
         if first_set_plans().any(|outfmt| outfmt.is_tabular()) {
             match (listed_titles.as_ref(), x_meta) {
                 (None, _) if !records_parsed.is_empty() => {
-                    let (ids, accessions) =
-                        record_tabular_ids(set_records, &records_parsed, args.program_name())?;
+                    let (ids, accessions) = record_tabular_ids(
+                        subject_source.fasta_records(),
+                        &records_parsed,
+                        args.program_name(),
+                    )?;
                     subject_accessions = accessions;
                     ids.into()
                 }
@@ -16384,7 +16283,7 @@ fn prefetch_call<'a>(
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search's ids made once for all
                 // blocks (`x_subject_meta`), `tabular_subject_ids` of the same records.
                 (None, Some(meta)) => meta.shown().into(),
-                (None, None) => tabular_subject_ids(set_records).into(),
+                (None, None) => tabular_subject_ids(subject_source.fasta_records()).into(),
             }
         } else {
             Vec::new().into()
@@ -16414,7 +16313,6 @@ fn prefetch_call<'a>(
         query_frames,
         subject_set,
         x_meta,
-        subject_titles: call_titles,
         gapped_params,
         gapped_gumbel,
         contexts,
@@ -16441,7 +16339,6 @@ fn prefetch_call<'a>(
         final_traceback_start,
     };
     let prefetched = CallPrefetch {
-        record_titles,
         report_contexts,
         engine_counts,
         uncut,
@@ -16574,7 +16471,6 @@ fn report_call(
 ) -> Result<()> {
     let later_search = outputs.later_search();
     let database = subject_source.database();
-    let subject_records = subject_source.fasta_records();
     let SearchedCall {
         args,
         requested_formats,
@@ -16583,7 +16479,6 @@ fn report_call(
         query_lengths,
         query_frames,
         subject_set,
-        subject_titles,
         gapped_params,
         gapped_gumbel,
         contexts,
@@ -16606,7 +16501,6 @@ fn report_call(
         ..
     } = searched;
     let CallPrefetch {
-        record_titles,
         report_contexts,
         engine_counts,
         uncut,
@@ -16644,7 +16538,7 @@ fn report_call(
     let query_frames: &[Vec<QueryFrame>] = &query_frames;
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
-        None => &subject_set,
+        None => subject_set,
     };
     // The listed titles of each record set after the first (`SetWrites`): the call's, with the
     // set's places.
@@ -16668,9 +16562,7 @@ fn report_call(
     let (subject_records, subject_titles, shown_subjects) = report_prep::shown_of(
         listed_titles.as_ref().map(|titles| &titles.shown),
         subjects,
-        subject_records,
-        &subject_titles,
-        record_titles.as_deref(),
+        subject_source,
     );
     let report_contexts: &[QueryContext] = report_contexts.as_deref().unwrap_or(&contexts);
     let x_rows_pool = crate::report::x_pairwise_par::pool(blastp_parallel_pool);
@@ -16844,7 +16736,7 @@ fn report_call(
     let call_batches = super::archive::CallBatches {
         queries: query_records,
         query_placements: &ranges.query_input.placements,
-        subject_records: database.is_none().then_some(subject_records),
+        subjects: subject_source.fasta(),
         subject_listing,
         found: archive_found(&args, reports, ranges),
         masks: &[],

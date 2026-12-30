@@ -831,15 +831,16 @@ fn rows_whose_loads_throw_have_ncbis_bytes_with_and_without_blocks() {
 }
 
 /// The subject length alone of a hit whose load throws, where a query of one batch holds its id and
-/// the prefetch is off (`6 qseqid slen`): the search of all queries refuses the run, and a block per
-/// batch writes NCBI's bytes (blastp 2.17.0 with these arguments and variables, exit status 0).
+/// the prefetch is off (`6 qseqid slen`): the search of all queries and a block per batch write
+/// NCBI's bytes (blastp 2.17.0 with these arguments and variables, exit status 0).
 #[test]
-fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
+fn the_length_of_a_hit_whose_load_throws_is_written_with_and_without_blocks() {
     let directory = "tests/db_search/pdbchain";
     let query = format!("{directory}/q_pdb1ab1_n0.faa");
     let database = format!("{directory}/pdbdual");
-    let run = |block: &str| {
-        program_args(
+    let ncbi = "pdb|1AB1|A\t220\n".repeat(4) + &"qn0\t220\n".repeat(4);
+    for block in ["0", "1"] {
+        let output = program_args(
             "blastp",
             Path::new(&query),
             &[OsStr::new("-db"), OsStr::new(&database)],
@@ -850,23 +851,17 @@ fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
                 ("LOSAT_X_BPQBLOCK", block),
             ],
             &["-parse_deflines", "-outfmt", "6 qseqid slen"],
-        )
-    };
-    let blocks = run("1");
-    let ncbi = "pdb|1AB1|A\t220\n".repeat(4) + &"qn0\t220\n".repeat(4);
-    assert_eq!(
-        (blocks.code, blocks.stdout, blocks.stderr.as_str()),
-        (Some(0), ncbi.into_bytes(), "")
-    );
-    let one_table = run("0");
-    assert_eq!((one_table.code, one_table.stdout.len()), (Some(1), 0));
-    assert!(
-        one_table
-            .stderr
-            .contains("oid headers do not contain target gi/seq_id"),
-        "{}",
-        one_table.stderr
-    );
+        );
+        assert_eq!(
+            (
+                output.code,
+                output.stdout.as_slice(),
+                output.stderr.as_str()
+            ),
+            (Some(0), ncbi.as_bytes(), ""),
+            "LOSAT_X_BPQBLOCK={block}"
+        );
+    }
 }
 
 // Two sequences that are no copies of one record follow each other in the hits of the second query

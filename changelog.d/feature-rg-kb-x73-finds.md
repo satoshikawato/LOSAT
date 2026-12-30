@@ -9,6 +9,9 @@
   Where the run ends in this way at another sequence, before a later query batch that also reports
   the first one, `tblastn` and `blastp` refused the whole run; they now write NCBI's report up to
   that end.
+  Where the later batch's table shows no field of the sequence but its length
+  (`-outfmt "6 qseqid slen"` with `PRE_FETCH_SEQS_LIMIT=0`), NCBI writes the whole table; `blastp`
+  could refuse that run and now writes it.
 - `blastx`, `rpstblastn` and `tblastn` no longer refuse a reported database sequence that has a tax
   id and the id of a query because the taxonomy database (`taxdb.bti`, `taxdb.btd`) is damaged: NCBI
   takes the query's record and reads no taxonomy for it, as `blastp`, `blastn` and `tblastx` already

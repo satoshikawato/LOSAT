@@ -15978,7 +15978,8 @@ impl<'l> ScopeLoads<'l> {
         // A report that the run does not reach writes nothing of the subject: where the scope of
         // every report that shows it finds a query for the id and nothing loads it
         // (`HitLoads::found_only`), a later batch that lists it without a find (`every` is false)
-        // changes nothing.
+        // changes nothing. Nor does a report of such a batch that reads the length alone
+        // (`6 qseqid slen`): it loads nothing, as where its batch is the call's one scope.
         let seen_by_scope = (every || self.loads.found_only.contains(&key))
             && !self.loads.made_reads.contains(&key);
         let load = if seen_by_scope {

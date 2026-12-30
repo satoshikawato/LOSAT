@@ -1,0 +1,185 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 59,
+          strand unknown,
+          id patent {
+            seqid 1,
+            cit {
+              country "US",
+              id number "1234"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            patent {
+              seqid 1,
+              cit {
+                country "us",
+                id number "1234"
+              }
+            },
+            gi 6
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">pat|us|1234|1|gi|6"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 60,
+            seq-data ncbieaa "MKTAYIAKQRQISFVKSHFSRQLEERLGLIAVQAPILSRVGDGTQDNL
+SGAEKAVQVKVK"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 3136
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 300
+          },
+          {
+            id str "blast_score",
+            value int 300
+          },
+          {
+            id str "e_value",
+            value real { 206456833347957, 10, -57 }
+          },
+          {
+            id str "bit_score",
+            value real { 12016810505525, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 59
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 59
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            patent {
+              seqid 1,
+              cit {
+                country "us",
+                id number "1234"
+              }
+            },
+            gi 6
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            60
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 315862505096838, 10, -15 },
+        k { 130239414942425, 10, -15 },
+        h { 338303913801696, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 3136",
+      "Effective search space used: 3136",
+      "Length adjustment: 4"
+    }
+  }
+}

@@ -9,7 +9,7 @@
 # frame (tblastx): NCBI's search lists the hits of emb|CP000001.1| (135 letters) as the result of the first query, gb|CP000001.1|NAMEY (90 letters): each row's frame and places are of the length of its own query, not of the block's (dev refuses the archive).
 # batch, apart: two archives in one file. Each is a report of its own, with its own scope, so an id that no Bioseq holds has no handle from the archive before. batch: the second is one that NCBI blastp wrote for its second query batch. apart: the first holds gb|AB000009|, whose handle there lets a title bind gb|AB000002|; the second does not (dev writes another query's alignment).
 # patent: the query pat|us|1234|1 and the -subject Bioseq pat|US|1234|1 are one handle, which keeps the letters of the first, so the subject's title is `Sequence 1 from Patent us 1234` (dev: US).
-# located: the query is the location pat|US|1234|1 and the -subject Bioseq is pat|us|1234|1. A location gives its id no handle before the -subject Bioseqs have theirs, so the title keeps the letters `us` (dev right).
+# country: the query is the location pat|US|1234|1 and the -subject Bioseq is pat|us|1234|1. A location gives its id no handle before the -subject Bioseqs have theirs, so the title keeps the letters `us` (dev right).
 scope_first_0	-archive in/scope_first.asn -outfmt 0
 scope_before_1	-archive in/scope_before.asn -outfmt 1
 scope_later_4	-archive in/scope_later.asn -outfmt 4
@@ -33,6 +33,6 @@ scope_frame_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/scope_frame.asn -outfmt 0
 scope_batch_0	-archive in/scope_batch.asn -outfmt 0
 scope_apart_0	-archive in/scope_apart.asn -outfmt 0
 scope_patent_0	-archive in/scope_patent.asn -outfmt 0
-scope_located_0	-archive in/scope_located.asn -outfmt 0
+scope_country_0	-archive in/scope_country.asn -outfmt 0
 scope_joined_0	-archive in/scope_joined.asn -outfmt 0 -sorthsps 1
 scope_chains_0	-archive in/scope_chains.asn -outfmt 0

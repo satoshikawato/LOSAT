@@ -10,7 +10,8 @@ module makes one: NCBI runs the same search with ids that meet nothing, and the 
   `both`. Every record of a side gets a new id: one each, so that no two records meet; copies of one record (the same
   definition lines, letters and taxids, both queries or both subjects) keep one id, as NCBI's hit of copies is one.
   Where ids still meet with the new ids (those of the side that keeps its own, or of a query file that is the
-  `-subject` file too) the row is refused (`still_meeting`).
+  `-subject` file too) the row is refused (`still_meeting`): one text as accession, name, `lcl` or PDB id, whatever the
+  types; an id of another type (`gnl`, `gi`, `bbm`, ...) only with one of its own type.
 - A new id (`new_names`) has the length and the form of the old one (a digit for a digit, a letter for a letter of the
   same case; an accession changes only its digits; the version and a PDB chain stay), so that no column or line break
   moves, and the new ids have the byte order of the old ones, versions left aside (X.1 and X.2 are one text X: their new
@@ -24,7 +25,9 @@ module makes one: NCBI runs the same search with ids that meet nothing, and the 
   number that looks like a new id, or an order that hangs on the names shows as a difference, and the row is refused
   (`Refused`), as is one with a message that names an id.
 - NCBI must find each hit by its own new id. Where it does not, it ends with an error, writes a message that the run
-  with the old ids has not, or shows a hit of length 0: such a row is refused too (`problem_of_run`).
+  with the old ids has not, or shows a hit of length 0: such a row is refused too (`problem_of_run`). A table with
+  neither `length` nor `slen` does not show the last: each of its runs with new ids is made once more with `slen`
+  (`with_length`), and a hit of length 0 there refuses the row.
 
 Refused by its cells or inputs, with the reason (`own_problems`, `read_inputs`, `rebuilt`): outfmt 8, 9, 11 and 12 (ids
 in parts), 19 to 21 (not proved), PSSM files with ids, profile databases on the side `db`, id lists of the database,
@@ -851,36 +854,44 @@ def meeting(inputs: Inputs, arguments: list[str]) -> bool:
 
 
 def typed_ids(line: bytes) -> Iterator[tuple[bytes | None, bytes, bytes | None]]:
-    """The ids of a definition line in lower case: type (with the database of a `gnl` id or the country of a patent;
-    None for a word without one), text, version."""
+    """The ids of a definition line in lower case: group, text, and the version or PDB chain (None without one). The group
+    is the type (with the database of a `gnl` id or the country of a patent), but one, `text`, for `lcl`, `pdb` and the
+    types of `TEXT_ID`, whose accession and name are an id each; None for a word without a type."""
     word = first_word(line).lower()
     if word.partition(b"|")[0].decode("latin-1") not in ID_FIELDS or b"|" not in word:
         ids = [(None, word)] if word else []
+        if (match := PDB_WORD.fullmatch(word)) and match.end(1) < len(word):
+            yield b"text", match.group(1), word[match.end(1) + 1:]
     else:
         ids = []
         for one in seq_ids(word):
             name, *parts = one.split(b"|")
-            if name in (b"gnl", b"pat", b"pgp"):
-                name, parts = name + b"|" + parts[0], parts[1:]
-            # An accession, else the name behind it; of a PDB id its chain too.
-            text = b"_".join(filter(None, parts)) if name == b"pdb" else next(filter(None, parts), b"")
-            if name != b"gnl|bl_ord_id":
-                ids.append((name, text))
+            if name == b"pdb":
+                yield b"text", b"".join(parts[:1]), b"".join(parts[1:]) or None
+            elif name == b"lcl" or ID_FIELDS.get(name.decode("latin-1")) == TEXT_ID:
+                ids += [(b"text", text) for text in parts if text]
+            else:
+                if name in (b"gnl", b"pat", b"pgp"):
+                    name, parts = name + b"|" + parts[0], parts[1:]
+                if name != b"gnl|bl_ord_id":
+                    ids.append((name, next(filter(None, parts), b"")))
     for name, text in ids:
-        versioned = name is None or ID_FIELDS.get(name.decode("latin-1")) == TEXT_ID
-        found = VERSION.search(text) if versioned else None
+        found = VERSION.search(text) if name in (None, b"text") else None
         yield (name, text[:found.start()], found.group()) if found else (name, text, None)
 
 
 def still_meeting(inputs: Inputs, arguments: list[str]) -> bytes | None:
     """An id that two sequences of the search have after the renaming (`inputs`: with the new ids), or None: one text
-    in one type, or in any where a word has no type, with one version, or any where an id has none."""
+    in one group of `typed_ids`, or in any where a word has no type, with one version or chain, or any where an id has
+    none. The types of the group `text` are not compared, because NCBI looks such an id up by its text: it finds a `pir`
+    accession under a `prf` name, an `emb` accession under `gb`, an `lcl` id under an accession. A refusal too many
+    costs a row, a meeting not seen freezes the wrong record."""
     named = known_records(inputs, arguments)
     if in_query_text(inputs, named):
         return b"an id of the query's PSSM or alignment"
     seen: dict[bytes, set[tuple]] = {}
     for text, key in unnamed_records(inputs, arguments):
-        seen.setdefault(text, set()).add((b"lcl", None, key))
+        seen.setdefault(text, set()).add((b"text", None, key))
     for record in named:
         key = record.key
         for kind, text, version in (found for line in record.deflines for found in typed_ids(line)):
@@ -931,22 +942,29 @@ def twin(row: dict[str, str], side: str, inputs: Inputs, down: bool, engine: Pat
 
 
 def judged_run(row: dict[str, str], side: str, inputs: Inputs, engine: Path, ncbi_bin: Path, env: dict[str, str],
-               run_in: Callable[[Path], object]):
+               run_in: Callable[[Path, str], object]):
     """NCBI's run of `row` with new ids on `side` and the old ids put back (an `NcbiRun` of `run_in`, which runs the
-    row's command in a copy of LOSAT/), the same from two sets of new ids; `Refused` where they differ, a message
-    names an id or NCBI does not find a hit by its new id."""
+    row's command in a copy of LOSAT/ with an output format), the same from two sets of new ids; `Refused` where they
+    differ, a message names an id or NCBI does not find a hit by its new id."""
     if inputs.unread:
         raise Refused("the ids of a database cannot be read: they may meet")
     results = []
     # The words of the report itself are no new ids either ("a", "100").
-    plain = run_in(engine)
+    plain, sized = run_in(engine, row["outfmt"]), with_length(row["outfmt"])
     inputs = replace(inputs, texts=[*inputs.texts, *(part for part in shown(plain) if isinstance(part, bytes))])
     for down in (False, True):
         with twin(row, side, inputs, down, engine, ncbi_bin, env) as (root, old):
-            got = run_in(root)
+            got = run_in(root, row["outfmt"])
+            lengths = run_in(root, sized) if sized is not None else None
         if put_back(got.err, old) != got.err:
             raise Refused("a message names an id")
-        if (problem := problem_of_run(row["outfmt"], plain, got)) is not None:
+        problem = problem_of_run(row["outfmt"], plain, got)
+        if problem is None and lengths is not None:
+            if lengths.run.returncode:
+                problem = f"exit {lengths.run.returncode} with the column slen: {lengths.err[:150]!r}"
+            elif empty_hits(sized, lengths):
+                problem = "a hit of length 0 or left out, seen with the column slen"
+        if problem is not None:
             raise Refused(f"NCBI's run with new ids does not show every hit: {problem}")
         results.append(mapped(got, lambda data: put_back(data, old)))
     first, second = results
@@ -960,17 +978,34 @@ STD_COLUMNS = ("qaccver saccver pident length mismatch gapopen qstart qend sstar
 EMPTY_HIT = re.compile(rb"^Length=0$|<(?:Hit_)?len>0</|\"len\": 0\b|\tLN:0\b|no longer exists in database", re.MULTILINE)
 
 
+def table(outfmt: str) -> tuple[list[str], str] | None:
+    """The columns and the delimiter of a tabular output format, None for another."""
+    number, *words = outfmt.split() or ["0"]
+    number = plain_number(number)
+    if number not in ("6", "7", "10"):
+        return None
+    names = [word for word in words if not word.startswith("delim=")] or ["std"]
+    columns = list(dict.fromkeys(name for word in names for name in (STD_COLUMNS if word == "std" else [word])))
+    return columns, next((word[len("delim="):] for word in words if word.startswith("delim=")), "," if number == "10" else "\t")
+
+
+def with_length(outfmt: str) -> str | None:
+    """`outfmt` with the column `slen` before the others (a title may hold the delimiter), or None where it needs none:
+    no table, or one that has `length` or `slen`."""
+    if (found := table(outfmt)) is None or {"length", "slen"} & set(found[0]):
+        return None
+    number, *words = outfmt.split()
+    return " ".join([number, *(word for word in words if word.startswith("delim=")), "slen",
+                     *(word for word in words if not word.startswith("delim="))])
+
+
 def empty_hits(outfmt: str, got) -> int:
     """The hits of length 0 in what a run wrote (in a table: the lines whose column `length` or `slen` is 0), and the
     messages about hits left out."""
     texts = [part for part in shown(got) if isinstance(part, bytes)]
     count = sum(len(EMPTY_HIT.findall(text)) for text in texts)
-    number, *words = outfmt.split() or ["0"]
-    number = plain_number(number)
-    if number in ("6", "7", "10"):
-        names = [word for word in words if not word.startswith("delim=")] or ["std"]
-        columns = list(dict.fromkeys(name for word in names for name in (STD_COLUMNS if word == "std" else [word])))
-        mark = next((word[len("delim="):] for word in words if word.startswith("delim=")), "," if number == "10" else "\t")
+    if (found := table(outfmt)) is not None:
+        columns, mark = found
         for line in got.out.split(b"\n"):
             cells = dict(zip(columns, line.split(mark.encode())))
             count += not line.startswith(b"#") and b"0" in (cells.get("length"), cells.get("slen"))

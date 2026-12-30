@@ -583,18 +583,25 @@ class OwnIdTests(unittest.TestCase):
         self.assertTrue(ncbi_own.meeting(inputs, []))
 
     def test_ids_that_still_meet(self):
-        """After the renaming; ids of two types or versions do not meet, a word without a type meets each."""
+        """After the renaming; text ids meet whatever their types, those of two versions or chains do not, and a word
+        without a type meets each."""
         def meet(*lines: bytes, **others) -> bool:
             records = [ncbi_own.Record([line], b"%d" % at) for at, line in enumerate(lines)]
             database = ncbi_own.Database("d", "p", records, {"pog"})
             return ncbi_own.still_meeting(ncbi_own.Inputs(databases=[database], **others), []) is not None
 
         for lines, meets in (((b"ref|NM_1.1| a", b"ref|NM_1.1| b"), True), ((b"ref|NM_1.1| a", b"ref|NM_1| b"), True),
-                             ((b"ref|NM_1.1| a", b"ref|NM_1.2| b"), False), ((b"ref|NM_1.1| a", b"gb|NM_1.1| b"), False),
+                             ((b"ref|NM_1.1| a", b"ref|NM_1.2| b"), False), ((b"ref|NM_1.1| a", b"gb|NM_1.1| b"), True),
+                             ((b"pir||PIRW3 a", b"prf||PIRW3 b"), True), ((b"pir|PIRW3| a", b"gb|F1.1|PIRW3 b"), True),
+                             ((b"gb|A1.1| a", b"emb|A1.2| b"), False), ((b"lcl|C3 a", b"gb|C3.1| b"), True),
+                             ((b"pat|US|7|1 a", b"lcl|7 b"), False), ((b"gi|7 a", b"lcl|7 b"), False),
+                             ((b"bbs|7 a", b"gim|7 b"), False), ((b"pdb|2XYZ| a", b"pdb|2XYZ|AA b"), True),
+                             ((b"2XYZ_A a", b"pdb|2XYZ| b"), True), ((b"2XYZ_A a", b"2XYZ_B b"), False),
+                             ((b"lcl|2XYZ a", b"pdb|2XYZ|A b"), True),
                              ((b"bbm|123 a", b"gnl|ti|123 b"), False), ((b"gnl|ti|123 a", b"gnl|CDD|123 b"), False),
                              ((b"gi|5|gb|A.1| a", b"gi|6|gb|a.1| b"), True), ((b"NM_1.1 a", b"ref|NM_1.1| b"), True),
                              ((b"pdb|1ABC|A a", b"pdb|1ABC|B b"), False), ((b"pdb|1ABC|A a", b"1ABC_A b"), True),
-                             ((b"gnl|BL_ORD_ID|3 a", b"gnl|BL_ORD_ID|3 b"), False), ((b"lcl|a.1 a", b"lcl|a b"), False)):
+                             ((b"gnl|BL_ORD_ID|3 a", b"gnl|BL_ORD_ID|3 b"), False), ((b"lcl|a.1 a", b"lcl|a b"), True)):
             self.assertEqual(meet(*lines), meets, lines)
         self.assertFalse(meet(b"lcl|Query_1 a"))
         self.assertTrue(meet(b"lcl|Query_1 a", queries=self.records(b"q")))
@@ -604,9 +611,10 @@ class OwnIdTests(unittest.TestCase):
     QUERY, SUBJECTS = b">seq1 query\nACGT\n", b">seq1 one\nACGA\n>seq2 two\nACGC\n"
 
     def judged(self, write, side: str = "both", outfmt: str = "6", subjects: bytes = SUBJECTS, one_file: bool = False,
-               **change) -> bytes:
+               formats: list[str] | None = None, **change) -> bytes:
         """The judge on a row of a query file and a subject file whose ids meet; `write` gives a run's stdout, stderr and
-        exit status from the two files' texts and whether its ids are new, NCBI's part."""
+        exit status from the two files' texts and whether its ids are new (2 where the run has a format other than the
+        row's), NCBI's part; `formats` gets the format of each run."""
         with tempfile.TemporaryDirectory() as directory:
             engine = Path(directory, "LOSAT")
             (engine / "tests").mkdir(parents=True)
@@ -620,9 +628,10 @@ class OwnIdTests(unittest.TestCase):
             for name, value in change.items():
                 setattr(inputs, name, value)
 
-            def run_in(root: Path) -> db_search_fixtures.NcbiRun:
+            def run_in(root: Path, asked: str) -> db_search_fixtures.NcbiRun:
                 texts = [(root / name).read_bytes() for name in ("tests/q.fa", "tests/s.fa")]
-                out, err, status = write(*texts, root != engine)
+                out, err, status = write(*texts, (root != engine) * (1 + (asked != outfmt)))
+                formats is None or formats.append(asked)
                 return db_search_fixtures.NcbiRun(SimpleNamespace(returncode=status), out, err)
 
             got = ncbi_own.judged_run(row, side, inputs, engine, Path("/none"), {}, run_in)
@@ -665,6 +674,22 @@ class OwnIdTests(unittest.TestCase):
             self.assertEqual(self.judged(lambda q, s, new: (lost, b"", 0), outfmt=outfmt), lost)
             with self.assertRaisesRegex(ncbi_own.Refused, "length 0"):
                 self.judged(lambda q, s, new: (lost if new else found, b"", 0), outfmt=outfmt)
+
+    def test_a_table_without_lengths_runs_once_more_with_them(self):
+        for outfmt, sized, lost in (("6 qseqid evalue", "6 slen qseqid evalue", b"0\tq\t1e-9\n"),
+                                    ("10 delim=; stitle", "10 delim=; slen stitle", b"0;a;b\n"),
+                                    ("+07 evalue", "+07 slen evalue", b"# 1\n0\t1e-9\n")):
+            formats: list[str] = []
+            row = b"title\n"
+            self.assertEqual(self.judged(lambda q, s, new: (lost.replace(b"0", b"9", 1) if new == 2 else row, b"", 0),
+                                         outfmt=outfmt, formats=formats), row)
+            self.assertEqual(formats, [outfmt, *[outfmt, sized] * 2])
+            for write, reason in ((lambda q, s, new: (lost if new == 2 else row, b"", 0), "length 0 .* slen"),
+                                  (lambda q, s, new: (row, b"", new == 2), "exit .* slen")):
+                with self.assertRaisesRegex(ncbi_own.Refused, reason):
+                    self.judged(write, outfmt=outfmt)
+        for outfmt in ("0", "6", "7 std", "10 slen", "6 qseqid length", "17", "18"):
+            self.assertIsNone(ncbi_own.with_length(outfmt))
 
     def test_ids_go_back_in_every_file_of_a_run(self):
         got = db_search_fixtures.NcbiRun(None, b"1", b"1", SimpleNamespace(master=b"1", sides=[b"1", b"1"]),

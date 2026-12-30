@@ -1987,9 +1987,10 @@ def engine_at(root: Path) -> Iterator[None]:
 def own_run(row: dict[str, str], side: str, inputs: ncbi_own.Inputs, ncbi_bin: Path, env: dict[str, str]) -> NcbiRun:
     """NCBI's run of `row` with new ids on `side` and the old ids put back (ncbi_own.py); `ncbi_own.Refused` where that
     is no exact expectation."""
-    def run_in(root: Path) -> NcbiRun:
+    def run_in(root: Path, outfmt: str) -> NcbiRun:
+        run = {**row, "outfmt": outfmt}
         with engine_at(root):
-            return ncbi_row_run(row, [str(ncbi_bin / row["program"]), *search_argv(row), "-num_threads", "1"], env)
+            return ncbi_row_run(run, [str(ncbi_bin / run["program"]), *search_argv(run), "-num_threads", "1"], env)
 
     got = ncbi_own.judged_run(row, side, inputs, ENGINE, ncbi_bin, env, run_in)
     if got.written is None and got.pssms is None:

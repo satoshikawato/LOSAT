@@ -72,10 +72,13 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   - by its inputs: a database whose ids cannot be read (volumes that share one id index, an alias file with an unknown
     key), or that makeblastdb does not write again byte for byte from its records; an accession without a type whose
     digits say its database (`CAD29850.1`); too few free ids of the same form; ids that still meet with the new ids
-    (those of a side that keeps its ids, or a query file that is the `-subject` file too: give one of them as a copy);
+    (those of a side that keeps its ids, or a query file that is the `-subject` file too: give one of them as a copy),
+    where one text as accession, name, `lcl` or PDB id counts as one id, whatever the types, and an id of another type
+    (`gnl`, `gi`, `bbm`, ...) only with one of its own type;
   - by NCBI's runs: a message that names an id, two outputs that differ, and a run with new ids that ends with an error,
     writes a message that the plain run does not write, or shows a hit of length 0 or leaves one out: NCBI does not find
-    a sequence by its own id there either, so its run is no expectation.
+    a sequence by its own id there either, so its run is no expectation. A table with neither `length` nor `slen` runs
+    once more with `slen` for each set of new ids, to see such a hit.
   The judge decides which sequence's id, title, length and letters a hit shows. Where the new ids also change which hits
   NCBI joins, or its statistics (NCBI joins neighbouring hits whose ids match; two queries with one id), the row is no
   `ncbi-own` row until the cause is read in NCBI's source: compare the new freeze with NCBI's plain output first.

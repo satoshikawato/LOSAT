@@ -11,7 +11,7 @@
 //! alone. With `LOSAT_X_BNSEEDBOUND` at `0` every seed is extended, as in the reference code. So the
 //! property under test is that the search does not depend on them: the report, the standard error
 //! and the exit status of each search equal those with either at `0`. The cases (one and two
-//! threads):
+//! threads, unless they say otherwise):
 //! - `-task blastn-short` (reward 1, penalty -3, where the bound rejects most seeds) with a query
 //!   block that takes the diagonal hash (at two threads the strips of `LOSAT_X_PAIRPARNA`) and one
 //!   that takes the diagonal array, `-task blastn -word_size 7`, and blastn-short with reward 2 and
@@ -20,11 +20,12 @@
 //!   no off-diagonal search) on both query files;
 //! - contexts whose cutoffs differ, one of them too short for a word, and seeds at both ends of the
 //!   subject; subjects with no room, or room for one seed, between their ends; and a database whose
-//!   sequences each have cutoffs of their own;
+//!   sequences each have cutoffs of their own, on the array and, at one and four threads, on the hash;
 //! - at four threads, a database whose sequences the workers search without the history of the
 //!   one-thread diagonal hash (`src/algorithm/blastn/blast_engine/diag_spec.rs`), so that the
 //!   hand-over scans some of them a second time, and one of them is searched again: against one
-//!   thread as well, whose decisions the check of the rejected seeds' inserts has to give.
+//!   thread as well, whose decisions the check of the rejected seeds' inserts has to give; and the
+//!   same database in two-hit mode, at one and four threads.
 //!
 //! Under `LOSAT_X_STATS` the searches print the seeds that the bound rejected (`[X_STATS]
 //! BNSEEDBOUND rejected=N`): none with it at `0`, and the same number, more than none, whichever way

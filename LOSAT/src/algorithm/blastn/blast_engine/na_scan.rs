@@ -574,9 +574,9 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
 }
 
 /// The diagonal table of `word_hits`: NCBI's array, NCBI's hash, or a one-hit hash searched without
-/// the history of the one-thread table, which keeps per bucket what the check in ordinal order
-/// needs (`DiagHashTable::is_spec`). A worker's array and its two-hit hash lack that history too;
-/// they give the same decisions without it (`diag_spec.rs`), so they need no form of their own.
+/// the one-thread table's history, which keeps per bucket what the check in ordinal order needs
+/// (`DiagHashTable::is_spec`). The array and two-hit tables give the same hits whatever came before,
+/// two-hit tables except where stored soft masks are out of order (`diag_spec.rs`): no form of their own.
 const ARRAY: u8 = 0;
 const HASH: u8 = 1;
 const HASH_SPEC: u8 = 2;
@@ -588,12 +588,12 @@ const HASH_SPEC: u8 = 2;
 /// The time of the ungapped extensions is taken off the scan's time (`scan_pause_ns`), which
 /// LOSAT_TIMING adds up at the end.
 ///
-/// The loop is compiled for each table and window that a search has: the hash that is checked for
-/// the one-thread decisions (`HASH_SPEC`) is a one-hit hash only (`subject_passes.rs`,
-/// `prelim_subject.rs`: `unordered_hash`). A run with diagnostics, one that counts, traces or times what the scan does
-/// (the debug counters and window, LOSAT_TRACE_BLASTN_*, LOSAT_TIMING, the seed counts of
-/// LOSAT_X_STATS), takes the same steps through a call per word, in one scan for all of them;
-/// without them no word and no hit reads or tests any of that.
+/// The loop is compiled for each table and window that a search has: the hash that is checked for the
+/// one-thread decisions (`HASH_SPEC`) takes one hit only (`unordered_hash` in `subject_passes.rs` and
+/// `prelim_subject.rs`). A run with diagnostics, one that counts, traces or times what the scan
+/// does (the debug counters and window, LOSAT_TRACE_BLASTN_*, LOSAT_TIMING, LOSAT_X_STATS's seed
+/// counts), takes the same steps through a call per word, in one scan for all of them; without
+/// them no word and no hit reads or tests any of that.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:995-1011
 /// (`s_BlastNaExtendDirect`, :963-1030; the diagonal array's loop, :1012-1028, calls

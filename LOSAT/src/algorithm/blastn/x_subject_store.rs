@@ -14,6 +14,7 @@ use crate::seqdb::volume::FENCE_SENTRY;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
+use crate::utils::x_mapped::x_mapped_capacity;
 
 use super::coordination::collect_lowercase_masks;
 
@@ -338,10 +339,8 @@ const RANGE_PIECE: usize = 128 * 1024;
 /// same traceback (`SequenceBlock::x_nucleotide_blastna_ranges`), without the sentinel bytes. They
 /// come from the packed subject `store`, or from the record's `letters`.
 ///
-/// The buffer has the size, and so the place, of the whole letters' (`x_blastna_into`): the free
-/// room that earlier stages left, or new pages, which the allocator gives zeroed and which are not
-/// resident outside the ranges. (A capacity that glibc always maps, `x_mapped_capacity`, came on
-/// top of that free room: EDL933 x Sakai `-ungapped`, 5 MiB more max RSS.) The ranges are decoded in pieces of `RANGE_PIECE`
+/// The buffer is zeroed by the allocator; from `x_mapped::X_MAPPED_FROM` on glibc maps it, so its
+/// pages outside the ranges are never written. The ranges are decoded in pieces of `RANGE_PIECE`
 /// bases on the threads of `pool`, or on this thread without a pool or when they hold no more than
 /// one piece (as `PackedNucleotide::blastna_into_par`).
 pub(crate) fn x_blastna_ranges(
@@ -355,7 +354,8 @@ pub(crate) fn x_blastna_ranges(
     if store.is_some() {
         BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
     }
-    let mut out = vec![0u8; length];
+    let mut out = vec![0u8; x_mapped_capacity(length, 1)];
+    out.truncate(length);
     let mut pieces: Vec<(usize, &mut [u8])> = Vec::with_capacity(ranges.len());
     let (mut rest, mut at) = (out.as_mut_slice(), 0);
     for &(from, to) in ranges {
@@ -366,14 +366,7 @@ pub(crate) fn x_blastna_ranges(
         }
         (rest, at) = (after, to);
     }
-    let decode = |(from, piece): (usize, &mut [u8])| match (store, letters) {
-        (Some(store), _) => store.blastna_range_into(from, piece),
-        (None, Some(letters)) => {
-            encode_iupac_to_blastna_into(&letters[from..from + piece.len()], piece)
-        }
-        (None, None) => unreachable!("a subject set's record is packed or has its letters"),
-    };
-    decode_pieces(pieces, pool, &decode);
+    decode_pieces(pieces, store, letters, pool);
     for &(from, to) in ranges {
         if from > 0 {
             out[from - 1] = FENCE_SENTRY;
@@ -385,13 +378,78 @@ pub(crate) fn x_blastna_ranges(
     out
 }
 
-/// `decode` of each of `pieces` (`x_blastna_ranges`), on the threads of `pool` when they hold more
+/// The blastna letters of a subject set's record in ranges only, as `x_blastna_ranges` decodes them,
+/// but one range after the other without the bases between: for a reader that reads each HSP between
+/// its ends (the re-evaluation of an `-ungapped` search) while the preliminary stage's tables are
+/// held. The letters are never more than the whole record's.
+pub(crate) struct XRangeLetters {
+    ranges: Vec<(usize, usize)>,
+    /// The place in `letters` of each range's first letter.
+    starts: Vec<usize>,
+    letters: Vec<u8>,
+}
+
+impl XRangeLetters {
+    /// The letters of `ranges` (`x_blastna_ranges`' arguments).
+    pub(crate) fn new(
+        store: Option<&PackedNucleotide>,
+        letters: Option<&[u8]>,
+        ranges: Vec<(usize, usize)>,
+        pool: &SearchPool<'_>,
+    ) -> Self {
+        if store.is_some() {
+            BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
+        }
+        let mut starts = Vec::with_capacity(ranges.len());
+        let mut bases = 0;
+        for &(from, to) in &ranges {
+            starts.push(bases);
+            bases += to - from;
+        }
+        let mut out = vec![0u8; bases];
+        let mut pieces: Vec<(usize, &mut [u8])> = Vec::with_capacity(ranges.len());
+        let mut rest = out.as_mut_slice();
+        for &(from, to) in &ranges {
+            let (range, after) = std::mem::take(&mut rest).split_at_mut(to - from);
+            for (index, piece) in range.chunks_mut(RANGE_PIECE).enumerate() {
+                pieces.push((from + index * RANGE_PIECE, piece));
+            }
+            rest = after;
+        }
+        decode_pieces(pieces, store, letters, pool);
+        XRangeLetters {
+            ranges,
+            starts,
+            letters: out,
+        }
+    }
+
+    /// The letters of the range that holds the record's base `at`, and the offset in the record of
+    /// the first of them.
+    pub(crate) fn range_of(&self, at: usize) -> (&[u8], usize) {
+        let index = self.ranges.partition_point(|range| range.0 <= at) - 1;
+        let (from, to) = self.ranges[index];
+        let start = self.starts[index];
+        (&self.letters[start..start + (to - from)], from)
+    }
+}
+
+/// The blastna letters of each of `pieces` (its first base in the record, and its room), from the
+/// packed subject `store` or the record's `letters`, on the threads of `pool` when they hold more
 /// than `RANGE_PIECE` bases.
-fn decode_pieces<F: Fn((usize, &mut [u8])) + Sync>(
+fn decode_pieces(
     pieces: Vec<(usize, &mut [u8])>,
+    store: Option<&PackedNucleotide>,
+    letters: Option<&[u8]>,
     pool: &SearchPool<'_>,
-    decode: &F,
 ) {
+    let decode = |(from, piece): (usize, &mut [u8])| match (store, letters) {
+        (Some(store), _) => store.blastna_range_into(from, piece),
+        (None, Some(letters)) => {
+            encode_iupac_to_blastna_into(&letters[from..from + piece.len()], piece)
+        }
+        (None, None) => unreachable!("a subject set's record is packed or has its letters"),
+    };
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")

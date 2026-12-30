@@ -55,7 +55,7 @@ use super::{
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound};
 
 use super::database::{StageBlock, StageLetters, StageWindow};
-use super::traceback_subject::x_record_in_ranges;
+use super::traceback_subject::x_record_ranges;
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
     calculate_blastn_context_statistics, database, diag_hash_insert_window,
@@ -70,7 +70,7 @@ use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::alignment::x_greedy_prelim::{XPrelimChunkCopy, XPrelimSubject};
 use crate::algorithm::blastn::coordination::{collect_lowercase_masks, LookupTables};
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLookup};
-use crate::algorithm::blastn::x_subject_store::x_blastna_into;
+use crate::algorithm::blastn::x_subject_store::{x_blastna_into, XRangeLetters};
 use crate::blastinput::db_mask::ResolvedMask;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::utils::threading::SearchPool;
@@ -2273,16 +2273,14 @@ pub(super) fn finish_ungapped_prelim(
     // (`x_ungapped_database_stage`, lazily as NCBI does).
     // EXPERIMENT (LOSAT_X_BNTBRANGE): a long record in the ranges of its HSPs only, which the
     // re-evaluation and the identities read between the HSPs' ends.
-    let x_ranged = x_record_in_ranges(&subject, combined_prelim_hits, parallel_pool);
-    let blastna = match &x_ranged {
-        Some((_, blastna)) => Some(blastna.as_slice()),
-        None => subject.blastna,
-    };
-    let mut x_subject_vec: Vec<u8>;
-    let s_blastna: Option<&[u8]> = match (blastna, subject.store, subject.letters) {
+    let x_ranged = x_record_ranges(&subject, combined_prelim_hits)
+        .map(|ranges| XRangeLetters::new(subject.store, subject.letters, ranges, parallel_pool));
+    let mut x_subject_vec: Vec<u8> = Vec::new();
+    let s_blastna: Option<&[u8]> = match (subject.blastna, subject.store, subject.letters) {
         (Some(blastna), _, _) => Some(blastna),
+        // (read from `x_ranged` below)
+        _ if x_ranged.is_some() => Some(&[]),
         (None, Some(store), _) => {
-            x_subject_vec = Vec::new();
             x_blastna_into(store, &mut x_subject_vec);
             Some(x_subject_vec.as_slice())
         }
@@ -2298,7 +2296,10 @@ pub(super) fn finish_ungapped_prelim(
         // collector's caller.)
         ungapped_subject_stage(
             combined_prelim_hits,
-            s_blastna,
+            |at| match &x_ranged {
+                Some(ranged) => ranged.range_of(at),
+                None => (s_blastna, 0),
+            },
             encoded_query_concat_blastna,
             encoded_query_concat_nomask,
             score_matrix,

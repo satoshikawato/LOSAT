@@ -326,7 +326,8 @@ fn the_word_counts_read_the_packed_records() {
 
 /// `x_blastna_ranges` gives the letters of the whole decode inside the ranges, a fence before and
 /// after each range within the record and zero elsewhere, from the packed subject and from the
-/// letters, on one thread and on a pool (ranges of several pieces, `RANGE_PIECE`).
+/// letters, on one thread and on a pool (ranges of several pieces, `RANGE_PIECE`); `XRangeLetters`
+/// gives the letters of the range that holds a base.
 #[test]
 fn a_record_in_ranges_has_the_whole_records_letters_there() {
     let mut rng = Rng(0x5eed_4a11);
@@ -366,6 +367,14 @@ fn a_record_in_ranges_has_the_whole_records_letters_there() {
                     let kept = x_blastna_ranges(None, Some(&seq), long, &ranges, pool);
                     assert!(packed == want, "packed, {threads} threads, {ambiguous}");
                     assert!(kept == want, "letters, {threads} threads, {ambiguous}");
+                    for (store, seq) in [(Some(&store), None), (None, Some(&seq[..]))] {
+                        let compact = XRangeLetters::new(store, seq, ranges.clone(), pool);
+                        for &(from, to) in &ranges {
+                            for at in [from, (from + to) / 2, to - 1] {
+                                assert_eq!(compact.range_of(at), (&whole[from..to], from));
+                            }
+                        }
+                    }
                     Ok(())
                 })
                 .unwrap();

@@ -2247,7 +2247,7 @@ fn an_ungapped_hsp_is_reevaluated_from_ncbis_start_before_its_context() {
         }];
         ungapped_subject_stage(
             &mut hits,
-            &subject,
+            |_| (&subject[..], 0),
             &concat,
             &concat,
             &matrix,

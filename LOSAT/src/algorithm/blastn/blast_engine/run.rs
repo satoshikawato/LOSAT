@@ -9269,7 +9269,8 @@ enum Subjects<'a> {
 /// The steps of NCBI's preliminary stage that finish the HSP list of one subject of an ungapped
 /// (`-ungapped`) search (`Blast_HSPListReevaluateUngapped`, the e-values, the reap by the
 /// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity
-/// codes of the subject (`s_blastna`, whole, without sentinel bytes), the ones below the
+/// codes of the subject (`s_letters` of the HSP's subject start: letters that hold the HSP, without
+/// sentinel bytes, and the subject offset of the first of them), the ones below the
 /// word cutoff of their context or the `-perc_identity` are deleted, the list is sorted by
 /// score again, and the ones above the e-value (`evalue_of`) are deleted. The reap by the
 /// query coverage (`-qcov_hsp_perc`) follows it, where the subject's HSPs are given to the
@@ -9289,9 +9290,9 @@ enum Subjects<'a> {
 /// The identities are counted in the concatenated letters without masks (`query_concat_nomask`,
 /// NCBI's `sequence_nomask`) from the same start (`&query[q_off]`, c++/src/algo/blast/core/blast_hits.c:764).
 #[allow(clippy::too_many_arguments)]
-fn ungapped_subject_stage(
+fn ungapped_subject_stage<'s>(
     hits: &mut Vec<PrelimHit>,
-    s_blastna: &[u8],
+    s_letters: impl Fn(usize) -> (&'s [u8], usize),
     query_concat: &[u8],
     query_concat_nomask: &[u8],
     score_matrix: &[i32; 256],
@@ -9303,11 +9304,12 @@ fn ungapped_subject_stage(
     hits.retain_mut(|hit| {
         let context_idx = hit.context_idx as usize;
         let context_start = hit.query_context_offset as isize;
+        let (s_blastna, s_from) = s_letters(hit.prelim_ss);
         let Some(reevaluated) = ungapped::reevaluate_with_ambiguities_ungapped(
             query_concat,
             s_blastna,
             (context_start + hit.prelim_qs as isize) as usize,
-            hit.prelim_ss,
+            hit.prelim_ss - s_from,
             (hit.prelim_qe - hit.prelim_qs) as usize,
             word_cutoffs[context_idx],
             score_matrix,
@@ -9321,14 +9323,14 @@ fn ungapped_subject_stage(
         hit.prelim_score = reevaluated.score;
         hit.prelim_qs = (reevaluated.q_offset as isize - context_start) as i32;
         hit.prelim_qe = (reevaluated.q_end as isize - context_start) as i32;
-        hit.prelim_ss = reevaluated.s_offset;
-        hit.prelim_se = reevaluated.s_end;
+        hit.prelim_ss = s_from + reevaluated.s_offset;
+        hit.prelim_se = s_from + reevaluated.s_end;
         let align_length = (hit.prelim_qe - hit.prelim_qs) as usize;
         let identities = ungapped::count_identities_ungapped(
             query_concat_nomask,
             s_blastna,
             reevaluated.q_offset,
-            hit.prelim_ss,
+            reevaluated.s_offset,
             align_length,
         );
         // `Blast_HSPTest` (cited above); NCBI's `min_hit_length` is always 0

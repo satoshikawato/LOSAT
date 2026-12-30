@@ -680,7 +680,7 @@ impl SubjectPasses<'_> {
                 .with_blastna(block, ordinal, self.db_hard_mask, masks, |s_blastna| {
                     ungapped_subject_stage(
                         hits,
-                        s_blastna,
+                        |_| (s_blastna, 0),
                         encoded_query_concat_blastna,
                         encoded_query_concat_nomask,
                         score_matrix,

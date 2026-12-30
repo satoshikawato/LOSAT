@@ -391,7 +391,7 @@ pub(super) fn traceback_subject_blastna<'v>(
 /// caller).
 ///
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): a record of a subject set of at least `x_tb_range_min` bases is
-/// traced on its letters in the ranges of its kept HSPs only (`x_record_in_ranges`), as a
+/// traced on its letters in the ranges of its kept HSPs only (`x_record_ranges`), as a
 /// database's sequence is (`database::traceback_listed`, which also says why the alignments that
 /// meet no fence are those of the whole subject). When an alignment meets a fence, what it gave is
 /// dropped and the record is traced again from `kept` on its whole letters.
@@ -404,7 +404,9 @@ pub(super) fn trace_record<R>(
     pool: &SearchPool<'_>,
     mut trace: impl FnMut(BlastnSubjectRef<'_>) -> R,
 ) -> R {
-    if let Some((ranges, blastna)) = x_record_in_ranges(&subject, kept, pool) {
+    if let Some(ranges) = x_record_ranges(&subject, kept) {
+        let (store, letters) = (subject.store, subject.letters);
+        let blastna = x_blastna_ranges(store, letters, subject.length, &ranges, pool);
         let fenced = std::sync::atomic::AtomicBool::new(false);
         let traced = trace(BlastnSubjectRef {
             blastna: Some(&blastna),
@@ -421,15 +423,13 @@ pub(super) fn trace_record<R>(
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): the ranges of the HSPs `hits` on the record `subject` of a
-/// subject set (`x_partial_ranges`) and its blastna letters there (`x_blastna_ranges`), or `None`
-/// where its whole letters are read: a record below `x_tb_range_min` bases, no HSP, or the switch
-/// at `0`. `None` too for a database's sequence, which comes with its letters or has none here
+/// subject set (`x_partial_ranges`), or `None` where its whole letters are read: a record below
+/// `x_tb_range_min` bases, no HSP, or the switch at `0`. `None` too for a database's sequence, which comes with its letters or has none here
 /// (`database::traceback_listed` and `BlastnDatabase::with_blastna` decode it).
-pub(super) fn x_record_in_ranges(
+pub(super) fn x_record_ranges(
     subject: &BlastnSubjectRef<'_>,
     hits: &[PrelimHit],
-    pool: &SearchPool<'_>,
-) -> Option<(Vec<(usize, usize)>, Vec<u8>)> {
+) -> Option<Vec<(usize, usize)>> {
     let record = subject.store.is_some() || subject.letters.is_some();
     if !record || subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {
         return None;
@@ -440,10 +440,7 @@ pub(super) fn x_record_in_ranges(
         return None;
     }
     let spans = hits.iter().map(|hit| (hit.prelim_ss, hit.prelim_se));
-    let ranges = x_partial_ranges(spans, subject.length);
-    let (store, letters) = (subject.store, subject.letters);
-    let blastna = x_blastna_ranges(store, letters, subject.length, &ranges, pool);
-    Some((ranges, blastna))
+    Some(x_partial_ranges(spans, subject.length))
 }
 
 /// The hits of the traceback of an ungapped (`-ungapped`) search on one subject: it aligns

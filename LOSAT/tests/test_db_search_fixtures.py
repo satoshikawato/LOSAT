@@ -597,7 +597,8 @@ class OwnIdTests(unittest.TestCase):
                              ((b"pat|US|7|1 a", b"lcl|7 b"), False), ((b"gi|7 a", b"lcl|7 b"), False),
                              ((b"bbs|7 a", b"gim|7 b"), False), ((b"pdb|2XYZ| a", b"pdb|2XYZ|AA b"), True),
                              ((b"2XYZ_A a", b"pdb|2XYZ| b"), True), ((b"2XYZ_A a", b"2XYZ_B b"), False),
-                             ((b"lcl|2XYZ a", b"pdb|2XYZ|A b"), True),
+                             ((b"lcl|2XYZ a", b"pdb|2XYZ|A b"), True), ((b"lcl|2XYZ_A a", b"pdb|2XYZ|A b"), True),
+                             ((b"lcl|2XYZ_B a", b"pdb|2XYZ|A b"), False),
                              ((b"bbm|123 a", b"gnl|ti|123 b"), False), ((b"gnl|ti|123 a", b"gnl|CDD|123 b"), False),
                              ((b"gi|5|gb|A.1| a", b"gi|6|gb|a.1| b"), True), ((b"NM_1.1 a", b"ref|NM_1.1| b"), True),
                              ((b"pdb|1ABC|A a", b"pdb|1ABC|B b"), False), ((b"pdb|1ABC|A a", b"1ABC_A b"), True),
@@ -671,9 +672,12 @@ class OwnIdTests(unittest.TestCase):
                                     ("+6 delim=; std slen", b"q;s;9;5\n", b"q;s;0;0\n"),
                                     ("0", b"\n", b"id no longer exists in database\n")):
             self.assertEqual(self.judged(lambda q, s, new: (found, b"", 0), outfmt=outfmt), found)
-            self.assertEqual(self.judged(lambda q, s, new: (lost, b"", 0), outfmt=outfmt), lost)
-            with self.assertRaisesRegex(ncbi_own.Refused, "length 0"):
-                self.judged(lambda q, s, new: (lost if new else found, b"", 0), outfmt=outfmt)
+            for plain in (found, lost):
+                with self.assertRaisesRegex(ncbi_own.Refused, "length 0"):
+                    self.judged(lambda q, s, new: (lost if new else plain, b"", 0), outfmt=outfmt)
+        # A query of length 0 is no lost hit.
+        empty = b"Query= q\n\nLength=0\n"
+        self.assertEqual(self.judged(lambda q, s, new: (empty, b"", 0), outfmt="0"), empty)
 
     def test_a_table_without_lengths_runs_once_more_with_them(self):
         for outfmt, sized, lost in (("6 qseqid evalue", "6 slen qseqid evalue", b"0\tq\t1e-9\n"),
@@ -710,7 +714,8 @@ class OwnIdTests(unittest.TestCase):
             self.assertIsNotNone(ncbi_own.own_problems({**row, **change}, side, arguments, outfmt), (change, arguments, outfmt))
 
     # A program that takes a -subject search as NCBI does (the title that it shows is that of the first sequence with the
-    # hit's id), or shows the hit's own title when its file is named `own`; and makeblastdb, whose files are the texts of its input.
+    # hit's id), or shows the hit's own title when its file is named `own`, with the column `slen` first where the format asks
+    # for it (0 for a sequence with the title `lost`); and makeblastdb, whose files are the texts of its input.
     PROGRAM = """\
 #!%s -I
 import os, sys
@@ -728,7 +733,8 @@ else:
     for query, _ in queries:
         for one, own in subjects:
             found = next(title for name, title in queries + subjects if name == one)
-            print(query, one, own if os.path.basename(sys.argv[0]) == "own" else found, sep="\\t")
+            length = [0 if own == "lost" else 4] if "slen" in option("-outfmt") else []
+            print(*length, query, one, own if os.path.basename(sys.argv[0]) == "own" else found, sep="\\t")
 """
 
     def programs(self, *names: str) -> Path:
@@ -770,6 +776,15 @@ else:
         for program, statuses in (("own", ["same", "differs"]), ("blastp", ["differs", "same"])):
             status, text = self.harness(directory, "check", "--losat", str(programs / program))
             self.assertEqual((status, [line.split("\t")[1] for line in text.splitlines()[:2]]), (1, statuses), text)
+
+    def test_a_short_table_is_frozen_only_when_the_run_with_slen_finds_each_hit(self):
+        row = {"row_id": "db.a.6", "covers": "x | ncbi-own: both", "outfmt": "6 qseqid sseqid stitle"}
+        programs = self.programs("blastp")
+        for title, refused in ((b"two", False), (b"lost", True)):
+            directory = self.rows_dir(row, subjects=self.SUBJECTS.replace(b"two", title))
+            with self.assertRaisesRegex(SystemExit, "column slen") if refused else contextlib.nullcontext():
+                self.harness(directory, "freeze", "--ncbi-bin", str(programs))
+            self.assertEqual((directory / "rows/frozen/db.a.6.out").exists(), not refused)
 
     def test_an_own_row_has_no_other_marker_and_no_threads(self):
         row = {"row_id": "r", "kind": "ncbi", "program": "blastp", "db": "d", "query": "q.fa", "extra_args": "", "outfmt": "6",

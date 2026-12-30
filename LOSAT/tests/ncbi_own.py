@@ -860,8 +860,6 @@ def typed_ids(line: bytes) -> Iterator[tuple[bytes | None, bytes, bytes | None]]
     word = first_word(line).lower()
     if word.partition(b"|")[0].decode("latin-1") not in ID_FIELDS or b"|" not in word:
         ids = [(None, word)] if word else []
-        if (match := PDB_WORD.fullmatch(word)) and match.end(1) < len(word):
-            yield b"text", match.group(1), word[match.end(1) + 1:]
     else:
         ids = []
         for one in seq_ids(word):
@@ -876,6 +874,9 @@ def typed_ids(line: bytes) -> Iterator[tuple[bytes | None, bytes, bytes | None]]
                 if name != b"gnl|bl_ord_id":
                     ids.append((name, next(filter(None, parts), b"")))
     for name, text in ids:
+        if name in (None, b"text") and (match := PDB_WORD.fullmatch(text)) and match.end(1) < len(text):
+            # NCBI looks a PDB id up as this text too.
+            yield b"text", match.group(1), text[match.end(1) + 1:]
         found = VERSION.search(text) if name in (None, b"text") else None
         yield (name, text[:found.start()], found.group()) if found else (name, text, None)
 
@@ -975,7 +976,8 @@ def judged_run(row: dict[str, str], side: str, inputs: Inputs, engine: Path, ncb
 
 STD_COLUMNS = ("qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore").split()
 # A hit whose sequence NCBI did not find, in outfmt 0, 5, 13 to 17, and its message for one that it leaves out.
-EMPTY_HIT = re.compile(rb"^Length=0$|<(?:Hit_)?len>0</|\"len\": 0\b|\tLN:0\b|no longer exists in database", re.MULTILINE)
+# (Outfmt 0 writes a query's length after an empty line, a hit's below its title.)
+EMPTY_HIT = re.compile(rb"(?<=[^\n]\n)Length=0$|<(?:Hit_)?len>0</|\"len\": 0\b|\tLN:0\b|no longer exists in database", re.MULTILINE)
 
 
 def table(outfmt: str) -> tuple[list[str], str] | None:
@@ -1013,13 +1015,13 @@ def empty_hits(outfmt: str, got) -> int:
 
 
 def problem_of_run(outfmt: str, plain, got) -> str | None:
-    """What shows that NCBI did not find a sequence by its own new id in the run `got`, against its run `plain` with the
-    old ids; None when nothing does."""
+    """What shows that NCBI did not find a sequence by its own new id in the run `got`; None when nothing does. The run
+    `plain` with the old ids says which messages are not about that; a hit lost there too is lost all the same."""
     if got.run.returncode:
         return f"exit {got.run.returncode}: {got.err[:150]!r}"
     if more := Counter(got.err.splitlines()) - Counter(plain.err.splitlines()):
         return f"a message that it does not write with the old ids: {next(iter(more))[:150]!r}"
-    if empty_hits(outfmt, got) > empty_hits(outfmt, plain):
+    if empty_hits(outfmt, got):
         return "a hit of length 0 or left out"
     return None
 

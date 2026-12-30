@@ -200,7 +200,17 @@ export async function task(page: Page, value: string): Promise<void> {
   await page.getByTestId(`param-task-${value}`).check();
 }
 
+/**
+ * Presses "Run LOSAT", once no query or subject source is being read: the card of a source grows when its records are read
+ * and moves the button, and a press whose release comes after the move is no click (WebKit and Firefox release later than
+ * they press, and Playwright checks the target at the press only). A test that waits for one of its two sources alone
+ * (`settled`) lost its press so: small-examples.spec.ts in WebKit, dev's Web run 52778197166, 2026-12-30.
+ */
 export async function submit(page: Page): Promise<void> {
+  const reading = (role: Role) => `[data-testid^="${role}-source-"][data-status="indexing"]`;
+  await withStepTime(SOURCE_READ_TIMEOUT, () =>
+    expect(page.locator(`${reading('query')}, ${reading('subject')}`)).toHaveCount(0, { timeout: SOURCE_READ_TIMEOUT }),
+  );
   await expect(page.getByTestId('argv-validation')).not.toHaveAttribute('data-state', 'checking');
   await page.getByTestId('run-losat').click();
 }

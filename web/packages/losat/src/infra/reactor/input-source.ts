@@ -105,7 +105,7 @@ export interface BlobRead extends Omit<BlobRange, 'read'> {
   raw(): Promise<Uint8Array>;
   /** The input's bytes among those that were read, joined in the memory of `bytes`. */
   take(bytes: Uint8Array): Uint8Array;
-  /** Copies the input's bytes among those that were read to `into`, from `at` on: one copy, where `take` and a copy of what it gives are two. */
+  /** Copies the input's bytes among those that were read to `into`, from `at` on: once, also those after left-out bytes, which `take` moves first. */
   put(bytes: Uint8Array, into: Uint8Array, at: number): void;
   /** Reads, and gives what `take` gives. */
   load(): Promise<Uint8Array>;

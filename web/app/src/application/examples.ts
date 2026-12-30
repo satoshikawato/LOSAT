@@ -97,7 +97,7 @@ export interface ExamplesDeps {
   readonly bundled: () => Promise<Readonly<Record<BundledId, string>>>;
   readonly downloader: FileDownloader;
   readonly store: ExampleStore;
-  readonly draft: Pick<SearchDraft, 'useExample' | 'dropExample' | 'started'> & { readonly state: Pick<Store<DraftState>, 'get'> };
+  readonly draft: Pick<SearchDraft, 'useExample' | 'dropExample'> & { readonly state: Pick<Store<DraftState>, 'get'> };
   /** Deletions between tabs; without it, a tab hears only its own. */
   readonly deletions?: ExampleDeletions;
   /** Where a saved copy can be written; without it, "Save to folder…" and "Download" are not offered. */
@@ -374,7 +374,7 @@ export class ExampleLoader {
       fail('The small example could not be loaded', set.label);
       return;
     }
-    if (!signal.aborted) await this.finish(set, records[set.id], signal);
+    if (!signal.aborted) this.finish(set, records[set.id]);
   }
 
   /** Loads a set from the copy saved in this browser, or downloads and saves it. */
@@ -394,7 +394,7 @@ export class ExampleLoader {
     }
     if (kept !== undefined) {
       this.setSaved(set.id, kept.copy);
-      await this.finish(set, kept.file, signal);
+      this.finish(set, kept.file);
       return;
     }
     progress({ state: 'downloading', bytes: 0 });
@@ -441,20 +441,15 @@ export class ExampleLoader {
     if (signal.aborted) return;
     if (saved === undefined) {
       this.setSaved(set.id, null);
-      await this.finish(set, data, signal);
-      if (note !== undefined && !signal.aborted) this.update({ note: { id: set.id, text: note } });
+      this.finish(set, data);
+      if (note !== undefined) this.update({ note: { id: set.id, text: note } });
     } else {
-      await this.finish(set, saved.file, signal);
+      this.finish(set, saved.file);
     }
   }
 
-  /**
-   * Puts the set into the draft with the query of the mode chosen now, if the mode has the set. A search that is being started
-   * takes the form as it was at the press of Run LOSAT, so the set waits for it; a Cancel meanwhile (`signal`) leaves the form.
-   */
-  private async finish(set: ExampleSet, data: Blob | string, signal: AbortSignal): Promise<void> {
-    await this.deps.draft.started();
-    if (signal.aborted) return;
+  /** Puts the set into the draft with the query of the mode chosen now, if the mode has the set. */
+  private finish(set: ExampleSet, data: Blob | string): void {
     this.running = undefined;
     const program = this.deps.draft.state.get().program;
     let loaded = this.state.get().loaded;

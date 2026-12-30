@@ -554,7 +554,7 @@ export class SearchDraft {
   private nextKey = 1;
   /** The settings that are being put into the form (applySettings): one at a time, and "Run LOSAT" waits for them. */
   private applying: Promise<unknown> = Promise.resolve();
-  /** The search that "Run LOSAT" is starting (submit): settings for the form (applySettings) and an Example (`started`) wait for it. */
+  /** The search that "Run LOSAT" is starting (submit): settings for the form (applySettings) wait for it. */
   private submission: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: DraftDeps) {
@@ -2118,11 +2118,6 @@ export class SearchDraft {
     }
   }
 
-  /** Settles once the search that is being started, if one is, has taken the form as it was at the press. */
-  async started(): Promise<void> {
-    await this.submission;
-  }
-
   /**
    * Runs the waiting work at once and settles when no indexing, check, validation or
    * revision is in progress (submit, and tests).
@@ -2168,7 +2163,10 @@ export class SearchDraft {
     await this.validationSettled();
     const problem = this.printsText() ? undefined : accessions();
     if (problem !== undefined) return { ok: false, message: problem };
-    await this.idle();
+    // An input that comes just as the work before it ends (an Example, woken by the same answer) is waited for too: the form is
+    // read in the step that finds nothing left to wait for.
+    do await this.idle();
+    while (this.timers.size > 0 || this.pending.size > 0);
     const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
     if (this.printsText()) return this.enqueuePrinting();
     for (const role of ROLES) {

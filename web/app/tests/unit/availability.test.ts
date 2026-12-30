@@ -460,31 +460,24 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
       });
     }
 
-    it.each([false, true])('comes into the form after the search that Run LOSAT is starting has taken it, unless it was cancelled (cancelled: %s)', async (cancelled) => {
-      const gate = newGate();
-      const queued: string[] = [];
-      const { draft } = setup({}, gate, {}, () => void queued.push(draft.state.get().query.paste));
-      const downloader = new FakeFileDownloader({ [SIXTEEN_S.url]: SET });
-      const store = new MemoryExampleStore({ persistent: true, now: () => Date.UTC(2026, 11, 30) });
-      const examples = new ExampleLoader({ bundled: async () => SMALL_EXAMPLES, downloader, store, draft });
-      gate.on = true;
-      draft.setPaste('query', '>q\nACGT\n');
-      draft.setPaste('subject', '>s\nACGT\n');
-      const run = draft.submit();
-      await until(() => gate.held.length === 2);
-      examples.load(SIXTEEN_S.id);
-      await until(() => examples.state.get().saved[SIXTEEN_S.id] != null);
-      // The set is there and could go into the form; the inputs that Run LOSAT reads are still those of the press.
-      await later(20);
-      expect(draft.state.get().query.paste).toBe('>q\nACGT\n');
-      if (cancelled) examples.cancel();
-      gate.release();
-      expect((await run).ok).toBe(true);
-      expect(queued).toEqual(['>q\nACGT\n']);
-      await examples.idle();
-      await draft.idle();
-      expect(examples.state.get().loaded?.id).toBe(cancelled ? undefined : SIXTEEN_S.id);
-      expect(draft.state.get().query.paste === '>q\nACGT\n').toBe(cancelled);
+    it('starts the search of an input that comes at any step after the last one was read', async () => {
+      const refused: string[] = [];
+      for (let steps = 0; steps < 60; steps++) {
+        const gate = newGate();
+        const { draft } = setup({}, gate);
+        gate.on = true;
+        draft.setPaste('query', '>q\nACGT\n');
+        draft.setPaste('subject', '>s\nACGT\n');
+        const run = draft.submit();
+        await until(() => gate.held.length === 2);
+        gate.release();
+        for (let step = 0; step < steps; step++) await Promise.resolve();
+        draft.setPaste('query', '>other\nACGT\n');
+        const answer = await run;
+        if (!answer.ok) refused.push(`${steps}: ${answer.message}`);
+        await draft.idle();
+      }
+      expect(refused).toEqual([]);
     });
 
     it('waits for the options that a validation asked again', async () => {

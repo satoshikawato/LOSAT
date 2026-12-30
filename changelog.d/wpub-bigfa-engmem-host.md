@@ -7,8 +7,8 @@
   once (before: it could wait 15 s beside a file of 2.1 GB), and removing the file ends its check.
 - LOSAT Web: the BLAST archive (`-outfmt 11`) now shows the whole defline of a FASTA record whose line NCBI's reader joins with
   the next one after a tab or another control character (files that mix CR and LF line ends).
-- LOSAT Web: an Example chosen while Run LOSAT is still starting a search comes into the form after that search has taken its
-  inputs. It could replace them before: the search then failed, or searched the Example.
+- LOSAT Web: Run LOSAT no longer fails with "is still being read" when an Example comes into the form at the moment at which the
+  search is about to take its inputs.
 - LOSAT Web: a search whose engine loader gets no answer from the site fails after 30 seconds with its reason, instead of waiting
   without end.
 - The npm package `losat`: the engine asks its host for the bytes of an input (`losat_host.input_read`; ABI version 24,

@@ -8,12 +8,17 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:129-141
 
+mod volume_steps;
+
 use crate::wording::ENGINE_ERROR;
 use anyhow::{bail, Result};
+
+use volume_steps::{searched, VolumeMerge, VolumeSteps};
 
 use super::{database, BlastpRuntimeLookup};
 use crate::algorithm::blastp::args::{BlastpCompositionMode, ResolvedBlastpArgs};
 use crate::algorithm::blastp::hsp::BlastpHitList;
+use crate::algorithm::rps_search::engine::volume_flow::search_volumes;
 use crate::algorithm::rps_search::engine::{
     batch_gapped_k, RpsFrame, RpsQuery, RpsRun, RpsSearch, RpsWorkers,
 };
@@ -380,8 +385,9 @@ pub(super) fn rps_set_up(
 /// `-max_target_seqs` and not to be sorted or cut by blastp's driver before the formatter's cut),
 /// and the gapped K of each query's outfmt 0 footer (volume 0's).
 ///
-/// Every volume is searched alone, the queries in parallel, and its files are unmapped before
-/// the next volume's are mapped. NCBI searches the volumes in the sorted order of their paths
+/// Every (query, volume) pair is searched alone, the units of all volumes one sequence for the
+/// threads (`volume_flow`), and a volume's files are unmapped when its last query has finished.
+/// NCBI searches the volumes in the sorted order of their paths
 /// (a `set<string>`, `FindVolumePaths`), each a search unit with its own statistics
 /// (`RpsUnits`: the search spaces, the Gumbel block and the shortest length under
 /// `x_AdjustDbSize`'s length and count), a per-volume hit list size, and merges each query's
@@ -403,38 +409,14 @@ pub(super) fn rps_search(
         bail!("a search without -db is not supported by LOSAT's {program}");
     };
     let db = database.seqdb();
-    let RpsVolumeSet {
-        volumes: db_volumes,
-        starts,
-        order,
-    } = RpsVolumeSet::with_order(db, units.order().to_vec());
+    let volumes = RpsVolumeSet::with_order(db, units.order().to_vec());
     let cbs = cbs_mode(args);
-    let searchsp = args.searchsp.unwrap_or(0);
-    // Each query's effective search space in the unit being searched, with the effective lengths
-    // of the unit it was computed for (`RpsUnits::eff_lengths`): the set-up's are the first unit's;
-    // a unit of other lengths computes its own (`RpsUnits::search_space`; in the common case
-    // every unit's lengths are the first's).
-    let mut spaces: ((i64, i32), Vec<i64>) = (
-        units.eff_lengths(units.first()),
-        run.contexts
-            .iter()
-            .zip(run.search_spaces)
-            .map(|(ctx, &space)| {
-                if ctx.is_valid && ctx.aa_len > 0 {
-                    space.unwrap_or(0)
-                } else {
-                    0
-                }
-            })
-            .collect(),
-    );
-    let lambda = run.gapped_params.lambda;
     // The score block for the matrix information of the redo.
     let sbp = if cbs > 0 {
         Some(crate::algorithm::rps_search::redo::redo_score_block(
             args.scoring.matrix,
             crate::core::psi::KarlinBlk {
-                lambda,
+                lambda: run.gapped_params.lambda,
                 k: run.gapped_params.k,
                 h: run.gapped_params.h,
             },
@@ -442,305 +424,66 @@ pub(super) fn rps_search(
     } else {
         None
     };
-    // The X-drops in bits and the gap trigger (`RpsSearch::x_drop_bits`); the engine converts
-    // them at each volume's scale (`RpsRun::cutoffs`, `RpsRun::gapped_x_drops`).
-    let x_drops = rps.x_drop_bits();
-    // The reports' identities (`RpsSearchRun::recount_identities`).
-    let recount_identities = run.recount_identities;
-    // The first query of each query's batch: its length (`-qcov_hsp_perc`) and, among the batch's
-    // valid queries, the ungapped block that the redo's score block copy holds (`kbp_psi[0]`).
-    let mut first_query_length = vec![0usize; run.contexts.len()];
-    let mut batch_kbp: Vec<KarlinParams> =
-        run.contexts.iter().map(|ctx| ctx.karlin_params).collect();
-    for batch in &run.batches {
-        if let Some(first) = run.contexts.get(batch.start) {
-            for length in &mut first_query_length[batch.clone()] {
-                *length = first.aa_len;
-            }
-        }
-        if let Some(valid) = run.contexts[batch.clone()]
-            .iter()
-            .find(|ctx| ctx.is_valid && ctx.aa_len > 0)
-        {
-            for kbp in &mut batch_kbp[batch.clone()] {
-                *kbp = valid.karlin_params;
-            }
-        }
-    }
-    let mut gapped_k = Vec::new();
-    let mut moved_lengths = Vec::new();
     // The volumes' set-up kept from search to search of the database (`RpsRunState`); worker
     // scratches (`RpsWorkers`) live only for this search and are dropped before prefetch/reports
     // or DELTABLAST's main `-db` rounds.
     let mut state = database.rps_state();
-    let state = &mut *state;
-    let setup = state.setup.get_or_insert_with(|| {
+    let setup = state.setup.take().unwrap_or_else(|| {
         RpsVolumeSetup::new(program)
             .with_scoring(&rps.matrix_search, args.scoring)
-            .with_database(database.name(), db_volumes.len(), rps.domain_search)
+            .with_database(database.name(), volumes.volumes.len(), rps.domain_search)
     });
-    let workers = RpsWorkers::new(pool.threads());
-    // The first failing batch (its number and error) of the volumes searched so far: the run
-    // ends there after the reports of the batches before it (`batch_report_error`).
-    let spans: Vec<usize> = run.batches.iter().map(|batch| batch.len()).collect();
-    let mut failed: Option<(usize, anyhow::Error)> = None;
-    // The first query batch whose merge of the volumes compared a Seq-align without its E-value
-    // (`merge_volume`): refused where NCBI would report it, after its searches of every volume
-    // and the reports of the batches before it (`batch_report_error`).
-    let mut merge_evalue_absent: Option<usize> = None;
-    for ((position, &index), unit) in order.iter().enumerate().zip(units.units()) {
-        let volume = &db_volumes[index];
-        // The query batches (`run.batches`) whose search of this volume NCBI reaches: NCBI
-        // finishes batch 0 over every volume before it sets up batch 1, so a failing batch ends
-        // the run only when it is batch 0; otherwise the later volumes go on for the batches
-        // before it (one of them may fail there first), as `search_window` of RPSTBLASTN does.
-        let live = failed.as_ref().map_or(spans.len(), |(batch, _)| *batch);
-        // The unit's Gumbel block (none with `-searchsp`, at any value, or `OLD_FSC`), from its
-        // own length (`RpsUnits::gumbel_length`).
-        let gumbel = if run.gumbel {
-            Some(
-                crate::stats::lookup_protein_gumbel_params(
-                    &args.scoring,
-                    units.gumbel_length(unit),
-                )
-                .ok_or_else(|| {
-                    anyhow::anyhow!("missing NCBI gumbel parameters for supported blastp scoring")
-                })?,
-            )
-        } else {
-            None
-        };
-        let files = match setup.open(volume, cbs > 0)? {
-            Ok(files) => files,
-            Err(error) => {
-                let first = run.batches.first().cloned().unwrap_or_default();
-                return Err(rps_volume_error(
-                    error,
-                    &run.query_records[first.clone()],
-                    run.query_scopes,
-                    first.start,
-                )
-                .into());
-            }
-        };
-        // The unit's concatenated length where NCBI's engine meets it, in the unit's search of the
-        // first batch with a valid query (after the queries' set-up and the unit's setup, which
-        // `run_call` checked): LOSAT's refusal (`RpsUnit::check_engine_length`), held for that
-        // batch (`RpsRun::refused_volume`; none where no query is searched).
-        let engine_length = unit.check_engine_length(args.window_size, program).err();
-        let masked: Vec<Option<Vec<u8>>> = run
-            .contexts
-            .iter()
-            .map(|ctx| mask_unsupported_letters(&ctx.aa_seq, files.alphabet))
-            .collect();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:932-940
-        // (The stretch is NCBI's only inside the Gumbel block's branch: blast_parameters.c:922-945.)
-        let prelim_evalue = if cbs > 1 && gumbel.is_some() {
-            5.0 * args.evalue
-        } else {
-            args.evalue
-        };
-        // Each query's effective search space in this unit (`spaces`).
-        let lengths = units.eff_lengths(unit);
-        if lengths != spaces.0 {
-            spaces = (
-                lengths,
-                run.contexts
-                    .iter()
-                    .map(|ctx| {
-                        if !(ctx.is_valid && ctx.aa_len > 0) {
-                            Ok(0)
-                        } else {
-                            units.search_space(
-                                unit,
-                                ctx.aa_len as i64,
-                                run.gapped_params,
-                                searchsp,
-                                program,
-                            )
-                        }
-                    })
-                    .collect::<Result<Vec<i64>>>()?,
-            );
-        }
-        let search_spaces = &spaces.1;
-        // The preliminary stage's spaces where its lengths are not the setup's
-        // (`RpsUnits::prelim_lengths`: one volume whose total is negative; `RpsRun::prelim_spaces`).
-        let prelim_spaces = units
-            .prelim_lengths(unit, searchsp)
-            .map(|(length, count)| {
-                run.contexts
-                    .iter()
-                    .map(|ctx| {
-                        if !(ctx.is_valid && ctx.aa_len > 0) {
-                            Ok(0)
-                        } else {
-                            Ok(crate::stats::setup::calc_eff_lengths(
-                                ctx.aa_len as i64,
-                                length,
-                                count,
-                                run.gapped_params,
-                                0,
-                                program,
-                            )?
-                            .eff_searchsp)
-                        }
-                    })
-                    .collect::<Result<Vec<i64>>>()
-            })
-            .transpose()?;
-        let engine = RpsRun {
-            queries: run
-                .contexts
-                .iter()
-                .zip(&first_query_length)
-                .zip(&masked)
-                .zip(&batch_kbp)
-                .zip(search_spaces)
-                .map(
-                    |((((ctx, &first), masked), &batch_kbp), &search_space)| RpsQuery {
-                        frames: vec![RpsFrame {
-                            frame: 0,
-                            search_space,
-                            aa_seq: masked.as_deref().unwrap_or(&ctx.aa_seq),
-                            valid: ctx.is_valid && ctx.aa_len > 0,
-                            kbp_std: ctx.karlin_params,
-                            first_query_length: first,
-                            // The letters as read where the searched ones are masked: before
-                            // SEG and the lower-case masks (`aa_seq_nomask`), else before the
-                            // 26-column mask. The tabular report with a field list counts its
-                            // identities on the rows itself, inside NCBI's alignment block,
-                            // which the engine's count opens (`tabular::needs_rows`): it keeps
-                            // that count.
-                            aa_seq_nomask: if recount_identities {
-                                ctx.aa_seq_nomask
-                                    .as_deref()
-                                    .or(masked.as_ref().map(|_| ctx.aa_seq.as_slice()))
-                            } else {
-                                None
-                            },
-                        }],
-                        batch_kbp,
-                        segs: &[],
-                    },
-                )
-                .collect(),
-            matrix: args.scoring.matrix,
-            gapped: *run.gapped_params,
-            gumbel: gumbel.as_ref(),
-            batches: &spans,
-            eff_lengths: lengths,
-            // The hit cutoff's subject length (`RpsUnit::setup_subject_length`): the unit's
-            // shortest length with the Gumbel block (where the cutoff reads it), else its total
-            // over its count, which only the cutoff with sum statistics reads. `None` (NCBI's
-            // setup error) is refused before (`call_setup::setup_fails`).
-            cutoff_subject_length: unit.setup_subject_length(run.gumbel).unwrap_or(0),
-            evalue: args.evalue,
-            prelim_evalue,
-            cbs,
-            sbp: sbp.as_ref(),
-            hitlist_size: args.traceback_hitlist_size(),
-            prelim_hitlist_size: run.prelim_hitlist_size,
-            window: args.window_size,
-            // The unit's concatenated length `Lc` (an alias file's `LENGTH` and `NSEQ` over one
-            // volume).
-            concat_length: unit.concat_length(),
-            sorts_results: unit.sorts_results,
-            prelim_spaces: prelim_spaces.as_deref(),
-            x_drop_ungapped_bits: x_drops.ungapped,
-            x_drop_gapped_bits: x_drops.gapped,
-            x_drop_final_bits: x_drops.final_,
-            gap_trigger_bits: x_drops.gap_trigger,
-            options: rps,
-            program,
-        };
-        // The volume's search, or its refusal before any query is searched (the unit's
-        // concatenated length), which the first batch with a valid query meets
-        // (`RpsRun::refused_volume`). `-sum_stats true` is refused in the search of each query
-        // whose preliminary list keeps an HSP (`RpsSearch::sum_stats`).
-        let results = match engine_length {
-            Some(refusal) => engine.refused_volume(refusal),
-            None => engine.search_volume(
-                &files,
-                &ProfileLetters::new(setup, volume, starts[index]),
-                pool,
-                &workers,
-            ),
-        };
-        if position == 0 {
-            let moved = results.moved_lengths();
-            moved_lengths.extend(moved.iter().map(|moved| (moved.query, moved.lengths)));
-        }
-        // The live batches' results in NCBI's order (`RpsVolumeResults::batches`): each batch's
-        // traced lists, up to the first batch that fails.
-        let mut traced = Vec::new();
-        for (number, batch) in results.batches(&spans).into_iter().take(live).enumerate() {
-            match batch {
-                Ok(results) => traced.extend(results),
-                Err(error) => {
-                    failed = Some((number, error));
-                    break;
-                }
-            }
-        }
-        // The volume's mappings and per-volume data go before the next volume is opened (and
-        // before its lists are merged): at most one volume's pages are resident.
-        drop(engine);
-        drop(masked);
-        let aux_karlin_k = files.aux.karlin_k.clone();
-        drop(files);
-        // After a failing batch, the volume's lists of the batches before it (`traced` holds only
-        // those) are merged still, as NCBI searches each of them over every volume before it
-        // reaches the failing one, whose reports they precede (`search_window` of RPSTBLASTN).
-        // A failure of batch 0 leaves nothing to merge or report: blastp's driver writes what
-        // NCBI writes before it (`batch_report_error`).
-        if matches!(failed, Some((0, _))) {
-            break;
-        }
-        // The volume's local ordinal ids become the database's.
-        let start = starts[index];
-        let mut lists: Vec<Option<BlastpHitList>> = Vec::with_capacity(traced.len());
-        let mut k_marks = Vec::with_capacity(traced.len());
-        for traced in traced {
-            let mut list = traced.hit_list;
-            if let Some(list) = list.as_mut() {
-                // (Each list holds exactly its `hsplist_count` lists already: the volume's search
-                // cut it to its count, `RpsTraceScratch::keep_exact`.)
-                shift_ordinal_ids(list, start);
-            }
-            lists.push(list);
-            k_marks.push(traced.k_mark);
-        }
-        if position == 0 {
-            // The K of the footers: volume 0's marks and `.aux` Ks (`thread_results[0]`), of every
-            // batch (a failed run reports none of them here: at the failing batch, NCBI's error
-            // or LOSAT's refusal, blastp's driver searches the batches before again alone and
-            // reports them, `batch_report_error`).
-            if failed.is_none() {
-                gapped_k = batch_gapped_k(
-                    &run.batches,
-                    &k_marks,
-                    &aux_karlin_k,
-                    run.gapped_params.k,
-                    cbs > 0,
-                );
-            }
-            for (slot, list) in hit_lists.iter_mut().zip(lists) {
-                *slot = list;
-            }
-        } else {
-            // Merged into the running lists at once: no later volume's lists are held.
-            if let Some(query) = merge_volume(hit_lists, lists) {
-                let batch = run
-                    .batches
-                    .iter()
-                    .take_while(|batch| batch.end <= query)
-                    .count();
-                merge_evalue_absent = Some(merge_evalue_absent.map_or(batch, |b| b.min(batch)));
-            }
-        }
+    let steps = VolumeSteps {
+        rps,
+        args,
+        run,
+        units,
+        volumes: &volumes,
+        setup: &setup,
+        cbs,
+        sbp: sbp.as_ref(),
+        batch_firsts: VolumeSteps::batch_firsts(run),
+        spans: run.batches.iter().map(|batch| batch.len()).collect(),
+        masked: std::sync::OnceLock::new(),
+    };
+    let mut merge = VolumeMerge {
+        batches: &run.batches,
+        spans: &steps.spans,
+        starts: (volumes.order.iter())
+            .map(|&index| volumes.starts[index])
+            .collect(),
+        table_k: run.gapped_params.k,
+        cbs,
+        hit_lists: &mut *hit_lists,
+        setup: setup.clone(),
+        refused: None,
+        failed: None,
+        evalue_absent: None,
+        gapped_k: Vec::new(),
+        moved_lengths: Vec::new(),
+    };
+    search_volumes(
+        volumes.order.len().min(units.units().len()),
+        run.contexts.iter().filter(|ctx| searched(ctx)).count(),
+        pool,
+        &RpsWorkers::new(pool.threads()),
+        &|position| steps.open(position),
+        &mut |position, set_up, results| merge.volume(position, set_up, results),
+    );
+    let VolumeMerge {
+        setup,
+        refused,
+        failed,
+        evalue_absent: merge_evalue_absent,
+        gapped_k,
+        moved_lengths,
+        ..
+    } = merge;
+    state.setup = Some(setup);
+    drop(state);
+    if let Some(error) = refused {
+        return Err(error);
     }
-    drop(workers);
     // The reports look the profiles up by ordinal id (`report_ordinal_ids`), batch after batch as
     // NCBI's loop reports them, up to a batch whose search failed: a profile that they would not
     // find among those they report (the first `-max_target_seqs` of each query's merged list)
@@ -784,7 +527,7 @@ pub(super) fn rps_search(
     Ok(RpsSearched {
         gapped_k,
         moved_lengths,
-        volumes: order.len(),
+        volumes: volumes.order.len(),
         unlisted,
     })
 }

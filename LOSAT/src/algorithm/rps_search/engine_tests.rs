@@ -1,4 +1,41 @@
+use super::volume_search::VolumeSearch;
 use super::*;
+use crate::algorithm::rps_search::traceback::formatter_identities;
+use crate::algorithm::rps_search::volumes::ProfileLetters;
+use crate::seqdb::rps::RpsVolumeFiles;
+
+impl RpsRun<'_> {
+    /// The run's results on one volume alone, its units shared by the threads of `pool`.
+    fn search_volume(
+        &self,
+        files: &RpsVolumeFiles,
+        letters: &ProfileLetters<'_>,
+        pool: &crate::utils::threading::SearchPool<'_>,
+        workers: &RpsWorkers,
+    ) -> RpsVolumeResults {
+        let search = match self.set_up_volume(files) {
+            Ok(search) => search,
+            Err(refusal) => return self.refused_volume(refusal),
+        };
+        let volume = VolumeSearch {
+            run: self,
+            files,
+            letters,
+            search: &search,
+        };
+        let work = || {
+            workers.with(|scratch| {
+                while let Some(unit) = search.take_unit() {
+                    volume.run_unit(scratch, unit);
+                }
+            })
+        };
+        pool.install(|| {
+            rayon::scope(|scope| (0..pool.threads()).for_each(|_| scope.spawn(|_| work())))
+        });
+        search.take_results(self)
+    }
+}
 
 // C11 6.3.1.4: a double converts to `int` truncated toward zero when the truncated value is
 // representable; otherwise (and for NaN) the behaviour is undefined, which `int4_of` refuses.
@@ -49,7 +86,7 @@ fn x_drop_run<'a>(
 ) -> RpsRun<'a> {
     RpsRun {
         queries: Vec::new(),
-        batches: &[],
+        batches: Vec::new(),
         matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
@@ -58,7 +95,7 @@ fn x_drop_run<'a>(
             alpha: 1.9,
             beta: -30.0,
         },
-        gumbel: Some(gumbel),
+        gumbel: Some(*gumbel),
         cutoff_subject_length: 0,
         eff_lengths: (0, 0),
         evalue: 10.0,
@@ -285,7 +322,7 @@ fn the_sum_statistics_cutoffs_are_per_query_batch() {
         let cutoffs = |batches: &[usize]| {
             RpsRun {
                 queries: queries(),
-                batches,
+                batches: batches.to_vec(),
                 cutoff_subject_length: subject_length,
                 ..x_drop_run(&gumbel, &options, 15.0, 25.0)
             }
@@ -363,7 +400,7 @@ fn the_sum_statistics_cutoffs_of_six_frames_are_by_query_and_frame() {
     let cutoffs = |batches: &[usize], subject_length: i32| {
         RpsRun {
             queries: queries(),
-            batches,
+            batches: batches.to_vec(),
             gumbel: None,
             cutoff_subject_length: subject_length,
             ..x_drop_run(&gumbel, &options, 15.0, 25.0)
@@ -865,6 +902,66 @@ fn encoded(text: &str) -> Vec<u8> {
     letters
 }
 
+// What a search has checked of a volume stays for the openings after it: its marks go with the set-up
+// that opened the volume (`RpsVolumeSetup::for_volume`) into the run's (`admit`), and the volume's
+// later openings share them, also two at the same time.
+#[test]
+fn what_a_search_has_checked_stays_for_the_openings_after_it() {
+    use crate::algorithm::rps_search::volumes::{RpsVolumeSet, RpsVolumeSetup};
+    let (dir, db) = rps_mini("marks");
+    let volumes = RpsVolumeSet::of(&db);
+    let volume = &volumes.volumes[0];
+    let open = |setup: &mut RpsVolumeSetup| match setup.open(volume, false).unwrap() {
+        Ok(files) => files,
+        Err(_) => panic!("rps_mini opens"),
+    };
+    let search = |setup: &RpsVolumeSetup, files: &RpsVolumeFiles, letters: &str| {
+        let letters = encoded(letters);
+        let words = &letters[1..letters.len() - 1];
+        let profiles = ProfileLetters::new(setup, volume, 0);
+        assert!(profiles.cell_check(files).table_for(words).is_ok());
+    };
+    let marked = |setup: &RpsVolumeSetup, files: &RpsVolumeFiles| {
+        let profiles = ProfileLetters::new(setup, volume, 0);
+        let cells = profiles.cell_check(files);
+        cells.checked.map(|checked| {
+            (0..crate::seqdb::rps::RPS_BACKBONE_SIZE)
+                .filter(|&word| checked.contains(word))
+                .count()
+        })
+    };
+    let proteins = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/q40.faa"),
+    )
+    .unwrap();
+    let query: String = (proteins.lines().skip(1))
+        .take_while(|line| !line.starts_with('>'))
+        .collect();
+    let (start, rest) = query.split_at(query.len() / 2);
+
+    let mut run = RpsVolumeSetup::new("RPSBLAST");
+    let mut first = run.for_volume();
+    let files = open(&mut first);
+    assert_eq!(marked(&first, &files), Some(0));
+    search(&first, &files, start);
+    let of_start = marked(&first, &files);
+    assert!(of_start > Some(0));
+    assert_eq!(marked(&run, &files), None);
+    run.admit(first).unwrap();
+    assert_eq!(marked(&run, &files), of_start);
+
+    let (mut second, mut third) = (run.for_volume(), run.for_volume());
+    let (second_files, third_files) = (open(&mut second), open(&mut third));
+    assert_eq!(marked(&third, &third_files), of_start);
+    search(&second, &second_files, rest);
+    let of_both = marked(&second, &second_files);
+    assert!(of_both > of_start);
+    assert_eq!(marked(&third, &third_files), of_both);
+    assert_eq!(marked(&run, &files), of_both);
+    drop((files, second_files, third_files));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // D2 of PS12s: a volume's search with every valid context of every query a unit of the pool
 // (the query finished by the worker that searches its last context) gives each query the
 // results of the search one context after another on one worker; a query whose cutoffs are
@@ -958,7 +1055,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         .collect();
     let run = RpsRun {
         queries,
-        batches: &[6],
+        batches: vec![6],
         matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
@@ -967,7 +1064,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
             alpha: 1.9,
             beta: -30.0,
         },
-        gumbel: Some(&gumbel),
+        gumbel: Some(gumbel),
         cutoff_subject_length: 180,
         eff_lengths: (0, 0),
         evalue: 10.0,
@@ -1038,7 +1135,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
 
 // S1 and N1 of the review of PS12s: a batch's refusal of a query's cutoffs comes before the
 // search errors of the batch's earlier queries (NCBI sets the cutoffs of the whole batch before
-// its scan, blast_engine.c:1372-1374, cited at `search_volume`). Query 0 has hits, so its traceback reads the
+// its scan, blast_engine.c:1372-1374, cited at `query_cutoffs`). Query 0 has hits, so its traceback reads the
 // consensus letters, whose file (.psq) is missing: its search fails; query 1's ungapped X-drop
 // leaves 32 bits: refused at its cutoffs.
 #[test]
@@ -1327,7 +1424,7 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         let base = x_drop_run(&gumbel, options, case.gapped_bits, 25.0);
         let run = RpsRun {
             queries,
-            batches: case.spans,
+            batches: case.spans.to_vec(),
             matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda: case.lambda,
@@ -1513,13 +1610,13 @@ fn the_bit_scores_read_lambda_as_the_first_e_value_at_the_scale_leaves_it() {
         let base = x_drop_run(&gumbel, &options, 15.0, 25.0);
         let run = RpsRun {
             queries: vec![cutoff_query(&letters, 20_000_000)],
-            batches: &[1],
+            batches: vec![1],
             matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda,
                 ..base.gapped
             },
-            gumbel: block,
+            gumbel: block.copied(),
             cbs,
             sbp: (cbs > 0).then_some(&sbp),
             cutoff_subject_length: 180,
@@ -1589,8 +1686,8 @@ fn the_traceback_set_up_reads_the_lambdas_that_the_e_values_left() {
         let valid = || cutoff_query(&letters, 1_000_000);
         let run = RpsRun {
             queries: vec![invalid, valid(), valid(), valid()],
-            batches: &[2, 2],
-            gumbel: block,
+            batches: vec![2, 2],
+            gumbel: block.copied(),
             eff_lengths: db,
             ..x_drop_run(&gumbel, &options, 15.0, last)
         };
@@ -1688,7 +1785,7 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
             queries: [&quiet, &letters, &quiet, &letters]
                 .map(|letters| cutoff_query(letters, 20_000_000))
                 .into(),
-            batches: &[1, 1, 2],
+            batches: vec![1, 1, 2],
             matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda,
@@ -1706,9 +1803,9 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
             &crate::utils::threading::SearchPool::x_serial(),
             &RpsWorkers::new(1),
         );
-        let moved_lengths = results.moved_lengths();
+        let moved_lengths = results.moved_lengths().to_vec();
         let mut query_of = 0..;
-        (results.batches(run.batches).into_iter())
+        (results.batches(&run.batches).into_iter())
             .map(|batch| match batch {
                 Ok(traced) => traced
                     .iter()

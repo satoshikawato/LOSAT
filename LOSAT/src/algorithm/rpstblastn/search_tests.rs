@@ -615,7 +615,7 @@ fn a_volumes_refusal_leaves_the_earlier_batches_to_meet_later_volumes() {
 // without a valid frame is not refused (probes a and d: NCBI's exit status 0). The refusal of
 // `-ungapped` is the volume's (`RpsRun::refused_volume`), so a batch before it still meets a later
 // volume's error first. `-sum_stats true` fails only a query whose preliminary list keeps an HSP
-// (blast_engine.c:870-873, cited at `RpsRun::search_volume`; probe ta_ss: a valid frame without
+// (blast_engine.c:870-873, cited at `sum_stats_refusal`; probe ta_ss: a valid frame without
 // HSPs is NCBI's report, exit status 0).
 #[test]
 fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {

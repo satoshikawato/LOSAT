@@ -652,8 +652,10 @@ pub(super) fn call_lookup(
     // A query without letters (`Sequence contains no data`, blast_setup.hpp:190-198) is
     // invalidated when the queries are set up, before its Karlin-Altschul parameters would
     // be computed: it is never searched and has no message of its own about them.
+    // Nor is a query searched with a `-matrix` that NCBI's tables do not have: its batch fails, or
+    // has no valid context (`ungapped_setup_failure`).
     for context in &mut contexts {
-        if context.aa_len == 0 {
+        if context.aa_len == 0 || args.unknown_matrix {
             context.is_valid = false;
         }
     }

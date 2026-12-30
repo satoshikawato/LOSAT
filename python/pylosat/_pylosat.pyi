@@ -4,6 +4,8 @@
 from collections.abc import Iterator
 from typing import Any, overload
 
+from ._api import QueryMessage
+
 ENGINE_VERSION: str
 
 class LosatError(Exception):
@@ -59,6 +61,13 @@ class LosatError(Exception):
     what the command line's run of that format writes to its standard output up to its end, and
     `b""` of one whose search did not start. `[]` for the other calls; the report of
     `Search.run_to_file` is in its file."""
+    query_messages: list[QueryMessage]
+    """The search messages of the queries that the call's search (with reports its first search)
+    had given before the failure, as `Outcome.query_messages` holds them: of `Search.run`, those of
+    the query batches before the failure included; of a step of `Search.batches`, those of its own
+    batch, the batches before having given theirs (`Batch.query_messages`). `[]` where the search
+    had not come to its queries' results, and for every other call: `Search.run_to_file` and the
+    tools give no messages as values."""
 
 class ArgumentError(LosatError): ...
 class InputError(LosatError): ...
@@ -293,6 +302,7 @@ class Batches:
         HspTable,
         list[tuple[int, int, float, float, float] | None],
         list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
+        list[QueryMessage],
         bytes,
     ]: ...
 
@@ -314,6 +324,7 @@ def run(
     HspTable,
     list[tuple[int, int, float, float, float] | None],
     list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
+    list[QueryMessage],
     bytes,
 ]: ...
 def run_to_file(

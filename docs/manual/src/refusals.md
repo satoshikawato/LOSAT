@@ -95,7 +95,7 @@ Applies to `blastn`, `blastp`, `blastx`, `tblastn`, and `tblastx`.
 | LOSAT Web `-logfile` naming an existing run-directory file or checked missing file (`blast_formatter -archive`), or `windowmasker`/`blast_formatter` `-out` naming an existing file or late-read missing input (`-mk_counts` `-in`, `-fa_list true`, `-infmt blastdb` candidates/lists, masking `-ustat`) | Refused (exit status `1`). The CLI appends, creates, or overwrites; LOSAT Web never modifies input run files. |
 | `-remote`, `-entrez_query` | Refused `[server]`. |
 | `-db_soft_mask` or `-db_hard_mask` on a volume with masks but without the algorithm, or with only the big-endian mask file | Refused. |
-| `-db_soft_mask`, or `blastn` `-db_hard_mask`, on a database whose masks start past the end of a sequence, or end at a negative 32-bit position, so that NCBI would read outside the sequence (translated programs: outside the reading frame), or with a mask that ends before it starts and leaves a range past the piece it is searched in, in a sequence of more than `5,000,000` letters | Refused before any output; some `blastn` `-db_soft_mask` cases at a later query batch ([Refusals: edge cases](refusals-edge-cases.md)). |
+| `-db_soft_mask`, or `blastn` `-db_hard_mask`, on a database whose masks start past the end of a sequence, or end at a negative 32-bit position, so that NCBI would read outside the sequence (translated programs: outside the reading frame), or with a mask that ends before it starts and leaves a range past the piece it is searched in, in a sequence of more than `5,000,000` letters; and `blastn`, `blastp` and `blastx` `-db_soft_mask` with masks stored out of order in such a sequence, where they leave a range of at least a word that is not the first of its piece and starts before the piece | Refused before any output; some `blastn` `-db_soft_mask` cases at a later query batch ([Refusals: edge cases](refusals-edge-cases.md)). |
 | `-use_sw_tback` with `-ungapped` in `blastp`, `blastx`, `tblastn` (only `-comp_based_stats 0` allows it) | Refused `[crash]` at the first searched query batch, with or without hits. |
 | Infinite `-evalue` (`+inf`, `1e999`) or `1.7976931348623157e308` (`DBL_MAX`) with `-comp_based_stats` `1`–`3` in `blastp`, `blastx` (default `2`) and `tblastn` | Refused `[crash]`. Runs with `-comp_based_stats 0`; also with `-matrix IDENTITY` in `blastp` and `tblastn`, and with `-ungapped` in `tblastn`. |
 
@@ -131,7 +131,7 @@ Rare inputs: [blastn](refusals-edge-cases.md#blastn).
 
 | Option or value | What happens |
 | :--- | :--- |
-| `-ungapped` with a `-matrix` starting with `IDENTITY` other than `IDENTITY`, or loaded from a matrix file ([Environment](environment.md)) | Refused `[crash]`. |
+| `-ungapped` with a `-matrix` starting with `IDENTITY` other than `IDENTITY`, or loaded from a matrix file ([Environment](environment.md)) | Refused `[crash]` for a query batch with a query that can be scored (after earlier batch reports), and at word sizes `5`–`7` (default `5` in `-task blastp-fast`) for every query batch (also one with no query that can be scored); at other word sizes, a batch in which no query can be scored gives NCBI's result (no hits and NCBI's warning, exit `0`; `-outfmt` `5` and `13`–`16`: `unsupported score matrix`, exit `3`). A file that is not a well-formed matrix gives NCBI's `Unknown error code 2` (exit `3`). |
 | `CHUNK_SIZE` and `OVERLAP_CHUNK_SIZE` ([Environment](environment.md)) leaving a re-splittable or queryless piece, or negative chunk > negative overlap leaving gaps | Refused (NCBI stops, or searches on and loses the hits in the gaps) after prior batch output (stops precede DB and `-searchsp` errors; gaps refused when reading subjects; empty subjects/pieces report normally). Also applies to `psiblast` and `tblastn`. |
 | `-ungapped` on a protein subject > 5,000,000 residues (`-subject` or `-db` without `-db_hard_mask`) | Refused `[pending]`. With `-db_hard_mask`, LOSAT splits and merges overlapping parts. |
 | `-comp_based_stats` unified P-values (`1u`, `2u`, `3u`) when a scorable query is followed in the same batch by an unscorable one (all `X`, empty, or fully masked by `-seg yes`) without positive `-searchsp` | Refused (NCBI reports every e-value of the first of the two queries as 0). |
@@ -150,7 +150,8 @@ Rare inputs: [blastp](refusals-edge-cases.md#blastp).
 | Option or value | What happens |
 | :--- | :--- |
 | `-query_gencode 32` | NCBI's argument error (exit `1`; not an NCBI code). |
-| `-matrix IDENTITY` with compressed lookup table (word size `5`–`7`; default `5` in `-task blastx-fast`), or a name starting with `IDENTITY` | Refused `[crash]`. |
+| `-matrix IDENTITY` with compressed lookup table (word size `5`–`7`; default `5` in `-task blastx-fast`) | Refused `[crash]`. |
+| `-ungapped` with a `-matrix` starting with `IDENTITY` other than `IDENTITY`, or loaded from a matrix file ([Environment](environment.md)) | Refused `[crash]` for a query batch with a query that can be scored (after earlier batch reports), and at word sizes `5`–`7` (default `5` in `-task blastx-fast`) for every query batch (also one with no query that can be scored); at other word sizes, a batch in which no query can be scored gives NCBI's result (no hits and NCBI's warning, exit `0`; `-outfmt` `5` and `13`–`16`: `unsupported score matrix`, exit `3`). A file that is not a well-formed matrix gives NCBI's `Unknown error code 2` (exit `3`). |
 | `CHUNK_SIZE` and `OVERLAP_CHUNK_SIZE` ([Environment](environment.md)) leaving a re-splittable or queryless piece, or an overlap not divisible by 3 | Refused (NCBI stops, or searches pieces out of the query's reading frames) after prior batch output (non-multiple-of-3 overlap refused only when readable subjects exist). |
 | Gapped X-drop overflowing alignment kernels | Refused `[undef]`, as in `blastp`. |
 | Protein subject > 5,000,000 residues (`-subject` or `-db` without `-db_hard_mask`) | Refused `[pending]` (message below; splits and merges with `-db_hard_mask`). |
@@ -166,7 +167,7 @@ Rare inputs: [blastx](refusals-edge-cases.md#blastx).
 
 | Option or value | What happens |
 | :--- | :--- |
-| `-ungapped` with a `-matrix` starting with `IDENTITY` other than `IDENTITY`, or from a matrix file ([Environment](environment.md)) | Refused `[crash]`. |
+| `-ungapped` with a `-matrix` starting with `IDENTITY` other than `IDENTITY`, or from a matrix file ([Environment](environment.md)) | Refused `[crash]` for a query batch with a query that can be scored (after earlier batch reports), and at word sizes `5`–`7` (default `5` in `-task tblastn-fast`) for every query batch (also one with no query that can be scored); at other word sizes, a batch in which no query can be scored gives NCBI's result (no hits and NCBI's warning, exit `0`; `-outfmt` `5` and `13`–`16`: `unsupported score matrix`, exit `3`). A file that is not a well-formed matrix gives NCBI's `Unknown error code 2` (exit `3`). |
 | `-matrix IDENTITY` with compressed lookup table (word size `5`–`7`), or gapped X-drop overflowing alignment kernels | Refused, as in `blastp` (`-matrix IDENTITY` `[crash]`, the X-drop `[undef]`). |
 | Subject (or `-subject_loc`) < 12 bases reaching traceback or `-ungapped` re-evaluation | Refused `[crash]`. |
 | `-use_sw_tback` on a query/subject or batch where NCBI hangs or crashes | Refused `[crash]`, as in `blastp` ([Rare and pathological inputs](refusals-edge-cases.md#tblastn)). |
@@ -183,6 +184,7 @@ Rare inputs: [tblastn](refusals-edge-cases.md#tblastn).
 | Option or value | What happens |
 | :--- | :--- |
 | `-query_gencode 32`, `-db_gencode 32` | NCBI's argument error (exit `1`; not an NCBI code). |
+| `-matrix` starting with `IDENTITY` other than `IDENTITY`, or loaded from a matrix file ([Environment](environment.md)) | Refused `[crash]` for a query batch with a query that can be scored (after earlier batch reports); a batch in which no query can be scored gives NCBI's result (no hits and NCBI's warning, exit `0`; `-outfmt` `5` and `13`–`16`: `unsupported score matrix`, exit `3`). A file that is not a well-formed matrix gives NCBI's `Unknown error code 2` (exit `3`). |
 | `-xdrop_ungap` >= ~15,000 bits (BLOSUM62) extending into the next query frame | Refused ([Rare and pathological inputs](refusals-edge-cases.md)). |
 | Subject (or `-subject_loc`) < 12 bases reaching ungapped re-evaluation | Refused `[crash]`. |
 | `-db_hard_mask` with out-of-order or past-end masks | Refused (exit `1`; ordered overlapping/nested masks run, except [Rare and pathological inputs](refusals-edge-cases.md#tblastx)). |
@@ -457,6 +459,7 @@ Runs all `-help` options (`-xmlhelp` on CLI only) and writes `-outfmt` `0`–`16
 | `PRE_FETCH_SEQS_LIMIT=2147483647` with `-outfmt` `0`–`5`, `8`, `9`, `12`, `13`–`16` | Refused `[server]`. |
 | Unwritable archive value (`UTF8String`, `NULL`, `OCTET STRING`) in `-outfmt` `11` (request or results) or `12` (results) | Refused `[pending]`, naming value and format. |
 | `-outfmt 11` on `seq-loc-list` queries with an id absent from DB/subjects, or archive output formats (`11` in text, binary, XML) on location queries with repaired DB deflines, failing taxdb lookups, or ambiguous DB scope resolution | Refused `[server]` / `[undef]` / `[pending]`. Locations that the database or the subjects hold are written as NCBI writes them. |
+| Archive output formats (`11` in text, binary, XML) of an archive in which several sequences (queries or `-subject` sequences) have one Seq-id, or Seq-ids that match: `-subject` sequences that are not equal and have one Seq-id, in a search after the file's first; a Seq-id that matches several of them where NCBI's choice cannot be known; a PDB chain that a `-subject` sequence and another have in Seq-ids that are not equal (one with a release date, for example); or a sequence whose shown Seq-id is a Giimport-id (or that has two Seq-ids of one kind beside one). Also those formats of an archive with a query without sequence data, where the archive has `-subject` sequences, another query has a Seq-id alike, or a query has a `pir` or `prf` accession alone | Refused `[undef]` / `[pending]`. Elsewhere each sequence is written as the one that NCBI finds for its Seq-id: a query that has the Seq-id, else the first such `-subject` sequence. |
 | `-rid` | Refused `[server]`. |
 
 ## makembindex

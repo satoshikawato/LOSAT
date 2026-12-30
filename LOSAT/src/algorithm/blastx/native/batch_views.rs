@@ -138,21 +138,22 @@ impl BatchTake<'_> {
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:154-156
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:170-184
-        // NCBI's error of a batch whose score block cannot load the `-matrix` of an ungapped
-        // search holds each query's set-up message, that of a query read past its earlier
+        // The error of a batch whose `-matrix` NCBI's tables do not have (`prepare_queries`)
+        // holds each query's set-up message, that of a query read past its earlier
         // record's end too, which the program's set-up of the records searched cannot know: the
         // take of the batch raises it (`BatchTake::take`).
         if self.options.unknown_matrix
-            && self.options.matrix_file.is_none()
             && repeats.iter().any(|(_, repeat)| repeat.past_end.is_some())
         {
-            let message = crate::algorithm::blastx::query_setup::unknown_matrix_message(&views);
-            let error = (self.search_error)(anyhow::anyhow!(message));
-            self.delivered
-                .setup_error
-                .borrow_mut()
-                .insert(queries_before, error);
-            self.delivered.has_setup_error.set(true);
+            let set_up =
+                crate::algorithm::blastx::query_setup::prepare_queries(&views, self.options);
+            if let Err(error) = set_up {
+                self.delivered
+                    .setup_error
+                    .borrow_mut()
+                    .insert(queries_before, (self.search_error)(error));
+                self.delivered.has_setup_error.set(true);
+            }
         }
         Ok(Some(views))
     }

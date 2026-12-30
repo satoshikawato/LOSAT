@@ -1,2 +1,2 @@
-- internal: one reader of a Seq-data's coding in the archive reader, and one of a TBLASTN alignment's identity count.
-  LOSAT's output does not change.
+- Internal refactor: the archive reader tells a Seq-data's coding in one place, and TBLASTN's tabular rows take an alignment's
+  identity count from one place. LOSAT's output does not change.

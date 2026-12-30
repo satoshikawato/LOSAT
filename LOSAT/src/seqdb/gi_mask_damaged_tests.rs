@@ -31,7 +31,7 @@ fn damaged_gi_mask_files_never_panic() {
         copy_fixtures(&dir, &tests.join(from), &["db", mask]);
         // The database, its masks and their descriptions.
         sweep(from, &dir, targets, 3, |dir, trace| {
-            read_gi_masks(&dir.join("db"), seqtype, mask, trace)
+            read_gi_masks(dir, "db", seqtype, mask, trace)
         });
     }
 }

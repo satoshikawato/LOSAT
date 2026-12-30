@@ -6,16 +6,24 @@
 use std::path::Path;
 
 use crate::read_trace_tests::Trace;
-use crate::seqdb::{SeqDb, SeqType};
+use crate::seqdb::{SearchPath, SeqDb, SeqType};
 
 /// The most sequences read of a damaged database. The fixtures hold at most 14.
 const MAX_ORDINALS: u32 = 64;
 
-/// Opens the database `name`, whose alias file names GI masks (one of them `mask`), and reads them as
-/// the searches and `blastdbcmd` do: the algorithms, the id of a mask by its name, and the ranges of
-/// each sequence, which the volume's GI index (`.?og`) finds.
-pub(crate) fn read_gi_masks(name: &Path, seqtype: SeqType, mask: &str, trace: &mut Trace) {
-    let Some(db) = trace.open(SeqDb::open(name.to_str().unwrap(), seqtype)) else {
+/// Opens the database `name` of `dir`, whose alias file names GI masks (one of them `mask`), and
+/// reads them as the searches and `blastdbcmd` do: the algorithms, the id of a mask by its name, and
+/// the ranges of each sequence, which the volume's GI index (`.?og`) finds. The files of a mask are
+/// looked for along the search path, not beside the alias file, so `dir` is its current directory.
+pub(crate) fn read_gi_masks(
+    dir: &Path,
+    name: &str,
+    seqtype: SeqType,
+    mask: &str,
+    trace: &mut Trace,
+) {
+    let path = SearchPath::new(dir, None, None);
+    let Some(db) = trace.open(SeqDb::open_in(name.as_bytes(), seqtype, &path)) else {
         return;
     };
     let Some(algorithms) = trace.open(db.mask_algorithms()) else {

@@ -484,9 +484,17 @@ fn rps_fixtures(work: &Path) -> Vec<Fixture> {
 fn gi_mask_fixtures(work: &Path) -> Vec<Fixture> {
     use SeqType::{Nucleotide, Protein};
     let masks = |name, root: &str, stems: &[&'static str], mask, seqtype| {
-        let open = stems[0];
-        Fixture::new(work, name, root, stems, |_| {
-            traced(move |dir, trace| read_gi_masks(&dir.join(open), seqtype, mask, trace))
+        let (sub, open) = stems[0].rsplit_once('/').unwrap();
+        Fixture::new(work, name, root, stems, |dir| {
+            let read =
+                traced(move |dir, trace| read_gi_masks(&dir.join(sub), open, seqtype, mask, trace));
+            // The database, its masks and their descriptions, which the files of the masks give.
+            assert_eq!(
+                read(dir),
+                3,
+                "{name}: the masks of the intact files must open"
+            );
+            read
         })
     };
     const READ: &str = "seqdb/gi_mask_read/db";

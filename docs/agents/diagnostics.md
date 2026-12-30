@@ -5956,8 +5956,8 @@ Scheduling (each value computed by one thread with the original function; order 
   when the table has enough entries), any subject chunk whose search finds idle threads (`LOSAT_X_BNUNITS`; with `=0`
   one subject of up to 5 Mb: a longer one is searched in chunks in parallel)
   and a query block on a pool of 2+ threads: the one-hit seed stage of the chunk with the diagonal hash (query block over 8000
-  letters, both strands counted, so about 4000 query letters; `window_size` and `scan_range` 0, unmasked subject, no
-  debug or trace). The pool threads scan strips (512 x max(threads, 4) of them, at least 512 subject offsets each: 512
+  letters, both strands counted, so about 4000 query letters; `window_size` and `scan_range` 0, no debug or trace;
+  a masked subject too). The pool threads scan strips (512 x max(threads, 4) of them, at least 512 subject offsets each: 512
   offsets on 3 Mb from 12 threads on) with the scan kernel of the reference
   (`scan_na_lookup` in `blastn/blast_engine/na_scan.rs`, which `run.rs` calls after
   `if two_stage_lookup_ref.is_none()`), each lookup hit becoming a seed, and the

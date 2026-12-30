@@ -1,4 +1,6 @@
-- TBLASTX with `-subject` needs less memory at its peak when large genomes are compared with many threads. The numbers
-  that the linking of HSPs needs for one group now lie in one block. On 64-bit Linux with glibc the block of a large group
-  goes back to the system when the group is done; before, the freed arrays of earlier groups stayed with each thread. The
-  output is unchanged.
+- TBLASTX needs less memory at its peak when long sequences are compared with many threads. The large arrays that a search
+  frees while it goes on (the numbers of the linking of HSPs, the HSP lists, the index arrays of their sorts) now go back to
+  the system on 64-bit Linux with glibc; before, they stayed with each thread. The final hits of a search are also no longer
+  held twice while the report is written. Two files of 1.9 Mb of bacterial genomes, `-subject`: 580 -> 344 MiB at 16 threads,
+  430 -> 254 MiB at 8, 159 -> 144 MiB at 1; 20,000 short queries of 300 bases against a genome of 0.66 Mb: 117 -> 57 MiB at
+  16 threads. TBLASTX also executes about 2 % fewer instructions. The output is unchanged.

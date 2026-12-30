@@ -371,11 +371,14 @@ class RepositoryTests(unittest.TestCase):
             self.assertIn(needle, text)
 
     def test_the_zig_input_is_the_zig_that_links_the_linux_files(self) -> None:
-        # python-wheels.yml and release-candidate.yml install ziglang==ZIG_VERSION; the wheels link with --zig.
-        for name in ("release-candidate.yml", "python-wheels.yml"):
-            workflow = (REPO_ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        # python-wheels.yml and release-candidate.yml (by requirements-zig.txt) install ziglang==ZIG_VERSION; the
+        # wheels link with --zig.
+        github = REPO_ROOT / ".github"
+        for name in ("requirements-zig.txt", "workflows/python-wheels.yml"):
+            workflow = (github / name).read_text(encoding="utf-8")
             pins = sorted(set(re.findall(r"ziglang==([0-9][^\s\"']*)", workflow)))
             self.assertEqual(pins, [tpl.ZIG_VERSION], name)
+        self.assertNotIn("ziglang==", (github / "workflows/release-candidate.yml").read_text(encoding="utf-8"))
         self.assertIn("--zig --compatibility manylinux2014", workflow)
         meta = tpl.read_bundle(tpl.INPUTS / tpl.ZIG_BUNDLE)[0][0]
         self.assertEqual(meta["version"], tpl.ZIG_VERSION)

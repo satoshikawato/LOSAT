@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 
 def _load(name: str, path: Path):
@@ -229,6 +229,9 @@ def validate_lineage_shape(lineage: object) -> None:
         or not all(isinstance(item, str) and item for item in excludes)
     ):
         raise ReleaseFailure("RC lineage runtime input paths are malformed")
+    documents = lineage.get("runtime_input_documents")
+    if not isinstance(documents, list) or not all(isinstance(item, str) and item for item in documents):
+        raise ReleaseFailure("RC lineage runtime input documents are malformed")
     unread = lineage.get("unread")
     if not isinstance(unread, list) or not all(
         isinstance(item, dict)
@@ -271,6 +274,10 @@ def require_run(label: str, run: object) -> None:
         raise ReleaseFailure(f"run {label} ({run_id}) did not conclude with success")
 
 
+def git_has_commit(repo_root: Path, commit: str) -> bool:
+    return run_capture(["git", "cat-file", "-e", f"{commit}^{{commit}}"], repo_root).returncode == 0
+
+
 def git_is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
     result = run_capture(
         ["git", "merge-base", "--is-ancestor", ancestor, descendant], repo_root
@@ -283,26 +290,28 @@ def git_is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
 
 
 def require_unchanged(
-    repo_root: Path, old: str, new: str, lineage: dict[str, object], unread: Sequence[str], failure: str
+    repo_root: Path, old: str, new: str, lineage: dict[str, object], unread: Sequence[str], failure: str,
+    also: Sequence[str] = (),
 ) -> None:
-    """Fail with `failure` and the files when a runtime input outside `unread` differs from `old` to `new`."""
-    result = run_capture(
-        [
-            "git",
-            "diff",
-            "--name-only",
-            "--no-renames",
-            old,
-            new,
-            "--",
-            *lineage["runtime_input_paths"],
-            *(f":(exclude){item}" for item in lineage["runtime_input_excludes"]),
-            *(f":(exclude,glob){item}" for item in unread),
-        ],
-        repo_root,
+    """Fail with `failure` and the files when a runtime input outside `unread`, or a file of `also`, differs from
+    `old` to `new`."""
+    def changed(paths: Sequence[str], left_out: Sequence[str] = ()) -> list[str]:
+        if not paths:
+            return []
+        command = ["git", "diff", "--name-only", "--no-renames", old, new, "--", *paths, *left_out]
+        result = run_capture(command, repo_root)
+        require_success(result, "runtime input diff")
+        return result.stdout.splitlines()
+
+    not_read = [f":(exclude,glob){item}" for item in unread]
+    excludes = [f":(exclude){item}" for item in lineage["runtime_input_excludes"]]
+    names = sorted(
+        {
+            *changed(lineage["runtime_input_paths"], [*excludes, *not_read]),
+            *changed(lineage["runtime_input_documents"], not_read),
+            *changed(also),
+        }
     )
-    require_success(result, "runtime input diff")
-    names = result.stdout.splitlines()
     if names:
         more = f" and {len(names) - 5} more" if len(names) > 5 else ""
         raise ReleaseFailure(f"{failure}: {', '.join(names[:5])}{more}")
@@ -314,6 +323,96 @@ def tested_commits(lineage: dict[str, object]) -> dict[str, object]:
     return {
         label: sets[label].get("commit") if isinstance(sets[label], dict) else None for label in SET_KEYS
     }
+
+
+def rules_of(contract: dict[str, object]) -> dict[str, object]:
+    """The contract without the values that are filled in after the tests."""
+    rules = json.loads(json.dumps(contract))
+    lineage = rules["certification_lineage"]
+    lineage["candidate_sha"] = None
+    for run in lineage["runs"].values():
+        run.update(commit=None, run_id=None, conclusion=None)
+    for item in lineage["local_evidence"].values():
+        item.update(commit=None, evidence_sha256=None)
+    records = lineage["ws_evidence"]["J"]
+    records.update(commit=None, records=dict.fromkeys(records["records"]))
+    return rules
+
+
+def require_rules_of_the_tested_commit(repo_root: Path, tested: str, contract: dict[str, object]) -> None:
+    """The commit that fills the contract changes none of its rules (what a set reads, commands, smoke cases)."""
+    path = contract_path(str(contract["package_version"])).as_posix()
+    result = run_capture(["git", "show", f"{tested}:{path}"], repo_root)
+    require_success(result, f"read {path} at the tested commit")
+    old, new = rules_of(json.loads(result.stdout)), rules_of(contract)
+    if old != new:
+        lineages = old.pop("certification_lineage"), new.pop("certification_lineage")
+        names = [key for a, b in ((old, new), lineages) for key in sorted({*a, *b}) if a.get(key) != b.get(key)]
+        raise ReleaseFailure(f"the contract's rules changed after the tested commit {tested}: {', '.join(names)}")
+
+
+def evidence_file(repo_root: Path, name: object, label: str) -> Path:
+    """The file `name` of the repository."""
+    path = (repo_root / name).resolve() if isinstance(name, str) and name else None
+    if path is None or not path.is_relative_to(repo_root.resolve()) or not path.is_file():
+        raise ReleaseFailure(f"{label} is no file of the repository: {name}")
+    return path
+
+
+def require_evidence(repo_root: Path, label: str, item: dict[str, object]) -> None:
+    """The manifest has the contract's hash, and every file it lists (path, bytes, sha256) is there as listed."""
+    if not is_hex(item.get("evidence_sha256"), 64):
+        raise ReleaseFailure(f"contract not filled: local evidence {label} has no 64-hex evidence_sha256")
+    manifest = evidence_file(repo_root, item.get("evidence_manifest"), f"local evidence {label}: the manifest")
+    if sha256_path(manifest) != item["evidence_sha256"]:
+        raise ReleaseFailure(f"local evidence {label}: {item['evidence_manifest']} is not the file of evidence_sha256")
+    header, *rows = manifest.read_text(encoding="utf-8").splitlines() or [""]
+    if header.split("\t") != ["path", "bytes", "sha256"] or not rows:
+        raise ReleaseFailure(f"local evidence {label}: {item['evidence_manifest']} lists no file")
+    for row in rows:
+        name, _, digest = (row.split("\t") + ["", ""])[:3]
+        if sha256_path(evidence_file(repo_root, name, f"local evidence {label}: a listed file")) != digest:
+            raise ReleaseFailure(f"local evidence {label}: {name} differs from its manifest")
+
+
+def check_runs(contract: dict[str, object], repository: str, fetch: Callable[[str], object]) -> list[str]:
+    """Compare every run of the contract with GitHub: its workflow, its commit and its result (of the run, or of its
+    one job that the contract names). `fetch` reads a path of GitHub's API."""
+    lines = []
+    for label in TESTED_RUN_KEYS:
+        run = contract["certification_lineage"]["runs"][label]
+        require_run(label, run)
+        where = f"repos/{repository}/actions/runs/{run['run_id']}"
+        found = fetch(where)
+        workflow = str(found.get("path", "")).partition("@")[0]
+        if workflow != f".github/workflows/{run['workflow']}":
+            raise ReleaseFailure(f"run {label} ({run['run_id']}) is a run of {workflow}, not of {run['workflow']}")
+        if found.get("head_sha") != run["commit"]:
+            raise ReleaseFailure(
+                f"run {label} ({run['run_id']}) ran on {found.get('head_sha')}, not on {run['commit']}"
+            )
+        job, result = run.get("job"), found.get("conclusion")
+        if job:
+            jobs = fetch(f"{where}/jobs?per_page=100")["jobs"]
+            results = [item["conclusion"] for item in jobs if item["name"] == job]
+            result = results[0] if len(results) == 1 else f"{len(results)} jobs of the name {job}"
+        if result != "success":
+            raise ReleaseFailure(f"run {label} ({run['run_id']}) ended with {result} on GitHub")
+        lines.append(f"{label}: {run['workflow']} {run['run_id']} on {run['commit']}{f', job {job}' if job else ''}")
+    return lines
+
+
+def github_api(path: str) -> object:
+    result = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise ReleaseFailure(f"GitHub does not answer for {path}: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def same_tree(repo_root: Path, one: str, other: str) -> bool:
+    result = run_capture(["git", "rev-parse", f"{one}^{{tree}}", f"{other}^{{tree}}"], repo_root)
+    require_success(result, "compare two trees")
+    return len(set(result.stdout.split())) == 1
 
 
 def released_commit(repo_root: Path, candidate_sha: str) -> str:
@@ -370,30 +469,32 @@ def validate_candidate(
     require_unchanged(
         repo_root, tested, released, lineage, (), f"{released} changes runtime inputs after the tested commit"
     )
+    require_rules_of_the_tested_commit(repo_root, tested, contract)
 
     for label, commit in tested_commits(lineage).items():
         if not is_hex(commit, 40):
             raise ReleaseFailure(f"contract not filled: set {label} names no commit")
-        if commit == tested:
+        # A run of the promotion's pull request may stand on a merge commit that holds C's files.
+        if commit == tested or (git_has_commit(repo_root, commit) and same_tree(repo_root, commit, tested)):
             continue
         if not git_is_ancestor(repo_root, commit, tested):
             raise ReleaseFailure(f"set {label} ran on {commit}, which is no ancestor of {tested}")
         unread = [path for item in lineage["unread"] if label in item["sets"] for path in item["paths"]]
+        run = lineage["runs"].get(label)
         require_unchanged(
             repo_root, commit, tested, lineage, unread,
             f"set {label} must run again: what it reads changed after its commit {commit}",
+            [f".github/workflows/{run['workflow']}"] if run else [],
         )
 
     for label in TESTED_RUN_KEYS:
         require_run(label, lineage["runs"][label])
     for label, item in sorted(lineage["local_evidence"].items()):
-        if not is_hex(item.get("evidence_sha256"), 64):
-            raise ReleaseFailure(
-                f"contract not filled: local evidence {label} has no 64-hex evidence_sha256"
-            )
+        require_evidence(repo_root, label, item)
     for label, record in sorted(lineage["ws_evidence"]["J"]["records"].items()):
         if not isinstance(record, str) or not record:
             raise ReleaseFailure(f"contract not filled: ws evidence J {label} has no record")
+        evidence_file(repo_root, record, f"ws evidence J {label}: the record")
     return True
 
 
@@ -551,6 +652,22 @@ def without_names(built: Path, binary: Path) -> dict[str, object]:
         raise ReleaseFailure(f"cannot take the function names out of {built}: {error}") from error
 
 
+def installed_build_tools(spec: dict[str, object], python: str | None) -> dict[str, str]:
+    """The versions of the target's build tools in the environment that built it, which must be the contract's."""
+    wanted = spec.get("build_tools") or {}
+    if not wanted:
+        return {}
+    if python is None:
+        raise ReleaseFailure(f"{spec['target']} needs --build-tools-python: the contract names {', '.join(wanted)}")
+    read = "import importlib.metadata as m, sys; print(*map(m.version, sys.argv[1:]), sep='\\n')"
+    result = subprocess.run([python, "-I", "-c", read, *wanted], capture_output=True, text=True, check=False)
+    require_success(result, "versions of the build tools")
+    found = dict(zip(wanted, result.stdout.split(), strict=True))
+    if found != wanted:
+        raise ReleaseFailure(f"build tools differ from the contract: {found}, not {wanted}")
+    return found
+
+
 def assemble_binary(args: argparse.Namespace, kind: str) -> None:
     with tempfile.TemporaryDirectory(prefix="losat-rc-binary-") as folder:
         assemble_binary_in(args, kind, Path(folder))
@@ -572,6 +689,7 @@ def assemble_binary_in(args: argparse.Namespace, kind: str, folder: Path) -> Non
     # Everything below reads the file that is shipped: the built one without its function names.
     binary = folder / str(spec["binary_name"])
     names_removed = without_names(built, binary)
+    build_tools = installed_build_tools(spec, getattr(args, "build_tools_python", None))
     toolchain = capture_toolchain(
         repo_root,
         args.target,
@@ -648,6 +766,7 @@ def assemble_binary_in(args: argparse.Namespace, kind: str, folder: Path) -> Non
             "archive_format": spec["archive_format"],
             "features": spec["features"],
             "build_command": spec["build_command"],
+            "build_tools": build_tools,
         },
         "binary": {
             "filename": spec["binary_name"],
@@ -965,6 +1084,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     version = subparsers.add_parser("version", help="print the version of the release, LOSAT/Cargo.toml's")
     version.add_argument("--repo-root", type=Path, required=True)
+    runs = subparsers.add_parser("runs", help="compare the contract's runs with GitHub (needs gh and a token)")
+    runs.add_argument("--repo-root", type=Path, required=True)
+    runs.add_argument("--repository", required=True, help="OWNER/NAME")
 
     def common(subparser: argparse.ArgumentParser, *, dry_run_flag: bool = True) -> None:
         subparser.add_argument("--repo-root", type=Path, required=True)
@@ -981,6 +1103,11 @@ def build_parser() -> argparse.ArgumentParser:
     common(native)
     native.add_argument("--target", required=True)
     native.add_argument("--binary", type=Path, required=True)
+    native.add_argument(
+        "--build-tools-python",
+        default=None,
+        help="the Python that holds the contract's build_tools of the target (Linux: ziglang, cargo-zigbuild)",
+    )
 
     wasm = subparsers.add_parser("wasm", help="assemble and smoke a command-Wasm artifact")
     common(wasm)
@@ -1018,6 +1145,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "version":
             print(package_version(args.repo_root))
+        elif args.command == "runs":
+            print("\n".join(check_runs(load_contract(args.repo_root), args.repository, github_api)))
         elif args.command == "native":
             assemble_binary(args, "native")
         elif args.command == "wasm":

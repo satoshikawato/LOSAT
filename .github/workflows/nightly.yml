@@ -129,8 +129,8 @@ jobs:
   # failure of these jobs (a test, the tool) out of the run's conclusion, which job `dev` and the
   # release gates read; ci.yml's `rust-tests` is the gate for the tests. Not on main: the scheduled
   # run tests main, which moves only when a dev commit is promoted, after dev's nightly ran the
-  # coverage on it, and the release certification dispatches this workflow on main
-  # (docs/release/v0.2.0_certification_plan.md), which these jobs would lengthen by about two hours.
+  # coverage on it. A release reads the job `full output regressions` alone
+  # (docs/release/v0.2.1_certification_plan.md, set F).
   # The run of dev that job `dev` starts and a dispatched run of another branch measure coverage.
   coverage:
     name: coverage (${{ matrix.shard }}/4)

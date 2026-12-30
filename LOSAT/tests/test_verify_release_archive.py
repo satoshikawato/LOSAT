@@ -179,6 +179,7 @@ class VerifyReleaseArchiveTests(unittest.TestCase):
             ):
                 code, message = run_main([*self.argv(archive), "--frozen-outputs", str(out)])
             self.assertEqual(compared.call_args.args[0], REPO_ROOT)
+            self.assertEqual(compared.call_args.kwargs, {"all_cases": True} if sys.platform.startswith("linux") else {})
             self.assertEqual(code, 1 if failures else 0, message)
             self.assertEqual("FAILED: a row" in message, bool(failures))
         code, message = run_main([*self.argv(archive, "source"), "--frozen-outputs", str(out)])

@@ -225,9 +225,10 @@ git push origin "$source:refs/heads/release-source/v<version>"
    ```
 
    It first checks that the candidate is a release source, that its parent changes no runtime input after the
-   tested commit, and that every set of tests in the contract still holds
-   (`LOSAT/tests/prepare_release_candidate.py`). Then it builds the five native archives, the two Wasm archives and the
-   crate from the candidate, and compares the native archives with every frozen output.
+   tested commit, that every set of tests in the contract still holds, and that the runs and evidence files the
+   contract names are what it says (`LOSAT/tests/prepare_release_candidate.py`). Then it builds the five native archives, the two Wasm archives and the
+   crate from the candidate, and compares the native archives with the frozen outputs: all of them on
+   Linux, the `-subject` and `-db` rows on Windows and macOS.
    Each native and Wasm file loses its table of function names last (`scripts/strip_release_binary.py`, which the
    assembler runs when it packs a file). The check that reads the names runs before that, on the built file
    (`LOSAT/tests/check_fp_contract.py`).

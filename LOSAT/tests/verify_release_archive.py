@@ -4,8 +4,9 @@
 Checks the archive's sha256 against its `.sha256` sidecar, extracts it with the assembler's
 path-safe extractor, runs `losat --version` (must be `losat <version>`) and the contract's five
 smoke searches from the extracted binary, and prints the smoke table.  With `--frozen-outputs DIR`
-a native binary is then compared with the frozen outputs of this checkout, as
-`check_published_binary.py` does with the published file (the logs go to DIR).  The source crate has no binary: its hash and archive layout are checked.  Any failure exits 1
+a native binary is then compared with the frozen outputs of this checkout (the logs go to DIR): on
+Linux with all that nightly.yml compares, on Windows and macOS with the `-subject` and `-db` rows, as
+`check_published_binary.py` does with the published file.  The source crate has no binary: its hash and archive layout are checked.  Any failure exits 1
 with a clear message.
 Contract, extraction, version and smoke rules are those of `prepare_release_candidate.py`.
 """
@@ -65,10 +66,14 @@ def check_metadata(archive: Path, archive_sha256: str, binary_sha256: str | None
 
 
 def compare_frozen_outputs(repo_root: Path, binary: Path, out: Path) -> str:
-    """The comparison that `published-binaries.yml` makes after the release, here before the tag."""
+    """Linux: every case of nightly.yml, since zig linked this file and the sets A to H ran on another linker's. Windows
+    and macOS: the rows that `published-binaries.yml` compares after the release."""
     out.mkdir(parents=True, exist_ok=True)
-    runner = published.run_ci_regressions if sys.platform.startswith("linux") else published.run_fixtures
-    counts, failures = runner(repo_root, binary, out, os.cpu_count() or 4)
+    jobs = os.cpu_count() or 4
+    if sys.platform.startswith("linux"):
+        counts, failures = published.run_ci_regressions(repo_root, binary, out, jobs, all_cases=True)
+    else:
+        counts, failures = published.run_fixtures(repo_root, binary, out, jobs)
     if failures:
         shown = "\n  ".join(failures[:20])
         raise rc.ReleaseFailure(f"{len(failures)} differences from the frozen outputs ({counts}):\n  {shown}")

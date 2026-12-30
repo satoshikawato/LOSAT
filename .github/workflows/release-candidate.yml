@@ -5,7 +5,7 @@ name: Release candidate
 # crate), built from the release source S and packed, extracted and smoked by
 # LOSAT/tests/prepare_release_candidate.py; then downloaded on a fresh runner and checked again
 # (LOSAT/tests/verify_release_archive.py: SHA-256, extraction, `losat --version`, five searches, and for the
-# native archives every frozen output, as published-binaries.yml does after the release); then collected into
+# native archives the frozen outputs: all of nightly.yml's on Linux, the -subject and -db rows on Windows and macOS); then collected into
 # one handoff. The version is LOSAT/Cargo.toml's.
 #
 # S is the release source of main's head R (scripts/release_source.py, RELEASE.md "Release source"): R without the
@@ -60,6 +60,9 @@ jobs:
     name: Contract, lineage, and source package
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # the runs that the contract names
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,6 +82,18 @@ jobs:
           fi
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
 
+      - name: The candidate is the release source of main's head
+        run: |
+          version=$(python3 LOSAT/tests/prepare_release_candidate.py version --repo-root .)
+          if [[ "$GITHUB_REF" != "refs/heads/release-source/v$version" ]]; then
+            echo "::error::dispatch on the branch release-source/v$version, not on $GITHUB_REF"
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD^)" != "$(git rev-parse origin/main)" ]]; then
+            echo "::error::the parent of the candidate is $(git rev-parse HEAD^), and main is at $(git rev-parse origin/main)"
+            exit 1
+          fi
+
       # Checked here first, so that a bad candidate fails before any build (each artifact job repeats it).
       - name: Contract and certification lineage
         run: |
@@ -95,6 +110,12 @@ jobs:
               raise SystemExit(1)
           print("contract filled; every set of tests holds for this release source")
           PY
+
+      # What the contract says of a run is typed in by hand: compare it with the run.
+      - name: The contract's runs on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 LOSAT/tests/prepare_release_candidate.py runs --repo-root . --repository "$GITHUB_REPOSITORY"
 
       - name: Capture quality metadata
         run: |
@@ -208,7 +229,8 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: none
         run: |
           python3 -m venv "$RUNNER_TEMP/zig"
-          "$RUNNER_TEMP/zig/bin/python" -m pip install --disable-pip-version-check --quiet ziglang==0.17.1 cargo-zigbuild==0.25.1
+          "$RUNNER_TEMP/zig/bin/python" -m pip install --disable-pip-version-check --quiet \
+            --require-hashes --only-binary=:all: -r .github/requirements-zig.txt
           export PATH="$RUNNER_TEMP/zig/bin:$PATH" CARGO_ZIGBUILD_PYTHON_PATH="$RUNNER_TEMP/zig/bin/python"
           (cd LOSAT && cargo zigbuild --release --bin losat --locked --target "$TARGET_TRIPLE.2.17")
           mkdir -p LOSAT/target/release
@@ -241,6 +263,7 @@ jobs:
             --candidate-sha "$CANDIDATE_SHA" \
             --target "$TARGET_TRIPLE" \
             --binary "LOSAT/target/release/losat${EXECUTABLE_SUFFIX}" \
+            --build-tools-python "$RUNNER_TEMP/zig/bin/python" \
             --output-dir ".tmp/release-candidate/native-${{ matrix.platform_id }}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -363,7 +386,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Download -> hash -> extract -> version -> five searches -> every frozen output (native), on a runner
+  # Download -> hash -> extract -> version -> five searches -> the frozen outputs (native), on a runner
   # that built nothing. A tag `v*` can never be moved, so the shipped files are compared before it.
   extracted-smoke:
     name: Extracted archive ${{ matrix.target_triple }}

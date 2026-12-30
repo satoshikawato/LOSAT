@@ -27,21 +27,66 @@
   "certification_lineage": {
     "candidate_sha": "",
     "candidate_sha_note": "C, the tested commit of dev (docs/release/v0.2.1_certification_plan.md). Each set names the commit it ran on: C, or an ancestor of C from which nothing that the set reads has changed up to C.",
+    "runtime_input_note": "Every file of the repository is a runtime input, except runtime_input_excludes: documents, the release's own tools, and what no set of tests reads. runtime_input_documents are the documents in an excluded folder that cargo test reads. A run's own workflow file counts for its set too.",
     "runtime_input_paths": [
-      "LOSAT/src",
-      "LOSAT/Cargo.toml",
-      "LOSAT/Cargo.lock",
-      "LOSAT/build.rs",
-      "LOSAT/build",
-      "LOSAT/.cargo",
-      "LOSAT/tests",
-      "docs/product_decisions"
+      "."
     ],
     "runtime_input_excludes": [
+      ".agents",
+      ".claude",
+      ".codex",
+      ".gitattributes",
+      ".github",
+      ".gitignore",
+      ".vscode",
+      "AGENTS.md",
+      "CHANGELOG.md",
+      "CITATION.cff",
+      "CLAUDE.md",
+      "CODE_OF_CONDUCT.md",
+      "CONTRIBUTING.md",
+      "LOSAT/README.md",
+      "LOSAT/fuzz",
       "LOSAT/tests/prepare_release_candidate.py",
       "LOSAT/tests/test_prepare_release_candidate.py",
+      "LOSAT/tests/test_verify_release_archive.py",
       "LOSAT/tests/verify_release_archive.py",
-      "LOSAT/tests/test_verify_release_archive.py"
+      "README.md",
+      "RELEASE.md",
+      "SECURITY.md",
+      "benchmarks",
+      "changelog.d",
+      "deny.toml",
+      "docs/architecture",
+      "docs/archive",
+      "docs/assets",
+      "docs/cli_v2_migration.md",
+      "docs/decisions",
+      "docs/evidence/release_v020",
+      "docs/evidence/release_v021",
+      "docs/losat_library_surface_plan.md",
+      "docs/losat_web_gui_plan.md",
+      "docs/losat_web_gui_sessions",
+      "docs/losatx_blastx_native_cli.md",
+      "docs/losatx_blastx_session_f_checkpoint.json",
+      "docs/losatx_blastx_session_f_checkpoint.md",
+      "docs/losatx_blastx_v0.2.0_plan.md",
+      "docs/losatx_blastx_v0.2.0_sessions",
+      "docs/manual",
+      "docs/release",
+      "docs/tlosan_tblastn_v0.2.0_plan.md",
+      "docs/tlosan_tblastn_v0.2.0_sessions",
+      "docs/user",
+      "docs/wasm_reactor_memory_followup_20260914.md",
+      "docs/web",
+      "packaging",
+      "python/README.md",
+      "scripts",
+      "tests",
+      "web/packages/losat/README.md"
+    ],
+    "runtime_input_documents": [
+      "docs/manual/src/refusals.md"
     ],
     "unread": [
       {
@@ -87,8 +132,28 @@
       },
       {
         "paths": [
+          "LOSAT/examples/**",
+          "python/**",
+          "web/**",
+          "docs/agents/**",
+          "docs/manual/src/refusals.md"
+        ],
+        "sets": [
+          "A",
+          "B",
+          "D",
+          "E",
+          "F"
+        ],
+        "why": "the library examples, the Python and Web packages and the documents that cargo test reads: these sets build and run the program alone"
+      },
+      {
+        "paths": [
           "LOSAT/tests/**",
-          "docs/product_decisions/**"
+          "LOSAT/examples/**",
+          "docs/**",
+          "python/**",
+          "web/**"
         ],
         "sets": [
           "J"
@@ -134,7 +199,8 @@
         "name": "nightly",
         "commit": null,
         "run_id": null,
-        "conclusion": null
+        "conclusion": null,
+        "job": "full output regressions"
       },
       "G": {
         "workflow": "wasm-threading.yml",

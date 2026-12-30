@@ -28,6 +28,9 @@ SPEC = importlib.util.spec_from_file_location("prepare_release_candidate", MODUL
 assert SPEC is not None and SPEC.loader is not None
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
+sys.path.insert(0, str(MODULE_PATH.parent))
+import ci_fast_regressions as fast_regressions  # noqa: E402
+import ci_scope  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github/workflows/release-candidate.yml"
@@ -75,10 +78,22 @@ def filled_contract(candidate_sha: str) -> dict:
     for label in release.TESTED_RUN_KEYS:
         lineage["runs"][label].update(commit=candidate_sha, run_id=1000 + ord(label), conclusion="success")
     for label, item in lineage["local_evidence"].items():
-        item.update(commit=candidate_sha, evidence_sha256=hashlib.sha256(label.encode()).hexdigest())
+        item.update(commit=candidate_sha, evidence_sha256=hashlib.sha256(manifest_text(label).encode()).hexdigest())
     evidence = lineage["ws_evidence"]["J"]
-    evidence.update(commit=candidate_sha, records=dict.fromkeys(evidence["records"], "docs/evidence/record.md"))
+    evidence.update(commit=candidate_sha, records=dict.fromkeys(evidence["records"], J_RECORD))
     return contract
+
+
+J_RECORD = "docs/evidence/release_v021/J/record.md"
+
+
+def evidence_name(label: str) -> str:
+    return f"docs/evidence/release_v021/{label}/log.txt"
+
+
+def manifest_text(label: str) -> str:
+    """The manifest of a set's evidence: one file, which holds the set's letter."""
+    return f"path\tbytes\tsha256\n{evidence_name(label)}\t1\t{hashlib.sha256(label.encode()).hexdigest()}\n"
 
 
 def imported(scripts) -> set[Path]:
@@ -149,6 +164,12 @@ class TempRepo:
             commit_file(self.root, f"scripts/{script}", (REPO_ROOT / "scripts" / script).read_text(encoding="utf-8"))
         commit_file(self.root, "LOSAT/tests/fixture.txt", "fixture\n")
         commit_file(self.root, "README.md", "readme\n")
+        contract = unfilled_contract()
+        commit_file(self.root, CONTRACT_REL.as_posix(), json.dumps(contract))
+        for label, item in contract["certification_lineage"]["local_evidence"].items():
+            commit_file(self.root, evidence_name(label), label)
+            commit_file(self.root, item["evidence_manifest"], manifest_text(label))
+        commit_file(self.root, J_RECORD, "record\n")
         self.base = git(self.root, "rev-parse", "HEAD")
 
     def close(self) -> None:
@@ -249,6 +270,8 @@ class ContractTests(unittest.TestCase):
 
     def test_linux_archives_are_built_for_glibc_2_17(self) -> None:
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        requirements = (REPO_ROOT / ".github/requirements-zig.txt").read_text(encoding="utf-8")
+        self.assertIn("--require-hashes --only-binary=:all: -r .github/requirements-zig.txt", workflow)
         for item in release.load_contract(REPO_ROOT)["artifacts"]:
             if not item["target"].endswith("-linux-gnu"):
                 self.assertNotIn("zigbuild", item["build_command"])
@@ -260,21 +283,45 @@ class ContractTests(unittest.TestCase):
             )
             self.assertIn(f'cargo zigbuild --release --bin losat --locked --target "$TARGET_TRIPLE.{item["glibc"]}"', workflow)
             for tool, version in item["build_tools"].items():
-                self.assertIn(f"{tool}=={version}", workflow)
+                self.assertIn(f"{tool}=={version} \\\n    --hash=sha256:", requirements)
 
     def test_lineage_in_the_repository(self) -> None:
         # Unfilled on dev before a cut; filled on main and on dev after the sync (plan, "Order").
         lineage = release.load_contract(REPO_ROOT)["certification_lineage"]
         self.assertRegex(lineage["candidate_sha"], r"^(|[0-9a-f]{40})$")
-        self.assertIn("LOSAT/src", lineage["runtime_input_paths"])
-        for path in (*lineage["runtime_input_paths"], *lineage["runtime_input_excludes"]):
-            self.assertTrue((REPO_ROOT / path).exists(), path)
+        # The whole repository, so that a file that nobody thought of counts; what is left out is named.
+        self.assertEqual(lineage["runtime_input_paths"], ["."])
+        for path in (*lineage["runtime_input_excludes"], *lineage["runtime_input_documents"]):
+            # The evidence of the release comes after the tests.
+            if path != f"docs/evidence/release_v{VERSION.replace('.', '')}":
+                self.assertTrue((REPO_ROOT / path).exists(), path)
         for item in lineage["unread"]:
             for path in item["paths"]:
                 self.assertTrue(next(REPO_ROOT.glob(path), None), path)
 
+    def test_what_ci_calls_an_input_is_a_runtime_input(self) -> None:
+        """The paths for which ci.yml runs the output regressions of every program or the Rust tests are not left out."""
+        lineage = release.load_contract(REPO_ROOT)["certification_lineage"]
+        names = subprocess.run(
+            ["git", "ls-files", "rust-toolchain.toml", "docs/evidence", "LOSAT/src", "LOSAT/examples", "LOSAT/build.rs",
+             "LOSAT/build", "LOSAT/.cargo", "LOSAT/Cargo.toml", "LOSAT/Cargo.lock", "LOSAT/tests/*.py"],
+            cwd=REPO_ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+        dependents = fast_regressions.program_dependents()  # once, not for each of the names
+        with mock.patch.object(fast_regressions, "program_dependents", return_value=dependents):
+            regressions = [name for name in names
+                           if fast_regressions.select_programs([name]) == set(fast_regressions.PROGRAMS)]
+        self.assertIn("docs/evidence/losat_web_e1a/baseline/hashes.tsv", regressions)
+        inputs = [*regressions, *ci_scope.READ_MARKDOWN, *(f"{path}x.ts" for path in ci_scope.UNIT_TEST_INPUTS),
+                  *(f"{path}x/x.tsv" for path in ci_scope.TEST_DATA)]
+        tools = {name for name in lineage["runtime_input_excludes"] if name.endswith("release_candidate.py")
+                 or name.endswith("release_archive.py")}
+        for name in inputs:
+            left_out = [path for path in lineage["runtime_input_excludes"] if name == path or name.startswith(f"{path}/")]
+            self.assertTrue(not left_out or name in tools or name in lineage["runtime_input_documents"], (name, left_out))
+
     def test_no_set_reads_what_the_contract_calls_unread(self) -> None:
-        """The scripts of a set, with what they import, are none of its unread files and name none of them."""
+        """The scripts of a set and what they import are none of its unread files. (Which data files a script opens is not
+        seen here: the v0.2.1 plan's review traced D, E and F.)"""
         tools = {
             "A": ["LOSAT/tests/certify_integrated_runtime_v010.py"],
             "B": ["LOSAT/tests/certify_platform_native_v010.py"],
@@ -438,7 +485,8 @@ class LineageTests(unittest.TestCase):
         self.commit("README.md", "new readme\n")
         self.commit("docs/release/v0.2.1.md", "record\n")
         for name in raw_contract()["certification_lineage"]["runtime_input_excludes"]:
-            self.commit(name, "# tooling only\n")
+            if name.endswith(".py") or name.endswith(".md"):
+                self.commit(name, "# tooling only\n")
         self.assertTrue(self.validate(filled_contract(self.tested)))
 
     def test_refuses_a_commit_that_is_no_release_source(self) -> None:
@@ -505,6 +553,16 @@ class LineageTests(unittest.TestCase):
             ("LOSAT/tests/db_search_manifest/psiblast.tsv", "ABDJ"),
             ("LOSAT/tests/db_search_fixtures.py", "J"),
             ("docs/release/v0.2.1.md", "ABCDEFGHJ"),
+            ("docs/manual/src/platforms.md", "ABCDEFGHJ"),
+            ("docs/manual/src/refusals.md", "ABDEFJ"),
+            ("docs/evidence/losat_web_e1a/baseline/hashes.tsv", "J"),
+            ("docs/evidence/losat_web_e2a/check_losat.py", "J"),
+            ("rust-toolchain.toml", ""),
+            ("LOSAT/examples/library_command_line.rs", "ABDEFJ"),
+            ("web/app/src/main.ts", "ABDEFJ"),
+            ("a_new_folder/file.txt", ""),
+            (".github/workflows/nightly.yml", "ABCDEGHJ"),
+            (".github/workflows/auto-merge.yml", "ABCDEFGHJ"),
         ):
             with self.subTest(relative):
                 self.assertEqual("".join(sorted(kept(relative))), expected)
@@ -517,6 +575,75 @@ class LineageTests(unittest.TestCase):
             contract = filled_contract(self.tested)
             contract["certification_lineage"]["runs"]["F"]["commit"] = commit
             self.refuses(message, contract)
+
+    def test_accepts_a_set_on_another_commit_with_the_same_files(self) -> None:
+        """A run of the promotion's pull request may stand on a merge commit that holds C's files."""
+        git(self.repo.root, "commit", "-q", "--allow-empty", "-m", "the same files")
+        same = self.repo.head()
+        git(self.repo.root, "reset", "-q", "--hard", self.tested)
+        contract = filled_contract(self.tested)
+        contract["certification_lineage"]["runs"]["H"]["commit"] = same
+        self.assertTrue(self.validate(contract))
+
+    def test_refuses_rules_changed_after_the_tested_commit(self) -> None:
+        def exclude(c: dict) -> None:
+            c["certification_lineage"]["runtime_input_excludes"].append("LOSAT/src/lib.rs")
+
+        def unread(c: dict) -> None:
+            c["certification_lineage"]["unread"][0]["sets"].append("H")
+
+        def smoke(c: dict) -> None:
+            c["smoke"][0]["expected_output_sha256"] = "1" * 64
+
+        for change, name in ((exclude, "runtime_input_excludes"), (unread, "unread"), (smoke, "smoke")):
+            with self.subTest(name):
+                contract = filled_contract(self.tested)
+                change(contract)
+                self.refuses(f"rules changed after the tested commit .*: {name}$", contract)
+
+    def test_refuses_evidence_that_is_not_what_the_contract_says(self) -> None:
+        contract = filled_contract(self.tested)
+        contract["certification_lineage"]["local_evidence"]["A"]["evidence_sha256"] = "0" * 64
+        self.refuses("local evidence A: .* is not the file of evidence_sha256", contract)
+        contract = filled_contract(self.tested)
+        contract["certification_lineage"]["ws_evidence"]["J"]["records"]["memory_against_ncbi"] = "TODO"
+        self.refuses("ws evidence J memory_against_ncbi: the record is no file", contract)
+        self.commit(evidence_name("D"), "another log")
+        self.refuses("local evidence D: .* differs from its manifest", filled_contract(self.tested))
+        self.commit(filled_contract(self.tested)["certification_lineage"]["local_evidence"]["E"]["evidence_manifest"], "TODO\n")
+        contract = filled_contract(self.tested)
+        contract["certification_lineage"]["local_evidence"]["E"]["evidence_sha256"] = hashlib.sha256(b"TODO\n").hexdigest()
+        git(self.repo.root, "checkout", "-q", "main")
+        self.commit(evidence_name("D"), "D")
+        self.refuses("local evidence E: .* lists no file", contract)
+
+    def test_runs_are_compared_with_github(self) -> None:
+        contract = filled_contract(self.tested)
+        runs = contract["certification_lineage"]["runs"]
+        job = runs["F"]["job"]
+        self.assertIn(f"name: {job}\n", (REPO_ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
+
+        def github(label: str | None = None, jobs: tuple = ((job, "success"), ("audit", "failure")), **change: object):
+            def fetch(path: str) -> dict:
+                if path.endswith("/jobs?per_page=100"):
+                    return {"jobs": [{"name": name, "conclusion": result} for name, result in jobs]}
+                found = next(key for key in release.TESTED_RUN_KEYS if path.endswith(f"/{runs[key]['run_id']}"))
+                answer = {"path": f".github/workflows/{runs[found]['workflow']}", "head_sha": self.tested,
+                          "conclusion": "failure" if found == "F" else "success"}
+                return {**answer, **change} if found == label else answer
+            return fetch
+
+        # The nightly run failed in another job than the one that is set F.
+        self.assertEqual(len(release.check_runs(contract, "o/n", github())), len(release.TESTED_RUN_KEYS))
+        for message, fetch in (
+            ("run B .* is a run of .github/workflows/ci.yml", github("B", path=".github/workflows/ci.yml")),
+            ("run C .* ran on a{40}, not on", github("C", head_sha="a" * 40)),
+            ("run H .* ended with cancelled", github("H", conclusion="cancelled")),
+            ("run F .* ended with failure", github(jobs=((job, "failure"),))),
+            ("run F .* ended with 0 jobs", github(jobs=())),
+        ):
+            with self.subTest(message), self.assertRaisesRegex(release.ReleaseFailure, message):
+                release.check_runs(contract, "o/n", fetch)
 
     def test_refuses_missing_or_failed_runs(self) -> None:
         cases = [(label, {"run_id": None}) for label in release.TESTED_RUN_KEYS]
@@ -919,11 +1046,13 @@ class AssemblyTests(unittest.TestCase):
             binary=binary,
             output_dir=output_dir,
             allow_unfilled_lineage=not lineage_checked,
+            build_tools_python="python",
         )
         smoke = {"status": "PASS", "cases": []}
         with (
             mock.patch.object(release, "load_contract", return_value=contract),
             mock.patch.object(release, "validate_candidate", return_value=lineage_checked),
+            mock.patch.object(release, "installed_build_tools", return_value=spec["build_tools"]),
             mock.patch.object(release, "capture_toolchain", return_value={}),
             mock.patch.object(release, "version_output", return_value=f"losat {VERSION}"),
             mock.patch.object(release, "run_smoke", return_value=smoke),
@@ -964,6 +1093,20 @@ class AssemblyTests(unittest.TestCase):
         self.assertEqual(
             sidecar["binary"]["names_removed"]["input_sha256"], hashlib.sha256(elf_with_names()).hexdigest()
         )
+
+    def test_build_tools_must_be_the_contracts(self) -> None:
+        self.assertEqual(release.installed_build_tools({"target": "t"}, None), {})
+        spec = {"target": "t", "build_tools": {"ziglang": "0.17.1", "cargo-zigbuild": "0.25.1"}}
+        with self.assertRaisesRegex(release.ReleaseFailure, "needs --build-tools-python"):
+            release.installed_build_tools(spec, None)
+        for shown, message in (("0.17.1\n0.25.1\n", None), ("0.17.1\n0.25.2\n", "differ from the contract")):
+            done = subprocess.CompletedProcess([], 0, shown, "")
+            with mock.patch.object(release.subprocess, "run", return_value=done):
+                if message is None:
+                    self.assertEqual(release.installed_build_tools(spec, "python"), spec["build_tools"])
+                else:
+                    with self.assertRaisesRegex(release.ReleaseFailure, message):
+                        release.installed_build_tools(spec, "python")
 
     def test_dry_run_assembly_is_marked_unchecked(self) -> None:
         sidecar, _ = self.assemble(False)
@@ -1348,6 +1491,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn(grant, before_handoff)
             self.assertEqual(handoff.count(grant), 1)
         self.assertNotIn("contents: write", workflow)
+        # The candidate is the release source of main's head, and the contract's runs are compared with GitHub.
+        for text in ('"refs/heads/release-source/v$version"', "$(git rev-parse origin/main)",
+                     "prepare_release_candidate.py runs --repo-root . --repository"):
+            self.assertIn(text, before_handoff)
         self.assertIn("actions/attest-build-provenance@", handoff)
         # The SBOM attestation takes the SBOM as a CycloneDX predicate: `sbom-path` refuses a CycloneDX
         # file without `serialNumber`, and SOURCE_DATE_EPOCH leaves the SBOM without one (run 50636758252).

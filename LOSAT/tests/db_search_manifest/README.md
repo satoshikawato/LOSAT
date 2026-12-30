@@ -58,6 +58,19 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31, 35, 37 and 39);
   `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
   the row's own names, and runs nothing.
+- `kind ncbi` with a part ` | ncbi-own: SIDE` of covers: the row's ids meet (two database records, or a query and a
+  database record, have ids that match), where NCBI shows one sequence's title, length or letters for a hit of the
+  other and LOSAT shows the sequence that was hit (`AGENTS.md` rule 3). The expectation is NCBI's run of the same
+  search with ids that meet nothing, the old ids put back in its output (`ncbi_own.py`, whose docstring has the rules).
+  SIDE says whose ids are new: `query`, `db` (the database's records or the `-subject` file's) or `both`. `freeze` makes
+  the inputs with new ids (a database again with makeblastdb, from its own records), runs NCBI twice with two sets of
+  new ids, which must give one output, and freezes that as for any `ncbi` row; it stops with the reason where a row
+  cannot be judged this way (outfmt 8, 9, 11 and 12, a message that names an id, a profile database on the side `db`,
+  a database that makeblastdb does not write again byte for byte but for its ids). `check` compares as for any `ncbi`
+  row, on every machine, at every thread count with the 1-thread bytes.
+  `db_search_fixtures.py own-proof --ncbi-bin DIR --jobs N --out FILE` proves the judge: it runs plain `ncbi` rows this way
+  (`--program`, `--only`, `--rows FILE`) and compares with their frozen bytes, which must be the same where no id meets
+  another (`apart`); no CI job runs it, since it needs NCBI BLAST+.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where
   NCBI's native run reads past its buffers or uses uninitialised memory. Where those bytes reach the run, NCBI may crash
   or write bytes that the heap's layout decides, which the environment moves (for example one-hit gapped starts in

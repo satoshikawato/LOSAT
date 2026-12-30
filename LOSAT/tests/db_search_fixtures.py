@@ -97,6 +97,9 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   PSSM files under the row's own names (`copy_near_pssm`; none when ROW_ID froze none: of the kinds `pssm-asn` and
   `pssm-both`, a file over 64 KB is its `side_sha256` item alone). ROW_ID is an `ncbi` row of the same outfmt without
   a near row of its own, and an `ncbi` row takes all of its bytes.
+- a `ncbi` row whose `covers` cell has a part ` | ncbi-own: SIDE`: two of its sequences have ids that match, and the
+  frozen bytes are NCBI's run of the same search with ids that meet nothing, the old ids put back (ncbi_own.py;
+  `freeze_own`). `own-proof` runs plain `ncbi` rows this way and compares with their frozen bytes.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
   memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory; valgrind reports the reads and
   goes on. Where those bytes reach the run, NCBI may crash there or write bytes that the heap's layout decides, which
@@ -316,9 +319,11 @@ locks only the manifest directory, while it writes the manifest files.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import gzip
 import hashlib
+import multiprocessing
 import os
 import re
 import shlex
@@ -326,7 +331,7 @@ import subprocess
 import sys
 import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -334,6 +339,7 @@ ENGINE = Path(__file__).resolve().parents[1]
 TESTS = ENGINE / "tests"
 sys.path.insert(0, str(TESTS))
 import xinclude_fixtures as xinclude  # noqa: E402  (the rows of outfmt 13 and 14)
+import ncbi_own  # noqa: E402  (NCBI's run with ids that meet nothing, `ncbi-own` rows)
 import losat_wording  # noqa: E402  (LOSAT's words in NCBI's frozen bytes, AGENTS.md rule 8)
 
 MANIFEST = TESTS / "db_search_manifest"  # the directory: <program>.tsv for each of PROGRAMS, <program>.<family>.tsv
@@ -1755,6 +1761,9 @@ def freeze(args: argparse.Namespace) -> int:
         if copies_cell(row) is not None:
             freeze_copies(row, args.ncbi_bin, env)
             continue
+        if ncbi_own.own_side(row) is not None:
+            freeze_own(row, ncbi_bin, env)
+            continue
         timeout = TIMEOUT
         if under_valgrind(row):
             if not args.valgrind:
@@ -1963,6 +1972,116 @@ def write_freeze(row: dict[str, str], got: NcbiRun) -> None:
           + (f"\tpssm_files={len(got.pssms.files)}" if got.pssms is not None else ""))
 
 
+@contextlib.contextmanager
+def engine_at(root: Path) -> Iterator[None]:
+    """The rows run in `root`, a copy of LOSAT/ (`ncbi_own.Shadow`), in place of LOSAT/ (one run at a time in a
+    process). The harness's own files (`TESTS`, `FROZEN`, the manifests) stay."""
+    global ENGINE
+    kept, ENGINE = ENGINE, root
+    try:
+        yield
+    finally:
+        ENGINE = kept
+
+
+def own_run(row: dict[str, str], side: str, inputs: ncbi_own.Inputs, ncbi_bin: Path, env: dict[str, str]) -> NcbiRun:
+    """NCBI's run of `row` with new ids on `side` and the old ids put back (ncbi_own.py); `ncbi_own.Refused` where that
+    is no exact expectation."""
+    def run_in(root: Path) -> NcbiRun:
+        with engine_at(root):
+            return ncbi_row_run(row, [str(ncbi_bin / row["program"]), *search_argv(row), "-num_threads", "1"], env)
+
+    got = ncbi_own.judged_run(row, side, inputs, ENGINE, ncbi_bin, env, run_in)
+    if got.written is None and got.pssms is None:
+        got.out = frozen_stdout(row, got.out)
+    return got
+
+
+def own_inputs(row: dict[str, str], side: str, ncbi_bin: Path, env: dict[str, str]) -> ncbi_own.Inputs:
+    """The inputs of `row` for `own_run`, or `ncbi_own.Refused`."""
+    problem = ncbi_own.own_problems(row, side, extra_tokens(row), format_number(row))
+    if problem is not None:
+        raise ncbi_own.Refused(problem)
+    return ncbi_own.read_inputs(row, side, ENGINE, ncbi_bin, row_env(row, env))
+
+
+def freeze_own(row: dict[str, str], ncbi_bin: Path, env: dict[str, str]) -> None:
+    """The freeze of an `ncbi-own` row: the files and cells of any `ncbi` row, from NCBI's run with new ids."""
+    if copies_cell(row) is not None or under_valgrind(row) or device_mode(row) or near_row_id(row):
+        raise SystemExit(f"{row['row_id']}: an ncbi-own row has no other marker of its NCBI run")
+    side = ncbi_own.own_side(row)
+    try:
+        got = own_run(row, side, own_inputs(row, side, ncbi_bin, env), ncbi_bin, env)
+    except ncbi_own.Refused as problem:
+        raise SystemExit(f"{row['row_id']}: cannot be judged with new ids: {problem}") from None
+    write_freeze(row, got)
+
+
+def own_proof_row(row: dict[str, str], ncbi_bin: Path, env: dict[str, str]) -> tuple[str, str, str, str]:
+    """The proof of ncbi_own.py on one plain `ncbi` row: (side, whether ids may meet, status, detail), the status `same`
+    when NCBI's run with new ids on both sides, or on the one that can be renamed, has the frozen bytes once the old
+    ids are back."""
+    reasons = []
+    for side in ("both", "query", "db"):
+        try:
+            inputs = own_inputs(row, side, ncbi_bin, env)
+            meets = ("unread" if inputs.unread
+                     else "meet" if ncbi_own.meeting(row, inputs, extra_tokens(row)) else "apart")
+            got = own_run(row, side, inputs, ncbi_bin, env)
+        except ncbi_own.Refused as problem:
+            reasons.append(f"{side}: {problem}")
+            continue
+        problems = []
+        if got.run.returncode != int(row["rc"]):
+            problems.append(f"exit {got.run.returncode}, frozen {row['rc']}")
+        err = FROZEN / f"{row['row_id']}.err"
+        pairs = [("stderr", err.read_bytes() if err.exists() else b"", got.err)]
+        if got.written is not None:
+            master, sides, _ = xinclude.frozen_files(row, FROZEN)
+            pairs += [("master", master, got.written.master or b"")]
+            pairs += [("sides", b"".join(sides), b"".join(got.written.sides))]
+        else:
+            pairs.append(("stdout", (FROZEN / f"{row['row_id']}.out").read_bytes(), got.out))
+        if got.pssms is not None and side_cells(row, got)["side_sha256"] != row["side_sha256"]:
+            problems.append("PSSM files")
+        problems += [f"{name} {first_difference(old, new)}" for name, old, new in pairs if old != new]
+        return side, meets, "differs" if problems else "same", "; ".join(problems + reasons)
+    return "-", "-", "refused", "; ".join(reasons)
+
+
+def own_proof_task(task: tuple[dict[str, str], Path]) -> str:
+    row, ncbi_bin = task
+    with tempfile.TemporaryDirectory(prefix="db_search_home_") as home:
+        env = ncbi_env(clean_env(dict(os.environ), home))
+        try:
+            result = own_proof_row(row, ncbi_bin, env)
+        except (Exception, SystemExit) as problem:  # one row's failure is its line, not the end of the others
+            result = ("-", "-", "failed", f"{type(problem).__name__}: {problem}")
+    cells = (row["row_id"], row["program"], row["outfmt"].split(" ")[0], *result)
+    return "\t".join(" ".join(cell.split()) for cell in cells)
+
+
+def own_proof(args: argparse.Namespace) -> int:
+    """Runs the judge of ncbi_own.py on plain `ncbi` rows, whose frozen bytes it must give where no id meets another
+    (exit 1 where it does not); writes no file of the harness."""
+    refuse_engine_ncbirc()
+    names = set(args.rows.read_text().split()) if args.rows else None
+    rows = [row for row in read_manifest()[1]
+            if selected(row, args) and row["kind"] == "ncbi" and not near_row_id(row) and copies_cell(row) is None
+            and not under_valgrind(row) and not device_mode(row) and ncbi_own.own_side(row) is None
+            and mem_gib(row) is None and (names is None or row["row_id"] in names)]
+    tasks = [(row, Path(os.path.abspath(args.ncbi_bin))) for row in rows]
+    counts: dict[tuple[str, str], int] = {}
+    with multiprocessing.Pool(args.jobs) as pool, open(args.out, "w", encoding="utf-8") as out:
+        for line in pool.imap(own_proof_task, tasks, chunksize=4):
+            cells = line.split("\t")
+            counts[cells[4], cells[5]] = counts.get((cells[4], cells[5]), 0) + 1
+            out.write(line + "\n")
+    print(f"# rows={len(rows)} " + " ".join(f"{meets}/{status}={count}"
+                                           for (meets, status), count in sorted(counts.items())))
+    return 1 if counts.get(("apart", "differs")) or counts.get(("-", "failed")) else 0
+
+
 # The part of a covers cell that records a row whose NCBI run at `-num_threads N` (N > 1) ends by a signal or
 # changes from run to run: its expectation is NCBI's `-num_threads 1` run at every thread count (`threads_contract`).
 ONE_THREAD_RECORD = "ncbi-threads: 1"
@@ -1984,6 +2103,8 @@ def threads_contract(row: dict[str, str]) -> str | None:
         return "not an ncbi row of its own run"
     if copies_cell(row) is not None:
         return "a copy row"
+    if ncbi_own.own_side(row) is not None:
+        return "an ncbi-own row"
     if under_valgrind(row):
         return "frozen under valgrind"
     if device_mode(row):
@@ -2348,9 +2469,16 @@ def main() -> int:
     ck.add_argument("--out", type=Path)
     ck.add_argument("--library", action="store_true",
                     help="--losat is examples/library_command_line (the search through the library API)")
+    pf = sub.add_parser("own-proof", help="the proof of the `ncbi-own` judge: plain `ncbi` rows run with new ids")
+    pf.add_argument("--ncbi-bin", required=True)
+    pf.add_argument("--program", choices=PROGRAMS, default="", help="only the rows of this program (default: all)")
+    pf.add_argument("--only", default="")
+    pf.add_argument("--rows", type=Path, help="a file of row ids: only these")
+    pf.add_argument("--jobs", type=int, required=True)
+    pf.add_argument("--out", required=True)
     args = parser.parse_args()
     no_core_dumps()
-    return freeze(args) if args.command == "freeze" else check(args)
+    return {"freeze": freeze, "check": check, "own-proof": own_proof}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -11,15 +11,18 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import itertools
 import os
 import random
 import resource
+import struct
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
@@ -27,6 +30,7 @@ sys.path.insert(0, str(TESTS))
 
 import db_search_fixtures  # noqa: E402
 import losat_wording  # noqa: E402
+import ncbi_own  # noqa: E402
 
 
 def soft_core_zero() -> None:
@@ -418,6 +422,160 @@ class LosatWordsTests(unittest.TestCase):
                          [losat_wording.ncbi_words_sha256(output).replace("\n", "\\n") for output in outputs])
         # An output cut short is no output of its own.
         self.assertNotEqual(subprocess.run(command, input=b"5\nabc", capture_output=True, timeout=300).returncode, 0)
+
+
+class OwnIdTests(unittest.TestCase):
+    """The judge of the `ncbi-own` rows (ncbi_own.py); `own-proof` runs it against NCBI's frozen bytes."""
+
+    @staticmethod
+    def records(*lines: bytes) -> list[ncbi_own.Record]:
+        return [ncbi_own.Record(line.split(b"\x01"), b"ACGT") for line in lines]
+
+    def test_the_marker_names_a_side(self):
+        row = {"row_id": "r", "covers": "ids meet | ncbi-own: both"}
+        self.assertEqual(ncbi_own.own_side(row), "both")
+        self.assertIsNone(ncbi_own.own_side({"covers": "ncbi-own: both"}))
+        for text in ("ncbi-own:", "ncbi-own: all", "ncbi-own: db of archive.asn"):
+            with self.assertRaises(SystemExit):
+                ncbi_own.own_side({"covers": f"x | {text}"})
+
+    def test_an_id_keeps_its_type_version_and_chain(self):
+        for word, cores in ((b"gi|123456|ref|NP_000002.1|", [b"123456", b"NP_000002"]),
+                            (b"sp|P99999.2|TEST_HUMAN", [b"P99999", b"TEST_HUMAN"]), (b"gb||LOCUSY", [b"LOCUSY"]),
+                            (b"pdb|1ABC|A", [b"1ABC"]), (b"1ABC_A", [b"1ABC"]), (b"lcl|a.b", [b"a.b"]),
+                            (b"gnl|CDD|12", [b"12"]), (b"AAC12345.1", [b"AAC12345"]), (b"", [])):
+            self.assertEqual([word[start:end] for start, end, _ in ncbi_own.id_cores(word)], cores, word)
+        self.assertEqual(ncbi_own.id_cores(b"gnl|BL_ORD_ID|3"), [])
+        with self.assertRaises(ncbi_own.Refused):
+            ncbi_own.id_cores(b"N00001.1")
+
+    def test_an_accession_keeps_its_letters(self):
+        """They say whether it is a protein; with W for V, NCBI reads a nucleotide accession and drops letters."""
+        records = self.records(*(b"gb|V%05d.1|" % n for n in range(12)), b"V00020", b"pir||A1BCD2", b"lcl|abcd12345678",
+                               *(b"gene%d" % n for n in range(9)))
+        cores = [core for record in records for core in record.cores()]
+        for down in (False, True):
+            names = ncbi_own.new_names(cores, [line for record in records for line in record.deflines], down)
+            for core, name in names.items():
+                if not core.old.startswith(b"gene"):
+                    self.assertEqual([c for c in name if not chr(c).isdigit()],
+                                     [c for c in core.old if not chr(c).isdigit()])
+            self.assertTrue(any(not name.startswith(b"gene") for core, name in names.items()
+                                if core.old.startswith(b"gene")))
+
+    def test_new_names_have_the_form_and_order_of_the_old(self):
+        records = self.records(*(b"gene%d x" % n for n in range(1, 13)), b"NP_000001.1", b"NP_000002.1", b"gi|512|gb|AAA00001.1|",
+                               b"1ABC_A", b"1ABC_B", b"abc", b"ABC")
+        cores = [core for record in records for core in record.cores()]
+        texts = [line for record in records for line in record.deflines]
+        low, high = (ncbi_own.new_names(cores, texts, down) for down in (False, True))
+        for names in (low, high):
+            self.assertEqual(len(set(names.values())), len(cores))
+            ordered = sorted((core for core in names if core.kind != "num"), key=lambda core: (core.old, names[core]))
+            self.assertEqual([names[core] for core in ordered], sorted(names[core] for core in ordered))
+            for core, name in names.items():
+                self.assertEqual([chr(c).isdigit() + 2 * chr(c).isupper() for c in name],
+                                 [chr(c).isdigit() + 2 * chr(c).isupper() for c in core.old])
+                self.assertNotIn(name.lower(), {other.old.lower() for other in cores})
+            self.assertTrue(names[next(core for core in cores if core.old == b"NP_000001")].startswith(b"NP_"))
+        self.assertTrue(all(low[core] != high[core] for core in cores))
+
+    def test_copies_keep_one_id_and_other_records_do_not(self):
+        copies = self.records(b"lcl|a t", b"lcl|a t")
+        self.assertEqual(copies[0].cores(), copies[1].cores())
+        for other in (ncbi_own.Record([b"lcl|a u"], b"ACGT"), ncbi_own.Record([b"lcl|a t"], b"ACGA")):
+            self.assertNotEqual(copies[0].cores(), other.cores())
+
+    def test_no_names_left_is_refused(self):
+        with self.assertRaises(ncbi_own.Refused):
+            ncbi_own.new_names([core for record in self.records(b"gi|1|", b"gi|2|", b"gi|3|", b"gi|4|", b"gi|5|")
+                                for core in record.cores()], [b"1 2 3 4 5"])
+
+    def test_the_text_after_and_before(self):
+        generator = random.Random(1)
+        for _ in range(500):
+            places = [bytes(sorted(generator.sample(b"abcd", generator.randint(1, 3)))) for _ in
+                      range(generator.randint(1, 3))]
+            texts = sorted(bytes(text) for text in itertools.product(*places))
+            before = bytes(generator.choice(b"abcde") for _ in range(generator.randint(1, 4)))
+            self.assertEqual(ncbi_own.following(places, before, False),
+                             min((text for text in texts if text > before), default=None))
+            self.assertEqual(ncbi_own.following(places, before, True),
+                             max((text for text in texts if text < before), default=None))
+
+    def test_old_ids_go_back_as_words(self):
+        old = {b"1XBC": b"1ABC", b"NP_9": b"NP_1", b"qz": b"qa"}
+        self.assertEqual(ncbi_own.put_back(b"1XBC_A pdb|1XBC|A\tNP_9.1\tNP_91 qz qzz xqz\n(qz)", old),
+                         b"1ABC_A pdb|1ABC|A\tNP_1.1\tNP_91 qa qzz xqz\n(qa)")
+
+    def test_a_renamed_file_differs_in_its_ids_alone(self):
+        data = b">a1 t a1\r\nAC\r\nGT\r\n>?100\nAC\n>lcl|b1\x01gb|AAA00001.1| u\nACGT\n> no id\nAC"
+        records = ncbi_own.read_fasta(data)
+        names = ncbi_own.new_names([core for record in records for core in record.cores()], [data])
+        renamed = ncbi_own.rename_fasta(data, names)
+        self.assertNotEqual(renamed, data)
+        self.assertTrue(renamed.endswith(b"\nACGT\n> no id\nAC"))
+        self.assertIn(b" t a1\r\nAC\r\nGT\r\n>?100\nAC\n>lcl|", renamed)
+        self.assertEqual(ncbi_own.put_back(renamed, {name: core.old for core, name in names.items()}), data)
+
+    def test_definition_lines_of_a_database(self):
+        # Blast-def-line-set of one line: title "t", id lcl|a, taxid 9606.
+        header = bytes.fromhex("3080 3080 a080 1a0174 0000 a180 3080 a080 a180 1a0161 0000 0000 0000 0000 a280 02022586 0000 0000 0000")
+        with tempfile.TemporaryDirectory() as directory:
+            index = struct.pack(">iii", 4, 1, 1) + b"T" + struct.pack(">i", 4) + b"date" + struct.pack(">iqi", 1, 4, 4)
+            Path(directory, "d.pin").write_bytes(index + struct.pack(">ii", 0, len(header)))
+            Path(directory, "d.phr").write_bytes(header)
+            self.assertEqual(ncbi_own.headers(Path(directory), "d", "p"), [[(b"lcl|a", b"t", "9606")]])
+
+    def test_a_database_file_differs_in_its_ids_alone(self):
+        old = {b"AAB1": b"KCX7", b"100000": b"123456"}
+        original = b"\x1a\x04KCX7 9KCX7\x02\x03" + (123456).to_bytes(3, "big") + b"kcx7\x02"
+        renamed = b"\x1a\x04AAB1 9AAB1\x02\x03" + (100000).to_bytes(3, "big") + b"aab1\x02"
+        self.assertTrue(ncbi_own.is_renamed(renamed, original, old))
+        for other in (renamed[:-1], renamed.replace(b" 9", b" 8"), renamed.replace(b"aab1", b"aab2")):
+            self.assertFalse(ncbi_own.is_renamed(other, original, old))
+
+    def judged(self, write) -> bytes:
+        """The judge on a row of a query file and a subject file whose ids meet; `write` gives a run's stdout and stderr
+        from the two files' texts, NCBI's part."""
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Path(directory, "LOSAT")
+            (engine / "tests").mkdir(parents=True)
+            (engine / "tests/q.fa").write_bytes(b">seq1 query\nACGT\n")
+            (engine / "tests/s.fa").write_bytes(b">seq1 one\nACGA\n>seq2 two\nACGC\n")
+            row = {"row_id": "r", "program": "blastn", "db": "subject:tests/s.fa", "query": "tests/q.fa",
+                   "extra_args": "-parse_deflines", "outfmt": "6", "covers": "x"}
+            inputs = ncbi_own.read_inputs(row, "both", engine, Path("/none"), {})
+            self.assertTrue(ncbi_own.meeting(row, inputs, ["-parse_deflines"]))
+            self.assertFalse(ncbi_own.meeting(row, inputs, []))
+
+            def run_in(root: Path) -> db_search_fixtures.NcbiRun:
+                texts = [(root / name).read_bytes() for name in ("tests/q.fa", "tests/s.fa")]
+                self.assertEqual(len({line.split()[0] for text in texts for line in text.splitlines()
+                                      if line.startswith(b">")}), 2 if root == engine else 3)
+                out, err = write(*texts)
+                return db_search_fixtures.NcbiRun(SimpleNamespace(returncode=0), out, err)
+
+            got = ncbi_own.judged_run(row, "both", inputs, engine, Path("/none"), {}, run_in)
+            self.assertEqual((engine / "tests/q.fa").read_bytes(), b">seq1 query\nACGT\n")
+            return got.out
+
+    def test_the_judge_puts_ids_back_and_refuses_what_it_cannot(self):
+        self.assertEqual(self.judged(lambda query, subjects: (query + subjects, b"")),
+                         b">seq1 query\nACGT\n>seq1 one\nACGA\n>seq2 two\nACGC\n")
+        for write, reason in ((lambda query, subjects: (query[1:3] + b"\n" + query[3:], b""), "two outputs"),
+                              (lambda query, subjects: (query, query), "names an id")):
+            with self.assertRaisesRegex(ncbi_own.Refused, reason):
+                self.judged(write)
+
+    def test_rows_that_cannot_be_judged(self):
+        row = {"db": "tests/db", "query": "tests/q.fa", "files": ""}
+        self.assertIsNone(ncbi_own.own_problems(row, "both", [], "6"))
+        for change, side, arguments, outfmt in (({}, "both", [], "11"), ({"files": "pssm-asn"}, "query", [], "6"),
+                                                ({}, "db", ["-gilist", "x"], "6"), ({"query": "pssm:x"}, "query", [], "6"),
+                                                ({"db": "rps-gz:x"}, "db", [], "6"),
+                                                ({}, "query", ["-export_search_strategy", "x"], "6")):
+            self.assertIsNotNone(ncbi_own.own_problems({**row, **change}, side, arguments, outfmt))
 
 
 if __name__ == "__main__":

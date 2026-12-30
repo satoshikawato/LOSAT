@@ -1097,7 +1097,7 @@ pub fn query_error_text(error: &crate::api::QueryError) -> Vec<u8> {
 }
 pub use crate::blastinput::fasta_reader::{
     read_all, BytesReader, FastaInputSource, InputBytes, ParseErrorCode, ReadError, ReaderConfig,
-    RecordSource,
+    RecordSource, ToTheEnd,
 };
 // The reader's own counts for LOSAT Web's index scan (`web/adapter/src/scan/ncbi.rs`), which reads
 // the inputs as the reader does without holding their letters: the letters of a `>?` gap line and

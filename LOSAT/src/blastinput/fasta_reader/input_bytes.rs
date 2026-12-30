@@ -3,16 +3,44 @@
 
 use std::io::Read;
 
+/// How the reader's buffers of a line and of a record's letters grow, as a type: a reader over an
+/// opened file or a slice (`Doubled`) has none of the code of the other one.
+pub trait Growth {
+    /// The two buffers take no more than the input can still fill, and the letters of a record that
+    /// keeps its buffer take that at once (`FastaStream::line_room`, `FastaStream::record_room`).
+    const TO_THE_END: bool;
+}
+
+/// Growth as a `Vec` grows: each new block twice the one before it, both held while it is filled.
+pub struct Doubled;
+
+impl Growth for Doubled {
+    const TO_THE_END: bool = false;
+}
+
+/// Growth up to the input's end, for a memory of 32-bit addresses: the blocks of a doubling do not fit
+/// beside each other there for a record of 2^30 letters, and no block holds 2^31 bytes.
+pub struct ToTheEnd;
+
+impl Growth for ToTheEnd {
+    const TO_THE_END: bool = true;
+}
+
 /// A reading of an input from its start that knows how many bytes are left.
 ///
 /// `read` fills the asked length unless the input ends: the reader's refills, and with them its
 /// line ends, are then those of a slice (`FastaStream::from_reader`).
 pub trait BytesReader: Read {
+    /// How the reader's buffers grow over this input.
+    type Growth: Growth;
+
     /// The number of bytes not yet read.
     fn left(&self) -> usize;
 }
 
 impl BytesReader for &[u8] {
+    type Growth = Doubled;
+
     fn left(&self) -> usize {
         self.len()
     }

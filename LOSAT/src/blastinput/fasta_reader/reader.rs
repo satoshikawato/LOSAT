@@ -7,7 +7,7 @@
 use std::io::Read;
 
 use super::stream::LineReader;
-use super::{FastaRecord, ReadError, ReaderConfig, UpperRecord};
+use super::{Doubled, FastaRecord, Growth, ReadError, ReaderConfig, UpperRecord};
 use crate::ncbi_str::{
     is_blank, is_space, truncate_spaces, truncate_spaces_begin, truncate_spaces_end,
 };
@@ -343,11 +343,11 @@ const CHECK_CLASSES: [CheckClass; 256] = {
 
 /// Records shorter than this give a copy of the residue buffer, which is kept for the
 /// next record; longer ones take the buffer.
-const SEQ_DATA_KEPT: usize = 1 << 20;
+pub(super) const SEQ_DATA_KEPT: usize = 1 << 20;
 
 /// NCBI's `CFastaReader` state of the record being read (`ReadOneSeq` resets it).
-pub(crate) struct FastaReader<R: Read> {
-    pub(crate) lines: LineReader<R>,
+pub(crate) struct FastaReader<R: Read, G = Doubled> {
+    pub(crate) lines: LineReader<R, G>,
     config: ReaderConfig,
     /// `CSeqIdGenerator::m_Counter`.
     id_counter: i64,
@@ -400,9 +400,9 @@ pub(crate) struct FastaReader<R: Read> {
 /// Where a reader message goes: a warning posted with `LOG_POST_X` (subcode 1) with no listener.
 pub(crate) type Warn<'a> = &'a mut dyn FnMut(&[u8]) -> std::io::Result<()>;
 
-impl<R: Read> FastaReader<R> {
+impl<R: Read, G: Growth> FastaReader<R, G> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:364-367
-    pub(crate) fn new(lines: LineReader<R>, config: ReaderConfig) -> Self {
+    pub(crate) fn new(lines: LineReader<R, G>, config: ReaderConfig) -> Self {
         Self {
             lines,
             config,
@@ -807,6 +807,7 @@ impl<R: Read> FastaReader<R> {
                 &NUCLEOTIDE_MASKED,
             )
         };
+        self.lines.record_room(&mut self.seq_data, s.len());
         let mut hyphen_seen = false;
         self.bad_positions.clear();
         let bulk = self.lines.bulk();

@@ -4,11 +4,13 @@
 //! The stream and its pushback buffers were checked against an independent C++ oracle of the
 //! pinned stream behaviour (`LOSAT/tests/unit/blastx_stage_e_io_stream_expected.tsv`); every
 //! program's reader, BLASTX's too, reads through them.
-use super::BytesReader;
+use super::reader::SEQ_DATA_KEPT;
+use super::{BytesReader, Doubled, Growth};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::marker::PhantomData;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-873
-pub(crate) fn stream_is_empty<R: Read + Seek>(stream: &mut FastaStream<R>) -> bool {
+pub(crate) fn stream_is_empty<R: Read + Seek, G>(stream: &mut FastaStream<R, G>) -> bool {
     if stream.no_position {
         return false;
     }
@@ -49,7 +51,7 @@ struct PushbackBuffer {
     capacity: usize,
 }
 // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:81-89
-pub(crate) struct FastaStream<R: Read> {
+pub(crate) struct FastaStream<R: Read, G = Doubled> {
     input: BufReader<R>,
     failed: bool,
     eol: EolStyle,
@@ -65,11 +67,18 @@ pub(crate) struct FastaStream<R: Read> {
     /// Whether the input has no stream position, as a pipe has none (a negative `tellg()` in
     /// `IsIStreamEmpty`; `input_files::has_stream_position`): then it is never empty.
     no_position: bool,
+    growth: PhantomData<G>,
 }
 // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:81-89
 impl<R: Read> FastaStream<R> {
-    // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:81-89
     pub(crate) fn new(input: R) -> Self {
+        Self::over(input)
+    }
+}
+
+impl<R: Read, G: Growth> FastaStream<R, G> {
+    // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:81-89
+    fn over(input: R) -> Self {
         Self {
             // NCBI reference (598d8ae6): c++/include/corelib/ncbistre.hpp:437-440
             // NCBI reference (598d8ae6): c++/src/corelib/stream_utils.cpp:224-236
@@ -85,6 +94,7 @@ impl<R: Read> FastaStream<R> {
             get_area: true,
             bulk: true,
             no_position: false,
+            growth: PhantomData,
         }
     }
 
@@ -201,11 +211,43 @@ impl<R: Read> FastaStream<R> {
         }
         byte
     }
+    /// The bytes of the input not yet read from this stream, of an input that knows them
+    /// (`backend_available`).
+    fn left(&mut self) -> usize {
+        let pushed = self.pushback.iter().map(|b| b.bytes.len() - b.position);
+        let held = pushed.sum::<usize>() + self.input.buffer().len();
+        let available = self.backend_available;
+        held + available.map_or(0, |left| left(self.input.get_mut()).unwrap_or(0))
+    }
+
+    /// `ToTheEnd` of a long line being read: where the next bytes need a block that would be twice as
+    /// long, it is no longer than the rest of the input fills.
+    fn line_room(&mut self, line: &mut Vec<u8>) {
+        if line.len() >= SEQ_DATA_KEPT && line.capacity() - line.len() < self.input.capacity() {
+            let left = self.left();
+            if left < line.capacity() {
+                line.reserve_exact(left);
+            }
+        }
+    }
+
+    /// `ToTheEnd` of a record's letters `letters` before `more` bytes of a line are added: once the
+    /// record keeps the buffer (`SEQ_DATA_KEPT`), one block for every letter that the input can still
+    /// give it. What the record does not fill it gives back (`assemble_seq`), for the next one.
+    fn record_room(&mut self, letters: &mut Vec<u8>, more: usize) {
+        if letters.len() >= SEQ_DATA_KEPT && letters.capacity() - letters.len() < more {
+            letters.reserve_exact(more + self.left());
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:87-105
     // NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:151-174
     fn getline(&mut self, delimiters: &[u8], line: &mut Vec<u8>) -> Option<u8> {
         line.clear();
         loop {
+            if G::TO_THE_END {
+                self.line_room(line);
+            }
             // Without pushback buffers the bytes come from the buffered input in order, so
             // the bytes before a delimiter are copied at once and the delimiter is taken
             // from the buffer (LOSAT's speed; the bytes, the delimiter taken and the
@@ -255,6 +297,9 @@ impl<R: Read> FastaStream<R> {
         line.clear();
         let mut watched = None;
         loop {
+            if G::TO_THE_END {
+                self.line_room(line);
+            }
             if self.bulk && self.pushback.is_empty() && !self.failed {
                 let buffered = match self.input.fill_buf() {
                     Ok(bytes) => bytes,
@@ -398,12 +443,12 @@ fn bytes_available<R: BytesReader>(rest: &mut R) -> std::io::Result<usize> {
     Ok(rest.left())
 }
 
-impl<R: BytesReader> FastaStream<R> {
+impl<R: BytesReader> FastaStream<R, R::Growth> {
     /// A stream over an input's bytes (`InputBytes::reader`) that reads them as `from_file` reads
     /// a regular file with the same bytes (the same refills of the pushback buffers, so the same
     /// lines).
     pub(crate) fn from_reader(input: R) -> Self {
-        let mut stream = Self::new(input);
+        let mut stream = Self::over(input);
         stream.backend_available = Some(bytes_available);
         stream
     }
@@ -474,7 +519,7 @@ impl InputBackend {
     }
 }
 // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:154-174
-impl<R: Read> FastaStream<R> {
+impl<R: Read, G: Growth> FastaStream<R, G> {
     // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:219-241
     // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:271-281
     /// The switch of `operator++` on the end-of-line style (the caller has checked
@@ -571,14 +616,14 @@ fn find_delimiter(haystack: &[u8], delimiters: &[u8]) -> Option<usize> {
 /// and the ungot line.
 ///
 /// NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:86-92
-pub(crate) struct LineReader<R: Read> {
-    stream: FastaStream<R>,
+pub(crate) struct LineReader<R: Read, G = Doubled> {
+    stream: FastaStream<R, G>,
     line: Vec<u8>,
     line_number: u64,
     unget_line: bool,
 }
 
-impl<R: Read + Seek> LineReader<R> {
+impl<R: Read + Seek, G> LineReader<R, G> {
     /// `IsIStreamEmpty` on the stream under the line reader, before its first line is
     /// read (`stream_is_empty`).
     ///
@@ -589,8 +634,8 @@ impl<R: Read + Seek> LineReader<R> {
     }
 }
 
-impl<R: Read> LineReader<R> {
-    pub(crate) fn new(stream: FastaStream<R>) -> Self {
+impl<R: Read, G: Growth> LineReader<R, G> {
+    pub(crate) fn new(stream: FastaStream<R, G>) -> Self {
         Self {
             stream,
             line: Vec::new(),
@@ -676,6 +721,13 @@ impl<R: Read> LineReader<R> {
     }
 
     /// `FastaStream::bulk`.
+    /// `FastaStream::record_room` before the letters of a line of `more` bytes, for `ToTheEnd`.
+    pub(crate) fn record_room(&mut self, letters: &mut Vec<u8>, more: usize) {
+        if G::TO_THE_END {
+            self.stream.record_room(letters, more);
+        }
+    }
+
     pub(crate) fn bulk(&self) -> bool {
         self.stream.bulk
     }

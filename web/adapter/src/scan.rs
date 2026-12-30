@@ -245,6 +245,8 @@ pub struct ScannedReader<'r, S> {
 }
 
 impl<S: Sink> BytesReader for ScannedReader<'_, S> {
+    type Growth = <InputReader<'static> as BytesReader>::Growth;
+
     fn left(&self) -> usize {
         self.reader.left()
     }

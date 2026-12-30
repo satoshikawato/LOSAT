@@ -23,7 +23,7 @@ mod tests;
 use std::borrow::Cow;
 use std::io::{Read, Seek};
 
-pub use input_bytes::{BytesReader, InputBytes};
+pub use input_bytes::{BytesReader, Doubled, Growth, InputBytes, ToTheEnd};
 pub(crate) use stream::FastaStream;
 use stream::LineReader;
 
@@ -803,8 +803,8 @@ pub fn no_defline_error(line: u64) -> anyhow::Error {
 }
 
 /// NCBI's `CBlastFastaInputSource` over one opened input.
-pub struct FastaInputSource<R: Read> {
-    reader: reader::FastaReader<R>,
+pub struct FastaInputSource<R: Read, G = Doubled> {
+    reader: reader::FastaReader<R, G>,
 }
 
 impl FastaInputSource<crate::blastinput::input_files::InputFile> {
@@ -830,7 +830,7 @@ impl<'a> FastaInputSource<&'a [u8]> {
     }
 }
 
-impl<R: BytesReader> FastaInputSource<R> {
+impl<R: BytesReader> FastaInputSource<R, R::Growth> {
     /// `from_bytes` of an input's bytes wherever they are (`InputBytes::reader`).
     pub fn from_reader(reader: R, config: ReaderConfig) -> Self {
         Self::from_stream(FastaStream::from_reader(reader), config)
@@ -848,7 +848,7 @@ impl<'a> FastaInputSource<&'a [u8]> {
     }
 }
 
-impl<R: Read + Seek> FastaInputSource<R> {
+impl<R: Read + Seek, G> FastaInputSource<R, G> {
     /// `IsIStreamEmpty` on the input, which the programs call on the query's stream before
     /// they build the input source: true when the input has only white space (`Query is
     /// Empty!`), false for a stream without a position, such as a pipe, whatever it holds.
@@ -863,13 +863,15 @@ impl<R: Read + Seek> FastaInputSource<R> {
     }
 }
 
-impl<R: Read> FastaInputSource<R> {
-    fn from_stream(stream: FastaStream<R>, config: ReaderConfig) -> Self {
+impl<R: Read, G: Growth> FastaInputSource<R, G> {
+    fn from_stream(stream: FastaStream<R, G>, config: ReaderConfig) -> Self {
         Self {
             reader: reader::FastaReader::new(LineReader::new(stream), config),
         }
     }
+}
 
+impl<R: Read> FastaInputSource<R> {
     /// LOSAT_X_QSTREAM's first reading in parts: a reader over `input`, a part of a query file that
     /// starts at a record start (`x_query_scan_par.rs`); its stream is a file's without the
     /// readable-byte hint, which only the pushback of a `\r` reads.
@@ -895,7 +897,9 @@ impl<R: Read> FastaInputSource<R> {
         source.reader.x_start_at(lines, next_id);
         source
     }
+}
 
+impl<R: Read, G: Growth> FastaInputSource<R, G> {
     /// LOSAT_X_QSTREAM's reading in parts: the lines read so far (`GetLineNumber`,
     /// line_reader.cpp:208-216, `LineReader::line_number`).
     #[cfg_attr(not(all(unix, feature = "parallel")), allow(dead_code))]
@@ -997,8 +1001,8 @@ pub(crate) type UpperRecord = (FastaRecord, Vec<(i32, i32)>);
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:198-219
 /// `eNoDefline` needs a reader without `fDLOptional`; the error is returned as the reader gave
 /// it, and a caller that reads subjects ends with `ReadError::into_all_seqs_error`.
-pub fn read_all<R: Read>(
-    source: &mut FastaInputSource<R>,
+pub fn read_all<R: Read, G: Growth>(
+    source: &mut FastaInputSource<R, G>,
     warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
 ) -> Result<Vec<FastaRecord>, ReadError> {
     let mut records = Vec::new();
@@ -1147,7 +1151,7 @@ pub enum QueryEnd {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
 /// The `catch` of `const exception&` skips a query whose Seq-id was not found or whose
 /// range does not fit (`seq_range.rs`); LOSAT rejects Seq-id lines.
-pub fn read_queries<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
+pub fn read_queries<R: Read, G: Growth>(source: &mut FastaInputSource<R, G>) -> QueryRecords {
     read_queries_with(source, |_, _| {})
 }
 
@@ -1174,9 +1178,9 @@ pub fn x_read_queries_packed<R: Read>(
 
 /// `read_queries`, with `read` called after each record is read (with its position), before the
 /// next one.
-fn read_queries_with<R: Read>(
-    source: &mut FastaInputSource<R>,
-    mut read: impl FnMut(&mut FastaInputSource<R>, usize),
+fn read_queries_with<R: Read, G: Growth>(
+    source: &mut FastaInputSource<R, G>,
+    mut read: impl FnMut(&mut FastaInputSource<R, G>, usize),
 ) -> QueryRecords {
     let mut records = Vec::new();
     loop {

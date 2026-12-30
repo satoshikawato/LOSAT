@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::io::{self, Read};
 
-use losat::web_adapter::{BytesReader, InputBytes};
+use losat::web_adapter::{BytesReader, InputBytes, ToTheEnd};
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "losat_host")]
@@ -210,6 +210,8 @@ pub enum InputReader<'a> {
 }
 
 impl BytesReader for InputReader<'_> {
+    type Growth = ToTheEnd;
+
     fn left(&self) -> usize {
         match self {
             InputReader::Bytes(bytes) => bytes.len(),

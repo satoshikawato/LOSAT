@@ -2,6 +2,7 @@ use super::*;
 use crate::common::Hit;
 use std::collections::HashMap;
 use std::io::Write;
+use std::sync::Arc;
 
 fn hit(q_idx: u32, s_idx: u32, length: usize) -> PairwiseHit {
     PairwiseHit::from(Hit {
@@ -197,7 +198,7 @@ fn a_piece_marks_the_title_reads_only_where_they_post() {
     };
     let groups: Vec<_> = by_query
         .iter()
-        .map(|query_hits| QueryGroup::new(query_hits, &titles, |_, _| false))
+        .map(|query_hits| QueryGroup::new(query_hits, SubjectTitles::Shared(&titles), |_, _| false))
         .collect();
     let title_places = |titled: bool| {
         pieces(&marks, 0, &groups, usize::MAX)
@@ -225,10 +226,21 @@ fn pieces_of_any_size_concatenate_to_the_serial_report() {
             flushes: false,
         };
         let mut serial = Vec::new();
-        write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).unwrap();
+        write_serial(
+            &mut serial,
+            &marks,
+            0,
+            &by_query,
+            SubjectTitles::Shared(&titles),
+            None,
+            None,
+        )
+        .unwrap();
         let groups: Vec<_> = by_query
             .iter()
-            .map(|query_hits| QueryGroup::new(query_hits, &titles, |_, _| false))
+            .map(|query_hits| {
+                QueryGroup::new(query_hits, SubjectTitles::Shared(&titles), |_, _| false)
+            })
             .collect();
         for piece_bytes in [1, 500, 900, 2_000, 5_000, usize::MAX] {
             let planned = pieces(&marks, 0, &groups, piece_bytes);
@@ -293,7 +305,16 @@ fn the_parallel_writer_writes_the_serial_report_in_any_chunks() {
             flushes: false,
         };
         let mut serial = Vec::new();
-        write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).unwrap();
+        write_serial(
+            &mut serial,
+            &marks,
+            0,
+            &by_query,
+            SubjectTitles::Shared(&titles),
+            None,
+            None,
+        )
+        .unwrap();
         let heads = String::from_utf8(serial.clone()).unwrap();
         let expected_head = if joined.is_some() {
             "head 0 subjects 2"
@@ -366,7 +387,7 @@ fn the_texts_of_the_reads_come_where_the_serial_writer_reads_the_subjects() {
                 &marks,
                 0,
                 &by_query,
-                &titles,
+                SubjectTitles::Shared(&titles),
                 None,
                 Some(&mut warnings),
             )
@@ -379,7 +400,7 @@ fn the_texts_of_the_reads_come_where_the_serial_writer_reads_the_subjects() {
                         &marks,
                         0,
                         &by_query,
-                        &titles,
+                        SubjectTitles::Shared(&titles),
                         Some(&mut warnings),
                         pool,
                         budget,
@@ -448,7 +469,7 @@ fn the_posts_of_the_title_reads_come_where_the_serial_writer_reads_the_titles() 
                 &marks,
                 0,
                 &by_query,
-                &titles,
+                SubjectTitles::Shared(&titles),
                 None,
                 Some(&mut warnings),
             )
@@ -460,7 +481,7 @@ fn the_posts_of_the_title_reads_come_where_the_serial_writer_reads_the_titles() 
                         &marks,
                         0,
                         &by_query,
-                        &titles,
+                        SubjectTitles::Shared(&titles),
                         Some(&mut warnings),
                         pool,
                         budget,
@@ -514,7 +535,16 @@ fn a_merged_section_is_one_piece_after_the_reads_of_its_subjects() {
             flushes: false,
         };
         let mut serial = Vec::new();
-        write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).unwrap();
+        write_serial(
+            &mut serial,
+            &marks,
+            0,
+            &by_query,
+            SubjectTitles::Shared(&titles),
+            None,
+            None,
+        )
+        .unwrap();
         let text = String::from_utf8(serial.clone()).unwrap();
         assert!(!text.contains("subject "), "{text}");
         assert_eq!(text.contains("section 0"), num_alignments > 0, "{text}");
@@ -537,7 +567,7 @@ fn parallel_reports_equal(
                 marks,
                 0,
                 by_query,
-                titles,
+                SubjectTitles::Shared(titles),
                 None,
                 pool,
                 budget,
@@ -566,9 +596,11 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     let hits = report_hits();
     let by_query = by_query(&hits);
     let titles = titles();
-    let group = QueryGroup::new(&by_query[0], &titles, |previous, s_idx| {
-        (previous, s_idx) == (5, 2)
-    })
+    let group = QueryGroup::new(
+        &by_query[0],
+        SubjectTitles::Shared(&titles),
+        |previous, s_idx| (previous, s_idx) == (5, 2),
+    )
     .unwrap();
     assert_eq!(group.subject_order, [5, 7]);
     assert_eq!(group.subject_hit_indices[&5], [0, 1, 2, 3]);
@@ -584,15 +616,19 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!(group.aligned(1), [5]);
     assert_eq!(group.described(2), [5, 7]);
     // Only a subject that follows is asked: 7 follows 2, not 5.
-    let group = QueryGroup::new(&by_query[0], &titles, |previous, s_idx| {
-        (previous, s_idx) == (5, 7)
-    })
+    let group = QueryGroup::new(
+        &by_query[0],
+        SubjectTitles::Shared(&titles),
+        |previous, s_idx| (previous, s_idx) == (5, 7),
+    )
     .unwrap();
     assert_eq!(group.subject_order, [5, 2, 7]);
     // A chain of three.
-    let group = QueryGroup::new(&by_query[0], &titles, |previous, s_idx| {
-        matches!((previous, s_idx), (5, 2) | (2, 7))
-    })
+    let group = QueryGroup::new(
+        &by_query[0],
+        SubjectTitles::Shared(&titles),
+        |previous, s_idx| matches!((previous, s_idx), (5, 2) | (2, 7)),
+    )
     .unwrap();
     assert_eq!(group.subject_order, [5]);
     assert_eq!(
@@ -627,7 +663,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
     let sorted = |hits: Option<u8>| {
         let sort = ReportSort { hits, hsps: None };
         let how = (false, GivenScores::NONE, SortReread::BY_SUBJECTS);
-        QueryGroup::sorted(&query_hits, &[], (joins, joins), sort, how).unwrap()
+        QueryGroup::sorted(&query_hits, SubjectTitles::NONE, (joins, joins), sort, how).unwrap()
     };
     // Without a sort, and where the sort keeps 9 between them (by identity: all are 100%), the
     // copies are two hits.
@@ -689,7 +725,8 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         hsps: None,
     };
     let how = (false, given, SortReread::BY_SUBJECTS);
-    let group = QueryGroup::sorted(&query_hits, &[], (joins, joins), sort, how).unwrap();
+    let group =
+        QueryGroup::sorted(&query_hits, SubjectTitles::NONE, (joins, joins), sort, how).unwrap();
     assert_eq!(group.subject_order.len(), 2);
     assert_eq!(group.subject_order[0], 9);
     assert_eq!(group.subject_hits[&group.subject_order[1]].len(), 2);
@@ -1091,7 +1128,16 @@ fn windows_of_queries_written_in_turn_write_the_whole_report() {
         flushes: false,
     };
     let mut serial = Vec::new();
-    write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).unwrap();
+    write_serial(
+        &mut serial,
+        &marks,
+        0,
+        &by_query,
+        SubjectTitles::Shared(&titles),
+        None,
+        None,
+    )
+    .unwrap();
     let estimates: Vec<usize> = by_query
         .iter()
         .map(|query_hits| query_estimate(query_hits, marks.line_length()))
@@ -1139,7 +1185,7 @@ fn windows_of_queries_written_in_turn_write_the_whole_report() {
                     &marks,
                     window.start,
                     &window_by_query,
-                    &titles,
+                    SubjectTitles::Shared(&titles),
                     None,
                     None,
                 )
@@ -1149,7 +1195,7 @@ fn windows_of_queries_written_in_turn_write_the_whole_report() {
                     &marks,
                     window.start,
                     &window_by_query,
-                    &titles,
+                    SubjectTitles::Shared(&titles),
                     None,
                     pool,
                     budget,
@@ -1183,7 +1229,16 @@ fn a_failed_part_writes_its_bytes_before_the_error_as_the_serial_writer() {
         flushes: false,
     };
     let mut serial = Vec::new();
-    assert!(write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).is_err());
+    assert!(write_serial(
+        &mut serial,
+        &marks,
+        0,
+        &by_query,
+        SubjectTitles::Shared(&titles),
+        None,
+        None
+    )
+    .is_err());
     crate::utils::threading::with_search_pool(4, "test", |pool| {
         for piece_bytes in [1, 900, usize::MAX] {
             let mut parallel = Vec::new();
@@ -1192,7 +1247,7 @@ fn a_failed_part_writes_its_bytes_before_the_error_as_the_serial_writer() {
                 &marks,
                 0,
                 &by_query,
-                &titles,
+                SubjectTitles::Shared(&titles),
                 None,
                 pool,
                 usize::MAX,
@@ -1368,7 +1423,16 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
         let mut serial = Insertions::default();
         {
             let mut chunks = crate::report::ostream::ReportChunks::new(&mut serial);
-            write_serial(&mut chunks, &marks, 0, &by_query, &titles, None, None).unwrap();
+            write_serial(
+                &mut chunks,
+                &marks,
+                0,
+                &by_query,
+                SubjectTitles::Shared(&titles),
+                None,
+                None,
+            )
+            .unwrap();
         }
         let sizes = serial.sizes();
         // Between flushes and regions every insertion but the last is a whole chunk.
@@ -1397,7 +1461,7 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
                             &marks,
                             0,
                             &by_query,
-                            &titles,
+                            SubjectTitles::Shared(&titles),
                             None,
                             pool,
                             budget,
@@ -1574,7 +1638,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let group_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], joins: fn(u32, u32) -> bool| {
         QueryGroup::sorted(
             &query_hits,
-            &[],
+            SubjectTitles::NONE,
             (joins, joins),
             sort,
             (
@@ -1654,7 +1718,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     // the reread after it.
     let rejoined = QueryGroup::sorted(
         &query_hits,
-        &[],
+        SubjectTitles::NONE,
         (|_, _| false, joins_0_2),
         sort,
         (
@@ -1667,7 +1731,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     // Without a sort nothing is read again.
     let unsorted = QueryGroup::sorted(
         &query_hits,
-        &[],
+        SubjectTitles::NONE,
         (joins_0_2, joins_0_2),
         Default::default(),
         (
@@ -1718,7 +1782,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     let none = |_: u32, _: u32| false;
     let group = QueryGroup::sorted(
         &query_hits,
-        &[],
+        SubjectTitles::NONE,
         (none, none),
         sort,
         (
@@ -1775,7 +1839,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     // No ids (a search): one hit.
     let search = QueryGroup::sorted(
         &query_hits,
-        &[],
+        SubjectTitles::NONE,
         (none, none),
         sort,
         (
@@ -1817,7 +1881,8 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
         })
         .collect();
     let same_ids = |a: HspIndex, b: HspIndex| matches!((&parsed[a], &parsed[b]), (Some(a), Some(b)) if compare(a, b) == Sic::Yes);
-    let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
+    let group =
+        QueryGroup::new(&query_hits, SubjectTitles::Shared(&titles()), |_, _| false).unwrap();
     let starts_of = |_: HitKey, s: u32| {
         let s = s as usize;
         match ids[s] {
@@ -1940,7 +2005,7 @@ fn hits_of(hits: &[&[(u32, bool)]]) -> Vec<Vec<PairwiseHit>> {
 fn group_of(owned: &[Vec<PairwiseHit>]) -> QueryGroup<'_> {
     let firsts: Vec<(HspIndex, &PairwiseHit)> =
         owned.iter().map(|hsps| &hsps[0]).enumerate().collect();
-    let mut group = QueryGroup::new(&firsts, &[], |_, _| false).unwrap();
+    let mut group = QueryGroup::new(&firsts, SubjectTitles::NONE, |_, _| false).unwrap();
     group.retitled = true;
     let mut index = 0;
     group.subject_order = (0..owned.len() as u32).map(HitKey).collect();
@@ -2294,7 +2359,7 @@ fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
         let sort = crate::report::hit_sort::ReportSort { hits, hsps };
         let group = QueryGroup::sorted(
             &indexed,
-            &[],
+            SubjectTitles::NONE,
             (chain, chain),
             sort,
             (

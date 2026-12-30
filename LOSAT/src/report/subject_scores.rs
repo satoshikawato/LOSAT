@@ -9,6 +9,7 @@
 
 use super::hit_sort::ReportSort;
 use super::pairwise::{self, PairwiseHit, SortColumnValues, SortColumns};
+use super::subject_titles::SubjectTitles;
 use super::x_pairwise_par::QueryGroup;
 use crate::api::local_blast::PhiOccurrence;
 
@@ -219,7 +220,7 @@ fn push_table(
     let indexed: Vec<_> = query.iter().enumerate().collect();
     let Some(group) = QueryGroup::sorted(
         &indexed,
-        &[],
+        SubjectTitles::NONE,
         (joins, rejoins),
         report.sort,
         (

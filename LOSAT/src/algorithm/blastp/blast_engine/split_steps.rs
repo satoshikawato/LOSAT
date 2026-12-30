@@ -4,6 +4,7 @@
 //! (`first_batch_setup` for `run_call`, psiblast's first read, the set-up of a refused batch; line
 //! RG item X-bpgap).
 
+use crate::blastinput::coded_subjects::FastaSubjects;
 use anyhow::Result;
 
 use super::call_setup::{self, CallSetup};
@@ -93,9 +94,7 @@ pub(super) fn chunk_valid(args: &ResolvedBlastpArgs, parts: &[FastaRecord]) -> b
 /// sequence that the database's lists include.
 pub(super) fn subjects_in_hand(subject_source: BlastpSubjectSource<'_>) -> bool {
     match subject_source {
-        BlastpSubjectSource::Fasta(records) => {
-            records.iter().any(|record| !record.seq().is_empty())
-        }
+        BlastpSubjectSource::Fasta(subjects) => subjects.lengths().any(|length| length > 0),
         BlastpSubjectSource::Database(database) => database.num_sequences() > 0,
     }
 }
@@ -582,20 +581,6 @@ fn reaches_read(
     split_batch_reaches_read(&mut steps, chunks, |chunk| Ok(valid(chunk)))
 }
 
-/// The subjects that `SetupFailures` reads: the records of `-subject`, none with a database.
-fn setup_subjects(
-    database: Option<&BlastpDatabase>,
-    subject_records: &[FastaRecord],
-) -> Vec<EncodedProtein> {
-    match database {
-        Some(_) => Vec::new(),
-        None => subject_records
-            .iter()
-            .map(|record| crate::algorithm::blastp::encoding::encode_protein_sequence(record.seq()))
-            .collect(),
-    }
-}
-
 /// Whether the set-up of a batch with a valid context fails for the subjects alone
 /// (`SetupFailures`: NCBI's errors, or LOSAT's refusal of a count of 0), which the search of the
 /// run's first batch then gives (`first_batch_setup`): psiblast and deltablast ask it where LOSAT
@@ -606,10 +591,9 @@ fn setup_subjects(
 pub(super) fn subjects_fail_set_up(
     args: &ResolvedBlastpArgs,
     database: Option<&BlastpDatabase>,
-    subject_records: &[FastaRecord],
+    subjects: FastaSubjects<'_>,
 ) -> bool {
-    let subjects = setup_subjects(database, subject_records);
-    SetupFailures::of(args, database, &subjects, true).pending()
+    SetupFailures::of(args, database, subjects.encoded(), true).pending()
 }
 
 /// A chunk stop of the set-up of a refused batch (`refused_batch_setup_error`), which keeps the
@@ -649,7 +633,7 @@ impl std::error::Error for ChunkStop {}
 pub(super) fn refused_batch_setup_error(
     args: &ResolvedBlastpArgs,
     database: Option<&BlastpDatabase>,
-    subject_records: &[FastaRecord],
+    subjects: FastaSubjects<'_>,
     records: &[(&FastaRecord, Option<(&[u8], usize)>)],
 ) -> BatchSetUp {
     // With a `-matrix` that NCBI's tables do not have, a name without a file fails the batch
@@ -671,7 +655,7 @@ pub(super) fn refused_batch_setup_error(
     let chunks = splits_batches(args)
         .then(|| split_protein_batch(&lengths, sizes))
         .flatten();
-    let encoded = setup_subjects(database, subject_records);
+    let encoded = subjects.encoded();
     let own: Vec<FastaRecord> = records
         .iter()
         .filter(|(_, whole)| whole.is_some())
@@ -691,12 +675,12 @@ pub(super) fn refused_batch_setup_error(
         // The subjects' failures of a batch with a valid context (`SetupFailures`, which read the
         // subjects alone): where there is none, NCBI's batch fails the same whatever the letters
         // that NCBI reads for its repeats (`BatchSetUp::NoValidContext`).
-        let subjects_pass = SetupFailures::of(args, database, &encoded, true)
+        let subjects_pass = SetupFailures::of(args, database, encoded, true)
             .of_whole_batch()
             .is_none();
         return BatchSetUp::NoValidContext { subjects_pass };
     }
-    let failures = SetupFailures::of(args, database, &encoded, true);
+    let failures = SetupFailures::of(args, database, encoded, true);
     let Some(chunks) = chunks else {
         return failures
             .of_whole_batch()

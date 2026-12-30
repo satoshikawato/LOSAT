@@ -72,4 +72,32 @@ describe('readWhole and readPieces', () => {
       expect(pieces, input).toEqual(expected.slice(from));
     }
   });
+
+  it('reads the next piece while one is copied, one read at a time, and fails with the error of the first that fails', async () => {
+    let reading = 0;
+    const asked: number[] = [];
+    /** Range `i`, of a source of its own: `length` bytes, of which its read gives `given`, or fails. */
+    const range = (i: number, length: number, given = length): BlobRange => ({
+      blob: new Blob(['x'.repeat(length)]),
+      start: 0,
+      end: length,
+      read: async () => {
+        asked.push(i);
+        expect(++reading).toBe(1);
+        await new Promise((resolve) => setTimeout(resolve));
+        reading--;
+        if (given < 0) throw new Error(`no source ${i}`);
+        return new Uint8Array(given).fill(i);
+      },
+    });
+    expect([...(await readWhole(new BlobRanges([range(1, 2), range(2, 1), range(3, 2)])))]).toEqual([1, 1, 2, 3, 3]);
+    expect(asked).toEqual([1, 2, 3]);
+    asked.length = 0;
+    // The read after the short one is under way when that is copied; its own error is nobody's (an unhandled one fails the run).
+    await expect(readWhole(new BlobRanges([range(1, 2, 1), range(2, 1, -1), range(3, 2)]))).rejects.toThrow('the file is shorter than when it was chosen');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(asked).toEqual([1, 2]);
+    await expect(readWhole(new BlobRanges([range(4, 2), range(5, 1, -1), range(6, 2)]))).rejects.toThrow('no source 5');
+    expect(asked).toEqual([1, 2, 4, 5]);
+  });
 });

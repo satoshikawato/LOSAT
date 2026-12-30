@@ -188,6 +188,15 @@ describe('BlobSource', () => {
     expect(text).toBe('1256012389');
     expect(asked).toEqual(['a 1-7', 'b 0-4']);
     expect(ranges.columns.blobs).toEqual([blob, blob, blob]);
+    // put gives the same bytes, from where it is told on.
+    const into = new Uint8Array(12);
+    for (let at = 0; at < ranges.size; ) {
+      const read = ranges.readAt(at, ranges.size - at);
+      read.put(await read.raw(), into, at + 1);
+      at += read.length;
+    }
+    expect(new TextDecoder().decode(into)).toBe('\u00001256012389\u0000');
+    expect(() => ranges.readAt(0, 4).put(new Uint8Array(5), into, 0)).toThrow('the file is shorter than when it was chosen');
     const gone = new Error('changed');
     await expect(new BlobRanges([{ blob, start: 0, end: 4, read: () => Promise.reject(gone) }]).readAt(0, 4).load()).rejects.toBe(gone);
     await expect(new BlobRanges([{ blob, start: 0, end: 11 }]).readAt(0, 11).load()).rejects.toThrow('the file is shorter than when it was chosen');

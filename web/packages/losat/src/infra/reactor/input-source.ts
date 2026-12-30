@@ -99,9 +99,15 @@ const GAP_BYTES = 256 * 1024;
 
 /** One read of a Blob for the bytes of an input that follow each other. */
 export interface BlobRead extends Omit<BlobRange, 'read'> {
+  /** How many of the input's bytes are among those that it reads. */
+  readonly length: number;
+  /** Reads the bytes that `take` and `put` take (BlobRange.read). */
+  raw(): Promise<Uint8Array>;
   /** The input's bytes among those that were read, joined in the memory of `bytes`. */
   take(bytes: Uint8Array): Uint8Array;
-  /** Reads them (BlobRange.read), and gives what `take` gives. */
+  /** Copies the input's bytes among those that were read to `into`, from `at` on: one copy, where `take` and a copy of what it gives are two. */
+  put(bytes: Uint8Array, into: Uint8Array, at: number): void;
+  /** Reads, and gives what `take` gives. */
   load(): Promise<Uint8Array>;
 }
 
@@ -182,8 +188,12 @@ export class BlobRanges {
     const read = kept[kept.length - 1]!;
     const blob = blobs[blobAt[first]!]!;
     const reader = this.readers[blobAt[first]!];
-    const take = (bytes: Uint8Array): Uint8Array => {
+    const checkLength = (bytes: Uint8Array): void => {
       if (bytes.length !== read) throw new Error('the file is shorter than when it was chosen');
+    };
+    const raw = async (): Promise<Uint8Array> => (reader === undefined ? new Uint8Array(await blob.slice(start, start + read).arrayBuffer()) : reader(start, start + read));
+    const take = (bytes: Uint8Array): Uint8Array => {
+      checkLength(bytes);
       let at = kept[1]!;
       for (let i = 2; i < kept.length; i += 2) {
         bytes.copyWithin(at, kept[i]!, kept[i + 1]!);
@@ -191,12 +201,22 @@ export class BlobRanges {
       }
       return at === read ? bytes : bytes.subarray(0, at);
     };
+    const put = (bytes: Uint8Array, into: Uint8Array, at: number): void => {
+      checkLength(bytes);
+      for (let i = 0; i < kept.length; i += 2) {
+        into.set(bytes.subarray(kept[i]!, kept[i + 1]!), at);
+        at += kept[i + 1]! - kept[i]!;
+      }
+    };
     return {
       blob,
       start,
       end: start + read,
+      length,
+      raw,
       take,
-      load: async () => take(reader === undefined ? new Uint8Array(await blob.slice(start, start + read).arrayBuffer()) : await reader(start, start + read)),
+      put,
+      load: async () => take(await raw()),
     };
   }
 }

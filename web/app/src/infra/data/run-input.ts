@@ -1,7 +1,7 @@
 // The bytes of a run input, as ranges of the sources that it joins (DataService.buildRunInput and checkInput): the line ends
 // between them, and the reads that the page waits for. The engine's check reads the same ranges (WorkerInputChecker). Every
 // read here is that of the range's source (BlobRange.read: SourceFile.reader), which tells a file that was changed.
-import type { BlobRange, BlobRanges } from 'losat';
+import type { BlobRange, BlobRanges, BlobRead } from 'losat';
 import { pageMemory } from './input-memory';
 
 const LF = 0x0a;
@@ -17,19 +17,30 @@ const CR_END: BlobRange = { blob: new Blob(['\r']), start: 0, end: 1 };
  */
 const RUN_PIECE_BYTES = 32 * 1024 * 1024;
 
-/** The bytes of `ranges` from `from` on, in reads of at most `most` bytes, each made when it is asked for; InputMemoryError at one that the page has no memory for. */
-export async function* readPieces(ranges: BlobRanges, from = 0, most = ranges.windowBytes): AsyncGenerator<Uint8Array> {
+/** The bytes of `ranges` from `from` on, a window at a time, each read when it is asked for; InputMemoryError at one that the page has no memory for. */
+export async function* readPieces(ranges: BlobRanges, from = 0): AsyncGenerator<Uint8Array> {
   for (let at = from; at < ranges.size; ) {
-    const read = ranges.readAt(at, most);
+    const read = ranges.readAt(at, ranges.windowBytes);
     const piece = await pageMemory(() => read.load());
     at += piece.length;
     yield piece;
   }
 }
 
+/** Starts the read of the piece of `ranges` at `from`; undefined at their end. */
+function startPiece(ranges: BlobRanges, from: number): { readonly read: BlobRead; readonly bytes: Promise<Uint8Array> } | undefined {
+  if (from >= ranges.size) return undefined;
+  const read = ranges.readAt(from, RUN_PIECE_BYTES);
+  const bytes = pageMemory(() => read.raw());
+  // Nobody awaits it when the piece before it cannot be used, whose error is the one thrown.
+  bytes.catch(() => undefined);
+  return { read, bytes };
+}
+
 /**
  * The bytes of `ranges` in a buffer of their own: that of the read itself for a whole source. Firefox cuts any other read of a
  * file that has only grown at the size that it had: its bytes are then those that the record table was read from.
+ * Each piece is copied while the next one is read, so two are held beside the input.
  */
 export async function readWhole(ranges: BlobRanges): Promise<Uint8Array> {
   if (ranges.size === 0) return new Uint8Array();
@@ -38,9 +49,12 @@ export async function readWhole(ranges: BlobRanges): Promise<Uint8Array> {
   if (ranges.columns.starts.length === 1 && ranges.size === read.blob.size) return pageMemory(() => read.load());
   const whole = new Uint8Array(ranges.size);
   let at = 0;
-  for await (const piece of readPieces(ranges, 0, RUN_PIECE_BYTES)) {
-    whole.set(piece, at);
-    at += piece.length;
+  for (let piece = startPiece(ranges, 0); piece !== undefined; ) {
+    const bytes = await piece.bytes;
+    const next = startPiece(ranges, at + piece.read.length);
+    piece.read.put(bytes, whole, at);
+    at += piece.read.length;
+    piece = next;
   }
   return whole;
 }

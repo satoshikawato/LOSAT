@@ -257,7 +257,7 @@ fn a_description_label_in_parts_writes_the_joined_line() {
 #[test]
 fn a_null_matrix_name_stops_the_epilog_after_its_label() {
     let mut named = Vec::new();
-    write_matrix_line(&mut named, Some("BLOSUM62")).unwrap();
+    write_matrix_line(&mut named, Some(b"BLOSUM62")).unwrap();
     assert_eq!(named, b"Matrix: BLOSUM62\n");
     let mut unnamed = Vec::new();
     let error = write_matrix_line(&mut unnamed, None).unwrap_err();

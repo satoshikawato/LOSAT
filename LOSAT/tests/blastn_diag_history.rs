@@ -27,8 +27,10 @@
 //! archive LOSAT writes at one thread, its version identifier masked (checked 2026-12-25; the 9 MB
 //! archive is not kept here).
 //!
-//! With the code before the check (dev 276e749556) every test here fails but two, which guard the
-//! check itself: `megablast_partly_indexed_db_...` fails when an indexed chunk leaves its counts for
+//! `megablast_strips_...` fails when a seed stage in strips folds as on a table with the history
+//! (`HISTORY` in `x_pair_seed.rs`; 3,877 ungapped extensions at three threads, 3,879 at one). With the
+//! code before the check (dev 276e749556) every other test here fails but two, which guard the check
+//! itself: `megablast_partly_indexed_db_...` fails when an indexed chunk leaves its counts for
 //! the next one (`drop_counts`), `megablast_db_second_scan_that_passes_...` when a second scan
 //! leaves its own.
 //!

@@ -45,7 +45,7 @@ const SECOND: u32 = 1 << 31;
 
 /// No NCBI counterpart (the layout of the table only): the cells of a discontiguous table. `Head` is
 /// a place among a cell's pairs: where they start, or where a piece stopped.
-pub(super) trait Cells: Copy {
+trait Cells: Copy {
     type Head: Copy + Default;
     /// Prefetches the cell.
     fn ahead(self, cell: u32);
@@ -69,9 +69,9 @@ pub(super) trait Cells: Copy {
 /// (1-based), and 0 ends the chain. A `Head` is the element, with the mark `SECOND` in the second
 /// template's chain.
 #[derive(Clone, Copy)]
-pub(super) struct ChainCells<'a, const TWO: bool> {
-    pub(super) heads: [&'a [u32]; 2],
-    pub(super) next: [&'a [u32]; 2],
+struct ChainCells<'a, const TWO: bool> {
+    heads: [&'a [u32]; 2],
+    next: [&'a [u32]; 2],
 }
 
 impl<const TWO: bool> ChainCells<'_, TWO> {
@@ -141,9 +141,9 @@ impl<const TWO: bool> Cells for ChainCells<'_, TWO> {
 /// The table laid out as CSR (`lookup::x_dc_csr`, one template): a cell's pairs are a run of `qs` in
 /// the chain's order. A `Head` is the place of the pair in `qs` and the run's end.
 #[derive(Clone, Copy)]
-pub(super) struct CsrCells<'a> {
-    pub(super) offsets: &'a [u32],
-    pub(super) qs: &'a [u32],
+struct CsrCells<'a> {
+    offsets: &'a [u32],
+    qs: &'a [u32],
 }
 
 impl Cells for CsrCells<'_> {
@@ -289,9 +289,33 @@ fn pair(x: &Inputs<'_>, q_off_1: u32, s: u32, s_range: u32, push: &mut impl FnMu
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1456-1469
-/// `scan_strip_disc_from` in blocks (module comment), on the cells of the table's form.
+/// `scan_strip_disc_from` in blocks (module comment): `scan` on the cells of the table's form.
+pub(super) fn scan_table<O: SeedOut, const PIECE: bool>(
+    x: &Inputs<'_>,
+    disc: &DiscTemplates,
+    job: &StripJob,
+    from: Resume,
+    out: &mut O,
+) -> Option<Resume> {
+    if let Some(csr) = disc.x_csr() {
+        let (offsets, qs) = (csr.offsets(), csr.qs());
+        let cells = CsrCells { offsets, qs };
+        return scan::<_, O, PIECE>(x, disc, cells, job, from, out);
+    }
+    let (heads, next) = x.two_stage.x_disc_chains(disc);
+    if disc.two_templates {
+        let cells = ChainCells::<true> { heads, next };
+        scan::<_, O, PIECE>(x, disc, cells, job, from, out)
+    } else {
+        let cells = ChainCells::<false> { heads, next };
+        scan::<_, O, PIECE>(x, disc, cells, job, from, out)
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1456-1469
+/// `scan_table` for one form of the table.
 #[inline(never)]
-pub(super) fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
+fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     x: &Inputs<'_>,
     disc: &DiscTemplates,
     cells: C,

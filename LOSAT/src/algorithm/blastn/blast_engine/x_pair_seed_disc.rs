@@ -15,7 +15,8 @@
 //! NCBI's order (per subject offset the first template's chain, then the second's,
 //! `MB_ACCESS_HITS2`), and each pair goes through `seed_of_pair` (context of the query
 //! offset and the bounds test; a discontiguous word has no word extension, since
-//! `word_length == lut_word_length`). Phase 2, on the owner thread only: the seeds of strip
+//! `word_length == lut_word_length`) or gives the same seed in the block scan of
+//! LOSAT_X_DCEMITHOIST (`x_dc_emit.rs`). Phase 2, on the owner thread only: the seeds of strip
 //! 0, 1, 2, ... in that order go through `fold_two_hit`, a statement-for-statement copy of
 //! the two-hit diagonal-hash branch of `extend_offset_pairs` (`pair_extend.rs`): the retrieve with
 //! `last_hit` and `hit_saved`, the `last_hit` test, the window test, `s_TypeOfWord` with and
@@ -45,11 +46,9 @@
 //! statement-for-statement copy of the two-hit diagonal-array branch of
 //! `extend_offset_pairs` (`run_array`, `seed_stage_array`).
 
-use super::super::x_ctx_o1::{XCtxGet, XNone, XView};
 use super::super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
-    packed_kmer_at_seed_mask, type_of_word, BlastnTiming, DiagHashTable, DiagStruct, QueryContext,
-    QueryContextIndex, UngappedHit,
+    packed_kmer_at_seed_mask, type_of_word, BlastnTiming, DiagHashTable, DiagStruct, UngappedHit,
 };
 use super::latest::{self, DiagLatest, Found};
 use super::{
@@ -145,19 +144,18 @@ fn latest_on() -> bool {
 }
 
 /// No NCBI counterpart: reads LOSAT_X_DCEMITHOIST once (a strict-set switch since 2026-11-26: on
-/// unless it is `0`). With it the strips scan of a table laid out as CSR (`scan_strip_disc_csr`,
-/// LOSAT_X_DCCSR) hands each word's run to `DcPairs`: the values `seed_of_pair` reads for
-/// every pair read once per strip, the context form chosen once per block of words, the
-/// subject's bound tested once per word, and a strip's list written into spare capacity when
-/// room fits the run (falling back to `Vec::push` on growth). The same pairs give the same seeds
-/// in the same order (the argument at `DcPairs`), so it does not change any value NCBI computes.
+/// unless it is `0`). With it the strips scan of every discontiguous table (chains of one or two
+/// templates, or the CSR of LOSAT_X_DCCSR) goes in blocks of words (`x_dc_emit.rs`); `0` runs the
+/// scan that calls `seed_of_pair` for every pair (`scan_strip_disc_ref`, `scan_strip_disc_csr`).
+/// The same words give the same seeds in the same order (the module comment there), so it does not
+/// change any value NCBI computes.
 fn emit_hoist_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_DCEMITHOIST"))
 }
 
-// No NCBI counterpart: counter of LOSAT_TIMING (the strips scanned through the hoisted CSR emit of
-// LOSAT_X_DCEMITHOIST).
+// No NCBI counterpart: counter of LOSAT_TIMING (the strips, and pieces of strips, that the block
+// scan of LOSAT_X_DCEMITHOIST scanned).
 static EMIT_HOIST_STRIPS: AtomicU64 = AtomicU64::new(0);
 
 /// No NCBI counterpart: reads LOSAT_X_DCFOLDREG once (a strict-set switch since 2026-11-26: on
@@ -301,8 +299,8 @@ fn in_scope_array(x: &Inputs<'_>) -> bool {
 /// picks (`choose_disc_scan_subject`), from `job.start` to `job.end` (stride 1); every word's
 /// first-template chain, then its second-template chain, as `on_word` of
 /// `two_stage_scan::scan_two_stage_lookup` walks them; every pair
-/// through `seed_of_pair`, into `out` (a list, or with LOSAT_X_DCSEEDLEAN the strip's
-/// partitions' lists).
+/// a seed (`seed_of_pair`, or the same seed made in blocks of words, LOSAT_X_DCEMITHOIST), into `out`
+/// (a list, or with LOSAT_X_DCSEEDLEAN the strip's partitions' lists).
 fn scan_strip_disc<O: SeedOut>(x: &Inputs<'_>, disc: &DiscTemplates, job: &StripJob, out: &mut O) {
     scan_strip_disc_from::<O, false>(x, disc, job, Resume::at(job.start), out);
 }
@@ -322,32 +320,24 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
         if timing_env() {
             EMIT_HOIST_STRIPS.fetch_add(1, Ordering::Relaxed);
         }
-        if let Some(csr) = disc.x_csr() {
-            return emit::scan::<_, O, PIECE>(
-                x,
-                disc,
-                emit::CsrCells {
-                    offsets: csr.offsets(),
-                    qs: csr.qs(),
-                },
-                job,
-                from,
-                out,
-            );
-        }
-        let (heads, next) = x.two_stage.x_disc_chains(disc);
-        return if disc.two_templates {
-            let cells = emit::ChainCells::<true> { heads, next };
-            emit::scan::<_, O, PIECE>(x, disc, cells, job, from, out)
-        } else {
-            let cells = emit::ChainCells::<false> { heads, next };
-            emit::scan::<_, O, PIECE>(x, disc, cells, job, from, out)
-        };
+        return emit::scan_table::<O, PIECE>(x, disc, job, from, out);
     }
+    scan_strip_disc_ref::<O, PIECE>(x, disc, job, from, out)
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1456-1469
+/// `scan_strip_disc_from` with `LOSAT_X_DCEMITHOIST=0`, and what the tests of the block scan compare
+/// it with: `seed_of_pair` called for every pair.
+fn scan_strip_disc_ref<O: SeedOut, const PIECE: bool>(
+    x: &Inputs<'_>,
+    disc: &DiscTemplates,
+    job: &StripJob,
+    from: Resume,
+    out: &mut O,
+) -> Option<Resume> {
     // EXPERIMENT (LOSAT_X_DCCSR): a table laid out as CSR has no chains to walk.
     if let Some(csr) = disc.x_csr() {
-        // EXPERIMENT (LOSAT_X_DCEMITHOIST): its runs through `DcPairs`.
-        return scan_strip_disc_csr::<O, PIECE>(x, disc, csr, job, from, out, emit_hoist_on());
+        return scan_strip_disc_csr::<O, PIECE>(x, disc, csr, job, from, out);
     }
     let two_stage = x.two_stage;
     // (the presence vector by value: `lookup::XPvView`)
@@ -392,7 +382,7 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
     cut.stop.get()
 }
 
-/// No NCBI counterpart (call layout only): the pairs of one word of `scan_strip_disc_from` that
+/// No NCBI counterpart (call layout only): the pairs of one word of `scan_strip_disc_ref` that
 /// has a chain (its presence bit is set for either template), out of line, so the scan's closure
 /// is the presence test and this call, and the scan inlines it: NCBI's `MB_ACCESS_HITS2` tests
 /// each word's presence in the scan's loop and retrieves a chain only for a word with hits. The
@@ -460,14 +450,8 @@ fn x_disc_word_pairs<O: SeedOut, const PIECE: bool>(
 /// the same push, and a stopped scan drops the words still in the block or the ring, as it
 /// dropped those in the ring (`x_csr_words`).
 ///
-/// EXPERIMENT (LOSAT_X_DCEMITHOIST): with `hoist` each word's run goes to `DcPairs` instead
-/// of `seed_of_pair` pair by pair (`x_csr_run_ref`): for each word the same seeds in the
-/// same order (`DcPairs`); the same cut of a piece (`Cut::fit`, and `Cut::run_cold` with
-/// `seed_of_pair` itself). A word in the ring has passed the presence test (the scan's closure
-/// lets no other word in, and the ring hands out only the words it took), so the hoisted emit
-/// does not test it again. Passing `hoist` at run time shares one scan-loop monomorphization
-/// between `=1` and `=0`, avoiding duplicating `disc_word_scan_subject_until`; `x_csr_words`
-/// picks the emit once per block.
+/// The reference path of LOSAT_X_DCEMITHOIST (`=0`) for a CSR: by default the block scan of
+/// `x_dc_emit.rs` reads it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
 #[inline(never)]
@@ -478,12 +462,8 @@ fn scan_strip_disc_csr<O: SeedOut, const PIECE: bool>(
     job: &StripJob,
     from: Resume,
     out: &mut O,
-    hoist: bool,
 ) -> Option<Resume> {
     debug_assert!(!disc.two_templates);
-    if hoist && timing_env() {
-        EMIT_HOIST_STRIPS.fetch_add(1, Ordering::Relaxed);
-    }
     let two_stage = x.two_stage;
     // (the presence vector by value: `lookup::XPvView`)
     let pv_view = two_stage.x_pv_view();
@@ -497,9 +477,6 @@ fn scan_strip_disc_csr<O: SeedOut, const PIECE: bool>(
         cut: &cut,
         s_range,
         ring: Ring::new(csr),
-        // EXPERIMENT (LOSAT_X_DCEMITHOIST): the strip's values of `DcPairs` and the context
-        // index's form, made once
-        hoist: hoist.then(|| (DcPairs::new(x, s_range), x.query_context_index.x_view())),
     };
     // (the words with hits not yet pushed, in the scan's order: `words[..n]`, `n < CSR_BLOCK`)
     let mut words = [(0i32, 0u32); CSR_BLOCK];
@@ -554,18 +531,13 @@ struct CsrScan<'r, 'a> {
     cut: &'r Cut,
     s_range: usize,
     ring: Ring<'r, (i32, u32)>,
-    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): the strip's `DcPairs` and context form, or `None` for
-    /// the reference emit (`=0`).
-    hoist: Option<(DcPairs<'r>, Option<XView<'r>>)>,
 }
 
 /// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_DCCSR) the words `words` of a strip
 /// of `scan_strip_disc_csr`, in the scan's order, through the strip's ring (`Ring::push`), each
 /// word the ring lets out through the emit (`x_csr_emit`), in one loop out of line with the
 /// strip's values in registers; with `last` (the scan's end), then the words left in the ring
-/// (`Ring::flush`), as the scan flushed them. The emit's form is chosen here, once per call: with
-/// LOSAT_X_DCEMITHOIST one loop per form of the context index (`XHoisted`), else the reference
-/// (`XReference`).
+/// (`Ring::flush`), as the scan flushed them.
 ///
 /// Returns whether the scan goes on: `false` (`PIECE` only) right after the push whose emit
 /// stopped the piece's cut, the push after which the scan that pushed each word itself saw the
@@ -580,68 +552,39 @@ fn x_csr_words<O: SeedOut, const PIECE: bool>(
     last: bool,
     out: &mut O,
 ) -> bool {
-    let hoist = scan.hoist;
-    match hoist {
-        Some((pairs, Some(XView::Div(form)))) => {
-            x_csr_words_with::<_, O, PIECE>(scan, XHoisted(pairs, form), words, last, out)
-        }
-        Some((pairs, Some(XView::Blocks(form)))) => {
-            x_csr_words_with::<_, O, PIECE>(scan, XHoisted(pairs, form), words, last, out)
-        }
-        Some((pairs, Some(XView::BlocksRanks(form)))) => {
-            x_csr_words_with::<_, O, PIECE>(scan, XHoisted(pairs, form), words, last, out)
-        }
-        Some((pairs, None)) => {
-            x_csr_words_with::<_, O, PIECE>(scan, XHoisted(pairs, XNone), words, last, out)
-        }
-        None => x_csr_words_with::<_, O, PIECE>(scan, XReference, words, last, out),
-    }
-}
-
-/// `x_csr_words` with the emit's seeding `seeding`.
-#[inline(always)]
-fn x_csr_words_with<S: XCsrSeeding, O: SeedOut, const PIECE: bool>(
-    scan: &mut CsrScan<'_, '_>,
-    seeding: S,
-    words: &[(i32, u32)],
-    last: bool,
-    out: &mut O,
-) -> bool {
     let (x, csr, cut, s_range) = (scan.x, scan.csr, scan.cut, scan.s_range);
     let ring = &mut scan.ring;
     for &w in words {
         let left = ring.push(w, |w| w.1 as usize, &mut |w| {
-            x_csr_emit::<S, O, PIECE>(x, csr, cut, s_range, seeding, w, out)
+            x_csr_emit::<O, PIECE>(x, csr, cut, s_range, w, out)
         });
         if PIECE && left && !cut.go() {
             return false;
         }
     }
     if last {
-        ring.flush(&mut |w| x_csr_emit::<S, O, PIECE>(x, csr, cut, s_range, seeding, w, out));
+        ring.flush(&mut |w| x_csr_emit::<O, PIECE>(x, csr, cut, s_range, w, out));
     }
     true
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
 /// EXPERIMENT (LOSAT_X_DCCSR): the emit of `scan_strip_disc_csr` for the word `(s_off, index)`
-/// the ring let out: the reference's presence test (`XCsrSeeding::TEST`), the cell's run (after
-/// the pairs a piece before took, `Cut::fit`; the pairs past the piece's room go to
-/// `Cut::run_cold` with `seed_of_pair`), and its seeds by `seeding`.
+/// the ring let out: the presence test, the cell's run (after the pairs a piece before took,
+/// `Cut::fit`; the pairs past the piece's room go to `Cut::run_cold`), and its seeds
+/// (`x_csr_run_ref`).
 #[inline(always)]
-fn x_csr_emit<S: XCsrSeeding, O: SeedOut, const PIECE: bool>(
+fn x_csr_emit<O: SeedOut, const PIECE: bool>(
     x: &Inputs<'_>,
     csr: &Csr,
     cut: &Cut,
     s_range: usize,
-    seeding: S,
     (s_off, index): (i32, u32),
     out: &mut O,
 ) {
-    if S::TEST && !x.two_stage.has_hits(u64::from(index)) {
+    if !x.two_stage.has_hits(u64::from(index)) {
         return;
     }
-    debug_assert!(x.two_stage.has_hits(u64::from(index)));
     let kmer_start = s_off as usize;
     let mut run = csr.run(index as usize);
     if PIECE {
@@ -655,75 +598,12 @@ fn x_csr_emit<S: XCsrSeeding, O: SeedOut, const PIECE: bool>(
             }
         }
     }
-    seeding.seeds(x, run, kmer_start, s_range, out);
-}
-
-/// No NCBI counterpart (call layout only): EXPERIMENT (LOSAT_X_DCEMITHOIST) how `x_csr_emit` seeds
-/// a word's run: `XHoisted` (`DcPairs` with one form of the context index) or `XReference`
-/// (`=0`: the presence test, then `x_csr_run_ref`).
-trait XCsrSeeding: Copy {
-    /// Whether the emit tests the word's presence first, as the reference emit does.
-    const TEST: bool;
-
-    /// The seeds of the pairs `run` of the word at `kmer_start` of a strip scanned with
-    /// `s_range`, in order, into `out` (which has room for all of them).
-    fn seeds<O: SeedOut>(
-        self,
-        x: &Inputs<'_>,
-        run: &[u32],
-        kmer_start: usize,
-        s_range: usize,
-        out: &mut O,
-    );
-}
-
-/// EXPERIMENT (LOSAT_X_DCEMITHOIST): `DcPairs` with the context form `G`.
-#[derive(Clone, Copy)]
-struct XHoisted<'a, G>(DcPairs<'a>, G);
-
-impl<G: XCtxGet> XCsrSeeding for XHoisted<'_, G> {
-    const TEST: bool = false;
-
-    #[inline(always)]
-    fn seeds<O: SeedOut>(
-        self,
-        _x: &Inputs<'_>,
-        run: &[u32],
-        kmer_start: usize,
-        _s_range: usize,
-        out: &mut O,
-    ) {
-        // (an empty run has no pair, and `DcPairs::run_with` would push no seed: a word whose
-        // presence bit is set while its own cell has no run)
-        if !run.is_empty() {
-            self.0.run_with(&self.1, run, kmer_start, out);
-        }
-    }
-}
-
-/// The reference emit (`LOSAT_X_DCEMITHOIST=0`): `x_csr_run_ref` after the presence test.
-#[derive(Clone, Copy)]
-struct XReference;
-
-impl XCsrSeeding for XReference {
-    const TEST: bool = true;
-
-    #[inline(always)]
-    fn seeds<O: SeedOut>(
-        self,
-        x: &Inputs<'_>,
-        run: &[u32],
-        kmer_start: usize,
-        s_range: usize,
-        out: &mut O,
-    ) {
-        x_csr_run_ref(x, run, kmer_start, s_range, out);
-    }
+    x_csr_run_ref(x, run, kmer_start, s_range, out);
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
-/// Reference CSR emit (`LOSAT_X_DCEMITHOIST=0`): one word's run through `seed_of_pair` pair by
-/// pair, out of line, so the reference loop of `x_csr_words` stays small.
+/// One word's run through `seed_of_pair` pair by pair, out of line, so the loop of `x_csr_words`
+/// stays small.
 #[inline(never)]
 fn x_csr_run_ref<O: SeedOut>(
     x: &Inputs<'_>,
@@ -734,106 +614,6 @@ fn x_csr_run_ref<O: SeedOut>(
 ) {
     for &q_off_1 in run {
         seed_of_pair(x, q_off_1 as usize - 1, kmer_start, s_range, out);
-    }
-}
-
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1106-1144
-/// EXPERIMENT (LOSAT_X_DCEMITHOIST): `seed_of_pair` for the pairs of a strip of a discontiguous
-/// table laid out as CSR, with what it reads for every pair read once per strip. For a pair
-/// (`q_off_1`, `kmer_start`) of the strip it gives `seed_of_pair`'s seed, or none where that drops
-/// the pair:
-/// - `word` is `lut_word_length` and `word_length` at once: both are the template's length for a
-///   table with templates (`TwoStageLookup::lut_word_length`, `word_length`), and the strips scan
-///   only such a table (`x.two_stage.disc()`, whose CSR this is); so `seed_of_pair`'s word extension
-///   (`word_length > lut_word_length`) never runs, and the seed is the pair itself (`q_off0`,
-///   `kmer_start`), as there. `new` checks the two lengths once.
-/// - the bounds test is `seed_of_pair`'s `||` of two tests without side effects; the subject's
-///   (`kmer_start + word > s_range`) depends on the word alone and is made once per word, before any
-///   pair of it (`run_with`).
-/// - the context is `context_for_offset`'s (`QueryContextIndex::x_context_with` with the form made
-///   once per strip: the same answer for every offset), and `contexts[context]` is read with the
-///   same checked indexing as `seed_of_pair`.
-/// - `s_range as u32` is made once per strip.
-#[derive(Clone, Copy)]
-struct DcPairs<'a> {
-    word: usize,
-    s_range: u32,
-    contexts: &'a [QueryContext],
-    index: &'a QueryContextIndex,
-}
-
-impl<'a> DcPairs<'a> {
-    /// The values for the pairs of a strip of `x` scanned with `s_range`.
-    fn new(x: &Inputs<'a>, s_range: usize) -> Self {
-        let word = x.two_stage.lut_word_length();
-        assert_eq!(word, x.two_stage.word_length(), "a discontiguous word");
-        DcPairs {
-            word,
-            s_range: s_range as u32,
-            contexts: x.query_contexts,
-            index: x.query_context_index,
-        }
-    }
-
-    /// The seeds of the pairs `run` of the word at `kmer_start`, in order, into `out` (which has
-    /// room for all of them), with the context form `form` (`QueryContextIndex::x_view`): one
-    /// loop per form, its constants in registers. The scan chooses the form once per block of
-    /// words (`x_csr_words`) and calls `run_with`; this is the tests' entry.
-    #[cfg(test)]
-    fn run<O: SeedOut>(self, form: Option<XView<'_>>, run: &[u32], kmer_start: usize, out: &mut O) {
-        match form {
-            Some(XView::Div(form)) => self.run_with(&form, run, kmer_start, out),
-            Some(XView::Blocks(form)) => self.run_with(&form, run, kmer_start, out),
-            Some(XView::BlocksRanks(form)) => self.run_with(&form, run, kmer_start, out),
-            None => self.run_with(&XNone, run, kmer_start, out),
-        }
-    }
-
-    /// `run` with the form `form`.
-    #[inline(always)]
-    fn run_with<G: XCtxGet, O: SeedOut>(
-        self,
-        form: &G,
-        run: &[u32],
-        kmer_start: usize,
-        out: &mut O,
-    ) {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
-        // (the subject's half of the bounds test, the same for every pair of the word)
-        if kmer_start + self.word > self.s_range as usize {
-            return;
-        }
-        self.seeds(form, run, kmer_start, out);
-    }
-
-    /// `run_with` after the subject's bound.
-    #[inline(always)]
-    fn seeds<G: XCtxGet, O: SeedOut>(self, form: &G, run: &[u32], kmer_start: usize, out: &mut O) {
-        let DcPairs {
-            word,
-            s_range,
-            contexts,
-            index,
-            ..
-        } = self;
-        let s = kmer_start as u32;
-        out.x_push_run(run, |q_off_1| {
-            let q_off0 = q_off_1 as usize - 1;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
-            let context_idx = index.x_context_with(form, q_off0);
-            let ctx = &contexts[context_idx];
-            let q_context_start = ctx.query_offset as usize;
-            let q_context_end = q_context_start + ctx.len;
-            if q_off0 + word > q_context_end {
-                return None;
-            }
-            Some(Seed {
-                context: context_idx as u32,
-                q: q_off0 as u32,
-                s,
-                s_range,
-            })
-        });
     }
 }
 

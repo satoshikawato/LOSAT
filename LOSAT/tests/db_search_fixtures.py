@@ -236,7 +236,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   D-SO-5: tblastx's reports of a sequence that NCBI writes with other names or whose count NCBI's heap moves);
   `freeze` keeps only those N bytes (`own_cut`), and stops where NCBI wrote fewer. A rejection row whose
   `covers` cell has a part ` | ncbi-stderr` checks its whole stderr too: LOSAT's minus its last line (the
-  refusal) must be NCBI's stderr of the row's own command up to its exception report
+  refusal) must be NCBI's stderr of the row's own command, with LOSAT's one warning of a short taxdb.btd
+  for NCBI's posts of it (`losat_wording.without_short_btd`), up to its exception report
   (`Error: NCBI C++ Exception:`, or the application's `BLAST engine error: ` of an engine exception,
   exit 3, `CATCH_ALL` as cited at `cli::NativeError`; line RG item X7-1r: BLASTP's XML of a found
   query), which `freeze` runs and writes as <row_id>.err with `stderr_sha256`
@@ -2240,8 +2241,9 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
             if (sha256(err) if err else "") != row["stderr_sha256"]:
                 problems.append("frozen .err does not match the manifest")
             before = b"".join(run.stderr.splitlines(keepends=True)[:-1])
-            if before != in_losat_words(err):
-                problems.append("stderr before the refusal " + first_difference(in_losat_words(err), before))
+            expected_before, before = losat_wording.without_short_btd(in_losat_words(err), before)
+            if before != expected_before:
+                problems.append("stderr before the refusal " + first_difference(expected_before, before))
         expected = expected_text(row, library)
         if expected.encode() not in run.stderr:
             problems.append(f"stderr lacks {expected!r}: {run.stderr.decode(errors='replace').strip()[:150]!r}")

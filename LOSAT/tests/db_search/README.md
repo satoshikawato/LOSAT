@@ -1085,9 +1085,10 @@ that reads `gb|FFF00094.1|` loads it then and writes the offset error after the 
 bytes of every `ncbi` row in four heap layouts. Its default `-outfmt 6` of these databases stops at the first row's
 `saccver` (after its `qaccver` and a tab) with a null pointer exception whose report carries a stack trace with the
 run's addresses: LOSAT writes NCBI's bytes before it (that stdout, and the texts before the exception) and refuses there
-(the `.6.reject` rows: NCBI's stdout, `ncbi-stderr`). `pshare_t5`'s `lcl|555` and the text tag are both unpacked, so
-NCBI's map orders them by address: LOSAT refuses where that load writes the offset error (`ids/pshare_q2.faa`,
-`-max_target_seqs 2`, one query per batch: NCBI wrote 0, 1, 1 and 0 offset errors in four heap layouts) and writes
+(the `.6.reject` rows: NCBI's stdout, `ncbi-stderr`, its one warning in the place of the offset error). `pshare_t5`'s `lcl|555` and the text tag are both unpacked, so
+NCBI's map orders them by address: LOSAT refuses where that load writes the texts of opening, writes its one warning
+where it writes the offset error (`ids/pshare_q2.faa`, `-max_target_seqs 2`, one query per batch,
+`db.o4b2_10.bp.pshare.q2.mts2.6qe.b1`: NCBI wrote 0, 1, 1 and 0 offset errors in four heap layouts) and writes
 NCBI's bytes where the load of a packed id before the failure wrote it first (`ids/pfw_ps_q21.faa`, and
 `db.id.pfw.bp.tag.bad.6` with `bad_magic`). PSIBLAST's `-outfmt 13` to `16` with these taxonomy databases are refused
 before the search (NCBI writes the texts of a held XML2 or JSON report's loads where it makes that report, at the next
@@ -1124,11 +1125,10 @@ whatever its taxids (line NP item O4b2-10, round 3; rows `db.o4b2_10.bp.pslotmix
 `ids/pslotmix_t5` (`ids/pordslotmix.faa`, `ids/pordslotmix.taxid_map`) is `ids/pslot11_t5` with `gb|FFF00001.1|` of
 taxid 9606, another slot, so 10 releases follow `gb|FFF00011.1|`, which NCBI drops (an offset error after the 150 load),
 and `ids/pslotmix12_t5` puts the 9606 load at key 11, released first, so the cache keeps the 10 loads of 99990 after it.
-LOSAT counts such a load where NCBI's scope holds no read of the run since its reset and refuses where that decides the
-texts: `ids/pslotscope_t5` (`ids/pordslotscope.faa`, query `ids/pordslotscope_q.faa`, `BATCH_SIZE=1`, `-evalue 1e-10`)
+LOSAT writes its one warning in each case: `ids/pslotscope_t5` (`ids/pordslotscope.faa`, query `ids/pordslotscope_q.faa`, `BATCH_SIZE=1`, `-evalue 1e-10`)
 is `ids/pslotmix_t5` whose `gb|FFF00001.1|` is the first query's only hit, which the first batch reads; the pairwise
 report and outfmt 6 reset the scope after that batch (two offset errors in outfmt 0), and BLAST XML keeps it, so the
-second batch's prefetch resolves that load in the scope, which then releases nothing (one offset error; LOSAT refuses).
+second batch's prefetch resolves that load in the scope, which then releases nothing (one offset error).
 `ids/pslottie_t5` (`ids/pordslottie.faa`): `gb|FFF00010.1|` to `gb|FFF00001.1|` and `gb|FFF00050.1|` of the failing
 tag's packed number, all of taxid 99990: NCBI loads `gb|FFF00050.1|` before the failure (released first and dropped
 after the 10 others) or not at all, and its report's read loads it either way (refused before).
@@ -1545,10 +1545,14 @@ that finds another taxid of its slot (150) there writes the offset error again, 
 definition lines of each load. `m.lastoff.pf0.s1` (A's lines 99990, 150, 99990: twice), `m2.lastoff.pf0.s1` (A 99990 and 150,
 then B 99990: twice), `ax.lastoff.pf0.q2` and `ax.lastoff.pf0.r2` (A 99990 and X 150, which no PSSM includes: once, the second
 query's or round's read of A writes nothing whether NCBI's scope loads A again or not) are NCBI's bytes;
-`m2.lastoff.pf0.q2.reject` is refused: the second query reads A again, which puts 150 in the slot only where NCBI's scope
-loads A again, so B's read again writes the offset error or not as the scope decides.
+in `m2.lastoff.pf0.q2` the second query reads A again, which puts 150 in the slot only where NCBI's scope loads A again,
+so B's read again writes the offset error or not as the scope decides. LOSAT writes one warning in all of them.
 
 ## The taxonomy database's prefetch messages (line DBID, item T, review 1)
+
+For all of NCBI's offset errors of a run LOSAT writes one warning of its own (line RG-ID, item S1;
+`losat_wording.without_short_btd` compares the rest). Where a text of this file says that LOSAT refuses a run for
+their number or order, the run is written now.
 
 Rows `db.tm.bp.fast.*`, `db.tm.bp.2vol.*` and `db.tm.*.cache*`, all with `BLASTDB=tests/seqdb/taxdb/offset_last_past_end`
 (the last entry, taxid 99990, begins past the end of `taxdb.btd`):
@@ -2144,10 +2148,7 @@ most 9 in BLOSUM62).
   first half `qPh` and its second half `qP2`.
 - `nz_pc.faa` / `nz_nc.fna` (`db.nz.*.c150.*`) are `nz_p` / `nz_n` with `sZ`'s taxid 150 (`nz_pc.map`, `nz_nc.map`),
   which NCBI's taxonomy cache (256 slots, taxid & 255) puts in the slot of 99990, the damaged last entry of
-  `offset_last_past_end`: LOSAT refuses a run that may look both up (`TaxdbRun::cache_collision`), but not one whose
-  rows look nothing up (`q1` alone with `nident`, a positive `PRE_FETCH_SEQS_LIMIT` below the batch's Seq-aligns).
-  BLASTX writes each batch before it searches the next, so it refuses such a run at its first batch also where no row
-  looks a tax id up (`db.nz.bx.c150.*`, as before line L1).
+  `offset_last_past_end`: NCBI posts the offset error again where 150 was looked up in between, LOSAT warns once a run.
 - Rows `db.nz.cq.*` (line DBID, L1b): TBLASTN and TBLASTX without the report stream make every batch's lookups before
   any report, so they ask for that refusal only where NCBI fetches a subject: not for fields that read none (`6 qseqid
   evalue`) where `PRE_FETCH_SEQS_LIMIT` turns the prefetch off, nor for a batch without hits, whose prefetch loads no

@@ -4966,7 +4966,7 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// Sets whether NCBI's formatter keeps its scope across the query batches (`keeps`: BLAST XML,
     /// outfmt 5, which does not call `ResetScopeHistory`; `report::db_subject::FormatThrow::
-    /// scope_flags`), for the model of the blobs that a batch's prefetch meets (`batch_blobs`).
+    /// first_keeps_scope`), for the model of the blobs that a batch's prefetch meets (`batch_blobs`).
     pub fn set_formatter_keeps_scope(&mut self, keeps: bool) {
         self.formatter_keeps_scope = keeps;
     }

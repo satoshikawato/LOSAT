@@ -9567,7 +9567,7 @@ struct PrefetchTexts {
 
 impl PrefetchTexts {
     /// What the lookups of the opened taxonomy database `taxdb` can write: the one producer for
-    /// the search's loads ([`TaxdbRun::prefetch_texts`]) and the readers' ([`TaxdbRun::bioseq_loads`]).
+    /// the search's loads ([`TaxdbRun::prefetch_texts`]) and the readers' ([`TaxdbRun::first_bioseq_load`]).
     /// A lookup of the last entry's taxid that fails gives no warning, and the null mapping
     /// and the texts of opening are the file's whatever that lookup gives: with an empty
     /// `taxdb.btd` its failure is NCBI's fault reading a record (an index whose search for that
@@ -9728,7 +9728,7 @@ impl TaxdbRun {
     /// `model` (the model of the batches' prefetches of the formats of the throw answer `answer`,
     /// which prefetch by the other answer of `s_PreFetchSeqs` than the call's first format,
     /// `blastp::report_prep::other_answer_prefetch_posts`) in the state of NCBI's run alone of
-    /// those formats, a process of its own: its volume lookups, its handle's texts of opening, its
+    /// those formats, a process of its own: its lookups, its handle's texts of opening, its
     /// posts of NCBI's warning of a UTF8String header and the texts that its loads left out (the
     /// reads of its reports one by one, point 4 (a)), as its model of the calls before left
     /// them (a new run's at the first), the run's own state kept as it was for the call's reports
@@ -9736,8 +9736,6 @@ impl TaxdbRun {
     /// had looked the taxonomy database up and claimed the warning in the call's state, which the
     /// first format's run, which reads nothing then, posts at its own read of a later batch).
     /// What a reader met and what the database can write are the search's and stay.
-    /// `keeps_scope`: whether the formatter of that answer's formats keeps its scope across the
-    /// batches (of the later format, not of the call's first).
     pub(crate) fn as_answer_run<T>(
         &self,
         db: &SeqDb,
@@ -11859,7 +11857,7 @@ fn load_read_texts<'s>(
     };
     let texts = run.load_texts(db);
     let mut reads = Vec::new();
-    // NCBI's blobs read (the sequence with the subject whose Seq-align id reads it, `blob_name`):
+    // NCBI's blobs read (the sequence with the subject whose Seq-align id reads it):
     // a load that a stopping id is given instead is another blob than the sequence's own read.
     let mut fetched: std::collections::HashSet<(u32, u32)> = Default::default();
     let mut thrown: std::collections::HashSet<u32> = Default::default();

@@ -5730,8 +5730,8 @@ fn search_cli(
         read_queries, FastaInputSource, QueryEnd, QueryRecords, ReaderConfig,
     };
     // An ungapped search's `-matrix` that NCBI's tables do not have is looked for as a file with
-    // the settings' search when the options are resolved (`BlastpArgs::matrix_search`); the first
-    // query batch is refused then, and a run without a batch reads no file.
+    // the settings' search when the options are resolved (`BlastpArgs::matrix_search`); a
+    // query batch reads it (`ungapped_setup_failure`), and a run without a batch reads no file.
     args.matrix_search = Some(settings.matrix_search.clone());
     let mut resolved = args.check_options(outputs.diagnostics)?;
     // deltablast opens its domain database where its first domain search needs it.
@@ -10776,7 +10776,7 @@ fn write_reports_without_queries(
                     // rpsblast's options name a matrix once a query batch's search has set it up
                     // (`CreateRpsStructures`): without a batch the epilog's matrix name is null
                     // (`write_matrix_line`).
-                    matrix_name: args.rps_search.is_none().then(|| args.matrix_name.clone()),
+                    matrix_name: args.rps_search.is_none().then(|| args.matrix_bytes.clone()),
                     gap_open: args.scoring.gap_open,
                     gap_extend: args.scoring.gap_extend,
                     word_threshold: args.threshold,
@@ -10926,6 +10926,29 @@ fn preliminary_search_error(
             crate::blastinput::app::engine_error(text),
         );
     }
+    first_batch_error(
+        args,
+        subject_source,
+        subject_label,
+        outputs,
+        reports,
+        query_batches,
+        crate::blastinput::app::engine_error(text),
+    )
+}
+
+/// The `error` of the search of the call's first batch, after what NCBI writes before it searches
+/// the batch: the outfmt 0 prolog, the batch's search strategy request, its reader's messages and
+/// its database's posts (`preliminary_search_error`).
+fn first_batch_error(
+    args: &ResolvedBlastpArgs,
+    subject_source: BlastpSubjectSource<'_>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+    reports: &BlastpReports<'_>,
+    query_batches: &[seq_range::RangedBatch],
+    error: anyhow::Error,
+) -> anyhow::Error {
     let written = (|| -> Result<()> {
         // The prologs of the first report (EXPERIMENT (LOSAT_X_BPQBLOCK): a block after the first
         // of the block search follows those that the first block wrote).
@@ -10961,7 +10984,7 @@ fn preliminary_search_error(
         Ok(())
     })();
     match written {
-        Ok(()) => crate::blastinput::app::engine_error(text),
+        Ok(()) => error,
         Err(error) => error,
     }
 }
@@ -13150,51 +13173,56 @@ fn call_window_pool(
 
 /// An ungapped search's failure before the search of its first query batch
 /// (`ungapped_setup_failure`).
-enum UngappedSetupFailure {
-    /// NCBI's error of the first batch (`preliminary_search_error` writes it after the outfmt 0
-    /// prolog), or LOSAT's refusal of the matrix file that NCBI reads, in its place.
-    Engine(String),
+enum UngappedSetupFailure<'a> {
+    /// The error of this batch at its score block (`common::unknown_matrix::batch_error`), after the
+    /// reports of the batches before (`reports_then_batch_error`).
+    Matrix(&'a seq_range::RangedBatch, anyhow::Error),
     /// LOSAT's refusal of the first searched batch (after the reports of the batches before).
     Refusal(anyhow::Error),
 }
 
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1679-1680 (the score block of
-/// the first query batch: a `-matrix` name that the matrix loader does not know fails with -1,
-/// posted for all queries, blast_setup.c:498-501; `blastx::query_setup::unknown_matrix_message`)
 /// An ungapped search takes any `-matrix` name (a gapped one stops at NCBI's matrix error with
-/// the options): its first query batch fails to set up, after the outfmt 0 prolog, with NCBI's
-/// error of each query of the batch (`BLAST engine error: Error: Unknown error code -1 `, exit 3),
-/// or LOSAT's refusal of the file that NCBI reads for the name (`matrix_file`).
+/// the options): the first query batch that `batch_error` fails, for a name that NCBI's tables do
+/// not have. Where it fails none, no batch is searched (`call_setup::call_lookup`).
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:53-54
 /// NCBI searches a longer subject in overlapping parts and merges the parts' HSP lists
 /// (`Blast_HSPListsMerge`, blast_engine.c:578-584); an ungapped search does not port the merge
 /// (BLASTX refuses the same subject, `blastx::database::too_long`). The refusal belongs to the
 /// first batch with a valid context, as the reader's errors do.
-fn ungapped_setup_failure(
+fn ungapped_setup_failure<'a>(
     call_in: &call_setup::CallSetup<'_, '_>,
-    query_batches: &[seq_range::RangedBatch],
+    query_batches: &'a [seq_range::RangedBatch],
+    query_frames: &[Vec<QueryFrame>],
     query_valid: &[bool],
     subject_source: BlastpSubjectSource<'_>,
-) -> Option<UngappedSetupFailure> {
+) -> Option<UngappedSetupFailure<'a>> {
+    use crate::algorithm::common::unknown_matrix::batch_error;
     let args = call_in.args;
     if args.unknown_matrix {
-        if let Some(first) = query_batches
+        let matrix = args.named_matrix();
+        let searched = query_batches
             .iter()
-            .find(|batch| !batch.searched.is_empty())
-        {
-            return Some(UngappedSetupFailure::Engine(match &args.matrix_file {
-                Some(file) => crate::blastinput::ncbi_environment::matrix_file_refusal(
-                    &args.matrix_name,
-                    file,
-                    "BLASTP",
-                ),
-                None => unknown_matrix_message(
-                    &call_in.query_records[first.searched.clone()],
+            .filter(|batch| !batch.searched.is_empty());
+        for batch in searched {
+            let queries = batch.searched.clone();
+            let error = batch_error(
+                matrix,
+                |scores| {
+                    Ok(query_frames[queries.clone()]
+                        .iter()
+                        .flatten()
+                        .any(|frame| scores.is_valid_context(&frame.aa_seq, frame.aa_len)))
+                },
+                set_up_messages(
+                    &call_in.query_records[queries.clone()],
                     call_in.reports.query_scopes,
-                    first.searched.start,
+                    queries.start,
                 ),
-            }));
+            );
+            if let Some(error) = error {
+                return Some(UngappedSetupFailure::Matrix(batch, error));
+            }
         }
     }
     // An ungapped search over a subject longer than NCBI's part length: LOSAT's refusal
@@ -14440,12 +14468,40 @@ fn search_head<'a>(
             )
         };
     // An ungapped search's failures before the search of its first query batch
-    // (`ungapped_setup_failure`): NCBI's error of a `-matrix` that the score block cannot load,
+    // (`ungapped_setup_failure`): the error of a batch whose `-matrix` NCBI's tables do not have,
     // and LOSAT's refusal of a subject over NCBI's part length.
-    let failure = ungapped_setup_failure(&call_in, &query_batches, &query_valid, subject_source);
+    let failure = ungapped_setup_failure(
+        &call_in,
+        &query_batches,
+        query_frames,
+        &query_valid,
+        subject_source,
+    );
     if let Some(failure) = failure {
         return Err(match failure {
-            UngappedSetupFailure::Engine(text) => setup_error(outputs, true, b"", &text),
+            UngappedSetupFailure::Matrix(batch, error) if batch.searched.start > 0 => {
+                reports_then_batch_error(
+                    &args,
+                    query_records,
+                    subject_source,
+                    subject_label,
+                    outputs,
+                    blastp_parallel_pool,
+                    ranges,
+                    reports,
+                    batch,
+                    error,
+                )
+            }
+            UngappedSetupFailure::Matrix(_, error) => first_batch_error(
+                &args,
+                subject_source,
+                subject_label,
+                outputs,
+                reports,
+                &query_batches,
+                error,
+            ),
             // The refusal of the first searched batch, after the reports of the batches before,
             // of invalid queries only, which NCBI writes before it searches that batch
             // (`split_steps::batch_failure`, line RG item bp-SF1).
@@ -17226,49 +17282,45 @@ fn report_call(
     Ok(())
 }
 
-/// NCBI's error of a query batch whose score block cannot load an unknown `-matrix` name
-/// (`blastx::query_setup::unknown_matrix_message`), or the empty matrix name of an RPS database's
-/// `.aux` (`rps_hooks::rps_search`, `RpsVolumeError::ScoreBlock`: rpsblast's batch and deltablast's
-/// domain search): the error of each query, then the messages of
-/// its reader, as NCBI's `TSearchMessages::ToString` writes them: the O warning of a protein
-/// query and `Sequence contains no data` of a record without letters (`query_messages`), or the
+/// NCBI's error of a query batch whose score block posts `errors` for each query, the matrix of an
+/// RPS database's `.aux` (`rps_hooks::rps_search`, `RpsVolumeError::ScoreBlock`: rpsblast's batch and
+/// deltablast's domain search): the errors of each query, then the messages of its reader, as NCBI's
+/// `TSearchMessages::ToString` writes them: the O warning of a protein query and `Sequence contains no data` of a record without letters (`query_messages`), or the
 /// failure of a query's read past its earlier record (`scopes`' repeat of the record's place in
 /// the call: `start` is that of `records`' first).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 (cited at
-/// `blastx::query_setup::unknown_matrix_message`)
-fn unknown_matrix_message(
-    records: &[FastaRecord],
-    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
-    start: usize,
-) -> String {
-    let errors = [crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX.to_vec()];
-    String::from_utf8(score_block_message(&errors, records, scopes, start))
-        .expect("messages of text are text")
-}
-
-/// `unknown_matrix_message` for a score block that posts `errors` for each query
-/// (`rps_hooks::rps_volume_error`).
+/// `blastx::query_setup::score_block_message`)
 fn score_block_message(
     errors: &[Vec<u8>],
     records: &[FastaRecord],
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     start: usize,
 ) -> Vec<u8> {
-    use crate::report::query_warnings::{messages_of, QueryRead};
     crate::algorithm::common::unknown_matrix::score_block_message_of(
         errors,
-        records.iter().enumerate().map(|(query, record)| {
-            messages_of(
-                record.seq(),
-                QueryRead::Protein,
-                scopes.and_then(|scopes| scopes.repeat(start + query)),
-                true,
-                None,
-                false,
-            )
-        }),
+        set_up_messages(records, scopes, start),
     )
+}
+
+/// The messages that each query of the batch `records` has from its set-up, beside the error of
+/// the batch's score block (`score_block_message`).
+fn set_up_messages<'a>(
+    records: &'a [FastaRecord],
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
+    start: usize,
+) -> impl Iterator<Item = Vec<String>> + 'a {
+    use crate::report::query_warnings::{messages_of, QueryRead};
+    records.iter().enumerate().map(move |(query, record)| {
+        messages_of(
+            record.seq(),
+            QueryRead::Protein,
+            scopes.and_then(|scopes| scopes.repeat(start + query)),
+            true,
+            None,
+            false,
+        )
+    })
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:53-54

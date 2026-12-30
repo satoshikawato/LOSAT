@@ -54,7 +54,7 @@ Full `blastx` list: [What LOSAT refuses](../refusals.md).
 
 - `-use_sw_tback` on query batches where NCBI never finishes or crashes; `-query_gencode 32`; `-remote` and `-entrez_query`.
 - Infinite `-evalue` (`+inf`, `1e999`) or `1.7976931348623157e308` with `-comp_based_stats` `1`–`3`.
-- `-matrix IDENTITY` at word sizes `5`–`7` (`-task blastx-fast` default), and `-matrix` names that begin with `IDENTITY` but are not `IDENTITY`.
+- `-matrix IDENTITY` at word sizes `5`–`7` (`-task blastx-fast` default); with `-ungapped`, `-matrix` names starting with `IDENTITY` other than `IDENTITY`, or a well-formed matrix file, for a query batch that can be scored or at word sizes `5`–`7`.
 - Protein subjects over 5,000,000 residues from `-subject` or `-db` (without `-db_hard_mask`).
 - `-db_hard_mask` on a database with a sequence whose overlapping or out-of-order masks LOSAT cannot search as NCBI BLAST+ does: one such sequence refuses the whole database ([blastx refusals](../refusals.md#blastx)). Other overlapping, nested or out-of-order masks (for example `segmasker`'s in A. thaliana TAIR10 and UniRef50) are searched as NCBI BLAST+ searches them, and a sequence whose NCBI rows depend on its neighbours is searched on its own ([overlapping masks](../differences.md#-db_hard_mask-with-overlapping-masks-that-reach-a-neighbouring-sequence)).
 

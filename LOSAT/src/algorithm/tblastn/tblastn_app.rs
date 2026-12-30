@@ -364,8 +364,8 @@ impl TblastnArgs {
             .parse_deflines
             .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
         // NCBI's score block looks for the file of an ungapped search's `-matrix` that its tables
-        // do not have when it sets up a batch (`TblastnArgs::find_matrix_file`); the search
-        // refuses it there (`args::check_search_limits`).
+        // do not have when it sets up a batch (`TblastnArgs::find_matrix_file`), as the search
+        // does (`common::unknown_matrix::batch_error`).
         args.find_matrix_file(&settings.matrix_search)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
         // `ArchiveFormatRequested` parses `-outfmt` (blast_args.cpp:2745-2748) before the
@@ -3460,7 +3460,7 @@ fn search(
                         break;
                     }
                     Err(error) => {
-                        let set_up = error.is::<super::stage_d_pipeline::SetupEngineError>();
+                        let set_up = scoring.failed_at_set_up(&error);
                         request_search_oids(!set_up, database);
                         match batch_failure(error) {
                             Ok(failure) => {

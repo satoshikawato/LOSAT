@@ -50,6 +50,7 @@ use crate::algorithm::blastp::protein_query_split::{
     UnmetChecks,
 };
 use crate::algorithm::common::database::{FetchExcluded, FetchMarks};
+use crate::algorithm::common::unknown_matrix::NamedMatrix;
 use crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile;
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::core::composition_adjustment::adjust_scores::{
@@ -89,7 +90,7 @@ pub(super) struct LocalStageDProfile<'a> {
     pub query_records: &'a [(&'a [u8], usize)],
     /// The run's query scopes and the number of the batch's first searched query in them
     /// (`(None, 0)` where no query repeats an earlier record): each query's repeat
-    /// (`QueryScopes::repeat`), whose messages are of its set-up (`SetupEngineError::unknown_matrix`).
+    /// (`QueryScopes::repeat`), whose messages are of its set-up (`check_unlisted_matrix`).
     pub query_repeats: (
         Option<&'a crate::blastinput::query_batch::QueryScopes>,
         usize,
@@ -326,7 +327,9 @@ impl SubjectSetNumbers {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:457-463:
 // gap_x_dropoff and gap_x_dropoff_final are converted from bits using lambda.
 #[derive(Clone, Copy)]
-pub(super) struct LocalStageDScoring {
+pub(super) struct LocalStageDScoring<'a> {
+    /// The matrix of NCBI's tables. A search with an `unlisted_matrix` holds IDENTITY here and never
+    /// scores with it: its batches fail at their score block or have no valid context.
     pub matrix: ScoringMatrix,
     pub gap_open: i32,
     pub gap_extend: i32,
@@ -342,15 +345,24 @@ pub(super) struct LocalStageDScoring {
     /// `!-ungapped` (`gapped_calculation`): a gapped search, else an ungapped one, which has no
     /// gapped Karlin-Altschul blocks and no traceback.
     pub gapped: bool,
-    /// An ungapped search's `-matrix` that NCBI's tables do not have (`matrix` is then BLOSUM62,
-    /// unused): the setup of each batch fails (`SetupEngineError::unknown_matrix`).
-    pub unknown_matrix: bool,
+    /// An ungapped search's `-matrix` that NCBI's tables do not have: the setup of each batch
+    /// checks it (`check_unlisted_matrix`), and a batch that passes has no valid context.
+    pub unlisted_matrix: Option<NamedMatrix<'a>>,
     /// `-use_sw_tback`: NCBI's traceback option set to Smith-Waterman (`eSmithWatermanTbck`), the
     /// Smith-Waterman redo of each match (`match_redo::SmithWatermanRedo`).
     pub smith_waterman: bool,
 }
 
-impl Default for LocalStageDScoring {
+impl LocalStageDScoring<'_> {
+    /// Whether a batch's `error` is of its set-up, before the search asks for the database's
+    /// sequences: a `SetupEngineError`, or any error with an `unlisted_matrix`, with which no batch
+    /// gets past its set-up.
+    pub(super) fn failed_at_set_up(&self, error: &anyhow::Error) -> bool {
+        self.unlisted_matrix.is_some() || error.is::<SetupEngineError>()
+    }
+}
+
+impl Default for LocalStageDScoring<'_> {
     fn default() -> Self {
         Self {
             matrix: ScoringMatrix::Blosum62,
@@ -363,7 +375,7 @@ impl Default for LocalStageDScoring {
             final_xdrop_bits: 25.0,
             word_xdrop_bits: 7.0,
             gapped: true,
-            unknown_matrix: false,
+            unlisted_matrix: None,
             smith_waterman: false,
         }
     }
@@ -1165,8 +1177,7 @@ pub(super) fn set_up_batch(
 /// NCBI 2.17.0 tblastn writes the start of the outfmt 0 report (and the reports of the batches
 /// before), then `BLAST engine error: <text>`, exit status 3. `tblastn_app::batch_failure` fails
 /// the batch with it, as a read of the database that fails. The text is, for example,
-/// `NO_VALID_KARLIN_BLOCK`'s, `stats::setup::subject_length_error`'s, or the score block's error of an
-/// unknown matrix (`unknown_matrix`).
+/// `NO_VALID_KARLIN_BLOCK`'s or `stats::setup::subject_length_error`'s.
 #[derive(Debug)]
 pub(crate) struct SetupEngineError(pub(crate) std::borrow::Cow<'static, str>);
 
@@ -1178,33 +1189,6 @@ impl SetupEngineError {
     pub(crate) const NO_VALID_KARLIN_BLOCK: Self = Self(std::borrow::Cow::Borrowed(
         crate::report::query_warnings::INVALID_QUERY_MESSAGE,
     ));
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:498-501
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1679-1680
-    /// The score block of an ungapped search whose `-matrix` NCBI's matrix loader does not know
-    /// (`LocalStageDScoring::unknown_matrix`) fails with -1, posted for every query of the batch
-    /// with the messages of the queries' set-up: the text of each of `queries`
-    /// (`common::unknown_matrix::unknown_matrix_message_of`), with its warnings of no letters and of O read
-    /// as X (`query_warnings::query_messages`; the score block's own come later; NCBI BLAST+
-    /// 2.17.0, `-matrix FOO -ungapped -comp_based_stats 0`, line O4c), or, for a query read past
-    /// the end of the earlier record whose ids it repeats (`repeat`, by query of `queries`), the
-    /// message of that read (NCBI BLAST+ 2.17.0, `um` rows of probe 5 of line RG-KB item 7d).
-    pub(crate) fn unknown_matrix(
-        queries: &[&[u8]],
-        (scopes, first): (Option<&crate::blastinput::query_batch::QueryScopes>, usize),
-    ) -> Self {
-        use crate::blastinput::query_batch::QueryScopes;
-        use crate::report::query_warnings::{messages_of, QueryRead};
-        let repeat = |at: usize| QueryScopes::repeat(scopes, first + at);
-        Self(std::borrow::Cow::Owned(
-            crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
-                queries.iter().enumerate().map(|(at, query)| {
-                    messages_of(query, QueryRead::Protein, repeat(at), true, None, false)
-                }),
-            ),
-        ))
-    }
 }
 
 impl std::fmt::Display for SetupEngineError {
@@ -1214,6 +1198,43 @@ impl std::fmt::Display for SetupEngineError {
 }
 
 impl std::error::Error for SetupEngineError {}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:498-501
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1679-1680
+/// The score block of a query batch whose `-matrix` NCBI's tables do not have
+/// (`LocalStageDScoring::unlisted_matrix`): the batch's error by the one rule of the four programs
+/// (`common::unknown_matrix::batch_error`), which `tblastn_app::batch_failure` gives after the
+/// reports of the batches before, or `Ok` for a batch without a valid context. The contexts are
+/// the masked `frames` of `queries`; the messages of each query are those of its set-up
+/// (`query_warnings::query_messages`; the score block's own come later; NCBI BLAST+ 2.17.0,
+/// `-matrix FOO -ungapped -comp_based_stats 0`, line O4c), or, for a query read past the end of the
+/// earlier record whose ids it repeats (`repeats`, `LocalStageDProfile::query_repeats`), the
+/// message of that read (NCBI BLAST+ 2.17.0, `um` rows of probe 5 of line RG-KB item 7d).
+#[cold]
+fn check_unlisted_matrix(
+    matrix: NamedMatrix<'_>,
+    queries: &[&[u8]],
+    (scopes, first): (Option<&crate::blastinput::query_batch::QueryScopes>, usize),
+    frames: &[Vec<crate::algorithm::tblastx::translation::QueryFrame>],
+) -> Result<()> {
+    use crate::blastinput::query_batch::QueryScopes;
+    use crate::report::query_warnings::{messages_of, QueryRead};
+    let error = crate::algorithm::common::unknown_matrix::batch_error_after_reports(
+        matrix,
+        |scores| {
+            Ok(frames
+                .iter()
+                .flatten()
+                .any(|frame| scores.is_valid_context(&frame.aa_seq, frame.aa_len)))
+        },
+        queries.iter().enumerate().map(|(at, query)| {
+            let repeat = QueryScopes::repeat(scopes, first + at);
+            messages_of(query, QueryRead::Protein, repeat, true, None, false)
+        }),
+    );
+    error.map_or(Ok(()), Err)
+}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980 and
 // blast_parameters.c:759-760 (cited at `BatchSplit::whole_batch_checks` and at
@@ -1352,13 +1373,6 @@ fn run_local_search_with_redo<R: MatchRedo>(
         profile.max_target_seqs > 0,
         "TBLASTN hitlist size must be positive"
     );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:149-185
-    // The score block is made after the batch's queries and before the rest of its setup: an
-    // unknown matrix fails every batch there (`tblastn_app::search` fails the first searched one
-    // with NCBI's engine error).
-    if scoring.unknown_matrix {
-        return Err(SetupEngineError::unknown_matrix(queries, profile.query_repeats).into());
-    }
     let code = GeneticCode::try_from_id(profile.genetic_code).map_err(anyhow::Error::msg)?;
     // The set's numbers: a database's, or those of the FASTA subjects (`SubjectSetNumbers`).
     let total_nt = profile.subject_set.total_nt(&subjects);
@@ -1504,7 +1518,9 @@ fn run_local_search_with_redo<R: MatchRedo>(
         // (`setup_checks` and the kept read failure read the subjects alone): NCBI's batch then
         // fails the same whatever the letters that NCBI reads for its repeats
         // (`BatchSetUp::NoValidContext`).
+        // With an unlisted matrix those letters may give a valid context, on which NCBI crashes.
         set_up.outcome.subjects_pass = !any_valid
+            && scoring.unlisted_matrix.is_none()
             && split.chunks.is_none()
             && profile.subject_set.read_fails.is_none()
             && setup_checks().is_ok();
@@ -3220,7 +3236,7 @@ fn split_preliminary_hitlists(
 #[derive(Clone, Copy)]
 struct QuerySetInputs<'a> {
     profile: LocalStageDProfile<'a>,
-    scoring: LocalStageDScoring,
+    scoring: LocalStageDScoring<'a>,
     gapped: KarlinParams,
     ungapped: &'a KarlinParams,
     gumbel: Option<&'a BlastGumbelBlk>,
@@ -3414,6 +3430,19 @@ fn query_set_setup<'a>(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     )))]
     let working_frames: Vec<_> = queries.iter().map(|q| encode(q, marked)).collect();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:149-185
+    // The score block is made after the batch's queries are masked and before the rest of its
+    // setup. (A chunk of a split batch is set up only where the whole batch had a valid context,
+    // so not with such a matrix.)
+    let unlisted_matrix = inputs.scoring.unlisted_matrix;
+    if let Some(matrix) = unlisted_matrix {
+        check_unlisted_matrix(
+            matrix,
+            queries,
+            inputs.profile.query_repeats,
+            &working_frames,
+        )?;
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2778-2803;
     // c++/src/algo/blast/core/lookup_wrap.c:91-100:
     // The active matrix determines context validity; the active word size
@@ -3491,9 +3520,10 @@ fn query_set_setup<'a>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2772
     // A query without letters (`Sequence contains no data`) is invalidated when the queries
     // are set up, before its Karlin-Altschul parameters would be computed: it is never
-    // searched, and its effective lengths stay 0 (`local_parameters_for_call`).
+    // searched, and its effective lengths stay 0 (`local_parameters_for_call`). A batch with a
+    // matrix that NCBI's tables do not have gets here only without a valid context.
     for context in &mut contexts {
-        if context.aa_len == 0 {
+        if context.aa_len == 0 || unlisted_matrix.is_some() {
             context.is_valid = false;
             context.karlin_params = Default::default();
         }

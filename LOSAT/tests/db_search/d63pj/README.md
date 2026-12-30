@@ -6,7 +6,7 @@ of one record, and `gb|JHT00002.1| record three`, which scores below them, so th
 hit list before any sort. NCBI's reports join them into one hit: outfmt 0 and the cut to `-max_target_seqs` compare each
 Seq-align's id with the one before, the XML, JSON and coverage groups with the hit's first. LOSAT writes them as NCBI,
 but in outfmt 13 to 16 of psiblast and deltablast, where it refuses two such records by name
-(`common::database::refuse_held_joins`); no row here runs these formats.
+(`common::database::refuse_held_joins`, `refuse_held_cut`; row `db.d63pj.psiblast.a.mt1.15.reject`, at the cut).
 
 - Shape a (`a.faa`, `a.fna`; databases `a_p`, `a_n`): `pdb|1ABC| record one blank chain` and `pdb|1ABC|A record one chain
   A` (a blank chain matches any chain).

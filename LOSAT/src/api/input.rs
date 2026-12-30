@@ -1112,7 +1112,7 @@ impl<'a> Inputs<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
-    /// The same inputs, whose search ends with [`Error::Stopped`](super::Error::Stopped) once
+    /// The same inputs, whose search ends with [`Error::Stopped`] once
     /// `signal` is set, from any thread ([`StopSignal::stop`](super::StopSignal::stop)). The
     /// engine looks at the signal between its units of work (a subject, a part of a long subject, a
     /// group of HSPs) and where it writes a report; how long it takes to see it depends on the

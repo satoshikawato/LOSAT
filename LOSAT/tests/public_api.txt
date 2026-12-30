@@ -648,7 +648,7 @@ impl core::marker::Unpin for losat::api::Search
 impl core::marker::UnsafeUnpin for losat::api::Search
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Search
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Search
-pub struct losat::api::StopSignal
+pub struct losat::api::StopSignal(_)
 impl losat::api::StopSignal
 pub fn losat::api::StopSignal::is_stopped(&self) -> bool
 pub fn losat::api::StopSignal::new() -> Self

@@ -98,6 +98,21 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
     assert_eq!(only.query_stats, vec![None; 3]);
     assert_eq!(String::from_utf8_lossy(&only.diagnostics), warning);
     assert!(batches.next().is_none());
+    // The messages of the batch's queries are those of the warnings that it wrote before the end.
+    let mut replaced = one.clone();
+    replaced[0] = record("q0", &format!("{}O", letters[0]));
+    let mut batches = run_batches(&search, Inputs::database(&replaced, &db)).unwrap();
+    let only = batches.next().unwrap().unwrap();
+    assert_eq!(only.query_stats, vec![None; 3]);
+    let diagnostics = String::from_utf8_lossy(&only.diagnostics);
+    let messages: Vec<_> = only
+        .query_messages
+        .iter()
+        .map(|message| (message.q_idx, message.text.as_str()))
+        .collect();
+    assert_eq!(diagnostics, warning);
+    assert_eq!(messages, vec![]);
+    assert!(batches.next().is_none());
     // Two batches: a first query of 10,000 letters fills the first; the second ends the run.
     let long: String = letters[0].chars().cycle().take(10_000).collect();
     let two = vec![

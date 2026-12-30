@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { recordKeys } from 'losat/domain';
+import { recordKeyAt, recordKeyList, recordKeys } from 'losat/domain';
 import { fromText, inputLabel, leavesOut, leftOutIds, partText, readDifferenceText, worthSaying } from '../../src/domain/input-parts';
 
 // Line WQA's D22 (2026-11-23): the words that say which records an input leaves out.
@@ -85,6 +85,14 @@ describe('input parts', () => {
       ),
     ).toBe(
       'Read as one file, as the command line reads it, 2 records differ from reading each file alone (first: record 1: "q1cr" (length 120) instead of "q1" (length 180)).',
+    );
+    // A run with a search strategy file: the program of the file read the inputs, as the results name it (`runProgramText`).
+    expect(readDifferenceText(table, recordKeys(recordKeyList(table)), 1, 'BLASTX (search strategy my.ss)')).toBeUndefined();
+    expect(readDifferenceText(table, recordKeys([recordKeyAt(table, 0), { id: 'q3', length: 120 }]), 1, 'BLASTX (search strategy my.ss)')).toBe(
+      'Read by BLASTX (search strategy my.ss), 1 record differs from the record table (record 2 (q3): length 120 instead of 180).',
+    );
+    expect(readDifferenceText(table, recordKeys([recordKeyAt(table, 0)]), 2, 'The program of the search strategy my.ss')).toBe(
+      'Read by the program of the search strategy my.ss, these give 1 record (2 when each file is read alone).',
     );
   });
 });

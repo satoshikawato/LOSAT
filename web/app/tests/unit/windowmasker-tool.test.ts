@@ -50,6 +50,7 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.json';
 import { windowMaskerFormModel } from '../../src/ui/form-model';
+import { servedHashing } from './support/hashing';
 import { NodeInflater } from './support/node-inflater';
 import { renderHtml, shownField } from './support/ssr';
 import { told } from '../../src/ui/announcer';
@@ -656,6 +657,8 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
       engine: new FakeEngine(),
       data,
       enqueueAll: async () => ({ ok: true, runIds: ['r1'] }),
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
+      digest: sha256Hex,
       fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
       now: () => 0,
       debounceMs: 0,
@@ -674,6 +677,8 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
       engine: new FakeEngine(),
       data,
       enqueueAll: async () => ({ ok: true, runIds: ['r1'] }),
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
+      digest: sha256Hex,
       fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
       now: () => 0,
       debounceMs: 0,
@@ -1560,7 +1565,7 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
 
   it('keeps validation ok on a saved-counts lock refusal so the next submit queues the run', async () => {
     const opfs = new MemoryOpfs();
-    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
     const made: CountsMadeMeta = { run: 1, argv: ['windowmasker', '-mk_counts'], inputs: [], engineBuild: 'test', madeAt: 10_000 };
     const initTok = (await counts.beginCounts(562, { made, size: 6, from: 0, replace: true }))!;
     await counts.appendCounts(initTok, new TextEncoder().encode('counts'));
@@ -1621,7 +1626,7 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
 
   it('reads the new saved copy on Run again after a Replace invalidated the earlier handle', async () => {
     const opfs = new MemoryOpfs();
-    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
     const loader = new CountsLoader({
       downloader: new FakeCountsDownloader(store, {}),
       store,
@@ -1726,7 +1731,7 @@ describe("the WindowMasker tab's read of the saved counts (WUX-WMF-USTAT)", () =
 
   it("tells a failed read as an alert in the row's words when the tab is drawn shown, and nothing while it is hidden", async () => {
     const opfs = new MemoryOpfs();
-    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
     store.listCounts = () => Promise.reject(new Error('the storage is gone'));
     const counts = new CountsLoader({ downloader: new FakeCountsDownloader(store, {}), store, draft: { setCounts: () => undefined } });
     counts.refreshList();

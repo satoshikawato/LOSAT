@@ -8,16 +8,13 @@
 // outfmt 6 row). Nothing of the alignment is drawn again here. The band of the subject has NCBI's "Download" of
 // that subject's sequence as FASTA (FastaDownload.vue, as the Descriptions' for the marked subjects), and the state of
 // its file, for a search of FASTA subjects and of a database (-db) alike.
-// Beside NCBI's buttons, a subject's HSPs or a Range's go into the candidates.
 //
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that
 // arrive in the same frame are shown together, so that the page is measured once a frame.
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import type { Candidates } from '../application/candidates';
 import { sameHsp, sentence, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
 import { windowAround } from '../domain/result-index';
-import { allInCandidates, useAddToCandidates } from './add-to-candidates';
 import FastaDownload from './FastaDownload.vue';
 import FastaFileStatus from './FastaFileStatus.vue';
 import type { FastaFiles } from './fasta-files';
@@ -37,9 +34,6 @@ import { holdFocus, useKeepFocus } from './useKeepFocus';
 const props = defineProps<{
   results: ResultsBrowser;
   state: ResultsState;
-  candidates: Candidates;
-  /** The keys of the HSPs that the candidates have. */
-  inCandidates: ReadonlySet<string>;
   files: FastaFiles;
   waiting?: string | undefined;
   cancellable?: boolean | undefined;
@@ -59,10 +53,10 @@ const place = computed(() => (subject.value === undefined ? '' : subjectPlace(pr
 /** Its button gets the focus back from the file's Cancel. */
 const download = ref<{ focus(): void }>();
 /**
- * The box of the band's buttons: their row, and under it the open list of "Download" (FastaDownload `listIn`); null once
- * it left the page (Vue's template ref).
+ * The band of "Subject N of M" and the buttons, and under them the open list of "Download" (FastaDownload `listIn`); null
+ * once it left the page (Vue's template ref).
  */
-const buttons = ref<HTMLElement | null>();
+const band = ref<HTMLElement | null>();
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
@@ -74,16 +68,6 @@ const heading = computed(() => {
   const ofSubject = detail.value !== undefined && ranges.value.some((range) => sameHsp(range.id, detail.value?.id));
   return props.state.headings.get(sIdx) ?? (ofSubject ? detail.value?.heading : undefined);
 });
-
-/** Every HSP of the subject in this query and round, also those that a view filter hides, as the Descriptions take a marked subject. */
-const subjectHsps = computed(() => (subject.value === undefined ? [] : props.results.hspIdsOfSubjects([subject.value.sIdx])));
-const subjectAdded = computed(() => allInCandidates(props.inCandidates, subjectHsps.value));
-const isAdded = (range: RangeEntry) => allInCandidates(props.inCandidates, [range.id]);
-const { add: addHsps, refusedAt } = useAddToCandidates(props, subject);
-/** `at`: the Range of the button pressed; none for the subject's. */
-function add(ids: readonly HspId[], at?: string): void {
-  if (!allInCandidates(props.inCandidates, ids)) addHsps(ids, at);
-}
 
 // --- the window of Ranges ------------------------------------------------------------------------
 
@@ -435,43 +419,30 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
 <template>
   <div ref="root" class="alignments" data-testid="alignments">
     <div v-if="subject" class="alignments-subject" data-testid="alignments-subject" :data-subject="subject.sIdx">
-      <div class="tool-band alignments-nav">
+      <div ref="band" class="tool-band alignments-nav">
         <span class="alignments-position muted small">Subject {{ formatCount(position + 1) }} of {{ formatCount(state.subjects.length) }}</span>
-        <div ref="buttons" class="alignments-buttons">
-          <div class="alignments-button-row">
-            <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
-            <button
-              type="button"
-              :aria-disabled="position >= state.subjects.length - 1 || undefined"
-              data-testid="alignments-next-subject"
-              @click="selectSubject(1)"
-            >
-              Next
-            </button>
-            <FastaDownload
-              ref="download"
-              :results="results"
-              :state="state"
-              :files="files"
-              :place="place"
-              :s-idxs="shownSubject"
-              :list-in="buttons"
-              testid="alignments-download"
-            >
-              <button
-                type="button"
-                :aria-label="`${subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates'}: ${subject.first.sseqid}`"
-                :aria-disabled="subjectAdded || undefined"
-                data-testid="alignments-add-subject"
-                @click="add(subjectHsps)"
-              >
-                {{ subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates' }}
-              </button>
-            </FastaDownload>
-          </div>
+        <div class="alignments-buttons">
+          <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
+          <button
+            type="button"
+            :aria-disabled="position >= state.subjects.length - 1 || undefined"
+            data-testid="alignments-next-subject"
+            @click="selectSubject(1)"
+          >
+            Next
+          </button>
+          <FastaDownload
+            ref="download"
+            :results="results"
+            :state="state"
+            :files="files"
+            :place="place"
+            :s-idxs="shownSubject"
+            :list-in="band"
+            testid="alignments-download"
+          />
         </div>
       </div>
-      <p v-if="refusedAt()" class="error" data-testid="alignments-add-problem">{{ refusedAt() }}</p>
       <FastaFileStatus :files="files" :place="place" @focus-lost="download?.focus()" />
       <div ref="madePlace" data-testid="alignments-made">
         <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
@@ -510,19 +481,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
         :data-n="range.n"
       >
         <div class="range-head">
-          <div class="range-title">
-            <h4 class="range-label" data-testid="range-label">Range {{ range.n }}: {{ range.from }} to {{ range.to }}</h4>
-            <button
-              type="button"
-              class="link"
-              :aria-label="`${isAdded(range) ? 'In candidates' : 'Add to candidates'}: ${subject.first.sseqid}, Range ${range.n}`"
-              :aria-disabled="isAdded(range) || undefined"
-              :data-testid="`range-add-${key(range.id)}`"
-              @click="add([range.id], sectionKey(range.id))"
-            >
-              {{ isAdded(range) ? 'In candidates' : 'Add to candidates' }}
-            </button>
-          </div>
+          <h4 class="range-label" data-testid="range-label">Range {{ range.n }}: {{ range.from }} to {{ range.to }}</h4>
           <span class="range-buttons">
             <button
               type="button"
@@ -547,7 +506,6 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
             </button>
           </span>
         </div>
-        <p v-if="refusedAt(sectionKey(range.id))" class="error" data-testid="range-add-problem">{{ refusedAt(sectionKey(range.id)) }}</p>
 
         <!-- The selected HSP: W4's detail, with its outfmt 6 row. -->
         <div

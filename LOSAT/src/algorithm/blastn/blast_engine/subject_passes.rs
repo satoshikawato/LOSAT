@@ -17,7 +17,6 @@
 //! `PrelimBatch` and `TraceBatch`, made once per batch (per subject: `special_subject`'s copies).
 
 use super::batch_setup::BatchCutoffs;
-use super::calculate_blastn_context_statistics;
 use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
 use super::traceback_subject::{self, TraceBatch};
 #[cfg(all(
@@ -448,6 +447,7 @@ impl SubjectPasses<'_> {
                 cutoff_scores: &cutoffs.0,
                 x_dropoff_scores: &cutoffs.2,
                 reduced_cutoff_scores: &cutoffs.3,
+                seed_batch: ScanBatch::seed_batch_of(scan.seed_bound, &cutoffs.2, &cutoffs.0),
                 ..*scan
             });
             let passes = SubjectPasses {
@@ -646,18 +646,16 @@ impl SubjectPasses<'_> {
     ) {
         // The preliminary stage's word cutoffs and spaces (`Blast_HSPListReevaluateUngapped` and the
         // e-values of an ungapped search, blast_engine.c:1492-1497).
+        let batch = self.prelim_batch;
         let &PrelimBatch {
             encoded_query_concat_blastna,
             encoded_query_concat_nomask,
             score_matrix,
-            search_karlin_ref,
-            round_down_evalue_score,
             prelim_reap,
             percent_identity,
-            query_eff_searchsp,
             cutoff_scores,
             ..
-        } = self.prelim_batch;
+        } = batch;
         if hits.is_empty() {
             return;
         }
@@ -699,19 +697,7 @@ impl SubjectPasses<'_> {
                         score_matrix,
                         cutoff_scores,
                         percent_identity,
-                        |prelim| {
-                            let eff_searchsp = query_eff_searchsp
-                                .get(prelim.context_idx as usize)
-                                .copied()
-                                .unwrap_or(0);
-                            calculate_blastn_context_statistics(
-                                prelim.prelim_score,
-                                &search_karlin_ref[prelim.context_idx as usize].gapped,
-                                eff_searchsp,
-                                round_down_evalue_score,
-                            )
-                            .1
-                        },
+                        |prelim| batch.evalue_of(prelim),
                         prelim_reap,
                     );
                     self.x_ungapped_query_coverage(hits);

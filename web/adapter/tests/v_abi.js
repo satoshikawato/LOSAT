@@ -886,11 +886,12 @@ let phiOccurrencesUntabled = 0;
 // occurrence's table has its row, and Max Score and E value of the objects of each occurrence are those of that occurrence's
 // table in outfmt 0 (`out0`, the run's stream 0, which the case compares with the CLI's), `Score (Bits)` and `E Value`, row by
 // row: the k-th table with rows of the reports' first rounds is the k-th occurrence with subjects of a query whose first
-// occurrence has subjects, its rows the first `-num_descriptions` of the occurrence's objects. A query whose first occurrence
+// occurrence has subjects, its rows the first `-num_descriptions` rows, each of one object or of the objects of one `joined` list. A query whose first occurrence
 // has none has `No hits found` there and no table, whatever its other occurrences found (NCBI's blast_format.cpp:2110-2116,
 // LOSAT's `write_phi_round_report`), so its occurrences' objects have no rows in outfmt 0 to compare. Not compared under
 // -html, without outfmt 0, or where outfmt 0 is another search than outfmt 6 (abi_v2.md §7: its hit list can be another).
-function checkPhiTables(objects, out0, argv, html, label) {
+// `joined`: the case's lists of the subjects (`s_idx`) that are one hit, in the order of their objects.
+function checkPhiTables(objects, out0, argv, html, label, joined) {
   for (const object of objects) {
     assert.ok(Number.isInteger(object.occurrence) && object.occurrence >= 1 && object.text !== null, `${label}: the PHI round's subject ${object.s_idx} has its row in an occurrence's table`);
   }
@@ -919,14 +920,28 @@ function checkPhiTables(objects, out0, argv, html, label) {
   const described = shown > 0 ? groups.filter(({ q_idx }) => tabled.has(q_idx)) : [];
   assert.equal(tables.length, described.length, `${label}: a table with rows in outfmt 0 for each occurrence with subjects`);
   described.forEach((group, i) => {
-    const values = group.objects.slice(0, shown).map(({ text }) => [text.max_score.trim(), text.e_value]);
-    assert.deepEqual(tables[i], values, `${label}: query ${group.q_idx}, occurrence ${group.occurrence}: Max Score and E value of stream 15 are the CLI's table`);
+    const where = `${label}: query ${group.q_idx}, occurrence ${group.occurrence}`;
+    // Subjects that are one hit share one table row, and each has its object with that row's values (abi_v2.md §8).
+    // The case names them (`joined`); the join ends with v0.3.0, where each subject has a row of its own.
+    const rows = [];
+    for (const object of group.objects) {
+      const hit = joined.find((subjects) => subjects.includes(object.s_idx));
+      const last = rows[rows.length - 1];
+      if (hit !== undefined && last !== undefined && last.hit === hit) last.objects.push(object);
+      else rows.push({ hit, objects: [object] });
+    }
+    for (const { hit, objects: [first, ...others] } of rows.filter((row) => row.hit !== undefined)) {
+      assert.deepEqual([first, ...others].map(({ s_idx }) => s_idx), hit, `${where}: one object for each subject of a joined row`);
+      for (const other of others) assert.deepEqual({ ...other, s_idx: first.s_idx }, first, `${where}: subject ${other.s_idx} has the values of its joined row`);
+    }
+    const values = rows.slice(0, shown).map(({ objects: [{ text }] }) => [text.max_score.trim(), text.e_value]);
+    assert.deepEqual(tables[i], values, `${where}: Max Score and E value of stream 15 are the CLI's table`);
   });
   phiTablesCompared += described.length;
   if (shown > 0) phiOccurrencesUntabled += groups.length - described.length;
 }
 
-function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false, phi = false, argv = []) {
+function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false, phi = false, argv = [], joined = []) {
   const objects = (stream) => (streams.get(stream) || Buffer.alloc(0)).toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const records = objects(1);
   // Stream 15 (ABI version 21): the values of NCBI's description table, one object for each query, subject and round of the
@@ -946,7 +961,7 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
   const pairOf = ({ q_idx, s_idx, round = 0, occurrence = 0 }) => `${q_idx}:${s_idx}:${round}:${occurrence}`;
   const scores = objects(15);
   assert.deepEqual(scores.map(pairOf), [...new Set(records.map(pairOf))], `${label}: the pairs of stream 15`);
-  if (phi) checkPhiTables(scores.filter(phiRound), streams.get(0), argv, html, label);
+  if (phi) checkPhiTables(scores.filter(phiRound), streams.get(0), argv, html, label, joined);
   // A stream without bytes (a search without hits) is never emitted. A PHI-BLAST search writes a query's messages in its
   // report, each after an empty line, where the other searches write them to the standard error: a query without letters
   // ("Query_1 e1 empty: Sequence contains no data "), or every query where NCBI's PHI-BLAST table has no Karlin block for
@@ -3167,7 +3182,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label, search.database), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern"), search.argv) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label, search.database), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern"), search.argv, search.joined) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);

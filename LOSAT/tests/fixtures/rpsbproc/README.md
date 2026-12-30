@@ -106,7 +106,8 @@ that no row reads, so a removed row's files go with it.
   2^63 - 1 letters, which NCBI's C++20 builds allocate (`max_size()` is 2^63 - 1) and fail with `std::bad_alloc`
   (exit 3, the report cut as for a parse error).
 - `refused/<case>.{out,err,rc}`: LOSAT's own bytes (written from LOSAT's output and checked by hand: standard output is
-  NCBI's up to the line before the refused site or query, standard error ends with the refusal). The refusals of
+  NCBI's up to the line before the refused site or query, standard error ends with the refusal; `(LOSAT {version})`
+  stands for the version of the LOSAT under test). The refusals of
   PS16b (PD-LOSAT-NCBI-DEFECTS 1.15, explicit rejections):
   - `refuse_rd2.mfirst`: `data_with/rd2/` `Hx(0,10)W` (review oracle R4): NCBI's match reads beyond the residues
     `HKY` and its answer depends on the bytes there (NCBI's stack: the review's runs dropped the site, but no line of

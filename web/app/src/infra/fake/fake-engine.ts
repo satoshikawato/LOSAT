@@ -399,7 +399,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     const toolName = argv[0] ?? 'windowmasker';
     const reading = readToolArgv(argv);
     if (reading.kind === 'version') {
-      await writeStdout(`${toolName}: 0.2.0 (${FAKE_MARKER})\n`);
+      await writeStdout(`${toolName}: 0.0.0 (${FAKE_MARKER})\n`);
       return finish(0);
     }
     if (reading.kind === 'help') {

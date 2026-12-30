@@ -1,7 +1,7 @@
 // The application on the built serial reactor, in this process: for unit tests that search with the real engine
 // (LOSAT_WEB_REACTORS, build/reactors.ts). `NodeEngine` runs a search as the Engine worker does (the package's
-// EngineRuntime, on one thread) and checks an argv as the Data worker does, without the workers. A tool (makeblastdb)
-// runs on the same runtime, with the package's router for its outputs.
+// EngineRuntime, on one thread) and checks an argv as the Data worker does, without the workers. A tool (makeblastdb, and
+// the blastdbcmd of `Coordinator.lettersTurn`) runs on the same runtime, with the package's router for its outputs.
 import { instantiateSerial, reactorControl, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, sha256Hex, type EngineControl, type ToolControl } from 'losat';
 import type { DirectoryFile } from 'losat/domain';
 import type { EngineGateway, EngineInput, EnginePhase, EngineRunRequest, RunOutputSink, ToolRunOptions, ToolRunResult, ToolValidateOptions } from 'losat/ports';

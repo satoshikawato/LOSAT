@@ -2975,6 +2975,31 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     }
   });
 
+  it('takes a subject past the stored outfmt 0 without its made text, and shows its HSP, selected from another subject, with that text', async () => {
+    const { results, madeAsked } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    expect(subjectOf(results, 2).text).toBe('making');
+    // What the file takes is the HSP table's: no text was made for it.
+    expect(results.hitSources(results.hspIdsOfSubjects([2]))).toMatchObject([{ id: S2_RANK, subject: { position: 2, id: 's2' }, coordinates: { s_start: 9, s_end: 9 } }]);
+    expect(madeAsked).toEqual([]);
+
+    results.selectSubject(1);
+    await settle();
+    expect(results.state.get()).toMatchObject({ sIdx: 1, hsp: { rank: 0 } });
+    results.selectHsp(S2_RANK);
+    await settle();
+    await settle();
+    expect(madeAsked).toEqual([['r1', 3]]);
+    expect(results.state.get()).toMatchObject({
+      sIdx: 2,
+      hsp: S2_RANK,
+      made: { phase: 'ready' },
+      detail: { state: 'ready', id: S2_RANK, heading: madeHeading('> s2 subject two, made'), section: madeSection([7, 7], [9, 9]) },
+    });
+    expect(results.state.get().ranges.map((range) => [range.id, range.text])).toEqual([[S2_RANK, 'made']]);
+  });
+
   it('closes its list while a file is written, and when another subject is shown; without subjects it does not open', async () => {
     vi.stubGlobal('document', { addEventListener: () => {}, removeEventListener: () => {} });
     try {

@@ -1,7 +1,7 @@
 // The FASTA files that the Descriptions and the Alignments ask for (application/sequence-files.ts writes one at a time):
-// the items of their "Download" (FastaDownload.vue), NCBI's and one with flanks; where the last one was asked, so that its result shows there and
-// stays while another tab is shown; what the file being written does now; what a file that failed says; and what a screen
-// reader is told of them.
+// the items of their "Download" (FastaDownload.vue), NCBI's and one with flanks; where the last one was asked, so that its
+// result shows there and stays while another tab is shown; what the file being written does now; what a file that failed
+// says; and what a screen reader is told of them.
 import { computed, shallowRef, watch, type ComputedRef, type ShallowRef } from 'vue';
 import { holdsResults } from '../application/attention';
 import { withRemedy } from '../application/availability';

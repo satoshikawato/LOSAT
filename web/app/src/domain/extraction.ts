@@ -31,9 +31,9 @@
 //   no space follows the interval where the title is empty (`>BL_ORD_ID:1:21-105`, `>unnamed:21-105`,
 //   `>gnl|BL_ORD_ID|1:21-105`).
 //
-// Letters are wrapped at 80 per line, as in NCBI's files. `extractionFasta` writes the sequences as it reads the letters: each record is
-// read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not
-// grow with it. Nothing here reads a file or computes a BLAST value.
+// Letters are wrapped at 80 per line, as in NCBI's files. `extractionFasta` writes the sequences as it reads the letters:
+// each record is read once for all its sequences, and a sequence longer than one read is written in parts, so what is held
+// does not grow with it. Nothing here reads a file or computes a BLAST value.
 import type { InputRole, ProgramId } from 'losat/domain';
 import {
   clipToRecord,
@@ -277,9 +277,8 @@ const lettersOf = (request: ResidueRequest): number => request.intervals.reduce(
  * The FASTA file of a plan's sequences in blocks, in the order of its pieces. `read` is asked for each record once,
  * whatever the number of pieces on it; records are read together up to EXTRACTION_READ_RESIDUES letters and
  * EXTRACTION_READ_RECORDS records. The letters that the pieces on a record need are held from its reading to its last
- * piece; a longer sequence that is its record's only one is written as it is read, and not held, unless it is a reverse
- * complement, which begins with its last letter. `onRecords` is told how many of the records to read have all their
- * letters, 0 of them first. The headers have the titles that `read` gives.
+ * piece; a longer sequence that is its record's only one is written as it is read, and not held. `onRecords` is told how
+ * many of the records to read have all their letters, 0 of them first. The headers have the titles that `read` gives.
  */
 export async function* extractionFasta(
   plan: ExtractionPlan,

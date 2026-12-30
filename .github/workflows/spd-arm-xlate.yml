@@ -1,0 +1,27 @@
+name: SPD-ARM xlate tests
+on:
+  push:
+    branches: ['bench/spd-arm-*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ['--lib -- x_subject_translate x_packed_translate packed_windows', '--test tblastn -- xlate', '--test tblastx -- pack_xlate']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: b262f997b8ea9bd1ce0b12568822526d1395c689
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - run: |
+          set -o pipefail
+          (cd LOSAT && cargo test --locked ${{ matrix.what }}) 2>&1 | tee t.log
+          grep -E 'test result: ok[.] [1-9]' t.log

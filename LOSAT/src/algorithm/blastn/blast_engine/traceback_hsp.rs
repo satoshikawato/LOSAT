@@ -81,7 +81,7 @@ pub(super) type XTraced = (TraceStart, XSpecTraceback<DpTraceback, GreedyTraceba
 /// for an HSP without a gapped start, `BlastGetStartForGappedAlignmentNucl` otherwise) and the
 /// subject range of its alignment (`AdjustSubjectRange`). `None` when no start is found (NCBI frees
 /// the HSP and goes to the next one), or when the pieces decoded of the subject do not hold that
-/// range (`TracebackCtx::subject_around`: the subject is marked and traced again whole).
+/// range (`TracebackCtx::subject_around`: the subject is marked and traced again).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-447,457-460,463-473
 ///
@@ -616,7 +616,7 @@ pub(super) fn trace_align_one(
             };
             // EXPERIMENT (LOSAT_X_BNTBRANGE): an alignment that met a
             // fence (here or ahead) makes no HSP; the sequence is traced
-            // again whole (NCBI breaks its loop, blast_traceback.c:516-520).
+            // again (NCBI breaks its loop, blast_traceback.c:516-520).
             x_fence::x_fence_note(x_fenced, x_mark);
             if x_fence::x_fenced(x_fenced) {
                 return None;

@@ -4048,7 +4048,7 @@ pub(super) fn greedy_gapped_alignment_internal(
     // same distance or score 0, extents 0 and seed). The extensions get that length here
     // (`SeqPointer::right_of`, `left_of`), each slice holding the letters it may read, and the
     // other extension still runs. (The only other effect of the loop, a fence test where a slide
-    // stops, concerns LOSAT's own fences, whose call is made again on the whole subject, and
+    // stops, concerns LOSAT's own fences, whose call is made again without them, and
     // NCBI's partial fetch, whose traceback is redone on the whole sequence: neither changes a
     // result.)
     let (query_right, q_len_right) = query.right_of(q_off);

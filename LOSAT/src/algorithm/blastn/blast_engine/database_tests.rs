@@ -145,8 +145,9 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: a sequence of at least
     // `x_tb_range_min` bases that is not damaged is decoded in the ranges of its kept HSPs first;
     // this one is shorter than the default 1 Mi, so its ranges run with `LOSAT_X_BNTBRANGEMIN=0`):
-    // on the ranges of a span over the whole sequence, and on the whole sequence decoded again
-    // after the traceback on the ranges of no span met a fence. `calls` counts the tracebacks on
+    // on the ranges of a span over the whole sequence, and on the whole sequence decoded after
+    // the traceback on the ranges of no span, and that on all the letters that the traceback can be
+    // given (`windows`), met a fence. `calls` counts the tracebacks on
     // the whole sequence and on the ranges.
     for fence in [false, true] {
         let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
@@ -176,12 +177,12 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
             )
         })
         .unwrap();
-        // The paths taken: the ranges (and the whole sequence after the fence), or below the
+        // The paths taken: the ranges (twice, and the whole sequence, with fences), or below the
         // minimum or with `LOSAT_X_BNTBRANGE=0` the whole sequence only.
         let ranged = super::super::x_bn_tb_range() && length >= super::super::x_tb_range_min();
         let want = match (ranged, fence) {
             (true, false) => [0, 1],
-            (true, true) => [1, 1],
+            (true, true) => [1, 2],
             (false, _) => [1, 0],
         };
         assert_eq!(
@@ -865,8 +866,8 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
     // EXPERIMENT LOSAT_X_BNTBRANGE (a sequence of at least `x_tb_range_min` bases that is not
     // damaged is decoded in the ranges of its kept HSPs first; these are shorter than the default
     // 1 Mi, so their ranges run with `LOSAT_X_BNTBRANGEMIN=0`): on the ranges of a span over the
-    // whole sequence, and on the whole sequence decoded again after the traceback on the ranges of
-    // no span met a fence. `calls` counts the tracebacks on whole sequences and on ranges.
+    // whole sequence, and on the whole sequence decoded after the traceback on the ranges of
+    // no span, and that on all the letters that the traceback can be given (`windows`), met a fence. `calls` counts the tracebacks on whole sequences and on ranges.
     let span = |kept: &u32| vec![(0, entries[(*kept / 10) as usize].1.len())];
     for (threads, fence) in [1usize, 2, 4]
         .into_iter()
@@ -911,8 +912,8 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
             .map(|&ordinal| (ordinal, entries[ordinal as usize].1.clone()))
             .collect();
         assert_eq!(found, expected, "{threads} threads, fence {fence}");
-        // None of the four is damaged: each of at least the minimum takes the ranges (and the
-        // whole sequence after the fence), a shorter one or each with `LOSAT_X_BNTBRANGE=0` the
+        // None of the four is damaged: each of at least the minimum takes the ranges (twice,
+        // and the whole sequence, with fences), a shorter one or each with `LOSAT_X_BNTBRANGE=0` the
         // whole sequence only.
         let n = listed.len();
         let ranged = if super::super::x_bn_tb_range() {
@@ -924,7 +925,10 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
         } else {
             0
         };
-        let want = [n - ranged + if fence { ranged } else { 0 }, ranged];
+        let want = [
+            n - ranged + if fence { ranged } else { 0 },
+            if fence { 2 * ranged } else { ranged },
+        ];
         assert_eq!(
             calls.each_ref().map(|c| c.load(Relaxed)),
             want,

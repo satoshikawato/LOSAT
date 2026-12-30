@@ -4,8 +4,8 @@
 //!
 //! No NCBI counterpart: NCBI's kernels set `fence_hit` for `Blast_TracebackFromHSPList`, which
 //! breaks its loop, and the caller fetches the whole sequence and traces the HSP list again
-//! (blast_traceback.c:516-520, 1651-1688). LOSAT's kernels return as before and count the fence
-//! here; a caller compares the count before and after its call (`x_fenced`, `x_fence_count`).
+//! (blast_traceback.c:516-520, 1651-1688). LOSAT's kernels, and the extension of the
+//! re-evaluation (`filtering::purge_endpoints`), return as before and count the fence here; a caller compares the count before and after its call (`x_fenced`, `x_fence_count`).
 //! Only a sequence decoded in ranges (`database::traceback_listed`) and a preliminary window have
 //! fences.
 
@@ -30,7 +30,8 @@ pub(crate) fn x_fence_mark(fenced: Option<&AtomicBool>) -> Option<u64> {
 }
 
 /// Sets `fenced` when this thread met a fence since `mark` (`x_fence_mark`): the call between
-/// them read a fence of the sequence, and the sequence must be traced again whole.
+/// them read a fence of the sequence, and the sequence must be traced again
+/// (`database::traceback_listed`).
 pub(crate) fn x_fence_note(fenced: Option<&AtomicBool>, mark: Option<u64>) {
     if let (Some(fenced), Some(mark)) = (fenced, mark) {
         if X_FENCE_HITS.with(Cell::get) != mark {

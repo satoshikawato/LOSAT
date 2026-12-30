@@ -2093,8 +2093,10 @@ Rebuilding less:
   fence branches count on the thread (`blastn/alignment/x_fence.rs`), every traceback call compares the count around
   it and marks the sequence (`BlastnSubjectRef::x_fenced`, also from the look-ahead helpers and the `LOSAT_X_QGROUPPAR`
   tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` decodes every letter of those
-  windows and traces the sequence again on them from the same kept HSPs; no fence lies in them, and were a letter
-  outside them asked for, the sequence would be traced once more on its whole decode (NCBI refetches the whole sequence and traces the list again from its copy,
+  windows and traces the sequence again on them from the same kept HSPs. No kernel reads past them; the
+  extension over identical letters of the re-evaluation can (blast_hits.c:617-638, after an alignment with more than
+  3,000 letters of gaps): in place of NCBI's whole fetch it counts the fence it ends at too
+  (`TracedLetters::extension_fenced`), and the sequence is traced once more on its whole decode (NCBI refetches the whole sequence and traces the list again from its copy,
   blast_traceback.c:307-310, 516-520, 1651-1688). An alignment that met no fence read only decoded bytes, which are the
   whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so values and order never
   change. NCBI turns partial fetching on per database (longest sequence at least 5000, mean length at least 2048,

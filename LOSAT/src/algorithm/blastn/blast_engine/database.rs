@@ -2274,8 +2274,9 @@ where
 /// that holds those ranges and the ranges of `windows` alone (`BasePieces`; `windows` gives, for the
 /// sequence's length, every range that the traceback of the kept HSPs can be given); when a
 /// traceback alignment meets a fence, the ranges of `windows` are decoded in full and the sequence
-/// is traced again from `kept` on them, and on the whole sequence only were a letter outside them
-/// asked for.
+/// is traced again from `kept` on them; the whole sequence is decoded only where a letter past them is
+/// needed (the extension over identical letters of the re-evaluation can go on past the range of its
+/// alignment).
 /// Its slices have the whole sequence's letters, so the alignments that meet no fence are those of
 /// the whole sequence, and the lists traced at once give what they give in turn. A shorter
 /// sequence, or with `=0` every sequence that is not damaged, is decoded whole.
@@ -2366,13 +2367,15 @@ where
             Ok((blastna, pieces))
         };
         // The traceback of `list` on the letters of the partial fetch, or `None` when an
-        // alignment met a fence: NCBI then fetches the whole sequence and traces again.
+        // alignment met a fence: NCBI then fetches the whole sequence and traces again. `for_whole`:
+        // the letters are in place of a whole fetch of NCBI's (`TracedLetters::in_pieces`).
         let on_slices = |scratch: &mut T,
                          (blastna, pieces): &(Vec<u8>, BasePieces),
+                         for_whole: bool,
                          list: &P|
          -> Option<Option<R>> {
             let fenced = std::sync::atomic::AtomicBool::new(false);
-            let letters = TracedLetters::in_pieces(length, blastna, pieces);
+            let letters = TracedLetters::in_pieces(length, blastna, pieces, for_whole);
             let subject = x_listed_subject(letters, Some(&fenced));
             let result = traceback(scratch, ordinal, subject, list);
             (!fenced.into_inner()).then_some(result)
@@ -2397,7 +2400,7 @@ where
                                  again: bool|
              -> Result<Option<Option<R>>> {
                 let blastna = slices(ranges, Some(&runs))?;
-                let traced = on_slices(scratch, &blastna, kept);
+                let traced = on_slices(scratch, &blastna, again || !partial, kept);
                 if x_tb_range_log() {
                     x_tb_range_count(length, ranges, blastna.1.bases(), again, traced.is_none());
                 }
@@ -2405,9 +2408,10 @@ where
             };
             let mut traced = in_ranges(&shared::x_partial_ranges(spans(kept), length), false)?;
             if traced.is_none() {
-                // An alignment met a fence. Every letter that the traceback of `kept` can be given
-                // is decoded, so that no alignment meets one: what NCBI's fetch of the whole
-                // sequence gives, without the letters that nothing reads.
+                // An alignment met a fence, and NCBI fetches the whole sequence. Every letter that
+                // the traceback alignments of `kept` can be given is decoded in its place; where
+                // the extension of the re-evaluation reaches a fence past them, or a letter that no
+                // piece holds is asked for, the whole sequence follows below.
                 let all = BasePieces::new(windows(kept, length), length).ranges();
                 traced = in_ranges(&all, true)?;
             }
@@ -2432,7 +2436,7 @@ where
             let mut traced = Vec::new();
             for list in lists(kept) {
                 if whole.is_none() {
-                    if let Some(result) = on_slices(scratch, &blastna, &list) {
+                    if let Some(result) = on_slices(scratch, &blastna, false, &list) {
                         traced.extend(result);
                         continue;
                     }

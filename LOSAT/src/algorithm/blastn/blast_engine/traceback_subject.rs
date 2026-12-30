@@ -365,6 +365,8 @@ pub(super) struct TracedLetters<'a> {
     length: usize,
     letters: &'a [u8],
     pieces: Option<&'a BasePieces>,
+    /// Whether the pieces are in place of a whole fetch of NCBI's (`in_pieces`).
+    for_whole: bool,
 }
 
 impl<'a> TracedLetters<'a> {
@@ -373,16 +375,36 @@ impl<'a> TracedLetters<'a> {
             length: letters.len(),
             letters,
             pieces: None,
+            for_whole: false,
         }
     }
 
-    /// The `pieces` of a subject of `length` letters, one after another in `letters`.
-    pub(super) fn in_pieces(length: usize, letters: &'a [u8], pieces: &'a BasePieces) -> Self {
+    /// The `pieces` of a subject of `length` letters, one after another in `letters`. `for_whole`:
+    /// they are in place of a whole fetch of NCBI's, not its partial fetch (`extension_fenced`).
+    pub(super) fn in_pieces(
+        length: usize,
+        letters: &'a [u8],
+        pieces: &'a BasePieces,
+        for_whole: bool,
+    ) -> Self {
         TracedLetters {
             length,
             letters,
             pieces: Some(pieces),
+            for_whole,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-638
+    /// The subject's fence flag (`fenced`) for the extension over identical letters of the
+    /// re-evaluation, which NCBI does not test for a fence: in its partial fetch the extension ends
+    /// there and the HSP stays so (`None`), in its whole fetch it goes on, so that a fence of pieces
+    /// in place of that fetch marks the subject.
+    pub(super) fn extension_fenced<'f>(
+        &self,
+        fenced: Option<&'f std::sync::atomic::AtomicBool>,
+    ) -> Option<&'f std::sync::atomic::AtomicBool> {
+        fenced.filter(|_| self.for_whole)
     }
 
     /// The length of the whole subject.
@@ -400,7 +422,8 @@ impl<'a> TracedLetters<'a> {
     }
 
     /// `around`; where no piece holds `[from, to)`, the subject's fence flag is set (`fenced`,
-    /// `TracebackCtx::x_fenced`), so that the subject is traced again whole.
+    /// `TracebackCtx::x_fenced`), so that the subject is traced again
+    /// (`database::traceback_listed`).
     pub(super) fn around_or_mark(
         &self,
         from: usize,
@@ -419,7 +442,7 @@ impl<'a> TracedLetters<'a> {
 /// given: the subject range of `AdjustSubjectRange` (`adjust_subject_range`) for a start anywhere in
 /// the HSP or at its gapped start, with the few letters around the start that
 /// `blast_get_start_for_gapped_alignment_nucl` reads. Were a range outside them asked for, no piece
-/// would hold it, and the subject would be traced again whole (`TracedLetters::around_or_mark`).
+/// would hold it, and the subject would be traced again (`TracedLetters::around_or_mark`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4163-4191
 pub(super) fn traceback_windows(

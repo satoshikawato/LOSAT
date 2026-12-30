@@ -23,6 +23,7 @@ use super::{
     BlastnTiming, ContextKarlin, IndexMethod, QueryContext, TreeHsp,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
+use crate::algorithm::blastn::alignment::x_fence;
 
 /// The values of one subject's search that its traceback reads: these two steps, the traceback
 /// loop (`traceback_list`), the traceback of one HSP (`traceback_hsp`) and the subject's side
@@ -78,7 +79,7 @@ pub(super) struct TracebackCtx<'a> {
 impl<'a> TracebackCtx<'a> {
     /// The subject's letters `[from, to)` with the letters around them that are held, and the offset
     /// of the first (`TracedLetters::around`). `None` where the pieces decoded do not hold them
-    /// all: the subject is then marked as at a fence (`x_fenced`), and traced again whole.
+    /// all: the subject is then marked as at a fence (`x_fenced`), and traced again.
     pub(super) fn subject_around(&self, from: usize, to: usize) -> Option<(&'a [u8], usize)> {
         self.s_seq_blastna.around_or_mark(from, to, self.x_fenced)
     }
@@ -184,6 +185,8 @@ pub(super) fn traceback_post_purge(
         } else {
             None
         };
+        let x_fenced = ctx.s_seq_blastna.extension_fenced(ctx.x_fenced);
+        let x_mark = x_fence::x_fence_mark(x_fenced);
         let delete = reevaluate_hsp_with_ambiguities_gapped(
             hit,
             query,
@@ -195,6 +198,7 @@ pub(super) fn traceback_post_purge(
             cutoff,
             score_matrix,
         );
+        x_fence::x_fence_note(x_fenced, x_mark);
         if let (Some(timing), Some(reeval_start)) = (timing_ref, reeval_start) {
             BlastnTiming::record_duration(&timing.reevaluate_ambiguities_ns, reeval_start);
         }

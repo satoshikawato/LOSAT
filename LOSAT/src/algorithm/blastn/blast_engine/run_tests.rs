@@ -3424,14 +3424,14 @@ fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4163-4191
 /// Letters asked for outside the pieces are not given and set the fence flag, with which the
-/// subject is traced again whole (`TracedLetters::around_or_mark`).
+/// subject is traced again (`TracedLetters::around_or_mark`).
 #[test]
 fn a_range_that_no_piece_holds_marks_the_subject() {
     use super::traceback_subject::TracedLetters;
     use std::sync::atomic::{AtomicBool, Ordering};
     let pieces = crate::seqdb::BasePieces::new(vec![(10, 20), (30, 40)], 40);
     let buffer = [1u8; 20];
-    let letters = TracedLetters::in_pieces(40, &buffer, &pieces);
+    let letters = TracedLetters::in_pieces(40, &buffer, &pieces, false);
     for (from, to, held) in [
         (10, 20, true),
         (40, 40, true),

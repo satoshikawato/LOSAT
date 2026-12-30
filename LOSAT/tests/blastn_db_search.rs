@@ -426,6 +426,72 @@ fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Random bases, the same at every run for the same `state`.
+fn random_bases(state: &mut u64, count: usize) -> String {
+    (0..count)
+        .map(|_| {
+            *state ^= *state << 13;
+            *state ^= *state >> 7;
+            *state ^= *state << 17;
+            char::from(b"ACGT"[(*state >> 33) as usize % 4])
+        })
+        .collect()
+}
+
+/// Searches a database of the one sequence `record` with `query` (FASTA) in `dir`: the report of the
+/// whole decode, which the decode in ranges of `pad` bases around the HSPs has to give too, and the
+/// numbers of its LOSAT_X_BNTBRANGELOG line by name.
+fn ranged_as_whole(
+    dir: &std::path::Path,
+    record: &str,
+    query: &str,
+    pad: &str,
+    args: &[&str],
+) -> (String, impl Fn(&str) -> usize) {
+    let (set, db, query_file) = (dir.join("set.fna"), dir.join("set"), dir.join("query.fna"));
+    std::fs::write(&set, format!(">s\n{record}\n")).unwrap();
+    std::fs::write(&query_file, query).unwrap();
+    let output = losat()
+        .args(["makeblastdb", "-dbtype", "nucl", "-in"])
+        .arg(&set)
+        .arg("-out")
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let search = |vars: &[(&str, &str)]| {
+        let output = losat()
+            .envs(vars.iter().copied())
+            .args(["blastn", "-dust", "no", "-outfmt", "6 std btop"])
+            .args(args)
+            .arg("-query")
+            .arg(&query_file)
+            .arg("-db")
+            .arg(&db)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?} {vars:?}: {output:?}");
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let (whole, _) = search(&[("LOSAT_X_BNTBRANGE", "0")]);
+    let (ranged, log) = search(&[
+        ("LOSAT_X_BNTBRANGEMIN", "0"),
+        ("LOSAT_X_BNTBRANGEPAD", pad),
+        ("LOSAT_X_BNTBRANGELOG", "1"),
+    ]);
+    assert_eq!(ranged, whole, "{args:?}: {log}");
+    let count = move |name: &str| -> usize {
+        log.split([',', '\n'])
+            .find_map(|part| part.trim().strip_prefix(name))
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no {name} in {log}"))
+    };
+    (whole, count)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1651-1688
 /// A sequence whose alignments run out of the decoded ranges (`LOSAT_X_BNTBRANGEPAD=16`) is traced
 /// again on the letters that its traceback can be given, not on the whole sequence, and is
@@ -433,18 +499,7 @@ fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
 #[test]
 fn a_second_traceback_holds_the_windows_and_not_the_sequence() {
     let dir = temp_dir("again");
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let mut letters = |count: usize| -> String {
-        (0..count)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                char::from(b"ACGT"[(state >> 33) as usize % 4])
-            })
-            .collect()
-    };
-    let record = letters(400_000);
+    let record = random_bases(&mut 0x9E37_79B9_7F4A_7C15u64, 400_000);
     // Two hits far apart: exact cores with a mismatch every 12 letters on both sides, which the
     // preliminary extension leaves early or late, and one gap.
     let worn = |from: usize, to: usize| -> String {
@@ -466,68 +521,55 @@ fn a_second_traceback_holds_the_windows_and_not_the_sequence() {
             worn(at + 120, at + 520)
         )
     };
-    let set = dir.join("set.fna");
-    std::fs::write(&set, format!(">s\n{record}\n")).unwrap();
-    let query = dir.join("query.fna");
-    std::fs::write(
-        &query,
-        format!(">a\n{}\n>b\n{}\n", hit(100_000), hit(300_000)),
-    )
-    .unwrap();
-    let db = dir.join("set");
-    let output = losat()
-        .args(["makeblastdb", "-dbtype", "nucl", "-in"])
-        .arg(&set)
-        .arg("-out")
-        .arg(&db)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    let query = format!(">a\n{}\n>b\n{}\n", hit(100_000), hit(300_000));
     let mut again = 0;
     for task in ["blastn", "blastn-short", "dc-megablast", "megablast"] {
-        let search = |vars: &[(&str, &str)]| {
-            let output = losat()
-                .envs(vars.iter().copied())
-                .args([
-                    "blastn",
-                    "-task",
-                    task,
-                    "-dust",
-                    "no",
-                    "-outfmt",
-                    "6 std btop",
-                ])
-                .arg("-query")
-                .arg(&query)
-                .arg("-db")
-                .arg(&db)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{task} {vars:?}: {output:?}");
-            (
-                String::from_utf8(output.stdout).unwrap(),
-                String::from_utf8(output.stderr).unwrap(),
-            )
-        };
-        let (whole, _) = search(&[("LOSAT_X_BNTBRANGE", "0")]);
+        let (whole, count) = ranged_as_whole(&dir, &record, &query, "16", &["-task", task]);
         assert!(whole.lines().count() >= 2, "{task}: {whole}");
-        let (ranged, log) = search(&[
-            ("LOSAT_X_BNTBRANGEMIN", "0"),
-            ("LOSAT_X_BNTBRANGEPAD", "16"),
-            ("LOSAT_X_BNTBRANGELOG", "1"),
-        ]);
-        assert_eq!(ranged, whole, "{task}");
-        let count = |name: &str| -> usize {
-            log.split([',', '\n'])
-                .find_map(|part| part.trim().rsplit_once(name))
-                .and_then(|(_, value)| value.trim().parse().ok())
-                .unwrap_or_else(|| panic!("{task}: no {name} in {log}"))
-        };
-        assert_eq!(count("traced again whole "), 0, "{task}: {log}");
-        assert!(count("held ") < 100_000, "{task}: {log}");
-        again += log.contains(" traced again 1,") as usize;
+        assert_eq!(count("traced again whole"), 0, "{task}");
+        assert!(count("held") < 100_000, "{task}");
+        again += count("traced again ");
     }
     assert!(again > 0, "no task met a fence");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-638
+/// A megablast alignment with 3,300 letters of gaps ends where `AdjustSubjectRange` ends its range,
+/// and the re-evaluation's extension over identical letters goes on for more letters than the
+/// preliminary HSP is long, past the letters that the second traceback decodes: the sequence is then
+/// traced on its whole decode, and the alignment reaches the query's end.
+#[test]
+fn an_extension_past_the_windows_is_made_on_the_whole_sequence() {
+    let dir = temp_dir("past");
+    let state = &mut 0x2545_F491_4F6C_DD1Du64;
+    let head = random_bases(state, 60);
+    let blocks: Vec<String> = (0..220).map(|_| random_bases(state, 100)).collect();
+    let tail = random_bases(state, 2_000);
+    let mut record = random_bases(state, 100_000) + &head;
+    for block in &blocks {
+        record += block;
+        record += &random_bases(state, 15);
+    }
+    record += &tail;
+    record += &random_bases(state, 100_000);
+    // In lower case the letters seed nothing (`-lcase_masking`), so one short HSP is kept.
+    let query = format!(
+        ">q\n{head}{}{}\n",
+        blocks.concat().to_lowercase(),
+        tail.to_lowercase()
+    );
+    let args = ["-task", "megablast", "-lcase_masking"];
+    let (whole, count) = ranged_as_whole(&dir, &record, &query, "1024", &args);
+    let ends: Vec<&str> = whole
+        .lines()
+        .filter_map(|row| row.split('\t').nth(7))
+        .collect();
+    assert_eq!(ends, ["24060"], "{whole}");
+    assert_eq!(
+        (count("traced again "), count("traced again whole")),
+        (1, 1)
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

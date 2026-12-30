@@ -53,7 +53,7 @@ fn a_profile_score_outside_the_extensions_range_is_refused() {
     for (score, text) in [
         (i32::MIN / 16 - 1, "with a score of -134217729 (below"),
         (i32::MIN, "with a score of -2147483648 (below"),
-        (i32::MAX / 2, "whose profile 0 can score 10737"),
+        (i32::MAX / 2, "whose profile 0 can score 1073921537 (above"),
     ] {
         let error = error(score).unwrap_err();
         assert!(error.contains(text), "{error}");

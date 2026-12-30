@@ -17,6 +17,7 @@ import {
   filterQuery,
   flagGiven,
   hitLimits,
+  hitLimitsOverStrategy,
   NO_FILTERS,
   orientation,
   queryRound,
@@ -33,7 +34,7 @@ import {
   type SubjectSortKey,
   type ViewFilters,
 } from '../domain/result-index';
-import { isTerminal, runInputRecord, runInputRecords } from '../domain/run';
+import { isTerminal, runInputRecord, runInputRecords, searchedProgram } from '../domain/run';
 import { subjectValues, type SubjectTable, type SubjectValues } from '../domain/subject-values';
 import { toolTakesValue } from '../domain/tools';
 import type { RunStore, ToolRunStore } from '../ports/data';
@@ -417,9 +418,11 @@ export class ResultsBrowser {
       if (token !== this.loadToken) return;
       const messages = run.record.messages;
       if (messages === undefined) throw new Error('the record of the run does not say where its messages went');
-      const program = programById(run.snapshot.program);
+      const searched = searchedProgram(run) ?? run.snapshot.program;
+      const program = programById(searched);
       const kinds = { query: program.query, subject: program.subject };
-      const limits = hitLimits(run.snapshot.argv, description.parameters, run.snapshot.task);
+      const { argv, task, strategy } = run.snapshot;
+      const limits = strategy === undefined ? hitLimits(argv, description.parameters, task) : hitLimitsOverStrategy(argv);
       const loaded: LoadedRun = {
         run,
         index: buildResultIndex(table),
@@ -630,7 +633,8 @@ export class ResultsBrowser {
     const run: HitRun = {
       runId: snapshot.runId,
       number: snapshot.number,
-      program: snapshot.program,
+      // The frames and the letters are of the program that searched, which a search strategy file can name.
+      program: searchedProgram(loaded.run) ?? snapshot.program,
       ...(snapshot.database === undefined ? {} : { database: true }),
       ...(snapshot.queryFile === undefined ? {} : { queryFile: snapshot.queryFile.flag }),
     };
@@ -1198,7 +1202,7 @@ export class ResultsBrowser {
     const { table } = loaded.index;
     // Frames belong to the translated roles only (docs/web/results_columns.md "Frames": TBLASTN
     // and TBLASTX): the engine's BLASTP records carry frame 1 for both sequences.
-    const { program } = loaded.run.snapshot;
+    const program = searchedProgram(loaded.run);
     const queryFrame = translates(program, loaded.kinds.query) ? frame(table.queryFrame, row) : undefined;
     const subjectFrame = translates(program, loaded.kinds.subject) ? frame(table.subjectFrame, row) : undefined;
     return {

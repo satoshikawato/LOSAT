@@ -607,11 +607,13 @@ describe('approvedDifference', () => {
     expect(approvedDifference('tblastn', ['tblastn', '-db', 'nt', '-db_gencode', '4'])).toBeUndefined();
     expect(approvedDifference('tblastn', ['tblastn', '-db=nt', '-db_gencode=4'])).toBeUndefined();
     expect(approvedDifference('blastn', ['blastn', '-subject', 's.fa', '-db_gencode', '4'])).toBeUndefined();
+    // The search takes the genetic code of the search strategy file, not the option's.
+    expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode', '4', '-import_search_strategy', 'saved.asn'])).toBeUndefined();
   });
 
   // docs/evidence/tlosan_stage_a: `tblastn -db_gencode 32` ends with an argument error in NCBI BLAST+, with -subject and with -db.
   it('says that NCBI BLAST+ refuses the genetic code 32 of TBLASTN, with a database too', () => {
-    for (const words of [['-subject', 's.fa', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode= 32']]) {
+    for (const words of [['-subject', 's.fa', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode= 32'], ['-subject', 's.fa', '-db_gencode', '32', '-import_search_strategy', 's.asn']]) {
       expect(refusedByNcbi('tblastn', ['tblastn', ...words])).toBe(true);
       expect(approvedDifference('tblastn', ['tblastn', ...words])).toBe(
         'Approved exception (PD-TLOSAN-LOCAL-GENCODE-32): LOSAT accepts -db_gencode 32 in TBLASTN. NCBI BLAST+ refuses this genetic code, so it has no command for this search.',
@@ -885,6 +887,47 @@ const S2_RANK = { runId: 'r1', qIdx: 0, round: 0, rank: 3 } as const;
 const subjectOf = (results: ResultsBrowser, sIdx: number) => results.state.get().subjects.find((subject) => subject.sIdx === sIdx)!;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// The results of a run with a search strategy file are of the program that its report names (`searchedProgram`).
+describe('a run with a search strategy file', () => {
+  const strategy = { name: 's.asn', fileName: 'my.ss', size: 1, sha256: '0' };
+  const loaded = async (options: Parameters<typeof setup>[0]) => {
+    const { results } = setup(options);
+    await results.open('r1');
+    return results.state.get().loaded!;
+  };
+  it('has the kinds of the program that searched, and of the limits only those that the command puts in place of the file\'s', async () => {
+    const argv = ['blastx', '-query', 'q.fa', '-subject', 's.fa', '-max_target_seqs', '5'];
+    const plain = await loaded({ argv, snapshot: { program: 'blastx' } });
+    expect(plain.kinds).toEqual({ query: 'nucleotide', subject: 'protein' });
+    expect(plain.limits).toEqual({ maxTargetSeqs: 5 });
+    const other = await loaded({ argv, snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } });
+    expect(other.kinds).toEqual({ query: 'nucleotide', subject: 'nucleotide' });
+    expect(other.limits).toEqual({ maxTargetSeqs: 5 });
+    const limitsOf = async (...words: string[]) =>
+      (await loaded({ argv: [...argv.slice(0, 5), ...words], snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } })).limits;
+    expect(await limitsOf('-max_hsps', '1')).toEqual({});
+    expect(await limitsOf('-sorthits', '3')).toEqual({ sorted: true });
+    expect(await limitsOf('-num_alignments', '3')).toMatchObject({ maxTargetSeqs: 3, subjectFlag: '-num_alignments', outfmt0: { alignments: 3 } });
+    // The FASTA files and the frames of an HSP are of the program that searched too.
+    const specs = SPECS.map((spec) => ({ ...spec, frames: [1, 2] as const }));
+    const { results } = setup({ argv, specs, snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } });
+    await results.open('r1');
+    expect(results.hitSources(results.hspIdsOfSubjects([1]))[0]!.run.program).toBe('tblastx');
+    // A TBLASTX hit has a frame on both sides; one of the command's program, BLASTX, on the query's only.
+    expect(results.state.get().hsps[0]).toMatchObject({ queryFrame: 1, subjectFrame: 2 });
+    const own = setup({ argv, specs, snapshot: { program: 'blastx' } }).results;
+    await own.open('r1');
+    expect(own.state.get().hsps[0]).toHaveProperty('queryFrame');
+    expect(own.state.get().hsps[0]).not.toHaveProperty('subjectFrame');
+    // BLASTN, the command's program here, has no frames.
+    const inBlastn = setup({ specs, snapshot: { strategy }, record: { program: 'tblastx' } }).results;
+    await inBlastn.open('r1');
+    expect(inBlastn.state.get().hsps[0]).toMatchObject({ queryFrame: 1, subjectFrame: 2 });
+    // The report named no program: the command's stands.
+    expect((await loaded({ argv, snapshot: { program: 'blastx', strategy } })).kinds).toEqual({ query: 'nucleotide', subject: 'protein' });
+  });
+});
 
 // WUX-3 design §5.3 (review r6 L-r6-1): the one rule of whether a run's archive can be read, and from which output.
 describe('archiveOf', () => {
@@ -2825,7 +2868,7 @@ describe('ResultsBrowser', () => {
 
 /** A file of NCBI's "Download" written for one subject (ui/fasta-files.ts). */
 const SAVED: SequencesSummary = { output: 'sequences', fileName: 'run-1.sequences.fa', role: 'subject', hsps: 2, sequences: 1, bytes: 520, notWritten: [], clipped: [], notes: [] };
-const LOCAL_DATABASE: DatabaseSnapshot = { name: 'nt_small', kind: 'nucleotide', fileCount: 8, totalBytes: 4096, taxdb: false, sqlite: false };
+const LOCAL_DATABASE: DatabaseSnapshot = { name: 'nt_small', kind: 'nucleotide', fileCount: 8, totalBytes: 4096, files: [], taxdb: false, sqlite: false };
 
 /** The FASTA files of the page as SubjectTable and AlignmentsView are given them: none written now, and `asked` the last one asked. */
 function pageFiles(asked?: AskedFile): FastaFiles {

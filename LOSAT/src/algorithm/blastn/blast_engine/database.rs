@@ -2460,6 +2460,10 @@ where
         if reach.is_some() {
             return overrun();
         }
+        // After a stop the sequence is not decoded whole for a traceback that ends at its look.
+        if pool.stop().asked() {
+            return Ok(None);
+        }
         let blastna =
             x_blastna_whole(&stored, length, &runs, masks.as_deref()).map_err(fetch_error)?;
         let subject = x_listed_subject(length, &blastna, None);

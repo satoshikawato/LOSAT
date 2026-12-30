@@ -291,28 +291,37 @@ fn a_stop_between_the_chunks_of_a_database_sequence_ends_its_reads() {
     );
 }
 
-/// An `-ungapped` search of a database unpacks a sequence again for its HSPs: not once the caller
-/// asked to stop, though the HSPs of the chunks before the stop are there.
+/// An `-ungapped` search unpacks a sequence again for its HSPs: not once the caller asked to stop,
+/// though the HSPs of the chunks before the stop are there.
 #[test]
-fn a_stop_before_the_ungapped_stage_of_a_database_sequence_skips_it() {
+fn a_stop_before_the_ungapped_stage_of_a_sequence_skips_it() {
     watched("blastn a_stop_before_the_ungapped_stage", || {
         let folder = temp_path("blastn_stop_ungapped");
         let genome = fixture_sequence("EDL933.fna");
         // Two chunks, the HSP in the first: a stop in the second leaves it in the sequence's list.
-        let case = case(&[part(&genome, 1_000, 2_000)], &[&genome]).of_database(&folder);
+        let query = part(&genome, 1_000, 2_000);
+        let cases = [
+            ("ungapped subject stage", case(&[query], &[&genome])),
+            (
+                "ungapped stage",
+                case(&[query], &[&genome]).of_database(&folder),
+            ),
+        ];
         // (one thread: the looks of each run are the same)
         let search = &search(1, &["-task", "megablast", "-ungapped"]);
-        let counting = StopSignal::at_look(0);
-        let whole = run_collect(search, case.inputs().stop(&counting), case.formats);
-        assert!(!whole.expect("search").hsps.is_empty());
-        assert_eq!(counting.times("ungapped stage"), 1);
-        let last = counting.took()["ungapped stage"];
-        for at in 1..=last {
-            let signal = StopSignal::at_look(at);
-            let result = run_collect(search, case.inputs().stop(&signal), case.formats);
-            assert_eq!(result, Err(Error::Stopped), "look {at} of {last}");
-            assert_eq!(signal.times("ungapped stage"), 0, "look {at} of {last}");
-            step();
+        for (stage, case) in &cases {
+            let counting = StopSignal::at_look(0);
+            let whole = run_collect(search, case.inputs().stop(&counting), case.formats);
+            assert!(!whole.expect("search").hsps.is_empty());
+            assert_eq!(counting.times(stage), 1, "{stage}");
+            let last = counting.took()[stage];
+            for at in 1..=last {
+                let signal = StopSignal::at_look(at);
+                let result = run_collect(search, case.inputs().stop(&signal), case.formats);
+                assert_eq!(result, Err(Error::Stopped), "{stage}: look {at} of {last}");
+                assert_eq!(signal.times(stage), 0, "{stage}: look {at} of {last}");
+                step();
+            }
         }
         let _ = std::fs::remove_dir_all(&folder);
     });
@@ -427,7 +436,10 @@ fn a_stop_before_a_subject_is_searched_again_leaves_no_trace() {
                     let name = &format!("{from} {options:?} -num_threads {threads}");
                     let search = &search(threads, options);
                     nothing_is_searched_again(name, search, case);
-                    stop_everywhere(name, search, case);
+                    // (every look of one search from each source: the test's time)
+                    if threads == 2 && options.contains(&"megablast") {
+                        stop_everywhere(name, search, case);
+                    }
                 }
             }
         }

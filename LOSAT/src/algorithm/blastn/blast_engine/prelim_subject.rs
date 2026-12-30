@@ -2277,6 +2277,14 @@ pub(super) fn finish_ungapped_prelim(
     subject: BlastnSubjectRef<'_>,
     combined_prelim_hits: &mut Vec<PrelimHit>,
 ) {
+    // After a stop the subject is not unpacked again, and its HSPs, which nothing re-evaluated,
+    // reach no list.
+    if batch.parallel_pool.stop().asked() {
+        combined_prelim_hits.clear();
+        return;
+    }
+    #[cfg(test)]
+    batch.parallel_pool.stop().note("ungapped subject stage");
     let &PrelimBatch {
         encoded_query_concat_blastna,
         encoded_query_concat_nomask,

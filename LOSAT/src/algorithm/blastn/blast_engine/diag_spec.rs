@@ -1051,7 +1051,9 @@ impl HandedOver {
     /// is (one without letters or left out by the database index, or one shorter than a word that is
     /// not searched) or comes with a later record of its block (`Searched::start`), at the latest
     /// under the block's last ordinal. Not called for
-    /// `HandOver::Later`, for a sequence that could not be read again, nor for any after it.
+    /// `HandOver::Later`, for a sequence that could not be read again, nor for any after it. After a
+    /// stop also for a sequence that was not searched again, with the lengths before it: a worker that
+    /// takes them over meets a look before it searches anything again.
     pub(super) fn done(&self, ordinal: usize) {
         self.next.store(ordinal + 1, Ordering::Release);
     }

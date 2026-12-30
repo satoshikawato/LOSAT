@@ -12,7 +12,7 @@ dependency that LOSAT gets or changes is changed here too, and in the lock file.
 | `seqdb_lookup` | string, GI and PIG ISAM files, LMDB, taxid and OID files (version 5) |
 | `seqdb_tax` | `taxdb.bti`, `taxdb.btd`, `taxonomy4blast.sqlite3` |
 | `seqdb_lists` | GI, TI, IPG, taxid and Seq-id lists, text and binary |
-| `seqdb_rps` | profile databases: `.aux`, `.loo`, `.rps`, `.freq`, `.wcounts`, `.obsr` with the volume's index, then a small rpsblast search where they read otherwise than intact |
+| `seqdb_rps` | profile databases: `.aux`, `.loo`, `.rps`, `.freq`, `.wcounts`, `.obsr` with the volume's index and letters, then a small rpsblast search where they read otherwise than intact and no profile can score more than half of `INT4_MAX` (the overflow checks would report what the product refuses after the extension) |
 | `seqdb_gi_mask` | GI masks: `.gni`, `.gno`, `.gnd`, the GI index `.nog` or `.pog` of a volume, and the alias file that names the masks |
 | `dbindex` | MegaBLAST indexes: `.NN.idx` and `.shd`, their loading by blastn and the search of a small query |
 | `asn_document` | ASN.1 text, ASN.1 binary and NCBI XML, as values: the types of the files that the next five targets read, but for search strategies and BLAST XML, and two types that such files hold (`Seq-annot`, `Bioseq`) |
@@ -61,12 +61,19 @@ reported hang alone (`./fuzz.sh one`) before looking for its cause. The files of
 `/dev/shm/losat-fuzz-<process>`; the next start removes those of ended processes. `corpus/`,
 `artifacts/` and `target/` are not committed.
 
+With `LOSAT_FUZZ_COUNT=<file>` in the environment `seqdb_rps` adds a line to the file for each input: the
+fixture, then `not-opened`, `intact` (read as the intact files, no search), `high-scores` (no search),
+`refused` (the search ended with an error) or `reported`. `sort <file> | uniq -c` tells how many inputs
+reached the search in each.
+
 ## A finding
 
 1. Minimise it: `./fuzz.sh tmin seqdb_volume artifacts/seqdb_volume/crash-... <output>`.
 2. Write the files it stands for: `./fuzz.sh unpack seqdb_volume <input> <dir>`, and run the
    release binary and NCBI BLAST+ 2.17.0 on them. It prints the path to open: a database, except for
-   `lmdb_p5` (lookup files alone), `taxdb` and the SQLite files. For the targets of one file it writes
+   `lmdb_p5` (lookup files alone), `taxdb` and the SQLite files. For `seqdb_rps` it prints the
+   search and writes its query; for `dbindex` it writes the database too, whose search of a query of your
+   own reads the index. For the targets of one file it writes
    `<dir>/file`; for `asn_pssm`, `asn_archive`, `asn_strategy` and `asn_seq_entry` it prints the command
    that reads it (what follows a `#` is the variant for other files), for the others what the file is.
 3. Fix the cause in the reader, and add the damaged file to the damaged-input tests of that reader

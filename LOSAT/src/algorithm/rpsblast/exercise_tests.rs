@@ -19,6 +19,21 @@ pub(crate) struct SmallSearch {
 }
 
 impl SmallSearch {
+    /// The query's file in the directory of the database.
+    pub(crate) const QUERY: &str = "query.faa";
+
+    /// The search's program and options, without those of its report's file.
+    pub(crate) fn command(dir: &Path, stem: &str, freq: bool) -> Vec<String> {
+        let query = dir.join(Self::QUERY).display().to_string();
+        let db = dir.join(stem).display().to_string();
+        let cbs = if freq { "1" } else { "0" };
+        ["rpsblast", "-query", &query, "-db", &db, "-outfmt", "6"]
+            .iter()
+            .chain(&["-evalue", "1000", "-comp_based_stats", cbs])
+            .map(|word| word.to_string())
+            .collect()
+    }
+
     /// The search of the database `stem` in `dir` with the first 30 letters of its first consensus
     /// sequence, which has hits; the query and the report are files of `dir`. `freq`: with
     /// composition-based statistics, which read the `.freq` file.
@@ -29,27 +44,16 @@ impl SmallSearch {
             .expect("the intact database reads");
         let letters = consensus.protein(0).iter().take(30);
         let letters: Vec<u8> = letters.map(|&code| LETTERS[usize::from(code)]).collect();
-        let query = dir.join("query.faa");
-        std::fs::write(&query, [b">q\n", &letters[..], b"\n"].concat()).unwrap();
+        std::fs::write(
+            dir.join(Self::QUERY),
+            [b">q\n", &letters[..], b"\n"].concat(),
+        )
+        .unwrap();
         let out = dir.join("report.txt");
-        let argv = [
-            "losat",
-            "rpsblast",
-            "-query",
-            query.to_str().unwrap(),
-            "-db",
-            db.to_str().unwrap(),
-            "-out",
-            out.to_str().unwrap(),
-            "-outfmt",
-            "6",
-            "-evalue",
-            "1000",
-            "-num_threads",
-            "1",
-            "-comp_based_stats",
-            if freq { "1" } else { "0" },
-        ];
+        let mut argv = vec!["losat".to_string()];
+        argv.extend(Self::command(dir, stem, freq));
+        argv.extend(["-num_threads", "1", "-out"].map(String::from));
+        argv.push(out.display().to_string());
         let search = match crate::cli::try_parse_from(argv) {
             Ok(Cli {
                 command: Commands::Rpsblast(args),

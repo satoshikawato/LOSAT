@@ -690,6 +690,11 @@ impl SeedBound {
         rejected
     }
 
+    /// No NCBI counterpart: whether the bound counts its seeds (LOSAT_X_STATS).
+    pub(crate) fn counts_seeds(&self) -> bool {
+        self.count
+    }
+
     /// No NCBI counterpart: counts a seed of LOSAT_X_BNFLANKS under LOSAT_X_STATS.
     pub(crate) fn note(&self, fate: SeedFate) {
         if self.count {

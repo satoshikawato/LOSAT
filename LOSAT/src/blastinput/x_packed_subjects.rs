@@ -88,7 +88,7 @@ pub(crate) fn x_read_packed_subjects<R: std::io::Read>(
 
 /// A record and its store (`None` when a byte has no ncbi4na code; the record keeps its letters
 /// then, and drops them otherwise).
-fn x_packed(
+pub(super) fn x_packed(
     mut record: crate::blastinput::fasta_reader::FastaRecord,
 ) -> (
     crate::blastinput::fasta_reader::FastaRecord,

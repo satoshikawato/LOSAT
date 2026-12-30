@@ -20,9 +20,9 @@ use super::held::HeldDatabases;
 use super::id::Id;
 use super::input::{is_protein, report_id, Inputs, ReadOptions, Role};
 use super::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
+    run_local_blastp, run_local_blastx, run_local_database_blastn, run_local_database_blastp,
+    run_local_database_blastx, run_local_database_tblastn, run_local_database_tblastx,
+    run_local_letters_blastn, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
     FoundSubject, HspIndex, OutFile, OutputSink, PhiOccurrence, PostsFirst, ReportOutputs,
     ReportedSubject,
 };
@@ -33,6 +33,7 @@ use super::start::{CallStart, RunLog, RunSink};
 use super::view::SubjectRow;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::blastinput::packed_records::PackedSide;
 use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval, SequenceRange,
 };
@@ -543,16 +544,14 @@ impl FormatObserver for RangeRecorder {
 /// records give the index in the inputs. `None` without `-query_loc` (every query is searched).
 pub(super) fn searched_queries(
     range: Option<SequenceRange>,
-    records: &[FastaRecord],
+    inputs: Inputs<'_>,
 ) -> Option<Vec<usize>> {
     let range = range?;
     Some(
-        records
-            .iter()
+        inputs
+            .lengths(Role::Query)
             .enumerate()
-            .filter(|(_, record)| {
-                record_interval(&range, record.seq().len()) != RecordInterval::PastEnd
-            })
+            .filter(|&(_, length)| record_interval(&range, length) != RecordInterval::PastEnd)
             .map(|(index, _)| index)
             .collect(),
     )
@@ -931,10 +930,12 @@ pub(super) fn run_end(result: anyhow::Result<()>) -> anyhow::Result<RunEnd> {
 /// (`web_adapter::run_database`) to the program's `run_local_database`. `settings` are the
 /// application settings of the run's start, which find the database, and `databases` the databases
 /// that the run's searches share (`api::held`): the first search opens them, each later one reads
-/// them.
+/// them. `packed` holds the letters of packed records, which BLASTN alone searches (the others'
+/// calls refuse them, `packed::check_call`).
 pub(crate) fn search_database(
     command: Commands,
     query: &[FastaRecord],
+    packed: Option<PackedSide<'_>>,
     end: &super::QueryEnd,
     settings: ApplicationSettings,
     databases: &mut HeldDatabases,
@@ -948,7 +949,8 @@ pub(crate) fn search_database(
             run_local_database_tblastn(args, query, end, settings, &mut databases.tblastn, outputs)
         }
         Commands::Blastn(args) => {
-            run_local_database_blastn(args, query, end, settings, &mut databases.blastn, outputs)
+            let held = &mut databases.blastn;
+            run_local_database_blastn(args, query, packed, end, settings, held, outputs)
         }
         Commands::Tblastx(args) => {
             run_local_database_tblastx(args, query, end, settings, &mut databases.tblastx, outputs)
@@ -986,7 +988,9 @@ fn run_local_entry(
     super::input::set_id_scope(&mut command, inputs.id_scope);
     if inputs.database {
         let settings = start.settings();
-        return search_database(command, query, end, settings, start.databases(), outputs);
+        let packed = inputs.packed.and_then(|packed| packed.query);
+        let databases = start.databases();
+        return search_database(command, query, packed, end, settings, databases, outputs);
     }
     // The file of a `-matrix` that NCBI's tables do not have, looked up with the call's settings
     // where each program's search looks it up, as on the command line (`start::
@@ -1021,7 +1025,7 @@ fn run_local_entry(
                 let settings = start.settings();
                 args.resolve_repeat_filter(&settings);
             }
-            run_local_blastn(args, query, end, subject, outputs)
+            run_local_letters_blastn(args, query, end, subject, inputs.packed, outputs)
         }
         Commands::Tblastx(args) => run_local_tblastx(args, query, end, subject, outputs),
         Commands::Blastx(args) => run_local_blastx(args, query, end, subject, outputs),
@@ -1529,6 +1533,7 @@ pub fn run(
     reports: &mut [(&str, &mut (dyn Write + Send))],
     diagnostics: &mut (dyn Write + Send),
 ) -> Result<(), Error> {
+    super::packed::check_call(search, inputs)?;
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
     let mut start = CallStart::new(search, inputs, &formats, &mut *diagnostics)?;
     if start.dry_run() {
@@ -1771,6 +1776,7 @@ pub fn run_to_file(
             "run_to_file writes a file: `run` gives a report to a writer".into(),
         ));
     }
+    super::packed::check_call(search, inputs)?;
     let search = &search.writing_to(path);
     let mut start = CallStart::new(search, inputs, &[outfmt], &mut *diagnostics)?;
     // The command line's dry run does not make the `-out` file (line RG item E1b).
@@ -1858,7 +1864,7 @@ fn collect_one(
     (joined, calls): (&[usize], Option<&SpanCalls>),
 ) -> Result<(Searched, anyhow::Result<()>), Error> {
     let query_range = query_range_of(&command);
-    let ordinals = searched_queries(query_range, inputs.query);
+    let ordinals = searched_queries(query_range, inputs);
     let mut writers: Vec<CountingWriter> =
         positions.iter().map(|_| CountingWriter::new()).collect();
     let mut recorder = RangeRecorder::new(
@@ -2005,9 +2011,7 @@ pub(super) fn records(
             let reported = occurrence.map_or(hit.q_idx, |occurrence| occurrence.query);
             let q_idx = query_ordinal(ordinals, query_base + reported as usize);
             let s_idx = hit.s_idx as usize;
-            let length = |records: &[FastaRecord], index: usize| {
-                records.get(index).map_or(0, |record| record.seq().len())
-            };
+            let length = |role: Role, index: usize| inputs.length(role, index).unwrap_or(0);
             let rank = ranks.entry(q_idx).or_default();
             let this_rank = *rank;
             *rank += 1;
@@ -2022,7 +2026,7 @@ pub(super) fn records(
                     shared_id(&mut subject_ids, s_idx, || {
                         report_id(&inputs.subject[s_idx], Role::Subject, subject_protein)
                     }),
-                    length(inputs.subject, s_idx),
+                    length(Role::Subject, s_idx),
                 ),
             };
             let (subject_id, subject_length) = match found_subjects
@@ -2041,9 +2045,7 @@ pub(super) fn records(
                 rank: this_rank,
                 round: 1,
                 occurrence: occurrence.map(|occurrence| occurrence.number),
-                query_id: shared_id(&mut query_ids, q_idx, || {
-                    report_id(&inputs.query[q_idx], Role::Query, false)
-                }),
+                query_id: shared_id(&mut query_ids, q_idx, || inputs.query_report_id(q_idx)),
                 subject_id,
                 raw_score: hit.raw_score,
                 bit_score: hit.bit_score,
@@ -2065,7 +2067,7 @@ pub(super) fn records(
                 query_length: match (occurrence, query_range) {
                     (Some(occurrence), _) => occurrence.query_length,
                     (None, Some(range)) => range.length(),
-                    (None, None) => length(inputs.query, q_idx),
+                    (None, None) => length(Role::Query, q_idx),
                 },
                 subject_length,
                 length: counts.length,
@@ -2223,6 +2225,7 @@ fn collect(
     formats: &[&str],
     (diagnostics, groups, searched): (&mut Vec<u8>, &mut Vec<Vec<usize>>, &mut Vec<Searched>),
 ) -> Result<Outcome, Error> {
+    super::packed::check_call(search, inputs)?;
     let mut start = CallStart::new(search, inputs, formats, &mut *diagnostics)?;
     if start.dry_run() {
         start.take_log().end()?;

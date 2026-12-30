@@ -337,8 +337,8 @@ their variables mean
   more threads, several subjects); `BPDIAG` batches only with AVX2 and POPCNT, or with `BPCELL128` on wasm32 simd128 and with SSSE3, SSE4.1 and
   POPCNT (else the per-hit loop); `BPDEFER` acts only
   in `BPDIAG`'s AVX2 batch; `BPGAP` runs the
-  vector alignment only with AVX2, BMI1 and LZCNT, or with `BPGAP128` on wasm32 simd128 and with SSSE3 and
-  SSE4.1 (else the reference function); `BPGAP16` acts only
+  vector alignment only with AVX2, BMI1 and LZCNT, or with `BPGAP128` on wasm32 simd128, on aarch64
+  and with SSSE3 and SSE4.1 (else the reference function); `BPGAP16` acts only
   in `BPGAP`'s vector alignment, where its costs fit 16 bits; `BPGAP128` only where the AVX2 rows do not run
   (`=2`: in their place) and `BPGAP16` is on; `BPQBLOCK` takes the block path only for one output of outfmt 0, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15 or 16, or a
   `run_local` call with several outputs, the hit records or an observer, with more than one block, and blastp's search of all queries
@@ -399,6 +399,7 @@ export LOSAT_X_BNPVONCE=1
 export LOSAT_X_BNQGANY=1
 export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
+export LOSAT_X_BNREAD=1
 export LOSAT_X_BNSCANTILE=1
 export LOSAT_X_BNSEEDBOUND=1
 export LOSAT_X_BNSEEDLISTS=1
@@ -1650,9 +1651,9 @@ Rebuilding less:
   rule). Without it a database of a few MiB is a few blocks, and a round of the parallel stage has fewer tasks than
   threads: 28,036 16S rRNA genes (10.3 MB of `.nsq`) are 10 blocks, so 10 of 16 threads search, and their first 2,000
   (0.72 MB) are one block, so one thread searches. With it both are about 64 blocks at 16 threads; a database of at
-  least 4 x threads MiB keeps blocks of 1 MiB, and one thread is unchanged. The cut only moves where blocks end: a
-  sequence's result does not depend on what the worker's scratch searched before it (which the rounds of 1 MiB blocks
-  already rely on), and the round's results are merged in ordinal order. A search that fails (a damaged database)
+  least 4 x threads MiB keeps blocks of 1 MiB, and one thread is unchanged. The cut only moves where blocks end: the
+  merge in ordinal order makes each sequence's decisions those of the one-thread loop, whatever the worker's scratch
+  searched before it (`diag_spec.rs`; not with two hits where stored soft masks are out of order). A search that fails (a damaged database)
   returns the one-thread order's error: the blocks of 1 MiB are read again in order up to the first error, because a
   smaller block can meet another error first or name another byte range. Memory: a worker holds one block of at most
   the cut (or one longer sequence); more threads search at once, each with its scratch, as in the parallel `-subject`
@@ -1718,8 +1719,9 @@ Rebuilding less:
   genes at 16 threads: the round held 69 MiB of preliminary HSP lists, against 16 MiB for the lookup table, and the
   arenas kept the freed space to the end (103 MiB free in them at exit; probe of the live allocations by thread and
   region, v4-B session 10). The order of the merges is the one-thread order, every block is searched once, and a
-  thread keeps one scratch for the blocks it claims in increasing order (a sequence's result does not depend on what
-  the scratch searched before it, which the rounds' `map_init` already relies on); a failed search returns the first
+  thread keeps one scratch for the blocks it claims in increasing order (the hand-over makes each sequence's decisions
+  those of the one-thread loop, whatever the scratch searched before it: `diag_spec.rs`; not with two hits where
+  stored soft masks are out of order); a failed search returns the first
   error in ordinal order after merging the blocks before it, as a round does, and blocks not yet claimed are not
   searched. Memory measured on the workstation (node 0, untimed, v4-MEM's `mem_run.py`: VmHWM and RssAnon every 50 ms;
   both arms and NCBI 2.17.0 `-db` in the same run; every output equal to NCBI's `-num_threads 1` output; v4-B
@@ -1902,7 +1904,7 @@ Rebuilding less:
   stage below) the large per-subject buffers of BLASTN are
   kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
   (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
-  `x_blastna`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
+  `x_blastna` and `x_blastna_whole`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
   scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`; only with `LOSAT_X_BNSORTINPLACE=0`: by
   default the hits are sorted in place, with no scratch). Such a buffer gets a capacity above glibc's
   largest dynamic mmap threshold (32 MiB and one page) once it needs 1 MiB, so glibc maps it; its pages beyond its
@@ -1931,7 +1933,8 @@ Rebuilding less:
   instructions). A block of 1 MiB or more takes a buffer of `X_BYTES` and gives it back, so a worker keeps at most a
   buffer below 1 MiB, freed when its stage (or the window's segment, or the `map_init` run) ends. NCBI reads the
   sequences in place in the mapped volume (seqsrc_seqdb.cpp:375, seqdbvol.cpp:1817) and allocates each search
-  thread's structures once (blast_engine.c:1376-1378). With `=0` every block is a new buffer (`read_block`).
+  thread's structures once (blast_engine.c:1376-1378). With `=0` every block is a new buffer (`read_block`), but one
+  job's bytes of a long sequence (LOSAT_X_BNREAD) come from the pool at both values.
   Measured on the workstation (line NP C4-3, dev bc182b374, node 1, 11 rounds, dev / null / head rotated; every output
   equal to NCBI 2.17.0's): task-clock many40 megablast x0.991 (10/11 rounds faster), the mlst example x0.994 (10/11),
   syn `-task blastn` x0.998 (10/11); syn megablast, many40 `-db_hard_mask`, SILVA at 1 and 16 threads and the zebrafish
@@ -2037,10 +2040,16 @@ Rebuilding less:
   `=0`. No rule and no `LOSAT_X_REACH` side: it acts on every seed that
   `LOSAT_X_BNSEEDBOUND` asks, and has no effect with that at `0`. With `LOSAT_X_STATS` the line `[X_STATS] BNFLANKS
   batch=<seeds> context=<seeds> extended=<seeds>` at exit counts the seeds rejected by each step and those extended.
+  On the diagonal hash of a worker that searches database sequences or subjects without the one-thread table's history
+  (`diag_spec.rs`) a rejected seed inserts as a failed extension does, so the check in ordinal order sees the same hits
+  with the bound and without it. A sequence that this check scans a second time, or searches again, has its seeds in the
+  counts each time (LOSAT_TIMING's counts take them back); `[X_STATS] DIAGSPEC second_scans=<n> again=<n>`, printed when
+  there was one, counts these scans and the searches again, of every blastn search.
   Tests: lib tests in `x_ungap_count_tests.rs` (the batch's thresholds reject only what every context's do),
   `x_pair_seed_na_tests.rs` (the fold in both forms against the fold without a bound); `tests/blastn_seed_bound.rs`
-  (reports and counts against `=0`, with contexts of unequal cutoffs, subjects shorter than a word and its letters, and
-  sequences with cutoffs of their own).
+  (reports and counts against `=0`, with contexts of unequal cutoffs, subjects shorter than a word and its letters,
+  sequences with cutoffs of their own, and a database at 4 threads whose sequences are scanned a second time, against
+  one thread too).
 - `LOSAT_X_BNSORTINPLACE=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (feature/rg-x-c4, line RG-X item C4): on unless it is `0`) a subject chunk's initial hits are sorted by score in
   place, with no scratch (`blastn/blast_engine/run.rs` `x_sort_ungapped_hits`): the gapped search's list, the
@@ -2068,6 +2077,29 @@ Rebuilding less:
   0.99x; a pyani pair at 1 thread 0.95x, wall 0.99x, instructions 0.99x; Sakai against EDL933 `-subject` and the `r16`
   row within 0.2 % of dev in max RSS and instructions, wall 1.00x (n = 5; `=0` against dev spreads 0.7 % in RSS and
   0.4 % in instructions on these rows).
+- `LOSAT_X_BNREAD=1` (BLASTN `-db`, every task, memory; in the strict set since 2026-12-26, from the pull request that
+  added it (#2411, which holds its measurements): on unless it is `0`; acts on a database sequence whose stored
+  bytes and ambiguity data pass 1,250,001 bytes: every one of more than 5,000,003 letters, and one near that length
+  with ambiguity data) the preliminary stage reads a long sequence's bytes where its jobs need them instead of
+  keeping the whole sequence and its ambiguity data. Its block reads the sequence's length only
+  (`blastn/blast_engine/database.rs` `x_read_block`; where the stored bytes alone fit 1,250,001, all of them, without
+  the ambiguity data), and each loop over its chunks reads one job's bytes at a time,
+  1,250,001 at most for a full chunk, into one buffer of the shared pool (`database.rs` `StageWindow`; if that longer
+  read fails, the chunk's own bytes are read alone). NCBI lends the mapped volume and each job sees its chunk
+  (`seqsrc_seqdb.cpp:323-328, 375`; `blast_engine.c:243-250`). Every block check stays at the block, and a failed read
+  of a chunk is its block's error; what fails differently is in
+  `docs/decisions/OWNER_DECISIONS.d/2411.md`. `=0` reads every block whole, as before, and no chunk reads; blocks of
+  several sequences and the other sequences are read as before at both values. The traceback, and the re-evaluation of
+  an `-ungapped` search where the block does not hold all of the sequence, read only the last stored byte and the
+  ambiguity data of a sequence of `LOSAT_X_BNTBRANGEMIN` bases or more (default 1,048,576) and decode its letters from
+  the file in pieces of at most 64 KiB (`seqdb/volume.rs` `XListedLetters`; `database.rs` `x_read_listed`), as NCBI
+  touches only the bytes it decodes (`seqdbvol.cpp:1540-1592`); `=0`, `LOSAT_X_BNDECODE=0`, WebAssembly and a damaged database's irregular offsets read
+  the sequence whole. With `LOSAT_X_STATS=1`,
+  `[X_STATS] BNREAD reads=<n> bufs_high=<n>` counts the preliminary stage's reads of chunks and the most of their
+  buffers in use at once. Tests:
+  `blast_engine/database_stage_read_tests.rs`, `tests/blastn_chunk_bytes.rs` and, for the traceback,
+  `seqdb/volume_tests.rs`, `seqdb/damaged_files_tests.rs`, `tests/blastn_db_search.rs` and
+  `tests/blastn_db_hard_long.rs`.
 - `LOSAT_X_BNTBRANGE=1` (BLASTN `-db`, every task, memory and time; in the strict set from the pull request that added
   it (perf/bn-tb-range, evidence at the end of this entry): on unless it is `0`)
   the traceback of a database search (`blastn/blast_engine/database.rs` `traceback_listed`) decodes a sequence of
@@ -6086,7 +6118,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the reference fold took a chunk with the table since (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
   bucket's bound, which answers no cell exactly where the bound skips), so the reference fold
   (`extend_offset_pairs`: one thread without `LOSAT_X_BNDCONE`, and every worker with many subjects) runs the code before the switch
-  (`DiagHashTable::insert_plain`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
+  (`DiagHashTable::insert_of`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
   in the reference fold made 100 16S queries against a 16S database at 16 threads x1.008 slower, where the walks it
   saves are one cell long.) One-hit tables (megablast, blastn, blastn-short) keep no memo, and the one-hit strips folds
   (PAIRPAR, `LOSAT_X_PAIRPARNA`) take the same memo-free calls. The dc strips stage runs an instance per state
@@ -7961,7 +7993,7 @@ Scheduling (each value computed by one thread with the original function; order 
   prefix maximum. 32-bit values as in the reference, the matrix rows read from 16-bit tables built
   from the reference's score function. Without AVX2 the reference function runs (the scalar loops
   on the same arrays were slower than it), except where `LOSAT_X_BPGAP128` runs the sixteen-bit
-  rows in 128 bits (Wasm simd128, x86-64 with SSSE3 and SSE4.1); aarch64 runs it. A letter
+  rows in 128 bits (Wasm simd128, aarch64, x86-64 with SSSE3 and SSE4.1). A letter
   code of 28 or more, a negative gap cost, a gap cost above 65,536 or an X-drop above 2^28 leaves
   the call to the reference function. In the strict set since 2026-10-14 (`=0` turns it off). With
   `LOSAT_X_STATS=1` a `[X_STATS] BPGAP fast= not_taken=` line on stderr at the end.
@@ -7975,8 +8007,8 @@ Scheduling (each value computed by one thread with the original function; order 
   matrix and gap cost pair blastp supports); a row starts in 16 bits only while the best score is at
   most 32,767 - largest entry - 16 x `gap_extend` - 1 (32,739 for BLOSUM62 with 11/1), and past that
   the 32-bit rows compute the alignment again from row 0. x86_64 with AVX2, BMI1 and LZCNT; since
-  `LOSAT_X_BPGAP128` also WebAssembly simd128 and x86-64 without AVX2 (eight cells per step, see
-  its entry); aarch64 keeps the reference function (no AVX-512 on the default path).
+  `LOSAT_X_BPGAP128` also WebAssembly simd128, aarch64 and x86-64 without AVX2 (eight cells per
+  step, see its entry); no AVX-512 on the default path.
   Measured 2026-10-23 on the workstation (node 1, CPU 40 for one thread and CPUs 40-47 for eight,
   their HT siblings idle, warmed 3 s before every run, arm order reversed every other round, medians
   of the per-round ratios against dev 7cfec941, the binary before the switch; every report identical
@@ -7996,9 +8028,9 @@ Scheduling (each value computed by one thread with the original function; order 
   `blastp/x_restricted_gap.rs`; one driver, `restricted_rows16`, runs both kernels of the
   sixteen-bit rows) the sixteen-bit rows of the restricted gapped alignment
   (`LOSAT_X_BPGAP16`) in 128 bits, eight cells per step, for the targets without the AVX2 rows: the
-  WebAssembly build (simd128) and x86-64 with SSSE3 and SSE4.1 but not AVX2, BMI1 and LZCNT, which
-  ran the reference function before. A step does for its eight cells what a block of the AVX2
-  rows does for sixteen, with the same lane operations and saturation; the exactness argument of
+  WebAssembly build (simd128), aarch64 (since perf/spd-arm-bpgap128, 2026-12-30) and x86-64 with
+  SSSE3 and SSE4.1 but not AVX2, BMI1 and LZCNT, which ran the reference function before. A step
+  does for its eight cells what a block of the AVX2 rows does for sixteen, with the same lane operations and saturation; the exactness argument of
   the module comment ("Sixteen-bit rows") does not depend on the cells per step, and the row gap's
   lanes add at most 8 x `gap_extend`. Written differently, with the same values: the letters are
   looked up sixteen at a time for two steps; the steps whose lanes are all cells take no lane mask
@@ -8009,9 +8041,9 @@ Scheduling (each value computed by one thread with the original function; order 
   lane above the best before it (the first lane holding the step's maximum); the vector constants
   are made once per alignment from values the compiler cannot see (`black_box`), since a wasm
   engine builds a constant again at each use in a loop. The operations come from the 128-bit layer
-  of the X-drop kernel (`utils/xdrop_simd.rs` `arch`, one source for x86-64 SSE and wasm32 simd128,
-  which gained `subs16`, `up16_1`, `up16_2`, `up16_4` and `lut32k`; not the aarch64 layer: the rows
-  do not run there). They are the only rows of that build: where they do not take an alignment
+  of the X-drop kernel (`utils/xdrop_simd.rs` `arch`, one source for x86-64 SSE, wasm32 simd128
+  and aarch64 NEON, which gained `subs16`, `up16_1`, `up16_2`, `up16_4` and `lut32k`; the
+  aarch64 layer also `blend8`). They are the only rows of that build: where they do not take an alignment
   (costs past `fits16`, which no matrix and gap cost pair blastp supports is, or a best score past
   `limit16`, about 32,700) the reference function runs, as before the switch, and so it does with
   `LOSAT_X_BPGAP16=0`. The rows return why they stopped (`XStop`): only where they reached the
@@ -8026,9 +8058,10 @@ Scheduling (each value computed by one thread with the original function; order 
   phase, X-drop 0 to 4,096, gap costs from 0, ties, long related pairs; the result of the
   reference and of the AVX2 sixteen-bit rows), `x_bpgap128_layer_operations_match_their_definitions`,
   `x_bpgap16_*` with both sixteen-bit rows, and every restricted-alignment test of `check()` with the
-  128-bit rows (their x86-64 SSSE3 / SSE4.1 build); `tests/blastp_restricted_gapped.rs` compares
+  128-bit rows (on x86-64 their SSSE3 / SSE4.1 build); `tests/blastp_restricted_gapped.rs` compares
   NCBI BLAST+ 2.17.0's rows with `=0` and `=2` and counts the 128-bit rows' alignments with `=2`
-  (`[X_STATS] BPGAP fast=`); web.yml runs the lib tests of `x_restricted_gap` on wasm32-wasip1.
+  (`[X_STATS] BPGAP fast=`); web.yml runs the lib tests of `x_restricted_gap` on wasm32-wasip1,
+  platform-checks.yml all of these on arm64.
   Measured (ws node 0, one core, 5 rounds; dev b59c21dc4 against 9be1d1d0e, the branch with that
   dev merged; serial WASI command in one Node 26.8.2 process; blastp of the first 1,000 human
   proteins against the 6,600 yeast proteins as `-subject`, `-evalue 0.001`, the same output): Wasm

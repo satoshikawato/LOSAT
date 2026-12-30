@@ -2,7 +2,7 @@
 //! table `PvDirectLookup`, or the na table `NaLookupTable`), whose lookup width is the word size
 //! (word sizes 4 to 8, `coordination.rs` `choose_na_lookup_table`), as
 //! `prelim_subject::prelim_chunk_hits` runs it when LOSAT_X_PAIRPARNA (`x_pair_seed_na.rs`) does
-//! not take the chunk, on one thread (`scan_na_lookup`): the subject's words in scan order
+//! not take the chunk, on the chunk's thread (`scan_na_lookup`): the subject's words in scan order
 //! (`scan_subject_kmers_with_ranges`), and for each lookup hit of a word, in the table's order,
 //! its diagonal and the `last_hit` test, in two-hit mode the off-diagonal search of a single word
 //! (`pair_extend::off_diagonal_found`, which the steps of the offset pairs of a two-stage table
@@ -12,7 +12,9 @@
 //! a seed that is left, its context, the bound under the context's own thresholds, the ungapped
 //! extension, the cutoff test and the save of the initial hit. A seed goes through these steps as
 //! the scan finds it (no batch of offset pairs) and has no word extension (the word is the lookup
-//! word).
+//! word). On a worker's one-hit diagonal hash, which is searched without the history of the
+//! one-thread table (`diag_spec.rs`), each hit's decision and insert are kept for the check in
+//! ordinal order.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684 (the loop of
 //! `BlastNaWordFinder`, :1597-1695), where `scansub` is a scanner of
@@ -37,7 +39,9 @@ use super::{
     select_mb_scan_kind, x_push_ungapped, DiagHashTable, DiagStruct, SubjectChunk, UngappedHit,
 };
 use crate::algorithm::blastn::extension::UngappedData;
-use crate::algorithm::blastn::x_ungap_count::{extend_counted_seed, SeedFate, SeedReach};
+use crate::algorithm::blastn::x_ungap_count::{
+    extend_counted_seed, SeedBound, SeedFate, SeedReach,
+};
 
 /// What the scan of one subject chunk with a table that is not two-stage reads: the batch's word
 /// finder (`ScanBatch` or `special_subject`'s copy: the tables, the word length `safe_k`,
@@ -76,7 +80,7 @@ pub(super) struct NaScanInputs<'a> {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:970-971
 /// (`s_BlastNaExtendDirect`), :641-642 (`s_BlastnDiagTableExtendInitialHit`) and :809
 /// (`s_BlastnDiagHashExtendInitialHit`)
-/// The counters have no NCBI counterpart (diagnostics only).
+/// The counters and the time have no NCBI counterpart (diagnostics only).
 pub(super) struct NaScanState<'s> {
     /// The chunk's initial hits (NCBI's `init_hitlist`).
     pub(super) ungapped_hits: &'s mut Vec<UngappedHit>,
@@ -316,7 +320,7 @@ fn observe_extension(
 /// without it with the flanks unpacked for this seed (`seed_rejected`). Not inlined: the loop of
 /// `word_hits` keeps no value for it.
 #[inline(never)]
-fn extend_hit<const OBSERVED: bool>(
+fn extend_hit<const DIAGNOSTICS: bool>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,
     q_off: usize,
@@ -336,7 +340,7 @@ fn extend_hit<const OBSERVED: bool>(
             bound.thresholds(x_dropoff, cutoff_score).is_some()
                 && seed_rejected(x, q_off, s_off, context_idx, cutoff_score)
         };
-        if OBSERVED && scan.seed_batch.is_some() {
+        if DIAGNOSTICS && scan.seed_batch.is_some() {
             bound.note(if rejected {
                 SeedFate::Context
             } else {
@@ -344,7 +348,7 @@ fn extend_hit<const OBSERVED: bool>(
             });
         }
         if rejected {
-            if OBSERVED && scan.debug_enabled {
+            if DIAGNOSTICS && scan.debug_enabled {
                 *state.dbg_ungapped_low += 1;
             }
             return None;
@@ -356,9 +360,10 @@ fn extend_hit<const OBSERVED: bool>(
     // NCBI's `query` is the concatenated query and `q_off` an offset in it (na_ungapped.c:164-206
     // too): a walk that does not stop at the context's sentinel (a raw X-drop of 2^30 or more)
     // reads the contexts before it.
-    let start = scan.timing_ref.map(|_| std::time::Instant::now());
+    let timing = scan.timing_ref.filter(|_| DIAGNOSTICS);
+    let start = timing.map(|_| std::time::Instant::now());
     let ungapped = extend_seed(x, q_off, s_off, context_idx);
-    if let (Some(start), Some(timing)) = (start, scan.timing_ref) {
+    if let (Some(start), Some(timing)) = (start, timing) {
         let elapsed_ns = start.elapsed().as_nanos() as u64;
         timing
             .ungapped_ns
@@ -366,9 +371,11 @@ fn extend_hit<const OBSERVED: bool>(
         timing
             .ungapped_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
+        state.diag_hash.note_extended();
         state.scan_pause_ns = state.scan_pause_ns.saturating_add(elapsed_ns);
     }
-    if OBSERVED {
+    if DIAGNOSTICS {
         observe_extension(x, state, q_off, s_off, context_idx, off_found, &ungapped);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:752
@@ -403,15 +410,23 @@ fn extend_hit<const OBSERVED: bool>(
 /// is saved only at the cutoff): with the diagonal update of a hit that is not ready, the same
 /// as that of a failed extension.
 ///
-/// One body for NCBI's two functions (`HASH`: `s_BlastnDiagHashExtendInitialHit`, else
-/// `s_BlastnDiagTableExtendInitialHit`), for a window (`TWO_HITS`) and without one, and with the
-/// diagnostics and the counters of LOSAT_X_STATS (`OBSERVED`), so that a loop holds no value of the
-/// others.
+/// One body for NCBI's two functions (`TABLE`: `ARRAY` for `s_BlastnDiagTableExtendInitialHit`,
+/// `HASH` and `HASH_SPEC` for `s_BlastnDiagHashExtendInitialHit`), for a window (`TWO_HITS`) and
+/// without one, and with the diagnostics (`DIAGNOSTICS`, `scan_na_lookup`), so that a loop holds no
+/// value of the others.
+///
+/// On a hash searched without the one-thread history (`HASH_SPEC`) every hit that read its diagonal
+/// asks `DiagHashTable::decided`, before any bound: a rejected hit is noted there, and in the second
+/// scan of a sequence (`is_verify`) the hits of the buckets that are not in question are rejected
+/// there. A hit that passes inserts what it inserts on any other table, whether its extension or a
+/// bound decided it, and the insert keeps what the check in ordinal order needs
+/// (`insert_first`, `insert_spec`). So a bound changes neither the hits that are compared nor what
+/// is handed over.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:631-775
 /// (`s_BlastnDiagTableExtendInitialHit`) and :799-944 (`s_BlastnDiagHashExtendInitialHit`)
 #[inline(always)]
-fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
+fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,
     s_off: usize,
@@ -425,8 +440,10 @@ fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
     let s_end_pos = s_off_pos + safe_k;
     let bound = scan.seed_bound.zip(scan.seed_batch);
     let mut flanks = None;
+    // No NCBI counterpart: whether the table is in the second scan of a sequence (`diag_spec.rs`).
+    let verify = TABLE == HASH_SPEC && state.diag_hash.is_verify();
     for &q_off_1 in matches {
-        if OBSERVED && scan.debug_enabled {
+        if DIAGNOSTICS && scan.debug_enabled {
             *state.dbg_seeds_found += 1;
         }
         if q_off_1 == 0 {
@@ -439,26 +456,39 @@ fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
         // `q_off` is the concatenated query offset of the lookup table, not the offset in a
         // context: the diagonal in the coordinates of the whole block keeps NCBI's two-hit
         // `last_hit` history across the contexts.
-        let diag = if HASH {
+        let diag = if TABLE != ARRAY {
             s_off as isize - q_off as isize
         } else {
             (s_off as isize + scan.diag_array_length - q_off as isize) & scan.diag_mask
         };
-        if OBSERVED {
+        if DIAGNOSTICS {
             observe_seed(x, state, q_off, s_off, diag, kmer, matches.len());
         }
-        let (last_hit, hit_saved) = if HASH {
+        let (last_hit, hit_saved) = if TABLE != ARRAY {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:833-836
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same decisions without the walk
             // of a bucket below the bound.
-            if x.x_lv_ref {
+            let (level, saved) = if x.x_lv_ref {
                 state
                     .diag_hash
                     .retrieve_below::<false>(diag as i32, &scan.x_lv_seeds, s_off_pos)
             } else {
                 state.diag_hash.retrieve(diag as i32)
             }
-            .map_or((0, false), |(level, _hit_len, saved)| (level, saved))
+            .map_or((0, false), |(level, _hit_len, saved)| (level, saved));
+            // No NCBI counterpart: on a table searched without the one-thread history the hit is
+            // noted for the check in ordinal order (`diag_spec.rs`; no test on any other table).
+            let level = match TABLE {
+                HASH_SPEC => {
+                    state
+                        .diag_hash
+                        .decided::<false>(verify, diag as i32, s_off_pos as i32, level)
+                }
+                _ => state
+                    .diag_hash
+                    .decided::<true>(verify, diag as i32, s_off_pos as i32, level),
+            };
+            (level, saved)
         } else {
             let entry = &state.hit_level_array[diag as usize];
             (entry.last_hit, entry.flag != 0)
@@ -475,7 +505,7 @@ fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
         // array's) and :841-886 (the hash's)
         if TWO_HITS && (hit_saved || s_end_pos as i32 > last_hit + scan.window_size as i32) {
             off_found = pair_extend::off_diagonal_found(pair_extend::OffDiagonal {
-                use_array_indexing: !HASH,
+                use_array_indexing: TABLE == ARRAY,
                 window_size: scan.window_size,
                 scan_range: scan.scan_range,
                 word_length: safe_k,
@@ -503,7 +533,7 @@ fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
                     .get_or_insert_with(|| bound.flanks(x.search_seq_packed, s_off, x.s_len));
                 (rejected, reach) =
                     bound.batch_rejects(batch, scan.encoded_query_concat_blastna, q_off, flanks);
-                if OBSERVED && rejected {
+                if DIAGNOSTICS && rejected {
                     bound.note(SeedFate::Batch);
                     if scan.debug_enabled {
                         *state.dbg_ungapped_low += 1;
@@ -511,7 +541,7 @@ fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
                 }
             }
             if !rejected {
-                saved = extend_hit::<OBSERVED>(x, state, q_off, s_off, off_found, reach);
+                saved = extend_hit::<DIAGNOSTICS>(x, state, q_off, s_off, off_found, reach);
             }
         }
 
@@ -522,15 +552,16 @@ fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
             Some(s_end) => (s_end + x.diag_offset as usize, 0),
             None => (s_end_pos, safe_k),
         };
-        if HASH {
-            state.diag_hash.insert_inl::<false>(
-                diag as i32,
-                level as i32,
-                hit_len as i32,
-                saved.is_some(),
-                s_off_pos as i32,
-                scan.diag_hash_window,
-            );
+        if TABLE != ARRAY {
+            let (level, hit_len, window) = (level as i32, hit_len as i32, scan.diag_hash_window);
+            let (diag, s_off_pos, flag) = (diag as i32, s_off_pos as i32, saved.is_some());
+            // (The body of `insert_of`, inlined.)
+            let table = &mut *state.diag_hash;
+            if TABLE == HASH_SPEC {
+                table.insert_inl::<false, false>(diag, level, hit_len, flag, s_off_pos, window);
+            } else {
+                table.insert_inl::<false, true>(diag, level, hit_len, flag, s_off_pos, window);
+            }
         } else {
             let entry = &mut state.hit_level_array[diag as usize];
             entry.last_hit = level as i32;
@@ -542,12 +573,26 @@ fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
     }
 }
 
+/// The diagonal table of `word_hits`: NCBI's array, NCBI's hash with the history of the one-thread
+/// table (every hash at one thread), or a one-hit hash searched without it, whose hits and inserts
+/// are kept for the check in ordinal order (`DiagHashTable::is_spec`, `diag_spec.rs`).
+const ARRAY: u8 = 0;
+const HASH: u8 = 1;
+const HASH_SPEC: u8 = 2;
+
 /// The scan of one subject chunk with a table that is not two-stage and the steps of each seed
 /// it finds, in the scan's order: the subject's words (`scan_subject_kmers_with_ranges` with the
 /// word length as the lookup word length) and the lookup hits of each word (the direct table, else
-/// the na table) with their steps (`word_hits`, for whose constants see there).
+/// the na table) with their steps (`word_hits`).
 /// The time of the ungapped extensions is taken off the scan's time (`scan_pause_ns`), which
 /// LOSAT_TIMING adds up at the end.
+///
+/// The loop is compiled for each table and window that a search has: a hash without the one-thread
+/// history takes one hit only (`subject_passes.rs`, `prelim_subject.rs`: `unordered_hash`), and the
+/// array has no history. A run with diagnostics, one that counts, traces or times what the scan does
+/// (the debug counters and window, LOSAT_TRACE_BLASTN_*, LOSAT_TIMING, the seed counts of
+/// LOSAT_X_STATS), takes the same steps through a call per word, in one scan for all of them;
+/// without them no word and no hit reads or tests any of that.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:995-1011
 /// (`s_BlastNaExtendDirect`, :963-1030; the diagonal array's loop, :1012-1028, calls
@@ -555,19 +600,45 @@ fn word_hits<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
 /// word length as the lookup word length, to `s_BlastnDiagHashExtendInitialHit` (:799-944)
 pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
     let scan = x.scan;
-    let scan_start = scan.timing_enabled.then(std::time::Instant::now);
-    let observed = scan.diagnostics || crate::utils::xstats::on();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:985-992
-    match (!scan.use_array_indexing, scan.two_hits, observed) {
-        (true, false, false) => scan_words::<true, false, false>(x, state),
-        (true, true, false) => scan_words::<true, true, false>(x, state),
-        (false, false, false) => scan_words::<false, false, false>(x, state),
-        (false, true, false) => scan_words::<false, true, false>(x, state),
-        (true, false, true) => scan_words::<true, false, true>(x, state),
-        (true, true, true) => scan_words::<true, true, true>(x, state),
-        (false, false, true) => scan_words::<false, false, true>(x, state),
-        (false, true, true) => scan_words::<false, true, true>(x, state),
+    let table = match (scan.use_array_indexing, state.diag_hash.is_spec()) {
+        (true, _) => ARRAY,
+        (false, false) => HASH,
+        (false, true) => HASH_SPEC,
+    };
+    debug_assert!(table != HASH_SPEC || !scan.two_hits);
+    if scan.diagnostics
+        || scan.timing_enabled
+        || scan.seed_bound.is_some_and(SeedBound::counts_seeds)
+    {
+        return scan_with_diagnostics(x, state, table);
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:985-992
+    match (table, scan.two_hits) {
+        (ARRAY, false) => scan_words::<false, _>(x, state, word_hits::<ARRAY, false, false>),
+        (ARRAY, true) => scan_words::<false, _>(x, state, word_hits::<ARRAY, true, false>),
+        (HASH, false) => scan_words::<false, _>(x, state, word_hits::<HASH, false, false>),
+        (HASH, true) => scan_words::<false, _>(x, state, word_hits::<HASH, true, false>),
+        _ => scan_words::<false, _>(x, state, word_hits::<HASH_SPEC, false, false>),
+    }
+}
+
+/// `word_hits` in one of its forms.
+type WordHits = for<'s> fn(&NaScanInputs<'_>, &mut NaScanState<'s>, usize, u64, &[u32]);
+
+/// `scan_na_lookup` of a run with diagnostics on the table `table`.
+#[cold]
+#[inline(never)]
+fn scan_with_diagnostics(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>, table: u8) {
+    let scan = x.scan;
+    let scan_start = scan.timing_enabled.then(std::time::Instant::now);
+    let word_hits: WordHits = match (table, scan.two_hits) {
+        (ARRAY, false) => word_hits::<ARRAY, false, true>,
+        (ARRAY, true) => word_hits::<ARRAY, true, true>,
+        (HASH, false) => word_hits::<HASH, false, true>,
+        (HASH, true) => word_hits::<HASH, true, true>,
+        _ => word_hits::<HASH_SPEC, false, true>,
+    };
+    scan_words::<true, WordHits>(x, state, word_hits);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
     if let (Some(scan_start), Some(timing)) = (scan_start, scan.timing_ref) {
         let elapsed_ns = scan_start.elapsed().as_nanos() as u64;
@@ -578,14 +649,19 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         timing
             .scan_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
+        state.diag_hash.note_scan();
     }
 }
 
-/// `scan_na_lookup` with the constants of `word_hits`.
-fn scan_words<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
+/// The words of the chunk in scan order, each with its lookup hits given to `word_hits`.
+fn scan_words<const DIAGNOSTICS: bool, F>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,
-) {
+    word_hits: F,
+) where
+    F: Fn(&NaScanInputs<'_>, &mut NaScanState<'_>, usize, u64, &[u32]),
+{
     let scan = x.scan;
     let safe_k = scan.safe_k;
     let use_direct_lookup = scan.use_direct_lookup;
@@ -602,7 +678,7 @@ fn scan_words<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
         select_mb_scan_kind(safe_k, scan.scan_step, x.subject_masked),
         move |kmer_start, _s_range, current_kmer| {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
-            if OBSERVED && scan.debug_enabled {
+            if DIAGNOSTICS && scan.debug_enabled {
                 *state.dbg_total_s_positions += 1;
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:41-79
@@ -612,7 +688,7 @@ fn scan_words<const HASH: bool, const TWO_HITS: bool, const OBSERVED: bool>(
                 na_lookup_ref.map_or(&[], |table| table.get_hits_checked(current_kmer))
             };
             if !matches.is_empty() {
-                word_hits::<HASH, TWO_HITS, OBSERVED>(x, state, kmer_start, current_kmer, matches);
+                word_hits(x, state, kmer_start, current_kmer, matches);
             }
         },
     );

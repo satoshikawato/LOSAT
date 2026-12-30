@@ -20,7 +20,11 @@
 //!   no off-diagonal search) on both query files;
 //! - contexts whose cutoffs differ, one of them too short for a word, and seeds at both ends of the
 //!   subject; subjects with no room, or room for one seed, between their ends; and a database whose
-//!   sequences each have cutoffs of their own.
+//!   sequences each have cutoffs of their own;
+//! - at four threads, a database whose sequences the workers search without the history of the
+//!   one-thread diagonal hash (`src/algorithm/blastn/blast_engine/diag_spec.rs`), so that the
+//!   hand-over scans some of them a second time: against one thread as well, whose decisions the
+//!   check of the rejected seeds' inserts has to give.
 //!
 //! Under `LOSAT_X_STATS` the searches print the seeds that the bound rejected (`[X_STATS]
 //! BNSEEDBOUND rejected=N`): none with it at `0`, and the same number, more than none, whichever way
@@ -376,6 +380,20 @@ fn short_subjects_give_the_same_search() {
     );
 }
 
+/// The database `name` of `fasta`, beside it.
+fn make_database(fasta: &Path, name: &str) -> PathBuf {
+    let db = fasta.with_file_name(name);
+    let made = losat(&[])
+        .args(["makeblastdb", "-dbtype", "nucl", "-in"])
+        .arg(fasta)
+        .arg("-out")
+        .arg(&db)
+        .output()
+        .expect("run LOSAT");
+    assert!(made.status.success(), "{made:?}");
+    db
+}
+
 /// A database whose alias file states a total length of 0: NCBI then computes the cutoffs of each
 /// sequence from its own length (blast_engine.c:1434-1443), and the thresholds of all contexts are
 /// the sequence's. The second sequence is short, with a lower cutoff than the first one's, and holds
@@ -400,14 +418,7 @@ fn sequences_with_cutoffs_of_their_own_give_the_same_search() {
         String::from_utf8_lossy(&own)
     );
     let fasta = write_file("own_db.fa", &text);
-    let made = losat(&[])
-        .args(["makeblastdb", "-dbtype", "nucl", "-in"])
-        .arg(&fasta)
-        .arg("-out")
-        .arg(fasta.with_file_name("own_db"))
-        .output()
-        .expect("run LOSAT");
-    assert!(made.status.success(), "{made:?}");
+    make_database(&fasta, "own_db");
     write_file("own.nal", "TITLE own\nDBLIST own_db\nNSEQ 2\nLENGTH 0\n");
     let db = fasta.with_file_name("own");
     let args = ["-task", "blastn-short", "-evalue", "0.01"];
@@ -424,4 +435,57 @@ fn sequences_with_cutoffs_of_their_own_give_the_same_search() {
         gapped > 5,
         "{gapped} gapped alignments of the second sequence"
     );
+}
+
+/// The calls of `[TIMING] <stage>: ...s (calls=N)` in `stderr` (LOSAT_TIMING), added up.
+fn calls(stderr: &str, stage: &str) -> u64 {
+    let label = format!("[TIMING] {stage}: ");
+    let counts = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix(&label)?.split_once("(calls="))
+        .map(|(_, count)| count.trim_end_matches(')').parse::<u64>().expect("a count"));
+    counts.sum()
+}
+
+/// A database of four sequences, each longer than the one before, at four threads. The workers
+/// search all but the first without the history of the one-thread diagonal hash, and a longer
+/// sequence makes more cells in a bucket than the sequences before it left there, so its hand-over
+/// scans it a second time (`[X_STATS] DIAGSPEC second_scans=N`). The inserts of the seeds that the
+/// bound rejects are part of what is checked: the report, and the ungapped extensions of
+/// `LOSAT_TIMING`, from which a hand-over takes back what does not stand, are one thread's, with
+/// the bound asked either way.
+#[test]
+fn database_sequences_scanned_a_second_time_give_the_same_search() {
+    const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
+    let letters = subject_letters();
+    let mut text = String::new();
+    let mut start = 0;
+    for length in [10_000, 40_000, 80_000, 160_000] {
+        let piece = String::from_utf8_lossy(&letters[start..start + length]);
+        text.push_str(&format!(">s{length}\n{piece}\n"));
+        start += length;
+    }
+    let db = make_database(&write_file("history_db.fa", &text), "history_db");
+    let target = ("-db", db.as_path());
+    let args = ["-task", "blastn-short", "-evalue", "10"];
+    check_on(queries(), target, &args, &[4], By::Batch);
+
+    let one_thread = blastn(queries(), target, &args, 1, &[TIMING]);
+    let extended = calls(&one_thread.1, "ungapped_extend");
+    assert!(extended > 0, "{}", one_thread.1);
+    for switches in [&[][..], &[FLANKS_OFF]] {
+        let timed = blastn(queries(), target, &args, 4, &[switches, &[TIMING]].concat());
+        assert!(timed.0 == one_thread.0, "{switches:?}: one thread's report");
+        assert_eq!(
+            calls(&timed.1, "ungapped_extend"),
+            extended,
+            "{switches:?}: the ungapped extensions of four threads and of one"
+        );
+        let stats = blastn(queries(), target, &args, 4, &[switches, &[STATS]].concat()).1;
+        assert!(rejected(&stats) > Some(0), "{switches:?}: {stats}");
+        let second_scans = stats
+            .lines()
+            .find_map(|line| line.strip_prefix("[X_STATS] DIAGSPEC second_scans="));
+        assert!(second_scans.is_some(), "{switches:?}: {stats}");
+    }
 }

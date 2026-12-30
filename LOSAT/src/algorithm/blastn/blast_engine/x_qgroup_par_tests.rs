@@ -840,6 +840,7 @@ mod whole_searches {
                     run_local_database(
                         args,
                         queries,
+                        None,
                         &end,
                         settings,
                         &mut HeldBlastn::default(),

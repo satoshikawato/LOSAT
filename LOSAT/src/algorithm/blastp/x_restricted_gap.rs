@@ -1,8 +1,8 @@
 //! EXPERIMENT (LOSAT_X_BPGAP): the restricted gapped alignment of the blastp preliminary stage
 //! (NCBI `s_RestrictedGappedAlign`) with its score rows in separate arrays, eight or sixteen cells
 //! of a row at a time (x86_64 with AVX2; with LOSAT_X_BPGAP128 the sixteen-bit rows eight cells at
-//! a time in 128 bits on wasm32 simd128 and x86_64 without AVX2; elsewhere the reference function
-//! runs).
+//! a time in 128 bits on wasm32 simd128, aarch64 and x86_64 without AVX2; elsewhere the reference
+//! function runs).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:1107-1122,1143-1147,1171
 //!
@@ -196,13 +196,14 @@ pub(super) struct XRestrictedScratch {
         all(
             not(any(
                 target_arch = "x86_64",
-                all(target_arch = "wasm32", target_feature = "simd128")
+                all(target_arch = "wasm32", target_feature = "simd128"),
+                target_arch = "aarch64"
             )),
             not(test)
         ),
         expect(
             dead_code,
-            reason = "read only by the 16-bit rows of x86_64 and wasm32 simd128 (and a unit test)"
+            reason = "read only by the 16-bit rows of x86_64, wasm32 simd128 and aarch64 (and a unit test)"
         )
     )]
     h16: [Vec<i16>; 2],
@@ -211,11 +212,12 @@ pub(super) struct XRestrictedScratch {
     #[cfg_attr(
         not(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         )),
         expect(
             dead_code,
-            reason = "read only by the 16-bit rows of x86_64 and wasm32 simd128"
+            reason = "read only by the 16-bit rows of x86_64, wasm32 simd128 and aarch64"
         )
     )]
     e16: Vec<i16>,
@@ -382,10 +384,11 @@ fn cpu_has_avx2() -> bool {
 }
 
 // No NCBI counterpart: the CPU check of the 128-bit rows (LOSAT_X_BPGAP128): SSSE3 and SSE4.1 on
-// x86_64, always on wasm32 simd128; it does not change any value NCBI computes.
+// x86_64, always on wasm32 simd128 and aarch64; it does not change any value NCBI computes.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn cpu_has_w128() -> bool {
     #[cfg(target_arch = "x86_64")]
@@ -402,12 +405,13 @@ fn cpu_has_w128() -> bool {
 
 // No NCBI counterpart: reads LOSAT_X_BPGAP128 once; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPGAP128): 0 = off, 1 = the 128-bit sixteen-bit rows where the AVX2 rows do
-/// not run (wasm32 simd128; x86_64 with SSSE3 and SSE4.1 but not AVX2, BMI1 and LZCNT), 2 = the
-/// 128-bit rows on any x86_64 CPU with SSSE3 and SSE4.1, AVX2 or not (diagnostic: the tests run
-/// them end to end). A switch of the strict set, on unless it is `0`.
+/// not run (wasm32 simd128; aarch64; x86_64 with SSSE3 and SSE4.1 but not AVX2, BMI1 and LZCNT),
+/// 2 = the 128-bit rows on any x86_64 CPU with SSSE3 and SSE4.1, AVX2 or not (diagnostic: the tests
+/// run them end to end). A switch of the strict set, on unless it is `0`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn x_bpgap128() -> usize {
     static ON: OnceLock<usize> = OnceLock::new();
@@ -432,11 +436,12 @@ enum XRows {
     /// (LOSAT_X_BPGAP16), then the 32-bit rows.
     #[cfg(target_arch = "x86_64")]
     Avx2,
-    /// LOSAT_X_BPGAP128: the sixteen-bit rows in 128 bits (wasm32 simd128; x86_64 with SSSE3 and
-    /// SSE4.1), the only rows of this kind (module comment, "Sixteen-bit rows").
+    /// LOSAT_X_BPGAP128: the sixteen-bit rows in 128 bits (wasm32 simd128; aarch64; x86_64 with
+    /// SSSE3 and SSE4.1), the only rows of this kind (module comment, "Sixteen-bit rows").
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     W128,
 }
@@ -444,7 +449,7 @@ enum XRows {
 // No NCBI counterpart: chooses LOSAT's rows once; every choice gives the reference's result.
 /// The rows this module runs here: the AVX2 rows where the CPU has AVX2, BMI1 and LZCNT (unless
 /// LOSAT_X_BPGAP128 is `2`), else the 128-bit rows where LOSAT_X_BPGAP128 is on and the CPU has
-/// SSSE3 and SSE4.1 (always on wasm32 simd128). None: the reference function runs.
+/// SSSE3 and SSE4.1 (always on wasm32 simd128 and aarch64). None: the reference function runs.
 fn x_rows() -> Option<XRows> {
     static ROWS: OnceLock<Option<XRows>> = OnceLock::new();
     *ROWS.get_or_init(|| {
@@ -459,13 +464,17 @@ fn x_rows() -> Option<XRows> {
             }
             None
         }
-        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        #[cfg(any(
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
+        ))]
         {
             (x_bpgap128() != 0 && cpu_has_w128()).then_some(XRows::W128)
         }
         #[cfg(not(any(
             target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
+            all(target_arch = "wasm32", target_feature = "simd128"),
+            target_arch = "aarch64"
         )))]
         {
             None
@@ -500,8 +509,8 @@ enum XStop {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:1028-1098
 /// `s_RestrictedGappedAlign` on the arrays of `sc`. `rows` selects the rows (the AVX2 rows only
 /// when the CPU has AVX2, BMI1 and LZCNT, the 128-bit rows only when it has SSSE3 and SSE4.1 or
-/// on wasm32 simd128); with the AVX2 rows, `narrow` (LOSAT_X_BPGAP16) runs the sixteen-bit rows
-/// first where `fits16` holds, and the 32-bit rows when they stop. The 128-bit rows
+/// on wasm32 simd128 and aarch64); with the AVX2 rows, `narrow` (LOSAT_X_BPGAP16) runs the
+/// sixteen-bit rows first where `fits16` holds, and the 32-bit rows when they stop. The 128-bit rows
 /// (LOSAT_X_BPGAP128) are sixteen-bit rows only: without `narrow`, where `fits16` fails or where
 /// they stop, the problem is not taken. `band` (LOSAT_X_BPGAPBAND) starts the
 /// arrays at the cells the first rows can reach; where the rows reach the letters `col` holds
@@ -571,7 +580,8 @@ unsafe fn restricted_fast(
     // the problem, None: the reference function runs (no 32-bit rows in 128 bits, module comment).
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     if rows == XRows::W128 {
         if !narrow {
@@ -590,8 +600,8 @@ unsafe fn restricted_fast(
                 let [row0, row1] = &sc.h16;
                 let held = band_cells16(row0, row1, &sc.e16);
                 band_col(&mut sc.col, banded, held, ahead, len2);
-                // SAFETY: `rows` is `W128` only on wasm32 simd128 or when the CPU has SSSE3 and
-                // SSE4.1 (`cpu_has_w128`, which the tests also call); the 16-bit arrays hold
+                // SAFETY: `rows` is `W128` only on wasm32 simd128, on aarch64 or when the CPU has
+                // SSSE3 and SSE4.1 (`cpu_has_w128`, which the tests also call); the 16-bit arrays hold
                 // `held` cells and `col` the letters for them (`band_col`); `fits16` holds.
                 // A stop: as for the AVX2 sixteen-bit rows below.
                 let narrow = unsafe {
@@ -680,7 +690,8 @@ unsafe fn restricted_fast(
     }
     #[cfg(not(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     )))]
     let _ = narrow;
     // LOSAT_X_BPGAPBAND: the 32-bit rows; where they reach the letters `col` holds (`XStop::Band`,
@@ -924,7 +935,8 @@ fn band_cells32(row0: &[i32], row1: &[i32], e10: &[i32]) -> usize {
 // (`PAD + cells + 2 + TAIL` rows and column gaps).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn band_cells16(row0: &[i16], row1: &[i16], e16: &[i16]) -> usize {
     row0.len()
@@ -982,7 +994,8 @@ fn band_grow32(
 // LOSAT_X_BPGAPBAND: `band_grow32` for the sixteen-bit arrays.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cold]
 #[inline(never)]
@@ -1010,7 +1023,8 @@ const COL32_AVX2: u8 = 3;
 const COL16: u8 = 1;
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 const COL16_W128: u8 = 2;
 
@@ -1521,7 +1535,8 @@ mod x_avx2 {
 // 16 * gap_extend` at most 12,288).
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn limit16(p: &XParams, tables: &XScoreTables) -> i32 {
     i16::MAX as i32 - tables.max.max(0) - 16 * p.gap_extend - 1
@@ -1533,7 +1548,8 @@ fn limit16(p: &XParams, tables: &XScoreTables) -> i32 {
 // comment). They also keep `limit16` above 24,000.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 fn fits16(p: &XParams, tables: &XScoreTables) -> bool {
     p.x_dropoff <= 4096 && p.gap_open_extend <= 4096 && p.gap_extend <= 256 && tables.max <= 4096
@@ -1546,7 +1562,8 @@ fn fits16(p: &XParams, tables: &XScoreTables) -> bool {
 /// compiled for its instructions and inlines the driver with its kernel.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 trait XRows16 {
     /// The vectors the rows of one alignment use, made once (`()` where the rows make none).
@@ -1599,7 +1616,8 @@ trait XRows16 {
 /// `restricted_fast`; `fits16`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[inline(always)]
 unsafe fn restricted_rows16<K: XRows16>(
@@ -1766,15 +1784,16 @@ unsafe fn restricted_rows16_avx2(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:1076
 /// LOSAT_X_BPGAP128: `restricted_rows16` with the rows of `x_w128_16`, eight cells per step,
-/// written once over the 128-bit layer of `utils/xdrop_simd.rs` for x86_64 (SSSE3 and SSE4.1) and
-/// wasm32 (simd128), compiled for those instructions as a whole.
+/// written once over the 128-bit layer of `utils/xdrop_simd.rs` for x86_64 (SSSE3 and SSE4.1),
+/// wasm32 (simd128) and aarch64 (NEON), compiled for those instructions as a whole.
 ///
 /// # Safety
 /// On x86_64 the CPU has SSSE3 and SSE4.1; the arrays of `sc` (16-bit ones included) sized by
 /// `restricted_fast`; `fits16`.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "ssse3,sse4.1"))]
 unsafe fn restricted_rows16_w128(
@@ -2053,18 +2072,18 @@ mod x_avx2_16 {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:1112-1247
 // LOSAT_X_BPGAP128: the two row loops of `x_avx2_16` with eight 16-bit cells per step, over the
-// 128-bit layer of `utils/xdrop_simd.rs` (`arch`: x86_64 SSSE3 and SSE4.1, wasm32 simd128). A step
-// does for its eight cells what a block of `x_avx2_16::row` does for its sixteen: the same lane
-// operations, saturating as there, so the module comment ("Sixteen-bit rows") holds for these
+// 128-bit layer of `utils/xdrop_simd.rs` (`arch`: x86_64 SSSE3 and SSE4.1, wasm32 simd128, aarch64
+// NEON). A step does for its eight cells what a block of `x_avx2_16::row` does for its sixteen: the
+// same lane operations, saturating as there, so the module comment ("Sixteen-bit rows") holds for these
 // rows as stated. What is written differently gives the same values:
 // 1. Letters are looked up sixteen at a time for two steps (`look16`; `lut32k`: wasm32's swizzle
 //    gives 0 for an index of 16 or more, which selects the table half, so each table is the OR of
-//    two swizzles).
+//    two swizzles; aarch64's `tbl` reads both halves at once).
 // 2. Steps whose eight lanes all hold cells (`FULL`) apply no lane mask, and only the first step
 //    of a row (`FIRST`) clears lane 0's diagonal; both are const parameters, so no test of them
 //    runs per step.
 // 3. Lanes moved up across the vector take the lanes moved in from a second vector (`up16_*`,
-//    `palignr`): `M16` for the prefix maxima, the carry for the exclusive ones.
+//    `palignr`, aarch64's `ext`): `M16` for the prefix maxima, the carry for the exclusive ones.
 // 4. The row gap carried into the next step is a vector of one value (`fv`):
 //    `max(carry, lane 7 of the prefix) - n * gap_extend`, saturated at `i16::MIN`, the AVX2 rows'
 //    scalar `f_in`.
@@ -2079,7 +2098,8 @@ mod x_avx2_16 {
 //    inside a loop.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "wasm32", target_feature = "simd128")
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
 ))]
 mod x_w128_16 {
     use super::{XBand, XParams, XStop, MININT, PAD, RESTRICT_SIZE};
@@ -2096,7 +2116,7 @@ mod x_w128_16 {
     static GAPCOL8: [i16; 18] = [-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0];
     /// Lane 0 set.
     static LANE0: [i16; 8] = [-1, 0, 0, 0, 0, 0, 0, 0];
-    /// Byte shuffle: lane 7 to every lane (x86_64's `bcast_last16`; wasm32's does not read it).
+    /// Byte shuffle: lane 7 to every lane (x86_64's `bcast_last16`; the others do not read it).
     static KB7: [u8; 16] = [
         14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15,
     ];

@@ -681,7 +681,7 @@ pub struct PairwiseHit {
     /// `blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
     /// only its rows' masks read such columns, which it scans for as it places them
     /// (`blastn::pairwise::shown_rows_gaps`: a found query's letters, a shorter holder's, a
-    /// database subject's NCBI4na 0 in the HSP's range). NCBI counts the coordinates of the rows
+    /// `-` of the subject's own letters in the HSP's range). NCBI counts the coordinates of the rows
     /// by the Dense-seg, where these columns are residues (`write_hsp_rows`).
     pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// The columns (0-based) of `query_seq` whose letter is the gap residue of the query (`-` of
@@ -691,7 +691,7 @@ pub struct PairwiseHit {
     /// Bioseq read for it, as for `subject_stored_gaps` (the fills of `AlnMap::whole_aln_row`, or
     /// `stored_gap_columns` there). Empty when the query holds none; in BLASTN's search, as for
     /// `subject_stored_gaps` (`shown_rows_gaps` there: also the query record's end, for an HSP
-    /// outside its context).
+    /// outside its context, and a `-` of a library caller's query).
     pub query_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// How the reports compare the letters of `query_seq` (`row_letters::QueryCase`): a record's
     /// row, whose lower case is a mask, or a PSSM query's Bioseq letters as they are.

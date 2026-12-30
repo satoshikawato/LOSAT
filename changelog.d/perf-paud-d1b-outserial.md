@@ -1,0 +1,1 @@
+- BLASTN: a search with many queries writes its reports faster: the queries' ids and titles are read where they are instead of being copied for every query. Megablast of 1,000,000 reads against the 16S database took 4.7 % less time at 16 threads, with the same memory; the reports do not change.

@@ -1,7 +1,6 @@
-// The subjects marked in the Descriptions (NCBI's "select all" and its rows' check boxes), for "Download" and
-// "Add to candidates". They belong to one list of subjects: a run's query (and PSI-BLAST round), whose tables (one per
-// pattern occurrence in a PHI-BLAST round) have marks of their own. The main view keeps them while another tab is shown;
-// another list starts with none.
+// The subjects marked in the Descriptions (NCBI's "select all" and its rows' check boxes), for "Download". They belong to
+// one list of subjects: a run's query (and PSI-BLAST round), whose tables (one per pattern occurrence in a PHI-BLAST
+// round) have marks of their own. The main view keeps them while another tab is shown; another list starts with none.
 import type { ResultsState } from '../application/results';
 
 export interface SubjectMarks {

@@ -301,7 +301,7 @@ describe('the self-test', () => {
     await selfTest.start();
     expect(selfTest.state.get().problem).toBeUndefined();
     expect(selfTest.state.get().summary).toBe(before.summary);
-    expect(problemSentence('in-use', { resultsHeld: true, candidatesHeld: false })).toContain('LOSAT is running or waiting for something else');
+    expect(problemSentence('in-use', true)).toContain('LOSAT is running or waiting for something else');
   });
 
   it('holds what is asked meanwhile in the queue until it ends, and ignores a second start', async () => {
@@ -459,16 +459,13 @@ describe('the self-test', () => {
   });
 
   it('names Start before a reload, and what a reload loses while runs hold results', () => {
-    expect(problemSentence('not-loaded', { resultsHeld: false, candidatesHeld: false })).toBe('The self-test could not be loaded. Press Start again. If that does not help, reload the page.');
-    expect(problemSentence('not-loaded', { resultsHeld: true, candidatesHeld: false })).toBe(
+    expect(problemSentence('not-loaded', false)).toBe('The self-test could not be loaded. Press Start again. If that does not help, reload the page.');
+    expect(problemSentence('not-loaded', true)).toBe(
       'The self-test could not be loaded. Press Start again. If that does not help, reload the page; the results of this session are then lost.',
     );
-    expect(problemSentence('in-use', { resultsHeld: true, candidatesHeld: false })).not.toMatch(/reload/i);
-    // Candidates and their notes are lost by a reload too.
-    expect(problemSentence('not-loaded', { resultsHeld: false, candidatesHeld: true })).toContain('candidates');
-    expect(adviceSentence(true, { resultsHeld: true, candidatesHeld: true })).toContain('candidates');
-    expect(adviceSentence(false, { resultsHeld: false, candidatesHeld: false })).toBe('In this browser, your own searches can fail too. Reload the page. After that, start the self-test again.');
-    expect(adviceSentence(true, { resultsHeld: true, candidatesHeld: false })).toBe(
+    expect(problemSentence('in-use', true)).not.toMatch(/reload/i);
+    expect(adviceSentence(false, false)).toBe('In this browser, your own searches can fail too. Reload the page. After that, start the self-test again.');
+    expect(adviceSentence(true, true)).toBe(
       'In this browser, the results of your own searches can differ from those of NCBI BLAST+ too. Reload the page; the results of this session are then lost. After that, start the self-test again.',
     );
   });

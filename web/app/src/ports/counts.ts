@@ -66,12 +66,15 @@ export interface CountsStore {
   beginCounts(taxid: number, start: CountsStart, token?: string): Promise<string | undefined>;
   /**
    * Appends the next bytes of the file to the writing; rejects when the storage refuses (it is then full). `bytes` are the
-   * store's from the call on: the Data worker's client moves their buffer to the worker (infra/data-worker/rpc.ts).
+   * store's from the call on: the Data worker's client moves their buffer to the worker (infra/data-worker/rpc.ts). The store
+   * takes the SHA-256 of the file as it writes it, and keeps its state with the saved part (`CountsCopy.hashState`). The
+   * bytes are in the file when it resolves; the saved part may take them in later (with their SHA-256's state), at the
+   * latest by the end of the next call, `finishCounts` or `closeCounts`.
    */
   appendCounts(token: string, bytes: Uint8Array<ArrayBuffer>): Promise<void>;
-  /** Ends the writing with the whole file kept, and returns the kept copy. */
+  /** Ends the writing with the whole file kept, and returns the kept copy, with its SHA-256 where it is known (`CountsCopy.sha256`). */
   finishCounts(token: string): Promise<SavedCounts>;
-  /** Ends the writing and keeps what was saved so far; does nothing for a token that names no writing. */
+  /** Ends the writing and keeps what was saved so far, every part appended; does nothing for a token that names no writing. */
   closeCounts(token: string): Promise<void>;
   /**
    * Removes the saved copy of the taxonomy ID, if there is one. `onHeld` is called once the store holds the copy to

@@ -1529,12 +1529,8 @@ pub(super) fn batch_titles(
         .is_some_and(crate::report::diag_log::Posts::has_text);
     // NCBI's posts of the titles that the batch's Seq-aligns read, in `read_titles`' order.
     let aligned = results.iter().flat_map(|batch| {
-        batch.queries.iter().flat_map(|lists| {
-            lists
-                .iter()
-                .filter(move |list| super::report::reported(list, gapped))
-                .filter_map(|list| u32::try_from(list.oid).ok())
-        })
+        let lists = batch.queries.iter().flatten();
+        lists.filter_map(|list| u32::try_from(list.oid).ok())
     });
     let titles = match titles {
         Ok(titles) => titles,
@@ -1563,6 +1559,13 @@ pub(super) fn batch_titles(
     database
         .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles), &scope)?
         .write(diagnostics, archive)?;
+    // RPSTBLASTN's lists of several volumes are cut below by the number of their Seq-aligns'
+    // subjects (`BatchResults::cut_lists`): those without one leave after the reads of their ids.
+    if database.program == super::args::ProgramName::RPSTBLASTN.refusal {
+        for lists in results.iter_mut().flat_map(|batch| &mut batch.queries) {
+            lists.retain(|list| super::report::reported(list, gapped));
+        }
+    }
     Ok(Some(titles))
 }
 

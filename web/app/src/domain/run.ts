@@ -47,8 +47,11 @@ export interface InputSnapshot {
   readonly bytes: Uint8Array;
   /** Lower-case hex SHA-256 of `bytes`. */
   readonly sha256: string;
-  /** Of a run of a session file saved without its sequences: `bytes` is empty, and this input of `sha256` had so many (`inputSize`). */
-  readonly notHeld?: { readonly size: number };
+  /**
+   * Of a run of a session file that gives it no sequences: `bytes` is empty, and this input of `sha256` had so many. `why`: the
+   * file has them, but this LOSAT Web reads other records in them than the run searched.
+   */
+  readonly notHeld?: { readonly size: number; readonly why?: string };
   /**
    * Dataset revisions whose included records made up `bytes`, in order: ids only (the engine's
    * retained-subject key). The data layer may have dropped them since (SURVEY #15); `bytes` and
@@ -299,6 +302,11 @@ export const inputSize = ({ bytes, notHeld }: Pick<InputSnapshot, 'bytes' | 'not
 
 /** What a run of a session file is without, as the end of a sentence that says what cannot be had for it. */
 export const notInSessionFile = (number: number, what: string): string => `run ${number} was opened from a session file, which does not have ${what}`;
+/** Why run `number` has no sequences of an input (`notHeld`). */
+export const noSequences = (number: number, role: 'query' | 'subject', { why }: NonNullable<InputSnapshot['notHeld']>): string =>
+  why === undefined
+    ? notInSessionFile(number, `the sequences of its ${role}`)
+    : `run ${number} was opened from a session file, and this LOSAT Web does not read the sequences of its ${role} as the run did: ${why}`;
 
 /**
  * The records that a run actually searched for `role`: the engine's own reading when an assembled

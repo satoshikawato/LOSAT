@@ -91,6 +91,15 @@ describe('gzip', () => {
     await expect(blobOf(browserCompression.gunzip(file.slice(0, file.size - 9)))).rejects.toThrow();
   });
 
+  it('takes blocks that are written into the same memory again', async () => {
+    const block = new Uint8Array(1000);
+    async function* again(): AsyncGenerator<Uint8Array> {
+      for (let k = 1; k <= 50; k++) yield await Promise.resolve(block.fill(k));
+    }
+    const back = new Uint8Array(await (await blobOf(browserCompression.gunzip(await blobOf(browserCompression.gzip(again()))))).arrayBuffer());
+    expect(Array.from({ length: 50 }, (_, k) => new Set(back.subarray(k * 1000, k * 1000 + 1000)))).toEqual(Array.from({ length: 50 }, (_, k) => new Set([k + 1])));
+  });
+
   it('throws the error of its blocks, and ends them when it is left early', async () => {
     async function* failing(): AsyncGenerator<Uint8Array> {
       yield await Promise.resolve(new Uint8Array(10));
@@ -171,6 +180,9 @@ describe('a container that is refused', () => {
     expect(readAll(bytes, 100, limited({ manifestBytes: size })).length).toBeGreaterThan(0);
     const reader = new SessionFileReader(limited({ manifestBytes: size - 1 }));
     expect(() => reader.push(bytes.slice(0, 40))).toThrow(`has ${size} bytes, more than the ${size - 1}`);
+    // The limit of the page: what a tab can parse before the user is asked.
+    expect(() => new SessionFileReader().push(bytesOf(`LOSAT-WEB-SESSION 1\nmanifest ${2 ** 24 + 1}\n`))).toThrow('has 16777217 bytes, more than the 16777216 that LOSAT Web reads');
+    expect(() => new SessionFileReader().push(bytesOf(`LOSAT-WEB-SESSION 1\nmanifest ${2 ** 24}\n`))).not.toThrow();
   });
 
   it('a manifest that is not UTF-8 text or not JSON, with what the browser found', () => {
@@ -189,7 +201,7 @@ describe('a container that is refused', () => {
 
 describe('a manifest that is refused', () => {
   it('an unknown field at any level, and another format or schema', () => {
-    for (const path of ['x', 'app.x', 'runs.0.x', 'runs.0.query.x', 'inputs.0.x', 'tables.0.x', 'runs.0.query.reader.x', 'runs.0.record.x', 'runs.0.result.x', 'runs.0.blocks.x', 'runs.1.database.x', 'runs.0.windowMasker.origin.x']) {
+    for (const path of ['x', 'app.x', 'runs.0.x', 'runs.0.query.x', 'inputs.0.x', 'tables.0.x', 'databaseFiles.0.0.x', 'runs.0.record.shownIds.found.x', 'runs.0.query.reader.x', 'runs.0.record.x', 'runs.0.result.x', 'runs.0.blocks.x', 'runs.1.database.x', 'runs.0.windowMasker.origin.x']) {
       expect(refusal(path, 1), path).toContain('is not a field of a session file (schema 1)');
     }
     expect(refusal('format', 'other')).toContain('format is not "losat-web-session"');
@@ -210,6 +222,11 @@ describe('a manifest that is refused', () => {
     ['runs.0.argv', ['blastn', '-task', 'megablast', '-query', 'q.fa', '-subject', 's.fa'], 'argv[1] is "-task", not "-query"'],
     ['runs.0.argv.6', 'a\0b', 'has a NUL character'],
     ['runs.0.query.reader.role', 'subject', 'is not one of "query"'],
+    ['runs.0.query.reader.program', 'blastp', 'is not one of "blastn"'],
+    ['runs.0.query.reader', undefined, 'runs[0].query.reader is missing for an input that is not empty'],
+    ['runs.1.query.text', 1, 'runs[1].query.reader is missing for an input that is not empty'],
+    ['runs.1.database.files', 2, 'is 2, but the file has 1 lists of database files'],
+    ['runs.1.subject.records', 2, 'runs[1].subject.reader is missing for an input that is not empty'],
     ['runs.0.windowMasker.origin.url', 'ftp.ncbi.nlm.nih.gov', 'is not an https address'],
     ['runs.0.windowMasker.origin.url', 'javascript:x', 'is not an https address'],
     ['runs.0.windowMasker.origin.taxid', 2 ** 31, 'is not a taxonomy ID'],
@@ -223,12 +240,17 @@ describe('a manifest that is refused', () => {
     ['inputs.0.size', SESSION_LIMITS.inputBytes + 1, 'more than'],
     ['tables.0.records', 7, 'which 6 bytes of IDs cannot be'],
     ['runs.0.query.text', 4, 'is 4, but the file has 3 inputs'],
-    ['runs.0.query.records', 6, 'is 6, but the file has 5 record tables'],
+    ['runs.0.query.records', 7, 'is 7, but the file has 6 record tables'],
     ['runs.0.query.records', 3, 'a table without the lengths'],
-    ['runs.1.query.records', 1, 'is not empty in a run of -in_pssm'],
+    ['runs.1.query', { ...RUN_1.query, name: 'query.fa', reader: { ...RUN_1.query.reader!, program: 'psiblast' } }, 'is not empty in a run of -in_pssm'],
+    ['runs.1.subject', { ...RUN_1.subject, reader: { ...RUN_1.subject.reader!, program: 'psiblast' } }, 'is not empty in a run of -db'],
     ['runs.0.query.from.0.records', 1, 'holds 1 records, but'],
     ['runs.0.record.shownIds.subject', 0, 'is 0, not 1 or more'],
-    ['runs.0.record.shownIds.subjectLengths', { 1: 5 }, 'names subject record "1"'],
+    ['runs.0.record.shownIds.query', 4, 'is 4, a table of 1 records, but the run searched 2'],
+    ['runs.0.record.shownIds.subject', 3, 'is 3, a table of 2 records, but the run searched 1'],
+    ['runs.0.record.shownIds.found', { records: 4, count: 1 }, 'a table without the lengths'],
+    ['runs.0.record.shownIds.found', { records: 6, count: 2 }, 'is 2, but table 6 has 1 records'],
+    ['runs.0.windowMasker.ends', '1-2', 'is not a SHA-256'],
     ['runs.0.record.threads', 0, 'is 0, not 1 or more'],
     ['runs.0.result.hitCount', 4000, 'more HSP records than'],
     ['runs.0.result.failed.0.output', 6, 'has no empty block "out6"'],
@@ -247,11 +269,11 @@ describe('a manifest that is refused', () => {
   });
 
   it('an input just over the most that a search has', () => {
-    expect(refusal('inputs.2.size', SESSION_LIMITS.inputBytes)).toBe('accepted');
+    expect(refusal('inputs.0.size', SESSION_LIMITS.inputBytes)).toBe('accepted');
   });
 
   it.each([
-    ['a database file dated before 1970', 'runs.1.database.files.0.lastModified', -3_600_000],
+    ['a database file dated before 1970', 'databaseFiles.0.0.lastModified', -3_600_000],
     ['a counts file dated before 1970', 'runs.0.windowMasker.lastModified', -1],
     ['a long list of IDs in the argv', 'runs.0.argv.6', '9606,'.repeat(4000)],
     ['many words in the argv', 'runs.0.argv', [...RUN_1.argv, ...Array.from({ length: 5000 }, () => 'x')]],
@@ -299,6 +321,7 @@ describe('the HSP records of a loaded run', () => {
     ['occurrences that are no list', hsp({ occurrence: 1, occurrences: 5 }), 'has occurrences 5'],
     ['a subject length as text', hsp({ subject_length: '5' }), 'has subject_length "5"'],
     ['a query length below 0', hsp({ query_length: -1 }), 'has query_length -1'],
+    ['a coordinate over the most that its column holds, with the limit', hsp({ q_start: 2 ** 31 }), 'has q_start 2147483648, not a coordinate (a whole number from 0 to 2147483647)'],
     ['aligned rows that are no text', hsp({ subject_aligned: 4 }), 'has subject_aligned 4'],
     ['a heading past its output', hsp({ out0_subject: [0, 12] }), 'has out0_subject [0,12]'],
     ['a line that is not JSON', '{', 'HSP record 1 that is not JSON'],

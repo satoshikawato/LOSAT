@@ -5,7 +5,7 @@ import { sha256Hex } from 'losat';
 import { Coordinator, engineCounts, engineInput, type RunView, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { SessionFile, type SessionFileWork } from '../../src/application/session-file';
 import { notInFileText, runsText, sessionFileWork, type SessionFileDeps } from '../../src/application/session-file-work';
-import { isTerminal, type CountsSnapshot, type RunStatus } from '../../src/domain/run';
+import { isTerminal, noSequences, type CountsSnapshot, type RunStatus } from '../../src/domain/run';
 import { savedSession } from '../../src/domain/saved-session-runs';
 import { writeSession } from '../../src/domain/saved-session';
 import { browserCompression } from '../../src/infra/browser/compression';
@@ -147,13 +147,20 @@ describe('Save session and Open session', () => {
     expect(await reads.files.find(({ name }) => name === 'my.ncbirc')!.file.text()).toBe('[BLAST]\n');
   });
 
-  it('leave the session as it was where the file is cut, or was saved without its sequences', async () => {
+  it('leave the session as it was where the file is cut', async () => {
     const one = await savedOne();
     const two = session();
     await two.search();
     const stored = two.store.usage();
     await two.file.open(new File([await one.file1.slice(0, -20).arrayBuffer()], 'cut.gz'));
     expect(message(two)).toMatchObject({ kind: 'error', text: expect.stringMatching(/^cut\.gz was not opened\. This is not a LOSAT Web session file, or it is damaged or incomplete/) });
+    expect(numbers(two)).toEqual([1]);
+    expect(two.shown).toEqual([]);
+    expect(two.store.usage()).toBe(stored);
+  });
+
+  it('open a run without the sequences that its file does not have, say so, and save it again', async () => {
+    const one = await savedOne();
     const run = await one.coordinator.savedRun(one.runs()[0] as Required<RunView>);
     const { manifest, read } = savedSession([run], { app: one.deps.app, savedAt: 0, sequences: false });
     const pieces: BlobPart[] = [];
@@ -161,11 +168,19 @@ describe('Save session and Open session', () => {
       block.block.kind === 'stream' ? one.data.readSavedStream(run.snapshot.runId, block.block.stream, start, end) : read(block, start, end),
     );
     for await (const piece of browserCompression.gzip(blocks)) pieces.push(piece as BlobPart);
-    await two.file.open(new File(pieces, 'names.gz'));
-    expect(message(two)?.text).toBe('names.gz was not opened. It was saved without its sequences, and this LOSAT Web opens only a file that has them.');
-    expect(numbers(two)).toEqual([1]);
-    expect(two.shown).toEqual([]);
-    expect(two.store.usage()).toBe(stored);
+    const lacks = ['the sequences of the query losat-run1', 'the sequences of the subject losat-run1'].map((text) => expect.stringContaining(text));
+    let file = new File(pieces, 'names.gz');
+    for (let round = 0; round < 2; round++) {
+      const two = session();
+      await two.file.open(file);
+      expect(message(two)).toMatchObject({ kind: 'partial', text: 'Opened Run 1 from names.gz.', without: lacks });
+      await expect(two.coordinator.exportInput(two.runs()[0]!.snapshot.runId, 'query')).rejects.toThrow('run 1 was opened from a session file, which does not have the sequences of its query');
+      await two.file.save();
+      expect(message(two)?.without).toEqual(lacks);
+      file = new File([two.saved[0]!.bytes as BlobPart], 'names.gz');
+    }
+    expect(noSequences(1, 'query', { size: 1, why: 'x' })).toBe('run 1 was opened from a session file, and this LOSAT Web does not read the sequences of its query as the run did: x');
+    expect(notInFileText(1, { what: 'sequences', role: 'query', name: 'q', size: 1, why: 'x' })).toBe('the sequences of the query q of Run 1, as this LOSAT Web does not read them as the run did: x');
   });
 
   it('do nothing after Cancel, whenever it comes', async () => {

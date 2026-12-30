@@ -28,7 +28,7 @@ It holds, for each completed search:
 - the files that the run made besides its outputs (such as that of `-logfile`), and the text that it printed in place of
   a search (`-h`, `-help`, `-version`).
 
-An input that several runs searched, and its table of records, is in the file once.
+An input that several runs searched, its table of records, and the list of the files of a database are in the file once.
 
 What a run only names, the file only names too, by the marks that the run keeps: a database (names, sizes and times of its
 files), a WindowMasker counts file, and the files of `-in_pssm`, `-in_msa`, `-phi_pattern`,
@@ -41,7 +41,8 @@ queued, running, cancelled and failed runs are not saved.
 
 - a run of `-db`: its database. No other formats are made of its archive, no letters of its sequences are read, and
   Descriptions gives no title for a subject past those of the stored outfmt 0;
-- a run whose texts were left out: what reads the letters of its records;
+- a run whose texts were left out: what reads the letters of its records. The same holds for a text in the file in which this
+  LOSAT Web reads other records than the run searched ("Opening", step 5); `notInFile` then also says why;
 - outputs that blast_formatter had made of it in the session: only their number is in the file (`madeOutputs`). Of a run
   whose sequences are in the file they can be made again; of a `-db` run only with its database;
 - a `-conffile` that the session no longer had.
@@ -70,6 +71,7 @@ run1.arch <n>\n <n bytes> \n             (only when the run's `blocks` has `arch
 run1.hits <n>\n <n bytes> \n
 run1.scores <n>\n <n bytes> \n
 run1.diagnostics <n>\n <n bytes> \n
+run1.found <n>\n <n bytes> \n            (only when the run's `shownIds` has `found`)
 run1.conffile <n>\n <n bytes> \n         (only when the run's `conffile` has `held`: `true`)
 run1.printed <n>\n <n bytes> \n          (only when the run has `printed`)
 run1.file1 <n>\n <n bytes> \n            (one for each item of the run's `files`: file1, file2, ...)
@@ -96,6 +98,7 @@ LOSAT-WEB-SESSION-END\n
 | `hits` | the HSP records, one JSON object on each line (stream 1) |
 | `scores` | the values of the subjects, one JSON object on each line (stream 15) |
 | `diagnostics` | what the run wrote to the command line's standard error (stream 3) |
+| `found` | the positions, from 0, of the subject records that the run found as queries, rising, each a 64-bit little-endian floating-point number |
 | `conffile` | the bytes of the file of `-conffile` |
 | `printed` | the text of the help or the version |
 | `file<k>` | the bytes of the `k`th file of `files` |
@@ -115,6 +118,7 @@ out. **A field that is not listed is refused**: a later change takes a new schem
 | `savedAt` | when the file was saved |
 | `inputs` | the texts of the inputs, each `{ "sha256", "size", "held" }`; `held` is `true` when the file has the text |
 | `tables` | the record tables, each `{ "records", "ids", "lengths" }`: the number of records, the bytes of the block of their IDs, and whether the table has their lengths |
+| `databaseFiles` | the lists of the files of the databases, each a list of `{ "name", "size", "lastModified" }` |
 | `runs` | the runs, one or more |
 
 A run:
@@ -152,12 +156,12 @@ An input:
 | `plainName` | optional; the name of a compressed file's text |
 | `text` | its position in `inputs`, from 1 |
 | `records` | the position of its table in `tables`, from 1: record `k` of the table is the `q_idx` or `s_idx` `k` of the HSP records |
-| `reader` | optional; `{ "program", "role", "dataLoaders", "parseDeflines" }`: how the engine read the text |
+| `reader` | `{ "program", "role", "dataLoaders", "parseDeflines" }`: how the engine read the text. `program` is the run's and `role` is `query` or `subject`, as the input's place. Absent only for an input that the run did not have (of `-db`, `-in_pssm`, `-in_msa` or `prints`), whose text and table are empty |
 | `assembled` | optional; `true` when the input was made of parts |
 | `from` | optional; the parts, each `{ "name", "records", "leftOut", "leftOutCount" }`: the records that the input has of it, and of those that were left out the first IDs and the number. The `records` of the parts add up to the records of the input |
 
-A database: `name`, `kind` (`nucleotide` or `protein`), `fileCount`, `totalBytes`, `files` (each `{ "name", "size",
-"lastModified" }`), `taxdb` and `sqlite` (each `true` or
+A database: `name`, `kind` (`nucleotide` or `protein`), `fileCount`, `totalBytes`, `files` (the position of the list of its files in
+`databaseFiles`, from 1), `taxdb` and `sqlite` (each `true` or
 `false`), and optionally `folder`, `blastdbEnv` and `filterFiles` (each `{ "flag", "name", "size", "sha256" }`).
 
 An `origin` of a counts file: `{ "kind": "downloaded", "taxid", "url", "lastModified" }`, or
@@ -178,7 +182,7 @@ list of `{ "name", "size" }`; both optionally with `sha256`.
 | `program` | the program that a run of a search strategy file ran |
 | `databaseListApplied` | `true` or `false`: whether an ID list restricted the database |
 | `readRecords` | `query` and `subject`, each optional: the positions in `tables` of the records as the engine read them, where that is not the input's table. The HSP records then count these |
-| `shownIds` | `{ "query", "subject" }`, the positions in `tables` of the IDs that the outputs show, and optionally `foundIds` and `subjectLengths`, objects from the position of a subject record to its ID and its length in the outputs |
+| `shownIds` | `{ "query", "subject" }`, the positions in `tables` of the IDs that the outputs show, one for each record that the run searched; and, where the run found subjects as queries, `found`: `{ "records", "count" }`, the position of the table of the IDs and lengths that the outputs show for these, and their number. The block `found` says which they are |
 | `windowMasker` | `{ "name", "size", "sha256", "ends", "retained", "loadMs" }` and optionally `origin`; `loadMs` need not be a whole number |
 | `startedAt`, `endedAt` | times |
 | `phaseTimes` | `preparing`, `running` and `finalizing`, each an optional time |
@@ -199,7 +203,7 @@ The limits are what a search or a browser cannot have more of. Names, IDs, words
 
 | Item | Limit |
 |---|---|
-| manifest block | 2^29 - 24 bytes, the longest text that Chromium holds, refused from the header line, before the block is read |
+| manifest block | 16,777,216 bytes (16 MiB), refused from the header line, before the block is read. It is parsed before the page is asked for the memory of the file; the most of a file made by hand takes some 0.6 GB then. What grows with the records of a run is in blocks: 100 runs of 10,000 records take 0.12 MB, and 100 runs on a database of 3,000 files 0.35 MB |
 | the text of one input | 2,145,000,000 bytes, the most that the page searches |
 | what the page keeps in memory (texts, record tables, `conffile`, `printed`, `file<k>`) | no fixed one: `openSession` gives the total before the first block, and the page asks or refuses; then the browser must give all of it at once |
 | stored outputs | no fixed limit: they are compared with the free storage before the first is stored |
@@ -216,8 +220,11 @@ The limits are what a search or a browser cannot have more of. Names, IDs, words
 3. Each block is checked as its bytes pass (`BlockChecks`), a text against its SHA-256 when it ends. The texts, record tables and
    small files are put together once in the memory that the page keeps; the stored outputs go to the Data worker, one call at a time.
 4. The bytes are read to their end: the end line, and after it gzip's checksum, which alone covers outputs such as outfmt 0.
-5. Each text is read by the engine's reader, and must give the records by which its run counts its hits: the text of another
-   input is refused. This also finds the places of the records, which are not in the file.
+5. Each text is read by the engine's reader, which also finds the places of the records, which are not in the file. Where it
+   does not give the records by which a run counts its hits, or the reader refuses it, that run opens as one whose text was left
+   out, and `misread` and `notHeld.why` say why; the other runs are not touched. A later LOSAT that reads an odd FASTA otherwise
+   does so, and so does a file made by hand that gives a run the text of another input. The hits and outputs of the run do not
+   need the text. A reading that itself fails (no memory, a cancel) ends the opening.
 
 Only then does `openSession` return, and only then may the page take the runs into the session (`takeSavedRuns`, in one step).
 
@@ -232,20 +239,22 @@ The message says what is wrong and where, for example `runs[1].query.sha256`:
 
 - a file that is not gzip, or whose gzip data is damaged, cut short or followed by other data;
 - another first line, or a container or a schema of a newer LOSAT Web;
-- a manifest that is not UTF-8 JSON, has a missing or an unknown field or a value of another type, or
-  is over a limit;
+- a manifest that is not UTF-8 JSON, has a missing or an unknown field or a value of another type, has fields that disagree,
+  or is over a limit;
 - a block that is missing, repeated, out of order, or longer or shorter than the manifest gives (no more bytes are taken
   than it gives, whatever the gzip data would still inflate to), a file that ends before its end line, or bytes after it;
 - HSP records that the run cannot have: another number than `hitCount`; a line that is not a JSON object; a field that is
   missing or of the wrong type; an `index` that does not rise by 1 from 0; a query or subject record that the run
-  does not have (for a database, an OID over 2^31 - 1); a coordinate below 0 (0 is one that the engine writes); a frame other
+  does not have (for a database, an OID over 2^31 - 1); a coordinate below 0 or over 2^31 - 1 (0 is one that the engine writes), or a `round` or `occurrence` that is not 1 to 2^31 - 1; a frame other
   than null or -3 to 3 without 0; a `rank` that does not rise by 1 from 0 in its query and round; a byte range outside its
   output. A field that a later ABI adds is left alone;
 - a line of the values of the subjects that names a record that the run does not have, or has a value of another type;
-- the text of an input with another SHA-256, or a record table with another number of IDs or a length that is not a whole number.
+- the text of an input with another SHA-256, or a record table with another number of IDs or a length that is not a whole number;
+- positions of found subjects that do not rise, or that the run's subject does not have.
 
-Saving asks the same of each run before it writes (`sessionToSave`): a run that would not open again is named with the reason and
-left out, and the others are saved.
+Saving asks the same of the manifest and the outputs of each run before it writes (`sessionToSave`): a run that would be refused is
+named with the reason and left out, and the others are saved. It does not read the texts again (step 5), since that refuses no
+file. A session whose manifest is over its limit is not saved, and says so (`writeSession`).
 
 Text of the file (names, IDs, titles, argv) is untrusted: it is shown as text, never as HTML or as a link.
 

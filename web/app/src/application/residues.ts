@@ -5,7 +5,7 @@
 import { recordMismatch, recordReadings, type FastaReader, type InputRole, type RecordKeys } from 'losat/domain';
 import { databaseRuns } from '../domain/database-letters';
 import { firstWord, type ReadResidues, type RecordTitle, type ResidueRequest } from '../domain/extraction';
-import { notInSessionFile, searchedProgram, type RunRecord, type RunSnapshot } from '../domain/run';
+import { noSequences, searchedProgram, type RunRecord, type RunSnapshot } from '../domain/run';
 import type { DataGateway, DatasetStore, InputIndex, ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
 import { untilAborted } from './until-aborted';
@@ -184,7 +184,7 @@ async function inputPlaces(
   const role: InputRole = source === 'query' ? 'query' : 'subject';
   const input = run.snapshot[role];
   const { bytes } = input;
-  if (input.notHeld !== undefined) throw new Error(notInSessionFile(run.snapshot.number, `the sequences of its ${role}`));
+  if (input.notHeld !== undefined) throw new Error(noSequences(run.snapshot.number, role, input.notHeld));
   if (input.reader === undefined) throw noRecord(first);
   // The program that searched read the input, which a search strategy file can name.
   const reader: FastaReader = { ...input.reader, program: searchedProgram(run) ?? input.reader.program };

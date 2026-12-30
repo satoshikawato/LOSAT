@@ -1,7 +1,7 @@
 // What "Save session" and "Open session…" do (application/session-file.ts, which loads this module when one of them starts).
 import { failureText } from 'losat/domain';
 import { isTerminal } from '../domain/run';
-import { SESSION_MIME, SessionFileError, sessionBytes, sessionFileName, writeSession, type PlacedBlock, type SessionApp } from '../domain/saved-session';
+import { SESSION_MIME, sessionBytes, sessionFileName, writeSession, type PlacedBlock, type SessionApp } from '../domain/saved-session';
 import { openSession } from '../domain/saved-session-open';
 import { loadedResult, loadedRuns, notInFile, savedSession, sessionToSave, type NotInFile, type SavedRun } from '../domain/saved-session-runs';
 import { toolRunTitle } from '../domain/tools';
@@ -112,7 +112,6 @@ async function open(
   try {
     const parts = await openSession(pieces(), {
       begin: async (manifest) => {
-        if (manifest.inputs.some(({ held }) => !held)) throw new SessionFileError('It was saved without its sequences, and this LOSAT Web opens only a file that has them.');
         const ids = manifest.runs.map(newId);
         await data.openSavedRuns(manifest.runs.map(({ blocks }, k) => ({ runId: ids[k]!, blocks })));
         runIds = ids;
@@ -136,7 +135,7 @@ async function open(
     const renumbered = now.some((number, k) => number !== before[k]) ? ` (${runsText(before)} in the file)` : '';
     return said(
       `Opened ${runsText(now)} from ${file.name}${renumbered}.`,
-      manifest.runs.flatMap((run, k) => notInFile(manifest, run).map((item) => notInFileText(now[k]!, item))),
+      manifest.runs.flatMap((run, k) => notInFile(manifest, run, parts).map((item) => notInFileText(now[k]!, item))),
     );
   } catch (error) {
     // It leaves alone the runs that were taken.
@@ -163,7 +162,7 @@ export function runsText(numbers: readonly number[]): string {
 export function notInFileText(number: number, item: NotInFile): string {
   switch (item.what) {
     case 'sequences':
-      return `the sequences of the ${item.role} ${item.name} of Run ${number}`;
+      return `the sequences of the ${item.role} ${item.name} of Run ${number}${item.why === undefined ? '' : `, as this LOSAT Web does not read them as the run did: ${item.why}`}`;
     case 'database':
       return `the database ${item.name} of Run ${number}, which other output formats and the letters of its sequences need`;
     case 'conffile':

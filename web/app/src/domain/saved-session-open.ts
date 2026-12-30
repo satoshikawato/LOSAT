@@ -3,7 +3,7 @@
 import { failureName, failureText, recordMismatch, type FastaReader, type InputRole, type RecordKeys } from 'losat/domain';
 import { readerOf, searchedTable, SessionFileError, type SessionManifest, type SessionStream } from './saved-session';
 import { BlockChecks } from './saved-session-blocks';
-import { memoryOf, SessionParts, type RecordPlaces } from './saved-session-parts';
+import { memoryOf, readingKey, SessionParts, type RecordPlaces } from './saved-session-parts';
 import { SessionFileReader } from './saved-session-reader';
 
 /** Where the parts of a file go that the page does not keep, and who reads its texts. Each call is awaited before the next. */
@@ -15,9 +15,11 @@ export interface SessionSink {
   begin(manifest: SessionManifest, memory: number): Promise<void>;
   /** The next bytes of a stored output of the run at `run` (from 1); valid until the call ends. */
   store(run: number, stream: SessionStream, bytes: Uint8Array): Promise<void>;
-  /** One reading of a text by the engine's reader (`DatasetStore.indexInput`). */
-  scan(reader: FastaReader, text: Uint8Array<ArrayBuffer>): Promise<{ readonly records: RecordKeys } & RecordPlaces>;
+  /** One reading of a text by the engine's reader (`DatasetStore.indexInput`); a text that the reader refuses is its EngineCallError. */
+  scan(reader: FastaReader, text: Uint8Array<ArrayBuffer>): Promise<TextIndex>;
 }
+
+type TextIndex = { readonly records: RecordKeys } & RecordPlaces;
 
 /**
  * Reads the bytes of a session file after gzip to their end, which is where gzip's own checksum is compared (`pieces` throws
@@ -66,11 +68,23 @@ async function* ungzipped(pieces: AsyncIterable<Uint8Array>): AsyncGenerator<Uin
 }
 
 /**
- * Reads each text that a run searched as the engine read it, and refuses the file where the records are not those that the run
- * counts its hits by: a text that is not the one of its place would open with the IDs of another.
+ * Reads each text that a run searched as the engine read it. Where the records are not those by which the run counts its hits,
+ * the run opens without the text (`SessionParts.misread`): a later LOSAT can read an odd input otherwise, and a file made by
+ * hand can give the text of another input. The SHA-256 says that the text is the saved one, so the file is not damaged, and
+ * the run's hits and outputs do not need it.
  */
 async function readTexts(parts: SessionParts, sink: SessionSink): Promise<void> {
-  for (const [k, run] of parts.manifest.runs.entries()) {
+  /** The readings that did not give the records of a run, for the other runs of the same text. */
+  const others = new Map<string, TextIndex | string>();
+  const read = async (reader: FastaReader, text: Uint8Array<ArrayBuffer>): Promise<TextIndex | string> => {
+    try {
+      return await sink.scan(reader, text);
+    } catch (error) {
+      if (failureName(error) === 'EngineCallError') return failureText(error).message;
+      throw error;
+    }
+  };
+  for (const run of parts.manifest.runs) {
     for (const role of ['query', 'subject'] satisfies InputRole[]) {
       const input = run[role];
       const text = parts.text(input.text);
@@ -79,10 +93,16 @@ async function readTexts(parts: SessionParts, sink: SessionSink): Promise<void> 
       const table = searchedTable(run, role);
       const known = parts.placesOf(input.text, reader);
       if (known?.table === table) continue;
-      const index = known === undefined ? await sink.scan(reader, text) : { ...known, records: parts.keys(known.table) };
-      const mismatch = recordMismatch(parts.keys(table), index.records);
-      if (mismatch !== undefined) throw new SessionFileError(`The session file is damaged: input${input.text} is not the ${role} of runs[${k}]: ${mismatch}.`);
-      if (known === undefined) parts.setPlaces(input.text, reader, { recordStarts: index.recordStarts!, recordEnds: index.recordEnds!, table });
+      const key = readingKey(input.text, reader);
+      const index = known === undefined ? (others.get(key) ?? (await read(reader, text))) : { ...known, records: parts.keys(known.table) };
+      const why = typeof index === 'string' ? index : recordMismatch(parts.keys(table), index.records);
+      if (why !== undefined) {
+        parts.setMisread(run, role, why);
+        if (known === undefined) others.set(key, index);
+      } else if (known === undefined) {
+        const { recordStarts, recordEnds } = index as TextIndex;
+        parts.setPlaces(input.text, reader, { recordStarts: recordStarts!, recordEnds: recordEnds!, table });
+      }
     }
   }
 }

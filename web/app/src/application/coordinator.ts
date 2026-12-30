@@ -68,6 +68,7 @@ import {
 } from '../domain/output-format';
 import {
   isTerminal,
+  noSequences,
   notInSessionFile,
   type CountsSnapshot,
   type DatabaseSnapshot,
@@ -1102,7 +1103,7 @@ export class Coordinator {
     const view = this.findSearch(runId);
     const input = view?.snapshot[role];
     if (input?.from === undefined) throw new Error(`the run's ${role} is a file of yours as you gave it`);
-    if (input.notHeld !== undefined) throw new Error(notInSessionFile(view!.snapshot.number, `the sequences of its ${role}`));
+    if (input.notHeld !== undefined) throw new Error(noSequences(view!.snapshot.number, role, input.notHeld));
     this.deps.downloader.save(input.name, input.bytes, 'text/plain');
   }
 

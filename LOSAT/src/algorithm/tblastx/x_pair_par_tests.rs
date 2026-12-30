@@ -4,6 +4,7 @@ use crate::algorithm::tblastx::lookup::x_pair_lut::{
     x_assert_same_contexts, x_assert_same_group, x_assert_stub_scalars,
 };
 use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
+use crate::algorithm::tblastx::x_work_board::{enter, XBoard};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:343-346
 // No computation: compares the direct groups with the groups `build_groups` filtered out of the
@@ -282,7 +283,7 @@ fn masked_reference<M: TbxScore>(
 impl XScratch {
     /// A scratch as units before leave it, for units of `groups` on chunks of up to `longest`
     /// letters: a table wide enough for each, whose cells hold any value that `table` allows them
-    /// (many the highest one, `table_end`). With `near_limit` one to
+    /// (many the highest one, the next `diag_offset` minus the window). With `near_limit` one to
     /// eight of the longest chunks fit before `table` clears the cells.
     pub(super) fn x_used(
         groups: &[XGroup],
@@ -300,7 +301,8 @@ impl XScratch {
         };
         let most = (offset - window) as u32;
         let mut scratch = Self::new(false);
-        scratch.table_end = offset - window;
+        scratch.next_offset = offset;
+        scratch.window = window;
         scratch.diag = vec![DiagStruct::default(); cells];
         for cell in &mut scratch.diag {
             let last_hit = match random() % 3 {
@@ -320,7 +322,7 @@ impl XScratch {
     /// `last_hit` less the unit's `diag_offset`, None where a cell only holds what the units
     /// before it left, up to the last cell the unit wrote. Equal for a fresh and a used table.
     pub(super) fn x_left(&self, chunk_len: usize, window: i32) -> Vec<Option<(bool, i32)>> {
-        let offset = self.table_end - chunk_len as i32;
+        let offset = self.next_offset - chunk_len as i32 - window;
         let mut left: Vec<Option<(bool, i32)>> = self
             .diag
             .iter()
@@ -2220,7 +2222,6 @@ fn kept_lists_merge_as_fresh_ones() {
 
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         if case_no % 10 == 9 {
-            use crate::algorithm::tblastx::x_work_board::{enter, XBoard};
             crate::utils::threading::with_search_pool(4, "tblastx", |_| {
                 let board = XBoard::default();
                 let batch = board.batch(1, 4);
@@ -2234,6 +2235,38 @@ fn kept_lists_merge_as_fresh_ones() {
     }
     let seen = [merged_chunks, large, several_frames, none];
     assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+}
+
+// No NCBI counterpart: what a thread of the search pool keeps from one job to the next
+// (`XPoolScratch`): its table and records below 1 MiB, larger ones not, and nothing of a job that
+// panicked, whose table may hold pending marks.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_pool_thread_keeps_small_buffers_of_jobs_that_end() {
+    let cells = |bytes: usize| bytes / std::mem::size_of::<DiagStruct>();
+    let job = |width: usize| {
+        let mut scratch = XPoolScratch::take();
+        let kept = scratch.get(false);
+        let found = (kept.diag.len(), kept.records.capacity() > 0);
+        kept.table(width, 10, 40, false);
+        kept.records.reserve_exact(width);
+        found
+    };
+    // A thread of its own has no scratch of another test.
+    let run = move || {
+        let small = cells(64 << 10);
+        assert_eq!(job(small), (0, false));
+        assert_eq!(job(cells(2 << 20)), (small, true));
+        assert_eq!(job(small), (0, false));
+        let panicked = std::panic::catch_unwind(|| {
+            let mut scratch = XPoolScratch::take();
+            assert_eq!(scratch.get(false).diag.len(), small);
+            std::panic::resume_unwind(Box::new(()));
+        });
+        assert!(panicked.is_err());
+        assert_eq!(job(small), (0, false));
+    };
+    std::thread::spawn(run).join().expect("the jobs");
 }
 
 const COMPACT_ALPHABETS: [&str; 3] = ["ACDEKW", "AW", "ACDEFGHIKLMNPQRSTVWY"];
@@ -3219,16 +3252,34 @@ fn units_equal_the_masked_reference(
                 assert!(x_same_hit(a, b), "case {case_no}: hit {k} of a kept taker");
             }
         }
-        for threads in [4usize, 8] {
+        // The same three subjects on one worker's kept lists, their units as jobs of the pool and on
+        // the search's board, and the case's own subject once more in the lists it left.
+        for (threads, on_board) in [(4usize, false), (4, true), (8, false), (8, true)] {
             crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
-                let got = XPairPar::<MatrixScore>::merge_subject(
-                    pp.run_subject_units(&inp, pool, &mut XTaker::default()),
-                    &inp,
-                    &mut XTaker::default(),
-                );
-                assert_eq!(got.len(), expect.len(), "case {case_no} threads {threads}");
-                for (k, (a, b)) in got.iter().zip(&expect).enumerate() {
-                    assert!(x_same_hit(a, b), "case {case_no} threads {threads} hit {k}");
+                let board = XBoard::default();
+                let mut kept = XTaker::default();
+                for (of_case, s_frames) in [
+                    (false, &before),
+                    (true, &s_frames),
+                    (true, &s_frames),
+                    (false, &after),
+                ] {
+                    // A batch of one subject each time.
+                    let batch = board.batch(1, threads);
+                    let _entered = on_board.then(|| enter(&board, &batch));
+                    let inp = XSubject {
+                        s_frames_preliminary: s_frames,
+                        s_frames,
+                        ..inp
+                    };
+                    let x_units = pp.run_subject_units(&inp, pool, &mut kept);
+                    let got = XPairPar::<MatrixScore>::merge_subject(x_units, &inp, &mut kept);
+                    let want: &[UngappedHit] = if of_case { &expect } else { &[] };
+                    let run = format!("case {case_no} threads {threads} board {on_board}");
+                    assert_eq!(got.len(), want.len(), "{run}");
+                    for (k, (a, b)) in got.iter().zip(want).enumerate() {
+                        assert!(x_same_hit(a, b), "{run} hit {k}");
+                    }
                 }
                 Ok(())
             })

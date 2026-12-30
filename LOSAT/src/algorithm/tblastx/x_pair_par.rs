@@ -1654,9 +1654,10 @@ unsafe impl<T: Send> Sync for XSlots<T> {}
 struct XScratch {
     offset_pairs: XKeptPairs,
     diag: Vec<DiagStruct>,
-    /// The end of the last unit on `diag`, its `diag_offset` and its chunk's length (`table`): no cell
-    /// holds more; 0 while no unit has used it.
-    table_end: i32,
+    /// The `diag_offset` of the next unit on `diag` (`table`); 0 while no unit has used it.
+    next_offset: i32,
+    /// The two-hit window of the units on `diag` (`table`).
+    window: i32,
     /// LOSAT_X_SEEDCOMPACT: the records of the unit that runs (`run_unit_compact`), cleared at
     /// the start of every unit and kept across units; empty while the switch is off.
     records: Vec<XUnitHsp>,
@@ -1669,8 +1670,9 @@ struct XScratch {
     units: Vec<XUnit>,
     outputs: Vec<Vec<XUnitHsp>>,
     frame_hits: Vec<UngappedHit>,
-    /// LOSAT_X_SEEDUNMAP as it acts in this process (`seed_unmap_active`) when the scratch was made
-    /// (`x_unit_mapped`); always false for the serial path of `run_units`.
+    /// LOSAT_X_SEEDUNMAP as it acts in this process (`seed_unmap_active`) for the units that run
+    /// (`x_unit_mapped`; set by `of` and `XPoolScratch::get`); always false for the serial path of
+    /// `run_units`.
     unmap: bool,
     /// LOSAT_TIMING: the clocks of the unit that runs (x_unit_probe.rs).
     time_probe: XTimeProbe,
@@ -1693,18 +1695,18 @@ impl XScratch {
     // `Blast_ExtendWordExit`: the table is not cleared between subjects; its offset grows by the
     // subject's length and the window; from a quarter of the integer limit on, the table is cleared
     // and the offset starts again at the window.
-    // The units take that form one after the other, whatever their groups, chunks, widths, masks
-    // and windows: a thread of the search pool keeps its table for its next search
-    // (`XPoolScratch`), which may have another window, so the offset grows by the window of the
-    // unit that starts. With D the offset of a unit, n its chunk's length and D' = D + n + window
-    // the next one's, of the next one's window, a hit s < n leaves its cell with `last_hit` =
-    // s + D < D' - window (flag 0) or s_last_off - (wordsize - 1) + D <= D' - window (flag 1,
-    // s_last_off <= n; the pending marks of x_tbx_extbatch.rs are resolved at the unit's end), so
-    // by induction every cell holds at most D' - window when the next unit starts. Such a cell acts
-    // on that unit's first hit there as a fresh one does (0, flag 0): with flag 0
-    // `s + D' - last_hit >= window` is too far, with flag 1 `s + D' >= last_hit` resets it, and both
-    // leave s + D' with flag 0 and extend nothing. Here the test for the limit counts the unit's own
-    // length, so no value reaches it.
+    // The units take that form one after the other, whatever their groups, chunks, widths and
+    // masks. With D the offset of a unit, n its chunk's length and D' = D + n + window the next
+    // one's, a hit s < n leaves its cell with `last_hit` = s + D < D' - window (flag 0) or
+    // s_last_off - (wordsize - 1) + D <= D' - window (flag 1, s_last_off <= n; the pending marks
+    // of x_tbx_extbatch.rs are resolved at the unit's end), so by induction every cell holds at
+    // most D' - window when the next unit starts. Such a cell acts on that unit's first hit
+    // there as a fresh one does (0, flag 0): with flag 0 `s + D' - last_hit >= window` is too far,
+    // with flag 1 `s + D' >= last_hit` resets it, and both leave s + D' with flag 0 and extend
+    // nothing. Here the test for the limit counts the unit's own length, so no value reaches it.
+    // The window is one for all units on a table: a thread of the search pool keeps its table for
+    // its next search (`XPoolScratch`), which clears it when its window is another one. A cell with
+    // flag 1 then also keeps the lower bound that x_tbx_extbatch.rs needs (its module doc).
     /// The unit table with at least `width` cells for a unit of `chunk_len` letters: its
     /// `diag_offset`. `mapped`: a table that has to grow is made with the mapped capacity
     /// (LOSAT_X_SEEDUNMAP).
@@ -1716,19 +1718,23 @@ impl XScratch {
                 SU_DIAG.fetch_add(1, AtomicOrdering::Relaxed);
             }
             self.diag.resize(width, DiagStruct::default());
-            self.table_end = 0;
+            self.next_offset = window;
+        } else if self.window != window {
+            self.diag.fill(DiagStruct::default());
+            self.next_offset = window;
         }
-        let next = i64::from(self.table_end) + 2 * i64::from(window) + chunk_len as i64;
+        self.window = window;
+        let grown = |offset: i32| i64::from(offset) + chunk_len as i64 + i64::from(window);
         // The diagonal statistics (LOSAT_X_STATS) tell a cell with the flag from one without, and
         // which of the two an earlier unit left depends on the thread's units: they count on a
         // cleared table, so that they are the same on every run.
         let counted = x_unit_probe::mode() == 2;
-        if counted || next > i64::from(i32::MAX / 4) {
+        if counted || grown(self.next_offset) > i64::from(i32::MAX / 4) {
             self.diag.fill(DiagStruct::default());
-            self.table_end = 0;
+            self.next_offset = window;
         }
-        let offset = self.table_end + window;
-        self.table_end = offset + chunk_len as i32;
+        let offset = self.next_offset;
+        self.next_offset = grown(offset) as i32;
         offset
     }
 
@@ -1759,13 +1765,16 @@ thread_local! {
     static X_POOL_SCRATCH: Cell<Option<Box<XScratch>>> = const { Cell::new(None) };
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1002-1004
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1043
-// Each search thread of NCBI makes its diagonal table once for all its subjects. Units that run as
-// jobs of the search pool (`run_units` without the board) have no taker, and a short subject's jobs
-// each made a table; they take it from their thread. A unit waits for nothing, so no other job runs
-// on the thread while one has the scratch.
+// Each search thread of NCBI makes its diagonal table (`BlastExtendWordNew`), its offset pairs and
+// its init hit list once for all its subjects. Units that run as jobs of the search pool
+// (`run_units` without the board) have no taker, and a short subject's jobs each made a table;
+// they take it from their thread. A unit waits for nothing, so no other job runs on the thread
+// while one has the scratch.
 /// The scratch of a thread's jobs of the search pool, taken for one job and left for the next one
-/// without a diagonal table or records of 1 MiB or more.
+/// without a diagonal table or records of 1 MiB or more. A job that panics leaves none: its table
+/// may hold pending marks (x_tbx_extbatch.rs).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1794,7 +1803,7 @@ impl XPoolScratch {
 ))]
 impl Drop for XPoolScratch {
     fn drop(&mut self) {
-        if let Some(mut scratch) = self.0.take() {
+        if let Some(mut scratch) = self.0.take().filter(|_| !std::thread::panicking()) {
             x_mapped::x_keep_small(&mut scratch.diag, x_mapped::X_MAPPED_FROM);
             x_mapped::x_keep_small(&mut scratch.records, x_mapped::X_MAPPED_FROM);
             // A thread that ends has no scratch left to keep.
@@ -1858,9 +1867,9 @@ impl Drop for XPoolScratch {
 //
 // Why no value changes: (1) `XScratch::table` still writes every cell of a table that it makes or
 // that grows, and reads no capacity but to choose the block; (2) the record vector is still cleared at the
-// start of the unit and filled by the same pushes; (3) the copy is the records in their order
-// (`extend_from_slice` instead of `to_vec`), and the merge (`merge_subject_compact`,
-// `x_expand_unit`) reads the lengths and the elements of the copies, never their capacity.
+// start of the unit and filled by the same pushes; (3) the copy is the records in their order,
+// and the merge (`x_kmerge.rs`; `merge_subject_compact`, `x_expand_unit`) reads the lengths and
+// the elements of the copies, never their capacity.
 // ---------------------------------------------------------------------------------------------
 
 // `X_MAPPED_BYTES` (glibc's largest dynamic mmap threshold and one page more; a block of at least
@@ -1890,9 +1899,9 @@ fn x_unit_mapped(on: bool, span: usize, chunk_len: usize) -> bool {
 }
 
 /// No NCBI counterpart (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): a unit's copy of its
-/// records, exact (`to_vec`), or, for a unit where `x_unit_mapped` holds (`mapped`) whose records
-/// have at least `X_MAPPED_MIN` bytes, the records in their order in a vector of the mapped capacity.
-/// The copy is made in the memory of `copy` where it has the room; what `copy` held is dropped.
+/// records in their order, made in the memory of `copy` where that has the room (what it held is
+/// dropped), else in a block of their length, or, for a unit where `x_unit_mapped` holds
+/// (`mapped`) whose records have at least `X_MAPPED_MIN` bytes, of the mapped capacity.
 fn x_unit_copy(records: &[XUnitHsp], mapped: bool, mut copy: Vec<XUnitHsp>) -> Vec<XUnitHsp> {
     copy.clear();
     if mapped && std::mem::size_of_val(records) >= X_MAPPED_MIN {
@@ -2087,9 +2096,10 @@ enum XHit {
 //    `q_seed_absolute`, `s_seed`, `score` and `ctx_idx` of the `InitHSP` that `x_hit` built.
 // 2. The records of a unit go into its thread's scratch vector (`XScratch::records`, cleared at the
 //    start of every unit and kept across units, as NCBI keeps one init hit list per thread and
-//    resets it per chunk, blast_engine.c:491,1043), and the unit's output is an exact copy of the
-//    records (`to_vec`, `run_unit_compact`; with LOSAT_X_SEEDUNMAP a large copy has the mapped
-//    capacity, section above `X_MAPPED_BYTES`, and the same elements).
+//    resets it per chunk, blast_engine.c:491,1043), and the unit's output is a copy of the records
+//    (`x_unit_copy`, `run_unit_compact`), in the memory of the same unit of the worker's last
+//    subject where that has the room; with LOSAT_X_SEEDUNMAP a large copy has the mapped capacity
+//    (section above `X_MAPPED_BYTES`).
 // 3. `merge_subject_compact` fills each chunk's init list by expanding the records of the chunk's
 //    units (`x_expand_unit`), converts it with `get_ungapped_hsp_list_into` into a Vec reserved at
 //    the list's length, and a chunk list that meets an empty frame list becomes the frame list.
@@ -2111,7 +2121,7 @@ enum XHit {
 // b. The expansion maps a unit's records one to one, in their order, and the chunk loop takes the
 //    units of a chunk in unit order (today's loop), so each chunk's init list is today's element for
 //    element.
-// c. No element changes after that: the exact copy holds the scratch's records in their order; the
+// c. No element changes after that: the copy holds the scratch's records in their order; the
 //    conversion's body reads the length and the elements of the Vec it fills, never its capacity
 //    (the Vec starts empty: `get_ungapped_hsp_list_into` asserts it); and the move gives the empty
 //    frame list the chunk list's elements in their order, which is what the empty-list branch of

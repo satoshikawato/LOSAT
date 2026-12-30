@@ -12,8 +12,8 @@
 //! What the switch changes (read once per process, `on`; in the strict set):
 //! 1. Each unit sorts its own list, in its task on the pool, after its scan (`run_units`), by the
 //!    comparator of the chunk's init sort (`XRecord::cmp`); a compact list with the task's scratch
-//!    vector as the buffer (`x_stable_sort_with`, no allocation; `map_init` gives each split of the
-//!    pool's work its own scratch).
+//!    vector as the buffer (`x_stable_sort_with`, no allocation; each split of the pool's work has
+//!    the scratch of its thread, `XPoolScratch`).
 //! 2. A chunk's init list is the k-way merge of its units' sorted lists (`XKway`): the smallest head
 //!    by the comparator, ties to the lower unit. No sort of the chunk list, and no list of it: the
 //!    conversion takes each init HSP as the merge gives it. A subject without an init HSP returns
@@ -164,7 +164,7 @@ impl XUnitSort for Vec<InitHSP> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310
-// The compact records of a unit are its list twice when its task ends: the exact copy the task
+// The compact records of a unit are its list twice when its task ends: the copy the task
 // returns and the scratch vector it was copied from (`run_unit_compact`; the scratch, one per
 // thread that takes units, is cleared at the start of its next unit). In the task the stable sort runs
 // between the two (`x_stable_sort_with`), so it allocates nothing; `slice::sort_by` allocates a

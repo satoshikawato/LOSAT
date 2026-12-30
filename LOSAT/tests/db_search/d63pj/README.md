@@ -65,7 +65,7 @@ byte 1 between two definition lines:
 - `tb_p`, `tb_n`: `a.faa` and `a.fna` with the taxid 10090 of `tb.map` on `pdb|1ABC|A`, the joined record, alone. The
   rows run them with `BLASTDB=tests/seqdb/taxdb/bad_magic`.
 - Queries: `two.faa` (`one`: letters 1-100 of `q`; `two`: letters 101-400), `v1.faa` (`gb|V00001.1| q`), `qA.faa`
-  (`pdb|1ABC|A q`), `qs.faa` (`q1`: letters 1-120 of `q`).
+  (`pdb|1ABC|A q`), `qs.faa` (`q1`: letters 101-400 of `q`).
 
 Made with NCBI BLAST+ 2.17.0: `makeblastdb -in <name>.faa -dbtype prot -parse_seqids -title <name> -out <name>` for
 `k1`, `kk`, `v`, `w`, `p` and `vc`; `makeblastdb -in ../a.faa -dbtype prot -parse_seqids -blastdb_version 5 -taxid_map

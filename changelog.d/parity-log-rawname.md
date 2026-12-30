@@ -1,4 +1,7 @@
 - `makeprofiledb` and `blastdbcheck` no longer empty an input whose name as written is that of `-logfile`
   where NCBI's path rules read the name as another file (`-logfile link/../b.smp` with `link` a symbolic
   link, or `-in ' s.lst' -logfile ' s.lst'`): the run is refused before the log is opened, as
-  `makeblastdb`'s was. NCBI BLAST+ 2.17.0 empties the input.
+  `makeblastdb`'s was. All three also refuse an input that is named by a spelling of `-logfile` that only
+  NCBI's argument reader takes, such as `-logfile-file FILE`: `makeblastdb -in q.fa -logfile-file q.fa`
+  wrote its log into `q.fa` and built a wrong database with exit status 0. NCBI BLAST+ 2.17.0 writes into
+  the input in each case.

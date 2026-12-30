@@ -1809,6 +1809,13 @@ fn a_logfile_whose_name_as_written_is_an_input_is_refused_where_the_tool_opens_i
         assert!(!cwd.join(normalized).exists(), "{label}: {normalized} made");
     }
 
+    // A log that the name as written makes in the walked folder, a volume's index file by its name.
+    let words = "blastdbcheck -dir ../data -dbtype prot -logfile link/../new.pin";
+    let out = run_in(&cwd, &words.split(' ').collect::<Vec<_>>(), &[]);
+    assert_refused_and_unchanged(&out, &[], words);
+    assert!(!data.join("new.pin").exists(), "{words}: new.pin made");
+    assert!(!cwd.join("new.pin").exists(), "{words}: cwd/new.pin made");
+
     let input = cwd.join(" n.fa");
     fs::write(&input, NUCL_FASTA).unwrap();
     let before = snapshot(&input);
@@ -1821,6 +1828,47 @@ fn a_logfile_whose_name_as_written_is_an_input_is_refused_where_the_tool_opens_i
     assert_eq!(out.status.code(), Some(0), "dustmasker: {stderr}");
     assert_eq!(snapshot(&input), before, "dustmasker changed its input");
     assert!(cwd.join("n.fa").exists(), "dustmasker made no log");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-866
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2975-2989
+// The three tools open the value that the argument reader gives `-logfile`, which the application's
+// scan for the word `-logfile` can miss: the reader also takes `-logfile-file`, and `-title -logfile`
+// is a title. NCBI 2.17.0 writes into each of these inputs (makeblastdb with exit status 0).
+#[test]
+fn a_logfile_that_only_the_argument_reader_finds_is_refused_where_it_is_an_input() {
+    let dir = fresh_dir("reader-name");
+    let profile =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp");
+    fs::copy(&profile, dir.join("b.smp")).unwrap();
+    fs::write(dir.join("l.lst"), b"b.smp\n").unwrap();
+    fs::write(dir.join("p.fa"), PROT_FASTA).unwrap();
+    let run = |words: &str| run_in(&dir, &words.split(' ').collect::<Vec<_>>(), &[]);
+    let built = run("makeblastdb -in p.fa -dbtype prot -out db -logfile-file mk.log");
+    assert_eq!(built.status.code(), Some(0));
+    assert!(dir.join("mk.log").exists(), "makeblastdb made no log");
+
+    #[rustfmt::skip]
+    let rows = [
+        ("makeprofiledb -in l.lst -out o -title -logfile -logfile b.smp", "b.smp"),
+        ("makeprofiledb -in l.lst -out o -logfile-file b.smp", "b.smp"),
+        ("makeblastdb -in p.fa -dbtype prot -out o -logfile-file p.fa", "p.fa"),
+        ("blastdbcheck -db db -dbtype prot -logfile-file db.psq", "db.psq"),
+    ];
+    for (words, input) in rows {
+        let input = dir.join(input);
+        let before = snapshot(&input);
+        assert_refused_and_unchanged(&run(words), &[(&input, &before)], words);
+    }
+
+    // A search opens the application's file alone, and here the application finds none.
+    let words = "blastp -query p.fa -subject p.fa -logfile-file p.fa";
+    let before = snapshot(&dir.join("p.fa"));
+    let out = run(words);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{words}: {stderr}");
+    assert_eq!(snapshot(&dir.join("p.fa")), before, "{words}");
     let _ = fs::remove_dir_all(&dir);
 }
 

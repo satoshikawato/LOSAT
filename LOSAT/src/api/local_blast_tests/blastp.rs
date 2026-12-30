@@ -3579,9 +3579,9 @@ fn a_one_answer_psiblast_call_whose_formats_all_fail_alone_gets_no_pssm_refusal(
 // format's run alone ends with its refusal: no round 2, no PSSM file, no post of the next PSSM's
 // reads, no converged line, no epilog (line RG item X7-2h, L2-ONEANSWER; until then the call went
 // on to round 2 and wrote them). prd_ah4 (`prd_ah4_argv`, where the PSSM's reads also refuse) and
-// pfound_v5 (manifest row db.id.blastp.joined.qcovs.6.reject: database sequences 6 and 7 follow
-// each other in query 1's hits with Seq-align ids that the columns with qcovs count as one
-// sequence; no PSSM refusal).
+// pfound_v5 (database sequence 3 has the Seq-align id emb|BBB00002.1|, by which NCBI BLAST+'s lookup
+// gives database sequence 2: a column of the sequence refuses, one of the scores does not; no PSSM
+// refusal).
 #[test]
 fn a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round() {
     let file = TempFasta(temp_path("all_refused_it2.pssm"));
@@ -3601,7 +3601,7 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round() {
         "-db",
         "tests/db_search/ids/pfound_v5",
         "-query",
-        "tests/db_search/ids/pfound_q4.faa",
+        "tests/db_search/ids/pfound_q2.faa",
         "-evalue",
         "1e-20",
         "-num_iterations",
@@ -3610,8 +3610,8 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round() {
         path.as_str(),
     ];
     for formats in [
-        ["6 qseqid evalue qcovs", "7 qseqid evalue qcovs"],
-        ["7 qseqid evalue qcovs", "6 qseqid evalue qcovs"],
+        ["6 qseqid evalue sseqid", "7 qseqid evalue sseqid"],
+        ["7 qseqid evalue sseqid", "6 qseqid evalue sseqid"],
     ] {
         let formats = formats.map(|outfmt| (outfmt, true));
         assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
@@ -3629,9 +3629,9 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_after_their_round() {
 fn a_psiblast_call_whose_formats_all_fail_alone_ends_before_a_later_batch_that_stops() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut queries =
-        std::fs::read(manifest.join("tests/db_search/ids/pfound_q4.faa")).expect("pfound_q4");
+        std::fs::read(manifest.join("tests/db_search/ids/pfound_q2.faa")).expect("pfound_q2");
     queries.extend_from_slice(b">e\n");
-    let query = TempFasta(temp_path("pfound_q4_empty_last.faa"));
+    let query = TempFasta(temp_path("pfound_q2_empty_last.faa"));
     std::fs::write(&query.0, queries).expect("write the query file");
     let file = TempFasta(temp_path("stopping_batch.pssm"));
     let (query_path, path) = (query.0.display().to_string(), file.0.display().to_string());
@@ -3658,8 +3658,8 @@ fn a_psiblast_call_whose_formats_all_fail_alone_ends_before_a_later_batch_that_s
         sinks[0].len()
     );
     for formats in [
-        ["6 qseqid evalue qcovs", "7 qseqid evalue qcovs"],
-        ["7 qseqid evalue qcovs", "6 qseqid evalue qcovs"],
+        ["6 qseqid evalue sseqid", "7 qseqid evalue sseqid"],
+        ["7 qseqid evalue sseqid", "6 qseqid evalue sseqid"],
     ] {
         let formats = formats.map(|outfmt| (outfmt, true));
         assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
@@ -3682,7 +3682,7 @@ fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
         "-db",
         "tests/db_search/ids/pfound_v5",
         "-query",
-        "tests/db_search/ids/pfound_q4.faa",
+        "tests/db_search/ids/pfound_q2.faa",
         "-evalue",
         "1e-20",
         "-num_iterations",
@@ -3692,8 +3692,8 @@ fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
     ];
     let formats = [
         ("6 qseqid evalue bitscore", false),
-        ("6 qseqid evalue qcovs", true),
-        ("7 qseqid evalue qcovs", true),
+        ("6 qseqid evalue sseqid", true),
+        ("7 qseqid evalue sseqid", true),
     ];
     assert_formats_end_as_alone(&argv, &formats, Some(file.0.as_path()));
     let mut reversed = formats;
